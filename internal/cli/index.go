@@ -427,16 +427,6 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		log.Warn("reclaimed abandoned index runs", "runs", reclaimed)
 	}
 
-	// storage.file_text: compressed converts an index once; after that every
-	// writer sees the layout in the index file itself.
-	if cfg.Storage.FileText == "compressed" {
-		if moved, err := reg.CompressFileText(ctx); err != nil {
-			return fmt.Errorf("storage.file_text: %w", err)
-		} else if moved > 0 {
-			log.Info("file text moved out of the full-text index", "files", moved)
-		}
-	}
-
 	accuracy := string(cfg.Accuracy)
 	if accuracyOverride != "" {
 		accuracy = accuracyOverride

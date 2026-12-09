@@ -51,10 +51,10 @@ func (r *Registry) FileDefinitions(ctx context.Context, runID, fileID int64) ([]
 func (r *Registry) FileText(ctx context.Context, runID int64, path string) (string, bool, error) {
 	var content string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f ON f.id = m.file_id
 		 WHERE f.index_run_id = ? AND f.path = ?`, runID, path).Scan(&content)
 	if errors.Is(err, sql.ErrNoRows) {

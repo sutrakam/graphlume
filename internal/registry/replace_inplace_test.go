@@ -194,7 +194,7 @@ func TestEveryFileChildTableIsClassified(t *testing.T) {
 	handled := map[string]string{
 		"symbols":           "matched rows updated, the rest deleted",
 		"files_fts_map":     "deleted with its files_fts rows",
-		"file_text":         "deleted with its files_fts rows",
+		"file_blobs":        "deleted with its files_fts rows",
 		"compiler_coverage": "deleted: the compiler judged the old text",
 		"file_edges":        "rollup, rebuilt from file_rollup_dirty",
 		"file_symbols":      "rollup, rebuilt from file_rollup_dirty",

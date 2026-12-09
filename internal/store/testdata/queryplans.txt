@@ -133,6 +133,10 @@ SELECT 1 FROM "edges" WHERE "source_id" = ?
 SELECT 1 FROM "edges" WHERE "src_id" = ?
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
 
+### fk file_blobs(file_id) -> files
+SELECT 1 FROM "file_blobs" WHERE "file_id" = ?
+  SEARCH file_blobs USING INTEGER PRIMARY KEY (rowid=?)
+
 ### fk file_edges(dst_file_id) -> files
 SELECT 1 FROM "file_edges" WHERE "dst_file_id" = ?
   SEARCH file_edges USING COVERING INDEX idx_file_edges_dst (dst_file_id=?)
@@ -180,10 +184,6 @@ SELECT 1 FROM "file_symbols" WHERE "file_id" = ?
 ### fk file_symbols(index_run_id) -> index_runs
 SELECT 1 FROM "file_symbols" WHERE "index_run_id" = ?
   SEARCH file_symbols USING COVERING INDEX idx_file_symbols_run (index_run_id=?)
-
-### fk file_text(file_id) -> files
-SELECT 1 FROM "file_text" WHERE "file_id" = ?
-  SEARCH file_text USING INTEGER PRIMARY KEY (rowid=?)
 
 ### fk files(index_run_id) -> index_runs
 SELECT 1 FROM "files" WHERE "index_run_id" = ?
@@ -1478,11 +1478,11 @@ SELECT f.path, s.id FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.inde
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).FileContent
-SELECT gl_file_text(files_fts.content, ft.codec, ft.z) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE f.index_run_id = ? AND f.path = ?
+SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE f.index_run_id = ? AND f.path = ?
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 
 ### registry.(*Registry).FileDefinitions
 SELECT id, file_id, kind, name, fqn, start_line, start_col, end_line, end_col, COALESCE(signature,''), exported, confidence, source FROM symbols WHERE index_run_id = ? AND file_id = ? AND kind <> 'file' ORDER BY start_line, end_line DESC, id
@@ -1600,39 +1600,39 @@ SELECT r.id, r.file_id, f.path, r.start_line, r.start_col, r.name, r.receiver, r
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).GoModFiles
-SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id WHERE f.index_run_id = ? AND (f.path = 'go.mod' OR f.path LIKE '%/go.mod') ORDER BY f.path
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND (f.path = 'go.mod' OR f.path LIKE '%/go.mod') ORDER BY f.path
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 
 ### registry.(*Registry).GoPackageFiles
-SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path LIKE ? ESCAPE '\' AND f.path NOT LIKE ? ESCAPE '\' ORDER BY f.path
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path LIKE ? ESCAPE '\' AND f.path NOT LIKE ? ESCAPE '\' ORDER BY f.path
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 
 ### registry.(*Registry).GoPackageFiles
-SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path NOT LIKE '%/%' ORDER BY f.path
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path NOT LIKE '%/%' ORDER BY f.path
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 
 ### registry.(*Registry).GoPackageName
-SELECT gl_file_text(files_fts.content, ft.codec, ft.z) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path LIKE ? ESCAPE '\' AND f.path NOT LIKE ? ESCAPE '\' ORDER BY f.path LIMIT 1
+SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path LIKE ? ESCAPE '\' AND f.path NOT LIKE ? ESCAPE '\' ORDER BY f.path LIMIT 1
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 
 ### registry.(*Registry).GoPackageName
-SELECT gl_file_text(files_fts.content, ft.codec, ft.z) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path NOT LIKE '%/%' ORDER BY f.path LIMIT 1
+SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files f JOIN files_fts_map m ON m.file_id = f.id JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path NOT LIKE '%/%' ORDER BY f.path LIMIT 1
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 
 ### registry.(*Registry).HasDefinitionIndex
 SELECT EXISTS (SELECT 1 FROM defs_fts WHERE rowid > ?1), EXISTS (SELECT 1 FROM defs_fts WHERE rowid = ?1)
@@ -1670,10 +1670,10 @@ SELECT s.id, s.name, s.fqn, s.kind, f.path, d.in_degree FROM (SELECT dst_id, COU
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).IdentifierMentions
-SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? LIMIT ?
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? LIMIT ?
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).ImportCoverage
@@ -2719,12 +2719,13 @@ SELECT f.id FROM files f WHERE f.index_run_id = ?1 AND f.id > ?2 AND EXISTS (SEL
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).backfillDefinitionSlice
-SELECT m.file_id, gl_file_text(files_fts.content, ft.codec, ft.z) FROM files_fts_map m JOIN files_fts ON files_fts.rowid = m.fts_rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id WHERE m.file_id IN (SELECT value FROM json_each(?))
-  SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
+SELECT m.file_id, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts_map m JOIN files_fts ON files_fts.rowid = m.fts_rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE m.file_id IN (SELECT value FROM json_each(?))
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   LIST SUBQUERY 1
   SCAN json_each VIRTUAL TABLE INDEX 1:
+  REUSE LIST SUBQUERY 1
+  SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 
 ### registry.(*Registry).backfillDefinitionSlice
 SELECT s.file_id, s.id, s.name, s.start_line, s.end_line, s.start_col, s.end_col FROM symbols s WHERE s.index_run_id = ? AND s.kind IN (?) AND s.file_id IN (SELECT value FROM json_each(?)) ORDER BY s.file_id, s.id
@@ -3023,10 +3024,10 @@ SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution, r.resol
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).mentionFiles
-SELECT f.path, f.language, gl_file_text(files_fts.content, ft.codec, ft.z) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND f.language IN (?) LIMIT ?
+SELECT f.path, f.language, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND f.language IN (?) LIMIT ?
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).namesLike
@@ -3054,8 +3055,8 @@ DELETE FROM defs_fts WHERE rowid IN (SELECT id FROM symbols WHERE file_id = ?)
 ### registry.(*Registry).reclaimChunk
 DELETE FROM files WHERE id = ?
   SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH file_blobs USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH edges USING COVERING INDEX idx_edges_evidence (evidence_file_id=?)
-  SEARCH file_text USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH file_import_targets USING PRIMARY KEY (file_id=?)
   SEARCH file_hashes USING PRIMARY KEY (file_id=?)
   SEARCH dep_file_out USING INTEGER PRIMARY KEY (rowid=?)
@@ -3518,14 +3519,6 @@ DELETE FROM coverage_imports WHERE index_run_id = ?
 DELETE FROM symbol_coverage WHERE index_run_id = ?
   SEARCH symbol_coverage USING COVERING INDEX idx_symbol_coverage_run (index_run_id=?)
 
-### registry.contentlessFileText
-SELECT (SELECT count(*) FROM sqlite_master WHERE name = 'files_fts_content'), (SELECT count(*) FROM sqlite_master WHERE name = 'file_text')
-  SCAN CONSTANT ROW
-  SCALAR SUBQUERY 1
-  SCAN sqlite_master
-  SCALAR SUBQUERY 2
-  SCAN sqlite_master
-
 ### registry.countRun
 SELECT (SELECT count(*) FROM files WHERE index_run_id = ?), (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind NOT IN ('file', 'heading')), (SELECT count(*) FROM edges_v WHERE index_run_id = ?), (SELECT count(*) FROM files WHERE index_run_id = ? AND (parse_status = 'failed' OR (parse_status = 'partial' AND (parse_error LIKE 'budget_exceeded%' OR parse_error LIKE 'stopped_early%')))), (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading')
   SCAN CONSTANT ROW
@@ -3570,8 +3563,8 @@ DELETE FROM edges WHERE (evidence_file_id = (SELECT id FROM files WHERE index_ru
 ### registry.deleteFileRows
 DELETE FROM files WHERE index_run_id = ? AND path = ?
   SEARCH files USING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+  SEARCH file_blobs USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH edges USING COVERING INDEX idx_edges_evidence (evidence_file_id=?)
-  SEARCH file_text USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH file_import_targets USING PRIMARY KEY (file_id=?)
   SEARCH file_hashes USING PRIMARY KEY (file_id=?)
   SEARCH dep_file_out USING INTEGER PRIMARY KEY (rowid=?)
@@ -3924,16 +3917,16 @@ DELETE FROM edges WHERE index_run_id = ? AND (src_id IN (SELECT value FROM json_
   CREATE BLOOM FILTER
 
 ### registry.inPlaceRows
+DELETE FROM file_blobs WHERE file_id = ?
+  SEARCH file_blobs USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.inPlaceRows
 DELETE FROM file_hashes WHERE file_id = ?
   SEARCH file_hashes USING PRIMARY KEY (file_id=?)
 
 ### registry.inPlaceRows
 DELETE FROM file_imports WHERE file_id = ?
   SEARCH file_imports USING COVERING INDEX sqlite_autoindex_file_imports_1 (file_id=?)
-
-### registry.inPlaceRows
-DELETE FROM file_text WHERE file_id = ?
-  SEARCH file_text USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.inPlaceRows
 DELETE FROM files_fts_map WHERE file_id = ?
@@ -4040,10 +4033,10 @@ SELECT name FROM pragma_index_info(?) ORDER BY seqno
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.keepGoCompilerEdges
-SELECT gl_file_text(files_fts.content, ft.codec, ft.z) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id WHERE m.file_id = ?
+SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id WHERE m.file_id = ?
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
 
 ### registry.keepGoCompilerEdges
 SELECT id, evidence_line FROM edges_v WHERE index_run_id = ? AND evidence_file = ? AND source = 'compiler' AND src_id NOT IN (SELECT value FROM json_each(?)) AND dst_id NOT IN (SELECT value FROM json_each(?))
@@ -4328,11 +4321,11 @@ SELECT count(*) FROM sqlite_schema WHERE type IN ('table', 'view') AND name = ?
   SCAN sqlite_schema
 
 ### registry.oracleScan
-SELECT f.path, COALESCE(x.path,''), COALESCE(gl_file_text(x.content, ft.codec, ft.z),''), COALESCE(x.expanded,'') FROM files_fts_map m JOIN files f ON f.id = m.file_id JOIN files_fts x ON x.rowid = m.fts_rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id WHERE f.index_run_id = ?1 ORDER BY 1, 2, 3, 4
+SELECT f.path, COALESCE(x.path,''), COALESCE(gl_file_blob(fb.zstd, fb.raw_len),''), COALESCE(x.expanded,'') FROM files_fts_map m JOIN files f ON f.id = m.file_id JOIN files_fts x ON x.rowid = m.fts_rowid LEFT JOIN file_blobs fb ON fb.file_id = m.file_id WHERE f.index_run_id = ?1 ORDER BY 1, 2, 3, 4
   SEARCH f USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
   SEARCH m USING COVERING INDEX idx_files_fts_map_file (file_id=?)
   SCAN x VIRTUAL TABLE INDEX 0:=
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
   USE TEMP B-TREE FOR LAST 3 TERMS OF ORDER BY
 
 ### registry.oracleScan
@@ -4399,10 +4392,6 @@ DELETE FROM files_fts WHERE rowid = ?
 SELECT 1 FROM defs_fts LIMIT 1
   SCAN defs_fts VIRTUAL TABLE INDEX 0:
 
-### registry.rewriteStoredFileTextTx
-UPDATE file_text SET codec = ?2, z = ?3 WHERE file_id = ?1
-  SEARCH file_text USING INTEGER PRIMARY KEY (rowid=?)
-
 ### registry.scanFileFigures
 SELECT id, language FROM files WHERE index_run_id = ?
   SEARCH files USING COVERING INDEX idx_files_lang (index_run_id=?)
@@ -4451,11 +4440,10 @@ SELECT file_id, resolution, COUNT(*), SUM(resolution_source = 'compiler') FROM s
   USE TEMP B-TREE FOR GROUP BY
 
 ### registry.storedFileTextChanges
-SELECT m.file_id, m.fts_rowid, f.path, gl_file_text(x.content, ft.codec, ft.z), x.path, x.content, x.expanded FROM files_fts_map m JOIN files f ON f.id = m.file_id JOIN files_fts x ON x.rowid = m.fts_rowid LEFT JOIN file_text ft ON ft.file_id = m.file_id ORDER BY m.fts_rowid
+SELECT m.file_id, m.fts_rowid, f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts_map m JOIN files f ON f.id = m.file_id JOIN file_blobs fb ON fb.file_id = m.file_id ORDER BY m.fts_rowid
   SCAN m
-  SCAN x VIRTUAL TABLE INDEX 0:=
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH ft USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.storedTextIsCurrent
 SELECT content_hash, EXISTS (SELECT 1 FROM files_fts_map WHERE file_id = ?1) FROM files WHERE id = ?1

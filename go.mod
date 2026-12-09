@@ -8,6 +8,7 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-git/go-git/v5 v5.19.3
 	github.com/google/jsonschema-go v0.4.3
+	github.com/klauspost/compress v1.20.4
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/odvcencio/gotreesitter v0.58.0
 	github.com/scip-code/scip/bindings/go/scip v0.10.0

@@ -9,41 +9,10 @@ import (
 	"testing"
 )
 
-func TestFileTextRoundTrip(t *testing.T) {
-	for _, s := range []string{"", "x", strings.Repeat("package p\nfunc F() {}\n", 500), "token=[REDACTED]\n", "héllo wörld \x00 end"} {
-		c, z, err := encodeFileText(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := decodeFileText(c, z)
-		if err != nil || got != s {
-			t.Fatalf("round trip of %d bytes: %v", len(s), err)
-		}
-	}
-}
-
-func TestFileTextSQLFunction(t *testing.T) {
-	ctx := context.Background()
-	reg, _ := newTestRegistry(t)
-	cases := []string{"", "short", strings.Repeat("func F() {}\n", 300)}
-	for _, s := range cases {
-		c, z, _ := encodeFileText(s)
-		var got string
-		if err := reg.db.QueryRowContext(ctx, `SELECT gl_file_text('fallback', ?, ?)`, c, z).Scan(&got); err != nil || got != s {
-			t.Fatalf("%q...: got %q err %v", s[:min(len(s), 8)], got, err)
-		}
-	}
-	var got string
-	if err := reg.db.QueryRowContext(ctx, `SELECT gl_file_text('fallback', NULL, NULL)`).Scan(&got); err != nil || got != "fallback" {
-		t.Fatalf("no file_text row must fall back to files_fts content: %q %v", got, err)
-	}
-}
-
-// TestCompressFileTextKeepsEveryReadAndSearch builds an index the old way,
-// reads it every way a reader can, converts it, and reads it again: nothing
-// may differ, writes after the conversion must land in file_text, and the
-// converted table must hold no text of its own.
-func TestCompressFileTextKeepsEveryReadAndSearch(t *testing.T) {
+// TestFileBlobsServeEveryRead writes an index and reads it every way a reader
+// can: every read is served from file_blobs, files_fts holds no text of its
+// own, and publishing a new revision takes the old one's blobs with it.
+func TestFileBlobsServeEveryRead(t *testing.T) {
 	ctx := context.Background()
 	r, _ := newTestRegistry(t)
 	run, err := r.BeginRun(ctx, "auto", "rev")
@@ -94,29 +63,30 @@ func TestCompressFileTextKeepsEveryReadAndSearch(t *testing.T) {
 		fmt.Fprintf(&b, "search2 %v %v\n", hits, err)
 		return b.String()
 	}
-	before := snapshot()
-	if !strings.Contains(before, "handleCallback") {
-		t.Fatalf("fixture is wrong:\n%s", before)
+	got := snapshot()
+	for _, want := range []string{
+		`a/pay.go|"package a\n\n` + "func handleCallback()",
+		`b/tiny.go|"package b\n"|<nil>`,
+		`empty.go|""|<nil>`,
+		"gomod [{go.mod module example.com/m",
+		"pay.go",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("reads lack %q:\n%s", want, got)
+		}
 	}
-	n, err := r.CompressFileText(ctx)
-	if err != nil || n != len(texts) {
-		t.Fatalf("CompressFileText = %d, %v; want %d files", n, err, len(texts))
-	}
-	if after := snapshot(); after != before {
-		t.Fatalf("reads changed after compressing\nbefore:\n%s\nafter:\n%s", before, after)
+	if strings.Contains(got, "error") {
+		t.Fatalf("a read failed:\n%s", got)
 	}
 	var shadow, rows int
-	if err := r.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE name='files_fts_content'), (SELECT count(*) FROM file_text)`).Scan(&shadow, &rows); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE name='files_fts_content'), (SELECT count(*) FROM file_blobs)`).Scan(&shadow, &rows); err != nil {
 		t.Fatal(err)
 	}
 	if shadow != 0 || rows != len(texts) {
-		t.Fatalf("files_fts_content tables %d (want 0), file_text rows %d (want %d)", shadow, rows, len(texts))
-	}
-	if n, err := r.CompressFileText(ctx); err != nil || n != 0 {
-		t.Fatalf("second CompressFileText = %d, %v; want a no-op", n, err)
+		t.Fatalf("files_fts_content tables %d (want 0), file_blobs rows %d (want %d)", shadow, rows, len(texts))
 	}
 
-	// A new revision after the conversion writes its text to file_text.
+	// A new revision writes its text to file_blobs.
 	run2, err := r.BeginRun(ctx, "auto", "rev2")
 	if err != nil {
 		t.Fatal(err)
@@ -138,15 +108,15 @@ func TestCompressFileTextKeepsEveryReadAndSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, err := r.FileContent(ctx, run2.ID, "c.go"); err != nil || got != "package c // newtoken\n" {
-		t.Fatalf("FileContent after conversion = %q, %v", got, err)
+		t.Fatalf("FileContent of the new revision = %q, %v", got, err)
 	}
 	hits, err := r.SearchFiles(ctx, "newtoken", 5)
 	if err != nil || len(hits) != 1 {
 		t.Fatalf("SearchFiles(newtoken) = %v, %v", hits, err)
 	}
 	// Publishing run2 removed run 1: its text and index rows go with it.
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM file_text`).Scan(&rows); err != nil || rows != 1 {
-		t.Fatalf("file_text rows after the old revision went = %d, %v; want 1", rows, err)
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM file_blobs`).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("file_blobs rows after the old revision went = %d, %v; want 1", rows, err)
 	}
 	var fts int
 	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM files_fts`).Scan(&fts); err != nil || fts != 1 {
@@ -154,14 +124,11 @@ func TestCompressFileTextKeepsEveryReadAndSearch(t *testing.T) {
 	}
 }
 
-// TestReplaceFileOnCompressedIndex: an incremental edit, by delete and in
-// place, replaces the file's text in file_text and leaves one row.
-func TestReplaceFileOnCompressedIndex(t *testing.T) {
+// TestReplaceFileRewritesFileBlob: an incremental edit, by delete and in
+// place, replaces the file's text in file_blobs and leaves one row.
+func TestReplaceFileRewritesFileBlob(t *testing.T) {
 	ctx := context.Background()
 	r, runID, _ := inplaceFixture(t)
-	if _, err := r.CompressFileText(ctx); err != nil {
-		t.Fatal(err)
-	}
 	for i, opts := range [][]ReplaceOption{{WithContent("package a // one\n")}, {WithStableIdentity(), WithContent("package a // two\n")}} {
 		syms := []model.Symbol{inplaceSym(-1, model.KindFunction, "Save", 3, 5, 1)}
 		if err := r.ReplaceFile(ctx, runID, &model.File{Path: "a.go", Language: "go", ContentHash: fmt.Sprint("a", i+2)}, syms, nil,
@@ -173,8 +140,8 @@ func TestReplaceFileOnCompressedIndex(t *testing.T) {
 			t.Fatalf("edit %d: FileContent = %q, %v; want %q", i, got, err, want)
 		}
 		var n int
-		if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM file_text`).Scan(&n); err != nil || n != 1 {
-			t.Fatalf("edit %d: file_text rows = %d, %v; want 1", i, n, err)
+		if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM file_blobs`).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("edit %d: file_blobs rows = %d, %v; want 1", i, n, err)
 		}
 	}
 }

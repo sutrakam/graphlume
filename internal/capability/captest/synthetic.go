@@ -495,5 +495,10 @@ func seedText(tb testing.TB, db *store.DB, spec SyntheticSpec, paths []string, f
 		if _, err := db.Writer().ExecContext(ctx, `INSERT INTO files_fts_map (fts_rowid, file_id) VALUES (?,?)`, rowid, fileIDs[paths[i]]); err != nil {
 			tb.Fatalf("map text of %s: %v", paths[i], err)
 		}
+		z, n, sum := store.EncodeFileBlob(text)
+		if _, err := db.Writer().ExecContext(ctx, `INSERT INTO file_blobs (file_id, zstd, raw_len, sha256) VALUES (?,?,?,?)`,
+			fileIDs[paths[i]], z, n, sum); err != nil {
+			tb.Fatalf("store text of %s: %v", paths[i], err)
+		}
 	}
 }

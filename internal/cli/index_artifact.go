@@ -1271,10 +1271,9 @@ func checkpointRedactedCandidate(ctx context.Context, db *store.DB) error {
 // local indexer does before it stores it (pipeline newSearchText):
 // security.RedactFile on files.path and the text, which suppresses a
 // secret-bearing file such as .env whole and masks credentials line by line
-// elsewhere, with the expanded identifiers recomputed from the result. Both
-// storage layouts are covered (files_fts with its content; contentless
-// files_fts with file_text), and the definition rows of a rewritten file are
-// rebuilt from its new text. As for symbol text, the scan is read-only and the
+// elsewhere, with the expanded identifiers recomputed from the result. The
+// text is read from and written to file_blobs, and the definition rows of a
+// rewritten file are rebuilt from its new text. As for symbol text, the scan is read-only and the
 // candidate is opened for writing only when a file's text must change.
 func redactCandidateFileText(ctx context.Context, path string) error {
 	var changes []registry.StoredFileText
@@ -1354,30 +1353,18 @@ func checkSchemaObjects(ctx context.Context, db *store.DB) error {
 	if err != nil {
 		return err
 	}
-	// storage.file_text: compressed rebuilds files_fts contentless
-	// (registry.CompressFileText); an index built that way is this build's
-	// too, so its definitions are accepted beside the default ones.
-	if _, err := registry.New(fresh).CompressFileText(ctx); err != nil {
-		return err
-	}
-	compressed, err := schemaObjects(ctx, fresh)
-	if err != nil {
-		return err
-	}
 	have, err := schemaObjects(ctx, db)
 	if err != nil {
 		return err
 	}
 	for key, sqlText := range have {
 		wantSQL, known := want[key]
-		altSQL, altKnown := compressed[key]
-		if !known && !altKnown {
+		if !known {
 			return fmt.Errorf("refusing the artifact: it contains %s, which this build does not create", key)
 		}
 		executable := strings.HasPrefix(key, "trigger ") || strings.HasPrefix(key, "view ") ||
 			strings.Contains(strings.ToUpper(sqlText), "VIRTUAL")
-		matches := (known && normSQL(sqlText) == normSQL(wantSQL)) || (altKnown && normSQL(sqlText) == normSQL(altSQL))
-		if executable && !matches {
+		if executable && normSQL(sqlText) != normSQL(wantSQL) {
 			return fmt.Errorf("refusing the artifact: %s differs from this build's definition", key)
 		}
 	}

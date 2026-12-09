@@ -136,8 +136,9 @@ func letterDigitRuns(s string) []string {
 // ExpandIdentifiers builds the text stored in the FTS `expanded` column: every
 // identifier in src as its CodeTokens, de-duplicated across src.
 //
-// The original text is indexed separately so snippet() still returns real
-// source rather than this derived form.
+// The original text is indexed separately (its own column), so phrases match
+// where words are adjacent in the source; the text itself is kept in
+// file_blobs.
 func ExpandIdentifiers(src string) string {
 	seen := make(map[string]struct{})
 	var parts []string

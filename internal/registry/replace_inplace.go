@@ -202,7 +202,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	}
 	keptJSON := jsonIDs(kept)
 	affectedJSON, changedJSON, goneJSON := jsonIDs(affected), jsonIDs(changed), jsonIDs(gone)
-	// The file's stored text (files_fts, its map row, file_text) stays when the
+	// The file's stored text (files_fts, its map row, file_blobs) stays when the
 	// file's bytes are the ones it was stored from: a file read again only for
 	// its event edges (pipeline withEventRereads) is unchanged on disk, and
 	// deleting and re-tokenising its text bought nothing. Kept only when the
@@ -221,7 +221,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		steps = append(steps,
 			sqlStep{"delete fts rows", `DELETE FROM files_fts WHERE rowid IN (SELECT fts_rowid FROM files_fts_map WHERE file_id = ?)`, []any{fileID}},
 			sqlStep{"delete fts map", `DELETE FROM files_fts_map WHERE file_id = ?`, []any{fileID}},
-			sqlStep{"delete file text", `DELETE FROM file_text WHERE file_id = ?`, []any{fileID}},
+			sqlStep{"delete file text", `DELETE FROM file_blobs WHERE file_id = ?`, []any{fileID}},
 		)
 	}
 	steps = append(steps, []sqlStep{
@@ -466,8 +466,8 @@ func keepGoCompilerEdges(ctx context.Context, tx *sql.Tx, runID, fileID int64, p
 	affected []int64) ([]int64, error) {
 	var old string
 	err := tx.QueryRowContext(ctx, `
-		SELECT gl_file_text(files_fts.content, ft.codec, ft.z) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		 LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		 JOIN file_blobs fb ON fb.file_id = m.file_id
 		 WHERE m.file_id = ?`, fileID).Scan(&old)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

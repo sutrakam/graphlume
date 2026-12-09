@@ -72,10 +72,6 @@ type Writer struct {
 	failed error
 	closed bool
 
-	// compressText: files_fts is contentless, so each file's text is also
-	// written, compressed, to file_text.
-	compressText bool
-
 	// inFile is set between BeginFile and CommitFile. While it is set, rotate
 	// does not commit: a savepoint cannot span a commit, so the batch boundary
 	// has to wait for the file boundary. Files are tens of rows, so the
@@ -96,7 +92,7 @@ type writerStmts struct {
 	ensureSource *sql.Stmt
 	knownNames   map[string]struct{}
 	ftsMap       *sql.Stmt
-	fileText     *sql.Stmt
+	fileBlob     *sql.Stmt
 	defs         *sql.Stmt
 	ref          *sql.Stmt
 	imp          *sql.Stmt
@@ -128,13 +124,7 @@ func (r *Registry) NewWriter(ctx context.Context, runID int64) (*Writer, error) 
 	if committed == 1 {
 		return nil, fmt.Errorf("registry: writer for run %d: run is committed and is not writable", runID)
 	}
-	// A contentless files_fts keeps no text of its own, so the text goes to
-	// file_text; an inline one is read back from files_fts and needs no copy.
-	compress, err := contentlessFileText(ctx, r.db)
-	if err != nil {
-		return nil, fmt.Errorf("registry: writer for run %d: %w", runID, err)
-	}
-	return &Writer{reg: r, runID: runID, max: r.batchSize, maxAge: time.Duration(batchMaxAge.Load()), compressText: compress}, nil
+	return &Writer{reg: r, runID: runID, max: r.batchSize, maxAge: time.Duration(batchMaxAge.Load())}, nil
 }
 
 // RunID reports the staging run this Writer targets.
@@ -258,7 +248,8 @@ func (w *Writer) AddEdge(ctx context.Context, e *model.Edge) (int64, error) {
 
 // IndexFileText populates the full-text search rows for a file.
 //
-// content is stored verbatim so snippet() returns real source. The `expanded`
+// content is indexed by files_fts (contentless) and stored once, compressed,
+// in file_blobs, so a snippet shows real source. The `expanded`
 // column holds search.ExpandIdentifiers(content), which is what lets a query
 // for "callback" find handleCallback: FTS5's unicode61 tokenizer treats an
 // identifier as one opaque token, so without the expansion a bare-word query —
@@ -290,21 +281,17 @@ func (w *Writer) IndexExpandedFileText(ctx context.Context, fileID int64, path, 
 	if err != nil {
 		return w.fail(fmt.Errorf("registry: index text for %q: read rowid: %w", path, err))
 	}
-	// files_fts is a plain (non external-content) FTS5 table, so nothing links
+	// files_fts is a contentless FTS5 table, so nothing links
 	// its rowid back to a real file. That is what files_fts_map is for, and it
 	// must be written in the same transaction or a crash between the two leaves
 	// an unattributable search hit.
 	if _, err := w.exec(ctx, w.st.ftsMap, rowid, fileID); err != nil {
 		return w.fail(fmt.Errorf("registry: map fts row for %q: %w", path, err))
 	}
-	if w.compressText {
-		codec, z, err := encodeFileText(content)
-		if err != nil {
-			return w.fail(fmt.Errorf("registry: compress text of %q: %w", path, err))
-		}
-		if _, err := w.exec(ctx, w.st.fileText, fileID, codec, z); err != nil {
-			return w.fail(fmt.Errorf("registry: store text of %q: %w", path, err))
-		}
+	// files_fts keeps no text: the text is stored once, in file_blobs.
+	z, n, sum := store.EncodeFileBlob(content)
+	if _, err := w.exec(ctx, w.st.fileBlob, fileID, z, n, sum); err != nil {
+		return w.fail(fmt.Errorf("registry: store text of %q: %w", path, err))
 	}
 	return w.rotate(ctx)
 }
@@ -584,7 +571,7 @@ func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 	if err := prep(&st.ftsMap, `INSERT INTO files_fts_map (fts_rowid, file_id) VALUES (?,?)`); err != nil {
 		return nil, err
 	}
-	if err := prep(&st.fileText, `INSERT OR REPLACE INTO file_text (file_id, codec, z) VALUES (?,?,?)`); err != nil {
+	if err := prep(&st.fileBlob, fileBlobSQL); err != nil {
 		return nil, err
 	}
 	if err := prep(&st.defs, insertDefSQL); err != nil {

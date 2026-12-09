@@ -717,10 +717,10 @@ func (r *Registry) IdentifierMentions(ctx context.Context, runID int64, name str
 		return nil, false, nil
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?

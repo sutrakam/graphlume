@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
@@ -20,7 +19,7 @@ import (
 // A file's searchable text is redacted before it is stored on every local
 // index (pipeline newSearchText: security.RedactFile). A pulled index was
 // written elsewhere and is not trusted to have done the same, so pull redacts
-// the stored text again, in either storage layout, before it is installed:
+// the stored text again (file_blobs and files_fts) before it is installed:
 // otherwise search, excerpts and outline would serve a credential the local
 // indexer never keeps.
 
@@ -60,28 +59,15 @@ func secretTextRepo(t *testing.T) string {
 	return root
 }
 
-// compressStoredText moves the candidate to storage.file_text: compressed
-// (files_fts contentless, the text in file_text).
-func compressStoredText(db *store.DB) {
-	if _, err := registry.New(db).CompressFileText(context.Background()); err != nil {
-		panic(err)
-	}
-}
-
-// setStoredText replaces a file's stored text, in whichever layout the
-// candidate has, as an indexer that did not redact would have written it.
-func setStoredText(db *store.DB, path, text string, codec int) {
+// setStoredText replaces a file's stored text as an indexer that did not
+// redact would have written it.
+func setStoredText(db *store.DB, path, text string) {
 	ctx := context.Background()
 	var fileID, rowid int64
 	if err := db.QueryRowContext(ctx, `
 		SELECT m.file_id, m.fts_rowid FROM files_fts_map m JOIN files f ON f.id = m.file_id
 		 WHERE f.path = ?`, path).Scan(&fileID, &rowid); err != nil {
 		panic(fmt.Sprintf("%s has no stored text: %v", path, err))
-	}
-	var contentless int
-	if err := db.QueryRowContext(ctx,
-		`SELECT count(*) = 0 FROM sqlite_master WHERE name = 'files_fts_content'`).Scan(&contentless); err != nil {
-		panic(err)
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM files_fts WHERE rowid = ?`, rowid); err != nil {
 		panic(err)
@@ -90,19 +76,9 @@ func setStoredText(db *store.DB, path, text string, codec int) {
 		rowid, path, text, search.ExpandIdentifiers(text)); err != nil {
 		panic(err)
 	}
-	if contentless == 0 {
-		return
-	}
-	z := []byte(text)
-	if codec == store.FileTextFlate {
-		c, enc, err := store.EncodeFileText(text)
-		if err != nil || c != store.FileTextFlate {
-			panic(fmt.Sprintf("want flate text for %s, got codec %d: %v", path, c, err))
-		}
-		z = enc
-	}
-	if _, err := db.ExecContext(ctx, `INSERT OR REPLACE INTO file_text (file_id, codec, z) VALUES (?,?,?)`,
-		fileID, codec, z); err != nil {
+	z, n, sum := store.EncodeFileBlob(text)
+	if _, err := db.ExecContext(ctx, `INSERT OR REPLACE INTO file_blobs (file_id, zstd, raw_len, sha256) VALUES (?,?,?,?)`,
+		fileID, z, n, sum); err != nil {
 		panic(err)
 	}
 }
@@ -124,15 +100,10 @@ func setDefinitionText(db *store.DB) {
 	}
 }
 
-func plantFileTextSecrets(compressed bool) func(db *store.DB) {
-	return func(db *store.DB) {
-		if compressed {
-			compressStoredText(db)
-		}
-		setStoredText(db, "shop.go", pulledShopText, store.FileTextFlate)
-		setStoredText(db, "config/secrets.yaml", pulledEnvText, store.FileTextRaw)
-		setDefinitionText(db)
-	}
+func plantFileTextSecrets(db *store.DB) {
+	setStoredText(db, "shop.go", pulledShopText)
+	setStoredText(db, "config/secrets.yaml", pulledEnvText)
+	setDefinitionText(db)
 }
 
 // ftsMatches counts the rows of an FTS5 table a phrase matches.
@@ -147,11 +118,10 @@ func storedText(t *testing.T, db *store.DB, path string) string {
 	t.Helper()
 	var text sql.NullString
 	err := db.QueryRow(`
-		SELECT gl_file_text(x.content, ft.codec, ft.z)
+		SELECT gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts_map m
 		  JOIN files f ON f.id = m.file_id
-		  JOIN files_fts x ON x.rowid = m.fts_rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		 WHERE f.path = ?`, path).Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("%s has no stored text", path)
@@ -160,7 +130,7 @@ func storedText(t *testing.T, db *store.DB, path string) string {
 	return text.String
 }
 
-func assertNoFileTextSecret(t *testing.T, root string, compressed bool) {
+func assertNoFileTextSecret(t *testing.T, root string) {
 	t.Helper()
 	dbPath := filepath.Join(root, IndexDir, IndexFile)
 	db, err := openReadOnly(context.Background(), dbPath)
@@ -169,8 +139,8 @@ func assertNoFileTextSecret(t *testing.T, root string, compressed bool) {
 
 	var shadow int
 	must(t, db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'files_fts_content'`).Scan(&shadow))
-	if got := shadow == 0; got != compressed {
-		t.Fatalf("the installed index changed layout: contentless=%v, want %v", got, compressed)
+	if shadow != 0 {
+		t.Fatal("the installed index keeps a copy of the text in files_fts")
 	}
 
 	shop := storedText(t, db, "shop.go")
@@ -211,43 +181,30 @@ func assertNoFileTextSecret(t *testing.T, root string, compressed bool) {
 	}
 }
 
-var storedTextLayouts = []struct {
-	name       string
-	compressed bool
-}{{"inline", false}, {"compressed", true}}
-
 func TestIndexPullRedactsStoredFileText(t *testing.T) {
-	for _, l := range storedTextLayouts {
-		t.Run(l.name, func(t *testing.T) {
-			gh := installFakeGH(t)
-			root := secretTextRepo(t)
-			sha := headOf(t, root)
-			dir := exportTo(t, root)
-			resign(t, dir, plantFileTextSecrets(l.compressed))
-			gh.serve(t, sha, 7, zipOfExport(t, dir), false)
+	gh := installFakeGH(t)
+	root := secretTextRepo(t)
+	sha := headOf(t, root)
+	dir := exportTo(t, root)
+	resign(t, dir, plantFileTextSecrets)
+	gh.serve(t, sha, 7, zipOfExport(t, dir), false)
 
-			other := cloneOf(t, root)
-			if out, err := run(t, other, "index", "pull", "--repo", "acme/shop"); err != nil {
-				t.Fatalf("pull: %v\n%s", err, out)
-			}
-			assertNoFileTextSecret(t, other, l.compressed)
-		})
+	other := cloneOf(t, root)
+	if out, err := run(t, other, "index", "pull", "--repo", "acme/shop"); err != nil {
+		t.Fatalf("pull: %v\n%s", err, out)
 	}
+	assertNoFileTextSecret(t, other)
 }
 
 func TestSnapshotPullRedactsStoredFileText(t *testing.T) {
 	skipWithoutGitOrSh(t)
-	for _, l := range storedTextLayouts {
-		t.Run(l.name, func(t *testing.T) {
-			root := secretTextRepo(t)
-			snap := snapshotOf(t, root, plantFileTextSecrets(l.compressed))
-			clone := cloneOf(t, root)
-			if out, err := run(t, clone, "snapshot", "pull", "--from", snap); err != nil {
-				t.Fatalf("pull: %v\n%s", err, out)
-			}
-			assertNoFileTextSecret(t, clone, l.compressed)
-		})
+	root := secretTextRepo(t)
+	snap := snapshotOf(t, root, plantFileTextSecrets)
+	clone := cloneOf(t, root)
+	if out, err := run(t, clone, "snapshot", "pull", "--from", snap); err != nil {
+		t.Fatalf("pull: %v\n%s", err, out)
 	}
+	assertNoFileTextSecret(t, clone)
 }
 
 // A candidate the local indexer wrote (its secrets file already suppressed) has
@@ -256,39 +213,31 @@ func TestSnapshotPullRedactsStoredFileText(t *testing.T) {
 // machine's stamp (index_stamp), written as the checked index is installed.
 func TestSnapshotPullLeavesRedactedFileTextUntouched(t *testing.T) {
 	skipWithoutGitOrSh(t)
-	for _, l := range storedTextLayouts {
-		t.Run(l.name, func(t *testing.T) {
-			root := secretTextRepo(t)
-			snap := snapshotOf(t, root, func(db *store.DB) {
-				if l.compressed {
-					compressStoredText(db)
-				}
-			})
-			dir, _ := unpackSnapshot(t, snap)
-			want := rowDigest(t, filepath.Join(dir, indexArtifactDB))
-			clone := cloneOf(t, root)
-			if out, err := run(t, clone, "snapshot", "pull", "--from", snap); err != nil {
-				t.Fatalf("pull: %v\n%s", err, out)
-			}
-			installed := filepath.Join(clone, IndexDir, IndexFile)
-			if _, err := os.Stat(installed + "-wal"); err == nil {
-				t.Error("pull left a write-ahead log beside the installed index")
-			}
-			if got := rowDigest(t, installed); got != want {
-				t.Error("pull rewrote a candidate that had nothing to redact")
-			}
-			// The fixture exercises each redaction a stored text can carry:
-			// a masked configuration value, a credential and a suppressed file.
-			db, err := openReadOnly(context.Background(), installed)
-			must(t, err)
-			defer func() { _ = db.Close() }()
-			if app := storedText(t, db, "app.yaml"); !strings.Contains(app, "[REDACTED:") {
-				t.Errorf("app.yaml was stored unredacted:\n%s", app)
-			}
-			if s := storedText(t, db, "config/secrets.yaml"); !strings.Contains(s, "suppressed in full") {
-				t.Errorf("config/secrets.yaml was stored unsuppressed:\n%s", s)
-			}
-		})
+	root := secretTextRepo(t)
+	snap := snapshotOf(t, root, func(*store.DB) {})
+	dir, _ := unpackSnapshot(t, snap)
+	want := rowDigest(t, filepath.Join(dir, indexArtifactDB))
+	clone := cloneOf(t, root)
+	if out, err := run(t, clone, "snapshot", "pull", "--from", snap); err != nil {
+		t.Fatalf("pull: %v\n%s", err, out)
+	}
+	installed := filepath.Join(clone, IndexDir, IndexFile)
+	if _, err := os.Stat(installed + "-wal"); err == nil {
+		t.Error("pull left a write-ahead log beside the installed index")
+	}
+	if got := rowDigest(t, installed); got != want {
+		t.Error("pull rewrote a candidate that had nothing to redact")
+	}
+	// The fixture exercises each redaction a stored text can carry:
+	// a masked configuration value, a credential and a suppressed file.
+	db, err := openReadOnly(context.Background(), installed)
+	must(t, err)
+	defer func() { _ = db.Close() }()
+	if app := storedText(t, db, "app.yaml"); !strings.Contains(app, "[REDACTED:") {
+		t.Errorf("app.yaml was stored unredacted:\n%s", app)
+	}
+	if s := storedText(t, db, "config/secrets.yaml"); !strings.Contains(s, "suppressed in full") {
+		t.Errorf("config/secrets.yaml was stored unsuppressed:\n%s", s)
 	}
 }
 

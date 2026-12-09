@@ -267,7 +267,7 @@ func (r *Registry) replaceFileTx(
 			if _, err := st.ftsMap.ExecContext(ctx, rowid, fileID); err != nil {
 				return fmt.Errorf("registry: ReplaceFile %q: map fts row: %w", file.Path, err)
 			}
-			if err := storeFileText(ctx, tx, st, fileID, o.content); err != nil {
+			if err := storeFileBlob(ctx, st.fileBlob, fileID, o.content); err != nil {
 				return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 			}
 		}

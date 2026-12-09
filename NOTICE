@@ -28,6 +28,7 @@ This product depends on, but does not redistribute source from, the following:
   github.com/spf13/cobra                Apache-2.0
   github.com/go-git/go-git              Apache-2.0
   github.com/fsnotify/fsnotify          BSD-3-Clause
+  github.com/klauspost/compress         BSD-3-Clause
   go.opentelemetry.io/otel              Apache-2.0
 
 Compiler-backed indexers (scip-java, scip-typescript, scip-python, scip-go,

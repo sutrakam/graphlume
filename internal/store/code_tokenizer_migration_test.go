@@ -7,7 +7,7 @@ import (
 )
 
 // TestSearchIndexHasNoStemming: a new index tokenizes its full-text tables
-// without porter stemming, and files_fts keeps its default (inline) layout.
+// without porter stemming, and files_fts keeps no text (0032_file_blobs).
 func TestSearchIndexHasNoStemming(t *testing.T) {
 	ctx := context.Background()
 	db, err := Open(ctx, Options{})
@@ -31,8 +31,8 @@ func TestSearchIndexHasNoStemming(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name = 'files_fts_content'`).Scan(&inline); err != nil {
 		t.Fatal(err)
 	}
-	if inline != 1 {
-		t.Error("files_fts lost its inline layout")
+	if inline != 0 {
+		t.Error("files_fts keeps a copy of the text")
 	}
 }
 
@@ -87,7 +87,9 @@ func TestCodeTokenizerMigrationKeepsText(t *testing.T) {
 				}
 			}
 
-			t.Cleanup(WithMigrationsForTesting(EmbeddedMigrations()))
+			// Up to this step only: 0032_file_blobs changes the layout again.
+			t.Cleanup(WithMigrationsForTesting(EmbeddedMigrations())) // onlyMigrations reads the full list
+			onlyMigrations(t, step)
 			if _, err := Migrate(ctx, db.DB, fixedClock()); err != nil {
 				t.Fatalf("upgrade: %v", err)
 			}
