@@ -21,15 +21,18 @@ $repo = "sutrakam/graphlume"
 # Get-Release <url> <file>: up to four attempts, so one dropped connection does
 # not end the install. Invoke-WebRequest in Windows PowerShell 5.1 cannot
 # resume, so each attempt starts the file again; an HTTP 404 (no such tag or
-# asset) is not retried. Whatever arrives is checked against SHA256SUMS.
-function Get-Release([string]$Url, [string]$OutFile) {
+# asset) is not retried. With -AllowMissing a 404 returns $false instead of
+# throwing, for optional assets such as the sigstore bundle. Whatever arrives
+# is checked against SHA256SUMS.
+function Get-Release([string]$Url, [string]$OutFile, [switch]$AllowMissing) {
     for ($attempt = 1; ; $attempt++) {
         try {
             Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $OutFile
-            return
+            return $true
         } catch {
             $status = $null
             if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+            if ($status -eq 404 -and $AllowMissing) { return $false }
             if ($status -eq 404 -or $attempt -ge 4) {
                 throw "could not download ${Url}: $($_.Exception.Message)"
             }
@@ -114,14 +117,19 @@ try {
     $gh = Get-Command gh -ErrorAction SilentlyContinue
     if ($cosign) {
         $bundle = Join-Path $tmp "SHA256SUMS.sigstore.json"
-        Get-Release "$base/SHA256SUMS.sigstore.json" $bundle
-        Write-Host "verifying the signature on SHA256SUMS (cosign)"
-        $ErrorActionPreference = "Continue"
-        & $cosign.Source verify-blob --bundle $bundle --certificate-identity $identity --certificate-oidc-issuer $issuer (Join-Path $tmp "SHA256SUMS")
-        $rc = $LASTEXITCODE
-        $ErrorActionPreference = "Stop"
-        if ($rc -ne 0) { throw "the signature on SHA256SUMS does not verify; do not use this download" }
-        $provenance = "signature on SHA256SUMS verified with cosign ($identity)"
+        # A release with no bundle is checked by gh below, or by the checksum
+        # alone, as install.sh does.
+        if (-not (Get-Release "$base/SHA256SUMS.sigstore.json" $bundle -AllowMissing)) {
+            Write-Warning "$Version has no SHA256SUMS.sigstore.json; the signature on SHA256SUMS is not checked; checksum only"
+        } else {
+            Write-Host "verifying the signature on SHA256SUMS (cosign)"
+            $ErrorActionPreference = "Continue"
+            & $cosign.Source verify-blob --bundle $bundle --certificate-identity $identity --certificate-oidc-issuer $issuer (Join-Path $tmp "SHA256SUMS")
+            $rc = $LASTEXITCODE
+            $ErrorActionPreference = "Stop"
+            if ($rc -ne 0) { throw "the signature on SHA256SUMS does not verify; do not use this download" }
+            $provenance = "signature on SHA256SUMS verified with cosign ($identity)"
+        }
     }
     if (-not $provenance -and $gh -and (Test-GhVersion $gh.Source)) {
         $ErrorActionPreference = "Continue"

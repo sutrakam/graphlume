@@ -875,3 +875,27 @@ func TestInstallPS1VerifiesProvenanceLikeInstallSh(t *testing.T) {
 		t.Error("install.ps1 must verify provenance after the checksum and before Expand-Archive")
 	}
 }
+
+// A release without a sigstore bundle (a 404 on SHA256SUMS.sigstore.json)
+// warns and falls back to the checksum check, as install.sh does, instead of
+// stopping the install. The bundle fetch asks Get-Release to allow a 404.
+func TestInstallPS1MissingBundleWarns(t *testing.T) {
+	ps := repoFile(t, "install.ps1")
+	for _, want := range []string{
+		"[switch]$AllowMissing",
+		"if ($status -eq 404 -and $AllowMissing) { return $false }",
+		`Get-Release "$base/SHA256SUMS.sigstore.json" $bundle -AllowMissing`,
+		"has no SHA256SUMS.sigstore.json; the signature on SHA256SUMS is not checked; checksum only",
+	} {
+		if !strings.Contains(ps, want) {
+			t.Errorf("install.ps1 lacks %s", want)
+		}
+	}
+	// The warning belongs to the missing-bundle branch, before the gh check
+	// that runs next when no cosign signature was verified.
+	iWarn := strings.Index(ps, "has no SHA256SUMS.sigstore.json")
+	iGh := strings.Index(ps, "$gh.Source auth status")
+	if iWarn < 0 || iGh < 0 || iWarn >= iGh {
+		t.Error("install.ps1 must warn about the missing bundle before the gh provenance check")
+	}
+}
