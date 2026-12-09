@@ -68,6 +68,9 @@ type IncrementalStats struct {
 	Deleted   int64
 	Unchanged int64
 	Symbols   int64
+	// FilesFromCache is how many changed files' parse results came from the
+	// parse cache instead of a parse.
+	FilesFromCache int64
 	// DefinitionsBackfilled is how many functions and methods were given
 	// definition text because the index was built before it was stored.
 	DefinitionsBackfilled int64
@@ -365,6 +368,9 @@ func skipReason(d fs.Discovered) string {
 // IncrementalOptions configures an incremental pass.
 type IncrementalOptions struct {
 	Parsers parse.Registry
+	// ParseCache, when set, answers a changed file whose content was parsed
+	// before (a branch switch back) without parsing it. See Options.ParseCache.
+	ParseCache ParseCache
 	// Resolve runs reference resolution for the changed files (and any caller
 	// references un-resolved by their replacement) immediately after indexing,
 	// restoring call edges across the graph.
@@ -423,7 +429,7 @@ func Incremental(
 	walker *fs.Walker,
 	changes []FileChange,
 	opts IncrementalOptions,
-) (_ IncrementalStats, retErr error) {
+) (retStats IncrementalStats, retErr error) {
 	var stats IncrementalStats
 	defer reg.MarkMutated(ctx, runID)
 
@@ -451,6 +457,11 @@ func Incremental(
 	if parsers == nil {
 		parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
 	}
+	parsers, cached := withParseCache(parsers, opts.ParseCache)
+	defer func() {
+		cached.flush()
+		retStats.FilesFromCache = cached.fromCache()
+	}()
 
 	// A changed index.capture re-extracts every file, and is recorded on the
 	// run once no change is left to apply. See capture.go.
@@ -1015,6 +1026,8 @@ type RefreshOptions struct {
 	// DiffOptions.
 	Rehash  bool
 	Parsers parse.Registry
+	// ParseCache is passed to Incremental; see IncrementalOptions.ParseCache.
+	ParseCache ParseCache
 	// Root is the repository root directory, passed to Incremental.
 	Root string
 	// Now is the wall clock, injectable for tests. It must be the clock file
@@ -1124,7 +1137,7 @@ func Refresh(
 		}
 	}
 	incOpts := IncrementalOptions{
-		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
+		Parsers: opts.Parsers, ParseCache: opts.ParseCache, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
 		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope,
 		GoTypes: opts.GoTypes, ShouldYield: opts.ShouldYield,
 	}

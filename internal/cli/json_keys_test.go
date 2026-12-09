@@ -163,6 +163,7 @@ var jsonKeySkipped = map[string]string{
 	"ui export":             "drives the portal runtime",
 	"ui stop":               "drives the portal runtime",
 	"semantic enable":       "downloads the embedding model",
+	"semantic embed":        "needs semantic search on, which downloads the model; its document is semantic.JobProgress, checked by TestEmbedJobJSONKeysAreSnakeCase",
 	"scip pull":             "downloads from the repository's CI through the GitHub CLI",
 	"scip import":           "needs a .scip file, which only a compiler-backed indexer writes",
 	"index pull":            "downloads an index from a remote",

@@ -41,6 +41,13 @@ type StorageUserConfig struct {
 	// once, zstd-compressed, in file_blobs, and files_fts keeps no copy
 	// (migration 0032).
 	FileText string `yaml:"file_text,omitempty"`
+
+	// Shared (default on) keeps the indexes built for a repository's commits
+	// in one store under ~/.graphlume/stores, shared by its worktrees and its
+	// clones with the same origin, and starts a new checkout's index from
+	// the nearest one. false keeps every index in its checkout only.
+	// GRAPHLUME_SHARED_STORE wins over it.
+	Shared *bool `yaml:"shared,omitempty"`
 }
 
 // BatchMaxAgeDuration is BatchMaxAge as a duration; 0 when unset or invalid

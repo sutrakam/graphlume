@@ -15,6 +15,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 )
 
 // The cleanup engine. A project's footprint is a fixed list of parts; every
@@ -479,12 +480,20 @@ func cleanProjectIndex(root, _ string, dryRun bool) ([]string, error) {
 	} else if err != nil {
 		return nil, fmt.Errorf("look at %s: %w", p, err)
 	}
+	// The shared store the checkout points at is kept: the repository's
+	// other worktrees and clones start from it. clean --everything removes
+	// it with ~/.graphlume.
+	ptr, shared := sharedstore.ReadPointer(root)
 	if !dryRun {
 		if err := os.RemoveAll(p); err != nil {
 			return nil, fmt.Errorf("remove %s: %w", p, err)
 		}
 	}
-	return []string{fmt.Sprintf("Removed %s directory", IndexDir)}, nil
+	acts := []string{fmt.Sprintf("Removed %s directory", IndexDir)}
+	if shared {
+		acts = append(acts, "The shared index store "+ptr.Dir+" stays: other checkouts of this repository start from it (clean --everything removes it)")
+	}
+	return acts, nil
 }
 
 func cleanProjectCache(root, _ string, dryRun bool) ([]string, error) {

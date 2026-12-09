@@ -12,6 +12,21 @@ import (
 	"testing"
 )
 
+// TestBuildIdentityIsTheGolden: the identity a build reports is the golden
+// the guard test keeps current, plus the probe salt of a probe build.
+func TestBuildIdentityIsTheGolden(t *testing.T) {
+	want, err := os.ReadFile("sources.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := BuildIdentity(); got != string(want)+probeSalt {
+		t.Errorf("BuildIdentity() = %q, want the golden %q", got, want)
+	}
+	if !strings.Contains(BuildIdentity(), Describe()) {
+		t.Error("BuildIdentity() does not carry the per-language versions")
+	}
+}
+
 func TestOfIsSharedPlusLanguage(t *testing.T) {
 	if got := Of("go"); !strings.HasPrefix(got, Shared+".") {
 		t.Errorf("Of(go) = %q, want it to start with %q", got, Shared+".")
@@ -86,7 +101,9 @@ func sourcesHash(t *testing.T) string {
 // GRAPHLUME_UPDATE_EXTRACTVER=1 go test ./internal/extractver/.
 func TestVersionsMoveWithTheExtractors(t *testing.T) {
 	got := sourcesHash(t) + "\n" + Describe() + "\n"
-	golden := filepath.Join("testdata", "sources.golden")
+	// The golden sits beside the package, not in testdata: it is also what
+	// the build embeds as its extractor identity (identity.go).
+	golden := "sources.golden"
 	if os.Getenv("GRAPHLUME_UPDATE_EXTRACTVER") == "1" {
 		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
