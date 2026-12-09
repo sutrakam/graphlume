@@ -155,6 +155,9 @@ func WithWorkers(n int) Option {
 // Walker discovers indexable files beneath a repository root. It is safe for
 // concurrent use and holds no state between calls to Walk.
 type Walker struct {
+	// capture carries only index.capture, for Captures.
+	capture config.Config
+
 	// deferHash makes inspect read only the head of each file; see
 	// WithDeferredHash.
 	deferHash bool
@@ -242,6 +245,7 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		w.maxFileSize = cfg.MaxFileBytes
 	}
 	w.includeDataDumps = cfg.IncludeDataDumps
+	w.capture = config.Config{Capture: cfg.Capture}
 
 	include := cfg.Include
 	if len(include) == 0 {
@@ -399,6 +403,10 @@ func (w *Walker) Root() string { return w.root }
 // be given the same one and a skipped file can be recorded with the limit it
 // exceeded.
 func (w *Walker) MaxFileSize() int64 { return w.maxFileSize }
+
+// Captures reports whether index.capture keeps the named family of nodes and
+// edges (config.CaptureFields, config.CaptureIO).
+func (w *Walker) Captures(group string) bool { return w.capture.CaptureEnabled(group) }
 
 // Walk discovers every indexable file beneath the root.
 //

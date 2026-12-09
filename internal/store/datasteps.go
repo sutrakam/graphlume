@@ -16,6 +16,7 @@ import (
 var dataSteps = map[string]func(ctx context.Context, tx *sql.Tx) error{
 	"redact_symbol_text": redactStoredSymbolText,
 	"name_fold":          backfillNameFold,
+	"code_tokenizer":     rebuildFilesFTSAsCode,
 }
 
 // backfillNameFold folds every stored symbol name into name_fold. Rows are

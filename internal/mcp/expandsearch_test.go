@@ -65,7 +65,7 @@ func TestSearchExpandFindsAgentExpansionLeads(t *testing.T) {
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seedExpansion(seeded))
 	text, res := answer(t, fs.sess, "search", map[string]any{
-		"query": "card", "expand": []string{"settle", "processor", "OR", "card"},
+		"query": "card", "expand": []string{"settle", "settles", "processor", "OR", "card"},
 	})
 	if res.IsError {
 		t.Fatalf("search with expand failed:\n%s", text)
@@ -105,7 +105,7 @@ func TestSearchExpandFindsAgentExpansionLeads(t *testing.T) {
 			t.Errorf("structured expansion lead %+v: want discovery_mode agent_expansion and its matched terms", it)
 		}
 	}
-	if !strings.Contains(text, "Ignored 2 of 4 expand terms") {
+	if !strings.Contains(text, "Ignored 2 of 5 expand terms") {
 		t.Errorf("no note says which expand terms were dropped:\n%s", text)
 	}
 

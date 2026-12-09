@@ -102,6 +102,7 @@ func (s *IncrementalStats) add(o IncrementalStats) {
 	s.Unchanged += o.Unchanged
 	s.Symbols += o.Symbols
 	s.CompilerProofRestored += o.CompilerProofRestored
+	s.CompilerProofProjects += o.CompilerProofProjects
 	s.ReResolved += o.ReResolved
 	s.IdentityFallbacks += o.IdentityFallbacks
 	s.SummaryCutoffs += o.SummaryCutoffs
