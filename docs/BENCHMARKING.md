@@ -317,6 +317,34 @@ never drained on a 1,262-file Go repository and the threshold *was* the peak;
 and `MaxInFlightBytes` does not bound memory despite having said so — it bounds
 admission, while the drain threshold bounds memory.
 
+### Storage and update cost over several repositories
+
+`scripts/bench/multirepo.sh` measures what the storage work is judged by, on a
+list of local repositories:
+
+```bash
+go build -o /tmp/gl ./cmd/graphlume
+scripts/bench/multirepo.sh --bin /tmp/gl repos.txt    # [--edits 20] [--out bench/results]
+```
+
+`repos.txt` holds one git repository per line, optionally followed by the file
+(relative to that repository) to edit; blank lines and `#` lines are skipped.
+Each repository is copied into a scratch directory and indexed there, with a
+scratch `HOME` and offline, so the listed ones are never touched. For each it
+records:
+
+| Column | What it is |
+|---|---|
+| `full_s`, `full_MB` | `init -q`, then `index --full`: wall time and peak RSS |
+| `update_p50_ms`, `update_p95_ms` | 20 times: append one definition to one file, then `index`; nearest-rank p50 and p95 of the wall time, process start included |
+| `upd_MB` | the highest peak RSS over those updates |
+| `db_MB` | `.graphlume/index.db` after the updates |
+
+It prints a table and writes `bench/results/bench-<date>.json`, which names each
+repository by its directory name only and keeps every update's time. A storage
+change commits the run before and after it; the first baseline is in
+`bench/results/`.
+
 ---
 
 ## 5. Agent benchmark
