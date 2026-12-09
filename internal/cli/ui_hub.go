@@ -243,12 +243,31 @@ func ensureAttached(ctx stdctx.Context, g *Global, home string) (uihub.Project, 
 	}
 	p, ok := findByRoot(ps, root)
 	if !ok {
+		// The same repository, moved: offer to keep its ID and attachment
+		// rather than register a second project.
+		if c := rebindCandidate(ctx, home, root); c != nil {
+			if stdinIsTerminal() {
+				_ = offerRebind(ctx, home, root, c, os.Stdin, os.Stderr)
+			} else {
+				_, _ = fmt.Fprintf(os.Stderr, "This repository looks like project %s, whose directory %s is gone: 'graphlume ui relocate %s %s' keeps its ID.\n",
+					c.ID, c.RootPath, uihub.ShellQuote(c.ID), uihub.ShellQuote(root))
+			}
+			if ps, err = cat.Load(); err != nil {
+				return uihub.Project{}, err
+			}
+			p, ok = findByRoot(ps, root)
+		}
+	}
+	if !ok {
+		origin, rc := repoIdentity(ctx, root)
 		if err := multirepo.RegisterProject(ctx, home, multirepo.ProjectEntry{
-			Name:     g.Config().ProjectName,
-			RootPath: root,
-			DBPath:   dbPath,
-			LockPath: filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
-			Mode:     "single_repo",
+			Name:       g.Config().ProjectName,
+			RootPath:   root,
+			DBPath:     dbPath,
+			LockPath:   filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
+			Mode:       "single_repo",
+			Origin:     origin,
+			RootCommit: rc,
 		}); err != nil {
 			return uihub.Project{}, fmt.Errorf("register %s: %w", root, err)
 		}

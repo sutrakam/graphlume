@@ -183,7 +183,7 @@ anything from another origin, so it works offline on a machine with no Node.`,
 	cmd.Flags().BoolVarP(&background, "background", "d", false,
 		"kept for compatibility: the hub runs in the background unless --foreground")
 	_ = cmd.Flags().MarkDeprecated("background", "the hub runs in the background by default; drop the flag, or use --foreground to serve in this terminal")
-	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g), newUIProjectsCmd(g), newUIAttachCmd(g), newUIDetachCmd(g))
+	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g), newUIProjectsCmd(g), newUIAttachCmd(g), newUIDetachCmd(g), newUIRelocateCmd(g))
 
 	return cmd
 }

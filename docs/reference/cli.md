@@ -4996,6 +4996,7 @@ minutes.
 | `ui projects` | every registered repository: ID, name, attached or available, indexed or not, last indexed, languages, path (`--attached`, `--available`, `--json`) |
 | `ui attach [id\|path\|name]` | add an indexed repository to the hub; with no argument at a terminal, pick from a list. A name two repositories share is refused: use the ID |
 | `ui detach <id\|path\|name>` | remove it from the hub; its index and registry entry are untouched |
+| `ui relocate <id> <newpath>` | point a project at its new directory after a move; keeps its ID and attachment. `ui` at a new path offers this when the origin and first commit match a project whose directory is gone |
 | `ui stop` | stop the hub: it is asked to shut down (SIGTERM) and killed only if it has not within about five seconds; its run entry and token file are removed. The attached list is kept for the next `graphlume ui`. With `--json`: `{"stopped":[pid…],"failed":[{"pid","error"}],"attached":[id…]}` |
 
 The attached list is `~/.graphlume/hub.json`; the registry
