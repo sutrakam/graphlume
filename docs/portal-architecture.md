@@ -39,6 +39,7 @@ GET  /p/<id>/api/v1/source?path&from&to   numbered lines of one file from the in
 GET  /api/v1/hub            health: name, hub: true, version, pid, authorised (never the token)
 GET  /login?code=…          trades a one-time code for the session cookie
 GET  /api/v1/hub/projects   registry joined with hub.json, fresh each time (session)
+GET  /api/v1/hub/search?q&limit   the search tool asked of every attached project, at most six at a time through the runtime pool, merged by reciprocal rank fusion (k=60); each project's count or refusal code under projects (session)
 POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
 POST /api/v1/hub/clean/plan             preview what a cleanup would remove (token required; 404 when cleanup is off)
 POST /api/v1/hub/clean/apply            remove what the preview listed (token required; 404 when cleanup is off)

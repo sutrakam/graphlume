@@ -85,6 +85,7 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("POST /api/v1/hub/stop", s.stop)
 	mux.HandleFunc("GET /login", s.login)
 	mux.HandleFunc("GET /api/v1/hub/projects", s.read(s.list))
+	mux.HandleFunc("GET /api/v1/hub/search", s.read(s.search))
 	mux.HandleFunc("POST /api/v1/hub/projects/{id}", s.attach)
 	mux.HandleFunc("DELETE /api/v1/hub/projects/{id}", s.detach)
 	mux.HandleFunc("GET /api/v1/hub/clean", s.read(s.cleanInventory))
