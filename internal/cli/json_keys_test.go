@@ -75,7 +75,7 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("accuracy"), r("agent"), r("api"), r("arch"), r("arch adr"), r("blindspots"),
 		r("bus-factor"), r("callees", "callees", "updateStatus"), r("callers", "callers", "updateStatus"),
 		r("ci check", "ci", "check", "--base", "HEAD"), r("communities"),
-		r("compile", "compile", "change updateStatus"), r("config"), r("context", "context", "change updateStatus"),
+		r("compile", "compile", "change updateStatus"), r("config"), r("config validate", "config", "validate"), r("context", "context", "change updateStatus"),
 		r("db"), r("db table", "db", "table", "transactions"), r("dead-code"),
 		r("deps"), r("deps lookup", "deps", "lookup", "left-pad"), r("deps status"),
 		r("diff", "diff", "--from", "1", "--to", "1"), r("discover"), r("docs"), r("doctor"), r("enrich"), r("enrich status"),
@@ -163,6 +163,7 @@ var jsonKeySkipped = map[string]string{
 	"indexers install":      "downloads indexers; its document is checked by TestIndexersInstallJSONKeys",
 	"events topic":          "the fixture has no event topic to name",
 	"setup":                 "writes agent configuration in the user's home directory",
+	"clean":                 "a --json refusal unless --list or --dry-run; both documents are checked by TestCleanListJSON and TestCleanDryRunJSON",
 }
 
 // jsonDataKeys are keys that are data rather than field names: they are

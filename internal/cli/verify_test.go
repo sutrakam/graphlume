@@ -132,8 +132,8 @@ func TestVerifyWithoutAContractSaysScopeWasNotChecked(t *testing.T) {
 	root := seedVerifyRepo(t)
 
 	out, err := run(t, root, "verify", "--changed", "store.go")
-	if code := exitCodeOf(err); code != 2 {
-		t.Fatalf("exit = %d, want 2 (unverified)\n%s", code, out)
+	if code := exitCodeOf(err); code != 3 {
+		t.Fatalf("exit = %d, want 3 (unverified)\n%s", code, out)
 	}
 	if !strings.Contains(out, "No contract scope was supplied") {
 		t.Errorf("the report does not say scope drift was not checked:\n%s", out)

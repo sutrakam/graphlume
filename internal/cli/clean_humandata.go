@@ -47,7 +47,7 @@ func humanDataIn(metaDir string) (invariants int, lessons int) {
 
 // confirmHumanDataLoss guards a project clean that removes the index of
 // projects holding invariants or lessons. At a terminal it asks; without one
-// it refuses, since --force was not given. ok is false when the clean must
+// it refuses, since --yes was not given. ok is false when the clean must
 // not go ahead; err is set when it was refused rather than declined.
 func confirmHumanDataLoss(out io.Writer, in io.Reader, targets []cleanTarget, interactive bool) (ok bool, err error) {
 	var inv, les int
@@ -65,7 +65,7 @@ func confirmHumanDataLoss(out io.Writer, in io.Reader, targets []cleanTarget, in
 	what := fmt.Sprintf("This removes %d invariant(s) and %d lesson(s).", inv, les)
 	if !interactive {
 		return false, errors.New(what + " No terminal to ask on: run `graphlume invariant export --out FILE` to keep the invariants, " +
-			"then run it again with --force, or keep the index with --keep index")
+			"then run it again with --yes, or keep the index with --keep index")
 	}
 	u := NewUI(out)
 	u.Warn("Save the invariants first with `graphlume invariant export --out FILE`, or keep the index with --keep index.")

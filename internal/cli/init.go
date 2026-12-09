@@ -37,9 +37,12 @@ func newInitCmd(g *Global) *cobra.Command {
 		noSemantic   bool
 		assumeYes    bool
 		allowBuild   bool
+		dryRun       bool
+		planOnly     bool
 		localOnly    bool
 		profileFlag  string
 		ide          string
+		clientFlag   []string
 	)
 	cmd := &cobra.Command{
 		Use:   "init",
@@ -98,6 +101,17 @@ func newInitCmd(g *Global) *cobra.Command {
 			if cmd.Flags().Changed("hook") && !withClaude {
 				return fmt.Errorf("%w: --hook needs --claude: it chooses how the hook --claude registers runs", errInvalidArgument)
 			}
+			if len(clientFlag) > 0 {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return err
+				}
+				if err := checkOnlyClients(home, g.cfg.RepoRoot, clientFlag); err != nil {
+					return err
+				}
+				// Naming a client is asking for it to be registered.
+				withAgents = true
+			}
 			switch ide {
 			case "":
 			case "all":
@@ -107,7 +121,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				withAgents = true
 			default:
 				return fmt.Errorf("%w: --ide %q: the only value is all (every supported client detected on this machine, as --agents); "+
-					"for one client, run 'graphlume install --only <client>'", errInvalidArgument, ide)
+					"for named clients, use --client <name>", errInvalidArgument, ide)
 			}
 			wizard := withAll
 			if withAll {
@@ -139,6 +153,17 @@ func newInitCmd(g *Global) *cobra.Command {
 				return err
 			}
 
+			if planOnly {
+				return runIndexPlan(ctx, cmd.OutOrStdout(), g)
+			}
+			if dryRun {
+				return runInitDryRun(cmd.OutOrStdout(), g.JSON, initPlan{
+					root: cfg.RepoRoot, force: force, index: withIndex, agents: withAgents, rules: withRules,
+					hooks: withHooks, claude: withClaude, hookMode: hookMode, indexers: withIndexers,
+					semantic: withSemantic || (wizard && !noSemantic), profile: profileFlag,
+					localOnly: localOnly, clients: clientFlag, auditLogPath: filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"),
+				})
+			}
 			if err := os.MkdirAll(dir, 0o750); err != nil {
 				return fmt.Errorf("create %s: %w", dir, err)
 			}
@@ -447,7 +472,7 @@ func newInitCmd(g *Global) *cobra.Command {
 						Command: "graphlume",
 						Args:    serverArgs,
 					}
-					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, nil)
+					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, clientFlag)
 					if doc != nil {
 						doc["agents"] = results
 					}
@@ -536,6 +561,10 @@ func newInitCmd(g *Global) *cobra.Command {
 				spin.Stop()
 			}
 
+			if err := tagConfigSchema(cfg.RepoRoot); err != nil {
+				g.Log().Warn("add the schema comment to "+config.RepoConfigName, "error", err)
+			}
+
 			if !setupRan {
 				setupHints(ctx, g, out)
 			}
@@ -564,6 +593,8 @@ func newInitCmd(g *Global) *cobra.Command {
 		},
 	}
 
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print every file init would write and every hook it would install, and write nothing")
+	cmd.Flags().BoolVar(&planOnly, "plan", false, "walk only and report what indexing this repository would cover and cost (languages with proof tier, indexers found or missing, largest excluded trees, time, memory and size estimates), and write nothing")
 	cmd.Flags().BoolVar(&force, "force", false, "recreate the index if it already exists")
 	cmd.Flags().BoolVar(&g.keepNested, "keep-nested", false, keepNestedHelp)
 	cmd.Flags().BoolVar(&withAll, "all", false, "run full onboarding wizard (guided compiler indexer setup, index, resolve, register agents, inject rules)")
@@ -571,14 +602,16 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withAgents, "agents", false, "auto-register MCP server with detected coding agents")
 	cmd.Flags().StringVar(&hookMode, "hook", hookModeCommand, "with --claude: how the PreToolUse hook runs; mcp asks the running graphlume server instead of starting a process per tool call (needs a Claude Code that runs mcp_tool PreToolUse hooks; not yet verified against one)")
 	cmd.Flags().BoolVar(&withClaude, "claude", false, "register GraphLume's PreToolUse hook in this project's .claude/settings.json (other hooks are kept), write a default .graphlume/pipeline.toml, and ignore .graphlume/tee/ in .gitignore and .claudeignore; not part of --all")
+	cmd.Flags().StringSliceVar(&clientFlag, "client", nil, "register the MCP server only in the named clients (e.g. --client cursor,claude-code); implies --agents")
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
+	_ = cmd.Flags().MarkDeprecated("ide", "use --agents, or --client <name>")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
 	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search and embed the index, without asking (the flag is the consent); a build without the built-in model takes it from --model-dir or GRAPHLUME_MODEL_MIRROR, verified first (on an existing repository, run \"graphlume semantic enable\" instead)")
 	cmd.Flags().BoolVar(&withHooks, "hooks", false, "install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background (implied by --all)")
 	cmd.Flags().BoolVar(&noHooks, "no-hooks", false, "with --all, do everything except installing git hooks")
 	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
-	cmd.Flags().BoolVar(&assumeYes, "yes", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
+	cmd.Flags().BoolVarP(&assumeYes, "yes", "y", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")

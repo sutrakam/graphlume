@@ -224,7 +224,7 @@ func hookChecks(ctx context.Context, home, root string, lookPath func(string) (s
 			unreadable = path + ": " + err.Error()
 			continue
 		}
-		// The SessionStart hook `setup --hooks` writes runs graphlume at
+		// The SessionStart hook `setup --session-hook` writes runs graphlume at
 		// every session start, so it is checked like the PreToolUse one.
 		starts, _ := claudeconfig.SessionStartHooks(data)
 		for _, h := range starts {

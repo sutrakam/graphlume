@@ -436,6 +436,7 @@ func newInstallCmd(g *Global) *cobra.Command {
 		links       bool
 		profileFlag string
 		onlyClients []string
+		clientFlag  []string
 		noAgentsMD  bool
 		noRules     bool
 		localOnly   bool
@@ -498,6 +499,7 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 				return nil
 			}
 
+			onlyClients = pickClients(cmd, clientFlag, onlyClients, "only")
 			if err := checkOnlyClients(home, root, onlyClients); err != nil {
 				return err
 			}
@@ -535,7 +537,9 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 	cmd.Flags().BoolVar(&list, "list", false, "list every supported agent, whether it is detected, and manual steps for the rest")
 	cmd.Flags().BoolVar(&links, "links", false, "display 1-click install deep links for Cursor, VS Code, Windsurf and LM Studio")
 	cmd.Flags().StringVar(&profileFlag, "profile", "", "MCP profile to configure for agents (minimal, standard, full, compact/frontdoor)")
-	cmd.Flags().StringSliceVar(&onlyClients, "only", nil, "install only for specific clients (e.g. --only claude-code, --only cursor)")
+	cmd.Flags().StringSliceVar(&clientFlag, "client", nil, "install only for specific clients (e.g. --client claude-code, --client cursor)")
+	cmd.Flags().StringSliceVar(&onlyClients, "only", nil, "deprecated alias for --client")
+	_ = cmd.Flags().MarkDeprecated("only", "use --client")
 	cmd.Flags().BoolVar(&noAgentsMD, "no-agents-md", false, "skip creating or updating AGENTS.md when --rules is specified")
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")

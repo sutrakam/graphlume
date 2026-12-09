@@ -212,7 +212,7 @@ func waitEnrichment(cmd *cobra.Command, dir string, timeout time.Duration) error
 	for {
 		if timeout > 0 && time.Now().After(deadline) {
 			_, _ = fmt.Fprintf(out, "Still running after %s: %s\n", timeout, enrichSummary(s, true))
-			return &ExitCodeError{Code: 2, Silent: true}
+			return &ExitCodeError{Code: exitCodeOperational, Legacy: 2, Silent: true}
 		}
 		select {
 		case <-cmd.Context().Done():

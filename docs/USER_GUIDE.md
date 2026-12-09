@@ -142,10 +142,12 @@ graphlume init --all
 | `--index` | Run initial indexing and symbol resolution passes |
 | `--indexers` | Walk through the compiler indexers detected languages need before indexing (implied by `--all`) |
 | `--agents` | Auto-register the MCP server with detected coding agents |
-| `--ide <all>` | Alias for `--agents` when set to `all` |
+| `--client <name>` | Register only these clients when `--agents` runs, for example `--client claude-code` (`--ide` is a deprecated alias) |
 | `--rules` | Inject agent guidance into `AGENTS.md` / `.cursorrules` |
 | `--hooks` / `--no-hooks` | Install GraphLume's git hooks (`--hooks` is implied by `--all`; `--no-hooks` skips them) |
 | `--semantic` / `--no-semantic` | Turn on semantic search without a question, or leave it out of `--all` |
+| `--dry-run` | Print every file and git hook init would write, and write nothing |
+| `--plan` | Report what indexing would cover (languages, indexers, exclusions, cost) and write nothing |
 | `--claude` | Register GraphLume's `PreToolUse` hook in `.claude/settings.json` (not part of `--all`) |
 | `--hook <mode>` | With `--claude`: how the `PreToolUse` hook runs (`command` or `mcp`) |
 | `--local` / `--project-scope` | Write only project-scoped agent configs (`.mcp.json`, `.cursor/mcp.json`, …), nothing in your home directory |
@@ -228,14 +230,14 @@ graphlume install               # write it
 
 | Flag | What it does |
 |---|---|
-| `--only <client>` | Only these clients, for example `--only claude-code` or `--only cursor` |
+| `--client <name>` | Only these clients, for example `--client claude-code` or `--client cursor` (`--only` is a deprecated alias) |
 | `--local` | Only project-scoped configs |
 | `--links` | Print one-click install links for Cursor, VS Code, Windsurf and LM Studio |
 | `--create` | Write every supported client's config, even where the client is not installed |
 | `--profile <name>` | The MCP profile to register |
 | `--no-rules` | Do not touch `AGENTS.md` or instruction files |
 
-`graphlume setup` does the setup and the registration in one pass, with the `minimal` profile by default. Add `--hooks` to also install a Claude Code SessionStart hook that shows the agent the guidance at every session start and after compaction.
+`graphlume setup` does the setup and the registration in one pass, with the `minimal` profile by default. Add `--session-hook` to also install a Claude Code SessionStart hook that shows the agent the guidance at every session start and after compaction.
 
 ### Several projects on one machine
 
@@ -738,7 +740,7 @@ WHO HAS CONTEXT ON THIS CODE
 | Command | Finds | Useful flags |
 |---|---|---|
 | `arch` | Violations of the architecture declared in `.graphlume.yml` | `--crossings`, `--fail-on high` |
-| `policy check` | Violations of the `policy:` rules, for a branch | `--base`, `--out` (exits 2 on an error-severity violation) |
+| `policy check` | Violations of the `policy:` rules, for a branch | `--base`, `--out` (exits 1 on an error-severity violation) |
 | `blindspots` | Unresolved calls, untested critical code, unmapped endpoints, orphan tables, missing config, unparsed files | `--kind`, `--fail-on` |
 | `dead-code` | Definitions nothing calls or references, graded | `--all`, `--include-exported`, `--path` |
 | `hotspots` | Files that change often relative to their size | `--commits`, `--include-tests` |
@@ -968,7 +970,7 @@ graphlume init && graphlume index && graphlume resolve
 graphlume ci check --base origin/main --format sarif --out graphlume.sarif --fail-on-violations
 ```
 
-`ci check` writes `markdown`, `sarif` or `json`, and exits 2 on an architecture violation or an error-severity policy violation. See [CI/CD gates](operations/ci-cd-gates.md).
+`ci check` writes `markdown`, `sarif` or `json`, and exits 1 on an architecture violation or an error-severity policy violation. See [CI/CD gates](operations/ci-cd-gates.md).
 
 ---
 
@@ -1064,7 +1066,7 @@ graphlume clean
 | `clean` | This project's `.graphlume/` directory |
 | `clean --agents` | GraphLume's registration from every detected agent |
 | `clean --hooks` | GraphLume's git hook blocks in this repository |
-| `uninstall` | Everything on this machine: processes, agent registrations, `~/.graphlume` and every registered project (same as `clean --all`) |
+| `uninstall` | Everything on this machine: processes, agent registrations, `~/.graphlume` and every registered project (same as `clean --everything`) |
 | `uninstall --self` | All of the above, and the binary |
 
 `clean --explain` describes every file GraphLume creates and how to recover each one.

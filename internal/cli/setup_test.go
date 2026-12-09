@@ -113,3 +113,42 @@ func TestSetupJSONIsOneDocumentWithIndexAndRules(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupSessionHookFlag(t *testing.T) {
+	run := func(args ...string) (string, string, error) {
+		cmd := newSetupCmd(&Global{Project: t.TempDir()})
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(append([]string{"--dry-run", "--no-index", "--no-rules"}, args...))
+		err := cmd.Execute()
+		return out.String(), errOut.String(), err
+	}
+	const want = "Would add a SessionStart hook"
+
+	out, errOut, err := run("--session-hook")
+	if err != nil || !bytes.Contains([]byte(out), []byte(want)) {
+		t.Fatalf("--session-hook: err=%v out=%s", err, out)
+	}
+	if bytes.Contains([]byte(errOut), []byte("deprecated")) {
+		t.Errorf("--session-hook must not warn, got %q", errOut)
+	}
+
+	out, errOut, err = run("--hooks")
+	if err != nil || !bytes.Contains([]byte(out), []byte(want)) {
+		t.Fatalf("--hooks alias: err=%v out=%s", err, out)
+	}
+	// cobra prints the deprecation notice on the command's out stream.
+	if !bytes.Contains([]byte(out+errOut), []byte("use --session-hook")) {
+		t.Errorf("--hooks must warn and name --session-hook, got %q", out+errOut)
+	}
+
+	out, _, err = run("--hooks", "--session-hook")
+	if err != nil || !bytes.Contains([]byte(out), []byte(want)) {
+		t.Fatalf("both flags: err=%v out=%s", err, out)
+	}
+
+	if f := newSetupCmd(&Global{}).Flags().Lookup("hooks"); f == nil || !f.Hidden {
+		t.Errorf("--hooks must stay as a hidden deprecated alias")
+	}
+}

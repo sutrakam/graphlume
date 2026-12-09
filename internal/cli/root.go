@@ -39,6 +39,9 @@ var (
 
 // Global holds flags shared by every command.
 type Global struct {
+	// ExitCodes, set by --exit-codes, selects the legacy exit codes.
+	ExitCodes string
+
 	// keepNested, set by --keep-nested on init and index, keeps the indexes
 	// of sub-folders this index covers. nestedAfterResolve makes the index
 	// step leave them for init to remove once resolution has finished too;
@@ -63,6 +66,9 @@ type Global struct {
 	Verbose      bool
 	Quiet        bool
 	Project      string
+	// cleanLegacyProject holds a --project value that clean reads as a
+	// registered project (its former meaning); see newCleanCmd.
+	cleanLegacyProject string
 	// Workspace, set by --workspace on the commands that walk the
 	// repository, narrows the index to one monorepo workspace.
 	Workspace string
@@ -208,6 +214,9 @@ QUICK START:
 			// (termsafe.go). Execute installs it already; this covers a root
 			// run with writers of its own (tests, the agent server).
 			guardCommandOutput(cmd)
+			if err := checkExitCodesFlag(g.ExitCodes); err != nil {
+				return err
+			}
 			// A command run as root would leave ~/.graphlume and the index
 			// root-owned (rootguard.go).
 			if err := refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, cmd.CommandPath()); err != nil {
@@ -233,6 +242,7 @@ QUICK START:
 
 	pf := root.PersistentFlags()
 	pf.BoolVar(&g.JSON, "json", false, "emit machine-readable JSON on stdout")
+	pf.StringVar(&g.ExitCodes, "exit-codes", "", "set to legacy to restore the exit codes used before the 0/1/2/3/4 convention (one release)")
 	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
 	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
 	pf.StringVar(&g.Project, "project", "", "project root (default: current directory)")
@@ -434,6 +444,15 @@ func (g *Global) setup(cmd *cobra.Command) error {
 		g.log = slog.New(observe.WithTrace(newHumanLogHandler(cmd.ErrOrStderr(), observe.Level(level))))
 	}
 
+	// clean used to take its own --project (a registered project's id or
+	// name). A value that is no directory is that old use: hand it to clean
+	// as a registered project instead of failing on it as a root.
+	if cmd.Name() == "clean" && g.Project != "" {
+		if fi, err := os.Stat(g.Project); err != nil || !fi.IsDir() {
+			g.cleanLegacyProject, g.Project = g.Project, ""
+		}
+	}
+
 	root := g.Project
 	if root == "" {
 		wd, err := os.Getwd()
@@ -545,7 +564,8 @@ func clampRepoBuildFlag(cmd *cobra.Command, r security.Restrictions) error {
 // setup, and policy explain prints documentation.
 func configTolerant(cmd *cobra.Command) bool {
 	switch cmd.CommandPath() {
-	case "graphlume status", "graphlume doctor", "graphlume policy explain", "graphlume version":
+	case "graphlume status", "graphlume doctor", "graphlume policy explain", "graphlume version",
+		"graphlume config validate":
 		return true
 	}
 	return false
@@ -632,9 +652,10 @@ func classed(class, err error) error {
 	return &classedError{class: class, err: err}
 }
 
-// errNoIndex is the error of a command run before 'graphlume init'.
+// errNoIndex is the error of a command run before 'graphlume init --all',
+// which creates the index and fills it.
 func errNoIndex(dbPath string) error {
-	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath))
+	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init --all' first", dbPath))
 }
 
 // jsonErrorCode is the code of err's --json error document: invalid_argument,
@@ -686,6 +707,8 @@ func writeJSONError(w io.Writer, err error) {
 // only untested part of a gate whose entire job is to fail correctly.
 type ExitCodeError struct {
 	Code int
+	// Legacy is the code --exit-codes=legacy restores; 0 means Code.
+	Legacy int
 	// Silent is set when the command already printed its report. The code is
 	// the message at that point, and an "error:" line beneath a rendered report
 	// reads as a malfunction rather than a verdict.
@@ -806,6 +829,8 @@ func executeRootJSON(ctx context.Context, root *cobra.Command, argsJSON bool, st
 		defer usageHint(stderr, ran, err)
 		asJSON, _ := root.PersistentFlags().GetBool("json")
 		asJSON = asJSON || argsJSON
+		exitCodes, _ := root.PersistentFlags().GetString("exit-codes")
+		legacy := exitCodes == exitCodesLegacy
 		var ec *ExitCodeError
 		if errors.As(err, &ec) {
 			if !ec.Silent {
@@ -814,7 +839,7 @@ func executeRootJSON(ctx context.Context, root *cobra.Command, argsJSON bool, st
 					writeJSONError(stdout, err)
 				}
 			}
-			return ec.Code
+			return exitFor(err, legacy)
 		}
 		// Ctrl-C reaches a command as a cancelled context, and its error as
 		// "...: context canceled": say it was stopped, not that it failed.
@@ -839,7 +864,7 @@ func executeRootJSON(ctx context.Context, root *cobra.Command, argsJSON bool, st
 		if asJSON {
 			writeJSONError(stdout, err)
 		}
-		return 1
+		return exitFor(err, legacy)
 	}
 	return 0
 }

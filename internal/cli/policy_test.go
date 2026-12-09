@@ -83,8 +83,8 @@ func TestPolicyBlastRadiusFailsOverTheBoundAndPassesUnderIt(t *testing.T) {
 
 	r.setConfig(t, "policy:\n  max_blast_radius: {symbols: 0}\n")
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1")
-	if code != 2 {
-		t.Fatalf("a diff with dependants must break a bound of 0 symbols (exit 2), got %d\n%s", code, out)
+	if code != 1 {
+		t.Fatalf("a diff with dependants must break a bound of 0 symbols (exit 1), got %d\n%s", code, out)
 	}
 	for _, want := range []string{"graphlume.policy.max-blast-radius", "over the bound of 0", "svc/repo.go", "ERROR"} {
 		if !strings.Contains(out, want) {
@@ -102,7 +102,7 @@ func TestPolicyBlastRadiusFailsOverTheBoundAndPassesUnderIt(t *testing.T) {
 
 	// The files bound is checked on its own.
 	r.setConfig(t, "policy:\n  max_blast_radius: {files: 0}\n")
-	if out, code = exitCode(t, r.root, "policy", "check", "--base", "HEAD~1"); code != 2 {
+	if out, code = exitCode(t, r.root, "policy", "check", "--base", "HEAD~1"); code != 1 {
 		t.Fatalf("files: 0 must fail, got %d\n%s", code, out)
 	}
 }
@@ -172,7 +172,7 @@ func TestPolicyNoNewCyclesReportsACycleTheChangeCloses(t *testing.T) {
 	r.setConfig(t, "policy:\n  no_new_cycles: {level: package}\n")
 
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1")
-	if code != 2 {
+	if code != 1 {
 		t.Fatalf("a cycle closed by a changed file must fail, got exit %d\n%s", code, out)
 	}
 	for _, want := range []string{
@@ -195,7 +195,7 @@ func TestPolicyNoNewCyclesReportsACycleTheChangeCloses(t *testing.T) {
 
 	r.setConfig(t, "policy:\n  no_new_cycles: {level: file}\n")
 	out, code = exitCode(t, r.root, "policy", "check", "--base", "HEAD~1")
-	if code != 2 || !strings.Contains(out, "b/b.go -> a/a.go -> b/b.go") {
+	if code != 1 || !strings.Contains(out, "b/b.go -> a/a.go -> b/b.go") {
 		t.Fatalf("file level: exit %d\n%s", code, out)
 	}
 }
@@ -277,8 +277,8 @@ func TestPolicyArchitectureRuleCountsViolationsAtItsSeverity(t *testing.T) {
 
 	r.setConfig(t, archBlock+"policy:\n  architecture: {severity: error}\n")
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1")
-	if code != 2 {
-		t.Fatalf("an architecture violation at severity error must exit 2, got %d\n%s", code, out)
+	if code != 1 {
+		t.Fatalf("an architecture violation at severity error must exit 1, got %d\n%s", code, out)
 	}
 	for _, want := range []string{"graphlume.policy.architecture", "controllers-go-through-services", "CallbackController.java"} {
 		if !strings.Contains(out, want) {
@@ -329,7 +329,7 @@ func TestPolicyContractsFailsOnTheListedKinds(t *testing.T) {
 
 	r.setConfig(t, "policy:\n  contracts: {estate: ci/estate.yml, fail_on: [method_mismatch]}\n")
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1")
-	if code != 2 {
+	if code != 1 {
 		t.Fatalf("a client calling DELETE on a GET-only route must fail, got %d\n%s", code, out)
 	}
 	for _, want := range []string{"graphlume.policy.contracts", "method_mismatch", "src/orders.ts:20", "internal/http/routes.go"} {
@@ -395,7 +395,7 @@ func TestPolicySARIFIsValidAndCarriesRuleIDsAndALocation(t *testing.T) {
 
 	sarifPath := filepath.Join(t.TempDir(), "policy.sarif")
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1", "--format", "sarif", "--out", sarifPath)
-	if code != 2 {
+	if code != 1 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	raw, err := os.ReadFile(sarifPath)
@@ -504,8 +504,8 @@ func TestCICheckAppliesThePolicy(t *testing.T) {
 	}
 
 	out, code = exitCode(t, r.root, "ci", "check", "--base", "HEAD~1", "--fail-on-violations")
-	if code != 2 {
-		t.Fatalf("ci check --fail-on-violations must exit 2 on an error-severity policy violation, got %d\n%s", code, out)
+	if code != 1 {
+		t.Fatalf("ci check --fail-on-violations must exit 1 on an error-severity policy violation, got %d\n%s", code, out)
 	}
 
 	out, code = exitCode(t, r.root, "ci", "check", "--base", "HEAD~1", "--format", "sarif")
@@ -530,7 +530,7 @@ func TestCICheckPolicyArchitectureSeverityOverridesTheLegacyGate(t *testing.T) {
 	r := archPolicyRepo(t)
 
 	r.setConfig(t, archBlock)
-	if out, code := exitCode(t, r.root, "ci", "check", "--base", "HEAD~1", "--fail-on-violations"); code != 2 {
+	if out, code := exitCode(t, r.root, "ci", "check", "--base", "HEAD~1", "--fail-on-violations"); code != 1 {
 		t.Fatalf("the existing gate must still fail on architecture violations, got %d\n%s", code, out)
 	}
 
@@ -553,7 +553,7 @@ func TestPolicyForbidEdgeAndAcyclicPackagesInSARIF(t *testing.T) {
 		"  acyclic_packages: {severity: warning}\n")
 
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1", "--format", "sarif")
-	if code != 2 {
+	if code != 1 {
 		t.Fatalf("a forbidden edge must fail the check, got exit %d\n%s", code, out)
 	}
 	var log struct {

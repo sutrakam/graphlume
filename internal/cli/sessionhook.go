@@ -29,7 +29,7 @@ func installSessionHook(root string, dryRun bool) (path string, changed bool, er
 	switch {
 	case readErr == nil && len(strings.TrimSpace(string(existing))) > 0:
 		if err := json.Unmarshal(existing, &doc); err != nil {
-			return path, false, fmt.Errorf("%s is not valid JSON; fix or remove it, then run setup --hooks again: %w", path, err)
+			return path, false, fmt.Errorf("%s is not valid JSON; fix or remove it, then run setup --session-hook again: %w", path, err)
 		}
 	case readErr != nil && !errors.Is(readErr, os.ErrNotExist):
 		return path, false, fmt.Errorf("read %s: %w", path, readErr)

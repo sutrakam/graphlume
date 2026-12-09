@@ -22,10 +22,10 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-// Exit codes. 2 always means "nothing was written".
+// Exit codes. 4 always means "nothing was written".
 const (
 	renameExitVerifyFail = 1
-	renameExitRefused    = 2
+	renameExitRefused    = exitCodeRefused
 	renameExitUnverified = 3
 )
 
@@ -281,7 +281,11 @@ func finishRename(cmd *cobra.Command, g *Global, rep renameReport, code int) err
 		return nil
 	}
 	// Silent: the report is the explanation; the code is the verdict.
-	return &ExitCodeError{Code: code, Silent: true, Err: fmt.Errorf("rename: exit %d", code)}
+	legacy := code
+	if code == renameExitRefused {
+		legacy = 2
+	}
+	return &ExitCodeError{Code: code, Legacy: legacy, Silent: true, Err: fmt.Errorf("rename: exit %d", code)}
 }
 
 // belowExactOnlyHigh reports whether some refusal is a high site refused by

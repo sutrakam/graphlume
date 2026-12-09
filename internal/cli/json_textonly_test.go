@@ -46,9 +46,12 @@ func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
 		}
 	}
 	walk(NewRoot())
-	// 14: report pr joined when the JSON key audit found it printing its
-	// Markdown comment under --json. 16: indexers bundle and stage, which
-	// printed prose under --json and were skipped by the key audit.
+	// 16 commands in total. Additions with reasons: report pr (prints its
+	// Markdown comment under --json, found by the JSON key audit); indexers
+	// bundle and stage (printed prose under --json, skipped by the key
+	// audit); clean (answers --json only for --list and --dry-run, it refuses
+	// a real cleanup); indexers uninstall (a plain removal report, no JSON
+	// form).
 	if marked != 16 {
 		t.Errorf("%d commands marked text-only, want 16; update this test with the reason when the set changes", marked)
 	}

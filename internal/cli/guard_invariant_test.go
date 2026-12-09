@@ -77,8 +77,8 @@ func TestPack(t *testing.T) {
 	}
 
 	out, code = exitCode(t, root, "guard", "diff", "--base", "HEAD", "--format", "json")
-	if code != 2 {
-		t.Fatalf("blocking guard diff exit = %d, want 2:\n%s", code, out)
+	if code != 1 {
+		t.Fatalf("blocking guard diff exit = %d, want 1:\n%s", code, out)
 	}
 	var parsed guardDiffOutput
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
@@ -90,8 +90,8 @@ func TestPack(t *testing.T) {
 
 	// SARIF output also exits 2 and produces valid SARIF 2.1.0 JSON.
 	sarifOut, sarifCode := exitCode(t, root, "guard", "diff", "--base", "HEAD", "--format", "sarif")
-	if sarifCode != 2 {
-		t.Fatalf("sarif guard diff exit = %d, want 2:\n%s", sarifCode, sarifOut)
+	if sarifCode != 1 {
+		t.Fatalf("sarif guard diff exit = %d, want 1:\n%s", sarifCode, sarifOut)
 	}
 	if !strings.Contains(sarifOut, `"version": "2.1.0"`) {
 		t.Fatalf("expected SARIF 2.1.0 output, got:\n%s", sarifOut)

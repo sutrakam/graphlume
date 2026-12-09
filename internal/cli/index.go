@@ -33,6 +33,7 @@ func newIndexCmd(g *Global) *cobra.Command {
 		full     bool
 		rehash   bool
 		memLimit string
+		planOnly bool
 		// keepNested is this command's --keep-nested; see the flag.
 		keepNested bool
 	)
@@ -67,6 +68,11 @@ revision in place.`,
 			if keepNested {
 				g.keepNested = true
 			}
+			// --plan walks and reports; it must run before anything is
+			// created, locked or opened for writing.
+			if planOnly {
+				return runIndexPlan(cmd.Context(), cmd.OutOrStdout(), g)
+			}
 			// Validate before choosing a path. Validating only inside
 			// the full-index branch would let `index --accuracy nonsense` exit 0
 			// on the incremental path having silently ignored the flag — a
@@ -94,7 +100,11 @@ revision in place.`,
 			// build alike (the first can fall through to the second).
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-				return errNoIndex(dbPath)
+				// Asking to index a project is asking for its index: create
+				// the empty one init would, then fill it.
+				if err := createMissingIndex(cmd, g); err != nil {
+					return err
+				}
 			}
 			unlock, err := lockIndexFair(cmd.Context(), dbPath, g.Config().Freshness.Fair())
 			if err != nil {
@@ -155,6 +165,8 @@ revision in place.`,
 		"rebuild from scratch instead of updating incrementally (drops compiler-proved edges; re-run 'graphlume resolve' to prove them again)")
 	cmd.Flags().BoolVar(&rehash, "rehash", false,
 		"read and hash every file instead of trusting an unchanged size and modification time")
+	cmd.Flags().BoolVar(&planOnly, "plan", false,
+		"walk only and report what an index would cover and cost: files per language with proof tier, indexers found or missing, the largest excluded trees, and time, memory and size estimates; writes nothing (--json for a document)")
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }
@@ -986,6 +998,30 @@ func resolveAfterRebuild(cmd *cobra.Command, g *Global) error {
 	res.SetErr(cmd.ErrOrStderr())
 	if err := res.RunE(res, nil); err != nil {
 		return fmt.Errorf("resolve after rebuild: %w", err)
+	}
+	return nil
+}
+
+// createMissingIndex runs a plain 'graphlume init' for the project: it creates
+// the index directory, the empty index and the registry entry, and nothing
+// else (no agent files, hooks or rules). Its prose goes to stderr, or nowhere
+// under --json, so index's own output is unchanged.
+func createMissingIndex(cmd *cobra.Command, g *Global) error {
+	initCmd := newInitCmd(g)
+	initCmd.SilenceUsage = true
+	initCmd.SilenceErrors = true
+	initCmd.SetArgs([]string{})
+	initCmd.SetIn(cmd.InOrStdin())
+	if g.JSON || g.Quiet {
+		initCmd.SetOut(io.Discard)
+		initCmd.SetErr(io.Discard)
+	} else {
+		initCmd.SetOut(cmd.ErrOrStderr())
+		initCmd.SetErr(cmd.ErrOrStderr())
+	}
+	initCmd.SetContext(cmd.Context())
+	if err := initCmd.Execute(); err != nil {
+		return fmt.Errorf("no index at %s and creating one failed: %w", g.DBPath(), err)
 	}
 	return nil
 }

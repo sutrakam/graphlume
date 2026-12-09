@@ -611,3 +611,30 @@ func printCleanList(out io.Writer, home string) error {
 	}
 	return tw.Flush()
 }
+
+// cleanPreview is the JSON answer of `clean --dry-run --json`: what a cleanup
+// would do, by step, in the same units the text lists.
+type cleanPreview struct {
+	DryRun         bool            `json:"dry_run"`
+	Processes      []int           `json:"processes"`
+	Agents         []string        `json:"agents"`
+	Projects       []projectResult `json:"projects"`
+	Global         []string        `json:"global"`
+	Binary         string          `json:"binary,omitempty"`
+	PackageManager string          `json:"package_manager,omitempty"` // the manager that owns the binary, which is left in place
+	Failed         int             `json:"failed,omitempty"`
+	StepFailures   []string        `json:"step_failures,omitempty"`
+}
+
+// printCleanListJSON is printCleanList as one document: the inventory rows.
+func printCleanListJSON(out io.Writer, home string) error {
+	targets, err := registryTargets(home)
+	if err != nil {
+		return fmt.Errorf("read the project registry: %w", err)
+	}
+	rows := cleanInventory(home, targets)
+	if rows == nil {
+		rows = []inventoryRow{}
+	}
+	return emitJSON(out, map[string]any{"projects": rows})
+}

@@ -125,7 +125,7 @@ without one this command stops unless --yes is given.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&assumeYes, "yes", false, "accept a changed pinned model without asking")
+	cmd.Flags().BoolVarP(&assumeYes, "yes", "y", false, "accept a changed pinned model without asking")
 	cmd.Flags().StringVar(&modelDir, "model-dir", "", "install the model from DIR, which holds the pinned asset file, instead of downloading it (air-gapped machines)")
 	return cmd
 }

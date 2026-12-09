@@ -26,8 +26,8 @@ import (
 
 // policyExitViolations is the exit status when an error-severity violation
 // exists. It matches `ci check --fail-on-violations`, so a pipeline can treat
-// the two commands alike: 2 is "the policy said no", 1 is "the tool failed".
-const policyExitViolations = 2
+// the two commands alike: 1 is "the policy said no", 3 is "the tool failed".
+const policyExitViolations = exitCodeVerdict
 
 // policyContractRows is how many contract findings the comparison may return.
 // Large because a policy must see every finding it fails on; a cap that cut
@@ -313,7 +313,7 @@ func writePolicyResult(cmd *cobra.Command, res policycheck.Result, format, outPa
 	}
 
 	if res.Failed() {
-		return &ExitCodeError{Code: policyExitViolations, Silent: true,
+		return &ExitCodeError{Code: policyExitViolations, Legacy: 2, Silent: true,
 			Err: fmt.Errorf("policy check: %d error-severity violation(s)", res.Count(policy.SeverityError))}
 	}
 	return nil

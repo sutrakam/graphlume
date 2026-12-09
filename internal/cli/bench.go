@@ -136,7 +136,7 @@ and conflating them would be the most flattering possible mistake.`,
 			}
 
 			if failOnRegression && suite.Passed < suite.Cases {
-				return fmt.Errorf("%d of %d benchmark case(s) failed", suite.Cases-suite.Passed, suite.Cases)
+				return exitVerdict(fmt.Errorf("%d of %d benchmark case(s) failed", suite.Cases-suite.Passed, suite.Cases))
 			}
 			return nil
 		},

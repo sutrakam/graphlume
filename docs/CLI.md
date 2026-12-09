@@ -19,6 +19,7 @@ Available on every command.
 | `--project <dir>` | project root (default: current directory) |
 | `-q`, `--quiet` | suppress all logging |
 | `-v`, `--verbose` | verbose logging |
+| `--exit-codes legacy` | restore the exit codes used before the convention in [Exit codes](#exit-codes), for one release |
 | `--allow-root` | run as root; without it every command but `version`, `help`, `completion` and bare `statusline` refuses, because it would make `~/.graphlume` and the index root-owned. Only the bare `statusline` is exempt, because it writes nothing; `statusline install` and `statusline remove` write Claude Code's settings file and refuse like any other command. The `hook` commands never fail a tool call, so as root they do not refuse: they record nothing and keep no log, and `hook wrap` still runs the command |
 
 Every query command takes `--json`. That is deliberate: a git hook or a CI check
@@ -76,11 +77,12 @@ subcommands (`graphlume hooks --json`, `graphlume --json`) fails with
 script can tell "nothing found" from a match by the exit code alone.
 
 **Commands with text output only** refuse `--json` with `invalid_argument`
-rather than print text a script cannot parse: `migrate`, `clean`,
+rather than print text a script cannot parse: `migrate`,
 `uninstall`, `enrich wait`, `enrich stop`, `logs`, `indexers fix`,
 `statusline install`, `statusline remove`, `policy explain`, `install`,
 `report pr` (a Markdown comment), `bundle` (it writes a JSON file of its
-own) and `hook wrap`. Run them without
+own) and `hook wrap`. `clean` refuses it too, except for the two previews
+`--list` and `--dry-run`. Run them without
 `--json`. `ci check --json` prints the `--format json` report unless
 `--format` names another.
 
@@ -143,17 +145,37 @@ error: index schema is v1 but this build of graphlume expects v2 — run 'graphl
 
 ## Exit codes
 
-Most commands are 0 on success and 1 on error. Four gate:
+Every command uses one convention:
+
+| Code | Meaning |
+|---|---|
+| 0 | OK, including "nothing found" in `tool call` |
+| 1 | Verdict: a gate failed, a violation was found, a symbol was not found |
+| 2 | Usage: a bad flag or argument |
+| 3 | Operational: no index, a corrupt index, I/O, a timeout, or a check that could not reach an answer |
+| 4 | Refused by policy: rename or move refused, OS policy, root |
+
+An error that is not otherwise classified is 3. The gates:
 
 | Command | Codes |
 |---|---|
-| [`verify`](#verify) | 0 `pass`, 0 `advisory`, 1 `fail`, 2 `unverified` |
+| [`verify`](#verify) | 0 `pass`, 0 `advisory`, 1 `fail`, 3 `unverified` |
 | [`arch --fail-on`](#arch) | 1 when a violation at or above that severity exists |
 | [`bench --fail-on-regression`](#bench) | 1 when any case fails |
 | [`docs --check`](#docs) | 1 when the committed documents have drifted |
-| [`vulns --fail-on`](#vulns) | 1 findings, 2 advisory data cannot support an answer (missing_db, stale_db, incomplete_db), 3 usage |
-| [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 2 refused (nothing written); 3 applied but not verified complete |
-| [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 2 refused (nothing written, or everything restored); 3 applied but no build checked it |
+| [`policy check`](#policy), [`ci check --fail-on-violations`](#ci-check), [`guard diff`](#guard) | 1 on a violation |
+| [`doctor`](#doctor) | 0 healthy, 1 a warning under `--strict`, 3 a check failed |
+| [`vulns --fail-on`](#vulns) | 1 findings, 2 usage, 3 advisory data cannot support an answer (missing_db, stale_db, incomplete_db) |
+| [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 4 refused (nothing written); 3 applied but not verified complete |
+| [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 4 refused (nothing written, or everything restored); 3 applied but no build checked it |
+| `system` reports | 3 when a member could not be read |
+
+Before this convention a failed gate such as `policy check`, `ci check` and
+`guard diff` exited 2, `verify` `unverified`, `vulns` data problems and
+`doctor` failures exited 2, `rename` and `move` refusals exited 2, `vulns`
+usage errors exited 3, and every other error exited 1. Pass
+`--exit-codes legacy` (on the command line) to get those codes back for one
+release.
 
 ---
 
@@ -221,9 +243,12 @@ the compiler; it never stops the onboarding.
 | `--all` | run full onboarding wizard (guided compiler indexer setup, semantic search offer, index, resolve, register agents, inject rules); implies `--index`, `--agents`, `--rules` and `--indexers` |
 | `--index` | run initial indexing and symbol resolution passes |
 | `--agents` | auto-register MCP server with detected coding agents |
-| `--ide all` | the same as `--agents`, under the name people ask for: registers the MCP server in every supported client detected on this machine (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Zed, Cline and the rest `graphlume install --list` names). A client that is not installed gets nothing, and `--local` still writes only the project's own files. `all` is the only value; for one client use `graphlume install --only <client>` |
+| `--client NAME` | register only the named clients (comma-separated or repeatable); implies `--agents`. An unknown name is refused with `invalid_argument`, naming the clients |
+| `--ide all` (deprecated) | the same as `--agents`, under the name people ask for: registers the MCP server in every supported client detected on this machine (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Zed, Cline and the rest `graphlume install --list` names). A client that is not installed gets nothing, and `--local` still writes only the project's own files. `all` is the only value; for named clients use `--client <name>` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
+| `--dry-run` | print every file init would write and every git hook it would install (with `--json`, one document with `"dry_run": true`), and write nothing: not the index, the agent configs, the guidance files nor the hooks |
+| `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
 | `--hook command\|mcp` | with `--claude` (refused without it): how the hook runs. `command` (default) starts `graphlume hook pre-tool` per tool call; `mcp` asks the running `graphlume serve` instead, which needs a Claude Code that runs `mcp_tool` PreToolUse hooks and has not yet been verified against one |
 | `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
@@ -241,7 +266,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 | `--no-semantic` | with `--all`, do everything except the semantic search model |
 | `--hooks` | install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background after commits, merges, branch switches and the end of a rebase (implied by `--all`); hooks kept in the work tree (`core.hooksPath`, shared with the team) are left for `hooks install` |
 | `--no-hooks` | with `--all`, do everything except installing git hooks |
-| `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
+| `-y`, `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
 | `--profile PROFILE` | MCP profile to configure for agents (`minimal`, `standard`, `full`, `compact` or `frontdoor`; default `minimal`). Any other name is refused with `invalid_argument` before anything is written |
 | `--force` | recreate the index if it already exists. Invariants are carried into the new index, and an old index that held any is kept as `index.db.pre-force` until the next successful `index` |
@@ -291,7 +316,8 @@ indexes and resolves the project so it is queryable at once.
 | `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients |
 | `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full`; any other name is refused with `invalid_argument` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
-| `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json`; `doctor --claude` checks it and `clean --agents` takes it out |
+| `--session-hook` | also add a Claude Code SessionStart hook to `.claude/settings.json`; `doctor --claude` checks it and `clean --agents` takes it out |
+| `-y`, `--yes` | accepted so scripts can pass the same flag to every command; `setup` never prompts |
 | `--no-index` | skip the first index and resolve |
 | `--no-rules` | do not write the guidance files |
 | `--dry-run` | show what would change, change nothing |
@@ -356,6 +382,7 @@ that found nothing to change.
 |---|---|
 | `--full` | rebuild from scratch. Discards resolved edges; re-run `resolve` |
 | `--rehash` | incremental, but read and hash every file instead of trusting an unchanged size and modification time |
+| `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--accuracy fast\|auto\|exact` | override the accuracy mode (full path only) |
 | `--workers N` | parse concurrency. The default is half the CPUs, from 4 to 8 (every CPU on a machine with fewer than 4), and fewer when the soft memory limit cannot hold that many: `(limit − 256 MiB) / 64 MiB`. Peak memory scales with this, not with repository size |
 | `--memory-limit SIZE` | soft heap limit for this run, such as `1GiB`, or `off` (default 768 MiB for a run that finds up to 64 MiB of source: 18% less peak memory for no measured time on 561 C files; a larger run keeps none, since the limit cost 11% there). `GOMEMLIMIT` takes precedence; `GRAPHLUME_MEMORY_LIMIT` also sets it |
@@ -1176,7 +1203,7 @@ version re-parses every file and rewrites them.
 
 | Flag | Effect |
 |---|---|
-| `--claude` | check only how Claude Code is set up to use GraphLume: the status line, the MCP registration, the tool list's digest, enabled plugins that keep the prompt cache warm, and the PreToolUse hook: its registration, its ledger's health (SQLite quick check, WAL), the ignore rules for raw logs, an allow rule that covers the wrapper for any command, and another hook on Bash that could rewrite the same call; and the SessionStart hook `setup --hooks` adds, when there is one. Plain `doctor` checks the hooks too. It reads files and sends nothing |
+| `--claude` | check only how Claude Code is set up to use GraphLume: the status line, the MCP registration, the tool list's digest, enabled plugins that keep the prompt cache warm, and the PreToolUse hook: its registration, its ledger's health (SQLite quick check, WAL), the ignore rules for raw logs, an allow rule that covers the wrapper for any command, and another hook on Bash that could rewrite the same call; and the SessionStart hook `setup --session-hook` adds, when there is one. Plain `doctor` checks the hooks too. It reads files and sends nothing |
 | `--verify-index` | run the graph invariant gate: dangling edges, orphaned symbols, edges claiming compiler certainty without compiler evidence |
 | `--resolution-precision` | adjudicate the heuristic resolver against compiler facts already imported into this index |
 | `--vacuum` | reclaim freelist pages and defragment index database. Not needed for an index this build creates, which reclaims its own free space after each write |
@@ -1198,7 +1225,7 @@ affected by the measurement — add `--json` to gate on it yourself; the report
 lands under `resolution_precision`.
 
 **Exit status.** `0` when every check is ok or only warns (a `[warn]` line,
-which says what to do; the run ends by saying warnings do not fail it), `2`
+which says what to do; the run ends by saying warnings do not fail it), `3`
 when one is blocking (a `[FAIL]` line). With `--strict` a warning exits `1`,
 for a CI gate that should fail on a degraded environment too. A CI step that
 should fail only on a broken index runs plain `graphlume doctor --verify-index`.
@@ -1210,7 +1237,7 @@ said on stderr, not as an error document after it.
 
 | Check | What it says |
 |---|---|
-| `os policy` | the administrator's policy file (`/etc/graphlume/policy.json`, or `%ProgramData%\GraphLume\policy.json` on Windows) and whether it is active. A file anyone but an administrator can write, or one that does not parse, is refused as a whole and fails this check (exit 2) |
+| `os policy` | the administrator's policy file (`/etc/graphlume/policy.json`, or `%ProgramData%\GraphLume\policy.json` on Windows) and whether it is active. A file anyone but an administrator can write, or one that does not parse, is refused as a whole and fails this check (exit 3) |
 | `restrictions` | each restriction in force and the layer that set it: the policy, `GRAPHLUME_OFFLINE`, your user config or `.graphlume.yml` |
 | `rejected overrides` | settings a weaker layer wrote that tried to relax a restriction, and so had no effect (a warning) |
 | `semantic model` | the cached model checked offline against its pinned SHA-256 and the policy's `allowed_model_sha256`. A file that is not the pinned asset fails; one the policy does not allow, or a consented model missing from the cache, is a warning |
@@ -1408,7 +1435,7 @@ again. Agents' answers say, while it runs, which projects are not proven yet.
 
 ```
 graphlume enrich status            # progress, and how each indexer ended (with a code)
-graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out, 3 replaced
+graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 3 timed out or replaced
 graphlume enrich stop              # what it already wrote stays
 graphlume enrich                   # run it now, in this terminal
 ```
@@ -1547,7 +1574,7 @@ installing, and an indexer with no recorded digest is never fetched at all.
 
 | Flag | Effect |
 |---|---|
-| `--yes` | install without prompting (still verifies digests) |
+| `-y`, `--yes` | install without prompting (still verifies digests) |
 | `--managed-node` | when no usable Node.js is installed, let GraphLume download its own pinned, SHA-256-checked Node for the Node-based indexers. It is kept off your `PATH` and the choice is remembered in your user config (`accuracy.indexers.managed_node`) |
 | `--from FILE` | install from a toolchain pack written by `indexers bundle`, for a machine with no network (see below) |
 | `--ask-again` | forget the setup offers you declined during `init` (`accuracy.indexers.declined` in your user config), so `init` asks again; installs nothing |
@@ -1602,6 +1629,8 @@ failed, `error`.
 repository, config or network is read. That makes it a sound CI cache key: the
 key changes exactly when a pin changes, which is how the change-safety workflow
 caches `scip-go`.
+
+`indexers uninstall NAME` removes every installed version of one indexer or toolchain (`scip-go`, `node`, ...) from GraphLume's own toolchain folder, and a 1.0 install of it from `~/.graphlume/bin`. NAME is matched exactly; a tool on `PATH`, the full edition's shipped toolchains and every other indexer are left alone. An unknown name is a usage error (exit 2); a pinned indexer that is not installed says so and exits 0. `indexers install` fetches it again.
 
 `indexers bundle --out <file> [--platform os/arch]` writes a **toolchain pack**:
 every pinned indexer file and the managed Node for one platform, each checked
@@ -1665,7 +1694,7 @@ It is **off until you turn it on**, and it never uses the network:
 
 | Command | What it does |
 |---|---|
-| `semantic enable [--yes] [--model-dir DIR]` | Fetch and verify the model if it is not cached, record consent, then embed the **existing** index in place. The index run is unchanged; nothing is re-indexed. Safe to run again: only symbols whose text changed are embedded again. `--yes` accepts a changed pinned model without a question (a new GraphLume that pins a different file asks again; without a terminal and without `--yes` it stops) |
+| `semantic enable [-y|--yes] [--model-dir DIR]` | Fetch and verify the model if it is not cached, record consent, then embed the **existing** index in place. The index run is unchanged; nothing is re-indexed. Safe to run again: only symbols whose text changed are embedded again. `--yes` accepts a changed pinned model without a question (a new GraphLume that pins a different file asks again; without a terminal and without `--yes` it stops) |
 | `semantic disable [--purge-model]` | Clear the consent and delete this repository's vectors. `--purge-model` also removes the cached model and its licence. Other repositories keep their unused vectors until you run it in each |
 | `semantic status [--json]` | Whether it is on, the model and its source, vectors against eligible symbols, bytes, the `max_symbols` cap when it leaves symbols out, and whether the vectors are current with the index run |
 
@@ -2148,6 +2177,14 @@ READ BUT NOT DECLARED (16) — a service that needs these and finds nothing fail
 Pass --all for the full inventory.
 ```
 
+#### `config validate`
+
+Checks `.graphlume.yml` against the JSON Schema generated from the configuration
+structs ([`graphlume.schema.json`](reference/graphlume.schema.json)) and reports every
+unknown key and wrong-typed value with its line. `graphlume init` adds a
+`yaml-language-server` comment naming the schema to an existing `.graphlume.yml`, so
+editors complete and check it too. A project with no `.graphlume.yml` is valid.
+
 ### `deps`
 
 **Answers:** what does this project declare it depends on, and does anything
@@ -2558,7 +2595,7 @@ SARIF 2.1.0.
 | `--base REF` / `--head REF` | the change to check |
 | `--format markdown\|sarif\|json` | output format |
 | `--out FILE` | write the report to a file |
-| `--fail-on-violations` | **exit 2** on an architecture violation or an error-severity `policy:` violation |
+| `--fail-on-violations` | **exit 1** on an architecture violation or an error-severity `policy:` violation |
 
 Policy results are added to the Markdown (a `Policy` row and section) and to the
 SARIF run; without a `policy:` block the output is unchanged. When the policy has
@@ -2770,7 +2807,7 @@ the rename could be applied. Nothing is written without `--apply`.
    file being edited.
 
 If any site fails, nothing is written, every failing site is listed, and the
-exit code is 2. Files are written atomically (write, then rename), contained to
+exit code is 4. Files are written atomically (write, then rename), contained to
 the project root, with the hash re-checked immediately before each replace. If
 a later write fails, the files already written are restored. Only one edit runs
 per project root at a time: a `.graphlume-edit.lock` file at the project root
@@ -2800,7 +2837,7 @@ was indexed before the edit. Run `graphlume index` afterwards to refresh it.
 |---|---|
 | 0 | dry run: would apply. Apply: written, and `verify` passed or advised, and no occurrence of the old name remains |
 | 1 | error, `verify` returned `fail`, or a rollback after a failed write was incomplete |
-| 2 | refused: nothing was written (a site below the floor, an unchanged-file or ambiguity failure, a locked project root, a read-only file) |
+| 4 | refused: nothing was written (a site below the floor, an unchanged-file or ambiguity failure, a locked project root, a read-only file) |
 | 3 | applied, but **not verified complete**: `verify` was `unverified`, or `LEFTOVER OCCURRENCES` of the old name remain in indexed files |
 
 **Limits.** GraphLume never compiles your code. A reference it could not bind,
@@ -2956,7 +2993,7 @@ compiled by nobody.
 |---|---|
 | 0 | dry run: would apply. Apply: written, and the package built from the files on disk |
 | 1 | error, or a rollback that could not restore a file |
-| 2 | refused: nothing was written, or everything written was restored |
+| 4 | refused: nothing was written, or everything written was restored |
 | 3 | applied, but **no build checked it**: `--no-build`, no `go` on PATH, or files this platform does not build |
 
 **Limits.** One declaration per run. A type's methods stay where they are;
@@ -3137,7 +3174,7 @@ C say they could not compare it.
 | 0 | `pass` | every question was asked, nothing was found |
 | 0 | `advisory` | findings exist, all of them leads (`--fail-on-leads` makes this 1) |
 | 1 | `fail` | at least one finding is a FACT |
-| 2 | `unverified` | there was nothing to check against: no change, or no check engaged it |
+| 3 | `unverified` | there was nothing to check against: no change, or no check engaged it |
 
 A finding is a FACT when the edge behind it is compiler-proven, and a LEAD when
 it rests on a heuristic edge — because the edge itself may be wrong. Presenting
@@ -3896,7 +3933,7 @@ unresolved references, method calls whose receiver's type the source does not
 show (chains, fields, reassigned locals, untyped declarations) and repositories
 outside the estate are absent.
 
-Both commands exit 2 when a member could not be read.
+Both commands exit 3 when a member could not be read.
 
 ### `workspace sync`, `workspace links <service>`
 
@@ -4842,7 +4879,7 @@ each config file.
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, ...) |
 | `--rules` | add guidance to `AGENTS.md` (created if missing) and to agent instruction files that already exist (default true) |
 | `--no-rules` | skip creating or updating `AGENTS.md` and instruction files |
-| `--only CLIENT` | restrict configuration to specific clients (repeatable, e.g. `--only claude-code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients, rather than filtering out every agent |
+| `--client CLIENT` | restrict configuration to specific clients (repeatable, e.g. `--client claude-code`; `--only` is a deprecated alias, and `--client` wins if both are given). A name that matches no supported client is refused with `invalid_argument`, naming the clients, rather than filtering out every agent |
 | `--no-agents-md` | skip creating or updating `AGENTS.md` when `--rules` is specified |
 
 Covers 30 agents automatically, including Claude Code, Codex CLI, Copilot CLI,
@@ -4874,13 +4911,13 @@ flags widen the scope:
 | `--processes` | only stop running `serve` and `watch` processes |
 | `--hooks` | only remove the git hooks |
 | `--self` | also remove the `graphlume` binary |
-| `--dry-run` | show every action, change nothing |
-| `-f`, `--force` | do not ask for confirmation |
+| `--dry-run` | show every action, change nothing; with `--json`, print what it would do as one document (`dry_run`, `processes`, `agents`, `projects`, `global`) |
+| `-y`, `--yes` | do not ask for confirmation (`-f`, `--force` still works for one release, deprecated) |
 | `--explain` | describe every artifact GraphLume writes and how to recover it |
 | `--all-projects` | clean every registered project, and nothing machine-wide |
 | `--everything` | the same as `--all` |
-| `--project <id\|name\|dir>` | clean this registered project instead of the current one (repeatable) |
-| `--list` | list the registered projects and what GraphLume has in each |
+| `--target <id\|name\|dir>` | clean this registered project instead of the current one (repeatable) (a registered name given to `--project` still works for one release, deprecated) |
+| `--list` | list the registered projects and what GraphLume has in each; with `--json`, print `{"projects": [...]}` |
 | `--only <parts>` | clean only these parts, comma-separated: `processes`, `claude`, `hooks`, `guidance`, `ignore`, `mcp`, `index`, `cache`, `registry` |
 | `--keep <parts>` | clean every part except these, comma-separated (the same names) |
 
@@ -4893,10 +4930,12 @@ A project clean that removes the index (the default, or any `--only`/`--keep`
 that leaves `index` in) first counts the invariants in `index.db` and the
 lessons in `lessons.jsonl`. When there are any it asks `This removes N
 invariant(s) and M lesson(s). Continue? [y/N]`; with no terminal to ask on it
-refuses unless `--force` is given. Save invariants first with
+refuses unless `--yes` is given. Save invariants first with
 `graphlume invariant export --out FILE`, or keep them with `--keep index`.
 
-`uninstall` is `clean --all`: it takes `--dry-run`, `--force` and `--self`. A
+A cleanup that changes things refuses `--json` (`invalid_argument`); only the two previews, `--list` and `--dry-run`, answer it.
+
+`uninstall` is `clean --everything`: it takes `--dry-run`, `--yes` and `--self`. A
 binary installed by Homebrew, Scoop or WinGet is left for that package manager
 to remove.
 
