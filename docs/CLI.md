@@ -1447,9 +1447,12 @@ named `<to>`: its kind, its confidence, its source (compiler or heuristic, with
 the rule) and the `file:line` that justifies it. No edge means unresolved, not
 proof of no call.
 
-`graphlume logs [enrich|auto-index] [-n N] [--follow]` prints the end of a log
-under `.graphlume/logs`: `-n`, `--lines` is how many lines from the end
-(default 50), and `-f`, `--follow` keeps printing new lines until Ctrl-C.
+`graphlume logs [enrich|auto-index|hub|network] [-n N] [--follow]` prints the end
+of a log under `.graphlume/logs`; `hub` is the portal's `~/.graphlume/hub.log`
+and `network` the network ledger `~/.graphlume/network.jsonl`. `-n`, `--lines`
+is how many lines from the end (default 50), and `-f`, `--follow` keeps printing
+new lines until Ctrl-C; when the log does not exist yet, it waits for it to
+appear.
 
 ### `--trace-file`
 

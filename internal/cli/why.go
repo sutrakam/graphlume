@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 )
 
 // whyEdge is one recorded relationship between two symbols, with what proved
@@ -123,8 +126,10 @@ func newLogsCmd(g *Global) *cobra.Command {
 		Annotations: map[string]string{textOnlyOutput: "true"},
 		Short:       "Show the logs GraphLume's background work writes",
 		Long: `Prints the end of a log under .graphlume/logs: enrich (background compiler
-enrichment, the default) or auto-index (git hooks). --follow keeps printing as
-it grows, until Ctrl-C.`,
+enrichment, the default) or auto-index (git hooks). "hub" prints the portal's
+~/.graphlume/hub.log and "network" the network ledger ~/.graphlume/network.jsonl.
+--follow keeps printing as it grows, until Ctrl-C; when the log does not exist
+yet it waits for it to appear.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := filepath.Join(filepath.Dir(g.DBPath()), "logs")
@@ -136,7 +141,26 @@ it grows, until Ctrl-C.`,
 				return fmt.Errorf("log %q: give a name such as enrich or auto-index", name)
 			}
 			path := filepath.Join(dir, name+".log")
+			if userDir := download.UserDir(""); userDir != "" {
+				switch name {
+				case "hub":
+					path = filepath.Join(userDir, "hub.log")
+				case "network":
+					path = filepath.Join(userDir, download.LedgerFile)
+				}
+			}
 			fi, err := os.Lstat(path)
+			if err != nil && follow && errors.Is(err, os.ErrNotExist) {
+				// --follow on a log that is not written yet: wait for it.
+				for err != nil {
+					select {
+					case <-cmd.Context().Done():
+						return nil
+					case <-time.After(500 * time.Millisecond):
+					}
+					fi, err = os.Lstat(path)
+				}
+			}
 			if err != nil || !fi.Mode().IsRegular() {
 				var have []string
 				if entries, err := os.ReadDir(dir); err == nil {
