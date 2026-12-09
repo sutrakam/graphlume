@@ -36,9 +36,12 @@ import (
 // SetLedger as it starts, and a test of another package or a library user that
 // never does records nothing in anyone's home directory.
 //
-// Only the time, the host and what was being fetched are recorded. Package
-// managers GraphLume runs to install an indexer (go, npm, docker) make their
-// own requests; those are not GraphLume's dialer and are not in the ledger.
+// Only the time, the host and what was being fetched are recorded. A program
+// GraphLume starts that may reach the network itself (gh, docker pull, go
+// install, npm, dotnet) does not dial through this package, so its requests
+// cannot be counted one by one; RecordSubprocess writes one line for it, with
+// the tool named, before it is started. Like a request, a program whose line
+// cannot be written is not started.
 
 // LedgerFile is the ledger's name under ~/.graphlume.
 const LedgerFile = "network.jsonl"
@@ -90,6 +93,54 @@ type LedgerEntry struct {
 	Host string `json:"host"`
 	// What names the file being fetched, as the download named it.
 	What string `json:"what,omitempty"`
+	// Tool names the program that made the request itself (gh, docker,
+	// npm, ...); empty for a request GraphLume sent.
+	Tool string `json:"tool,omitempty"`
+}
+
+// RecordSubprocess writes one ledger line for tool, a program about to be
+// started that may reach host itself, fetching what. With recording off it
+// does nothing. An error means the line was not written, and the caller does
+// not start the program, so the ledger never shows fewer fetches than were
+// made. A host on this machine is not the network: an unwritable ledger only
+// warns once for it.
+func RecordSubprocess(tool, host, what string) error {
+	path := currentLedger()
+	if path == "" {
+		return nil
+	}
+	err := appendLedger(path, LedgerEntry{
+		Time: time.Now().UTC().Format(time.RFC3339Nano),
+		Host: host, What: what, Tool: tool,
+	})
+	if err == nil {
+		return nil
+	}
+	if loopback(host) {
+		if _, seen := ledgerWarned.LoadOrStore(path, true); !seen {
+			ledgerWarn(fmt.Sprintf("network ledger %s cannot be written (%v); fetches from this machine are made but not recorded", path, err))
+		}
+		return nil
+	}
+	return &localError{fmt.Errorf("network ledger %s: %w; %s was not started", path, err, tool)}
+}
+
+// appendLedger writes e as one line of the ledger at path.
+func appendLedger(path string, e LedgerEntry) error {
+	// The ledger lives in ~/.graphlume, which is private (0700).
+	if err := safefile.MkdirPrivate(filepath.Dir(path)); err != nil {
+		return err
+	}
+	w, err := auditfile.Open(path, auditfile.Options{})
+	if err != nil {
+		return err
+	}
+	line, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(line, '\n'))
+	return err
 }
 
 // ledgerTransport records each request in the ledger and then sends it.

@@ -4502,9 +4502,9 @@ supports one. Token figures are estimates. Files named is the
 size of the indexed files the answers pointed at, an upper bound
 on reading them whole; each 'graphlume tool call' counts them
 again. Network requests are counted where GraphLume sends them
-(~/.graphlume/network.jsonl); package managers it runs to
-install an indexer are not counted, and nothing here describes
-what the agent sends.
+(~/.graphlume/network.jsonl); gh and the package managers it
+runs count once per run, and nothing here describes what the
+agent sends.
 ```
 
 Every figure is one GraphLume observed. The card prints no saving of any
@@ -4517,9 +4517,12 @@ bytes. The SVG has no fonts, images, links or scripts.
 one download path (indexer provisioning and the opt-in semantic model) writes
 a line there before each HTTP request it sends, a redirect and a retry each
 counting once, and a request to the network it cannot record is not sent (one to this machine, such as a `--from` bundle on loopback, only warns). The line holds the
-time, the host and the file being fetched. The normal count is 0. Package
-managers GraphLume runs to install an indexer (`go install`, `npm`, `docker
-pull`) make their own requests, which are not in the count. Versions before
+time, the host and the file being fetched. The normal count is 0. Programs
+GraphLume starts that fetch for themselves (`gh` for `index pull`, and the
+package managers that install an indexer: `go install`, `npm`, `docker pull`,
+`dotnet tool install`) get one line each before they start, naming the tool:
+each run counts once, however many requests it makes, and a run the ledger
+cannot record is not started. Versions before
 1.1.0 kept no ledger. Without `--days`, `--since` or `--until` the card covers
 the whole log and every recorded request; with them, both over the same
 window.
