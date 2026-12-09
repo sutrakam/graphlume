@@ -11,6 +11,7 @@ import (
 // compile time, so tree-sitter sees no such method on Person. A call
 // p.getName() must not be bound to the getName() an unrelated class declares.
 func TestALombokGetterIsNotBoundToAnotherClass(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	files := map[string]string{
 		"src/main/java/demo/Person.java": "package demo;\n\nimport lombok.Data;\n\n@Data\npublic class Person {\n    private String name;\n}\n",

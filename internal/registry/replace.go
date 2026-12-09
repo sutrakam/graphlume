@@ -316,6 +316,17 @@ func replaceByDelete(ctx context.Context, tx *sql.Tx, st *writerStmts, runID int
 		return fmt.Errorf("registry: ReplaceFile %q: read file id: %w", file.Path, err)
 	}
 	file.ID = fileID
+	// The new file row is a file the rollup has not seen. The triggers record
+	// it only through a symbol or an edge, so a file left with neither (every
+	// definition removed) would keep no dep_file_dirs row, which a clean build
+	// writes for every file with a path. replaceInPlace records its file the
+	// same way.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO file_rollup_dirty (index_run_id, file_id)
+		SELECT ?, ? WHERE EXISTS (SELECT 1 FROM index_runs WHERE id = ? AND committed = 1)`,
+		runID, fileID, runID); err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: mark rollup dirty: %w", file.Path, err)
+	}
 	keys := StableKeys(file.Path, symbols)
 	realID := map[int64]int64{}
 	for i := range symbols {

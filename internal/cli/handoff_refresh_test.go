@@ -106,6 +106,7 @@ func callHandoff(t *testing.T, sess *sdk.ClientSession) handoffReply {
 // line_mapping_unaligned with no changed definitions. Lines are inserted
 // above Later so the old and new sides disagree about where it is.
 func TestHandoffCapsuleAfterEditRefreshMapsDefinitions(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	gitRepo(t, root, map[string]string{
 		"go.mod": "module example.com/m\n\ngo 1.22\n",

@@ -9,6 +9,7 @@ import (
 // the tables the index does hold, declared ones included, never with an
 // empty list.
 func TestDBTableUnknownNamesTheKnownTables(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod":                  "module example.com/m\n\ngo 1.22\n",

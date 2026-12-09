@@ -10,7 +10,7 @@
 # only in the linux/amd64 image.
 #
 #   docker build -f Dockerfile.full -t graphlume:full .
-#   docker run --rm --network none -v "$PWD:/workspace" graphlume:full index
+#   docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/workspace" graphlume:full index
 #
 # Building it downloads every pinned toolchain, verified against the digests
 # compiled into the binary (graphlume indexers bundle). Running it downloads
@@ -73,7 +73,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd -g 65532 graphlume && \
     useradd -u 65532 -g 65532 -d /home/graphlume -m -s /usr/sbin/nologin graphlume && \
-    mkdir -p /workspace/.graphlume && chown -R 65532:65532 /workspace
+    mkdir -p /workspace/.graphlume && chown -R 65532:65532 /workspace && chmod 1777 /home/graphlume
 
 COPY --from=build /out/graphlume /usr/local/bin/graphlume
 COPY --from=build /out/toolchains /usr/local/share/graphlume/toolchains

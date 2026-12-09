@@ -27,6 +27,7 @@ func Render(id string) string { return "cart " + id }
 // partition groups what must change together and keeps the rest apart; an
 // explicit empty change set is a read one, and the report is deterministic.
 func TestPartitionCommandGroupsCoupledTargets(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, partitionFixture)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve", "--accuracy", "fast"}} {

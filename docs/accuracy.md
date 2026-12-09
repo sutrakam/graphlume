@@ -1,5 +1,7 @@
 # Resolution accuracy
 
+Per-language precision and recall against hand-checked ground truth: [accuracy-fixtures.md](accuracy-fixtures.md).
+
 GraphLume labels every relationship with a confidence, and until this document
 existed those labels were a design intention rather than a measurement. This is
 the measurement.

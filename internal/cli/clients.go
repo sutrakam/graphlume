@@ -211,7 +211,7 @@ func mcpClients(home, root string) []mcpClient {
 		{Name: "LM Studio", Path: filepath.Join(home, ".lmstudio", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".lmstudio")}, Docs: "https://lmstudio.ai/docs/app/mcp"},
 		{Name: "mcphub.nvim (Neovim: avante, CodeCompanion)", Path: filepath.Join(cfg, "mcphub", "servers.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			Docs: "https://ravitemer.github.io/mcphub.nvim/mcp/servers_json.html"},
+			DetectDirs: []string{filepath.Join(cfg, "mcphub")}, Docs: "https://ravitemer.github.io/mcphub.nvim/mcp/servers_json.html"},
 		{Name: "Qoder CLI", Path: filepath.Join(home, ".qoder", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".qoder")}, DetectBins: []string{"qoder"}, Docs: "https://docs.qoder.com/cli/mcp-servers"},
 		{Name: "Qwen Code", Path: filepath.Join(home, ".qwen", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,

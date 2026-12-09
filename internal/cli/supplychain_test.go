@@ -114,6 +114,7 @@ const (
 // read of the same index, and building an index per property made this the
 // slowest file in the package for no extra coverage.
 func TestSupplyChainCommands(t *testing.T) {
+	parallelTest(t)
 	root := supplyFixture(t)
 
 	t.Run("sbom is the only thing on stdout", func(t *testing.T) { sbomIsTheOnlyThingOnStdout(t, root) })

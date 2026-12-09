@@ -144,7 +144,7 @@ go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 ```
 
 ```bash
-docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
 ```
 
 ```bash

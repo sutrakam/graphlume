@@ -15,6 +15,7 @@ import (
 // the definitions tools/list sends (3,379 by wire_bytes, 3,509 with the
 // JSON-RPC envelope).
 func TestToolListWorksWithoutAnIndexAndCountsTheWire(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "tool", "list", "--profile", "minimal", "--json")
 	if err != nil {
@@ -54,6 +55,7 @@ func TestToolListWorksWithoutAnIndexAndCountsTheWire(t *testing.T) {
 // tool describe reads a tool's schema, which does not depend on the index, so
 // it works in a project that has none, as tool list does.
 func TestToolDescribeWorksWithoutAnIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "tool", "describe", "context", "--profile", "minimal", "--json")
 	if err != nil {
@@ -74,6 +76,7 @@ func TestToolDescribeWorksWithoutAnIndex(t *testing.T) {
 // followed panicked assigning into it. null now means no arguments; any
 // other JSON that is not an object is refused by name.
 func TestToolCallArgsMustBeAnObject(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "tool", "call", "context", "--args", "null", "task=x")
 	if err != nil && strings.Contains(err.Error(), "--args") {

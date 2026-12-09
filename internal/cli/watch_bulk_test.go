@@ -14,6 +14,7 @@ import (
 // pass: it waits for (and then gives up on) another writer, and while it runs
 // no other writer can start.
 func TestWatchBulkReindexHoldsTheIndexLock(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	lockPath := filepath.Join(t.TempDir(), "reindex.lock")
 

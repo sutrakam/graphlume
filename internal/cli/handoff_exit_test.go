@@ -8,6 +8,7 @@ import (
 
 // A handoff the tool refuses exits non-zero, as scope's does.
 func TestHandoffCommandExitsOnARefusal(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeHookProject(t, root)
 	for _, args := range [][]string{{"init"}, {"index", "--full"}} {
@@ -26,6 +27,7 @@ func TestHandoffCommandExitsOnARefusal(t *testing.T) {
 // exited 0 with a git_unavailable caveat, though git worked and the argument
 // was wrong.
 func TestHandoffCommandRefusesEveryOutOfRangeBudget(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	gitRepo(t, root, map[string]string{"go.mod": "module example.com/m\n\ngo 1.22\n", "a.go": "package m\n\nfunc A() {}\n"})
 	for _, args := range [][]string{{"init"}, {"index", "--full"}} {
@@ -58,6 +60,7 @@ func TestHandoffCommandRefusesEveryOutOfRangeBudget(t *testing.T) {
 // provenance.age_seconds alone. last_resolve_at already says when the index
 // was built and does not move with the clock.
 func TestHandoffJSONIsByteDeterministic(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	gitRepo(t, root, map[string]string{"go.mod": "module example.com/m\n\ngo 1.22\n", "a.go": "package m\n\nfunc A() {}\n"})
 	for _, args := range [][]string{{"init"}, {"index", "--full"}} {

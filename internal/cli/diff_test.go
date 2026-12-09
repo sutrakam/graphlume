@@ -145,6 +145,7 @@ func diffFixture(t *testing.T, runs ...diffSeed) string {
 // produces is noise, so this is asserted on both renderings: the human one must
 // say so in words, and the JSON one must carry no change entries at all.
 func TestDiffRunAgainstItselfIsEmpty(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t, diffSeed{id: 1, revision: "8f3c1ab9de", committed: true, digest: "d1"})
 
 	out, err := runDiffCLI(t, root, "--from", "1", "--to", "1")
@@ -194,6 +195,7 @@ func TestDiffRunAgainstItselfIsEmpty(t *testing.T) {
 // exists for — a ref that is a recorded commit SHA rather than a run id — and
 // repeats the determinism claim across two genuinely distinct runs.
 func TestDiffResolvesCommitSHAAcrossTwoRuns(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t,
 		diffSeed{id: 1, revision: "8f3c1ab9de", committed: true, digest: "d1"},
 		diffSeed{id: 2, revision: "a19d7e04bc", digest: "d1"},
@@ -226,6 +228,7 @@ func TestDiffResolvesCommitSHAAcrossTwoRuns(t *testing.T) {
 // must fail loudly, name how to produce the missing run, and produce no report.
 // Falling back to the committed run would answer a question nobody asked.
 func TestDiffUnknownRefFails(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t, diffSeed{id: 1, revision: "8f3c1ab9de", committed: true, digest: "d1"})
 
 	cases := []struct {
@@ -265,6 +268,7 @@ func TestDiffUnknownRefFails(t *testing.T) {
 // TestDiffAmbiguousRefFails: a prefix matching two runs has no right answer, and
 // picking the lower id would silently diff the wrong revision.
 func TestDiffAmbiguousRefFails(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t,
 		diffSeed{id: 1, revision: "abc1111111", committed: true, digest: "d1"},
 		diffSeed{id: 2, revision: "abc2222222", digest: "d1"},
@@ -286,6 +290,7 @@ func TestDiffAmbiguousRefFails(t *testing.T) {
 // TestDiffRefSpellingErrors covers the argument shapes that have no unambiguous
 // reading, which are rejected rather than resolved by convention.
 func TestDiffRefSpellingErrors(t *testing.T) {
+	parallelTest(t)
 	root := diffFixture(t, diffSeed{id: 1, revision: "8f3c1ab9de", committed: true, digest: "d1"})
 
 	cases := []struct {
@@ -315,6 +320,7 @@ func TestDiffRefSpellingErrors(t *testing.T) {
 // same run. Diffing it against itself would report that nothing changed;
 // the command says why and how to build the other side instead.
 func TestDiffRefusesTwoRefsThatNameOneRun(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/d\n\ngo 1.22\n",

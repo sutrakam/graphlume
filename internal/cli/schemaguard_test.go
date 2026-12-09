@@ -39,6 +39,7 @@ func bumpSchemaVersionForTest(t *testing.T, db *store.DB, version int) {
 }
 
 func TestSchemaGuardNoticesMigration(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db := openTestIndex(t)
 	g, err := newSchemaGuard(ctx, db.DB)
@@ -56,6 +57,7 @@ func TestSchemaGuardNoticesMigration(t *testing.T) {
 }
 
 func TestSchemaGuardNoticesOlderRebuild(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db := openTestIndex(t)
 	g, err := newSchemaGuard(ctx, db.DB)
@@ -74,6 +76,7 @@ func TestSchemaGuardNoticesOlderRebuild(t *testing.T) {
 // A watcher whose index is migrated by another graphlume stops with a
 // message naming the change, and applies no edit to the migrated index.
 func TestWatchStopsWhenSchemaMovesUnderIt(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -134,6 +137,7 @@ func TestWatchStopsWhenSchemaMovesUnderIt(t *testing.T) {
 }
 
 func TestSchemaNewerFixNeverSuggestsForce(t *testing.T) {
+	parallelTest(t)
 	e := &store.ErrSchemaNewer{Found: 9, Latest: 8}
 	for _, s := range []string{e.Fix(), e.Error()} {
 		if strings.Contains(s, "--force") {

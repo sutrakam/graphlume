@@ -17,6 +17,7 @@ import (
 // uninstall stop GraphLume processes of the user running them, never another
 // user's (which, run with sudo, the signal would reach).
 func TestStopProcessesLooksOnlyAtThisUsersGraphLume(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("no pgrep on Windows")
 	}

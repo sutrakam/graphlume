@@ -37,6 +37,7 @@ func (l *lockedBuffer) String() string {
 // registers its watches loses a file saved in between, which is in neither; the
 // reconcile comes after the registration.
 func TestWatchReconcilesThenWatchesThenStops(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	target := filepath.Join(root, "svc", "unrelated.go")
 	appendTo := func(text string) {
@@ -116,6 +117,7 @@ func TestWatchReconcilesThenWatchesThenStops(t *testing.T) {
 
 // Cancelled before it has begun watching, `watch` says so and exits cleanly.
 func TestWatchInterruptedDuringStartUp(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

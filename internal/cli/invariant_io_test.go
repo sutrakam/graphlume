@@ -9,6 +9,7 @@ import (
 )
 
 func TestInvariantExportImportRoundTrip(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -60,6 +61,7 @@ func TestInvariantExportImportRoundTrip(t *testing.T) {
 // TestInvariantImportRefusesAnOversizedFile: import reads at most
 // maxInvariantFileBytes and refuses a larger file rather than loading it whole.
 func TestInvariantImportRefusesAnOversizedFile(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)

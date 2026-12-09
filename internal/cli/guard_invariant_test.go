@@ -39,6 +39,7 @@ func initGitRepoForGuard(t *testing.T, dir string, files map[string]string) {
 }
 
 func TestGuardDiffCLIE2E(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	initGitRepoForGuard(t, root, map[string]string{
 		"go.mod": "module example.com/app\n\ngo 1.24\n",
@@ -99,6 +100,7 @@ func TestPack(t *testing.T) {
 }
 
 func TestInvariantCLIE2E(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	initGitRepoForGuard(t, root, map[string]string{
 		"go.mod": "module example.com/app\n\ngo 1.24\n",

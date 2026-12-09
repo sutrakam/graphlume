@@ -153,6 +153,7 @@ func impactFixture(t *testing.T) *impactRepo {
 // The command must reach impact.AnalyzeDiff: seeds drawn from the git diff, and
 // the dependants of those seeds reported as at risk.
 func TestImpactDiffSeedsFromTheGitDiff(t *testing.T) {
+	parallelTest(t)
 	r := impactFixture(t)
 
 	out, err := execImpact(t, r.root, false, "--base", "HEAD~1", "--head", "HEAD")
@@ -177,6 +178,7 @@ func TestImpactDiffSeedsFromTheGitDiff(t *testing.T) {
 // --json is the shape a CI job reads, and it must be the report itself rather
 // than a re-derived summary.
 func TestImpactDiffJSONCarriesTheReport(t *testing.T) {
+	parallelTest(t)
 	r := impactFixture(t)
 
 	out, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD")
@@ -216,6 +218,7 @@ func TestImpactDiffJSONCarriesTheReport(t *testing.T) {
 // A STALE INDEX is the condition that makes every other number on the report
 // describe different code. It must be impossible to read the report without it.
 func TestImpactDiffDeclaresAStaleIndex(t *testing.T) {
+	parallelTest(t)
 	r := newImpactRepo(t)
 	r.write(t, "svc/repo.go", repoGo)
 	r.write(t, "svc/payment.go", paymentGo)
@@ -241,6 +244,7 @@ func TestImpactDiffDeclaresAStaleIndex(t *testing.T) {
 // --base is not optional and must not default to something plausible: a blast
 // radius computed over the wrong range is a wrong answer, not a partial one.
 func TestImpactDiffRequiresABase(t *testing.T) {
+	parallelTest(t)
 	r := impactFixture(t)
 	out, err := execImpact(t, r.root, false)
 	if err == nil {
@@ -263,6 +267,7 @@ func TestImpactDiffRequiresABase(t *testing.T) {
 // depth-capped walk over N seeds emits N near-identical unexpanded_frontier
 // unknowns that differ only in that number.
 func TestImpactDiffAggregatesSameKindUnknownsThatDifferOnlyByCount(t *testing.T) {
+	parallelTest(t)
 	var rep impact.DiffReport
 	rep.BaseRev, rep.HeadRev = "HEAD~1", "HEAD"
 	rep.RevisionMatchesRange = true
@@ -294,6 +299,7 @@ func TestImpactDiffAggregatesSameKindUnknownsThatDifferOnlyByCount(t *testing.T)
 // different count — must NOT be folded together. Collapsing distinct causes
 // would trade noise for a false claim that only one thing is unknown.
 func TestImpactDiffKeepsGenuinelyDifferentSameKindUnknownsSeparate(t *testing.T) {
+	parallelTest(t)
 	var rep impact.DiffReport
 	rep.BaseRev, rep.HeadRev = "HEAD~1", "HEAD"
 	rep.RevisionMatchesRange = true
@@ -338,6 +344,7 @@ func TestImpactDiffKeepsGenuinelyDifferentSameKindUnknownsSeparate(t *testing.T)
 // more wordings and must be suppressed rather than printed a second and third
 // time.
 func TestImpactDiffStatesCoverageFactOnce(t *testing.T) {
+	parallelTest(t)
 	var rep impact.DiffReport
 	rep.BaseRev, rep.HeadRev = "HEAD~1", "HEAD"
 	rep.RevisionMatchesRange = true
@@ -389,6 +396,7 @@ func multipliers(section string) []string {
 // "(×42)" for the identical fact. A reader has no way to tell which is true,
 // and one of them is not.
 func TestImpactDiffTruncationSectionsAgree(t *testing.T) {
+	parallelTest(t)
 	// The reason as impact's aggregation now emits it: distinct facts joined by
 	// the reserved separator, each stating its own multiplicity once.
 	reason := "depth limit 3 reached, and 5 node(s) at the limit were not expanded (×43); " +
@@ -427,6 +435,7 @@ func TestImpactDiffTruncationSectionsAgree(t *testing.T) {
 // carried its whole Report. The default names each seed and counts its blast
 // radius; --detail is the old document.
 func TestImpactDiffJSONSummarisesSeedsUnlessDetailed(t *testing.T) {
+	parallelTest(t)
 	r := impactFixture(t)
 
 	out, err := execImpact(t, r.root, true, "--base", "HEAD~1", "--head", "HEAD")

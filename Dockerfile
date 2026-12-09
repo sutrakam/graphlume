@@ -7,14 +7,14 @@
 # process needs; it has no shell and no package manager.
 #
 #   docker build -t graphlume .
-#   docker run --rm -v "$PWD:/workspace" graphlume index
+#   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" graphlume index
 #
 # The index lives in <repository>/.graphlume. To keep the source read-only,
 # create that directory first (Docker cannot make a mount point inside a
 # read-only mount) and give it a volume of its own:
 #
 #   mkdir -p .graphlume
-#   docker run --rm -v "$PWD:/workspace:ro" -v graphlume-index:/workspace/.graphlume \
+#   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace:ro" -v graphlume-index:/workspace/.graphlume \
 #     graphlume index
 #
 # The release workflow passes GO_VERSION, VERSION, COMMIT and BUILD_TIME, the
@@ -55,13 +55,14 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # The final image is built FROM scratch and has no shell, so everything it
 # needs besides the binary is laid out here and copied across:
 #   /tmp                    SQLite and the Go runtime expect a temp directory
-#   /home/graphlume        HOME, where user-level configuration is looked up
+#   /home/graphlume        HOME, where user-level configuration is looked up;
+#                           mode 1777 so a container run with --user <any uid> can write it
 #   /workspace/.graphlume  the index; a named volume mounted here inherits
 #                           this directory's owner, so the non-root user can
 #                           write to it while the repository itself is
 #                           mounted read-only
 RUN mkdir -p /rootfs/tmp /rootfs/home/graphlume /rootfs/workspace/.graphlume /rootfs/etc && \
-    chmod 1777 /rootfs/tmp && \
+    chmod 1777 /rootfs/tmp /rootfs/home/graphlume /rootfs/workspace/.graphlume && \
     echo 'graphlume:x:65532:65532:graphlume:/home/graphlume:/sbin/nologin' > /rootfs/etc/passwd && \
     echo 'graphlume:x:65532:' > /rootfs/etc/group && \
     chown -R 65532:65532 /rootfs/home/graphlume /rootfs/workspace

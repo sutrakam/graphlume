@@ -9,6 +9,7 @@ import (
 // plan-change --symbols is a dry run of an edit: it names what the planned
 // code touches and reports each planned target the index lacks as not in it.
 func TestPlanChangeDryRunCombinesWhatTheEditTouches(t *testing.T) {
+	parallelTest(t)
 	root := briefProject(t)
 	out, err := run(t, root, "--json", "plan-change",
 		"--symbols", "Charge,ChargeV2", "--files", "./services/billing/charge.go,services/billing/ledger.go")

@@ -10,6 +10,7 @@ import (
 // committed run's count, not the process counter, and the full index commits
 // this pass's count, not the process total.
 func TestPanicCountsComeFromTheRun(t *testing.T) {
+	parallelTest(t)
 	for _, f := range []string{"commands.go", "index.go", "../mcp/tools.go"} {
 		b, err := os.ReadFile(f)
 		if err != nil {

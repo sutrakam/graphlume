@@ -12,6 +12,7 @@ import (
 // TestActivityLeavesNonTerminalOutputAlone: with output going to a buffer
 // (a pipe, a test, a script) the command runs exactly as before.
 func TestActivityLeavesNonTerminalOutputAlone(t *testing.T) {
+	parallelTest(t)
 	g := &Global{}
 	root := &cobra.Command{Use: "graphlume"}
 	ran := false
@@ -36,6 +37,7 @@ func TestActivityLeavesNonTerminalOutputAlone(t *testing.T) {
 // TestActivityEndsBeforeTheFirstWrite: the spinner is stopped before an
 // answer's first byte, and a stopped activity never starts late.
 func TestActivityEndsBeforeTheFirstWrite(t *testing.T) {
+	parallelTest(t)
 	var term bytes.Buffer
 	a := &activity{bar: newProgressBar(&term, "x", false), msgs: []string{"working"}}
 	a.start()
@@ -54,6 +56,7 @@ func TestActivityEndsBeforeTheFirstWrite(t *testing.T) {
 // TestEveryActivityMessageNamesACommand: a message for a command that does
 // not exist, or that is excluded, is dead text.
 func TestEveryActivityMessageNamesACommand(t *testing.T) {
+	parallelTest(t)
 	root := NewRoot()
 	have := map[string]bool{}
 	var walk func(c *cobra.Command)

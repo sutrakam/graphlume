@@ -25,6 +25,7 @@ func runRoot(t *testing.T, args ...string) (string, error) {
 // subcommand per shell, --no-descriptions and the bash V2 script. A
 // hand-written replacement lost all three, so the built-in must stay.
 func TestCompletionIsCobrasOwn(t *testing.T) {
+	parallelTest(t)
 	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
 		out, err := runRoot(t, "completion", shell, "--no-descriptions")
 		if err != nil {

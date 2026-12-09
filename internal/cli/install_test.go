@@ -13,6 +13,7 @@ import (
 )
 
 func TestMergeMCPConfigAddsServerToEmptyFile(t *testing.T) {
+	parallelTest(t)
 	spec := agentServerSpec{Name: "graphlume", Command: "graphlume", Args: []string{"serve", "--project", "/repo"}}
 
 	out, err := mergeMCPConfig(nil, "graphlume", spec)
@@ -34,6 +35,7 @@ func TestMergeMCPConfigAddsServerToEmptyFile(t *testing.T) {
 }
 
 func TestMergeMCPConfigPreservesUnrelatedServers(t *testing.T) {
+	parallelTest(t)
 	existing := []byte(`{"mcpServers":{"other":{"command":"other-server"}},"theme":"dark"}`)
 	spec := agentServerSpec{Name: "graphlume", Command: "graphlume", Args: []string{"serve"}}
 
@@ -59,6 +61,7 @@ func TestMergeMCPConfigPreservesUnrelatedServers(t *testing.T) {
 }
 
 func TestMergeMCPConfigRejectsMalformedJSON(t *testing.T) {
+	parallelTest(t)
 	spec := agentServerSpec{Name: "graphlume", Command: "graphlume"}
 
 	if _, err := mergeMCPConfig([]byte("{not json"), "graphlume", spec); err == nil {
@@ -67,6 +70,7 @@ func TestMergeMCPConfigRejectsMalformedJSON(t *testing.T) {
 }
 
 func TestClaudeDesktopPath(t *testing.T) {
+	parallelTest(t)
 	fakeHome := filepath.Join(string(filepath.Separator), "fake", "home")
 	got := claudeDesktopPath(fakeHome)
 	if got == "" {
@@ -90,6 +94,7 @@ func TestClaudeDesktopPath(t *testing.T) {
 }
 
 func TestInjectAgentGuidance(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
@@ -134,6 +139,7 @@ func TestInjectAgentGuidance(t *testing.T) {
 }
 
 func TestInstallOnlyClientFilter(t *testing.T) {
+	parallelTest(t)
 	if !matchClient("Claude Code", []string{"claude-code"}) {
 		t.Error("expected match for Claude Code with claude-code")
 	}

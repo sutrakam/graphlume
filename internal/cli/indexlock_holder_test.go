@@ -9,6 +9,7 @@ import (
 )
 
 func TestEveryLockHolderNamesItself(t *testing.T) {
+	parallelTest(t)
 	p := filepath.Join(t.TempDir(), "reindex.lock")
 	l, err := lockWithin(context.Background(), p, 0)
 	if err != nil {

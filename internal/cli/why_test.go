@@ -12,6 +12,7 @@ import (
 // TestWhyExplainsARecordedCall: why names the edge's confidence, what
 // produced it and where it is written.
 func TestWhyExplainsARecordedCall(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() { helper() }\n\nfunc helper() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -40,6 +41,7 @@ func TestWhyExplainsARecordedCall(t *testing.T) {
 // TestLogsPrintsTheEndAndRefusesPaths: logs reads only plain names under
 // .graphlume/logs.
 func TestLogsPrintsTheEndAndRefusesPaths(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)

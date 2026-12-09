@@ -70,6 +70,7 @@ func renderSummaryPlainText(t *testing.T, s resolveSummary) (colored, plain stri
 }
 
 func TestResolveSummaryLaysOutTheFiveSections(t *testing.T) {
+	parallelTest(t)
 	_, out := renderSummaryPlainText(t, sampleSummary())
 
 	// Each line is checked whole: the point of the layout is that figures sit
@@ -125,6 +126,7 @@ func TestResolveSummaryLaysOutTheFiveSections(t *testing.T) {
 }
 
 func TestResolveSummaryCommandsAreChips(t *testing.T) {
+	parallelTest(t)
 	colored, _ := renderSummaryPlainText(t, sampleSummary())
 	for _, cmd := range []string{"graphlume config", "graphlume infra", "graphlume indexers install"} {
 		if !strings.Contains(colored, ansiBold+ansiBrightCyan+cmd+ansiReset) {
@@ -134,6 +136,7 @@ func TestResolveSummaryCommandsAreChips(t *testing.T) {
 }
 
 func TestResolveSummaryQuietDropsOnlyTheRecommendations(t *testing.T) {
+	parallelTest(t)
 	s := sampleSummary()
 	s.Quiet = true
 	_, out := renderSummaryPlainText(t, s)
@@ -146,6 +149,7 @@ func TestResolveSummaryQuietDropsOnlyTheRecommendations(t *testing.T) {
 }
 
 func TestResolveSummaryOmitsEmptySections(t *testing.T) {
+	parallelTest(t)
 	s := sampleSummary()
 	s.Access, s.Config, s.Infra = registry.AccessBindStats{}, registry.ConfigBindStats{}, pipeline.InfraBindSummary{}
 	s.Mode = config.AccuracyFast
@@ -163,6 +167,7 @@ func TestResolveSummaryOmitsEmptySections(t *testing.T) {
 }
 
 func TestResolveSummarySingularCounts(t *testing.T) {
+	parallelTest(t)
 	s := sampleSummary()
 	s.Config = registry.ConfigBindStats{Total: 1, Unbound: 1}
 	s.GoTypes.Check.FilesChecked, s.GoTypes.Check.Packages = 1, 1
@@ -179,6 +184,7 @@ func TestResolveSummarySingularCounts(t *testing.T) {
 }
 
 func TestVisibleWidthIgnoresColour(t *testing.T) {
+	parallelTest(t)
 	if got := visibleWidth(ansiBold + ansiGreen + "✔ ok" + ansiReset); got != 4 {
 		t.Errorf("visibleWidth = %d, want 4", got)
 	}
@@ -197,6 +203,7 @@ func containsLine(out, line string) bool {
 }
 
 func TestRecommendedActionNamesLanguagesOncePerCommand(t *testing.T) {
+	parallelTest(t)
 	s := sampleSummary()
 	s.Suggestions = []indexer.Suggestion{
 		{Language: indexer.LangJava, Indexer: indexer.SCIPJava, Files: 26, Command: "graphlume indexers install"},

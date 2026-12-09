@@ -23,6 +23,7 @@ runtime.main()
 // trace-lookup reads the trace from standard input or a file and prints the
 // stacktrace tool's answer; --json carries every frame under stack_trace.
 func TestTraceLookupReadsStdinAndFile(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeHookProject(t, root)
 	for _, args := range [][]string{{"init"}, {"index", "--full"}, {"resolve", "--accuracy", "fast"}} {
@@ -70,6 +71,7 @@ func TestTraceLookupReadsStdinAndFile(t *testing.T) {
 // A trace over the cap is refused before anything is opened, and so is an
 // empty one.
 func TestTraceLookupRefusesOversizeAndEmpty(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	big := strings.Repeat("x", stacktrace.MaxInputBytes+1)
 	if out, err := runWithStdin(t, root, big, "trace-lookup"); err == nil || !strings.Contains(err.Error(), "first exception line") {

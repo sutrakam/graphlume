@@ -117,6 +117,7 @@ func TestNpmPackagesMatchTheReleaseArchives(t *testing.T) {
 // given and returns its exit status; without the platform package it says
 // which one is missing and why, rather than failing with a stack trace.
 func TestNpmLauncherRunsThePlatformBinary(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in binary is a shell script")
 	}

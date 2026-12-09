@@ -12,6 +12,7 @@ import (
 )
 
 func TestInvocationErrorsShowUsageAndHelp(t *testing.T) {
+	parallelTest(t)
 	isolate(t)
 	root := NewRoot()
 	root.SetArgs([]string{"owners"})
@@ -28,6 +29,7 @@ func TestInvocationErrorsShowUsageAndHelp(t *testing.T) {
 }
 
 func TestOtherErrorsGetNoUsageHint(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	usageHint(&b, &cobra.Command{Use: "x"}, errors.New("no event topic \"orders\" found"))
 	if b.Len() != 0 {
@@ -41,6 +43,7 @@ func TestOtherErrorsGetNoUsageHint(t *testing.T) {
 
 // Off a terminal every helper keeps the plain wording scripts match on.
 func TestOutputHelpersArePlainOffATerminal(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	warnLine(&b, "graphlume: warning: ", "x")
 	errorLine(&b, "y")
@@ -55,6 +58,7 @@ func TestOutputHelpersArePlainOffATerminal(t *testing.T) {
 // A dry run lists what it would do, not what it did, and process ids read as
 // a list rather than a Go slice.
 func TestCleanReportWording(t *testing.T) {
+	parallelTest(t)
 	if got := actionText("Removed .graphlume directory", true); got != "Remove .graphlume directory" {
 		t.Errorf("dry run: %q", got)
 	}
@@ -74,6 +78,7 @@ func TestCleanReportWording(t *testing.T) {
 // The graded-languages warning names the indexers those languages wait on,
 // and offers --allow-repo-build only when a step waits on that opt-in.
 func TestGradedIndexersNamesWhatIsMissing(t *testing.T) {
+	parallelTest(t)
 	plan := indexer.Plan{Steps: []indexer.Step{
 		{Project: indexer.Project{Language: indexer.LangPython}, Indexer: "scip-python", NeedsProvision: true},
 		{Project: indexer.Project{Language: indexer.LangGo}, Indexer: "scip-go", NeedsProvision: true},

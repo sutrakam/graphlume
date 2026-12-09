@@ -12,6 +12,7 @@ import (
 // W-5: on the private corpus doctor exited 1 with one [warn] (files over the size limit),
 // printed no summary, and rendered the "and 28 more" line as "at and 28 more".
 func TestDoctorWarningsAloneExitZeroUnlessStrict(t *testing.T) {
+	parallelTest(t)
 	checks := []check{
 		{Name: "go runtime", Status: "ok", Detail: "go1.26"},
 		{Name: "size limit", Status: "warn", Detail: "38 files over the size limit are not in the index",

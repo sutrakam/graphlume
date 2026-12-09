@@ -24,6 +24,7 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 // hooks directory), status and uninstall agree, and a commit in the worktree
 // re-indexes the worktree, not the main checkout.
 func TestHooksInstalledFromLinkedWorktreeRun(t *testing.T) {
+	parallelTest(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
@@ -115,6 +116,7 @@ func waitForHookRecord(t *testing.T, record string) string {
 // outside the checkout is followed only to something shaped like a git
 // directory; an arbitrary directory elsewhere is refused, not given hooks.
 func TestHooksDirFromFilesRefusesGitdirOutside(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	elsewhere := t.TempDir()
 	gitFile := filepath.Join(root, ".git")

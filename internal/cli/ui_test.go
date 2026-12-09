@@ -467,6 +467,7 @@ func TestUIPortComesFromTheFlagThenTheEnvironment(t *testing.T) {
 }
 
 func TestUIOpenURLCarriesNoToken(t *testing.T) {
+	parallelTest(t)
 	url := hubOpenURL(t.TempDir(), "http://127.0.0.1:7777/p/demo/")
 	if strings.Contains(url, "hub_token") || !strings.Contains(url, "/login?code=") {
 		t.Fatal(url)

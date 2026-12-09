@@ -19,9 +19,17 @@ no index of its own.
 - [Settings](#settings)
 - [Limits](#limits)
 
+## MCP server for agents
+
+The extension also registers `graphlume serve` with VS Code's MCP support
+under the name GraphLume. It uses the binary from the `graphlume.path`
+setting and the open folder's project root, so an agent in the editor can
+use the index without a hand-written MCP config. With no folder open it
+offers nothing.
+
 ## Install from source
 
-You need Node.js 22 or later, VS Code 1.125 or later, and the `graphlume`
+You need Node.js 22 or later, VS Code 1.90 or later, and the `graphlume`
 binary on your `PATH`.
 
 ```bash

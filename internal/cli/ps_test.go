@@ -53,6 +53,7 @@ func TestPsListsThisProjectsProcesses(t *testing.T) {
 }
 
 func TestPprofWritesAProfile(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	for _, kind := range []string{"cpu", "heap", "block", "mutex"} {
 		path := filepath.Join(t.TempDir(), kind+".pprof")

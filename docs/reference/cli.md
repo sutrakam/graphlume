@@ -1267,6 +1267,8 @@ version re-parses every file and rewrites them.
 | `--strict` | exit 1 when any check warns, for CI gates; without it warnings alone exit 0 |
 | `--locks` | who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck |
 | `--engine` | run the v1 and v2 incremental engines (`index.incremental_engine`) on copies of the index and compare them |
+| `--suspect-edges` | list the low-confidence edges that cross languages or communities, each with its reasons, most suspect first; a review aid that reads the index and changes nothing |
+| `--drift` | copy the working tree (uncommitted edits included) to a temporary directory, build it clean, and compare its distinct (source, target, kind) edges with the live index; reports missing and stale edges per kind and exits 1 on drift. Reads the index only; the release checklist runs it on dogfood repositories |
 | `--enrich-log FILE` | with `--baseline`, the enrichment log to count lock waits in (default: `.graphlume/logs/enrich.log` when present) |
 | `-b`, `--bundle` | write the sanitized diagnostic bundle [`bundle`](#bundle) writes; `--out FILE` (`-o`) names the file |
 | `--offline` | can this machine index this repository with full compiler proof and no network? `yes`, or `no` with each missing indexer, toolchain or dependency set and how to bring it (a pack from `indexers bundle --platform`, or the full edition). A forbidden download does not make the answer yes. Reads files, sends nothing |
@@ -2417,6 +2419,7 @@ tool reads? Writes a CycloneDX 1.5 JSON document, and nothing else, on stdout.
 |---|---|
 | `--timestamp <RFC 3339>` | write this time as `metadata.timestamp` (default: none) |
 | `--name <name>` | name of the project described (default: the root manifest's own module or package name) |
+| `--format <format>` | `cyclonedx-json` (default) or `spdx-json`: the same components as an SPDX 2.3 document, with `NOASSERTION` where no licence was found and the Unix epoch as creation time unless `--timestamp` is given |
 
 ```
 $ graphlume sbom > sbom.cdx.json
@@ -4154,12 +4157,26 @@ which works for every project.
 |---|---|
 | `--check` | verify the committed file lists the current module graph; non-zero exit if not — the form CI runs. The licence column is not compared, because it depends on what this machine's module cache holds |
 | `--gate` | fail on an unknown licence or one outside the allowlist; implies `--check`. Run `go mod download` first, so the module cache holds the licence files |
+| `--gate --policy FILE` | in any project: check every declared dependency against a policy file, conventionally `.graphlume/licenses.yml`. Fails when a licence is denied or needs review; an unknown licence always needs review |
+| `--notice` | write `THIRD_PARTY_NOTICES.md`: the project's declared dependencies, the licence found for each and where it was read |
 | `--binary FILE` | with `--gate`, also check this built binary's linked modules against the file (repeatable) |
 | `--json` | write nothing and run no toolchain: print each dependency the index declares with `license` (SPDX expression or `unknown`), `source` (`declared-metadata`, `license-file` or `unknown`), `path` of the evidence, `confidence` (exact, high, medium, low), `category` and, when unknown, `reason`; plus `summary` counts by category, source and confidence |
 
 ```
 $ graphlume licenses --check
 THIRD_PARTY.md is current (147 modules)
+```
+
+The policy file lists SPDX ids and the exceptions that accept one package. An exception without a `reason`, an unknown key and an id GraphLume cannot read are errors, so a typo never becomes an empty policy. `deny` wins over `review`, and `review` over `allow`. When `allow` is not empty, any other id is denied. For an `OR` expression the project may pick the branch it can accept; for `AND` it must accept both. An exception may name an `ecosystem` (`go`, `npm`, `pypi`, `cargo`, ...) and a `version`. One without an `ecosystem` covers the package only while a single ecosystem among the dependencies has that name: when an npm `foo` and a PyPI `foo` are both declared, it covers neither, and the finding says to add the ecosystem.
+
+```yaml
+allow: [MIT, Apache-2.0, BSD-3-Clause]
+deny: [AGPL-3.0-only]
+review: [MPL-2.0]
+exceptions:
+  - package: example.com/internal-fork
+    ecosystem: go
+    reason: owner confirmed the terms
 ```
 
 `THIRD_PARTY.md` gains a Licence column, read from the local Go module cache.
@@ -4703,9 +4720,9 @@ supports one. Token figures are estimates. Files named is the
 size of the indexed files the answers pointed at, an upper bound
 on reading them whole; each 'graphlume tool call' counts them
 again. Network requests are counted where GraphLume sends them
-(~/.graphlume/network.jsonl); package managers it runs to
-install an indexer are not counted, and nothing here describes
-what the agent sends.
+(~/.graphlume/network.jsonl); gh and the package managers it
+runs count once per run, and nothing here describes what the
+agent sends.
 ```
 
 Every figure is one GraphLume observed. The card prints no saving of any
@@ -4718,9 +4735,12 @@ bytes. The SVG has no fonts, images, links or scripts.
 one download path (indexer provisioning and the opt-in semantic model) writes
 a line there before each HTTP request it sends, a redirect and a retry each
 counting once, and a request to the network it cannot record is not sent (one to this machine, such as a `--from` bundle on loopback, only warns). The line holds the
-time, the host and the file being fetched. The normal count is 0. Package
-managers GraphLume runs to install an indexer (`go install`, `npm`, `docker
-pull`) make their own requests, which are not in the count. Versions before
+time, the host and the file being fetched. The normal count is 0. Programs
+GraphLume starts that fetch for themselves (`gh` for `index pull`, and the
+package managers that install an indexer: `go install`, `npm`, `docker pull`,
+`dotnet tool install`) get one line each before they start, naming the tool:
+each run counts once, however many requests it makes, and a run the ledger
+cannot record is not started. Versions before
 1.1.0 kept no ledger. Without `--days`, `--since` or `--until` the card covers
 the whole log and every recorded request; with them, both over the same
 window.

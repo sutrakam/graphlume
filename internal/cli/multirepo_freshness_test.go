@@ -18,6 +18,7 @@ import (
 // the first has it, and hooks can see a live watcher; once the first lets
 // go, the lease is free again.
 func TestWatchLeaseIsOnePerIndex(t *testing.T) {
+	parallelTest(t)
 	meta := t.TempDir()
 	if watchedByOther(meta) {
 		t.Fatal("no watcher yet, but reported watched")
@@ -52,6 +53,7 @@ func TestWatchLeaseIsOnePerIndex(t *testing.T) {
 // TestRewriteInProgress follows git's own rebase state, in a linked
 // worktree too, where the state lives in the worktree's git directory.
 func TestRewriteInProgress(t *testing.T) {
+	parallelTest(t)
 	root := newRepo(t)
 	if git.RewriteInProgress(root) {
 		t.Fatal("no rebase, but reported in progress")
@@ -88,6 +90,7 @@ func TestRewriteInProgress(t *testing.T) {
 // for a rebase (an amend already ran post-commit) and tells auto-index the
 // rebase is over, since git runs the hook with its rebase state still on disk.
 func TestPostRewriteHookRunsOnceAfterRebase(t *testing.T) {
+	parallelTest(t)
 	body := hookBody("graphlume", "post-rewrite")
 	for _, want := range []string{`[ "$1" = "rebase" ]`, "auto-index --after-rewrite"} {
 		if !strings.Contains(body, want) {
@@ -103,6 +106,7 @@ func TestPostRewriteHookRunsOnceAfterRebase(t *testing.T) {
 // then the most recently used up to the cap, never a disabled one or one
 // whose index is gone.
 func TestWatchTargetsMostRecentFirst(t *testing.T) {
+	parallelTest(t)
 	indexed := func(name string) string {
 		root := filepath.Join(t.TempDir(), name)
 		if err := os.MkdirAll(filepath.Dir(projectIndexPath(root)), 0o750); err != nil {
@@ -134,6 +138,7 @@ func TestWatchTargetsMostRecentFirst(t *testing.T) {
 // TestPrefixWriterMarksEveryLine: watch --all names the repository on every
 // line, also when a line arrives in pieces.
 func TestPrefixWriterMarksEveryLine(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	w := &prefixWriter{prefix: "[a] ", w: &buf}
 	_, _ = w.Write([]byte("one\ntw"))
@@ -199,6 +204,7 @@ func TestPruneCompilerCacheKeepsRegisteredAndRecent(t *testing.T) {
 // the post-rewrite hook's --after-rewrite runs it although git still has the
 // rebase state on disk.
 func TestAutoIndexDefersToWatcherAndRebase(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o750); err != nil {
 		t.Fatal(err)

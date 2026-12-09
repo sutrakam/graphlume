@@ -15,6 +15,7 @@ import (
 // printed "parser resilience" twice because parseChecks reported them too.
 // The issue bundle, which runs parseChecks without doctor, still reports them.
 func TestDoctorReportsRecoveredPanicsOnce(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
 	if out, err := run(t, root, "init", "--index"); err != nil {

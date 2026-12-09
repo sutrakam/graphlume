@@ -100,6 +100,7 @@ architecture:
 // TestArchWithoutAModelReportsNothing. Returning "0 violations" for a
 // repository that declared no architecture would be a pass mark nobody earned.
 func TestArchWithoutAModelReportsNothing(t *testing.T) {
+	parallelTest(t)
 	root := archFixture(t, false)
 
 	out, err := run(t, root, "arch")
@@ -120,6 +121,7 @@ func TestArchWithoutAModelReportsNothing(t *testing.T) {
 }
 
 func TestArchDetectsALayeringViolation(t *testing.T) {
+	parallelTest(t)
 	root := archFixture(t, true)
 
 	out, err := run(t, root, "arch")
@@ -147,6 +149,7 @@ func TestArchDetectsALayeringViolation(t *testing.T) {
 }
 
 func TestArchAllowedDependencyIsNotAViolation(t *testing.T) {
+	parallelTest(t)
 	root := archFixture(t, true)
 
 	out, err := run(t, root, "arch", "--crossings")
@@ -165,6 +168,7 @@ func TestArchAllowedDependencyIsNotAViolation(t *testing.T) {
 // TestArchFailOnGivesCIANonZeroExit. The command is meant to gate a pipeline,
 // which only works if it can fail.
 func TestArchFailOnGivesCIANonZeroExit(t *testing.T) {
+	parallelTest(t)
 	root := archFixture(t, true)
 
 	if _, err := run(t, root, "arch", "--fail-on", "high"); err == nil {
@@ -177,6 +181,7 @@ func TestArchFailOnGivesCIANonZeroExit(t *testing.T) {
 }
 
 func TestArchReportsUnassignedCoverage(t *testing.T) {
+	parallelTest(t)
 	root := archFixture(t, true)
 	out, err := run(t, root, "arch")
 	if err != nil {
@@ -191,6 +196,7 @@ func TestArchReportsUnassignedCoverage(t *testing.T) {
 }
 
 func TestArchJSON(t *testing.T) {
+	parallelTest(t)
 	root := archFixture(t, true)
 	out, err := run(t, root, "arch", "--json")
 	if err != nil {
@@ -208,6 +214,7 @@ func TestArchJSON(t *testing.T) {
 }
 
 func TestArchRejectsAnInvalidModel(t *testing.T) {
+	parallelTest(t)
 	root := archFixture(t, true)
 	// A rule naming a component that does not exist is inert, and silently
 	// inert rules are worse than none.
@@ -236,6 +243,7 @@ architecture:
 }
 
 func TestADRListsRecords(t *testing.T) {
+	parallelTest(t)
 	root := archFixture(t, true)
 
 	out, err := run(t, root, "arch", "adr")
@@ -254,6 +262,7 @@ func TestADRListsRecords(t *testing.T) {
 }
 
 func TestADRExplainsAnEmptyResult(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "a.go"),
 		[]byte("package main\nfunc main() {}\n"), 0o600); err != nil {
@@ -276,6 +285,7 @@ func TestADRExplainsAnEmptyResult(t *testing.T) {
 // TestArchJSONFailOnStillGates: --json changes the output format, never the
 // exit code. Before this, the JSON branch returned before the gate.
 func TestArchJSONFailOnStillGates(t *testing.T) {
+	parallelTest(t)
 	root := archFixture(t, true)
 
 	out, err := run(t, root, "--json", "arch", "--fail-on", "high")

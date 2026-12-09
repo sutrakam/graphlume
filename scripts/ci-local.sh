@@ -113,8 +113,8 @@ go test -race -timeout 30m $pkgs
 # shard that would time out on a runner times out here first.
 for shard in 1 2 3; do
   current="internal/cli tests, shard $shard of 3 (race detector)"; step "$current"
-  tests=$(go test -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
-  go test -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
+  tests=$(go test -tags slow -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
+  go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
 done
 
 if [ "$QUICK" = 1 ]; then printf '\n\033[32mquick checks passed\033[0m\n'; exit 0; fi

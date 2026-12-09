@@ -57,6 +57,7 @@ func blastRepo(t *testing.T) policyRepo {
 }
 
 func TestPolicyCheckWithoutABlockSaysSoAndPasses(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1")
 	if code != 0 {
@@ -79,6 +80,7 @@ func TestPolicyCheckWithoutABlockSaysSoAndPasses(t *testing.T) {
 }
 
 func TestPolicyBlastRadiusFailsOverTheBoundAndPassesUnderIt(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 
 	r.setConfig(t, "policy:\n  max_blast_radius: {symbols: 0}\n")
@@ -108,6 +110,7 @@ func TestPolicyBlastRadiusFailsOverTheBoundAndPassesUnderIt(t *testing.T) {
 }
 
 func TestPolicyMinConfidenceDecidesWhatIsCounted(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 	count := func(min string) int {
 		t.Helper()
@@ -135,6 +138,7 @@ func TestPolicyMinConfidenceDecidesWhatIsCounted(t *testing.T) {
 }
 
 func TestPolicyWarningNeverFailsTheCheck(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 	r.setConfig(t, "policy:\n  max_blast_radius: {symbols: 0, severity: warning}\n")
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1")
@@ -168,6 +172,7 @@ func cycleRepo(t *testing.T) policyRepo {
 }
 
 func TestPolicyNoNewCyclesReportsACycleTheChangeCloses(t *testing.T) {
+	parallelTest(t)
 	r := cycleRepo(t)
 	r.setConfig(t, "policy:\n  no_new_cycles: {level: package}\n")
 
@@ -201,6 +206,7 @@ func TestPolicyNoNewCyclesReportsACycleTheChangeCloses(t *testing.T) {
 }
 
 func TestPolicyNoNewCyclesIgnoresCyclesTheChangeDoesNotTouch(t *testing.T) {
+	parallelTest(t)
 	r := cycleRepo(t)
 	r.setConfig(t, "policy:\n  no_new_cycles: {level: package}\n")
 
@@ -273,6 +279,7 @@ const archBlock = `architecture:
 `
 
 func TestPolicyArchitectureRuleCountsViolationsAtItsSeverity(t *testing.T) {
+	parallelTest(t)
 	r := archPolicyRepo(t)
 
 	r.setConfig(t, archBlock+"policy:\n  architecture: {severity: error}\n")
@@ -296,6 +303,7 @@ func TestPolicyArchitectureRuleCountsViolationsAtItsSeverity(t *testing.T) {
 }
 
 func TestPolicyArchitectureRuleNeedsAnArchitectureBlock(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 	r.setConfig(t, "policy:\n  architecture: {severity: error}\n")
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1")
@@ -321,6 +329,7 @@ func estateFor(t *testing.T, r policyRepo, web, api string) {
 }
 
 func TestPolicyContractsFailsOnTheListedKinds(t *testing.T) {
+	parallelTest(t)
 	// Seeded before the repository so that each helper's own isolate() runs
 	// first; the policy run below only needs the paths.
 	web, api := driftedWebIndex(t), apiIndex(t)
@@ -362,6 +371,7 @@ func TestPolicyContractsFailsOnTheListedKinds(t *testing.T) {
 }
 
 func TestPolicyContractsRefusesAnEstateThatEscapesThroughASymlink(t *testing.T) {
+	parallelTest(t)
 	outside := filepath.Join(t.TempDir(), "estate.yml")
 	if err := os.WriteFile(outside, []byte("members: []\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -381,6 +391,7 @@ func TestPolicyContractsRefusesAnEstateThatEscapesThroughASymlink(t *testing.T) 
 }
 
 func TestPolicyContractsRefusesALexicalEscape(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 	r.setConfig(t, "policy:\n  contracts: {estate: ../estate.yml}\n")
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1")
@@ -390,6 +401,7 @@ func TestPolicyContractsRefusesALexicalEscape(t *testing.T) {
 }
 
 func TestPolicySARIFIsValidAndCarriesRuleIDsAndALocation(t *testing.T) {
+	parallelTest(t)
 	r := cycleRepo(t)
 	r.setConfig(t, "policy:\n  max_blast_radius: {symbols: 0}\n  no_new_cycles: {level: package}\n")
 
@@ -463,6 +475,7 @@ func TestPolicySARIFIsValidAndCarriesRuleIDsAndALocation(t *testing.T) {
 }
 
 func TestPolicySARIFListsConfiguredRulesEvenWithNoResults(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 	r.setConfig(t, "policy:\n  max_blast_radius: {symbols: 1000}\n")
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1", "--format", "sarif")
@@ -475,6 +488,7 @@ func TestPolicySARIFListsConfiguredRulesEvenWithNoResults(t *testing.T) {
 }
 
 func TestPolicyExplainListsTheRuleTypes(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 	for _, name := range []string{"explain"} {
 		out, code := exitCode(t, r.root, "policy", name)
@@ -491,6 +505,7 @@ func TestPolicyExplainListsTheRuleTypes(t *testing.T) {
 }
 
 func TestCICheckAppliesThePolicy(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 	r.setConfig(t, "policy:\n  max_blast_radius: {symbols: 0}\n")
 
@@ -527,6 +542,7 @@ func TestCICheckAppliesThePolicy(t *testing.T) {
 }
 
 func TestCICheckPolicyArchitectureSeverityOverridesTheLegacyGate(t *testing.T) {
+	parallelTest(t)
 	r := archPolicyRepo(t)
 
 	r.setConfig(t, archBlock)
@@ -544,6 +560,7 @@ func TestCICheckPolicyArchitectureSeverityOverridesTheLegacyGate(t *testing.T) {
 // find what they report, and reach SARIF with their rule ids and the
 // file:line of each dependency.
 func TestPolicyForbidEdgeAndAcyclicPackagesInSARIF(t *testing.T) {
+	parallelTest(t)
 	r := cycleRepo(t)
 	r.setConfig(t, "policy:\n"+
 		"  forbid_edge:\n"+
@@ -623,6 +640,7 @@ func TestPolicyForbidEdgeAndAcyclicPackagesInSARIF(t *testing.T) {
 // W-3: the global --json printed "No policy: block ..." as text, so an agent
 // parsing the answer failed (audit: json_valid=false on both repositories).
 func TestPolicyCheckHonoursTheGlobalJSONFlag(t *testing.T) {
+	parallelTest(t)
 	r := blastRepo(t)
 	out, code := exitCode(t, r.root, "policy", "check", "--base", "HEAD~1", "--json")
 	if code != 0 {

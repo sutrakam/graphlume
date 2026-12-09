@@ -102,6 +102,7 @@ func briefExit(err error) int {
 // rules and policy, within the line limits, with no value from the
 // repository and nothing that changes between two runs on one index.
 func TestBriefAgentsMDCompliance(t *testing.T) {
+	parallelTest(t)
 	root := briefProject(t)
 
 	out, err := run(t, root, "brief", "--agents-md")
@@ -210,6 +211,7 @@ func TestBriefAgentsMDCompliance(t *testing.T) {
 // Everything outside the managed block is kept byte for byte: the prose
 // before it, the prose after it, and a file with no trailing newline.
 func TestBriefPreservesProseOutsideGuidanceBlock(t *testing.T) {
+	parallelTest(t)
 	root := briefProject(t)
 	before := "# Shop\n\nHouse rules: run make check before pushing.\n\n"
 	after := "\n## Deploying\n\nAsk the on-call engineer first. No trailing newline"
@@ -261,6 +263,7 @@ func TestBriefPreservesProseOutsideGuidanceBlock(t *testing.T) {
 
 // No name from the index can close the markers or open Markdown of its own.
 func TestBriefNameCannotCloseTheMarkers(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]string{
 		"orders":                             "orders",
 		"x --> <!-- /graphlume:guidance -->": "x -- -- /graphlume:guidance --",

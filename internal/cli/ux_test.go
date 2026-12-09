@@ -11,6 +11,7 @@ import (
 )
 
 func TestUIFormatting(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	ui := &UI{w: &buf, color: false}
 
@@ -35,6 +36,7 @@ func TestUIFormatting(t *testing.T) {
 }
 
 func TestProgressBarNonTerminal(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	pb := newProgressBar(&buf, "Indexing", false)
 	pb.isTerminal = false
@@ -55,6 +57,7 @@ func TestProgressBarNonTerminal(t *testing.T) {
 }
 
 func TestPrintInstallSummary(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	results := []installResult{
 		{Client: "Claude Code", Action: "updated"},
@@ -81,6 +84,7 @@ func TestPrintInstallSummary(t *testing.T) {
 // Every flag the install summary's hints name is a flag install has. The
 // hints named --client and --all, which install refuses as unknown.
 func TestInstallSummaryHintsNameRealFlags(t *testing.T) {
+	parallelTest(t)
 	install := newInstallCmd(&Global{})
 	flag := regexp.MustCompile(`--[a-z][a-z-]*`)
 	for _, results := range [][]installResult{nil, {{Client: "Cursor", Action: "created"}}} {
@@ -95,6 +99,7 @@ func TestInstallSummaryHintsNameRealFlags(t *testing.T) {
 }
 
 func TestDoctorBundleGeneration(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	bundleFile := filepath.Join(dir, "bundle.json")
 
@@ -129,6 +134,7 @@ func TestDoctorBundleGeneration(t *testing.T) {
 }
 
 func TestUIHelpersAndBadges(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	plain := &UI{w: &buf, color: false}
 	plain.Section("Summary")
@@ -144,6 +150,7 @@ func TestUIHelpersAndBadges(t *testing.T) {
 }
 
 func TestIncrementalIndexWarnsOnIgnoredFlags(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"main.go": "package main\nfunc main() {}\n",
@@ -169,6 +176,7 @@ func TestIncrementalIndexWarnsOnIgnoredFlags(t *testing.T) {
 }
 
 func TestUXPrimitivesAndPositionalUIPort(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	u := &UI{w: &buf, color: true}
 	u.BrandWordmark("1.1.0")
@@ -223,6 +231,7 @@ func TestUXPrimitivesAndPositionalUIPort(t *testing.T) {
 }
 
 func TestBrandWordmarkShape(t *testing.T) {
+	parallelTest(t)
 	for i, row := range brandWordmarkRows {
 		if g, l := len([]rune(row[0])), len([]rune(row[1])); g != 23 || l != 19 {
 			t.Errorf("row %d: halves are %d and %d runes, want 23 and 19", i, g, l)

@@ -18,6 +18,7 @@ import (
 // The fixture makes the two numbers differ: Twice calls Save two times in one
 // expression, which is two resolved references and one edge.
 func TestResolveSummaryCountsReferencesAndEdgesSeparately(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"svc/repo.go": "package svc\n\ntype Repo struct{}\n\nfunc (r *Repo) Save(id string) error { return nil }\n",

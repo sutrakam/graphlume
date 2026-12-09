@@ -64,6 +64,7 @@ func TestInitAtATerminalStartsNoDetachedChild(t *testing.T) {
 // and records that it was started, which is how TestMain fails a run whose
 // tests started one.
 func TestTestBinaryReRunAsTheEnricherExitsAtOnce(t *testing.T) {
+	parallelTest(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

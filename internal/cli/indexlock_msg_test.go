@@ -12,6 +12,7 @@ import (
 // A wait that runs out while other writers took the lock in turn says so,
 // instead of naming only the last holder's few seconds against a 30s wait.
 func TestLockTimeoutNamesAHandOff(t *testing.T) {
+	parallelTest(t)
 	lock := filepath.Join(t.TempDir(), "reindex.lock")
 	write := func(pid string) {
 		t.Helper()

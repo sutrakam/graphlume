@@ -367,6 +367,7 @@ func TestDiscoverCommand(t *testing.T) {
 }
 
 func TestDoctorNamesNoSecretOfAHook(t *testing.T) {
+	parallelTest(t)
 	for cmd, want := range map[string]string{"API_TOKEN=hunter2 ./guard.sh --key=hunter2": "guard.sh", "/opt/x/guard": "guard", "": "a command",
 		"A=hunter2": "a command", `"$(echo hunter2)" x`: "a command", "sh -c 'x'": "sh", strings.Repeat("hunter2", 20): "a command"} {
 		if got := hookProgram(cmd); got != want {

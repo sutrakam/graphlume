@@ -9,6 +9,7 @@ import (
 )
 
 func TestSetupDryRun(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	g := &Global{Project: dir}
 	cmd := newSetupCmd(g)
@@ -35,6 +36,7 @@ func TestSetupDryRun(t *testing.T) {
 }
 
 func TestSetupExecution(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	goFile := filepath.Join(dir, "calc.go")
 	if err := os.WriteFile(goFile, []byte("package calc\n\nfunc Add(a, b int) int { return a + b }\n"), 0o600); err != nil {
@@ -64,6 +66,7 @@ func TestSetupExecution(t *testing.T) {
 }
 
 func TestSetupJSON(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	g := &Global{Project: dir, JSON: true}
 	cmd := newSetupCmd(g)
@@ -90,6 +93,7 @@ func TestSetupJSON(t *testing.T) {
 // resolve steps' own JSON documents on stdout before setup's, so stdout did
 // not parse. Each run, first and repeated, prints exactly one document.
 func TestSetupJSONIsOneDocumentWithIndexAndRules(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "calc.go"), []byte("package calc\n\nfunc Add(a, b int) int { return a + b }\n"), 0o600); err != nil {
 		t.Fatal(err)

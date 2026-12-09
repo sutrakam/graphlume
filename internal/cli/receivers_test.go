@@ -184,6 +184,7 @@ func receiverEdgesAt(t *testing.T, db *sql.DB, m receiverMarker) []receiverEdge 
 
 // TestReceiverFixtureBindsNothingWrongly is the gate.
 func TestReceiverFixtureBindsNothingWrongly(t *testing.T) {
+	parallelTest(t)
 	// fixtureCopy initialises, indexes and resolves the copy.
 	// The heuristic resolver is what this suite audits, so the compiler passes
 	// stay off: the Go type check would raise the edges it reads by source.
@@ -369,6 +370,7 @@ func checkHierarchyMarker(t *testing.T, db *sql.DB, defs map[string]receiverDef,
 // every later resolve of it: they are read after go/types has written, not
 // before.
 func TestResolveSummaryIsTheSameEveryRun(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopy(t, "receivers")
 	if out, err := run(t, root, "index", "--full"); err != nil { // a fresh run, never resolved
 		t.Fatalf("index: %v\n%s", err, out)

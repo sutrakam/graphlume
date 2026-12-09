@@ -11,11 +11,15 @@ REPO="${REPO:-sutrakam/graphlume}"
 INSTALL_DIR="${HOME}/.local/bin"
 VERSION="latest"
 FULL=0
+MODIFY_PATH=1
+UNINSTALL=0
+PURGE=0
 REQUIRE_PROVENANCE="${GRAPHLUME_REQUIRE_PROVENANCE:-0}"
 
 usage() {
   cat <<'USAGE'
-Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--require-provenance]
+Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--no-modify-path] [--require-provenance]
+       install.sh --uninstall [--dir <path>] [--purge]
 
   --dir                 install location (default: ~/.local/bin)
   --version             release tag such as v1.1.0 (default: latest)
@@ -24,10 +28,18 @@ Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--require-provenanc
                         musl; about 150 MB), verified like the binary and
                         installed with `graphlume indexers install --from`,
                         so code is proven offline from the first run (not on
-                        arm64 musl Linux, which has no pack)
+                        32-bit Linux or FreeBSD, which have no pack)
+  --no-modify-path      never offer to add the install directory to PATH in
+                        your shell rc file (the offer is made only at a
+                        terminal, and only when the directory is not on PATH)
   --require-provenance  fail unless the signature (cosign) or the build
                         provenance (gh 2.67+, signed in) was verified;
                         GRAPHLUME_REQUIRE_PROVENANCE=1 does the same
+  --uninstall           remove the binary from --dir, the Git hooks it wrote
+                        (graphlume hooks remove --all) and the PATH lines this
+                        installer added to your shell rc files; ~/.graphlume
+                        (indexes, settings) is kept
+  --purge               with --uninstall, also delete ~/.graphlume
 USAGE
 }
 
@@ -38,20 +50,74 @@ while [ $# -gt 0 ]; do
     --version) VERSION="$2"; shift 2 ;;
     --version=*) VERSION="${1#--version=}"; shift ;;
     --full) FULL=1; shift ;;
+    --no-modify-path) MODIFY_PATH=0; shift ;;
     --require-provenance) REQUIRE_PROVENANCE=1; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    --purge) PURGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
   esac
 done
 
-for tool in curl tar awk; do
+if [ "$PURGE" = 1 ] && [ "$UNINSTALL" != 1 ]; then
+  echo "error: --purge only goes with --uninstall" >&2
+  exit 2
+fi
+
+# --uninstall undoes what this installer did, and nothing else: the Git hooks
+# GraphLume wrote (asked of the binary itself, before it is removed), the
+# binary, and the PATH lines marked "added by the GraphLume installer" (that
+# comment and the line after it, when that line names the install directory).
+# ~/.graphlume holds indexes and settings the user may want back, so it stays
+# unless --purge is given.
+if [ "$UNINSTALL" = 1 ]; then
+  bin="${INSTALL_DIR}/graphlume"
+  if [ -x "$bin" ]; then
+    "$bin" hooks remove --all || echo "warning: could not remove the Git hooks with ${bin} hooks remove --all; in each repository, run: graphlume hooks uninstall" >&2
+    rm -f "$bin"
+    echo "removed ${bin}"
+  else
+    echo "no graphlume at ${bin}; nothing to remove there (use --dir if it is elsewhere)"
+  fi
+  for rc in "${ZDOTDIR:-$HOME}/.zshrc" "${HOME}/.zshrc" "${HOME}/.bashrc" "${HOME}/.bash_profile" "${HOME}/.profile" "${HOME}/.config/fish/config.fish"; do
+    [ -f "$rc" ] && grep -qF '# added by the GraphLume installer' "$rc" 2>/dev/null || continue
+    tmprc="${rc}.graphlume-uninstall.$$"
+    awk -v dir="$INSTALL_DIR" '
+      $0 == "# added by the GraphLume installer" { held = 1; next }
+      held && index($0, dir) { held = 0; next }
+      { held = 0; print }
+    ' "$rc" > "$tmprc" && cat "$tmprc" > "$rc"
+    rm -f "$tmprc"
+    echo "removed the installer's PATH line from ${rc}"
+  done
+  if [ "$PURGE" = 1 ]; then
+    rm -rf "${HOME}/.graphlume"
+    echo "removed ${HOME}/.graphlume"
+  elif [ -d "${HOME}/.graphlume" ]; then
+    echo "kept ${HOME}/.graphlume (indexes and settings); --purge deletes it"
+  fi
+  exit 0
+fi
+
+for tool in tar awk; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool is required" >&2; exit 1; }
 done
+# curl is preferred; wget is the fallback. With neither there is no way to
+# download anything, which is exit 3 rather than the generic 1.
+if command -v curl >/dev/null 2>&1; then
+  HTTP=curl
+elif command -v wget >/dev/null 2>&1; then
+  HTTP=wget
+else
+  echo "error: curl or wget is required to download the release; install one and run this again" >&2
+  exit 3
+fi
 
 os="$(uname -s)"
 case "$os" in
   Darwin) os="darwin" ;;
   Linux)  os="linux" ;;
+  FreeBSD) os="freebsd" ;;
   *) echo "error: unsupported OS: $os (use the Windows installer, or build from source)" >&2; exit 1 ;;
 esac
 
@@ -59,7 +125,16 @@ arch="$(uname -m)"
 case "$arch" in
   x86_64|amd64) arch="amd64" ;;
   arm64|aarch64) arch="arm64" ;;
+  # 32-bit ARM: armv8l is a 32-bit userland on a 64-bit core, which runs the
+  # GOARM=7 build; armv6l (the first Raspberry Pi) does not.
+  armv7l|armv7|armv8l) arch="armv7" ;;
+  i386|i486|i586|i686) arch="386" ;;
   *) echo "error: unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+# The release builds these combinations only.
+case "${os}_${arch}" in
+  darwin_amd64|darwin_arm64|linux_amd64|linux_arm64|linux_armv7|linux_386|freebsd_amd64) ;;
+  *) echo "error: unsupported platform: ${os} ${arch} (the release has no build for it; build from source)" >&2; exit 1 ;;
 esac
 # A shell running under Rosetta on Apple silicon reports x86_64; the native
 # arm64 build is the right one for that machine.
@@ -92,28 +167,39 @@ is_musl() {
 }
 
 # --full adds the toolchain pack for this machine's platform, as GraphLume
-# names it: on musl Linux (Alpine) that is linux-musl, whose pack exists for
-# amd64 only. Refuse before downloading anything rather than fetch a pack the
-# binary would refuse. The plain binary is static and runs on musl.
+# names it: on musl Linux (Alpine) that is linux-musl. Packs exist for
+# darwin, linux (glibc and musl) and windows on amd64 and arm64 only; refuse
+# before downloading anything rather than fetch a pack the binary would
+# refuse. The plain binary runs everywhere the release builds it.
 pack_os="$os"
-if [ "$FULL" = 1 ] && [ "$os" = "linux" ] && is_musl; then
-  pack_os="linux-musl"
-  if [ "$arch" != "amd64" ]; then
-    echo "error: --full has no toolchain pack for musl Linux on ${arch} (such as Alpine on ARM)." >&2
-    echo "  Run this installer without --full; graphlume init then sets up the indexers this machine can run." >&2
-    exit 1
-  fi
+if [ "$FULL" = 1 ]; then
+  case "${os}_${arch}" in
+    linux_armv7|linux_386|freebsd_amd64)
+      echo "error: there is no toolchain pack for ${os} ${arch}." >&2
+      echo "  Run this installer without --full; graphlume init then sets up the indexers this machine can run." >&2
+      exit 1 ;;
+  esac
+  if [ "$os" = "linux" ] && is_musl; then pack_os="linux-musl"; fi
 fi
 
 # The latest release is read from the redirect github.com answers for
 # /releases/latest, which needs no API call: the API allows 60 unauthenticated
 # requests an hour per address, and a shared CI runner or office NAT spends
 # them. The API is the fallback.
+# http_get_stdout <url>: the body on standard output, with whichever of curl
+# and wget this machine has.
+http_get_stdout() {
+  if [ "$HTTP" = curl ]; then curl -fsSL "$1"; else wget -qO- "$1"; fi
+}
+
 if [ "$VERSION" = "latest" ]; then
-  VERSION="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null | sed -n 's#.*/releases/tag/##p')"
+  VERSION=""
+  if [ "$HTTP" = curl ]; then
+    VERSION="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null | sed -n 's#.*/releases/tag/##p')"
+  fi
   case "$VERSION" in
     v[0-9]*) ;;
-    *) VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+    *) VERSION="$(http_get_stdout "https://api.github.com/repos/${REPO}/releases/latest" \
          | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)" ;;
   esac
   [ -n "$VERSION" ] || { echo "error: could not resolve the latest release tag" >&2; exit 1; }
@@ -138,18 +224,22 @@ fetch() {
   attempt=1
   while :; do
     rc=0
-    curl -fsSL -C - "$1" -o "$2" || rc=$?
+    if [ "$HTTP" = curl ]; then
+      curl -fsSL -C - "$1" -o "$2" || rc=$?
+    else
+      wget -q -c -O "$2" "$1" || rc=$?
+    fi
     case "$rc" in
       0) return 0 ;;
-      22) echo "error: could not download $1" >&2; return 1 ;;
+      22|8) echo "error: could not download $1" >&2; return 1 ;;
       33) rm -f "$2" ;;
     esac
     if [ "$attempt" -ge 4 ]; then
-      echo "error: could not download $1 after ${attempt} attempts (curl exit ${rc})" >&2
+      echo "error: could not download $1 after ${attempt} attempts (${HTTP} exit ${rc})" >&2
       return 1
     fi
     attempt=$((attempt + 1))
-    echo "download of ${1##*/} interrupted (curl exit ${rc}); resuming, attempt ${attempt} of 4" >&2
+    echo "download of ${1##*/} interrupted (${HTTP} exit ${rc}); resuming, attempt ${attempt} of 4" >&2
     sleep "$attempt"
   done
 }
@@ -164,6 +254,8 @@ sum_of() {
 verify() {
   if command -v sha256sum >/dev/null 2>&1; then
     actual="$(sha256sum "${tmp}/$1" | cut -d' ' -f1)"
+  elif command -v sha256 >/dev/null 2>&1; then
+    actual="$(sha256 -q "${tmp}/$1")"
   else
     actual="$(shasum -a 256 "${tmp}/$1" | cut -d' ' -f1)"
   fi
@@ -292,8 +384,19 @@ extracted="${tmp}/graphlume"
 # second name beside it; when the two names became the same, that line turned
 # into `ln -sf X X`, which replaces the binary just installed with a symlink
 # to itself, and the version check below then failed on every install.
-install -m 0755 "$extracted" "${INSTALL_DIR}/graphlume" 2>/dev/null \
-  || { cp "$extracted" "${INSTALL_DIR}/graphlume" && chmod 0755 "${INSTALL_DIR}/graphlume"; }
+#
+# The new binary is written beside the old one and renamed into place: a
+# rename in one directory is atomic, so a serve or watch started from the old
+# binary keeps running from the file it opened until it restarts. Writing into
+# the old file instead fails with "text file busy" on Linux and gets the
+# running process killed on macOS. TestInstallShUpgradeWhileRunning.
+staged="${INSTALL_DIR}/graphlume.new"
+rm -f "$staged"
+{ cp "$extracted" "$staged" && chmod 0755 "$staged" && mv -f "$staged" "${INSTALL_DIR}/graphlume"; } || {
+  rm -f "$staged"
+  echo "error: could not install graphlume into ${INSTALL_DIR}" >&2
+  exit 1
+}
 
 # Gatekeeper quarantines anything curl wrote. Without this the first run dies
 # with a dialog the user cannot dismiss from a terminal.
@@ -317,9 +420,43 @@ if [ -n "$pack" ]; then
   echo "in a project, graphlume doctor --offline says what it can prove with no network"
 fi
 
+# offer_path_line: at a terminal, ask before appending the PATH line to the
+# rc file of the user's shell (zsh, bash or fish). The answer is read from
+# /dev/tty so it works under `curl ... | sh`, where stdin is the script. With
+# no terminal, or --no-modify-path, nothing is asked and nothing is written.
+offer_path_line() {
+  [ "$MODIFY_PATH" = 1 ] || return 0
+  [ -t 1 ] || return 0
+  (exec </dev/tty) 2>/dev/null || return 0
+  case "${SHELL##*/}" in
+    zsh)  rc="${ZDOTDIR:-$HOME}/.zshrc"; line="export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
+    bash) rc="${HOME}/.bashrc"; [ "$os" = "darwin" ] && rc="${HOME}/.bash_profile"
+          line="export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
+    fish) rc="${HOME}/.config/fish/config.fish"; line="fish_add_path \"${INSTALL_DIR}\"" ;;
+    *) return 0 ;;
+  esac
+  if [ -f "$rc" ] && grep -qF "$line" "$rc" 2>/dev/null; then return 0; fi
+  printf 'Add that line to %s? [y/N] ' "$rc"
+  answer=""
+  read -r answer </dev/tty || answer=""
+  case "$answer" in
+    y|Y|yes|YES)
+      mkdir -p "$(dirname "$rc")"
+      printf '\n# added by the GraphLume installer\n%s\n' "$line" >> "$rc"
+      echo "added to ${rc}; open a new shell to pick it up" ;;
+    *) echo "left ${rc} alone" ;;
+  esac
+}
+
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;
-  *) echo ""; echo "note: ${INSTALL_DIR} is not on PATH. Add:"; echo "  export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
+  *)
+    echo ""; echo "note: ${INSTALL_DIR} is not on PATH. Add:"
+    case "${SHELL##*/}" in
+      fish) echo "  fish_add_path \"${INSTALL_DIR}\"" ;;
+      *) echo "  export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
+    esac
+    offer_path_line ;;
 esac
 
 echo ""

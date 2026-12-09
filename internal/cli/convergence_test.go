@@ -82,6 +82,7 @@ func graphFingerprint(t *testing.T, root string) string {
 // Every one of those was invisible from the outside: an eroded index and a
 // correct index differ only in results nobody knows to expect.
 func TestIncrementalConvergesWithFullIndex(t *testing.T) {
+	parallelTest(t)
 	inc := isolate(t)
 	writeConvergenceFixture(t, inc)
 

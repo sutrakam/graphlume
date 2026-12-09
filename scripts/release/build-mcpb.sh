@@ -10,6 +10,7 @@
 #
 #   graphlume-mac.zip                        -> graphlume_<tag>_darwin_universal.mcpb
 #   graphlume_<tag>_windows_amd64.zip        -> graphlume_<tag>_windows_amd64.mcpb
+#   graphlume_<tag>_windows_arm64.zip        -> graphlume_<tag>_windows_arm64.mcpb
 #   graphlume_<tag>_linux_amd64.tar.xz       -> graphlume_<tag>_linux_amd64.mcpb
 #   graphlume_<tag>_linux_arm64.tar.xz       -> graphlume_<tag>_linux_arm64.mcpb
 #
@@ -104,6 +105,7 @@ build() {
 
 build "graphlume-mac.zip"                    darwin graphlume     darwin_universal
 build "graphlume_${tag}_windows_amd64.zip"   win32  graphlume.exe windows_amd64
+build "graphlume_${tag}_windows_arm64.zip"   win32  graphlume.exe windows_arm64
 build "graphlume_${tag}_linux_amd64.tar.xz"  linux  graphlume     linux_amd64
 build "graphlume_${tag}_linux_arm64.tar.xz"  linux  graphlume     linux_arm64
 

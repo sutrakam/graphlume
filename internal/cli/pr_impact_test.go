@@ -6,6 +6,7 @@ import (
 )
 
 func TestPRImpactCommand(t *testing.T) {
+	parallelTest(t)
 	r := newImpactRepo(t)
 	r.write(t, "svc/user.go", `package svc
 type User struct{}

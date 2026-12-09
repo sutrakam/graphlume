@@ -9,6 +9,7 @@ import (
 // that is not a release (a local build, a commit between tags, a dirty tree)
 // leaves the version "dev", as before.
 func TestModuleReleaseVersion(t *testing.T) {
+	parallelTest(t)
 	for v, want := range map[string]string{
 		"v1.0.1":                               "v1.0.1",
 		"v1.2.0-rc.1":                          "v1.2.0-rc.1",

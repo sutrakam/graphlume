@@ -42,6 +42,7 @@ func fillSlots(t *testing.T, dir string) []*governor.Slot {
 }
 
 func TestGovernorSlotsFollowTheMachine(t *testing.T) {
+	parallelTest(t)
 	if n := backgroundSlots(); n < 2 || n > 4 {
 		t.Fatalf("backgroundSlots() = %d, want 2..4", n)
 	}

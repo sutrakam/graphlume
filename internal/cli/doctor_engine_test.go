@@ -24,6 +24,7 @@ func dbFileHash(t *testing.T, dbPath string) string {
 }
 
 func TestDoctorEngineReportsEqualDigests(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	write := func(rel, body string) {
 		t.Helper()

@@ -443,6 +443,7 @@ func matrixCases(bundle string, full bool) []matrixCase {
 }
 
 func TestProvisionPolicyMatrix(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("shell stand-ins and directory modes")
 	}

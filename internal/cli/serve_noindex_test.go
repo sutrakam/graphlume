@@ -23,6 +23,7 @@ func testGlobal(t *testing.T, root string) *Global {
 // from the index once one exists, with no restart and without ever indexing
 // on its own.
 func TestServeWithoutAnIndexAnswersWithWhatToRun(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"main.go": "package main\n\nfunc main() { helper() }\n\nfunc helper() {}\n",
@@ -105,6 +106,7 @@ func TestServeWithoutAnIndexAnswersWithWhatToRun(t *testing.T) {
 
 // Who gets the running server and who gets the exit message.
 func TestServeWithoutAnIndexOnlyForALaunchedStdioServer(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		name           string
 		http, terminal bool
@@ -135,6 +137,7 @@ func TestServeWithoutAnIndexOnlyForALaunchedStdioServer(t *testing.T) {
 }
 
 func TestCdTargetQuotesOnlyWhenNeeded(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]string{
 		"/home/dev/app":         "/home/dev/app",
 		"/Users/dev/my project": `"/Users/dev/my project"`,
@@ -148,6 +151,7 @@ func TestCdTargetQuotesOnlyWhenNeeded(t *testing.T) {
 }
 
 func TestPickWorkspaceRootPrefersIndexedRoot(t *testing.T) {
+	parallelTest(t)
 	unindexed := t.TempDir()
 	indexed := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(indexed, IndexDir), 0o750); err != nil {

@@ -140,6 +140,7 @@ func pyCallsRoot(t *testing.T) string {
 }
 
 func TestPythonCallGroundTruth(t *testing.T) {
+	parallelTest(t)
 	root := pyCallsRoot(t)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve", "--no-scip"}} {
 		if out, err := run(t, root, args...); err != nil {

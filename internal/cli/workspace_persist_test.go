@@ -8,6 +8,7 @@ import (
 )
 
 func TestWorkspaceIsRememberedAndAnExplicitFlagWins(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, IndexDir), 0o750); err != nil {
 		t.Fatal(err)
@@ -30,6 +31,7 @@ func TestWorkspaceIsRememberedAndAnExplicitFlagWins(t *testing.T) {
 }
 
 func TestInitWorkspaceScopesLaterIndexRuns(t *testing.T) {
+	parallelTest(t)
 	root := goWorkMonorepo(t, nil)
 	if out, err := run(t, root, "init", "--force", "--workspace", "services/orders"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)

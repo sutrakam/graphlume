@@ -217,6 +217,7 @@ var storedTextLayouts = []struct {
 }{{"inline", false}, {"compressed", true}}
 
 func TestIndexPullRedactsStoredFileText(t *testing.T) {
+	skipUnlessSlow(t)
 	for _, l := range storedTextLayouts {
 		t.Run(l.name, func(t *testing.T) {
 			gh := installFakeGH(t)
@@ -236,6 +237,7 @@ func TestIndexPullRedactsStoredFileText(t *testing.T) {
 }
 
 func TestSnapshotPullRedactsStoredFileText(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	for _, l := range storedTextLayouts {
 		t.Run(l.name, func(t *testing.T) {
@@ -255,6 +257,7 @@ func TestSnapshotPullRedactsStoredFileText(t *testing.T) {
 // opens it for writing only when a row must change. The one row added is this
 // machine's stamp (index_stamp), written as the checked index is installed.
 func TestSnapshotPullLeavesRedactedFileTextUntouched(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	for _, l := range storedTextLayouts {
 		t.Run(l.name, func(t *testing.T) {

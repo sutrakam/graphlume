@@ -13,6 +13,7 @@ import (
 // The tool-list check lists the profile the project configures, the one its
 // sessions are sent, not a fixed one.
 func TestClaudeToolListCheckUsesTheConfiguredProfile(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	g := testGlobal(t, root)
 	g.cfg.MCPProfile = config.MCPStandard

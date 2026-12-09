@@ -74,7 +74,7 @@ jobs:
           PACK_BIN="$RUNNER_TEMP/graphlume-pack/graphlume"
           go build -trimpath -o "$PACK_BIN" ./cmd/graphlume
           digests=""
-          for platform in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 linux-musl/amd64 windows/amd64 windows/arm64; do
+          for platform in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 linux-musl/amd64 linux-musl/arm64 windows/amd64 windows/arm64; do
             name="graphlume-toolchains_${VERSION}_${platform/\//_}.tar.gz"
             "$PACK_BIN" indexers bundle --platform "$platform" --out "dist/$name"
             sum=$(shasum -a 256 "dist/$name" | awk '{print $1}')
@@ -89,6 +89,11 @@ jobs:
       - name: Build the Built-in Semantic Model
         shell: bash
         run: scripts/release/build-model.sh
+
+      - name: Set up QEMU (arm64 manylinux image)
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
 
       - name: Cross-compile Multi-arch Targets and Create Universal Binary
         shell: bash
@@ -139,16 +144,39 @@ jobs:
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64/
           tar -cf - -C dist/linux_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64.tar.xz"
 
-          echo "==> Building linux/amd64 (cgo parser)"
-          sudo apt-get install -y gcc-aarch64-linux-gnu
+          # 32-bit and FreeBSD targets: pure Go, no cgo, no toolchain pack.
+          echo "==> Building linux/armv7 (GOARM=7)"
+          mkdir -p dist/linux_armv7
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_armv7/graphlume ./cmd/graphlume
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_armv7/
+          tar -cf - -C dist/linux_armv7 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_armv7.tar.xz"
+
+          echo "==> Building linux/386"
+          mkdir -p dist/linux_386
+          CGO_ENABLED=0 GOOS=linux GOARCH=386 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_386/graphlume ./cmd/graphlume
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_386/
+          tar -cf - -C dist/linux_386 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_386.tar.xz"
+
+          echo "==> Building freebsd/amd64"
+          mkdir -p dist/freebsd_amd64
+          CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/freebsd_amd64/graphlume ./cmd/graphlume
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/freebsd_amd64/
+          tar -cf - -C dist/freebsd_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_freebsd_amd64.tar.xz"
+
+          # The _cgo archives are built in a manylinux2014 image (glibc 2.17)
+          # so they run on old distributions; check-glibc.sh fails the build
+          # if a binary imports a newer GLIBC symbol.
+          echo "==> Building linux/amd64 (cgo parser, glibc 2.17)"
           mkdir -p dist/linux_amd64_cgo
-          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_amd64_cgo/graphlume ./cmd/graphlume
+          ./scripts/release/manylinux-run.sh amd64 CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_amd64_cgo/graphlume ./cmd/graphlume
+          ./scripts/release/check-glibc.sh dist/linux_amd64_cgo/graphlume 2.17
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64_cgo/
           tar -cf - -C dist/linux_amd64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.xz"
 
-          echo "==> Building linux/arm64 (cgo parser)"
+          echo "==> Building linux/arm64 (cgo parser, glibc 2.17)"
           mkdir -p dist/linux_arm64_cgo
-          CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_arm64_cgo/graphlume ./cmd/graphlume
+          ./scripts/release/manylinux-run.sh arm64 CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_arm64_cgo/graphlume ./cmd/graphlume
+          ./scripts/release/check-glibc.sh dist/linux_arm64_cgo/graphlume 2.17
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64_cgo/
           tar -cf - -C dist/linux_arm64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.xz"
 
@@ -165,14 +193,22 @@ jobs:
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/windows_arm64/
           (cd dist/windows_arm64 && zip -qr "../graphlume_${VERSION}_windows_arm64.zip" graphlume.exe LICENSE NOTICE README.md THIRD_PARTY.md)
 
+          echo "==> Building windows/386"
+          mkdir -p dist/windows_386
+          CGO_ENABLED=0 GOOS=windows GOARCH=386 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/windows_386/graphlume.exe ./cmd/graphlume
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/windows_386/
+          (cd dist/windows_386 && zip -qr "../graphlume_${VERSION}_windows_386.zip" graphlume.exe LICENSE NOTICE README.md THIRD_PARTY.md)
+
           echo "==> Checking each binary's linked modules against THIRD_PARTY.md"
           go run ./cmd/graphlume licenses --gate \
             --binary dist/darwin_amd64/graphlume --binary dist/darwin_arm64/graphlume \
             --binary dist/linux_amd64/graphlume --binary dist/linux_arm64/graphlume \
             --binary dist/linux_amd64_cgo/graphlume --binary dist/linux_arm64_cgo/graphlume \
-            --binary dist/windows_amd64/graphlume.exe --binary dist/windows_arm64/graphlume.exe
+            --binary dist/windows_amd64/graphlume.exe --binary dist/windows_arm64/graphlume.exe \
+            --binary dist/linux_armv7/graphlume --binary dist/linux_386/graphlume \
+            --binary dist/windows_386/graphlume.exe --binary dist/freebsd_amd64/graphlume
 
-          rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64 dist/windows_arm64
+          rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64 dist/windows_arm64 dist/linux_armv7 dist/linux_386 dist/windows_386 dist/freebsd_amd64
 
           echo "==> Generating SHA256 checksums"
           # shellcheck disable=SC2035

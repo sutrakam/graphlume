@@ -10,6 +10,7 @@ import (
 // structured answer (there is no local --json to shadow it) and the text
 // carries the stable block.
 func TestScopeCommandUsesTheTool(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeHookProject(t, root)
 	for _, args := range [][]string{{"init"}, {"index", "--full"}, {"resolve", "--accuracy", "fast"}} {

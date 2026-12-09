@@ -1,0 +1,10 @@
+$ErrorActionPreference = 'Stop'
+$toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$packageArgs = @{
+  packageName   = 'graphlume'
+  unzipLocation = $toolsDir
+  url64bit      = '@URL_AMD64@'
+  checksum64    = '@SHA_WINDOWS_AMD64@'
+  checksumType64 = 'sha256'
+}
+Install-ChocolateyZipPackage @packageArgs

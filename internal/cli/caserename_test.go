@@ -12,6 +12,7 @@ import (
 // name. The incremental index must end with one file and its symbols once,
 // not both spellings.
 func TestACaseOnlyRenameLeavesOneFile(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "Foo.go"), []byte("package p\n\nfunc Hello() {}\n"), 0o600); err != nil {
 		t.Fatal(err)

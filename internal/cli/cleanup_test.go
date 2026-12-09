@@ -380,6 +380,7 @@ func TestHubCleanerPlansAndAppliesWithTheSameEngine(t *testing.T) {
 // nothing to do while it kept running graphlume on every commit. A project
 // that is not a Git repository is still nothing to do.
 func TestCleanGitHooksReportsAFailedRemoval(t *testing.T) {
+	parallelTest(t)
 	root := newRepo(t)
 	// A directory where the hook file goes cannot be read as a hook.
 	if err := os.MkdirAll(filepath.Join(root, ".git", "hooks", postCommitName), 0o750); err != nil {

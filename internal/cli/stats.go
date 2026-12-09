@@ -92,9 +92,9 @@ tool, answer bytes and their estimated tokens, the loops and failure streaks
 caught, the files the answers named (an upper bound), and how many network
 requests GraphLume itself sent, which is normally 0. That count is read from
 ~/.graphlume/network.jsonl, where GraphLume's one download path records each
-request before sending it; package managers GraphLume runs to install an
-indexer are not counted, and the card says nothing about what an agent sends
-elsewhere. --days N counts the last N days of calls and requests (the same as
+request before sending it; gh and the package managers GraphLume runs to
+install an indexer count once per run, not per request, and the card says
+nothing about what an agent sends elsewhere. --days N counts the last N days of calls and requests (the same as
 --since Nd); without it the card covers the whole log and every recorded
 request. --svg FILE also writes the card as one self-contained SVG. The card
 reports no saving. One log and one ledger always give the same card.`,

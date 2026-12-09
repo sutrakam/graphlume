@@ -11,6 +11,7 @@ import (
 // CHANGELOG.md's top section (1.1.0; there is no 1.0.1), every package names
 // that version, and the registry name is the npm package's mcpName.
 func TestServerJSONIsTheReleaseTemplate(t *testing.T) {
+	parallelTest(t)
 	var sj struct {
 		Name     string `json:"name"`
 		Version  string `json:"version"`
@@ -67,8 +68,9 @@ func TestServerJSONIsTheReleaseTemplate(t *testing.T) {
 			}
 		}
 	}
-	if kinds["oci"] != 1 || kinds["mcpb"] != 4 || kinds["npm"] != 1 {
-		t.Errorf("package kinds %v, want 1 oci, 4 mcpb, 1 npm", kinds)
+	// Five bundles: macOS universal, Windows amd64 and arm64, Linux amd64 and arm64.
+	if kinds["oci"] != 1 || kinds["mcpb"] != 5 || kinds["npm"] != 1 {
+		t.Errorf("package kinds %v, want 1 oci, 5 mcpb, 1 npm", kinds)
 	}
 	wf := repoFile(t, ".github/workflows/release.yml")
 	if !strings.Contains(wf, "server.json says") || !strings.Contains(wf, "npm view") {

@@ -12,6 +12,7 @@ import (
 )
 
 func TestDoctorBaselineWritesTheIndexMeasurements(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -37,6 +38,7 @@ func TestDoctorBaselineWritesTheIndexMeasurements(t *testing.T) {
 }
 
 func TestDoctorBaselineCompareExitsOneOnARegression(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	dir := t.TempDir()
 	base := baseline.Baseline{Version: baseline.Version, Phases: map[string]float64{"index": 1000}}

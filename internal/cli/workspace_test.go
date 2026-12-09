@@ -16,6 +16,7 @@ import (
 )
 
 func TestWorkspaceDetectCLI(t *testing.T) {
+	parallelTest(t)
 	tmp := t.TempDir()
 
 	// 1. Single repo test

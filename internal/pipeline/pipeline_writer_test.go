@@ -123,6 +123,20 @@ func noLeak(t *testing.T, before int) {
 	}
 }
 
+// waitParsed waits until the workers have parsed want files: with the first
+// write held, that is the window behind it filled. It replaces a fixed sleep
+// that a loaded machine could outlast.
+func waitParsed(t *testing.T, parsed *atomic.Int64, want int64) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for parsed.Load() < want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d files parsed behind the held write; want %d", parsed.Load(), want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // TestRunWritesOneFileAtATime: the parse workers hand their files to a single
 // writer, so the sink sees one WriteFile at a time, every file, and nothing
 // after RecordCompleteness.
@@ -154,6 +168,7 @@ func TestSinkErrorStopsTheWorkersAndTheWriter(t *testing.T) {
 	root := manyFiles(t, 200)
 	sentinel := errors.New("disk on fire")
 	s := &writerSink{failAt: 1, err: sentinel, block: make(chan struct{}), blocked: make(chan struct{})}
+	var parsed atomic.Int64
 	before := runtime.NumGoroutine()
 
 	done := make(chan struct{})
@@ -161,12 +176,13 @@ func TestSinkErrorStopsTheWorkersAndTheWriter(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		stats, err = runnerFor(t, root, Options{Workers: 4}).Run(context.Background(), s)
+		stats, err = runnerFor(t, root, Options{Workers: 4,
+			Parsers: countingParsers{parse.NewRegistry(), &parsed}}).Run(context.Background(), s)
 	}()
 	<-s.blocked
-	// The writer is inside the first WriteFile; give the workers time to
-	// fill the window behind it before the write fails.
-	time.Sleep(50 * time.Millisecond)
+	// The writer is inside the first WriteFile; wait for the workers to fill
+	// the window behind it before the write fails.
+	waitParsed(t, &parsed, 4*writeWindowPerWorker)
 	close(s.block)
 	<-done
 
@@ -190,6 +206,7 @@ func TestSinkErrorStopsTheWorkersAndTheWriter(t *testing.T) {
 func TestCancelWhileTheQueueIsFull(t *testing.T) {
 	root := manyFiles(t, 200)
 	s := &writerSink{block: make(chan struct{}), blocked: make(chan struct{})}
+	var parsed atomic.Int64
 	before := runtime.NumGoroutine()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -199,10 +216,11 @@ func TestCancelWhileTheQueueIsFull(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		stats, err = runnerFor(t, root, Options{Workers: 4}).Run(ctx, s)
+		stats, err = runnerFor(t, root, Options{Workers: 4,
+			Parsers: countingParsers{parse.NewRegistry(), &parsed}}).Run(ctx, s)
 	}()
 	<-s.blocked
-	time.Sleep(50 * time.Millisecond)
+	waitParsed(t, &parsed, 4*writeWindowPerWorker)
 	cancel()
 	close(s.block)
 	<-done
@@ -394,20 +412,21 @@ func (s *batchSink) WriteFiles(ctx context.Context, files []FileFacts) (int, err
 func TestTheWriterWritesWhatIsReadyInBatches(t *testing.T) {
 	root := manyFiles(t, 120)
 	s := &batchSink{writerSink: writerSink{block: make(chan struct{}), blocked: make(chan struct{})}}
-	var progressed atomic.Int64
+	var progressed, parsed atomic.Int64
 	done := make(chan error, 1)
 	var stats Stats
 	go func() {
 		var err error
-		stats, err = runnerFor(t, root, Options{Workers: 4, OnProgress: func(n, _ int64) {
-			if n > progressed.Load() {
-				progressed.Store(n)
-			}
-		}}).Run(context.Background(), s)
+		stats, err = runnerFor(t, root, Options{Workers: 4,
+			Parsers: countingParsers{parse.NewRegistry(), &parsed}, OnProgress: func(n, _ int64) {
+				if n > progressed.Load() {
+					progressed.Store(n)
+				}
+			}}).Run(context.Background(), s)
 		done <- err
 	}()
 	<-s.blocked
-	time.Sleep(100 * time.Millisecond)
+	waitParsed(t, &parsed, 4*writeWindowPerWorker)
 	close(s.block)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -440,16 +459,18 @@ func TestAFailedBatchNamesItsFile(t *testing.T) {
 	sentinel := errors.New("disk on fire")
 	s := &batchSink{writerSink: writerSink{block: make(chan struct{}), blocked: make(chan struct{})},
 		failFile: "pkg/f005.go", failErr: sentinel}
+	var parsed atomic.Int64
 	before := runtime.NumGoroutine()
 	done := make(chan error, 1)
 	var stats Stats
 	go func() {
 		var err error
-		stats, err = runnerFor(t, root, Options{Workers: 4}).Run(context.Background(), s)
+		stats, err = runnerFor(t, root, Options{Workers: 4,
+			Parsers: countingParsers{parse.NewRegistry(), &parsed}}).Run(context.Background(), s)
 		done <- err
 	}()
 	<-s.blocked
-	time.Sleep(100 * time.Millisecond)
+	waitParsed(t, &parsed, 4*writeWindowPerWorker)
 	close(s.block)
 	err := <-done
 	if !errors.Is(err, sentinel) || !strings.HasPrefix(err.Error(), "persist pkg/f005.go: ") {

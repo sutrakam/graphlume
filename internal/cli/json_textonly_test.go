@@ -32,6 +32,7 @@ func TestTextOnlyCommandsRefuseJSON(t *testing.T) {
 // honest: every marked command is a runnable leaf, and the set changes only
 // on purpose.
 func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
+	parallelTest(t)
 	var walk func(c *cobra.Command)
 	marked := 0
 	walk = func(c *cobra.Command) {
@@ -60,6 +61,7 @@ func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
 // The early answers of init (already set up) and deps prune (no deps.db)
 // are JSON under --json like the rest of each command's output.
 func TestEarlyAnswersAreJSON(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	if _, err := runRoot(t, "--project", dir, "init"); err != nil {
 		t.Fatalf("init: %v", err)

@@ -2,17 +2,22 @@ package cli
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
@@ -65,8 +70,8 @@ func workflowArchives(t *testing.T) []releaseArchive {
 	for _, m := range zipRE.FindAllStringSubmatch(wf, -1) {
 		out = append(out, releaseArchive{name: m[1], members: strings.Fields(m[2])})
 	}
-	if len(out) != 6 {
-		t.Fatalf("read %d versioned archives out of build-release.yml, want the 6 release targets: %+v\n"+
+	if len(out) != 10 {
+		t.Fatalf("read %d versioned archives out of build-release.yml, want the 10 release targets: %+v\n"+
 			"If the workflow now builds archives another way, teach this test the new shape; "+
 			"the installers depend on the layout it is checking.", len(out), out)
 	}
@@ -82,6 +87,7 @@ func workflowArchives(t *testing.T) []releaseArchive {
 // one the workflow builds, and the path each installer takes the binary from
 // is where the workflow puts it.
 func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
+	parallelTest(t)
 	archives := workflowArchives(t)
 	byName := map[string]releaseArchive{}
 	for _, a := range archives {
@@ -109,7 +115,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	if !strings.Contains(sh, `tar -xJf "${tmp}/${archive}"`) {
 		t.Error("install.sh does not unpack the .tar.xz archive with tar -xJf")
 	}
-	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
+	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64", "linux_armv7", "linux_386", "freebsd_amd64"} {
 		name := "graphlume_${VERSION}_" + target + ".tar.xz"
 		if _, ok := byName[name]; !ok {
 			t.Errorf("install.sh can ask for %s, which build-release.yml does not build", name)
@@ -123,7 +129,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	if !strings.Contains(ps, `$archive = "graphlume_${Version}_windows_${arch}.zip"`) {
 		t.Fatal("install.ps1 no longer names its archive graphlume_${Version}_windows_${arch}.zip; update this test")
 	}
-	for _, arch := range []string{"amd64", "arm64"} {
+	for _, arch := range []string{"amd64", "arm64", "386"} {
 		if !strings.Contains(ps, `{ $arch = "`+arch+`" }`) {
 			t.Errorf("install.ps1 does not choose %s for any processor", arch)
 		}
@@ -152,6 +158,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 // defect: in install.sh, `ln -sf X X` replaces the installed binary with a
 // symlink to itself.
 func TestInstallersDoNotOperateOnOneFileTwice(t *testing.T) {
+	parallelTest(t)
 	sh := repoFile(t, "install.sh")
 	for _, line := range strings.Split(sh, "\n") {
 		f := strings.Fields(strings.TrimSpace(line))
@@ -185,6 +192,7 @@ func TestInstallersDoNotOperateOnOneFileTwice(t *testing.T) {
 // string delimiter: a dash inside a string ends the string and the script does
 // not parse. The file is kept ASCII so it means the same in every encoding.
 func TestInstallPS1IsASCII(t *testing.T) {
+	parallelTest(t)
 	for i, line := range strings.Split(repoFile(t, "install.ps1"), "\n") {
 		for _, r := range line {
 			if r > 127 {
@@ -199,6 +207,7 @@ func TestInstallPS1IsASCII(t *testing.T) {
 // Windows CI runner and few other places. Skipped elsewhere: the structural
 // tests above do not need it.
 func TestInstallPS1Parses(t *testing.T) {
+	parallelTest(t)
 	shell := ""
 	for _, name := range []string{"pwsh", "powershell"} {
 		if p, err := exec.LookPath(name); err == nil {
@@ -219,6 +228,30 @@ func TestInstallPS1Parses(t *testing.T) {
 	cmd.Env = append(os.Environ(), "RC_PS1="+script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("install.ps1 does not parse: %v\n%s", err, out)
+	}
+}
+
+// install.ps1 -Full installs the offline toolchain pack beside the binary, as
+// install.sh --full does: the same asset name, checked against SHA256SUMS
+// before the binary installs it. The structural check runs everywhere; the
+// behavioural pwsh test (Pester, card 12.32) runs where pwsh is installed.
+func TestInstallPS1FullInstallsTheToolchainPack(t *testing.T) {
+	parallelTest(t)
+	ps := repoFile(t, "install.ps1")
+	if !regexp.MustCompile(`(?m)^\s*\[switch\]\$Full,?\s*$`).MatchString(ps) {
+		t.Fatal("install.ps1 has no -Full switch in its param block")
+	}
+	if !strings.Contains(ps, `$pack = "graphlume-toolchains_${Version}_windows_${arch}.tar.gz"`) {
+		t.Error("install.ps1 does not name the toolchain pack graphlume-toolchains_${Version}_windows_${arch}.tar.gz as install.sh --full does")
+	}
+	if !strings.Contains(ps, `Get-Release "$base/$pack"`) {
+		t.Error("install.ps1 does not download the toolchain pack through Get-Release, so it is not checked against SHA256SUMS")
+	}
+	if !strings.Contains(ps, `indexers install --from`) || !strings.Contains(ps, `--yes`) {
+		t.Error("install.ps1 -Full does not run graphlume indexers install --from <pack> --yes")
+	}
+	if !strings.Contains(ps, "no toolchain pack") {
+		t.Error("install.ps1 does not refuse -Full on a platform with no pack (x86) before downloading anything")
 	}
 }
 
@@ -412,6 +445,7 @@ func runInstallSh(t *testing.T, bin string, env []string, args ...string) (strin
 // This is the test that would have caught `ln -sf X X`: the installer ran to
 // the end only on paper.
 func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -465,6 +499,7 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 // A release made before v1.1.0 published .tar.gz archives: install.sh takes
 // the name SHA256SUMS lists, so --version v1.0.0 still installs.
 func TestInstallShInstallsAGzipReleaseBeforeXz(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -488,6 +523,7 @@ func TestInstallShInstallsAGzipReleaseBeforeXz(t *testing.T) {
 // A tar that cannot read xz (GNU tar without the xz program) fails with a
 // message that says so and what to install, not with tar's own error alone.
 func TestInstallShSaysWhenTarCannotReadXz(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -510,6 +546,7 @@ func TestInstallShSaysWhenTarCannotReadXz(t *testing.T) {
 // platform, checks it against SHA256SUMS like the archive, and has the
 // installed binary install it with `indexers install --from <pack> --yes`.
 func TestInstallShFullInstallsTheToolchainPack(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -584,6 +621,7 @@ func TestInstallShFullInstallsTheToolchainPack(t *testing.T) {
 // is refused before anything is downloaded. uname and ldd are stand-ins that
 // describe an Alpine machine.
 func TestInstallShFullOnMuslUsesTheMuslPack(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -623,13 +661,79 @@ func TestInstallShFullOnMuslUsesTheMuslPack(t *testing.T) {
 		t.Errorf("the binary did not install the musl pack; it ran with:\n%s", got)
 	}
 
-	bin, log = alpine("aarch64")
-	out, err = runInstallSh(t, bin, nil, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
-	if err == nil || !strings.Contains(out, "musl") || !strings.Contains(out, "without --full") {
+	// arm64 musl (Alpine on ARM) has its own pack.
+	release2, archive2, _, _ := installShReleaseFor(t, version, "linux", "arm64", ".tar.xz")
+	pack2 := "graphlume-toolchains_" + version + "_linux-musl_arm64.tar.gz"
+	addAsset(t, release2, pack2, compress(t, pack2, tarBytes(t, []tarMember{{"manifest.json", "{}\n", 0o644}})))
+	bin = t.TempDir()
+	log = filepath.Join(t.TempDir(), "curl-calls")
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo Linux ;; -m) echo aarch64 ;; *) echo Linux ;; esac\n")
+	writeStub(t, bin, "ldd", "echo 'musl libc (aarch64)' >&2\nexit 1\n")
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release2, log), "#!/bin/sh\n"))
+	out, err = runInstallSh(t, bin, []string{"GRAPHLUME_STANDIN_LOG=" + ran}, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+	if err != nil {
 		t.Fatalf("install.sh --full on arm64 musl: %v\n%s", err, out)
+	}
+	calls, _ = os.ReadFile(log) //nolint:gosec // the stand-in's own log
+	if !strings.Contains(string(calls), archive2) || !strings.Contains(string(calls), pack2) {
+		t.Errorf("install.sh --full on arm64 musl did not fetch %s and %s; calls:\n%s", archive2, pack2, calls)
+	}
+}
+
+// install.sh names the archive for 32-bit ARM, 32-bit x86 and FreeBSD from
+// uname, and refuses a combination the release does not build.
+func TestInstallShDetectsArmv7(t *testing.T) {
+	skipUnlessSlow(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	const version = "v9.9.9"
+	for _, tc := range []struct{ sys, machine, osName, arch string }{
+		{"Linux", "armv7l", "linux", "armv7"},
+		{"Linux", "armv8l", "linux", "armv7"},
+		{"Linux", "i686", "linux", "386"},
+		{"Linux", "i386", "linux", "386"},
+		{"FreeBSD", "amd64", "freebsd", "amd64"},
+	} {
+		release, archive, _, _ := installShReleaseFor(t, version, tc.osName, tc.arch, ".tar.xz")
+		bin := t.TempDir()
+		log := filepath.Join(t.TempDir(), "curl-calls")
+		writeStub(t, bin, "uname", "case \"$1\" in -s) echo "+tc.sys+" ;; -m) echo "+tc.machine+" ;; *) echo "+tc.sys+" ;; esac\n")
+		writeStub(t, bin, "ldd", "echo 'ldd (GNU libc) 2.36'\n")
+		writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release, log), "#!/bin/sh\n"))
+		out, err := runInstallSh(t, bin, nil, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+		if err != nil {
+			t.Errorf("%s %s: install.sh failed: %v\n%s", tc.sys, tc.machine, err, out)
+			continue
+		}
+		if calls, _ := os.ReadFile(log); !strings.Contains(string(calls), archive) { //nolint:gosec // the stand-in's own log
+			t.Errorf("%s %s: want a download of %s; calls:\n%s", tc.sys, tc.machine, archive, calls)
+		}
+	}
+
+	// --full has no pack for these platforms; refuse before downloading.
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "curl-calls")
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo Linux ;; -m) echo armv7l ;; *) echo Linux ;; esac\n")
+	writeStub(t, bin, "ldd", "echo 'ldd (GNU libc) 2.36'\n")
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(t.TempDir(), log), "#!/bin/sh\n"))
+	out, err := runInstallSh(t, bin, nil, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+	if err == nil || !strings.Contains(out, "no toolchain pack") {
+		t.Errorf("--full on armv7: %v\n%s", err, out)
 	}
 	if calls, _ := os.ReadFile(log); len(calls) > 0 { //nolint:gosec // the stand-in's own log
 		t.Errorf("install.sh downloaded before refusing:\n%s", calls)
+	}
+
+	// A build the release does not make is refused by name.
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo FreeBSD ;; -m) echo arm64 ;; *) echo FreeBSD ;; esac\n")
+	if out, err := runInstallSh(t, bin, nil, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version); err == nil || !strings.Contains(out, "unsupported") {
+		t.Errorf("FreeBSD arm64: %v\n%s", err, out)
 	}
 }
 
@@ -639,6 +743,7 @@ func TestInstallShFullOnMuslUsesTheMuslPack(t *testing.T) {
 // writes half the archive and exits 18 (a partial transfer) the first time,
 // and on a resumed call appends the rest.
 func TestInstallShResumesAnInterruptedDownload(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -756,6 +861,7 @@ func writeStub(t *testing.T, dir, name, body string) {
 // verification that fails always aborts; --require-provenance (or
 // GRAPHLUME_REQUIRE_PROVENANCE=1) turns "not checked" into an error.
 func TestInstallShVerifiesProvenanceWhenItCan(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -851,6 +957,7 @@ func TestInstallShVerifiesProvenanceWhenItCan(t *testing.T) {
 // then gh 2.67+, else a warning, and -RequireProvenance or
 // GRAPHLUME_REQUIRE_PROVENANCE=1 makes "not checked" an error.
 func TestInstallPS1VerifiesProvenanceLikeInstallSh(t *testing.T) {
+	parallelTest(t)
 	ps := repoFile(t, "install.ps1")
 	for _, want := range []string{
 		"[switch]$RequireProvenance",
@@ -873,5 +980,389 @@ func TestInstallPS1VerifiesProvenanceLikeInstallSh(t *testing.T) {
 	iExp := strings.Index(ps, "Expand-Archive")
 	if iSum >= iVer || iVer >= iExp {
 		t.Error("install.ps1 must verify provenance after the checksum and before Expand-Archive")
+	}
+}
+
+// A release without a sigstore bundle (a 404 on SHA256SUMS.sigstore.json)
+// warns and falls back to the checksum check, as install.sh does, instead of
+// stopping the install. The bundle fetch asks Get-Release to allow a 404.
+func TestInstallPS1MissingBundleWarns(t *testing.T) {
+	ps := repoFile(t, "install.ps1")
+	for _, want := range []string{
+		"[switch]$AllowMissing",
+		"if ($status -eq 404 -and $AllowMissing) { return $false }",
+		`Get-Release "$base/SHA256SUMS.sigstore.json" $bundle -AllowMissing`,
+		"has no SHA256SUMS.sigstore.json; the signature on SHA256SUMS is not checked; checksum only",
+	} {
+		if !strings.Contains(ps, want) {
+			t.Errorf("install.ps1 lacks %s", want)
+		}
+	}
+	// The warning belongs to the missing-bundle branch, before the gh check
+	// that runs next when no cosign signature was verified.
+	iWarn := strings.Index(ps, "has no SHA256SUMS.sigstore.json")
+	iGh := strings.Index(ps, "$gh.Source auth status")
+	if iWarn < 0 || iGh < 0 || iWarn >= iGh {
+		t.Error("install.ps1 must warn about the missing bundle before the gh provenance check")
+	}
+}
+
+// serveWget is a stand-in for wget -q [-c] -O <file> <url>: it serves the
+// URL's last path element from release, and exits 8 (a server error response)
+// for a file the release does not have.
+func serveWget(release string) string {
+	return "url=\"\"; out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -O) out=\"$2\"; shift 2 ;;\n" +
+		"    -*) shift ;;\n    *) url=\"$1\"; shift ;;\n  esac\ndone\n" +
+		"[ -f \"" + release + "/${url##*/}\" ] || exit 8\ncp \"" + release + "/${url##*/}\" \"$out\"\n"
+}
+
+// With no curl on PATH install.sh downloads with wget; with neither it exits
+// 3 and says what to install.
+func TestInstallShWgetFallback(t *testing.T) {
+	skipUnlessSlow(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk", "uname"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	const version = "v9.9.9"
+	release, _, _, _ := installShRelease(t, version)
+
+	bin := t.TempDir()
+	writeStub(t, bin, "wget", serveWget(release))
+	dest := filepath.Join(t.TempDir(), "bin")
+	out, err := runInstallSh(t, bin, nil, "--dir", dest, "--version", version)
+	if err != nil {
+		t.Fatalf("install.sh failed with only wget: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, "graphlume")); err != nil {
+		t.Errorf("nothing was installed with wget: %v\n%s", err, out)
+	}
+
+	out, err = runInstallSh(t, t.TempDir(), nil, "--dir", dest, "--version", version)
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 3 {
+		t.Errorf("with neither curl nor wget want exit 3, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "curl or wget") {
+		t.Errorf("the message does not name curl or wget:\n%s", out)
+	}
+}
+
+// install.sh --uninstall removes the binary, asks it to remove its hooks, and
+// takes out the PATH lines the installer added; ~/.graphlume stays unless
+// --purge is given. A line the user wrote themselves is never touched.
+func TestInstallShUninstall(t *testing.T) {
+	skipUnlessSlow(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "awk"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+
+	setup := func() (home, dir, log, rc string) {
+		home = t.TempDir()
+		dir = filepath.Join(home, "bin")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		log = filepath.Join(t.TempDir(), "calls.log")
+		if err := os.WriteFile(filepath.Join(dir, "graphlume"), []byte(standInBinary("v9.9.9")), 0o755); err != nil { //nolint:gosec // a stand-in executable
+			t.Fatal(err)
+		}
+		rc = filepath.Join(home, ".zshrc")
+		body := "export KEEP=1\n\n# added by the GraphLume installer\nexport PATH=\"" + dir + ":$PATH\"\n" +
+			"export PATH=\"" + dir + ":$PATH\" # mine\nexport AFTER=2\n"
+		if err := os.WriteFile(rc, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(home, ".graphlume"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return home, dir, log, rc
+	}
+	bin := t.TempDir()
+
+	home, dir, log, rc := setup()
+	out, err := runInstallSh(t, bin, []string{"HOME=" + home, "GRAPHLUME_STANDIN_LOG=" + log}, "--uninstall", "--dir", dir)
+	if err != nil {
+		t.Fatalf("--uninstall failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "graphlume")); !os.IsNotExist(err) {
+		t.Errorf("the binary is still installed: %v\n%s", err, out)
+	}
+	calls, _ := os.ReadFile(log) //nolint:gosec // the test's own file
+	if !strings.Contains(string(calls), "hooks remove --all") {
+		t.Errorf("the hooks were not removed through the binary; it was called with %q", calls)
+	}
+	got, _ := os.ReadFile(rc) //nolint:gosec // the test's own file
+	if strings.Contains(string(got), "added by the GraphLume installer") || strings.Count(string(got), dir) != 1 {
+		t.Errorf("the installer's PATH lines were not removed exactly:\n%s", got)
+	}
+	if !strings.Contains(string(got), "export KEEP=1") || !strings.Contains(string(got), "export AFTER=2") || !strings.Contains(string(got), "# mine") {
+		t.Errorf("--uninstall changed lines it did not write:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".graphlume")); err != nil {
+		t.Errorf("~/.graphlume was removed without --purge: %v", err)
+	}
+
+	// --purge also removes ~/.graphlume.
+	home, dir, log, _ = setup()
+	if out, err := runInstallSh(t, bin, []string{"HOME=" + home, "GRAPHLUME_STANDIN_LOG=" + log}, "--uninstall", "--purge", "--dir", dir); err != nil {
+		t.Fatalf("--uninstall --purge failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".graphlume")); !os.IsNotExist(err) {
+		t.Errorf("~/.graphlume survived --purge: %v", err)
+	}
+
+	// --purge alone is a mistake, not an install.
+	if out, err := runInstallSh(t, bin, nil, "--purge"); err == nil || !strings.Contains(out, "--uninstall") {
+		t.Errorf("--purge without --uninstall was accepted: %v\n%s", err, out)
+	}
+}
+
+// A running graphlume.exe cannot be overwritten on Windows, but it can be
+// renamed. install.ps1 must move the old binary aside before the copy, and
+// sweep the *.old leftovers on the next run (the process that held the file
+// has exited by then).
+func TestInstallPS1UpgradesAroundARunningExe(t *testing.T) {
+	parallelTest(t)
+	src := repoFile(t, "install.ps1")
+	rename := strings.Index(src, `graphlume.exe.old`)
+	if rename < 0 {
+		t.Fatal("install.ps1 never renames the running exe to graphlume.exe.old")
+	}
+	if !strings.Contains(src, "Remove-Item -Force $aside") {
+		t.Fatal("install.ps1 does not delete the graphlume.exe.old a previous upgrade left")
+	}
+	// -Dir is the user's choice (C:\tools, say): a sweep of every *.old there
+	// would delete other programs' files.
+	if strings.Contains(src, `-Filter "*.old"`) {
+		t.Error("install.ps1 deletes every *.old file in the install directory, not just its own")
+	}
+	copyAt := strings.Index(src, `Copy-Item -Path $src`)
+	if copyAt < 0 {
+		t.Fatal("install.ps1 no longer copies the new exe")
+	}
+	if !strings.Contains(src[:copyAt], "Move-Item") {
+		t.Error("install.ps1 must move the old exe aside before Copy-Item")
+	}
+	if !strings.Contains(src[copyAt:], "Move-Item") {
+		t.Error("install.ps1 must restore the old exe when the copy fails")
+	}
+}
+
+// install.ps1 adds the install directory to the user PATH for later sessions.
+// The current PowerShell session keeps its own copy of PATH, so the script must
+// also add the directory there; otherwise `graphlume` is not found in the same
+// window until it is reopened. The pwsh run is in 12.32; this checks the script.
+func TestInstallPS1PathSetForSession(t *testing.T) {
+	parallelTest(t)
+	src := repoFile(t, "install.ps1")
+	userSet := strings.Index(src, `SetEnvironmentVariable("Path", $newPath, "User")`)
+	if userSet < 0 {
+		t.Fatal("install.ps1 no longer writes the user PATH")
+	}
+	sessionSet := strings.Index(src, `$env:Path = "$env:Path;$Dir"`)
+	if sessionSet < 0 {
+		t.Fatal("install.ps1 does not add the install dir to $env:Path for the current session")
+	}
+	if sessionSet < userSet {
+		t.Error("install.ps1 sets the session PATH before the user PATH; it should follow it")
+	}
+	if !strings.Contains(src[:sessionSet], `($env:Path -split ';') -notcontains $Dir`) {
+		t.Error("install.ps1 must add the install dir to the session PATH only when it is missing")
+	}
+}
+
+// install.ps1 resolves "latest" through the releases/latest redirect: GitHub
+// answers with a Location header naming the tag, which does not count against
+// the unauthenticated API rate limit that the api.github.com call did. The
+// behavioural pwsh test (Pester, card 12.32, "latest via redirect") runs where
+// pwsh is installed.
+func TestInstallPS1ResolvesLatestThroughRedirect(t *testing.T) {
+	parallelTest(t)
+	ps := repoFile(t, "install.ps1")
+	if strings.Contains(ps, "api.github.com") {
+		t.Error("install.ps1 resolves latest through the GitHub API; it must follow the releases/latest redirect instead")
+	}
+	if !strings.Contains(ps, "/releases/latest") {
+		t.Fatal("install.ps1 does not request /releases/latest")
+	}
+	if !strings.Contains(ps, "AllowAutoRedirect = $false") {
+		t.Error("install.ps1 does not stop at the releases/latest redirect, so it cannot read the Location header")
+	}
+	if !strings.Contains(ps, `$loc = $resp.Headers["Location"]`) {
+		t.Error("install.ps1 does not read the tag from the Location header of releases/latest")
+	}
+}
+
+// The Pester file that exercises install.ps1 against a local release server,
+// and the install.ps1 hook that points it there.
+const installPS1Pester = "scripts/test/install_ps1.Tests.ps1"
+
+// The structural half of TestInstallPS1: it runs everywhere, so a missing
+// Pester case or a missing host hook fails on a machine with no PowerShell.
+func TestInstallPS1PesterCoversTheInstaller(t *testing.T) {
+	parallelTest(t)
+	ps := repoFile(t, "install.ps1")
+	if !strings.Contains(ps, `$env:GRAPHLUME_INSTALL_HOST`) {
+		t.Error("install.ps1 has no GRAPHLUME_INSTALL_HOST hook, so a test cannot point it at a local release server")
+	}
+	// The hook is for the installer's own tests: confined to loopback, it
+	// cannot send a real install, checksums included, to another host.
+	if !strings.Contains(ps, ".IsLoopback") {
+		t.Error("install.ps1 lets GRAPHLUME_INSTALL_HOST point downloads at any host, not just loopback")
+	}
+	if strings.Count(ps, `$gitHost`) < 3 {
+		t.Error("install.ps1 must build both the releases/latest URL and the download base from $gitHost")
+	}
+	pester := repoFile(t, installPS1Pester)
+	for _, want := range []string{
+		"latest via redirect", "missing bundle warns", "upgrade while serve runs",
+		"full installs pack", "uninstall removes binary and hooks", "path set for session",
+	} {
+		if !strings.Contains(pester, want) {
+			t.Errorf("%s has no case %q", installPS1Pester, want)
+		}
+	}
+}
+
+// standInExe is the graphlume.exe the fake release ships: it prints a version,
+// logs its arguments when GRAPHLUME_STANDIN_LOG is set, and with the argument
+// "hold" stays alive so a test can upgrade over a running binary.
+const standInExe = `package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+func main() {
+	if p := os.Getenv("GRAPHLUME_STANDIN_LOG"); p != "" {
+		if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+			f.Close()
+		}
+	}
+	if len(os.Args) > 1 && os.Args[1] == "hold" {
+		time.Sleep(10 * time.Minute)
+	}
+	fmt.Println("graphlume v9.9.9 (stand-in)")
+}
+`
+
+// TestInstallPS1 runs the Pester tests in scripts/test against a local release
+// server (the releases/latest redirect, a release with no sigstore bundle, an
+// archive and a toolchain pack with their SHA256SUMS). Skipped without pwsh
+// and Pester 5; the Pester cases themselves run on Windows, whose exe locking
+// and registry PATH are what install.ps1 is written for.
+func TestInstallPS1(t *testing.T) {
+	parallelTest(t)
+	shell, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("no pwsh on PATH")
+	}
+	probe := exec.Command(shell, "-NoProfile", "-NonInteractive", "-Command", //nolint:gosec // a fixed command
+		`if ((Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -ge 5 })) { exit 0 } else { exit 1 }`)
+	if probe.Run() != nil {
+		t.Skip("Pester 5 is not installed for pwsh")
+	}
+
+	work := t.TempDir()
+	srcDir := filepath.Join(work, "src")
+	if err := os.MkdirAll(srcDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(standInExe), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(work, "graphlume.exe")
+	build := exec.Command("go", "build", "-o", exe, "main.go") //nolint:gosec // a fixed command over the test's own source
+	build.Dir = srcDir
+	build.Env = append(os.Environ(), "GO111MODULE=off", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the stand-in graphlume.exe: %v\n%s", err, out)
+	}
+	exeBytes, err := os.ReadFile(exe) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const tag = "v9.9.9"
+	release := t.TempDir()
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	w, err := zw.Create("graphlume.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(exeBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	addAsset(t, release, "graphlume_"+tag+"_windows_amd64.zip", zipBuf.Bytes())
+	addAsset(t, release, "graphlume-toolchains_"+tag+"_windows_amd64.tar.gz", compress(t, "pack.tar.gz", tarBytes(t, []tarMember{{name: "manifest.json", body: "{}", mode: 0o644}})))
+
+	var mu sync.Mutex
+	var requests []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.URL.Path)
+		mu.Unlock()
+		switch {
+		case r.URL.Path == "/sutrakam/graphlume/releases/latest":
+			http.Redirect(w, r, "/sutrakam/graphlume/releases/tag/"+tag, http.StatusFound)
+		case strings.HasPrefix(r.URL.Path, "/sutrakam/graphlume/releases/download/"+tag+"/"):
+			name := filepath.Base(r.URL.Path)
+			if _, err := os.Stat(filepath.Join(release, name)); err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			http.ServeFile(w, r, filepath.Join(release, name))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	script, err := filepath.Abs(filepath.Join("..", "..", installPS1Pester))
+	if err != nil {
+		t.Fatal(err)
+	}
+	installer, err := filepath.Abs(filepath.Join("..", "..", "install.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := `$r = Invoke-Pester -Path $env:GL_PESTER_FILE -Output Detailed -PassThru; if ($r.FailedCount -gt 0) { exit 1 }`
+	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-Command", run) //nolint:gosec // a fixed command over repository files
+	cmd.Env = append(os.Environ(),
+		"GL_PESTER_FILE="+script,
+		"GL_INSTALL_PS1="+installer,
+		"GL_RELEASE_TAG="+tag,
+		"GRAPHLUME_INSTALL_HOST="+srv.URL,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Pester failed: %v\n%s", err, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, p := range requests {
+		if strings.Contains(p, "api") {
+			t.Errorf("install.ps1 asked the release server for %s; latest must come from the redirect", p)
+		}
 	}
 }

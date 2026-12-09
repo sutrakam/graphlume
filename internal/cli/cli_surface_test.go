@@ -38,6 +38,7 @@ func execute(root string, args ...string) (string, string, int) {
 // Raw FTS5 syntax is never handed to the engine: the CLI builds the query as
 // search does.
 func TestSearchTakesPunctuationAsWords(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	for _, q := range []string{"a.go", "main()", "hello-world", "x:y", "AND", `"`} {
 		if out, err := run(t, root, "search", q); err != nil &&
@@ -52,6 +53,7 @@ func TestSearchTakesPunctuationAsWords(t *testing.T) {
 }
 
 func TestSearchJSONUsesSnakeCaseKeys(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	out, err := run(t, root, "--json", "search", "hello")
 	if err != nil {
@@ -70,6 +72,7 @@ func TestSearchJSONUsesSnakeCaseKeys(t *testing.T) {
 }
 
 func TestLimitMustBePositive(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	for _, cmd := range []string{"search", "symbol"} {
 		for _, n := range []string{"0", "-1"} {
@@ -84,6 +87,7 @@ func TestLimitMustBePositive(t *testing.T) {
 }
 
 func TestJSONErrorsGoToStdout(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	for _, tc := range []struct {
 		args []string
@@ -117,6 +121,7 @@ func TestJSONErrorsGoToStdout(t *testing.T) {
 }
 
 func TestSymbolNotFoundJSONHasEmptyList(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	// A miss exits 1 (audit W-4) and still prints the JSON answer.
 	out, err := run(t, root, "--json", "symbol", "nonexist")

@@ -12,6 +12,7 @@ import (
 // TestExportHonoursUmask checks that an exported file gets the mode a shell
 // redirection would give it under the user's umask, not a fixed 0644.
 func TestExportHonoursUmask(t *testing.T) {
+	parallelTest(t)
 	old := syscall.Umask(0o077)
 	defer syscall.Umask(old)
 	target := filepath.Join(t.TempDir(), "graph.dot")

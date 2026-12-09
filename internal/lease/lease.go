@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
@@ -37,6 +38,8 @@ type Lease struct {
 	mu      sync.Mutex
 	held    *lockfile.Lock
 	stopped bool
+
+	tries atomic.Int64 // attempts to take the lease, for tests to wait on
 }
 
 // New prepares a lease on dir (the index's metadata directory).
@@ -64,6 +67,7 @@ func (l *Lease) Run(ctx context.Context) {
 }
 
 func (l *Lease) try() {
+	defer l.tries.Add(1)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.stopped || l.held != nil {

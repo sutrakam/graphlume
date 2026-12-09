@@ -145,6 +145,16 @@ func TestBundleEntriesResolvePerPlatform(t *testing.T) {
 	if ra, ok := findEntry(musl, "release", "rust-analyzer"); !ok || !strings.Contains(ra.Source, "unknown-linux-musl") {
 		t.Errorf("musl pack rust-analyzer = %+v %v", ra, ok)
 	}
+	musl64 := bundleEntriesFor("linux-musl/arm64")
+	if _, ok := findEntry(musl64, "node", "node"); ok {
+		t.Error("the arm64 musl pack carries Node, whose official builds need glibc")
+	}
+	if _, ok := findEntry(musl64, "release", "rust-analyzer"); ok {
+		t.Error("rust-analyzer publishes no arm64 musl build; the pack must not name one")
+	}
+	if !slices.Contains(PackPlatforms, "linux-musl/arm64") {
+		t.Error("no linux-musl/arm64 pack is built")
+	}
 	mac := bundleEntriesFor("darwin/arm64")
 	for _, want := range []string{"scip-clang", "scip-ruby", "rust-analyzer"} {
 		if _, ok := findEntry(mac, "release", want); !ok {

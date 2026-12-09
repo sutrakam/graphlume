@@ -12,6 +12,7 @@ import (
 )
 
 func TestStatusReportsTheResolveQueue(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{"a.go": "package p\n\nfunc A() {}\n"})
 	if out, err := run(t, root, "init"); err != nil {

@@ -11,6 +11,7 @@ import (
 )
 
 func TestHTTPServerLimits(t *testing.T) {
+	parallelTest(t)
 	hs := newHTTPServer(http.NotFoundHandler())
 	if hs.ReadHeaderTimeout != 10*time.Second || hs.IdleTimeout != 120*time.Second || hs.MaxHeaderBytes != 64<<10 {
 		t.Fatalf("ReadHeaderTimeout=%v IdleTimeout=%v MaxHeaderBytes=%d", hs.ReadHeaderTimeout, hs.IdleTimeout, hs.MaxHeaderBytes)
@@ -21,6 +22,7 @@ func TestHTTPServerLimits(t *testing.T) {
 }
 
 func TestConcurrencyCapRejectsTheOverflowButNotStreams(t *testing.T) {
+	parallelTest(t)
 	release := make(chan struct{})
 	started := make(chan struct{}, 4)
 	h := limitConcurrency(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +61,7 @@ func TestConcurrencyCapRejectsTheOverflowButNotStreams(t *testing.T) {
 }
 
 func TestAPIRequestsHaveAWriteDeadline(t *testing.T) {
+	parallelTest(t)
 	h := withAPIDeadline(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(300 * time.Millisecond)
 		_, _ = w.Write([]byte("late"))

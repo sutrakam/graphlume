@@ -10,6 +10,7 @@ import (
 // TestDoctorReportsStaleRepoBuildConsent: a consent recorded without a
 // repository identity is reported, with what GraphLume does about it.
 func TestDoctorReportsStaleRepoBuildConsent(t *testing.T) {
+	parallelTest(t)
 	cfg := config.Defaults()
 	cfg.RepoRoot = t.TempDir()
 	if _, ok := repoBuildConsentCheck(cfg); ok {

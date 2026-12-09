@@ -16,6 +16,7 @@ import (
 )
 
 func TestExportRejectsUnknownFormatAndNamesTheValidOnes(t *testing.T) {
+	parallelTest(t)
 	err := runExport(exportOptions{Format: "parquet"})
 	if err == nil {
 		t.Fatal("want an error for an unknown format")
@@ -26,6 +27,7 @@ func TestExportRejectsUnknownFormatAndNamesTheValidOnes(t *testing.T) {
 }
 
 func TestExportWritesAtomically(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	target := dir + "/graph.dot"
 	if err := writeAtomic(target, []byte("digraph {}\n")); err != nil {
@@ -49,6 +51,7 @@ func TestExportWritesAtomically(t *testing.T) {
 // only reader: `graphlume export --format csv | column -s, -t` puts a machine on
 // stdout. A caveat printed there is not a caveat, it is a corrupt first row.
 func TestExportLossyNoteGoesToStderrNotStdout(t *testing.T) {
+	parallelTest(t)
 	g := metrics.NewGraph(
 		[]metrics.Node{
 			{Key: "a/x.go:One", Kind: model.KindFunction},
@@ -116,6 +119,7 @@ func TestExportLossyNoteGoesToStderrNotStdout(t *testing.T) {
 // relationships. Both halves are asserted: every symbol survives, and each
 // keeps its own edge.
 func TestExportKeepsEverySymbolThatSharesAnFQN(t *testing.T) {
+	parallelTest(t)
 	paths := map[int64]string{1: "internal/diffgraph/key.go", 2: "internal/z/z.go"}
 	symbols := []model.Symbol{
 		{ID: 1, Name: "String", FQN: "internal/diffgraph/key.go:String", FileID: 1,
@@ -177,6 +181,7 @@ func TestExportKeepsEverySymbolThatSharesAnFQN(t *testing.T) {
 // self-loop (direct recursion) is the case that survives disambiguation and is
 // still dropped, so it is the one worth pinning.
 func TestExportAccountsForEveryEdgeItDoesNotWrite(t *testing.T) {
+	parallelTest(t)
 	paths := map[int64]string{1: "a/x.go"}
 	symbols := []model.Symbol{
 		{ID: 1, Name: "Walk", FQN: "a/x.go:Walk", FileID: 1, Kind: model.KindFunction,
@@ -240,6 +245,7 @@ func TestExportAccountsForEveryEdgeItDoesNotWrite(t *testing.T) {
 // compiler source produces a syntactically valid, entirely empty document; the
 // document is correct and the silence is the bug.
 func TestExportEmptyGraphExplainsItself(t *testing.T) {
+	parallelTest(t)
 	paths := map[int64]string{1: "a/x.go"}
 	symbols := []model.Symbol{
 		{ID: 1, Name: "Walk", FQN: "a/x.go:Walk", FileID: 1, Kind: model.KindFunction,
@@ -289,6 +295,7 @@ func TestExportEmptyGraphExplainsItself(t *testing.T) {
 // "<fqn>#L1" and "<fqn>#L1#2" — an ordinal that names no file. Both keys must
 // carry their own file, and neither may be a bare "#<n>" ordinal.
 func TestExportDisambiguatesCrossFileCollisionsByPath(t *testing.T) {
+	parallelTest(t)
 	paths := map[int64]string{
 		1: ".github/workflows/ci.yml",
 		2: ".github/workflows/release.yml",
@@ -329,6 +336,7 @@ func TestExportDisambiguatesCrossFileCollisionsByPath(t *testing.T) {
 // TestExportKeepsEverySymbolThatSharesAnFQN for the full fixture); this test
 // isolates just the two-symbol case.
 func TestExportDisambiguatesSameFileCollisionsByLine(t *testing.T) {
+	parallelTest(t)
 	paths := map[int64]string{1: "internal/diffgraph/key.go"}
 	symbols := []model.Symbol{
 		{ID: 1, Name: "String", FQN: "internal/diffgraph/key.go:String", FileID: 1,
@@ -361,6 +369,7 @@ func TestExportDisambiguatesSameFileCollisionsByLine(t *testing.T) {
 // place. Each symbol's key must depend only on its own base key and its own
 // path, never on how many other files happen to share the collision.
 func TestExportCrossFileKeysAreStableAgainstNewFiles(t *testing.T) {
+	parallelTest(t)
 	mkFixture := func(paths map[int64]string, symbols []model.Symbol) map[int64]string {
 		keyed := make(map[int64]string, len(symbols))
 		g, _, err := buildExportGraph(stdctx.Background(), paths, symbols, nil, model.ConfidenceLow)
@@ -430,6 +439,7 @@ func TestExportCrossFileKeysAreStableAgainstNewFiles(t *testing.T) {
 // byte-identical across runs: a symbol with no colliding FQN gets no suffix
 // at all, path or line.
 func TestExportNonCollidingKeyStaysBare(t *testing.T) {
+	parallelTest(t)
 	paths := map[int64]string{1: "a/x.go"}
 	symbols := []model.Symbol{
 		{ID: 1, Name: "Walk", FQN: "a/x.go:Walk", FileID: 1, Kind: model.KindFunction,
@@ -465,6 +475,7 @@ func contains(ss []string, want string) bool {
 // "wrote 9059 nodes and 16433 edges" over a file holding 4651 distinct node
 // ids. Two claims about the same artifact, both on stderr, one of them false.
 func TestExportSuccessLineCountsWhatTheArtifactHolds(t *testing.T) {
+	parallelTest(t)
 	// Four nodes, one edge: two endpoints reach the file, two isolated nodes
 	// cannot.
 	g := metrics.NewGraph(
@@ -527,6 +538,7 @@ func TestExportSuccessLineCountsWhatTheArtifactHolds(t *testing.T) {
 //
 // stdout stays a clean machine-readable artifact, so this goes to stderr.
 func TestExportStatesItsProvenanceOnStderr(t *testing.T) {
+	parallelTest(t)
 	var errOut bytes.Buffer
 	reportExportProvenance(&errOut,
 		exportProvenance{runID: 7, revision: "0123456789abcdef0123456789abcdef01234567"})
@@ -551,6 +563,7 @@ func TestExportStatesItsProvenanceOnStderr(t *testing.T) {
 }
 
 func TestExportLeavesOutSecretBearingFilesUnlessAsked(t *testing.T) {
+	parallelTest(t)
 	paths := map[int64]string{1: "app/main.py", 2: "secrets/vault.py", 3: ".env", 4: "app/settings.py"}
 	sym := func(id, file int64, kind model.EntityKind, name, fqn string) model.Symbol {
 		return model.Symbol{ID: id, Name: name, FQN: fqn, FileID: file, Kind: kind, Confidence: model.ConfidenceHigh,
