@@ -456,7 +456,8 @@ func toolDescriptions() map[string]string {
 			"instead of grepping the repository is the point of this server; prefer it over " +
 			"search and symbol when you are starting a change rather than looking up one " +
 			"known symbol. For a vague or plain-English task, pass 3-8 identifier names the code " +
-			"likely uses in expand.",
+			"likely uses in expand. With no task it suggests up to 8 questions to start from, drawn from " +
+			"ambiguous references, central files, isolated symbols and loosely held communities.",
 
 		"impact": "Before changing a symbol, find out what depends on it. Separates DIRECT " +
 			"callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY " +
