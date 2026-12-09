@@ -11,12 +11,17 @@ package uihub
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
+	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // Status is whether a registered project can be served.
@@ -33,13 +38,17 @@ const (
 
 // Project is one registered project as the hub sees it.
 type Project struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Path          string   `json:"path"`
-	Status        Status   `json:"status"`
-	Attached      bool     `json:"attached"`
-	LastIndexedAt string   `json:"last_indexed_at,omitempty"`
-	Languages     []string `json:"languages,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Path          string `json:"path"`
+	Status        Status `json:"status"`
+	Attached      bool   `json:"attached"`
+	LastIndexedAt string `json:"last_indexed_at,omitempty"`
+	// HeadMatches is whether the committed run describes the commit HEAD
+	// points at now. Unset when either side is unknown (no readable index, no
+	// repository), so the page never claims a match it did not check.
+	HeadMatches *bool    `json:"head_matches,omitempty"`
+	Languages   []string `json:"languages,omitempty"`
 }
 
 // Catalog reads the registry and the hub state under Home. IndexPath maps a
@@ -47,6 +56,9 @@ type Project struct {
 type Catalog struct {
 	Home      string
 	IndexPath func(root string) string
+	// Head returns the commit HEAD points at in root, or "" when unknown.
+	// Nil reads it from the repository.
+	Head func(root string) string
 }
 
 // Load returns every registered project in registry (ID) order, then any
@@ -69,7 +81,7 @@ func (c Catalog) Load() ([]Project, error) {
 	out := make([]Project, 0, len(reg.Projects))
 	for _, e := range reg.Projects {
 		seen[e.ID] = true
-		out = append(out, Project{
+		p := Project{
 			ID:            e.ID,
 			Name:          cmp.Or(e.Name, e.ID),
 			Path:          e.RootPath,
@@ -77,7 +89,11 @@ func (c Catalog) Load() ([]Project, error) {
 			Attached:      st.IsAttached(e.ID),
 			LastIndexedAt: e.LastIndexedAt,
 			Languages:     e.Languages,
-		})
+		}
+		if p.Status == StatusIndexed {
+			c.readIndexRun(&p)
+		}
+		out = append(out, p)
 	}
 	for _, id := range st.Attached {
 		if !seen[id] {
@@ -85,6 +101,51 @@ func (c Catalog) Load() ([]Project, error) {
 		}
 	}
 	return out, nil
+}
+
+// readIndexRun replaces the registry's "last indexed" stamp with the index's
+// own committed-run time. The registry entry moves only on a full `index`, so
+// the watcher's and the hooks' updates never reached it. An index that cannot
+// be read leaves the registry's stamp and sets no HEAD flag.
+func (c Catalog) readIndexRun(p *Project) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	db, err := store.Open(ctx, store.Options{Path: c.IndexPath(p.Path), FastReadOnly: true})
+	if err != nil {
+		return
+	}
+	defer db.Close()
+	run, err := registry.New(db).CurrentRun(ctx)
+	if err != nil || run == nil {
+		return
+	}
+	if run.FinishedUnix > 0 {
+		p.LastIndexedAt = time.Unix(run.FinishedUnix, 0).UTC().Format(time.RFC3339)
+	}
+	if run.GitRevision == "" {
+		return
+	}
+	head := c.headOf(ctx, p.Path)
+	if head == "" {
+		return
+	}
+	match := head == run.GitRevision
+	p.HeadMatches = &match
+}
+
+func (c Catalog) headOf(ctx context.Context, root string) string {
+	if c.Head != nil {
+		return c.Head(root)
+	}
+	repo, err := acquiregit.Open(root)
+	if err != nil {
+		return ""
+	}
+	head, err := repo.HeadSHA(ctx)
+	if err != nil {
+		return ""
+	}
+	return head
 }
 
 func (c Catalog) status(root string) Status {

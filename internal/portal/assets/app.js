@@ -3366,7 +3366,8 @@ function indexesView() {
         : h('span', { class: 'name', text: p.name })),
       h('td', null, h('code', { text: p.id })),
       h('td', null, h('span', { class: `hub-status s-${p.status.replace(/\s+/g, '-')}`, text: p.status })),
-      h('td', { text: p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—' }),
+      h('td', { text: (p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—') +
+        (p.head_matches === false ? ' (HEAD has moved)' : '') }),
       h('td', { text: (p.languages || []).join(', ') || '—' }),
       clean.on && holds(p),
       h('td', null, h('span', { class: 'why', text: p.path || '—' })),

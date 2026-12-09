@@ -3,11 +3,14 @@ package uihub
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 func TestCatalogLoadJoinsRegistryAndHubState(t *testing.T) {
@@ -97,5 +100,99 @@ func TestLiveSeesHubStateChanges(t *testing.T) {
 	}
 	if !slices.Contains(detached, ids.indexed) {
 		t.Errorf("onDetach not called: %v", detached)
+	}
+}
+
+// "Last indexed" is the index's own committed-run time: the watcher and the
+// hooks write the index without touching the registry entry, so the entry's
+// stamp goes stale. head_matches says whether the run describes the commit
+// HEAD points at now.
+func TestCatalogLastIndexedFromIndex(t *testing.T) {
+	t.Parallel()
+	c, ids := fixture(t)
+	ctx := context.Background()
+	ps, err := c.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root string
+	for _, p := range ps {
+		if p.ID == ids.indexed {
+			root = p.Path
+		}
+	}
+	// The registry entry carries an old stamp; the index holds a newer run.
+	if err := multirepo.RegisterProject(ctx, c.Home, multirepo.ProjectEntry{
+		Name: "alpha", RootPath: root, LastIndexedAt: "2020-01-02T03:04:05Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := testIndexPath(root)
+	if err := os.Remove(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, store.Options{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Migrate(ctx, db.DB, func() int64 { return 0 }); err != nil {
+		t.Fatal(err)
+	}
+	reg := registry.New(db)
+	before := time.Now().Add(-2 * time.Second)
+	run, err := reg.BeginRun(ctx, "auto", "aaaa111")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.CommitRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	head := "aaaa111"
+	c.Head = func(string) string { return head }
+	get := func() Project {
+		t.Helper()
+		ps, err := c.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(ps, func(p Project) bool { return p.ID == ids.indexed })
+		if i < 0 {
+			t.Fatal("alpha missing")
+		}
+		return ps[i]
+	}
+	p := get()
+	at, err := time.Parse(time.RFC3339, p.LastIndexedAt)
+	if err != nil || at.Before(before) || at.Year() == 2020 {
+		t.Fatalf("last_indexed_at %q is not the committed run's time (err %v)", p.LastIndexedAt, err)
+	}
+	if p.HeadMatches == nil || !*p.HeadMatches {
+		t.Errorf("head_matches = %v, want true", p.HeadMatches)
+	}
+	head = "bbbb222"
+	if p = get(); p.HeadMatches == nil || *p.HeadMatches {
+		t.Errorf("after HEAD moved, head_matches = %v, want false", p.HeadMatches)
+	}
+	head = ""
+	if p = get(); p.HeadMatches != nil {
+		t.Errorf("with no HEAD known, head_matches = %v, want unset", *p.HeadMatches)
+	}
+}
+
+// An index that cannot be read keeps the registry's stamp and sets no flag.
+func TestCatalogLastIndexedFallsBackToRegistry(t *testing.T) {
+	t.Parallel()
+	c, ids := fixture(t) // alpha's "index" is not a database
+	ps, err := c.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(ps, func(p Project) bool { return p.ID == ids.indexed })
+	if ps[i].HeadMatches != nil {
+		t.Errorf("head_matches set for an unreadable index: %v", *ps[i].HeadMatches)
 	}
 }
