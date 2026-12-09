@@ -108,6 +108,8 @@ func TestViewAllowlist(t *testing.T) {
 	for _, bad := range []string{
 		`{"path":"go.mod"}`, `{"path":"/etc/passwd"}`, `{"path":"../secret"}`, `{"path":"shop.go/../../x"}`,
 		`{"file":".env"}`, `{"files":["shop.go","other.go"]}`, `{"path":"internal/pay/../../.env"}`,
+		`{"Path":"/etc/passwd"}`, `{"FILE":".env"}`, `{"File_Path":"go.mod"}`,
+		`{"fileſ":["go.mod"]}`,
 	} {
 		if got := call(bad); got != http.StatusForbidden {
 			t.Errorf("%s: %d, want 403", bad, got)

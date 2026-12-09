@@ -352,7 +352,10 @@ func (v *viewGate) checkPaths(w http.ResponseWriter, r *http.Request) bool {
 		return true // the tool endpoint answers a malformed body itself
 	}
 	for key, raw := range args {
-		if !viewPathKeys[key] {
+		// encoding/json matches field names case-insensitively, folding each
+		// rune as lower(upper(r)), so "Path" or "fileſ" reach the tool as a
+		// path; fold the same way before the lookup.
+		if !viewPathKeys[strings.ToLower(strings.ToUpper(key))] {
 			continue
 		}
 		var one string
