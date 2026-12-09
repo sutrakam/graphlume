@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 
@@ -343,7 +344,9 @@ func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, lo
 			http.Error(w, "missing or wrong token", http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r)
+		// JSON answers over 1 KB and event streams are compressed for
+		// clients that accept it; Cache-Control stays whatever the route set.
+		httpx.Gzip(next).ServeHTTP(w, r)
 	})
 }
 

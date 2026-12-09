@@ -5085,6 +5085,25 @@ Left out 1 item from secret-bearing paths.
 The file is self-contained: it opens offline and requests nothing.
 ```
 
+### `view`
+
+```
+graphlume view <index-or-artifact> [--port N] [--open]
+```
+
+Opens the portal, read-only, on an index you were given and did not build: a
+repository directory holding `.graphlume/index.db`, an `index.db` file, or an
+index artifact directory (`index.db` and `manifest.json`, as `index export`
+writes; the checksum is verified before it is shown).
+
+It listens on 127.0.0.1 only and prints one URL carrying a one-time token. The
+first browser to open it is given an HttpOnly session cookie and the token is
+dropped from the address; the same URL does nothing afterwards, and a request
+without the session gets 401. Only reads are served. A tool call may name only
+files the index holds (and the folders above them): an absolute path, a `..`
+path or any file the index does not know is refused with 403. With `--json` it
+prints `{"url","address","read_only","loopback","files","one_time_token"}`.
+
 ### `install`
 
 **Answers:** register GraphLume's MCP server with every coding agent detected on
