@@ -84,6 +84,9 @@ const holderEnv = "GRAPHLUME_GOVERNOR_TEST_HOLDER"
 // TestMain lets the test binary act as a holder process: it takes the only
 // slot, says so, and waits to be killed.
 func TestMain(m *testing.M) {
+	if dir := os.Getenv(budgetHolderEnv); dir != "" {
+		holdBudget(dir)
+	}
 	if dir := os.Getenv(holderEnv); dir != "" {
 		s, err := Acquire(context.Background(), dir, 1, 0)
 		if err != nil {
