@@ -13,13 +13,13 @@ import (
 var HumanTables = []string{"invariants"}
 
 // CarryHumanTables copies the rows of every table in HumanTables from one
-// database into another, inside one write transaction on to. Only the
+// database into another, inside one write transaction on to's writer. Only the
 // columns both schemas share are copied, so an index written by an older or
 // newer build still hands over what it has; a column the new schema has and
 // the old one lacks takes its default. A row already present in to (same
 // key), or one the new schema's constraints refuse, is left out. A table
 // missing on either side carries nothing. rows is the number inserted.
-func CarryHumanTables(ctx context.Context, from, to *sql.DB) (rows int, err error) {
+func CarryHumanTables(ctx context.Context, from *sql.DB, to *DB) (rows int, err error) {
 	type batch struct {
 		table string
 		cols  []string
@@ -31,7 +31,7 @@ func CarryHumanTables(ctx context.Context, from, to *sql.DB) (rows int, err erro
 		if err != nil {
 			return 0, err
 		}
-		dst, err := tableColumns(ctx, to, table)
+		dst, err := tableColumns(ctx, to.Writer(), table)
 		if err != nil {
 			return 0, err
 		}
@@ -56,7 +56,7 @@ func CarryHumanTables(ctx context.Context, from, to *sql.DB) (rows int, err erro
 		return 0, nil
 	}
 
-	tx, err := to.BeginTx(ctx, nil)
+	tx, err := to.BeginWrite(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("carry human tables: %w", err)
 	}

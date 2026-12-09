@@ -257,7 +257,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 			keptInvariants := 0
 			if carried != nil && carried.db != nil {
-				if keptInvariants, err = store.CarryHumanTables(ctx, carried.db.DB, db.Writer()); err != nil {
+				if keptInvariants, err = store.CarryHumanTables(ctx, carried.db.DB, db); err != nil {
 					_ = db.Close()
 					releaseInit()
 					return fmt.Errorf("put the invariants back (they are still in %s): %w", primary+preForceSuffix, err)

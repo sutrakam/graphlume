@@ -1083,7 +1083,15 @@ type excludePattern struct {
 }
 
 func loadTrackedSourceDirs(root string) map[string]bool {
-	if _, err := os.Lstat(filepath.Join(root, ".git")); err != nil {
+	// .git is looked up through the root like every other repository path,
+	// so a root swapped for a link after NewWalker resolved it is not followed.
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil
+	}
+	_, err = r.Lstat(".git")
+	_ = r.Close()
+	if err != nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

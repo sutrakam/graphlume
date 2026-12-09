@@ -55,7 +55,7 @@ func holdHumanRows(ctx stdctx.Context, path string) (*heldRows, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hold the invariants: %w", err)
 	}
-	n, err := store.CarryHumanTables(ctx, old.DB, mem.Writer())
+	n, err := store.CarryHumanTables(ctx, old.DB, mem)
 	if err != nil {
 		_ = mem.Close()
 		return &heldRows{}, nil //nolint:nilerr // unreadable: kept aside, nothing carried
@@ -83,7 +83,7 @@ func carryIntoCandidate(ctx stdctx.Context, dbPath, candidate string) (int, erro
 	if err != nil {
 		return 0, fmt.Errorf("open the new index: %w", err)
 	}
-	n, err := store.CarryHumanTables(ctx, old.DB, dst.Writer())
+	n, err := store.CarryHumanTables(ctx, old.DB, dst)
 	if err != nil {
 		_ = dst.Close()
 		return 0, fmt.Errorf("carry the invariants into the new index: %w", err)

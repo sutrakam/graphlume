@@ -25,7 +25,7 @@ func TestCarryHumanTablesCopiesInvariants(t *testing.T) {
 	from := openMigrated(t, filepath.Join(dir, "from.db"))
 	to := openMigrated(t, filepath.Join(dir, "to.db"))
 	insertInvariant(t, from, "no-db-in-handlers", "approved")
-	n, err := CarryHumanTables(context.Background(), from.DB, to.Writer())
+	n, err := CarryHumanTables(context.Background(), from.DB, to)
 	if err != nil || n != 1 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
@@ -33,7 +33,7 @@ func TestCarryHumanTablesCopiesInvariants(t *testing.T) {
 		t.Fatalf("got %d", got)
 	}
 	// A second carry adds nothing: rows already there are kept as they are.
-	if n, err := CarryHumanTables(context.Background(), from.DB, to.Writer()); err != nil || n != 0 {
+	if n, err := CarryHumanTables(context.Background(), from.DB, to); err != nil || n != 0 {
 		t.Fatalf("second carry n=%d err=%v", n, err)
 	}
 }
@@ -42,7 +42,7 @@ func TestCarryHumanTablesEmptyIsNoop(t *testing.T) {
 	dir := t.TempDir()
 	from := openMigrated(t, filepath.Join(dir, "from.db"))
 	to := openMigrated(t, filepath.Join(dir, "to.db"))
-	n, err := CarryHumanTables(context.Background(), from.DB, to.Writer())
+	n, err := CarryHumanTables(context.Background(), from.DB, to)
 	if err != nil || n != 0 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
@@ -56,7 +56,7 @@ func TestCarryHumanTablesMissingTableIsNoop(t *testing.T) {
 	}
 	defer func() { _ = from.Close() }()
 	to := openMigrated(t, filepath.Join(t.TempDir(), "to.db"))
-	n, err := CarryHumanTables(ctx, from.DB, to.Writer())
+	n, err := CarryHumanTables(ctx, from.DB, to)
 	if err != nil || n != 0 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
@@ -78,7 +78,7 @@ func TestCarryHumanTablesSharedColumnsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	to := openMigrated(t, filepath.Join(t.TempDir(), "to.db"))
-	n, err := CarryHumanTables(ctx, from.DB, to.Writer())
+	n, err := CarryHumanTables(ctx, from.DB, to)
 	if err != nil || n != 1 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
