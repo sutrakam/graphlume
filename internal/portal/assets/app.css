@@ -804,3 +804,13 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 /* Event topics: a busy topic lists its first sites and folds the rest. */
 .more-sites > summary { cursor: pointer; color: var(--ink-3); font-size: 12px; padding: 2px 0; }
 .more-sites[open] > summary { margin-bottom: 4px; }
+
+/* Source view: numbered lines, as the index stored them. */
+.src { background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 70vh; font: 12.5px/1.55 var(--mono); }
+.src-line { display: flex; align-items: baseline; }
+.src-line.on { background: var(--accent-soft); }
+.src-n { flex: none; min-width: 5ch; padding: 0 10px; text-align: right; color: var(--ink-3); text-decoration: none; user-select: none; }
+.src-n:hover, .src-n:focus-visible { color: var(--accent-hi); text-decoration: underline; }
+.src-t { flex: 1; white-space: pre; font: inherit; color: var(--ink); padding-right: 12px; }
+.src-foot { margin: 10px 0; }
+.src-open { margin-left: 8px; }

@@ -214,6 +214,10 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 				s.revision(w, r, id)
 				return
 			}
+			if rest == "/api/v1/source" && r.Method == http.MethodGet {
+				s.source(w, r, id)
+				return
+			}
 			// The project's API answers with links under its own prefix, not
 			// the home project's /api/v1.
 			s.serveAPI(w, restapi.WithPrefix(r, "/p/"+url.PathEscape(id)), id, rest)

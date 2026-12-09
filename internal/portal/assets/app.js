@@ -894,7 +894,8 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
       : def && def.kind === 'endpoint' ? h('a', { class: 'tag', href: routeHref(name, def.path) }, 'See what this route reaches') : null;
     const serves = h('span', { class: 'tags' });
     header.replaceChildren(...[
-      h('p', { class: 'crumb' }, def ? fileLink(def.path, def.line) : 'Not found in the index'),
+      h('p', { class: 'crumb' }, def ? fileLink(def.path, def.line) : 'Not found in the index',
+        def && def.path && def.kind !== 'table' && ' ', def && def.path && def.kind !== 'table' && h('a', { class: 'src-open', href: sourceHref(def.path, def.line), text: 'Read the source' })),
       h('div', { class: 'entity' }, h('h1', { text: name }), def && def.kind && h('span', { class: 'tag', text: kindWord(def.kind) }),
         (a.items || []).length > 1 && h('span', { class: 'tag', text: `${a.items.length} definitions share this name` }), own, serves),
       invariantsBanner(a),
@@ -1425,6 +1426,62 @@ function fileRoutesPanel(a, rows, next) {
   return withAside(main, limitsNote(a), askNote(a), next);
 }
 
+/* The source of one file, as the index stored it: redacted when it was
+   indexed, read from the index and not from the working copy. Lines are
+   numbered, each number is a link that marks the line (?line=N), and a long
+   file is read a window at a time. */
+const SOURCE_WINDOW = 400;
+const sourceHref = (path, line) => withQuery(fileHref(path), { tab: 'source', line: line ? String(line) : '' });
+
+async function fetchSource(path, from, to) {
+  const res = await fetch(`${API}/source?${new URLSearchParams({ path, from: String(from), to: String(to) })}`, { headers: { Accept: 'application/json' } });
+  noteRevision(res);
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { /* keep the status */ }
+    const err = new Error((body && (typeof body.error === 'string' ? body.error : body.error && body.error.message)) || `The server answered ${res.status}.`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+function sourcePanel(path, line) {
+  const target = Number(line) > 0 ? Number(line) : 0;
+  const rows = h('div', { class: 'src', role: 'region', 'aria-label': `Source of ${path}`, tabindex: '0' });
+  const foot = h('div', { class: 'src-foot' });
+  const box = h('div', null, rows, foot);
+  const draw = (answer) => {
+    for (const l of answer.lines) {
+      rows.append(h('div', { class: `src-line${l.n === target ? ' on' : ''}`, id: `L${l.n}` },
+        h('a', { class: 'src-n', href: sourceHref(path, l.n), 'aria-label': `Line ${l.n}`, text: String(l.n) }),
+        h('code', { class: 'src-t', text: l.text })));
+    }
+    foot.replaceChildren();
+    if (answer.to < answer.total_lines) {
+      foot.append(h('button', { type: 'button', class: 'btn', text: `Show more (${answer.to} of ${answer.total_lines} lines shown)`,
+        onclick: () => more(answer.to + 1) }));
+    } else {
+      foot.append(h('p', { class: 'sub', text: `${plural(answer.total_lines, 'line')}, as the index stored it. A secret the index kept out is not shown.` }));
+    }
+  };
+  const more = (from) => {
+    foot.replaceChildren(loading('Reading the source'));
+    fetchSource(path, from, from + SOURCE_WINDOW - 1).then(draw)
+      .catch((err) => foot.replaceChildren(failure('The source', err, () => more(from))));
+  };
+  // Open at the marked line, with some of what comes before it.
+  const start = target > 40 ? target - 40 : 1;
+  fetchSource(path, start, Math.max(start + SOURCE_WINDOW - 1, target + 40)).then((answer) => {
+    draw(answer);
+    const at = target && rows.querySelector('.on');
+    if (at) at.scrollIntoView({ block: 'center' });
+  }).catch((err) => box.replaceChildren(err.status === 404
+    ? nothing('No stored text for this file', 'The index holds no text for it: it may be too large, binary or withheld by policy. The working copy is not shown here.')
+    : failure('The source', err, () => render())));
+  return box;
+}
+
 function fileView({ path, ...params }) {
   const slash = path.lastIndexOf('/');
   remember(path, fileHref(path));
@@ -1460,6 +1517,9 @@ function fileView({ path, ...params }) {
     { id: 'routes', label: 'Routes', count: routes.then((a) => routesHere(a).length),
       lede: 'Routes declared in this file, and routes answered by a function in it.',
       panel: () => pending(routes, 'the routes', (a) => fileRoutesPanel(a, routesHere(a), next)) },
+    { id: 'source', label: 'Source',
+      lede: 'The file as the index stored it, with line numbers. A secret the index kept out is not shown, and this is not the working copy.',
+      panel: () => sourcePanel(path, params.line) },
   ];
 
   const body = h('div', null, verdict, tabbed(fileHref(path), params, tabs, `Views of ${path}`));
