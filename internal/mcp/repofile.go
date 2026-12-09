@@ -139,6 +139,8 @@ func repoFileError(err error, limit int64) error {
 		return fmt.Errorf("%w: the path is empty", errRepoFileRefused)
 	case errors.Is(err, security.ErrAbsolutePath):
 		return fmt.Errorf("%w: the path must be relative to the repository root (absolute, drive and UNC paths outside it are not read)", errRepoFileRefused)
+	case errors.Is(err, security.ErrAmbiguousPath):
+		return fmt.Errorf("%w: the path names a data stream (':') or a short name ('~' and a digit); use the file's own name", errRepoFileRefused)
 	case errors.Is(err, security.ErrOutsideRoot):
 		return fmt.Errorf("%w: the path leaves the repository (through '..' or a symlink)", errRepoFileRefused)
 	case errors.Is(err, security.ErrTooLarge):

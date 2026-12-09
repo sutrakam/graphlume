@@ -17,6 +17,9 @@ var (
 	ErrAbsolutePath = errors.New("security: absolute paths are not accepted")
 	ErrOutsideRoot  = errors.New("security: path escapes the repository root")
 	ErrBadRoot      = errors.New("security: repository root is unusable")
+	// ErrAmbiguousPath is a path whose name is not the file it opens on some
+	// file system: a ':' stream suffix or a NAME~<digit> short-name component.
+	ErrAmbiguousPath = errors.New("security: path names a data stream or a short name")
 )
 
 // sensitiveNames are files whose entire content is a credential. Matching is on
@@ -251,6 +254,10 @@ func isEnvExample(base string) bool {
 //	dot-dot            ../../etc/passwd, a/../../etc/passwd
 //	symlinks           a link inside the repo pointing anywhere outside it
 //
+// Names that open something other than what they say are refused too
+// (ErrAmbiguousPath): a data stream suffix (notes.txt:x) and a short-name
+// component (SECRET~1.ENV). See hasAmbiguousName.
+//
 // The symlink case is why both sides are passed through EvalSymlinks. Comparing
 // a resolved target against an UNRESOLVED root is the classic bug: on macOS
 // /tmp is a symlink to /private/tmp, so a root of /tmp/repo resolves to
@@ -276,6 +283,9 @@ func ValidatePath(repoRoot, requested string) (string, error) {
 		strings.HasPrefix(requested, "/") || strings.HasPrefix(requested, `\`) ||
 		hasDriveLetter(requested) {
 		return "", fmt.Errorf("%w: %q", ErrAbsolutePath, requested)
+	}
+	if hasAmbiguousName(requested) {
+		return "", fmt.Errorf("%w: %q", ErrAmbiguousPath, requested)
 	}
 
 	rel := filepath.Clean(filepath.FromSlash(requested))
@@ -314,6 +324,26 @@ func hasDriveLetter(p string) bool {
 	}
 	c := p[0] | 0x20
 	return c >= 'a' && c <= 'z'
+}
+
+// hasAmbiguousName reports a path whose name is not the file it opens on
+// Windows: a ':' after the volume (the volume itself is refused earlier) names
+// an NTFS alternate data stream, so "notes.txt:x" or ".env::$DATA" reads a
+// stream the name-based classifiers never see; and a component holding
+// '~' followed by a digit can be an 8.3 short name, so SECRET~1.ENV opens a
+// file whose long name is the one the sensitivity rules know. Both are refused
+// on every OS, like hasDriveLetter, so the answer does not depend on the
+// machine serving it.
+func hasAmbiguousName(p string) bool {
+	if strings.ContainsRune(p, ':') {
+		return true
+	}
+	for i := 0; i+1 < len(p); i++ {
+		if p[i] == '~' && p[i+1] >= '0' && p[i+1] <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveExisting evaluates symlinks as far down the path as it can, then
