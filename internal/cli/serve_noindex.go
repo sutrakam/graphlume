@@ -89,7 +89,9 @@ type pendingServer struct {
 
 	mu           sync.Mutex
 	rootsChecked bool
-	retired      []func()        // servers for a root the client has since left
+	retired      []func() // servers for a root the client has since left
+	roots        []string // every project folder the client opened
+	others       map[string]*liveRoot
 	live         *devmcp.Invoker // the real server, once an index exists
 	liveStop     func()
 	// liveErr is why an index file that now exists could not be opened, kept
@@ -134,6 +136,7 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 		Judgeable:   bindsReferences,
 		SessionMode: opts.SessionMode,
 		Reports:     newReportRunner(cfg.RepoRoot),
+		Roots:       opts.RootsView.depsFunc(),
 	}
 	estate, err := openServeEstate(cfg, opts.Estate)
 	if err != nil {
@@ -156,6 +159,7 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 		root = abs
 	}
 	p := &pendingServer{g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath(), pinned: g.Project != ""}
+	opts.RootsView.set(p.rootInfos)
 	srv.SDK().AddReceivingMiddleware(p.middleware)
 
 	cleanup := func() {
@@ -179,6 +183,13 @@ func (p *pendingServer) release() {
 		f()
 	}
 	p.retired = nil
+	for k, o := range p.others {
+		if o.inv != nil {
+			_ = o.inv.Close()
+			o.stop()
+		}
+		delete(p.others, k)
+	}
 }
 
 // attachRootRouting lets a server that began on an existing index follow the
@@ -195,6 +206,7 @@ func attachRootRouting(ctx context.Context, g *Global, srv *devmcp.Server, opts 
 		g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath(), pinned: g.Project != "",
 		base: true, baseRoot: root, baseProj: g.Project, baseCfg: g.Config(),
 	}
+	opts.RootsView.set(p.rootInfos)
 	srv.SDK().AddReceivingMiddleware(p.middleware)
 	return func() {
 		p.release()
@@ -392,6 +404,7 @@ func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.Ca
 		}
 	}
 	p.markChecked()
+	p.setRoots(uris)
 	if picked := pickWorkspaceRoot(uris); picked != "" {
 		p.bindRoot(picked)
 	} else {
@@ -530,6 +543,11 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 		}
 
 		p.resolveRootFromSession(ctx, call)
+		if target, answer := p.projectTarget(call.Params.Arguments); answer != nil {
+			return answer, nil
+		} else if target != "" {
+			return p.routeTo(ctx, target, call), nil
+		}
 		if p.base {
 			p.mu.Lock()
 			onBase := p.root == p.baseRoot

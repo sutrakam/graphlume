@@ -47,6 +47,9 @@ type agentServerOptions struct {
 	// ListAllProjects is set for a local stdio server only; see
 	// mcp.Deps.ListAllProjects.
 	ListAllProjects bool
+	// RootsView, when set, makes the server list the project roots its client
+	// opened and take a `project` argument on every tool; see serve_roots.go.
+	RootsView *rootsView
 	// Estate is the estate file from serve --estate. Empty falls back to
 	// estate: in user config, then in .graphlume.yml; see serve_estate.go.
 	Estate string
@@ -119,6 +122,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		ListAllProjects: opts.ListAllProjects,
 		SessionMode:     opts.SessionMode,
 		Limits:          opts.Limits,
+		Roots:           opts.RootsView.depsFunc(),
 	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.

@@ -180,6 +180,12 @@ someone other than you.`,
 				profile = serverOpts.Profile
 			}
 			open := openAgentServer
+			// A stdio server a client launched follows the client's roots
+			// (serve_roots.go) unless --project named one.
+			followRoots := !listTools && g.Project == "" && serveWithoutIndex(httpAddr != "", stdinIsTerminal())
+			if followRoots {
+				serverOpts.RootsView = &rootsView{}
+			}
 			// A client that launched this over a pipe cannot show the user an
 			// exit message, so on a project with no index it gets a running
 			// server whose every answer says what to run. A person at a
@@ -199,7 +205,7 @@ someone other than you.`,
 			if err != nil {
 				return err
 			}
-			if !listTools && g.Project == "" && serveWithoutIndex(httpAddr != "", stdinIsTerminal()) {
+			if followRoots {
 				// An index found from the working directory is a guess: the
 				// client's roots, when it has them, decide.
 				if _, statErr := os.Stat(dbPath); statErr == nil {

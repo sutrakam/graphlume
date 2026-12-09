@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -114,6 +118,11 @@ type Deps struct {
 	// (serve --estate, estate: in user config, or an estate: in .graphlume.yml
 	// that resolves inside the repository).
 	Estate EstateService
+
+	// Roots lists the project roots this server answers for when the client
+	// named several (see estate's action 'roots'). Nil means it serves one
+	// project and has nothing to list. Set by serve for a stdio server.
+	Roots func() []RootInfo
 
 	// Reports runs the read-only reports behind policy, arch, deps, licenses,
 	// vulns, sbom, tour, adr and lessons: the CLI's own commands, in this
@@ -626,8 +635,18 @@ func compactOutputSchema() json.RawMessage {
 
 // addTool registers a tool if the active profile allows it.
 func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk.ToolHandlerFor[In, Out]) {
+	if s.deps.Roots != nil {
+		addProjectArg[In](t)
+	}
 	if s.deps.declareArgs {
-		s.declared[t.Name] = inputArgNames[In]()
+		names := inputArgNames[In]()
+		if sc, ok := t.InputSchema.(*jsonschema.Schema); ok && sc != nil {
+			if _, has := sc.Properties[projectArg]; has && !slices.Contains(names, projectArg) {
+				names = append(names, projectArg)
+				sort.Strings(names)
+			}
+		}
+		s.declared[t.Name] = names
 	}
 	if allowed != nil && !allowed[t.Name] {
 		return
@@ -1117,4 +1136,43 @@ func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (no
 		clause += " are part of an update not yet applied, so what is shown for them may describe their earlier text"
 	}
 	return note, clause
+}
+
+// projectArg is the optional argument every tool takes to name which of the
+// roots a client opened it should answer for.
+const projectArg = "project"
+
+// addProjectArg adds the optional `project` argument to t's input schema,
+// derived as the SDK would derive it; only a server that lists roots has it,
+// so the schema of every other server costs nothing extra. A tool that already has one, or whose
+// schema is written by hand, is left alone. This server answers for one
+// project: the argument is read by the layer in front of it that serves
+// several (internal/cli serve), and ignored here.
+func addProjectArg[In any](t *sdk.Tool) {
+	if t.InputSchema != nil {
+		return
+	}
+	rt := reflect.TypeFor[In]()
+	if rt.Kind() == reflect.Pointer {
+		rt = rt.Elem()
+	}
+	if rt.Kind() != reflect.Struct {
+		return
+	}
+	schema, err := jsonschema.ForType(rt, &jsonschema.ForOptions{})
+	if err != nil || schema == nil || schema.Type != "object" {
+		return
+	}
+	if _, has := schema.Properties[projectArg]; has {
+		return
+	}
+	if schema.Properties == nil {
+		schema.Properties = map[string]*jsonschema.Schema{}
+	}
+	schema.Properties[projectArg] = &jsonschema.Schema{
+		Type: "string",
+		Description: "Which project to answer for, when the client opened several: a root's path or its folder name. " +
+			"Omit it for the first indexed root. The estate tool's action 'roots' lists them.",
+	}
+	t.InputSchema = schema
 }

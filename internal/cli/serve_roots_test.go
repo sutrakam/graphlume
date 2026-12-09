@@ -10,6 +10,8 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 // rootsIndexedProject builds a one-function project with a real index under dir.
@@ -41,11 +43,12 @@ func rootsSession(t *testing.T, guess string, roots []string, failFirst int32) (
 	t.Cleanup(cancel)
 	g := globalFor(t, guess, "")
 	g.cfg.ProjectName = filepath.Base(guess)
-	srv, stop, err := openAgentServer(ctx, g, agentServerOptions{})
+	opts := agentServerOptions{RootsView: &rootsView{}, Profile: config.MCPFull}
+	srv, stop, err := openAgentServer(ctx, g, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(attachRootRouting(ctx, g, srv, agentServerOptions{}, stop))
+	t.Cleanup(attachRootRouting(ctx, g, srv, opts, stop))
 	clientT, serverT := sdk.NewInMemoryTransports()
 	go func() { _ = srv.Run(ctx, serverT) }()
 
@@ -72,7 +75,12 @@ func rootsSession(t *testing.T, guess string, roots []string, failFirst int32) (
 
 func overviewText(t *testing.T, cs *sdk.ClientSession) string {
 	t.Helper()
-	res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "overview", Arguments: map[string]any{}})
+	return toolText(t, cs, "overview", map[string]any{})
+}
+
+func toolText(t *testing.T, cs *sdk.ClientSession, tool string, args map[string]any) string {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,5 +147,52 @@ func TestRootBeatsStrayIndexAboveCwd(t *testing.T) {
 	cs, _, _ := rootsSession(t, a, []string{b}, 0)
 	if text := overviewText(t, cs); !strings.Contains(text, "betaproj") {
 		t.Fatalf("a stray index beat the client's root:\n%s", text)
+	}
+}
+
+// A client that opened three folders gets all of them: the estate tool lists
+// them, a folder with no index is named with the command that builds one, and
+// a call that names no project is answered by the first indexed root.
+func TestMultiRootServesAll(t *testing.T) {
+	a, b := twoProjects(t)
+	bare := filepath.Join(filepath.Dir(a), "bareproj")
+	if err := os.MkdirAll(bare, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	cs, _, _ := rootsSession(t, a, []string{bare, a, b}, 0)
+	text := toolText(t, cs, "estate", map[string]any{"action": "roots"})
+	for _, want := range []string{"alphaproj", "betaproj", "bareproj", "(no index)", "graphlume init --all"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the roots listing does not say %q:\n%s", want, text)
+		}
+	}
+	if got := overviewText(t, cs); !strings.Contains(got, "alphaproj") {
+		t.Errorf("a call naming no project is not answered by the first indexed root:\n%s", got)
+	}
+}
+
+// project routes one call to another root, by folder name or path, and names
+// what it cannot answer.
+func TestProjectArgRoutes(t *testing.T) {
+	a, b := twoProjects(t)
+	bare := filepath.Join(filepath.Dir(a), "bareproj")
+	if err := os.MkdirAll(bare, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	cs, _, _ := rootsSession(t, a, []string{a, b, bare}, 0)
+	for _, by := range []string{"betaproj", b} {
+		if text := toolText(t, cs, "overview", map[string]any{"project": by}); !strings.Contains(text, "betaproj") || strings.Contains(text, "alphaproj") {
+			t.Errorf("project %q was not answered by betaproj:\n%s", by, text)
+		}
+	}
+	if text := toolText(t, cs, "overview", map[string]any{"project": "alphaproj"}); !strings.Contains(text, "alphaproj") {
+		t.Errorf("project naming the current root:\n%s", text)
+	}
+	if text := toolText(t, cs, "overview", map[string]any{"project": "bareproj"}); !strings.Contains(text, "no index") || !strings.Contains(text, "graphlume init --all") {
+		t.Errorf("an unindexed root is not named with how to index it:\n%s", text)
+	}
+	text := toolText(t, cs, "overview", map[string]any{"project": "nosuch"})
+	if !strings.Contains(text, "No open project is named nosuch") || !strings.Contains(text, "betaproj") {
+		t.Errorf("an unknown project does not list the open ones:\n%s", text)
 	}
 }

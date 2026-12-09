@@ -4791,6 +4791,14 @@ starts in decides. When the result is the home folder or the filesystem root,
 every answer says the server started outside any project, which of these it
 tried, and how to fix it; it never picks a folder for you.
 
+A client's root beats a guess from the working directory, is asked for again
+(after 0.5, 1, 2 and 4 seconds) when the client does not answer, and again when
+it says its roots changed. When the client opened several folders, every
+indexed one is served: the first answers a call that names no project, any tool
+takes an optional `project` (a root's path or its folder name) to ask another,
+and the `estate` tool's action `roots` (full profile) lists them. A root with
+no index is named in the answers along with `graphlume init --all`.
+
 | Flag | Effect |
 |---|---|
 | `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~980 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (19 tools, ~6.6k tokens), `full` (52 tools, ~16.7k tokens) |
