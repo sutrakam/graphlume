@@ -35,12 +35,12 @@ func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, arg
 	f, err := s.readRepoFile(args.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return failWith("not_found", "Pass the path of a file in the repository, relative to its root.",
-				"skeleton: %v", err)
+			return failEcho("not_found", "Pass the path of a file in the repository, relative to its root.",
+				"skeleton: no such file"+errEvidenceTail, err.Error())
 		}
-		return failWith("invalid_argument",
+		return failEcho("invalid_argument",
 			"Pass a path relative to the repository root that stays inside it, then call skeleton again.",
-			"skeleton: %v", err)
+			"skeleton: the path is not readable"+errEvidenceTail, err.Error())
 	}
 	// A credentials file is never served, pruned or not: a skeleton of a .env
 	// is the .env, since unknown formats pass through almost verbatim.

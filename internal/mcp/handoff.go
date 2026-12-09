@@ -393,8 +393,8 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		lookups, err = s.handoffDiff(ctx, runID, repoRoot, base, &c, g)
 		var bad errUnresolvableBase
 		if errors.As(err, &bad) {
-			return failWith("invalid_argument", "Pass base as a branch, tag or commit this repository has, or leave it out.",
-				"base %q is not a revision in this repository: %v", bad.base, bad.err)
+			return failEcho("invalid_argument", "Pass base as a branch, tag or commit this repository has, or leave it out.",
+				"base %q is not a revision in this repository"+errEvidenceTail, bad.err.Error(), bad.base)
 		}
 		if err != nil {
 			return failFrom(err, "%v", err)

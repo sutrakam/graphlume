@@ -87,10 +87,23 @@ func hintForKind(k errs.Kind) (code string, hint string) {
 // METADATA, so they must be text GraphLume wrote or the caller's own argument
 // values. Text that came from the repository or a subprocess (an error's
 // message, a config or YAML parser's complaint, a command's output) goes
-// through failEvidence or failFrom instead, which put it under SOURCE
-// EVIDENCE.
+// through failEcho, failEvidence or failFrom instead, which put it under
+// SOURCE EVIDENCE. TestFailWithNeverEchoesErrorText holds every call site to
+// this.
 func failWith(code, hint, format string, args ...any) (*sdk.CallToolResult, *Response, error) {
 	return failEvidence(code, hint, fmt.Sprintf(format, args...), "")
+}
+
+// errEvidenceTail ends a failEcho message whose error text is under SOURCE
+// EVIDENCE.
+const errEvidenceTail = "; the error's text is under SOURCE EVIDENCE"
+
+// failEcho is failWith for a failure that carries an error's text: format and
+// args (GraphLume's words and the caller's own argument values) make the
+// metadata message, and evidence, the error's text, goes under SOURCE
+// EVIDENCE.
+func failEcho(code, hint, format, evidence string, args ...any) (*sdk.CallToolResult, *Response, error) {
+	return failEvidence(code, hint, fmt.Sprintf(format, args...), evidence)
 }
 
 // errorEvidencePreamble opens the SOURCE EVIDENCE section of an error answer.

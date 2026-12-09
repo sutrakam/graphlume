@@ -33,9 +33,9 @@ func (s *Server) runPrecheck(ctx context.Context, call *sdk.CallToolRequest, arg
 	// refused before any work.
 	if root := s.deps.Config.RepoRoot; root != "" {
 		if _, err := security.ValidatePath(root, repoRelative(root, args.FilePath)); err != nil {
-			return failWith("invalid_argument",
+			return failEcho("invalid_argument",
 				"Pass a path relative to the repository root that stays inside it.",
-				"file_path: %v", repoFileError(err, s.maxServedFileBytes()))
+				"file_path is not a readable path inside the repository"+errEvidenceTail, repoFileError(err, s.maxServedFileBytes()).Error())
 		}
 	}
 	if limit := s.maxServedFileBytes(); int64(len(args.ProposedContent)) > limit {

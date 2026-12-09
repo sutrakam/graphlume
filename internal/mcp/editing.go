@@ -174,7 +174,8 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		if errors.Is(probs[0].Err, edit.ErrStale) {
 			return editCommitFailure(probs[0].Err, target.FilePath)
 		}
-		return failWith("edit_error", probs[0].Reason, "%s", probs[0].Reason)
+		return failEcho("edit_error", "The edit could not be applied; the text under SOURCE EVIDENCE says why. Fix the cause, re-index if the file changed, and retry.",
+			"the edit was refused"+errEvidenceTail, probs[0].Reason)
 	}
 	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
 		return editCommitFailure(err, target.FilePath)
@@ -265,7 +266,8 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 		if errors.Is(probs[0].Err, edit.ErrStale) {
 			return editCommitFailure(probs[0].Err, target.FilePath)
 		}
-		return failWith("edit_error", probs[0].Reason, "%s", probs[0].Reason)
+		return failEcho("edit_error", "The edit could not be applied; the text under SOURCE EVIDENCE says why. Fix the cause, re-index if the file changed, and retry.",
+			"the edit was refused"+errEvidenceTail, probs[0].Reason)
 	}
 	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
 		return editCommitFailure(err, target.FilePath)
@@ -391,7 +393,8 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 		if errors.Is(probs[0].Err, edit.ErrStale) {
 			return editCommitFailure(probs[0].Err, target.FilePath)
 		}
-		return failWith("edit_error", probs[0].Reason, "%s", probs[0].Reason)
+		return failEcho("edit_error", "The edit could not be applied; the text under SOURCE EVIDENCE says why. Fix the cause, re-index if the file changed, and retry.",
+			"the edit was refused"+errEvidenceTail, probs[0].Reason)
 	}
 	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
 		return editCommitFailure(err, target.FilePath)
@@ -568,10 +571,10 @@ func generateUnifiedDiff(filePath string, before, after string) string {
 // the old line ranges, and writing by them would corrupt the file.
 func editCommitFailure(err error, path string) (*sdk.CallToolResult, *Response, error) {
 	if errors.Is(err, edit.ErrStale) {
-		return failWith("stale_index",
+		return failEcho("stale_index",
 			"The file changed since it was indexed (an earlier edit, or another writer), so its line ranges "+
 				"cannot be trusted. Changed files are re-indexed before the next call: retry this edit.",
-			"%s changed since it was indexed: %v", path, err)
+			"%s changed since it was indexed"+errEvidenceTail, err.Error(), path)
 	}
 	return failFrom(err, "commit %s: %v", path, err)
 }

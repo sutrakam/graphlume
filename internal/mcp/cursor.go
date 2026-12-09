@@ -161,9 +161,10 @@ func invalidCursor(format string, args ...any) *cursorError {
 func pageFailure(err error) (*sdk.CallToolResult, *Response, error) {
 	var ce *cursorError
 	if errors.As(err, &ce) {
-		return failWith(ce.code, ce.hint(), "%v", ce)
+		return failEcho(ce.code, ce.hint(), "%s: the cursor was refused"+errEvidenceTail, ce.Error(), ce.code)
 	}
-	return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+	return failEcho("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.",
+		"limit or offset is malformed"+errEvidenceTail, err.Error())
 }
 
 // questionHash identifies the question a call asks: its tool and its

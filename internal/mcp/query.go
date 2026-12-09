@@ -45,7 +45,8 @@ func (s *Server) searchGraph(ctx context.Context, req *sdk.CallToolRequest, args
 	}
 	res, err := s.deps.Registry.QueryGraph(ctx, q, limit)
 	if err != nil {
-		return failWith("bad_request", fmt.Sprintf("Query rejected or failed: %v", err), "query error: %s", err.Error())
+		return failEcho("bad_request", "Correct the query using the text under SOURCE EVIDENCE, then call graph again.",
+			"Query rejected or failed"+errEvidenceTail, err.Error())
 	}
 
 	// The rows are the index's record of the repository, and text columns such

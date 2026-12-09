@@ -181,8 +181,8 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 		}
 		patches, err = dryrun.ApplyUnifiedDiff(args.Diff, read)
 		if err != nil {
-			return failWith("invalid_argument", "Pass a unified diff that applies to the working tree, or path and content.",
-				"the diff does not apply: %v", err)
+			return failEcho("invalid_argument", "Pass a unified diff that applies to the working tree, or path and content.",
+				"the diff does not apply"+errEvidenceTail, err.Error())
 		}
 	case strings.TrimSpace(args.Path) != "" && strings.TrimSpace(args.Content) != "":
 		if limit := s.maxServedFileBytes(); int64(len(args.Content)) > limit {

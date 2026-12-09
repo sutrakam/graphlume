@@ -329,8 +329,8 @@ func requireNotNegative(name string, n int) error {
 }
 
 func badArgs(err error) (*sdk.CallToolResult, *reportOut, error) {
-	return failAs[reportOut](failWith("invalid_argument",
-		"Correct the arguments and call again; retrying unchanged will fail identically.", "%v", err))
+	return failAs[reportOut](failEcho("invalid_argument",
+		"Correct the arguments and call again; retrying unchanged will fail identically.", "the arguments were refused"+errEvidenceTail, err.Error()))
 }
 
 // ---------------------------------------------------------------- policy
@@ -822,8 +822,9 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 	}
 	out, err := s.deps.Reports.Run(ctx, "events", "--json")
 	if err != nil {
-		return failAs[reportOut](failWith("report_failed",
-			"The command could not produce this report. The message says why.", "%s", err.Error()))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command could not produce this report. The evidence says why.",
+			"the events command failed; its message is under SOURCE EVIDENCE", err.Error()))
 	}
 	raw := bytes.TrimSpace(out.Stdout)
 	if out.Truncated || len(raw) > maxReportResult {
@@ -833,8 +834,10 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 	}
 	var all []json.RawMessage
 	if out.ExitCode != 0 || json.Unmarshal(raw, &all) != nil {
-		return failAs[reportOut](failWith("report_failed",
-			"The command did not print a JSON array.", "unexpected output: %s", clipRunes(string(raw), 200)))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command did not print a JSON array.",
+			"the events command printed something other than a JSON array; its output is under SOURCE EVIDENCE",
+			clipRunes(string(raw), 200), fmt.Sprintf("exit_status: %d", out.ExitCode)))
 	}
 
 	topic := strings.ToLower(strings.TrimSpace(a.Topic))
@@ -872,7 +875,7 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 	}
 	res, err := json.Marshal(eo)
 	if err != nil {
-		return failAs[reportOut](failWith("internal", "", "encode events: %v", err))
+		return failAs[reportOut](failEvidence("internal", "", "encode events failed; the error's text is under SOURCE EVIDENCE", err.Error()))
 	}
 
 	var summary string
