@@ -3,7 +3,6 @@ package cli
 import (
 	stdctx "context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -39,34 +38,29 @@ func checkMigrateSpace(dbPath string) error {
 }
 
 // backupBeforeMigrate copies the index, as it is at version, to
-// index.db.pre-v<version>, folding the write-ahead log in first so the copy
-// stands alone. It returns the copy's path.
+// index.db.pre-v<version>. The copy is made by SQLite (VACUUM INTO), never by
+// opening the file with the os package: closing such a descriptor would drop
+// this process's locks on the index. VACUUM INTO reads one consistent
+// snapshot, write-ahead log included, so the copy stands alone. It returns
+// the copy's path.
 func backupBeforeMigrate(ctx stdctx.Context, db *store.DB, dbPath string, version int) (string, error) {
-	if _, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-		return "", fmt.Errorf("checkpoint before the safety copy: %w", err)
-	}
 	dst := preMigratePath(dbPath, version)
-	in, err := os.Open(dbPath) //nolint:gosec // the index path
-	if err != nil {
-		return "", fmt.Errorf("copy the index before migrating: %w", err)
-	}
-	defer func() { _ = in.Close() }()
 	// A temporary file renamed into place: a copy that exists is whole.
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".index.db.pre-migrate-*")
 	if err != nil {
 		return "", fmt.Errorf("copy the index before migrating: %w", err)
 	}
 	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	if _, err := io.Copy(tmp, in); err != nil {
-		_ = tmp.Close()
-		return "", fmt.Errorf("copy the index before migrating: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return "", fmt.Errorf("copy the index before migrating: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
+	_ = tmp.Close()
+	// VACUUM INTO refuses a target that already exists and is not empty;
+	// the name is reserved, the file itself is written by SQLite.
+	_ = os.Remove(tmpName)
+	defer func() {
+		_ = os.Remove(tmpName)
+		_ = os.Remove(tmpName + "-wal")
+		_ = os.Remove(tmpName + "-shm")
+	}()
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, tmpName); err != nil {
 		return "", fmt.Errorf("copy the index before migrating: %w", err)
 	}
 	if err := os.Rename(tmpName, dst); err != nil {
