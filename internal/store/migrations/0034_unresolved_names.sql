@@ -8,11 +8,14 @@
 -- A view over symbol_references, not a second copy of it: the rows it shows are
 -- the references table's current rows, so every write path (full index,
 -- incremental replace, re-resolution, a compiler import) keeps it exact without
--- writing to it, and it adds nothing to the file size. Reads use
--- idx_refs_run_name.
+-- writing to it, and it adds nothing to the file size. Reads are served by the
+-- (index_run_id, name, ...) prefix of idx_refs_name_binding.
+--
+-- Call-like kinds (reference.call, reference.call.new, ...) all count: an
+-- unresolved constructor call is a missing caller of the class too.
 CREATE VIEW unresolved_names AS
 SELECT index_run_id, name, file_id, start_line AS line
   FROM symbol_references
- WHERE kind = 'reference.call'
+ WHERE kind LIKE 'reference.call%'
    AND resolution = 'unresolved'
    AND external = 0;

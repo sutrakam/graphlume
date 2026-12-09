@@ -37,3 +37,14 @@ func TestCallersNoFlagWhenNameAbsent(t *testing.T) {
 		t.Errorf("a name with no unresolved call is flagged because another name has some:\n%s", text)
 	}
 }
+
+func TestCallersFlagsMissingForUnresolvedConstructorCall(t *testing.T) {
+	fs := serverFor(t, func(b *indexBuilder) {
+		unresolvedElsewhere(b)
+		b.superRef("pay/pay.go", "settle", 47, "reference.call.new", registry.ResolutionUnresolved, "")
+	})
+	text := mustAnswer(t, fs, "callers", map[string]any{"name": "settle"})
+	if !strings.Contains(text, "callers may be missing: 1 unresolved call named settle") {
+		t.Errorf("an unresolved constructor call is not flagged:\n%s", text)
+	}
+}
