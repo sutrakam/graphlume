@@ -1628,6 +1628,8 @@ repository, config or network is read. That makes it a sound CI cache key: the
 key changes exactly when a pin changes, which is how the change-safety workflow
 caches `scip-go`.
 
+`indexers uninstall NAME` removes every installed version of one indexer or toolchain (`scip-go`, `node`, ...) from GraphLume's own toolchain folder, and a 1.0 install of it from `~/.graphlume/bin`. NAME is matched exactly; a tool on `PATH`, the full edition's shipped toolchains and every other indexer are left alone. An unknown name is a usage error (exit 2); a pinned indexer that is not installed says so and exits 0. `indexers install` fetches it again.
+
 `indexers bundle --out <file> [--platform os/arch]` writes a **toolchain pack**:
 every pinned indexer file and the managed Node for one platform, each checked
 against its pin as it is downloaded, with a manifest naming the platform and a
