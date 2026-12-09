@@ -8,6 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 // driftReport is what doctor --drift found: edges (source, target, kind) a
@@ -18,39 +21,83 @@ type driftReport struct {
 	Compared int                 `json:"compared"`
 	Missing  map[string][]string `json:"missing"`
 	Stale    map[string][]string `json:"stale"`
+
+	// edges is every edge of the clean build, "KIND\x00src -> dst".
+	edges map[string]string
 }
 
-// snapshotTree copies the regular files of root into dst, leaving out .git and
-// the index directory. It is the working tree as it is now, uncommitted edits
-// included, so the clean build describes what the live index should describe.
-func snapshotTree(root, dst string) error {
-	return filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
+// snapshotTree copies into dst exactly the files the indexer would index under
+// root: it asks the same walker, so .gitignore and .graphlumeignore rules, the
+// configured excludes, hidden paths, build outputs and the walker's file-size
+// cap all apply, and a vendored, binary or oversized file is never copied.
+// Symlinks are not followed or copied, because the indexer records a symlink as
+// skipped and never reads through it, so the live index has nothing for one.
+// Files are streamed, never held whole in memory. The repository config file is
+// copied too, so the clean build runs under the same settings. It is the working
+// tree as it is now, uncommitted edits included.
+func snapshotTree(ctx context.Context, root, dst string) error {
+	cfg, err := config.Load(root)
+	if err != nil {
+		return err
+	}
+	walker, err := fs.NewWalker(root, cfg, fs.WithDeferredHash())
+	if err != nil {
+		return err
+	}
+	var paths []string
+	if err := walker.WalkStream(ctx, func(d fs.Discovered) error {
+		if !d.Skipped {
+			paths = append(paths, d.Path)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(root, config.RepoConfigName)); err == nil {
+		paths = append(paths, config.RepoConfigName)
+	}
+	for _, rel := range paths {
+		if err := copyRegular(filepath.Join(root, filepath.FromSlash(rel)), filepath.Join(dst, filepath.FromSlash(rel))); err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil || rel == "." {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == IndexDir {
-				return filepath.SkipDir
-			}
-			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		return writeFileAtomicMode(filepath.Join(dst, rel), data, info.Mode().Perm()|0o200)
-	})
+	}
+	return nil
+}
+
+// copyRegular streams one regular file to dst, creating parent directories. A
+// file that is no longer regular (replaced by a symlink since the walk) is left
+// out.
+func copyRegular(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(dst), ".snap-*")
+	if err != nil {
+		return err
+	}
+	name := out.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Chmod(info.Mode().Perm() | 0o200); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, dst)
 }
 
 // edgeTriples reads the distinct (source, target, kind) triples of the
@@ -86,7 +133,7 @@ func auditDrift(ctx context.Context, root, dbPath string) (driftReport, error) {
 		return rep, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	if err := snapshotTree(root, tmp); err != nil {
+	if err := snapshotTree(ctx, root, tmp); err != nil {
 		return rep, fmt.Errorf("snapshot the working tree: %w", err)
 	}
 	clean := NewRoot()
@@ -116,6 +163,7 @@ func auditDrift(ctx context.Context, root, dbPath string) (driftReport, error) {
 		return rep, err
 	}
 	rep.Compared = len(fresh)
+	rep.edges = fresh
 	for k, kind := range fresh {
 		if _, ok := live[k]; !ok {
 			rep.Missing[kind] = append(rep.Missing[kind], k[len(kind)+1:])
