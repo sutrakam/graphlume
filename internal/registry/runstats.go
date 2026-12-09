@@ -41,6 +41,12 @@ import (
 // figures are computed with the lock held, as before, so a busy writer cannot
 // starve the refresh.
 func (r *Registry) RefreshRunStats(ctx context.Context, runID int64) error {
+	// A run that has per-file shares recounts only the files written since
+	// (runstats_files.go); the scans below are for the first computation and
+	// for a write that touched most of the run.
+	if done, err := r.refreshRunStatsDelta(ctx, runID); err != nil || done {
+		return err
+	}
 	if r.db.SeparateWriter() {
 		for range runStatsOptimisticAttempts {
 			done, err := r.refreshRunStatsOptimistic(ctx, runID)
@@ -175,12 +181,20 @@ func writeRunStats(ctx context.Context, tx *sql.Tx, runID int64, figs bindingFig
 			return fmt.Errorf("registry: run stats: %w", err)
 		}
 	}
+	// The per-file shares the language rows are the sum of, and an empty dirty
+	// list: this computation saw every file as it is.
+	if err := writeFileStats(ctx, tx, runID, figs.files); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM run_stats_dirty WHERE index_run_id = ?`, runID); err != nil {
+		return fmt.Errorf("registry: run stats: %w", err)
+	}
 	// Written last, in the same transaction, so a reader never sees valid = 1
 	// beside rows from an earlier computation.
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO run_stats (index_run_id, valid, by_compiler, computed_unix, unreferenced) VALUES (?, 1, ?, ?, ?)
+		INSERT INTO run_stats (index_run_id, valid, by_compiler, computed_unix, unreferenced, per_file) VALUES (?, 1, ?, ?, ?, 1)
 		ON CONFLICT(index_run_id) DO UPDATE SET valid = 1, by_compiler = excluded.by_compiler,
-		       computed_unix = excluded.computed_unix, unreferenced = excluded.unreferenced`,
+		       computed_unix = excluded.computed_unix, unreferenced = excluded.unreferenced, per_file = 1`,
 		runID, figs.byCompiler, time.Now().Unix(), figs.unreferenced); err != nil {
 		return fmt.Errorf("registry: run stats: %w", err)
 	}

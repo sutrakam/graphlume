@@ -272,6 +272,8 @@ var oracleIgnoredTables = map[string]string{
 	"import_segments":     "an over-approximating lookup of imports by name segment; derived from file_imports, may hold imports that are gone",
 	"segment_index_built": "whether the run's segment lookups are built; bookkeeping, not a repository fact",
 	"compiler_imports":    "which cached compiler indexes a run's proof came from, and a digest of that proof; bookkeeping for skipping a re-import, not a repository fact",
+	"run_file_stats":      "each file's share of run_language_stats, which is its sum; the shares are rows of file ids and the sum is compared",
+	"run_stats_dirty":     "a work queue the figures refresh drains; its rows are not facts",
 	"pending_changes":     "the changed files an incremental pass has not applied yet; empty once a pass finishes, bookkeeping, not a repository fact",
 }
 
@@ -282,8 +284,10 @@ var oracleIgnoredColumns = map[string][]string{
 	// mod_time_unix and extractor_version: which build read the file, not
 	// what it holds. file_row_digest: a hash of the file's rollup rows,
 	// which name files by row id; bookkeeping for skipping a write.
-	"files":            {"mod_time_unix", "extractor_version", "file_row_digest"},
-	"run_stats":        {"computed_unix"},
+	"files": {"mod_time_unix", "extractor_version", "file_row_digest"},
+	// unreferenced: an update leaves it not computed (-1), a full count
+	// stores the number; per_file: whether the shares exist.
+	"run_stats":        {"computed_unix", "unreferenced", "per_file"},
 	"coverage_imports": {"imported_unix"},
 	"edge_withdrawals": {"withdrawn_unix"},
 	"symbols":          {"stable_key"}, // identity bookkeeping, a pure function of the symbols the digest already holds
