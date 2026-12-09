@@ -2149,7 +2149,7 @@ index:
 | `accuracy.mode` | `auto` | `fast`: tree-sitter only. `auto`: compiler-backed where a toolchain exists. `exact`: compiler-backed everywhere, fails loudly otherwise |
 | `accuracy.indexers.provision` | `prompt` | `never`: download nothing. `prompt`: ask before each download. `auto`: download without asking, checksums still verified |
 | `accuracy.indexers.runner` | `native` | `native` or `docker`, for every language |
-| `accuracy.indexers.repo_builds` | unset | Written by `graphlume init` when you agree to index Java by running a repository's Maven or Gradle build: asked once per repository, then `resolve` runs scip-java there without `--allow-repo-build`. User config only; a repository cannot grant itself this |
+| `accuracy.indexers.repo_builds` | unset | Written by `graphlume init` when you agree to index Java by running a repository's Maven or Gradle build: asked once per repository, then `resolve` runs scip-java there without `--allow-repo-build`. The answer records the repository's identity (root commit, origin, directory inode); a different repository at the same path is asked again. User config only; a repository cannot grant itself this |
 | `accuracy.indexers.containers` | unset | `java`, `typescript` or `python`: these run in a container and the rest keep `runner`. `graphlume init` adds `java` when you accept the offer, since scip-java is installed only as a container image |
 | `accuracy.indexers.languages` | unset | Restrict which languages get compiler-backed indexing |
 | `accuracy.indexers.timeout` | `10m` | Bounds one indexer subprocess. Applied to the resolved config; an unparseable duration falls back to the default |

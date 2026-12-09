@@ -72,7 +72,7 @@ func TestPlanAppliesRestrictionsItself(t *testing.T) {
 	cfg := nativeCfg()
 	cfg.RepoRoot = root
 	cfg.Restrictions = forbidBuilds
-	cfg.IndexerRepoBuilds = []config.RepoBuild{{Path: root, Languages: []string{"cpp", "csharp", "java", "rust"}}}
+	cfg.IndexerRepoBuilds = []config.RepoBuild{config.NewRepoBuild(root, "cpp", "csharp", "java", "rust")}
 	r := newFakeRunner("scip-clang", "scip-dotnet", "dotnet", "scip-java", "java", "mvn", "rust-analyzer", "cargo")
 	plan, err := NewPlanWith(context.Background(), root, cfg, Options{Runner: r, AllowRepoBuild: true})
 	if err != nil {

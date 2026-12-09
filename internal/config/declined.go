@@ -290,7 +290,8 @@ func EnableManagedNode(path string) error {
 }
 
 // AllowRepoBuild records in the user config at path that the user agreed to
-// run the build of the repository at root for lang's indexer.
+// run the build of the repository at root for lang's indexer, with the
+// identity of the repository now at root (RepoIdentity).
 func AllowRepoBuild(path, root, lang string) error {
 	if uc, err := readUserConfigFile(path); err == nil {
 		cfg := Config{RepoRoot: root, IndexerRepoBuilds: uc.Accuracy.Indexers.RepoBuilds}
@@ -298,12 +299,13 @@ func AllowRepoBuild(path, root, lang string) error {
 			return nil
 		}
 	}
-	return appendRepoLanguage(path, []string{"accuracy", "indexers", "repo_builds"}, root, lang)
+	id := RepoIdentityOf(root)
+	return appendRepoLanguage(path, []string{"accuracy", "indexers", "repo_builds"}, root, lang, &id)
 }
 
 // appendRepoLanguage appends {path: root, languages: [lang]} to the sequence
-// at keys in the user config at path.
-func appendRepoLanguage(path string, keys []string, root, lang string) error {
+// at keys in the user config at path, with identity when it is not nil.
+func appendRepoLanguage(path string, keys []string, root, lang string, identity *RepoIdentity) error {
 	unlock, err := lockUserConfig(path)
 	if err != nil {
 		return err
@@ -322,6 +324,13 @@ func appendRepoLanguage(path string, keys []string, root, lang string) error {
 			{Kind: yaml.ScalarNode, Tag: "!!str", Value: lang},
 		}},
 	}}
+	if identity != nil {
+		var idNode yaml.Node
+		if err := idNode.Encode(identity); err != nil {
+			return err
+		}
+		entry.Content = append(entry.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "identity"}, &idNode)
+	}
 	seq.Content = append(seq.Content, entry)
 	return writeUserDoc(path, doc)
 }

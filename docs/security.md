@@ -741,7 +741,13 @@ names a key this build does not know, or holds a malformed digest or host is
 Without `allow_repo_build: false`, a repository build runs only once you
 have agreed to it: C/C++, C# and native Java need `--allow-repo-build` or
 the per-repository, per-language answer `init` records in
-`accuracy.indexers.repo_builds`. Java under the docker runner
+`accuracy.indexers.repo_builds`. That answer records the repository's
+identity as well as its path: the root commit, the normalised origin URL and
+the root directory's inode (a repository with no commits or no origin is
+identified by inode and path). A different repository later put at the same
+path, or an answer recorded by an older build without an identity, allows
+nothing: `init` asks again, a run that cannot ask refuses, and `doctor`
+reports it under "repo build consent". Java under the docker runner
 (`accuracy.indexers.runner: docker`, or `java` in
 `accuracy.indexers.containers`) does not ask that per-repository question:
 choosing the container is the opt-in, for every repository. Maven or Gradle

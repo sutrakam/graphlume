@@ -1275,6 +1275,9 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 			}
 			checks = append(checks, check{Name: "repo config", Status: "ok", Detail: rcDetail})
 			checks = append(checks, policyChecks(cfg)...)
+			if c, ok := repoBuildConsentCheck(cfg); ok {
+				checks = append(checks, c)
+			}
 			checks = append(checks, semanticModelCheck(cfg))
 			if c, ok := auditRedactionCheck(cfg); ok {
 				checks = append(checks, c)

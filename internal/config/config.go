@@ -1606,27 +1606,42 @@ func (c Config) validatePolicy() error {
 }
 
 // RepoBuild is one repository whose own build the user agreed to run, and for
-// which languages.
+// which languages. Identity is the repository the yes was given for (see
+// RepoIdentity); a consent without one, or whose identity no longer matches
+// the repository at Path, allows nothing and is asked again.
 type RepoBuild struct {
-	Path      string   `yaml:"path"`
-	Languages []string `yaml:"languages"`
+	Path      string        `yaml:"path"`
+	Languages []string      `yaml:"languages"`
+	Identity  *RepoIdentity `yaml:"identity,omitempty"`
 }
 
 // RepoBuildAllowed reports whether the user agreed to run this repository's
 // own build for lang's indexer (accuracy.indexers.repo_builds). The repository
-// is cfg.RepoRoot, compared after resolving symbolic links. A restriction
-// against repository builds (allow_repo_build: false) beats the agreement.
+// is cfg.RepoRoot, compared after resolving symbolic links, and the agreement
+// must carry the identity of the repository now at that path (RepoIdentity):
+// a different repository at the same path, or a consent recorded without an
+// identity, is not agreed to, so an interactive run asks again and any other
+// run refuses. A restriction against repository builds (allow_repo_build:
+// false) beats the agreement.
 func (c Config) RepoBuildAllowed(lang string) bool {
 	root := canonicalDir(c.RepoRoot)
 	if root == "" || c.Restrictions.RepoBuildForbidden() {
 		return false
 	}
+	var now *RepoIdentity
 	for _, rb := range c.IndexerRepoBuilds {
-		if canonicalDir(rb.Path) != root {
+		if canonicalDir(rb.Path) != root || rb.Identity == nil {
 			continue
 		}
 		for _, l := range rb.Languages {
-			if strings.EqualFold(strings.TrimSpace(l), lang) {
+			if !strings.EqualFold(strings.TrimSpace(l), lang) {
+				continue
+			}
+			if now == nil {
+				id := RepoIdentityOf(root)
+				now = &id
+			}
+			if *rb.Identity == *now {
 				return true
 			}
 		}
