@@ -582,7 +582,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
-	cmd.Flags().StringVar(&profileFlag, "profile", string(config.DefaultProfile), "MCP profile to configure for agents (minimal, standard, full, compact or frontdoor)")
+	addProfileFlag(cmd, &profileFlag, string(config.DefaultProfile))
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }

@@ -59,8 +59,7 @@ see precisely what an agent was shown. The same tools are served over MCP by
 // toolProfileFlag adds --profile and returns a reader for it.
 func toolProfileFlag(cmd *cobra.Command) *string {
 	var profile string
-	cmd.Flags().StringVar(&profile, "profile", string(config.MCPFull),
-		"tool profile to use: minimal, standard or full")
+	addProfileFlag(cmd, &profile, string(config.MCPFull))
 	return &profile
 }
 

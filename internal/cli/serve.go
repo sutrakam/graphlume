@@ -361,7 +361,7 @@ someone other than you.`,
 	cmd.Flags().BoolVar(&reuseToken, "reuse-token", false,
 		"with --http, reuse an existing .graphlume/mcp-token across restarts instead of generating a new one")
 	cmd.Flags().StringVar(&tokensFile, "tokens-file", "", "with --http, accept the named, scoped tokens in this file instead of one token (see 'serve create-token')")
-	cmd.Flags().StringVar(&profileFlag, "profile", "", "MCP profile (minimal, standard, full, compact/frontdoor)")
+	addProfileFlag(cmd, &profileFlag, "")
 	cmd.Flags().BoolVar(&allowEdits, "allow-edits", false,
 		"allow editing actions (replace_body, insert_after, safe_delete) to write changes to disk (otherwise dry-run only)")
 	cmd.Flags().StringVar(&estateFile, "estate", "",
