@@ -67,14 +67,16 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 		return
 	}
 	descs := toolDescriptions()
-	addTool(s, allowed, &sdk.Tool{
+	t := &sdk.Tool{
 		Meta:        frontDoorMeta(),
 		Name:        "graphlume",
 		Description: descs["graphlume"],
-	}, s.graphlumeFrontdoor)
+	}
+	addTool(s, allowed, t, s.graphlumeFrontdoor)
 	// The write actions are a tool of their own, listed only when the server
-	// may write: a read-only session never sees them in its tool list.
-	if s.deps.Config.AllowEdits {
+	// may write: a read-only session never sees them in its tool list, and
+	// --read-only wins over --allow-edits.
+	if s.deps.Config.AllowEdits && !s.deps.Config.ReadOnly {
 		addTool(s, allowed, &sdk.Tool{
 			Name: "graphlume_edit",
 			Description: "Change code by symbol: replace_body (swap a symbol's body), insert_after (add code after a symbol) " +
@@ -110,6 +112,12 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		return failWith("invalid_argument",
 			"Specify an action: "+frontdoorActionList()+".",
 			"action is required")
+	}
+
+	if s.deps.Config.ReadOnly && isFrontdoorWriteAction(action) {
+		return failWith("permission_denied",
+			"This server was started with --read-only, so it has no edit actions. Make the change in the editor, then call graphlume again.",
+			"action %q is not available: the server is read-only", action)
 	}
 
 	switch action {

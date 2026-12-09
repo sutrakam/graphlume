@@ -4816,6 +4816,8 @@ no index is named in the answers along with `graphlume init --all`.
 | `--watch` | also keep the index current between questions, as `graphlume watch` does |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |
 | `--allow-edits` | list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`) so edits can write to disk. Without it, or `allow_edits: true` in the user config, the tool is not offered and the front door refuses those actions. With `--tokens-file`, only an `editor` or `admin` token may write |
+| `--read-only` | never list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`), even with `--allow-edits`, and mark every tool `readOnlyHint` with `destructiveHint` false so a client can tell reads from writes. Wins over `--allow-edits` |
+| `--tool-profile NAME` | expose only a subagent's tool set: `scout` (8 tools: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`) or `analysis` (those plus `tests`, `impact`, `outline`, `plan`, `callees`). Overrides `--profile`. `context`, `symbol` and `search` carry `_meta["anthropic/alwaysLoad"]` so a client never defers them |
 | `--reuse-token` | with `--http`, keep using an existing `.graphlume/mcp-token` across restarts instead of generating a new one each run |
 
 **Edits are in the next answer.** An agent works by asking, editing and asking

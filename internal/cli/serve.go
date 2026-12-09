@@ -30,6 +30,8 @@ func newServeCmd(g *Global) *cobra.Command {
 		watchTree            bool
 		checkEdits           bool
 		allowEdits           bool
+		readOnly             bool
+		toolProfile          string
 		estateFile           string
 		stateless            bool
 		reuseToken           bool
@@ -159,11 +161,13 @@ someone other than you.`,
 
 			dbPath := g.DBPath()
 			serverOpts := agentServerOptions{
-				AuditPath:  auditLog,
-				CheckEdits: checkEdits,
-				FillDeps:   true,
-				AllowEdits: allowEdits,
-				Estate:     estateFile,
+				AuditPath:   auditLog,
+				CheckEdits:  checkEdits,
+				FillDeps:    true,
+				AllowEdits:  allowEdits,
+				ReadOnly:    readOnly,
+				ToolProfile: toolProfile,
+				Estate:      estateFile,
 				// Over stdio the client is this machine's own user.
 				ListAllProjects: httpAddr == "",
 				SessionMode:     serveSessionMode(httpAddr, stateless),
@@ -342,7 +346,9 @@ someone other than you.`,
 				Reader: io.NopCloser(newSessionFilter(os.Stdin, sess, g.Log())),
 				Writer: nopWriteCloser{sess.Writer()},
 			}
-			if err := srv.Run(ctx, transport); err != nil {
+			runCtx, stopWatch := exitWhenParentDies(ctx, parentPollInterval)
+			defer stopWatch()
+			if err := srv.Run(runCtx, transport); err != nil {
 				if errors.Is(err, context.Canceled) {
 					return nil
 				}
@@ -378,6 +384,9 @@ someone other than you.`,
 	addProfileFlag(cmd, &profileFlag, "")
 	cmd.Flags().BoolVar(&allowEdits, "allow-edits", false,
 		"list the graphlume_edit tool (replace_body, insert_after, safe_delete) so edits can write to disk (otherwise it is not offered)")
+	cmd.Flags().BoolVar(&readOnly, "read-only", false,
+		"never list the graphlume_edit tool and mark every tool read-only; wins over --allow-edits")
+	cmd.Flags().StringVar(&toolProfile, "tool-profile", "", devmcp.ToolProfileFlagUsage)
 	cmd.Flags().StringVar(&estateFile, "estate", "",
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
 	cmd.AddCommand(newServeCreateTokenCmd(g))
