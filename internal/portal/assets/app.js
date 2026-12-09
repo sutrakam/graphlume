@@ -663,6 +663,8 @@ function homeView() {
       ].map(([href, q, what, tool]) => h('a', { class: 'qcard', href },
         h('span', { class: 'qq', text: q }), h('span', { class: 'qs', text: what }), h('span', { class: 'qw', text: `answered by ${tool}` }))))),
 
+    suggestedSection(),
+
     recent.length && h('section', { class: 'section' },
       h('h2', { text: 'Pick up where you left off' }),
       h('ul', { class: 'rows' }, recent.map(([label, href]) => h('li', { class: 'plain-row' }, h('a', { class: 'name', href, text: label }))))),
@@ -688,6 +690,45 @@ function homeView() {
           ['#/agents', 'See what each tool costs', 'The context every exposed tool spends, per request.']]))),
     tourSection(),
   ];
+}
+
+/* Questions to start from: context asked with no task answers with up to 8
+   questions the index itself raises (names its references could not settle,
+   files much of the code goes through, definitions nothing connects to,
+   communities that refer outward more than inward). Each row names the
+   signal behind it; it is a place to look, not a finding. */
+const QUESTION_SIGNALS = {
+  ambiguous_edges: 'Ambiguous references',
+  bridge: 'Central file',
+  isolated_symbol: 'Isolated definition',
+  low_cohesion_community: 'Loosely held community',
+};
+
+function suggestedSection() {
+  const out = h('div', null);
+  const show = () => out.replaceChildren(pending(ask('context'), 'the suggested questions', suggestedBody, show));
+  show();
+  return h('section', { class: 'section', 'aria-label': 'Questions to start from' },
+    h('h2', { text: 'Questions to start from' }),
+    h('p', { class: 'sub', text: 'Drawn from what the index holds, mixed by kind. Each names the signal it came from: a place to look, not a finding.' }),
+    out);
+}
+
+function suggestedBody(a) {
+  if (a.failed) return emptyState(a);
+  const rows = (a.items || []).filter((i) => i.kind === 'suggested_question');
+  if (!rows.length) return nothing('No question to suggest', ...(a.notes || []).slice(-1));
+  return h('ol', { class: 'suggested' }, rows.map((q) => {
+    const why = q.why || '';
+    const cut = why.indexOf(': ');
+    const signal = cut > 0 ? why.slice(0, cut) : '';
+    const evidence = cut > 0 ? why.slice(cut + 2) : why;
+    return h('li', null,
+      h('span', { class: 'qk', text: QUESTION_SIGNALS[signal] || signal || 'Signal' }),
+      h('span', { class: 'qq', text: q.name || '' }),
+      h('span', { class: 'qe', text: evidence }),
+      q.path && h('a', { class: 'name', href: fileHref(q.path), text: q.path }));
+  }));
 }
 
 /* A reading order for an unfamiliar codebase (tour): entry points first,

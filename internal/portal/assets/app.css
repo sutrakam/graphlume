@@ -224,6 +224,12 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .sev-caution { color: var(--caution); }
 .sev-good { color: var(--good); }
 .inline-label { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13.5px; color: var(--ink-2); }
+.suggested { margin: 14px 0 0; padding-left: 22px; }
+.suggested > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.suggested > li + li { margin-top: 10px; }
+.suggested .qk { font-size: 12px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; }
+.suggested .qq { flex-basis: 100%; font-weight: 600; }
+.suggested .qe { flex: 1 1 auto; min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
 .tour { margin: 14px 0 0; padding-left: 22px; }
 .tour > li + li { margin-top: 14px; }
 .tour-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }

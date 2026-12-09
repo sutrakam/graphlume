@@ -102,7 +102,7 @@ Call this BEFORE EDITING: when you are about to change code, call it before expl
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `task` | string | yes | Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. |
+| `task` | string | no | Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. Omit it to get up to 8 suggested questions to start from. |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words. |
