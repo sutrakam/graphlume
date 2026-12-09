@@ -57,11 +57,13 @@ func ReadInput(r io.Reader) (Input, error) {
 }
 
 // Encode is o as one line of JSON.
-func (o Output) Encode() ([]byte, error) {
+func (o Output) Encode() ([]byte, error) { return encodeLine(o) }
+
+func encodeLine(v any) ([]byte, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false) // && and > are ordinary in a command
-	err := enc.Encode(o)
+	err := enc.Encode(v)
 	return b.Bytes(), err
 }
 

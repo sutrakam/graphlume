@@ -375,3 +375,20 @@ func (x *Index) Enclosing(ctx context.Context, rel string, line int) (*Symbol, [
 	}
 	return best, src, nil
 }
+
+// ParseStatus is how the parser did with the file at p when it was indexed
+// (ok, partial, failed or skipped), "" when the file is not in the index.
+func (x *Index) ParseStatus(ctx context.Context, p string) (string, error) {
+	rel, ok := x.Rel(p)
+	if !ok || security.IsSecretBearingPath(rel) {
+		return "", nil
+	}
+	f, err := x.reg.FileByPath(ctx, x.run, rel)
+	if errors.Is(err, registry.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil || f == nil {
+		return "", err
+	}
+	return f.ParseStatus, nil
+}

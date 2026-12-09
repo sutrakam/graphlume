@@ -28,6 +28,7 @@ type Config struct {
 	ReadGuard       bool
 	ReadRewrite     string
 	GrepGuard       bool
+	HookMode        string
 	Wrap            []string
 	Exclude         []string
 }
@@ -46,7 +47,7 @@ const (
 // DefaultConfig is the configuration of a project that has no file.
 func DefaultConfig() Config {
 	return Config{
-		MaxOutputTokens: 1200, ReadMinLines: 250, ReadGuard: true, ReadRewrite: RewriteOff, GrepGuard: true,
+		MaxOutputTokens: 1200, ReadMinLines: 250, ReadGuard: true, ReadRewrite: RewriteOff, GrepGuard: true, HookMode: ModeDeny,
 		Wrap: []string{"go test", "go build", "go vet", "pytest", "ruff", "vitest", "npm test", "npm run",
 			"pnpm test", "tsc", "eslint", "git status", "git log", "make"},
 		Exclude: []string{"graphlume", "rm ", "sudo ", "chmod ", "chown "},
@@ -83,12 +84,19 @@ read_rewrite = "%s"
 # A Grep for one exact indexed identifier is answered from the index.
 grep_guard_enabled = %t
 
+# How an answer reaches the agent. "deny" (the default) replaces the call with
+# the answer. "enrich" lets the call run and adds the answer to its result
+# (Grep, Glob and Read of an indexed file), with a reminder after 3, 6, 12 ...
+# searches without a GraphLume call and a note on a Read of a file that was
+# only partly parsed. Nothing is denied in this mode.
+hook_mode = "%s"
+
 # Commands (by leading words) run under 'graphlume hook wrap'.
 wrap_commands = %s
 
 # Commands never touched. An entry ending in a space matches that program only.
 exclude_commands = %s
-`, c.MaxOutputTokens, c.ReadGuard, c.ReadMinLines, c.ReadRewrite, c.GrepGuard, list(c.Wrap), list(c.Exclude))
+`, c.MaxOutputTokens, c.ReadGuard, c.ReadMinLines, c.ReadRewrite, c.GrepGuard, c.HookMode, list(c.Wrap), list(c.Exclude))
 }
 
 // LoadConfig reads the project's configuration; a missing file is the
@@ -174,6 +182,13 @@ func (c *Config) set(key string, val any) error {
 		return nil
 	case "grep_guard_enabled":
 		return boolean(&c.GrepGuard)
+	case "hook_mode":
+		s, ok := val.(string)
+		if !ok || (s != ModeDeny && s != ModeEnrich) {
+			return fmt.Errorf("%s: want %q or %q", key, ModeDeny, ModeEnrich)
+		}
+		c.HookMode = s
+		return nil
 	case "wrap_commands":
 		return list(&c.Wrap)
 	case "exclude_commands":

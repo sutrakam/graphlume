@@ -13,9 +13,9 @@ import (
 // The hooks GraphLume writes.
 const (
 	HookCommand = "graphlume hook pre-tool"
-	// HookMatcher includes Write for the interlock that stops a whole-file
+	// HookMatcher includes Glob for the enrich mode (hook_mode) and Write for the interlock that stops a whole-file
 	// overwrite after a Read the hook narrowed (hookrouter, read_rewrite).
-	HookMatcher = "Bash|Read|Grep|Write"
+	HookMatcher = "Bash|Read|Grep|Glob|Write"
 	// PostHookCommand records what GraphLume answers named and what Reads
 	// returned (graphlume hook post-tool).
 	PostHookCommand = "graphlume hook post-tool"

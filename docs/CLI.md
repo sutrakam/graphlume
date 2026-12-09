@@ -726,6 +726,18 @@ whole-file `Read` then goes through. Until the file has been read in full, a
 whole-file `Write` of it is refused, so a file seen only in part is not
 overwritten.
 
+With `hook_mode = "enrich"` in `.graphlume/pipeline.toml` (default `"deny"`), the
+hook denies nothing: a `Grep` for an indexed name, a `Glob` whose last part starts
+with one, and a whole-file `Read` of a long indexed file all run, with the
+definitions (and for a `Grep`, callers) added as context under a SOURCE EVIDENCE
+heading. Added context is cut at 4 KB, and the decision has a 2 s deadline, past
+which the call goes through untouched. On the 3rd, 6th, 12th, 24th ... search
+(`Grep`, `Glob`, or a read-only `grep`, `rg` or `find` in `Bash`) since the
+session's last GraphLume call, the added context opens with a reminder; a
+reminder is never sent alone. A `Read` of a file the index parsed only in part
+gets a PostToolUse note saying so. Reinstall the hook (`graphlume init --claude`)
+for the `Glob` matcher; an older entry keeps `Bash|Read|Grep|Write`.
+
 It decides no permission for a command it rewrites. Claude Code matches your
 permission rules against the *rewritten* command, so the hook reads the same
 rules and leaves a command alone whenever wrapping it would change what they

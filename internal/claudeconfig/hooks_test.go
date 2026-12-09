@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const entry = `{"matcher": "Bash|Read|Grep|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]}`
+const entry = `{"matcher": "Bash|Read|Grep|Glob|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]}`
 
 const others = `{
   "permissions": {"allow": ["Bash(ls:*)"]},
