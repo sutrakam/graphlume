@@ -1254,6 +1254,12 @@ applies any unapplied migrations, is idempotent, and neither rebuilds nor clears
 indexed data. Every command opens the index through the same door and migrates
 it too; this runs that step alone.
 
+When migrations are pending, `migrate` first checks that the disk has room for
+twice the index plus its write-ahead log and refuses, touching nothing, when it
+does not. It then keeps a copy of the index as it was, `index.db.pre-vN` (N is
+the schema version before the upgrade) beside the index. The copy stays until
+the next successful `migrate` run removes it.
+
 ### `blindspots`
 
 **Answers:** where is this index blind? It lists unresolved calls, untested

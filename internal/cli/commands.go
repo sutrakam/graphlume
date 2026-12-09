@@ -2555,6 +2555,24 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			}
 			defer func() { _ = db.Close() }()
 
+			before, err := store.SchemaVersion(ctx, db.DB)
+			if err != nil {
+				return err
+			}
+			latest, err := store.LatestVersion()
+			if err != nil {
+				return err
+			}
+			keepCopy := ""
+			if before < latest {
+				if err := checkMigrateSpace(dbPath); err != nil {
+					return err
+				}
+				if keepCopy, err = backupBeforeMigrate(ctx, db, dbPath, before); err != nil {
+					return err
+				}
+			}
+
 			stopMigrate := busy(cmd.OutOrStdout(), g, "Applying schema migrations")
 			applied, err := store.Migrate(ctx, db.DB, time.Now().Unix)
 			stopMigrate()
@@ -2565,6 +2583,9 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			if err != nil {
 				return err
 			}
+			// A successful run lets the copies of earlier runs go; this
+			// run's own copy stays until the next one.
+			pruneOldPreCopies(dbPath, keepCopy)
 			if len(applied) == 0 {
 				if ui := NewUI(cmd.OutOrStdout()); ui.color {
 					ui.Success("The index is already at the latest schema, v%d", version)
