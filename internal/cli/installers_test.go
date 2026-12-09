@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -65,8 +66,8 @@ func workflowArchives(t *testing.T) []releaseArchive {
 	for _, m := range zipRE.FindAllStringSubmatch(wf, -1) {
 		out = append(out, releaseArchive{name: m[1], members: strings.Fields(m[2])})
 	}
-	if len(out) != 6 {
-		t.Fatalf("read %d versioned archives out of build-release.yml, want the 6 release targets: %+v\n"+
+	if len(out) != 10 {
+		t.Fatalf("read %d versioned archives out of build-release.yml, want the 10 release targets: %+v\n"+
 			"If the workflow now builds archives another way, teach this test the new shape; "+
 			"the installers depend on the layout it is checking.", len(out), out)
 	}
@@ -109,7 +110,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	if !strings.Contains(sh, `tar -xJf "${tmp}/${archive}"`) {
 		t.Error("install.sh does not unpack the .tar.xz archive with tar -xJf")
 	}
-	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64"} {
+	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64", "linux_armv7", "linux_386", "freebsd_amd64"} {
 		name := "graphlume_${VERSION}_" + target + ".tar.xz"
 		if _, ok := byName[name]; !ok {
 			t.Errorf("install.sh can ask for %s, which build-release.yml does not build", name)
@@ -123,7 +124,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	if !strings.Contains(ps, `$archive = "graphlume_${Version}_windows_${arch}.zip"`) {
 		t.Fatal("install.ps1 no longer names its archive graphlume_${Version}_windows_${arch}.zip; update this test")
 	}
-	for _, arch := range []string{"amd64", "arm64"} {
+	for _, arch := range []string{"amd64", "arm64", "386"} {
 		if !strings.Contains(ps, `{ $arch = "`+arch+`" }`) {
 			t.Errorf("install.ps1 does not choose %s for any processor", arch)
 		}
@@ -623,13 +624,78 @@ func TestInstallShFullOnMuslUsesTheMuslPack(t *testing.T) {
 		t.Errorf("the binary did not install the musl pack; it ran with:\n%s", got)
 	}
 
-	bin, log = alpine("aarch64")
-	out, err = runInstallSh(t, bin, nil, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
-	if err == nil || !strings.Contains(out, "musl") || !strings.Contains(out, "without --full") {
+	// arm64 musl (Alpine on ARM) has its own pack.
+	release2, archive2, _, _ := installShReleaseFor(t, version, "linux", "arm64", ".tar.xz")
+	pack2 := "graphlume-toolchains_" + version + "_linux-musl_arm64.tar.gz"
+	addAsset(t, release2, pack2, compress(t, pack2, tarBytes(t, []tarMember{{"manifest.json", "{}\n", 0o644}})))
+	bin = t.TempDir()
+	log = filepath.Join(t.TempDir(), "curl-calls")
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo Linux ;; -m) echo aarch64 ;; *) echo Linux ;; esac\n")
+	writeStub(t, bin, "ldd", "echo 'musl libc (aarch64)' >&2\nexit 1\n")
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release2, log), "#!/bin/sh\n"))
+	out, err = runInstallSh(t, bin, []string{"GRAPHLUME_STANDIN_LOG=" + ran}, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+	if err != nil {
 		t.Fatalf("install.sh --full on arm64 musl: %v\n%s", err, out)
+	}
+	calls, _ = os.ReadFile(log) //nolint:gosec // the stand-in's own log
+	if !strings.Contains(string(calls), archive2) || !strings.Contains(string(calls), pack2) {
+		t.Errorf("install.sh --full on arm64 musl did not fetch %s and %s; calls:\n%s", archive2, pack2, calls)
+	}
+}
+
+// install.sh names the archive for 32-bit ARM, 32-bit x86 and FreeBSD from
+// uname, and refuses a combination the release does not build.
+func TestInstallShDetectsArmv7(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	const version = "v9.9.9"
+	for _, tc := range []struct{ sys, machine, osName, arch string }{
+		{"Linux", "armv7l", "linux", "armv7"},
+		{"Linux", "armv8l", "linux", "armv7"},
+		{"Linux", "i686", "linux", "386"},
+		{"Linux", "i386", "linux", "386"},
+		{"FreeBSD", "amd64", "freebsd", "amd64"},
+	} {
+		release, archive, _, _ := installShReleaseFor(t, version, tc.osName, tc.arch, ".tar.xz")
+		bin := t.TempDir()
+		log := filepath.Join(t.TempDir(), "curl-calls")
+		writeStub(t, bin, "uname", "case \"$1\" in -s) echo "+tc.sys+" ;; -m) echo "+tc.machine+" ;; *) echo "+tc.sys+" ;; esac\n")
+		writeStub(t, bin, "ldd", "echo 'ldd (GNU libc) 2.36'\n")
+		writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release, log), "#!/bin/sh\n"))
+		out, err := runInstallSh(t, bin, nil, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+		if err != nil {
+			t.Errorf("%s %s: install.sh failed: %v\n%s", tc.sys, tc.machine, err, out)
+			continue
+		}
+		if calls, _ := os.ReadFile(log); !strings.Contains(string(calls), archive) { //nolint:gosec // the stand-in's own log
+			t.Errorf("%s %s: want a download of %s; calls:\n%s", tc.sys, tc.machine, archive, calls)
+		}
+	}
+
+	// --full has no pack for these platforms; refuse before downloading.
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "curl-calls")
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo Linux ;; -m) echo armv7l ;; *) echo Linux ;; esac\n")
+	writeStub(t, bin, "ldd", "echo 'ldd (GNU libc) 2.36'\n")
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(t.TempDir(), log), "#!/bin/sh\n"))
+	out, err := runInstallSh(t, bin, nil, "--full", "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version)
+	if err == nil || !strings.Contains(out, "no toolchain pack") {
+		t.Errorf("--full on armv7: %v\n%s", err, out)
 	}
 	if calls, _ := os.ReadFile(log); len(calls) > 0 { //nolint:gosec // the stand-in's own log
 		t.Errorf("install.sh downloaded before refusing:\n%s", calls)
+	}
+
+	// A build the release does not make is refused by name.
+	writeStub(t, bin, "uname", "case \"$1\" in -s) echo FreeBSD ;; -m) echo arm64 ;; *) echo FreeBSD ;; esac\n")
+	if out, err := runInstallSh(t, bin, nil, "--dir", filepath.Join(t.TempDir(), "bin"), "--version", version); err == nil || !strings.Contains(out, "unsupported") {
+		t.Errorf("FreeBSD arm64: %v\n%s", err, out)
 	}
 }
 
@@ -873,5 +939,147 @@ func TestInstallPS1VerifiesProvenanceLikeInstallSh(t *testing.T) {
 	iExp := strings.Index(ps, "Expand-Archive")
 	if iSum >= iVer || iVer >= iExp {
 		t.Error("install.ps1 must verify provenance after the checksum and before Expand-Archive")
+	}
+}
+
+// A release without a sigstore bundle (a 404 on SHA256SUMS.sigstore.json)
+// warns and falls back to the checksum check, as install.sh does, instead of
+// stopping the install. The bundle fetch asks Get-Release to allow a 404.
+func TestInstallPS1MissingBundleWarns(t *testing.T) {
+	ps := repoFile(t, "install.ps1")
+	for _, want := range []string{
+		"[switch]$AllowMissing",
+		"if ($status -eq 404 -and $AllowMissing) { return $false }",
+		`Get-Release "$base/SHA256SUMS.sigstore.json" $bundle -AllowMissing`,
+		"has no SHA256SUMS.sigstore.json; the signature on SHA256SUMS is not checked; checksum only",
+	} {
+		if !strings.Contains(ps, want) {
+			t.Errorf("install.ps1 lacks %s", want)
+		}
+	}
+	// The warning belongs to the missing-bundle branch, before the gh check
+	// that runs next when no cosign signature was verified.
+	iWarn := strings.Index(ps, "has no SHA256SUMS.sigstore.json")
+	iGh := strings.Index(ps, "$gh.Source auth status")
+	if iWarn < 0 || iGh < 0 || iWarn >= iGh {
+		t.Error("install.ps1 must warn about the missing bundle before the gh provenance check")
+	}
+}
+
+// serveWget is a stand-in for wget -q [-c] -O <file> <url>: it serves the
+// URL's last path element from release, and exits 8 (a server error response)
+// for a file the release does not have.
+func serveWget(release string) string {
+	return "url=\"\"; out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -O) out=\"$2\"; shift 2 ;;\n" +
+		"    -*) shift ;;\n    *) url=\"$1\"; shift ;;\n  esac\ndone\n" +
+		"[ -f \"" + release + "/${url##*/}\" ] || exit 8\ncp \"" + release + "/${url##*/}\" \"$out\"\n"
+}
+
+// With no curl on PATH install.sh downloads with wget; with neither it exits
+// 3 and says what to install.
+func TestInstallShWgetFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk", "uname"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	const version = "v9.9.9"
+	release, _, _, _ := installShRelease(t, version)
+
+	bin := t.TempDir()
+	writeStub(t, bin, "wget", serveWget(release))
+	dest := filepath.Join(t.TempDir(), "bin")
+	out, err := runInstallSh(t, bin, nil, "--dir", dest, "--version", version)
+	if err != nil {
+		t.Fatalf("install.sh failed with only wget: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, "graphlume")); err != nil {
+		t.Errorf("nothing was installed with wget: %v\n%s", err, out)
+	}
+
+	out, err = runInstallSh(t, t.TempDir(), nil, "--dir", dest, "--version", version)
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 3 {
+		t.Errorf("with neither curl nor wget want exit 3, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "curl or wget") {
+		t.Errorf("the message does not name curl or wget:\n%s", out)
+	}
+}
+
+// install.sh --uninstall removes the binary, asks it to remove its hooks, and
+// takes out the PATH lines the installer added; ~/.graphlume stays unless
+// --purge is given. A line the user wrote themselves is never touched.
+func TestInstallShUninstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "awk"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+
+	setup := func() (home, dir, log, rc string) {
+		home = t.TempDir()
+		dir = filepath.Join(home, "bin")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		log = filepath.Join(t.TempDir(), "calls.log")
+		if err := os.WriteFile(filepath.Join(dir, "graphlume"), []byte(standInBinary("v9.9.9")), 0o755); err != nil { //nolint:gosec // a stand-in executable
+			t.Fatal(err)
+		}
+		rc = filepath.Join(home, ".zshrc")
+		body := "export KEEP=1\n\n# added by the GraphLume installer\nexport PATH=\"" + dir + ":$PATH\"\n" +
+			"export PATH=\"" + dir + ":$PATH\" # mine\nexport AFTER=2\n"
+		if err := os.WriteFile(rc, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(home, ".graphlume"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return home, dir, log, rc
+	}
+	bin := t.TempDir()
+
+	home, dir, log, rc := setup()
+	out, err := runInstallSh(t, bin, []string{"HOME=" + home, "GRAPHLUME_STANDIN_LOG=" + log}, "--uninstall", "--dir", dir)
+	if err != nil {
+		t.Fatalf("--uninstall failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "graphlume")); !os.IsNotExist(err) {
+		t.Errorf("the binary is still installed: %v\n%s", err, out)
+	}
+	calls, _ := os.ReadFile(log) //nolint:gosec // the test's own file
+	if !strings.Contains(string(calls), "hooks remove --all") {
+		t.Errorf("the hooks were not removed through the binary; it was called with %q", calls)
+	}
+	got, _ := os.ReadFile(rc) //nolint:gosec // the test's own file
+	if strings.Contains(string(got), "added by the GraphLume installer") || strings.Count(string(got), dir) != 1 {
+		t.Errorf("the installer's PATH lines were not removed exactly:\n%s", got)
+	}
+	if !strings.Contains(string(got), "export KEEP=1") || !strings.Contains(string(got), "export AFTER=2") || !strings.Contains(string(got), "# mine") {
+		t.Errorf("--uninstall changed lines it did not write:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".graphlume")); err != nil {
+		t.Errorf("~/.graphlume was removed without --purge: %v", err)
+	}
+
+	// --purge also removes ~/.graphlume.
+	home, dir, log, _ = setup()
+	if out, err := runInstallSh(t, bin, []string{"HOME=" + home, "GRAPHLUME_STANDIN_LOG=" + log}, "--uninstall", "--purge", "--dir", dir); err != nil {
+		t.Fatalf("--uninstall --purge failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".graphlume")); !os.IsNotExist(err) {
+		t.Errorf("~/.graphlume survived --purge: %v", err)
+	}
+
+	// --purge alone is a mistake, not an install.
+	if out, err := runInstallSh(t, bin, nil, "--purge"); err == nil || !strings.Contains(out, "--uninstall") {
+		t.Errorf("--purge without --uninstall was accepted: %v\n%s", err, out)
 	}
 }

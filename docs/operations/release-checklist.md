@@ -106,6 +106,7 @@ on the build being released.
 | R3 | A corrupted index file | `doctor` names it; one command rebuilds it, keeping the damaged file as a backup | Unit, Journey |
 | R4 | An index from an older schema | Upgraded in place, or a clear instruction | Unit |
 | R5 | An index left locked by a killed run | The next run recovers without manual steps | Unit, Journey |
+| R6 | A dogfood repository with uncommitted edits, indexed incrementally | `graphlume doctor --drift` reports no missing or stale edges against a clean build of the working tree; run it on each dogfood repository before tagging | Unit, owner-run |
 
 ## S. Semantic search (opt-in)
 

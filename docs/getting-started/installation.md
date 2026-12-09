@@ -26,7 +26,7 @@ To work offline from the first run, add `--full`:
 curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh | sh -s -- --full
 ```
 
-*After installing the binary it downloads `graphlume-toolchains_<tag>_<platform>.tar.gz`, the offline toolchain pack for your machine (every pinned compiler indexer, and Node.js except on musl Linux; about 150 MB), verifies it against `SHA256SUMS` like the archive, and runs `graphlume indexers install --from <pack> --yes`, which checks every file against the pins compiled into the binary. On musl Linux (Alpine) it fetches the `linux-musl_amd64` pack; arm64 musl has none, and `--full` is refused there. On a machine with no network, download the pack for that machine's platform from the release and run `graphlume indexers install --from <pack>` yourself.*
+*After installing the binary it downloads `graphlume-toolchains_<tag>_<platform>.tar.gz`, the offline toolchain pack for your machine (every pinned compiler indexer, and Node.js except on musl Linux; about 150 MB), verifies it against `SHA256SUMS` like the archive, and runs `graphlume indexers install --from <pack> --yes`, which checks every file against the pins compiled into the binary. On musl Linux (Alpine) it fetches the `linux-musl_amd64` or `linux-musl_arm64` pack (the arm64 one holds the npm indexers only, since rust-analyzer and Node publish no arm64 musl build). 32-bit Linux and FreeBSD have no pack, and `--full` is refused there. On a machine with no network, download the pack for that machine's platform from the release and run `graphlume indexers install --from <pack>` yourself.*
 
 ### Windows (PowerShell)
 ```powershell
@@ -99,6 +99,10 @@ The archive names carry the release tag (e.g. `v1.1.0`; macOS and Linux archives
 | **Linux ARM64** | AWS Graviton, Raspberry Pi, ARM servers | `graphlume_v1.1.0_linux_arm64.tar.xz` (`_cgo` archive also available) |
 | **Windows AMD64** | Windows 10 / 11 x86_64 | `graphlume_v1.1.0_windows_amd64.zip`, or the bare `graphlume.exe` |
 | **Windows ARM64** | Windows 11 on Arm | `graphlume_v1.1.0_windows_arm64.zip` |
+| **Windows x86** | 32-bit Windows | `graphlume_v1.1.0_windows_386.zip` |
+| **Linux ARMv7** | 32-bit Raspberry Pi OS and other 32-bit ARM | `graphlume_v1.1.0_linux_armv7.tar.xz` |
+| **Linux x86** | 32-bit Linux | `graphlume_v1.1.0_linux_386.tar.xz` |
+| **FreeBSD AMD64** | FreeBSD on x86_64 | `graphlume_v1.1.0_freebsd_amd64.tar.xz` |
 
 Every archive holds the binary, `LICENSE`, `NOTICE` and `README.md` at its top level, with no enclosing directory. Unpack it (`tar -xJf` for a `.tar.xz`) and move `graphlume` (or `graphlume.exe`) to a directory on your `PATH`. A binary downloaded with a browser on macOS is quarantined; `xattr -d com.apple.quarantine graphlume` clears it.
 
@@ -109,6 +113,17 @@ sha256sum -c SHA256SUMS --ignore-missing         # Linux
 ```
 
 A checksum shows the download is intact, not who built it. `SHA256SUMS` is signed with Sigstore, every archive has a build provenance attestation, and each has a CycloneDX SBOM. [Verifying a release](../operations/verifying-a-release.md) has the exact commands.
+
+## Minimum system versions
+
+| System | Minimum | Notes |
+|---|---|---|
+| macOS | macOS 12 (Monterey) | Apple Silicon and Intel; set by the Go 1.26 toolchain the release is built with |
+| Windows | Windows 10 (and Windows Server 2016) | amd64 and arm64 (Windows 11 on Arm) |
+| Linux, glibc | glibc 2.17 (CentOS 7 / RHEL 7 and newer) | The pure-Go archives have no libc requirement; the `_cgo` archives are built in a manylinux2014 image and checked to import no symbol newer than GLIBC_2.17 |
+| Linux, musl | Any musl libc (Alpine) | Use the pure-Go archive; the `_cgo` archives link glibc and do not run on musl |
+
+---
 
 ---
 

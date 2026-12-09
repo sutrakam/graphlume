@@ -7,7 +7,9 @@
 param(
     [string]$Dir = "$env:LOCALAPPDATA\Programs\graphlume",
     [string]$Version = "latest",
-    [switch]$RequireProvenance
+    [switch]$RequireProvenance,
+    [switch]$Uninstall,
+    [switch]$Purge
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,15 +23,18 @@ $repo = "sutrakam/graphlume"
 # Get-Release <url> <file>: up to four attempts, so one dropped connection does
 # not end the install. Invoke-WebRequest in Windows PowerShell 5.1 cannot
 # resume, so each attempt starts the file again; an HTTP 404 (no such tag or
-# asset) is not retried. Whatever arrives is checked against SHA256SUMS.
-function Get-Release([string]$Url, [string]$OutFile) {
+# asset) is not retried. With -AllowMissing a 404 returns $false instead of
+# throwing, for optional assets such as the sigstore bundle. Whatever arrives
+# is checked against SHA256SUMS.
+function Get-Release([string]$Url, [string]$OutFile, [switch]$AllowMissing) {
     for ($attempt = 1; ; $attempt++) {
         try {
             Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $OutFile
-            return
+            return $true
         } catch {
             $status = $null
             if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+            if ($status -eq 404 -and $AllowMissing) { return $false }
             if ($status -eq 404 -or $attempt -ge 4) {
                 throw "could not download ${Url}: $($_.Exception.Message)"
             }
@@ -52,6 +57,41 @@ function Test-GhVersion([string]$Gh) {
     return $false
 }
 
+# -Uninstall undoes this installer and nothing else: the Git hooks GraphLume
+# wrote (asked of the binary itself, before it is removed), the binary, and
+# the install directory's entry in the user PATH. ~/.graphlume holds indexes
+# and settings, so it stays unless -Purge is given.
+if ($Purge -and -not $Uninstall) { throw "-Purge only goes with -Uninstall" }
+if ($Uninstall) {
+    $exe = Join-Path $Dir "graphlume.exe"
+    if (Test-Path $exe) {
+        & $exe hooks remove --all
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "could not remove the Git hooks with graphlume hooks remove --all; in each repository, run: graphlume hooks uninstall"
+        }
+        Remove-Item -Force $exe
+        Write-Host "removed $exe"
+    } else {
+        Write-Host "no graphlume.exe in $Dir; nothing to remove there (use -Dir if it is elsewhere)"
+    }
+    Remove-Item -Force (Join-Path $Dir "graphlume.exe.old") -ErrorAction SilentlyContinue
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ($userPath) {
+        $kept = @($userPath -split ';' | Where-Object { $_ -and $_ -ne $Dir })
+        [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "User")
+        Write-Host "removed $Dir from your user PATH"
+    }
+    $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+    $data = Join-Path $userHome ".graphlume"
+    if ($Purge) {
+        Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
+        Write-Host "removed $data"
+    } elseif (Test-Path $data) {
+        Write-Host "kept $data (indexes and settings); -Purge deletes it"
+    }
+    return
+}
+
 if ($Version -eq "latest") {
     $rel = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases/latest"
     $Version = $rel.tag_name
@@ -66,7 +106,8 @@ if ($env:PROCESSOR_ARCHITEW6432) { $cpu = $env:PROCESSOR_ARCHITEW6432 }
 switch ($cpu) {
     "AMD64" { $arch = "amd64" }
     "ARM64" { $arch = "arm64" }
-    default { throw "GraphLume publishes Windows builds for AMD64 and ARM64; this machine is $cpu" }
+    "x86" { $arch = "386" }
+    default { throw "GraphLume publishes Windows builds for AMD64, ARM64 and x86; this machine is $cpu" }
 }
 
 $base = "https://github.com/$repo/releases/download/$Version"
@@ -114,14 +155,19 @@ try {
     $gh = Get-Command gh -ErrorAction SilentlyContinue
     if ($cosign) {
         $bundle = Join-Path $tmp "SHA256SUMS.sigstore.json"
-        Get-Release "$base/SHA256SUMS.sigstore.json" $bundle
-        Write-Host "verifying the signature on SHA256SUMS (cosign)"
-        $ErrorActionPreference = "Continue"
-        & $cosign.Source verify-blob --bundle $bundle --certificate-identity $identity --certificate-oidc-issuer $issuer (Join-Path $tmp "SHA256SUMS")
-        $rc = $LASTEXITCODE
-        $ErrorActionPreference = "Stop"
-        if ($rc -ne 0) { throw "the signature on SHA256SUMS does not verify; do not use this download" }
-        $provenance = "signature on SHA256SUMS verified with cosign ($identity)"
+        # A release with no bundle is checked by gh below, or by the checksum
+        # alone, as install.sh does.
+        if (-not (Get-Release "$base/SHA256SUMS.sigstore.json" $bundle -AllowMissing)) {
+            Write-Warning "$Version has no SHA256SUMS.sigstore.json; the signature on SHA256SUMS is not checked; checksum only"
+        } else {
+            Write-Host "verifying the signature on SHA256SUMS (cosign)"
+            $ErrorActionPreference = "Continue"
+            & $cosign.Source verify-blob --bundle $bundle --certificate-identity $identity --certificate-oidc-issuer $issuer (Join-Path $tmp "SHA256SUMS")
+            $rc = $LASTEXITCODE
+            $ErrorActionPreference = "Stop"
+            if ($rc -ne 0) { throw "the signature on SHA256SUMS does not verify; do not use this download" }
+            $provenance = "signature on SHA256SUMS verified with cosign ($identity)"
+        }
     }
     if (-not $provenance -and $gh -and (Test-GhVersion $gh.Source)) {
         $ErrorActionPreference = "Continue"

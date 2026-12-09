@@ -143,8 +143,8 @@ func TestBuildReleaseEmbedsTheModelAndShipsXz(t *testing.T) {
 			t.Errorf("a release build lacks -tags embedmodel: %s", strings.TrimSpace(line))
 		}
 	}
-	if builds != 8 {
-		t.Errorf("found %d release go build lines after the model step, want 8", builds)
+	if builds != 12 {
+		t.Errorf("found %d release go build lines after the model step, want 12", builds)
 	}
 	for _, want := range []string{"dist/*.tar.xz\n            dist/*.tar.gz\n            dist/*.zip"} {
 		if strings.Count(b, want) != 2 {
@@ -195,6 +195,29 @@ func TestWorkflowsBuildTheModelInsteadOfDownloadingIt(t *testing.T) {
 		if l != "" && !strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "!") &&
 			(strings.Contains(l, "glsm") || strings.HasPrefix("internal/semantic/builtin", strings.TrimSuffix(l, "/"))) {
 			t.Errorf(".dockerignore leaves the built-in model out of the build context: %s", l)
+		}
+	}
+}
+
+// The release also builds the 32-bit and FreeBSD targets, as pure-Go archives
+// the installers ask for by name, and the licence gate checks each binary.
+func TestBuildReleaseBuildsExtraTargets(t *testing.T) {
+	b := repoFile(t, buildWorkflow)
+	for _, want := range []string{
+		"CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build",
+		"CGO_ENABLED=0 GOOS=linux GOARCH=386 go build",
+		"CGO_ENABLED=0 GOOS=windows GOARCH=386 go build",
+		"CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build",
+		`"dist/graphlume_${VERSION}_linux_armv7.tar.xz"`,
+		`"dist/graphlume_${VERSION}_linux_386.tar.xz"`,
+		`"../graphlume_${VERSION}_windows_386.zip"`,
+		`"dist/graphlume_${VERSION}_freebsd_amd64.tar.xz"`,
+		"--binary dist/linux_armv7/graphlume",
+		"--binary dist/windows_386/graphlume.exe",
+		"--binary dist/freebsd_amd64/graphlume",
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("build-release.yml lacks %q", want)
 		}
 	}
 }
