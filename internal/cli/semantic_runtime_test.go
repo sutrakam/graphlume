@@ -338,3 +338,26 @@ func TestContextPacksSeedFromSemanticOnlyWhenExperimental(t *testing.T) {
 		t.Error("semantic.experimental_context did not turn the pack's semantic seeds on")
 	}
 }
+
+// TestServeHandshakeDoesNotLoadModel: building the server's searcher does
+// not read or decode the model; the first semantic query does.
+func TestServeHandshakeDoesNotLoadModel(t *testing.T) {
+	data, pin := tinyAsset(t)
+	rt, _ := tinyRuntime(t, data, pin)
+	db, err := store.Open(stdctx.Background(), store.Options{Path: filepath.Join(t.TempDir(), "index.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	s := rt.searcher(registry.New(db))
+	if s == nil {
+		t.Fatal("no searcher with semantic search consented")
+	}
+	if rt.model != nil {
+		t.Fatal("the model was loaded before any query")
+	}
+	_, _ = s.SemanticSearch(stdctx.Background(), 1, "card", 5)
+	if rt.model == nil {
+		t.Fatal("the first query did not load the model")
+	}
+}
