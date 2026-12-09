@@ -3482,6 +3482,19 @@ function parseHash() {
   return { head, tail: decodeURIComponent(rest.join('/')), params };
 }
 
+/* An address that names no page says so and offers real ones, rather than
+   quietly showing Home as if the link had worked. */
+function unknownRouteView() {
+  let at = location.hash;
+  try { at = decodeURIComponent(at); } catch (_) { /* keep it as typed */ }
+  const link = (href, text) => h('li', null, h('a', { href, text }));
+  return [nothing(`No page at ${at}`,
+    'This address does not match any page in the portal. It may be mistyped, or from a newer or older version.',
+    h('ul', { class: 'state-links' },
+      link('#/home', 'Home'), link('#/map', 'Visual Graph'), link('#/endpoints', 'HTTP Endpoints'),
+      link('#/tables', 'Database Tables'), link('#/doctor', 'Index Health')))];
+}
+
 function render() {
   const { head, tail, params } = parseHash();
   let nodes;
@@ -3517,7 +3530,8 @@ function render() {
   else if (head === 'policy') { nodes = policyView(params); section = 'policy'; title = 'Policy & CI'; }
   else if (head === 'estate') { nodes = estateView(params); section = 'estate'; title = 'Estate'; }
   else if (head === 'deps') { nodes = depsView(params); section = 'deps'; title = 'Dependencies'; }
-  else { nodes = homeView(); section = 'home'; title = 'Home'; }
+  else if (head === 'home' || ['s', 'f', 'r', 't', 'search'].includes(head)) { nodes = homeView(); section = 'home'; title = 'Home'; }
+  else { nodes = unknownRouteView(); section = ''; title = 'No page'; }
 
   document.body.classList.toggle('is-map', head === 'map');
   document.body.classList.toggle('is-prose', head === 'agents');

@@ -379,6 +379,7 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 
 .state { margin-top: 26px; padding: 18px 0; border-top: 1px solid var(--line); color: var(--ink-2); max-width: 70ch; }
 .state h2 { font-size: 20px; color: var(--ink); margin-bottom: 6px; }
+.state-links { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .state.bad h2 { color: var(--bad); }
 .busy::after { content: ""; display: inline-block; width: 9px; height: 9px; margin-left: 9px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
