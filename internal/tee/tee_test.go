@@ -319,3 +319,17 @@ func TestConcurrentRunsKeepTheirOwnLogs(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestNoShellRunsTheArgsDirectly(t *testing.T) {
+	root := t.TempDir()
+	r, err := Run(context.Background(), Options{Root: root, Cwd: root, Command: "go version", Args: []string{"go", "version"}, MaxTokens: 200})
+	if err != nil || r.ExitCode != 0 || !strings.Contains(r.Shown, "go version") {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if strings.Count(r.Shown, NoShellNote) != 1 {
+		t.Errorf("note not shown once: %q", r.Shown)
+	}
+	if _, err := Run(context.Background(), Options{Root: root, Cwd: root, Command: "x"}); err == nil {
+		t.Error("no shell and no words ran")
+	}
+}
