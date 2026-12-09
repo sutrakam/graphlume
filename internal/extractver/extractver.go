@@ -29,7 +29,12 @@ import (
 // class's own prefix and read the path attribute (Java, Kotlin); and the cgo
 // backend's queries anchor Go consts and vars, read a decorated Python
 // function once and define TypeScript function-valued bindings.
-const Shared = "5"
+//
+// 6: the extractor sources moved past the golden without a decision: stated
+// receiver types read in one pass per scope, TSX receivers typed as
+// TypeScript's, signature hashes, and wider secret redaction of symbol text.
+// Several can change stored rows, so every file is re-read once.
+const Shared = "6"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
