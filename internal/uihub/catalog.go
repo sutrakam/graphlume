@@ -15,11 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -53,6 +56,11 @@ type Project struct {
 	// repository), so the page never claims a match it did not check.
 	HeadMatches *bool    `json:"head_matches,omitempty"`
 	Languages   []string `json:"languages,omitempty"`
+	// PendingUpdates is whether a reindex is waiting (reindex.pending beside
+	// the index). WatcherRunning is whether a live process holds the watch
+	// lease. Both are read from files and left false when not indexed.
+	PendingUpdates bool `json:"pending_updates,omitempty"`
+	WatcherRunning bool `json:"watcher_running,omitempty"`
 }
 
 // Catalog reads the registry and the hub state under Home. IndexPath maps a
@@ -143,6 +151,7 @@ func (c Catalog) Load() ([]Project, error) {
 		}
 		if p.Status == StatusIndexed {
 			c.readIndexRun(&p)
+			c.readFreshness(&p)
 		}
 		out = append(out, p)
 	}
@@ -182,6 +191,21 @@ func (c Catalog) readIndexRun(p *Project) {
 	}
 	match := head == run.GitRevision
 	p.HeadMatches = &match
+}
+
+// readFreshness fills the pending and watcher columns from the files the
+// indexer keeps beside the index. It never creates the lease file.
+func (c Catalog) readFreshness(p *Project) {
+	meta := filepath.Dir(c.IndexPath(p.Path))
+	if _, err := os.Stat(filepath.Join(meta, "reindex.pending")); err == nil {
+		p.PendingUpdates = true
+	}
+	lock, err := lockfile.TryLockExisting(filepath.Join(meta, "watch.lock"))
+	if err != nil {
+		p.WatcherRunning = errors.Is(err, afs.ErrLocked)
+		return
+	}
+	_ = lock.Unlock()
 }
 
 func (c Catalog) headOf(ctx context.Context, root string) string {

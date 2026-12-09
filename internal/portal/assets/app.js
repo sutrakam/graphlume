@@ -3542,6 +3542,10 @@ function indexesView() {
       h('td', { text: (p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—') +
         (p.head_matches === false ? ' (HEAD has moved)' : '') }),
       h('td', { text: (p.languages || []).join(', ') || '—' }),
+      h('td', { class: 'fresh', text: p.status !== 'indexed' ? '—' : [
+        p.head_matches === false ? 'HEAD moved' : null,
+        p.pending_updates ? 'updates pending' : null,
+        p.watcher_running ? 'watcher running' : 'no watcher'].filter(Boolean).join(' · ') }),
       clean.on && holds(p),
       h('td', null, h('span', { class: 'why', text: p.path || '—' })),
       h('td', null, h('div', { class: 'row-actions' }, button(p), cleanBtn(p))));
@@ -3554,7 +3558,7 @@ function indexesView() {
           for (const box of e.target.closest('table').querySelectorAll('tbody input[data-id]')) box.checked = e.target.checked;
           clean.plan = null; clean.result = null; renderPanel();
         } })),
-        [['Name', 'c-name'], ['ID', 'c-id'], ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang']].map(([t, c]) => h('th', { class: c, text: t })),
+        [['Name', 'c-name'], ['ID', 'c-id'], ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang'], ['Freshness', 'c-fresh']].map(([t, c]) => h('th', { class: c, text: t })),
         clean.on && h('th', { class: 'c-holds', text: 'Holds' }),
         h('th', { class: 'c-path', text: 'Path' }), h('th', { class: 'c-act' }))),
       h('tbody', null, rows.map(row))));

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -250,5 +252,46 @@ func TestCatalogHungRootDoesNotBlock(t *testing.T) {
 	}
 	if n := calls.Load(); n != 1 {
 		t.Errorf("hung root probed %d times in the cache window, want 1", n)
+	}
+}
+
+// The Indexes page shows, per project, whether a watcher holds the lease and
+// whether a reindex is waiting, read from the files beside the index.
+func TestCatalogFreshnessColumns(t *testing.T) {
+	t.Parallel()
+	c, ids := fixture(t)
+	find := func() Project {
+		ps, err := c.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range ps {
+			if p.ID == ids.indexed {
+				return p
+			}
+		}
+		t.Fatal("project missing")
+		return Project{}
+	}
+	if p := find(); p.PendingUpdates || p.WatcherRunning {
+		t.Fatalf("quiet project: %+v", p)
+	}
+	meta := filepath.Dir(c.IndexPath(find().Path))
+	if err := os.WriteFile(filepath.Join(meta, "reindex.pending"), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := lockfile.TryLock(filepath.Join(meta, "watch.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := find()
+	if !p.PendingUpdates || !p.WatcherRunning {
+		t.Fatalf("pending and watched: %+v", p)
+	}
+	if err := lock.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if p := find(); p.WatcherRunning || !p.PendingUpdates {
+		t.Fatalf("lease released: %+v", p)
 	}
 }
