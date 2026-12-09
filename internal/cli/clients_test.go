@@ -407,3 +407,42 @@ func TestProjectConfigCarriesNoLocalPath(t *testing.T) {
 		t.Fatalf("projectLevelSpec = %v", got.Args)
 	}
 }
+
+// A desktop client does not start from a shell, so a bare `graphlume` in its
+// user-level entry is not found when its PATH lacks the folder of the binary.
+func TestGUIClientEntryUsesAbsolutePath(t *testing.T) {
+	home := isolateHome(t)
+	root := t.TempDir()
+	shim := "/opt/homebrew/bin/graphlume"
+	old := ownExecutable
+	ownExecutable = func() (string, error) { return shim, nil }
+	t.Cleanup(func() { ownExecutable = old })
+
+	results, err := installClients(home, root, testSpec, true, false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gui := map[string]bool{"Claude Desktop": true, "Antigravity": true, "LM Studio": true, "Goose": true, "Junie (JetBrains)": true}
+	seen := 0
+	for _, r := range results {
+		b, err := os.ReadFile(r.Path)
+		if err != nil || r.Action == "manual" || r.Action == "skipped" {
+			continue
+		}
+		text := string(b)
+		switch {
+		case gui[r.Client]:
+			seen++
+			if !strings.Contains(text, shim) {
+				t.Errorf("%s: entry does not name %s:\n%s", r.Client, shim, text)
+			}
+		case r.Client == "Cursor":
+			if strings.Contains(text, shim) || !strings.Contains(text, `"graphlume"`) {
+				t.Errorf("Cursor (a terminal-started client) must keep the bare name:\n%s", text)
+			}
+		}
+	}
+	if seen != len(gui) {
+		t.Errorf("checked %d GUI clients, want %d", seen, len(gui))
+	}
+}

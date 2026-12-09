@@ -334,6 +334,9 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 			entry = projectLevelSpec(spec, root)
 		} else {
 			entry = userLevelSpec(spec, root)
+			if c.GUI {
+				entry.Command = guiCommand(entry.Command)
+			}
 		}
 		merged, err := mergeClientConfig(c, existing, entry)
 		if err != nil {
@@ -564,6 +567,33 @@ func userLevelSpec(spec agentServerSpec, root string) agentServerSpec {
 		out.Args = append(out.Args, a)
 	}
 	return out
+}
+
+// ownExecutable is this program's path, a variable so a test can name one.
+var ownExecutable = os.Executable
+
+// guiCommand is the command a desktop client's entry runs. Such a client does
+// not start from a shell, so a bare "graphlume" is found only if its own PATH
+// holds the folder the binary is in, which it usually does not. The path of
+// this binary is written instead: the package manager's stable shim when it
+// is one (the rule git hooks follow), so an upgrade does not break it. A
+// command that is already a path is kept.
+func guiCommand(command string) string {
+	if filepath.IsAbs(command) {
+		return command
+	}
+	exe, err := ownExecutable()
+	if err != nil {
+		return command
+	}
+	home, _ := os.UserHomeDir()
+	if isStableShimPath(exe, home) {
+		return exe
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved
+	}
+	return exe
 }
 
 // projectLevelSpec is the entry for a config inside the project (.mcp.json,

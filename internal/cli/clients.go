@@ -59,7 +59,11 @@ type mcpClient struct {
 	// OnlyIfExists: update this file when it is already there, never create
 	// it. Used for paths a client has moved away from.
 	OnlyIfExists bool
-	Docs         string
+	// GUI: a desktop app, started by the system with its own PATH, which
+	// rarely holds the folder `graphlume` lives in. Its user-level entry
+	// names the executable by absolute path.
+	GUI  bool
+	Docs string
 }
 
 // manualClient is an agent whose MCP config is set through its own CLI or UI,
@@ -164,9 +168,9 @@ func mcpClients(home, root string) []mcpClient {
 	clients := []mcpClient{
 		{Name: "Amp", Path: filepath.Join(cfg, "amp", "settings.json"), Format: fmtJSONMap, Key: "amp.mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"amp"}, Docs: "https://ampcode.com/docs/customize/mcp"},
-		{Name: "Antigravity", Path: filepath.Join(home, ".gemini", "config", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+		{Name: "Antigravity", GUI: true, Path: filepath.Join(home, ".gemini", "config", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".gemini", "config"), filepath.Join(home, ".gemini", "antigravity")}, Docs: "https://antigravity.google/docs/mcp"},
-		{Name: "Antigravity (earlier path)", Path: filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+		{Name: "Antigravity (earlier path)", GUI: true, Path: filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			OnlyIfExists: true, Docs: "https://antigravity.google/docs/mcp"},
 		{Name: "Augment (Auggie)", Path: filepath.Join(home, ".augment", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"auggie"}, Docs: "https://docs.augmentcode.com/cli/integrations"},
@@ -174,7 +178,7 @@ func mcpClients(home, root string) []mcpClient {
 			DetectDirs: []string{filepath.Join(home, ".claude")}, DetectBins: []string{"claude"}, Docs: "https://code.claude.com/docs/en/mcp"},
 		{Name: "Claude Code (this project)", Path: filepath.Join(root, ".mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(root, ".claude"), filepath.Join(root, ".mcp.json"), filepath.Join(home, ".claude")}, DetectBins: []string{"claude"}, Docs: "https://code.claude.com/docs/en/mcp"},
-		{Name: "Claude Desktop", Path: claudeDesktopPath(home), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+		{Name: "Claude Desktop", GUI: true, Path: claudeDesktopPath(home), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			Docs: "https://modelcontextprotocol.io/docs/develop/connect-local-servers"},
 		{Name: "Cline CLI", Path: filepath.Join(home, ".cline", "data", "settings", "cline_mcp_settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".cline")}, DetectBins: []string{"cline"}, Docs: "https://docs.cline.bot/mcp/configuring-mcp-servers"},
@@ -198,9 +202,9 @@ func mcpClients(home, root string) []mcpClient {
 			DetectDirs: []string{filepath.Join(home, ".factory")}, DetectBins: []string{"droid"}, Docs: "https://docs.factory.com/cli/configuration/mcp"},
 		{Name: "Gemini CLI", Path: filepath.Join(home, ".gemini", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"gemini"}, Docs: "https://geminicli.com/docs/tools/mcp-server/"},
-		{Name: "Goose", Path: gooseFile, Format: fmtGooseYAML,
+		{Name: "Goose", GUI: true, Path: gooseFile, Format: fmtGooseYAML,
 			DetectBins: []string{"goose"}, Docs: "https://goose-docs.ai/docs/guides/config-files"},
-		{Name: "Junie (JetBrains)", Path: filepath.Join(home, ".junie", "mcp", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+		{Name: "Junie (JetBrains)", GUI: true, Path: filepath.Join(home, ".junie", "mcp", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".junie")}, Docs: "https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html"},
 		{Name: "Kilo Code", Path: filepath.Join(cfg, "kilo", "kilo.json"), Format: fmtJSONMap, Key: "mcp", Entry: kiloEntry,
 			DetectBins: []string{"kilo"}, Docs: "https://kilo.ai/docs/features/mcp/using-mcp-in-kilo-code"},
@@ -208,7 +212,7 @@ func mcpClients(home, root string) []mcpClient {
 			DetectDirs: []string{kimiHome(home)}, Docs: "https://www.kimi.com/code/docs/en/kimi-code-cli/customization/mcp.html"},
 		{Name: "Kiro", Path: filepath.Join(home, ".kiro", "settings", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".kiro")}, DetectBins: []string{"kiro-cli"}, Docs: "https://kiro.dev/docs/mcp/configuration/"},
-		{Name: "LM Studio", Path: filepath.Join(home, ".lmstudio", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
+		{Name: "LM Studio", GUI: true, Path: filepath.Join(home, ".lmstudio", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".lmstudio")}, Docs: "https://lmstudio.ai/docs/app/mcp"},
 		{Name: "mcphub.nvim (Neovim: avante, CodeCompanion)", Path: filepath.Join(cfg, "mcphub", "servers.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(cfg, "mcphub")}, Docs: "https://ravitemer.github.io/mcphub.nvim/mcp/servers_json.html"},
