@@ -33,9 +33,12 @@ export function isAbort(err) {
   return !!err && (err.name === 'AbortError' || err.code === 20);
 }
 
-const TOOL_BASE = '/api/v1/tools/';
-const CAPS_URL = '/api/v1/studio/capabilities';
-const REVISION_URL = '/api/v1/studio/revision';
+// Studio is served at the server's root, or under a hub project at /p/<id>/studio/. In the second case
+// every request goes to the same prefix, so it reaches that project's Studio and not the hub's own routes.
+export const BASE = ((globalThis.location && globalThis.location.pathname) || '').match(/^\/p\/[^/]+\/studio(?=\/)/)?.[0] ?? '';
+const TOOL_BASE = BASE + '/api/v1/tools/';
+const CAPS_URL = BASE + '/api/v1/studio/capabilities';
+const REVISION_URL = BASE + '/api/v1/studio/revision';
 
 // ---- route scope: every request is cancelled when the route changes -------------------------
 

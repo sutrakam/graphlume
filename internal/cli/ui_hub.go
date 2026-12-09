@@ -351,7 +351,7 @@ func portalRuntime(parent *Global) uihub.Builder {
 		cached := answercache.Cached(life, api, portalRevision(pg.DBPath(), pg.Config().RepoRoot), func(c stdctx.Context) {
 			srv.PrewarmIndex(c)
 		}, portalOpening)
-		return cached, func() {
+		return withStudio(cached, Version), func() {
 			stop()
 			_ = inv.Close()
 			closeServer()

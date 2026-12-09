@@ -171,3 +171,7 @@ Content-Type: application/json
 - A handler that panics after its answer started has the response aborted rather than an error appended to a partial body.
 - The page keys the answers it keeps across pages on the `X-Graphlume-Revision` header of the server's answer cache (the index file, its write-ahead log, the project configuration and HEAD), so an incremental `graphlume index`, which keeps the index revision, still refreshes them.
 - Every other hub error keeps its current shape.
+
+## Studio under the hub
+
+The hub also serves Studio, read-only, at `/p/<id>/studio/`. It is the project's own runtime that answers (a second route inside the runtime handler), so Studio uses the hub's token and session cookie, the same 409 answers and the same runtime pool. Studio stays an unexported in-tree package; it is not part of the public export.
