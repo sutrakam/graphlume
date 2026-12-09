@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -65,8 +66,31 @@ const upgradeBatchTable = `
 		b_line       INTEGER NOT NULL,
 		b_col        INTEGER NOT NULL,
 		b_source     TEXT    NOT NULL,
-		b_detail     TEXT    NOT NULL
+		b_detail     TEXT    NOT NULL,
+		-- The ids edges stores (migration 0031), set by upgradeResolveSQL.
+		b_kind_id    INTEGER,
+		b_source_id  INTEGER,
+		b_file_id    INTEGER,
+		b_path       TEXT
 	)`
+
+// upgradeNamesSQL adds the batch's new kinds and sources to their tables, and
+// upgradeResolveSQL (one parameter: the run) turns the batch's names and
+// paths into the ids edges stores.
+var (
+	upgradeNamesSQL = []string{
+		`INSERT INTO edge_kinds (name) SELECT DISTINCT b_kind FROM temp.upgrade_batch
+		  WHERE b_kind <> '' AND b_kind NOT IN (SELECT name FROM edge_kinds)`,
+		`INSERT INTO edge_sources (name) SELECT DISTINCT b_source FROM temp.upgrade_batch
+		  WHERE b_source <> '' AND b_source NOT IN (SELECT name FROM edge_sources)`,
+	}
+	upgradeResolveSQL = `
+	UPDATE temp.upgrade_batch
+	   SET b_kind_id   = ` + store.KindID("b_kind") + `,
+	       b_source_id = ` + store.SourceID("b_source") + `,
+	       b_file_id   = ` + store.EvidenceFileID("?1", "b_file") + `,
+	       b_path      = ` + store.EvidencePath("?1", "b_file")
+)
 
 // upgradeInsertSQL adds the batch's relationships the edges table does not
 // hold, offering every edge in batch order exactly as one INSERT OR IGNORE per
@@ -76,9 +100,9 @@ const upgradeBatchTable = `
 // upgradeBatchSQL.
 const upgradeInsertSQL = `
 	INSERT OR IGNORE INTO edges
-		(index_run_id, src_id, dst_id, kind, confidence,
-		 evidence_file, evidence_line, evidence_col, source, detail)
-	SELECT ?, b_src, b_dst, b_kind, b_confidence, b_file, b_line, b_col, b_source, b_detail
+		(index_run_id, src_id, dst_id, kind_id, confidence,
+		 evidence_file_id, evidence_path, evidence_line, evidence_col, source_id, detail)
+	SELECT ?, b_src, b_dst, b_kind_id, b_confidence, b_file_id, b_path, b_line, b_col, b_source_id, b_detail
 	  FROM temp.upgrade_batch
 	 ORDER BY seq`
 
@@ -96,21 +120,21 @@ const upgradeInsertSQL = `
 // overwriting the original claim with an intermediate one; no path produces
 // that today, since exact is the ceiling and only the importer upgrades, but a
 // history column that can be silently rewritten is not a history column.
-const upgradeBatchSQL = `
+var upgradeBatchSQL = `
 	UPDATE edges
 	   SET prior_confidence = CASE WHEN prior_confidence = '' THEN confidence
 	                               ELSE prior_confidence END,
-	       prior_source     = CASE WHEN prior_confidence = '' THEN source
+	       prior_source     = CASE WHEN prior_confidence = '' THEN ` + store.EdgeSourceName("edges") + `
 	                               ELSE prior_source END,
 	       prior_detail     = CASE WHEN prior_confidence = '' THEN COALESCE(detail, '')
 	                               ELSE prior_detail END,
 	       confidence   = b_confidence,
-	       source       = b_source,
+	       source_id    = b_source_id,
 	       detail       = b_detail,
 	       evidence_col = b_col
 	  FROM temp.upgrade_batch
-	 WHERE b_round = ? AND index_run_id = ? AND src_id = b_src AND dst_id = b_dst AND kind = b_kind
-	   AND evidence_file = b_file AND evidence_line = b_line
+	 WHERE b_round = ? AND index_run_id = ? AND src_id = b_src AND dst_id = b_dst AND kind_id = b_kind_id
+	   AND evidence_file_id IS b_file_id AND evidence_path IS b_path AND evidence_line = b_line
 	   AND ` + rankOfIncoming + ` > ` + rankOfStored
 
 // UpgradeEdges writes edges into an existing run, replacing weaker facts about
@@ -217,6 +241,14 @@ func (r *Registry) UpgradeEdges(ctx context.Context, runID int64, edges []model.
 		}
 	}
 
+	for _, q := range upgradeNamesSQL {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return st, fmt.Errorf("registry: upgrade edges: record names: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, upgradeResolveSQL, runID); err != nil {
+		return st, fmt.Errorf("registry: upgrade edges: resolve ids: %w", err)
+	}
 	res, err := tx.ExecContext(ctx, upgradeInsertSQL, runID)
 	if err != nil {
 		return st, fmt.Errorf("registry: upgrade edges: insert: %w", err)

@@ -181,7 +181,9 @@ var oracleSections = []oracleSection{
 	{name: "symbols", table: "symbols", owner: "file_id",
 		cols: oc("file:file_id", "fqn", "start_line", "start_col", "kind", "name", "end_line", "end_col",
 			"signature", "doc", "exported", "confidence", "source", "param_count", "return_type", "flags")},
-	{name: "edges", table: "edges", owner: "evidence_file",
+	// edges_v: the edge rows with their kind, source and evidence file as
+	// text (migration 0031), so the digest does not depend on lookup ids.
+	{name: "edges", table: "edges_v", owner: "evidence_file", covers: []string{"edges", "edge_kinds", "edge_sources"},
 		cols: oc("sym:src_id", "sym:dst_id", "kind", "confidence", "evidence_file", "evidence_line", "evidence_col", "source", "detail")},
 	{name: "references", table: "symbol_references", owner: "file_id",
 		cols: oc("file:file_id", "name", "kind", "receiver", "receiver_kind", "start_line", "start_col", "end_line", "end_col",
@@ -217,7 +219,7 @@ var oracleSections = []oracleSection{
 		 ORDER BY 1, 2, 3, 4`},
 
 	// Derived: recomputed summaries and provenance.
-	{name: "edge_priors", table: "edges", derived: true, owner: "evidence_file",
+	{name: "edge_priors", table: "edges_v", derived: true, owner: "evidence_file",
 		cols: oc("sym:src_id", "sym:dst_id", "kind", "evidence_file", "evidence_line", "evidence_col", "prior_confidence", "prior_source", "prior_detail")},
 	// edge_withdrawals records heuristic edges withdrawn by a compiler index for
 	// accuracy/precision reporting, so it is provenance like edge_priors.
@@ -356,7 +358,7 @@ func oracleScan(ctx context.Context, q queryer, sec oracleSection, runID int64, 
 	for _, t := range tables {
 		var n int
 		if err := q.QueryRowContext(ctx,
-			`SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?`, t).Scan(&n); err != nil {
+			`SELECT count(*) FROM sqlite_schema WHERE type IN ('table', 'view') AND name = ?`, t).Scan(&n); err != nil {
 			return fmt.Errorf("registry: oracle %s: %w", sec.name, err)
 		}
 		if n == 0 {

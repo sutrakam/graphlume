@@ -234,9 +234,10 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 
 	line := 0
 	bulk(tb, db, `
-		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
-		                   evidence_file, evidence_line, evidence_col, source)
-		VALUES (?,?,?,?,?,'bench.go',?,0,'source_code')`,
+		INSERT INTO edges (index_run_id, src_id, dst_id, kind_id, confidence,
+		                   evidence_file_id, evidence_path, evidence_line, evidence_col, source_id)
+		VALUES (?1,?2,?3,`+store.KindID("?4")+`,?5,`+store.EvidenceFileID("?1", "'bench.go'")+`,
+		        `+store.EvidencePath("?1", "'bench.go'")+`,?6,0,`+store.SourceID("'source_code'")+`)`,
 		func(emit func(...any)) {
 			for src := 1; src <= spec.Symbols; src++ {
 				for k := 0; k < spec.LocalFan; k++ {
@@ -289,7 +290,7 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 	seedText(tb, db, spec, paths, fileIDs)
 
 	if err := db.QueryRowContext(ctx,
-		`SELECT count(*) FROM edges WHERE index_run_id = ?`, runID).Scan(&info.Edges); err != nil {
+		`SELECT count(*) FROM edges_v WHERE index_run_id = ?`, runID).Scan(&info.Edges); err != nil {
 		tb.Fatalf("count edges: %v", err)
 	}
 
@@ -381,9 +382,10 @@ func seedEntries(tb testing.TB, db *store.DB, runID int64, spec SyntheticSpec, p
 		})
 	callers := 0
 	bulk(tb, db, `
-		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
-		                   evidence_file, evidence_line, evidence_col, source)
-		VALUES (?,?,?,?,'high','bench.go',1,0,'source_code')`,
+		INSERT INTO edges (index_run_id, src_id, dst_id, kind_id, confidence,
+		                   evidence_file_id, evidence_path, evidence_line, evidence_col, source_id)
+		VALUES (?1,?2,?3,`+store.KindID("?4")+`,'high',`+store.EvidenceFileID("?1", "'bench.go'")+`,
+		        `+store.EvidencePath("?1", "'bench.go'")+`,1,0,`+store.SourceID("'source_code'")+`)`,
 		func(emit func(...any)) {
 			step := max(spec.Symbols/spec.Entries, 1)
 			for e := 1; e <= spec.Entries; e++ {
@@ -421,11 +423,11 @@ func dropEdgeIndexes(tb testing.TB, db *store.DB) {
 
 func createEdgeIndexes(tb testing.TB, db *store.DB) {
 	tb.Helper()
-	// Byte-identical to migration 0012. If that ever diverges, the benchmark is
+	// Byte-identical to migration 0031. If that ever diverges, the benchmark is
 	// measuring a schema production does not have.
 	for _, s := range []string{
-		`CREATE INDEX idx_edges_src  ON edges (src_id, kind, index_run_id)`,
-		`CREATE INDEX idx_edges_dst  ON edges (dst_id, kind, index_run_id)`,
+		`CREATE INDEX idx_edges_src ON edges (src_id, kind_id, index_run_id)`,
+		`CREATE INDEX idx_edges_dst ON edges (dst_id, kind_id, index_run_id)`,
 	} {
 		if _, err := db.Writer().ExecContext(context.Background(), s); err != nil {
 			tb.Fatalf("create index: %v", err)

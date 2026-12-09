@@ -152,7 +152,7 @@ func receiverEdgesAt(t *testing.T, db *sql.DB, m receiverMarker) []receiverEdge 
 	t.Helper()
 	rows, err := db.Query(`
 		SELECT e.kind, e.confidence, f.path, s.start_line, COALESCE(e.detail, '')
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		  JOIN files f ON f.id = s.file_id
 		 WHERE e.source = 'source_code'
@@ -269,14 +269,14 @@ func TestReceiverFixtureBindsNothingWrongly(t *testing.T) {
 	//
 	// A CALLS edge points at something callable.
 	if n := scalar(t, db, `
-		SELECT COUNT(*) FROM edges e JOIN symbols s ON s.id = e.dst_id
+		SELECT COUNT(*) FROM edges_v e JOIN symbols s ON s.id = e.dst_id
 		 WHERE e.kind = 'CALLS' AND e.source = 'source_code' AND s.kind NOT IN ('function', 'method')
 		   AND NOT (s.kind = 'variable' AND COALESCE(e.detail, '') LIKE '%the object is called%')`); n != 0 {
 		t.Errorf("%d CALLS edge(s) point at something that is not a function or a method", n)
 	}
 	// An INSTANTIATES edge points at a type.
 	if n := scalar(t, db, `
-		SELECT COUNT(*) FROM edges e JOIN symbols s ON s.id = e.dst_id
+		SELECT COUNT(*) FROM edges_v e JOIN symbols s ON s.id = e.dst_id
 		 WHERE e.kind = 'INSTANTIATES' AND s.kind <> 'class'`); n != 0 {
 		t.Errorf("%d INSTANTIATES edge(s) point at something that is not a type", n)
 	}
@@ -284,7 +284,7 @@ func TestReceiverFixtureBindsNothingWrongly(t *testing.T) {
 	// together; nothing else in this fixture does.
 	rows, err := db.Query(`
 		SELECT sf.path, sf.language, df.path, df.language
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols ss ON ss.id = e.src_id JOIN files sf ON sf.id = ss.file_id
 		  JOIN symbols ds ON ds.id = e.dst_id JOIN files df ON df.id = ds.file_id
 		 WHERE e.source = 'source_code' AND e.kind IN ('CALLS', 'INSTANTIATES')
@@ -328,7 +328,7 @@ func checkHierarchyMarker(t *testing.T, db *sql.DB, defs map[string]receiverDef,
 	}
 	rows, err := db.Query(`
 		SELECT e.kind, f.path, s.start_line
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		  JOIN files f ON f.id = s.file_id
 		 WHERE e.source = 'source_code' AND e.kind IN ('EXTENDS', 'IMPLEMENTS')

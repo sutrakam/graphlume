@@ -32,7 +32,7 @@ func TestALombokGetterIsNotBoundToAnotherClass(t *testing.T) {
 	if out, err := run(t, root, "resolve", "--accuracy", "fast"); err != nil {
 		t.Fatalf("resolve: %v\n%s", err, out)
 	}
-	out, err := run(t, root, "query", `SELECT d.fqn AS target, e.confidence AS conf FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id WHERE e.index_run_id = :run AND d.name = 'getName' AND s.name = 'run'`)
+	out, err := run(t, root, "query", `SELECT d.fqn AS target, e.confidence AS conf FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id WHERE e.index_run_id = :run AND d.name = 'getName' AND s.name = 'run'`)
 	if err != nil {
 		t.Fatalf("query: %v\n%s", err, out)
 	}

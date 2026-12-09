@@ -512,7 +512,7 @@ func readBoundaries(t *testing.T, path string) (order []string, count map[string
 // tables, which have no foreign keys.
 var crashOrphanChecks = []struct{ name, query string }{
 	{"edges to a missing symbol or one in another run", `
-		SELECT count(*) FROM edges e
+		SELECT count(*) FROM edges_v e
 		 WHERE NOT EXISTS (SELECT 1 FROM symbols s WHERE s.id = e.src_id AND s.index_run_id = e.index_run_id)
 		    OR NOT EXISTS (SELECT 1 FROM symbols s WHERE s.id = e.dst_id AND s.index_run_id = e.index_run_id)`},
 	{"symbols without a file in their run", `

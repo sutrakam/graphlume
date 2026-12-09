@@ -248,7 +248,7 @@ func countExactEdge(t *testing.T, f nativeFixture, src, dst int64) int {
 	t.Helper()
 	var n int
 	if err := f.db.QueryRowContext(context.Background(), `
-		SELECT count(*) FROM edges WHERE index_run_id = ? AND src_id = ? AND dst_id = ?
+		SELECT count(*) FROM edges_v WHERE index_run_id = ? AND src_id = ? AND dst_id = ?
 		   AND confidence = 'exact' AND source = 'compiler'`, f.runID, src, dst).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

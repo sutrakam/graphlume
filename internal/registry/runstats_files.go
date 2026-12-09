@@ -165,7 +165,7 @@ func scanFileFigures(ctx context.Context, q queryer, parallel bool, runID int64,
 			rows, err := q.QueryContext(ctx, `SELECT s.file_id,
 			                                         CASE WHEN e.kind IN ('IMPLEMENTS','EXTENDS') THEN 1 ELSE 0 END,
 			                                         COUNT(*)
-			                                    FROM edges e JOIN symbols s ON s.id = e.src_id
+			                                    FROM edges_v e JOIN symbols s ON s.id = e.src_id
 			                                   WHERE e.index_run_id = ? AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')`+w+`
 			                                   GROUP BY 1, 2`, append([]any{runID}, wargs...)...)
 			if err != nil {

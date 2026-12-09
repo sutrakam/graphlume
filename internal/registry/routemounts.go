@@ -442,14 +442,14 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 		written++
 		if _, err := st.exec(ctx, `
 			INSERT OR IGNORE INTO edges
-				(index_run_id, src_id, dst_id, kind, confidence,
-				 evidence_file, evidence_line, source, detail)
-			SELECT index_run_id, ?, dst_id, kind,
+				(index_run_id, src_id, dst_id, kind_id, confidence,
+				 evidence_file_id, evidence_line, source_id, detail)
+			SELECT index_run_id, ?, dst_id, kind_id,
 			       CASE WHEN confidence IN ('exact', 'high') AND ? = 'medium' THEN 'medium' ELSE confidence END,
-			       ?, ?, source, detail
+			       ?, ?, source_id, detail
 			  FROM edges
 			 WHERE index_run_id = ? AND src_id = ? AND confidence <> 'exact'`,
-			newID, string(e.Confidence), e.Path, e.Line, runID, e.Template); err != nil {
+			newID, string(e.Confidence), id, e.Line, runID, e.Template); err != nil {
 			return 0, fmt.Errorf("registry: derived endpoint %s: edges: %w", e.FQN, err)
 		}
 	}

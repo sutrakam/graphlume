@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sort"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // The compiler adjudication: every call site whose correct target is known,
@@ -229,15 +231,15 @@ const rankOf = `(CASE h.confidence WHEN 'exact' THEN 0 WHEN 'high' THEN 1
 //     materialise every edge of the run; this shape keeps both probes on
 //     indexes (idx_edges_evidence, and edge_withdrawals' primary key), and
 //     the only extra plan step is the scan of pairs itself.
-const accuracyCTE = `
+var accuracyCTE = `
 WITH unambiguous AS (
-    SELECT evidence_file AS f, evidence_line AS l, MIN(dst_id) AS dst
+    SELECT evidence_file_id AS fid, evidence_line AS l, MIN(dst_id) AS dst
       FROM edges
-     WHERE index_run_id = ? AND source = 'compiler'
-     GROUP BY evidence_file, evidence_line
+     WHERE index_run_id = ? AND source_id = ` + compilerSourceID + ` AND evidence_file_id IS NOT NULL
+     GROUP BY evidence_file_id, evidence_line
     HAVING COUNT(DISTINCT dst_id) = 1),
 truth AS (
-    SELECT u.f, u.l, COALESCE(NULLIF(fl.language, ''), 'unknown') AS lang, u.dst,
+    SELECT fl.path AS f, fl.id AS fid, u.l, COALESCE(NULLIF(fl.language, ''), 'unknown') AS lang, u.dst,
            ts.name AS name
       -- CROSS JOIN and INDEXED BY pin the plan TestAccuracyQuery* asserts: the run's
       -- files drive, the call sites are found by an automatic index, and each is
@@ -245,18 +247,18 @@ truth AS (
       -- a covering index on the reference's NAME (idx_refs_name_binding) and
       -- reorders the join with it.
       FROM files fl
-     CROSS JOIN unambiguous u ON fl.path = u.f AND fl.index_run_id = ?
+     CROSS JOIN unambiguous u ON fl.id = u.fid AND fl.index_run_id = ?
      CROSS JOIN symbols ts ON ts.id = u.dst
      WHERE EXISTS (SELECT 1 FROM symbol_references r INDEXED BY idx_refs_file_line
                     WHERE r.file_id = fl.id AND r.start_line = u.l
                       AND r.index_run_id = ? AND r.kind LIKE '%call%'
                       AND r.start_line > 0 AND r.name = ts.name)),
 heur AS (
-    SELECT e.evidence_file AS f, e.evidence_line AS l, e.dst_id, e.kind AS ekind,
+    SELECT e.evidence_file_id AS fid, e.evidence_line AS l, e.dst_id, ` + store.EdgeKindName("e") + ` AS ekind,
            ` + resolverConfidence + ` AS confidence
       FROM edges e
-     WHERE e.index_run_id = ? AND e.kind IN ('CALLS', 'INSTANTIATES')
-       AND ` + resolverSource + ` = 'source_code'),
+     WHERE e.index_run_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS', 'INSTANTIATES'))
+       AND ` + resolverSourceOfEdge + ` = 'source_code'),
 withdrawn AS (
     SELECT w.evidence_file AS f, w.evidence_line AS l, w.dst_id, w.kind AS ekind, w.confidence AS confidence
       FROM edge_withdrawals w
@@ -267,7 +269,7 @@ pairs AS (
            (CASE WHEN h.confidence IS NULL THEN NULL ELSE ` + rankOf + ` END) AS any_rank,
            (CASE WHEN ` + sameAnswer + ` THEN ` + rankOf + ` ELSE NULL END) AS hit_rank
       FROM truth t
-      LEFT JOIN heur h ON h.f = t.f AND h.l = t.l
+      LEFT JOIN heur h ON h.fid = t.fid AND h.l = t.l
                       AND (SELECT hs.name FROM symbols hs WHERE hs.id = h.dst_id) = t.name
     UNION ALL
     SELECT t.f, t.l, t.lang,
@@ -415,18 +417,18 @@ func (r *Registry) accuracyCoverage(ctx context.Context, runID int64) (AccuracyC
 		query string
 	}{
 		{&cov.HeuristicEdges, `SELECT
-		     (SELECT COUNT(*) FROM edges e
+		     (SELECT COUNT(*) FROM edges_v e
 		       WHERE e.index_run_id = ?1 AND e.kind IN ('CALLS', 'INSTANTIATES')
 		         AND ` + resolverSource + ` = 'source_code')
 		   + (SELECT COUNT(*) FROM edge_withdrawals w
 		       WHERE w.index_run_id = ?1 AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code')`},
-		{&cov.CompilerFacts, `SELECT COUNT(*) FROM edges
+		{&cov.CompilerFacts, `SELECT COUNT(*) FROM edges_v
 		   WHERE index_run_id = ? AND source = 'compiler'`},
 		{&cov.UnambiguousLines, `SELECT COUNT(*) FROM (
-		     SELECT 1 FROM edges WHERE index_run_id = ? AND source = 'compiler'
+		     SELECT 1 FROM edges_v WHERE index_run_id = ? AND source = 'compiler'
 		      GROUP BY evidence_file, evidence_line HAVING COUNT(DISTINCT dst_id) = 1)`},
 		{&cov.AmbiguousLines, `SELECT COUNT(*) FROM (
-		     SELECT 1 FROM edges WHERE index_run_id = ? AND source = 'compiler'
+		     SELECT 1 FROM edges_v WHERE index_run_id = ? AND source = 'compiler'
 		      GROUP BY evidence_file, evidence_line HAVING COUNT(DISTINCT dst_id) > 1)`},
 		{&cov.ParsedCallSites, `SELECT COUNT(*) FROM (
 		     SELECT DISTINCT file_id, start_line FROM symbol_references
@@ -474,7 +476,7 @@ func (r *Registry) accuracyLanguages(ctx context.Context, runID int64) ([]Langua
 		         SUM(CASE WHEN ` + resolverSource + ` = 'source_code'
 		                   AND e.kind IN ('CALLS', 'INSTANTIATES') THEN 1 ELSE 0 END),
 		         SUM(CASE WHEN e.source = 'compiler' THEN 1 ELSE 0 END)
-		    FROM edges e
+		    FROM edges_v e
 		    JOIN symbols s ON s.id = e.src_id
 		    JOIN files f ON f.id = s.file_id
 		   WHERE e.index_run_id = ?

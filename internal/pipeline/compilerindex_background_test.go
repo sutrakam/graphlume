@@ -45,7 +45,7 @@ func TestBackgroundImportSkipsFilesChangedWhileIndexing(t *testing.T) {
 		t.Errorf("a changed file's compiler facts were imported: %+v", out.Steps[0].Import)
 	}
 	var exact int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges WHERE confidence = ?`, string(model.ConfidenceExact)).Scan(&exact); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges_v WHERE confidence = ?`, string(model.ConfidenceExact)).Scan(&exact); err != nil {
 		t.Fatal(err)
 	}
 	if exact != 0 {
@@ -86,7 +86,7 @@ func TestBackgroundImportStopsWhenTheLockIsNotTaken(t *testing.T) {
 		t.Fatalf("err = %v, want the lock error", out.Err)
 	}
 	var n int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges WHERE source = 'compiler'`).Scan(&n); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges_v WHERE source = 'compiler'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {

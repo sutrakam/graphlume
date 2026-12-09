@@ -19,7 +19,7 @@ func (h *harness) compilerEdgesIn() []string {
 	h.t.Helper()
 	rows, err := h.db.QueryContext(context.Background(), `
 		SELECT e.evidence_file || ' ' || s.name || ' -> ' || d.name
-		  FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
+		  FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
 		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.detail = 'go/types (built in)'
 		 ORDER BY 1`, h.runID)
 	if err != nil {

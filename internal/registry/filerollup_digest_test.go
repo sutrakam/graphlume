@@ -14,7 +14,7 @@ import (
 func (d *depRun) reresolveC(edges ...model.Edge) {
 	d.t.Helper()
 	ctx := context.Background()
-	if _, err := d.db.ExecContext(ctx, `DELETE FROM edges WHERE index_run_id = ? AND src_id = ?`, d.run, d.sym["C"]); err != nil {
+	if _, err := d.db.ExecContext(ctx, `DELETE FROM edges_v WHERE index_run_id = ? AND src_id = ?`, d.run, d.sym["C"]); err != nil {
 		d.t.Fatal(err)
 	}
 	if _, err := d.r.AddResolvedEdges(ctx, d.run, edges); err != nil {

@@ -445,7 +445,7 @@ func TestUnreferencedSymbolsInIsThePlainFormRestrictedToTheDirectory(t *testing.
 	}
 
 	// A write clears the stored count with the rest of the figures.
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM edges`); err != nil {
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM edges_v`); err != nil {
 		t.Fatal(err)
 	}
 	if _, stored, _ := r.StoredUnreferencedCount(ctx, runID); stored {

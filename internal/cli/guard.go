@@ -256,7 +256,7 @@ func checkIndexBlastRadius(ctx context.Context, dbPath string, modifiedFiles map
 			}
 			var inDeg int
 			_ = db.QueryRowContext(ctx, `
-				SELECT COUNT(DISTINCT src_symbol_id) FROM edges
+				SELECT COUNT(DISTINCT src_symbol_id) FROM edges_v
 				WHERE index_run_id = ? AND dst_symbol_id = ? AND kind = 'CALLS'`,
 				run.ID, id,
 			).Scan(&inDeg)

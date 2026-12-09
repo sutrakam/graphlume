@@ -56,7 +56,7 @@ const fileLinksSQL = `
 	  CROSS JOIN symbols ss ON ss.id = e.src_id
 	  CROSS JOIN symbols ds ON ds.id = e.dst_id
 	 WHERE e.index_run_id = ?
-	   AND e.kind NOT IN ('CONTAINS', 'DOCUMENTS')
+	   AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN ('CONTAINS', 'DOCUMENTS'))
 	   AND ss.file_id <> ds.file_id
 	 GROUP BY ss.file_id, ds.file_id, e.confidence
 	 ORDER BY ss.file_id, ds.file_id, e.confidence`

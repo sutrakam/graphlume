@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // EdgeKey identifies an edge the way the edges table's unique constraint does.
@@ -116,7 +118,7 @@ func retractCandidatesSQL(scoped bool) string {
 	q := `
 		SELECT e.id, e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line, e.prior_confidence,
 		       COALESCE(e.detail, ''), COALESCE(df.path, '')
-		  FROM edges e
+		  FROM edges_v e
 		  LEFT JOIN symbols ds ON ds.id = e.dst_id
 		  LEFT JOIN files df ON df.id = ds.file_id
 		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND ` + detailIs("e.detail")
@@ -264,7 +266,7 @@ func (r *Registry) retractStale(ctx context.Context, runID int64, detail string,
 		}
 		if restore == nil {
 			if restore, err = tx.PrepareContext(ctx, `
-				UPDATE edges SET confidence = prior_confidence, source = prior_source,
+				UPDATE edges SET confidence = prior_confidence, source_id = `+store.SourceID("prior_source")+`,
 				       detail = CASE WHEN prior_detail <> '' THEN prior_detail
 				                     ELSE 'restored: the compiler pass no longer proves this edge' END,
 				       prior_confidence = '', prior_source = '', prior_detail = ''

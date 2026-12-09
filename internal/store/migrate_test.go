@@ -218,7 +218,7 @@ func TestExactRequiresCompilerSource(t *testing.T) {
 	seedRunFileSymbols(t, db.DB)
 
 	_, err = db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'exact', 'inferred')`)
 	if err == nil {
 		t.Fatal("SQL CHECK allowed confidence=exact with source=inferred")
@@ -226,7 +226,7 @@ func TestExactRequiresCompilerSource(t *testing.T) {
 	t.Logf("correctly rejected by CHECK: %v", err)
 
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'exact', 'compiler')`); err != nil {
 		t.Fatalf("legitimate exact edge rejected: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestForeignKeysCascade(t *testing.T) {
 
 	seedRunFileSymbols(t, db.DB)
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'high', 'source_code')`); err != nil {
 		t.Fatal(err)
 	}

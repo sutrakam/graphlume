@@ -10,6 +10,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -85,15 +86,20 @@ type Writer struct {
 }
 
 type writerStmts struct {
-	file     *sql.Stmt
-	symbol   *sql.Stmt
-	edge     *sql.Stmt
-	fts      *sql.Stmt
-	ftsMap   *sql.Stmt
-	fileText *sql.Stmt
-	defs     *sql.Stmt
-	ref      *sql.Stmt
-	imp      *sql.Stmt
+	file   *sql.Stmt
+	symbol *sql.Stmt
+	edge   *sql.Stmt
+	fts    *sql.Stmt
+	// Edge kinds and sources by name (migration 0031): a name is added to its
+	// table the first time this transaction writes it.
+	ensureKind   *sql.Stmt
+	ensureSource *sql.Stmt
+	knownNames   map[string]struct{}
+	ftsMap       *sql.Stmt
+	fileText     *sql.Stmt
+	defs         *sql.Stmt
+	ref          *sql.Stmt
+	imp          *sql.Stmt
 }
 
 // batchMaxAge is the age at which a Writer commits a batch that is not yet
@@ -222,6 +228,9 @@ func (w *Writer) AddEdge(ctx context.Context, e *model.Edge) (int64, error) {
 	}
 	if err := w.ensureTx(ctx); err != nil {
 		return 0, err
+	}
+	if err := w.st.ensureEdgeNames(w.rowCtx, string(e.Kind), string(e.Evidence.Source)); err != nil {
+		return 0, w.fail(fmt.Errorf("registry: insert edge %s %d -> %d: %w", e.Kind, e.SrcID, e.DstID, err))
 	}
 	res, err := w.exec(ctx, w.st.edge,
 		w.runID, e.SrcID, e.DstID, string(e.Kind), string(e.Confidence),
@@ -508,6 +517,24 @@ func (w *Writer) fail(err error) error {
 	return err
 }
 
+// ensureEdgeNames adds kind and source to edge_kinds and edge_sources when
+// this transaction has not written them yet.
+func (st *writerStmts) ensureEdgeNames(ctx context.Context, kind, source string) error {
+	for _, n := range [2]struct {
+		key  string
+		stmt *sql.Stmt
+	}{{"k" + kind, st.ensureKind}, {"s" + source, st.ensureSource}} {
+		if _, ok := st.knownNames[n.key]; ok {
+			continue
+		}
+		if _, err := n.stmt.ExecContext(ctx, n.key[1:]); err != nil {
+			return fmt.Errorf("record edge name %q: %w", n.key[1:], err)
+		}
+		st.knownNames[n.key] = struct{}{}
+	}
+	return nil
+}
+
 func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 	var st writerStmts
 	prep := func(dst **sql.Stmt, q string) error {
@@ -533,13 +560,24 @@ func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`); err != nil {
 		return nil, err
 	}
+	// Ten parameters, in the order of the old text columns: run, src, dst,
+	// kind, confidence, evidence file, line, column, source, detail.
 	if err := prep(&st.edge, `
-		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
-		                   evidence_file, evidence_line, evidence_col, source, detail)
-		VALUES (?,?,?,?,?,?,?,?,?,?)
+		INSERT INTO edges (index_run_id, src_id, dst_id, kind_id, confidence,
+		                   evidence_file_id, evidence_path, evidence_line, evidence_col, source_id, detail)
+		VALUES (?1, ?2, ?3, `+store.KindID("?4")+`, ?5,
+		        `+store.EvidenceFileID("?1", "?6")+`, `+store.EvidencePath("?1", "?6")+`,
+		        ?7, ?8, `+store.SourceID("?9")+`, ?10)
 		ON CONFLICT DO NOTHING`); err != nil {
 		return nil, err
 	}
+	if err := prep(&st.ensureKind, store.EnsureEdgeKindSQL); err != nil {
+		return nil, err
+	}
+	if err := prep(&st.ensureSource, store.EnsureEdgeSourceSQL); err != nil {
+		return nil, err
+	}
+	st.knownNames = map[string]struct{}{}
 	if err := prep(&st.fts, `INSERT INTO files_fts (path, content, expanded) VALUES (?,?,?)`); err != nil {
 		return nil, err
 	}

@@ -50,9 +50,9 @@ func distinctPerColumn(col string, n, files, syms int64) int64 {
 	switch col {
 	case "index_run_id":
 		return 1
-	case "kind", "language", "resolution", "confidence", "ref_kind":
+	case "kind", "kind_id", "source_id", "language", "resolution", "confidence", "ref_kind":
 		return 8
-	case "file_id":
+	case "file_id", "evidence_file_id":
 		return files
 	case "src_id", "dst_id", "resolved_symbol_id":
 		return syms

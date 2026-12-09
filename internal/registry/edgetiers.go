@@ -27,7 +27,7 @@ import (
 // not: they are written by other passes and reported on their own lines.
 func (r *Registry) ReferenceEdgeTiers(ctx context.Context, runID int64) (map[model.Confidence]int64, int64, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT confidence, count(*) FROM edges
+		SELECT confidence, count(*) FROM edges_v
 		 WHERE index_run_id = ? AND kind IN (?, ?, ?, ?, ?)
 		 GROUP BY confidence ORDER BY confidence`,
 		runID, string(model.EdgeCalls), string(model.EdgeInstantiates), string(model.EdgeReferences),

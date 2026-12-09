@@ -130,7 +130,7 @@ func (r *Registry) unrecordedMentions(ctx context.Context, runID int64, name str
 	// references listed them, and lowered impact's certainty for it.
 	erows, err := r.db.QueryContext(ctx, `
 		SELECT e.evidence_file, e.evidence_line
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols d ON d.id = e.dst_id
 		 WHERE e.index_run_id = ? AND d.index_run_id = ? AND d.name = ?
 		 LIMIT ?`, runID, runID, name, refLineCap+1)

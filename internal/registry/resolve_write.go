@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -132,6 +133,9 @@ func addResolvedEdgesTx(ctx context.Context, tx *sql.Tx, runID int64, edges []mo
 		}
 	}
 
+	if err := ensureEdgeNames(ctx, tx, edges); err != nil {
+		return 0, err
+	}
 	var inserted int
 	args := make([]any, 0, edgeChunk*edgeCols)
 	insert := func(stmt *sql.Stmt, batch []model.Edge) error {
@@ -201,23 +205,54 @@ const (
 func insertEdgesSQL(n int) string {
 	var b strings.Builder
 	b.Grow(160 + n*24)
-	b.WriteString(`INSERT OR IGNORE INTO edges
-			(index_run_id, src_id, dst_id, kind, confidence,
-			 evidence_file, evidence_line, evidence_col, source, detail)
-		VALUES `)
+	// The rows come in the order of the old text columns and are turned into
+	// ids here (migration 0031); WHERE true keeps ON CONFLICT from parsing as
+	// a join constraint.
+	b.WriteString(`WITH v (r, s, d, k, c, f, l, col, src, det) AS (VALUES `)
 	for i := 0; i < n; i++ {
 		if i > 0 {
 			b.WriteByte(',')
 		}
 		b.WriteString("(?,?,?,?,?,?,?,?,?,?)")
 	}
+	b.WriteString(`)
+		INSERT OR IGNORE INTO edges
+			(index_run_id, src_id, dst_id, kind_id, confidence,
+			 evidence_file_id, evidence_path, evidence_line, evidence_col, source_id, detail)
+		SELECT r, s, d, ` + store.KindID("k") + `, c, ` + store.EvidenceFileID("r", "f") + `, ` +
+		store.EvidencePath("r", "f") + `, l, col, ` + store.SourceID("src") + `, det
+		  FROM v WHERE true`)
 	// A compiler row already at this key was kept across an edit
 	// (WithKeptGoCompilerEdges) with its prior claim cleared: record the
 	// resolver's claim there, exactly as UpgradeEdges records it when a
 	// compiler upgrades a heuristic row. Any other conflict is ignored, as
 	// before.
-	b.WriteString(` ON CONFLICT (index_run_id, src_id, dst_id, kind, evidence_file, evidence_line)
-		DO UPDATE SET prior_confidence = excluded.confidence, prior_source = excluded.source
-		 WHERE edges.source = 'compiler' AND edges.prior_confidence = '' AND excluded.source <> 'compiler'`)
+	b.WriteString(` ON CONFLICT (index_run_id, src_id, dst_id, kind_id, ifnull(evidence_file_id, 0), ifnull(evidence_path, ''), evidence_line)
+		DO UPDATE SET prior_confidence = excluded.confidence,
+		              prior_source = (SELECT name FROM edge_sources WHERE id = excluded.source_id)
+		 WHERE edges.source_id = 1 AND edges.prior_confidence = '' AND excluded.source_id <> 1`)
 	return b.String()
+}
+
+// ensureEdgeNames adds the kinds and sources of edges that edge_kinds and
+// edge_sources do not hold yet (migration 0031), so the ids an insert looks up
+// exist.
+func ensureEdgeNames(ctx context.Context, tx *sql.Tx, edges []model.Edge) error {
+	seen := map[string]struct{}{}
+	for i := range edges {
+		for _, n := range [2]string{"k" + string(edges[i].Kind), "s" + string(edges[i].Evidence.Source)} {
+			if _, ok := seen[n]; ok {
+				continue
+			}
+			seen[n] = struct{}{}
+			q := store.EnsureEdgeKindSQL
+			if n[0] == 's' {
+				q = store.EnsureEdgeSourceSQL
+			}
+			if _, err := tx.ExecContext(ctx, q, n[1:]); err != nil {
+				return fmt.Errorf("registry: record edge name %q: %w", n[1:], err)
+			}
+		}
+	}
+	return nil
 }

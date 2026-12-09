@@ -8,6 +8,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -240,6 +241,9 @@ func (r *Registry) replaceFileTx(
 		if id, ok := realID[dst]; ok {
 			dst = id
 		}
+		if err := st.ensureEdgeNames(ctx, string(e.Kind), string(e.Evidence.Source)); err != nil {
+			return fmt.Errorf("registry: ReplaceFile %q: insert edge %s: %w", file.Path, e.Kind, err)
+		}
 		if _, err := st.edge.ExecContext(ctx,
 			runID, src, dst, string(e.Kind), string(e.Confidence),
 			e.Evidence.FilePath, e.Evidence.Range.Start.Line, e.Evidence.Range.Start.Col,
@@ -366,7 +370,7 @@ func deleteFileRows(ctx context.Context, tx *sql.Tx, runID int64, path string) (
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?`, runID, path); err != nil {
+		`DELETE FROM edges WHERE `+store.EdgeAtFile("", "?", "?"), runID, path); err != nil {
 		return 0, fmt.Errorf("delete edges evidenced by file: %w", err)
 	}
 	// Un-resolve references that were bound to a symbol in this file, BEFORE

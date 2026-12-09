@@ -60,7 +60,7 @@ func TestRunStatsDeltaEqualsRescan(t *testing.T) {
 			src, ok1 := pick(`SELECT id FROM symbols WHERE index_run_id = ? ORDER BY random() LIMIT 1`)
 			dst, ok2 := pick(`SELECT id FROM symbols WHERE index_run_id = ? ORDER BY random() LIMIT 1`)
 			if ok1 && ok2 {
-				exec(`INSERT OR IGNORE INTO edges (index_run_id, src_id, dst_id, kind, confidence, source)
+				exec(`INSERT OR IGNORE INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, source)
 				      VALUES (?, ?, ?, ?, 'high', 'parse')`, run, src, dst, []string{"CALLS", "EXTENDS", "CONTAINS"}[rng.Intn(3)])
 			}
 		case 6:

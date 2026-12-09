@@ -171,6 +171,7 @@ Claude hooks and ignore lines behind. Registrations shared by every project
 - The definition-text backfill commits in slices of files and resumes where an interrupted one stopped.
 - Schema v12 drops five redundant indexes and refuses an edge with no source; reference lookups by name use the covering name index; publishing no longer rewrites the whole search index, and every reader plans with current statistics.
 - Every symbol carries a stable key (its file, owner chain, kind, name and ordinal, never its signature), and updates keep figures and rollups fresh.
+- Edges store their kind, source and evidence file as small integers (lookup tables `edge_kinds` and `edge_sources`, and `files.id`), so the edge table and its indexes take about a third of the pages they did. The view `edges_v` has the old columns, `SELECT *` included, for `graphlume query` and your own SQL; `query --schema` lists it. Deleting a file now deletes the edges seen in it by a foreign key.
 - A read-only location is detected without writing a probe file. An index under a path containing `#`, `?` or `%` opens correctly.
 - SQLite 3.54.1 (modernc.org/sqlite v1.63.0).
 

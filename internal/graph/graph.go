@@ -457,18 +457,16 @@ func hopQuery(dir edgeDir, nIDs, nKinds, nConfs int) string {
 	var b strings.Builder
 	b.Grow(180 + 2*(nIDs+nKinds+nConfs))
 	if dir == dirOut {
-		b.WriteString("SELECT src_id, dst_id, kind, confidence FROM edges INDEXED BY idx_edges_src" +
+		b.WriteString("SELECT src_id, dst_id, " + store.EdgeKindName("") + ", confidence FROM edges INDEXED BY idx_edges_src" +
 			" WHERE index_run_id = ? AND src_id IN (")
 	} else {
-		b.WriteString("SELECT dst_id, src_id, kind, confidence FROM edges INDEXED BY idx_edges_dst" +
+		b.WriteString("SELECT dst_id, src_id, " + store.EdgeKindName("") + ", confidence FROM edges INDEXED BY idx_edges_dst" +
 			" WHERE index_run_id = ? AND dst_id IN (")
 	}
 	writePlaceholders(&b, nIDs)
 	b.WriteString(")")
 	if nKinds > 0 {
-		b.WriteString(" AND kind IN (")
-		writePlaceholders(&b, nKinds)
-		b.WriteString(")")
+		b.WriteString(" AND " + store.EdgeKindIDIn("", nKinds))
 	}
 	if nConfs > 0 {
 		b.WriteString(" AND confidence IN (")

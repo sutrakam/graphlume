@@ -171,18 +171,18 @@ func (r *Registry) HeuristicInheritance(ctx context.Context, runID int64, paths 
 		in := placeholders(len(chunk))
 		rows, err := r.db.QueryContext(ctx, `
 			SELECT e.evidence_file, e.kind, s.name, d.name
-			  FROM edges e
+			  FROM edges_v e
 			  JOIN symbols s ON s.id = e.src_id
 			  JOIN symbols d ON d.id = e.dst_id
 			 WHERE e.id IN (
-			       SELECT id FROM edges WHERE index_run_id = ? AND evidence_file IN (`+in+`)
+			       SELECT id FROM edges_v WHERE index_run_id = ? AND evidence_file IN (`+in+`)
 			       UNION
 			       SELECT e2.id FROM files f JOIN symbols x ON x.file_id = f.id
-			         JOIN edges e2 ON e2.src_id = x.id
+			         JOIN edges_v e2 ON e2.src_id = x.id
 			        WHERE f.index_run_id = ? AND f.path IN (`+in+`)
 			       UNION
 			       SELECT e3.id FROM files f JOIN symbols x ON x.file_id = f.id
-			         JOIN edges e3 ON e3.dst_id = x.id
+			         JOIN edges_v e3 ON e3.dst_id = x.id
 			        WHERE f.index_run_id = ? AND f.path IN (`+in+`))
 			   AND e.kind IN ('EXTENDS','IMPLEMENTS') AND e.source <> 'compiler'`, args...)
 		if err != nil {
@@ -227,12 +227,12 @@ func (r *Registry) EdgeEvidenceTouching(ctx context.Context, runID int64, paths 
 		in := placeholders(len(chunk))
 		rows, err := r.db.QueryContext(ctx, `
 			SELECT DISTINCT e.evidence_file FROM files f JOIN symbols x ON x.file_id = f.id
-			  JOIN edges e ON e.src_id = x.id
+			  JOIN edges_v e ON e.src_id = x.id
 			 WHERE f.index_run_id = ? AND f.path IN (`+in+`)
 			   AND e.source <> 'compiler' AND e.kind IN (`+resolverEdgeKinds+`)
 			UNION
 			SELECT DISTINCT e.evidence_file FROM files f JOIN symbols x ON x.file_id = f.id
-			  JOIN edges e ON e.dst_id = x.id
+			  JOIN edges_v e ON e.dst_id = x.id
 			 WHERE f.index_run_id = ? AND f.path IN (`+in+`)
 			   AND e.source <> 'compiler' AND e.kind IN (`+resolverEdgeKinds+`)`, args...)
 		if err != nil {
@@ -588,7 +588,7 @@ func resetResolutions(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []in
 	q := `
 		DELETE FROM edges WHERE id IN (
 		  SELECT e.id FROM files f
-		    JOIN edges e ON e.index_run_id = f.index_run_id AND e.evidence_file = f.path
+		    JOIN edges_v e ON e.index_run_id = f.index_run_id AND e.evidence_file = f.path
 		   WHERE ` + filter + `
 		     AND e.source <> 'compiler' AND e.kind IN (` + resolverEdgeKinds + `)
 		     AND EXISTS (

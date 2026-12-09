@@ -110,11 +110,11 @@ func seedDiffIndex(t *testing.T, root string, runs ...diffSeed) {
 			   VALUES(%d,%d,%d,'method','legacyRefund','pkg/service.go:legacyRefund',
 			          80,90,'high','source_code')`, sym+3, r.id, file+2),
 
-			fmt.Sprintf(`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+			fmt.Sprintf(`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 			                               evidence_file, evidence_line, source)
 			   VALUES(%d,%d,%d,'CALLS','high','pkg/api.go',22,'source_code')`,
 				r.id, sym+1, sym+2),
-			fmt.Sprintf(`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+			fmt.Sprintf(`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 			                               evidence_file, evidence_line, source)
 			   VALUES(%d,%d,%d,'CALLS','high','pkg/api.go',23,'source_code')`,
 				r.id, sym+1, sym+3),

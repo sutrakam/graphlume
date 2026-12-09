@@ -16,8 +16,8 @@ import (
 // run to the next: registry.UpgradeEdges did exactly this.
 func TestConstantUsesCreditTheFirstUse(t *testing.T) {
 	const path = "store/upgrade.go"
-	src := []byte("const insertSQL = `INSERT INTO edges ...`\n" + // 1
-		"const updateSQL = `UPDATE edges ...` + rank\n" + // 2
+	src := []byte("const insertSQL = `INSERT INTO edges_v ...`\n" + // 1
+		"const updateSQL = `UPDATE edges_v ...` + rank\n" + // 2
 		"\n" + // 3
 		"func Apply() {\n" + // 4
 		"\texec(insertSQL)\n" + // 5

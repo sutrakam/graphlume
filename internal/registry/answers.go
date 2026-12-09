@@ -324,7 +324,7 @@ func (r *Registry) NameBinding(ctx context.Context, runID, symbolID int64, name 
 			   AND sr.resolution = 'resolved' AND sr.name = ?
 			EXCEPT
 			SELECT e.evidence_file, e.evidence_line
-			  FROM edges e
+			  FROM edges_v e
 			 WHERE e.index_run_id = ? AND e.dst_id = ?)`,
 		symbolID, runID, name, runID, symbolID).Scan(&b.WithoutEdge); err != nil {
 		return b, fmt.Errorf("registry: references to %q without a relationship: %w", name, err)
@@ -488,7 +488,7 @@ func (r *Registry) IncomingSourceCount(ctx context.Context, runID, symbolID int6
 		args = append(args, wargs...)
 	}
 	var n int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE `+where, args...).Scan(&n); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT e.src_id) FROM edges_v e WHERE `+where, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count sources for symbol %d: %w", symbolID, err)
 	}
 	return n, nil
@@ -533,7 +533,7 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 	}
 
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges e WHERE `+where, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges_v e WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("registry: count edges for symbol %d: %w", symbolID, err)
 	}
 	if total == 0 || offset >= total {
@@ -545,7 +545,7 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
 		       e.evidence_file, e.evidence_line, e.evidence_col,
 		       COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
@@ -651,15 +651,15 @@ func (r *Registry) settleByGoTypes(ctx context.Context, runID, symbolID int64, n
 			SELECT 1 FROM symbols t JOIN files tf ON tf.id = t.file_id
 			 WHERE t.id = ? AND (
 			   EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_evidence
-			            WHERE e.index_run_id = ? AND e.evidence_file = tf.path
-			              AND e.source = 'compiler' AND `+detailIs("e.detail")+`)
+			            WHERE e.index_run_id = ? AND e.evidence_file_id = tf.id
+			              AND e.source_id = 1 AND `+detailIs("e.detail")+`)
 			   OR EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_dst
 			               CROSS JOIN symbols d ON d.id = e.dst_id
 			              WHERE e.index_run_id = ? AND e.dst_id = t.id
-			                AND e.source = 'compiler' AND `+detailIs("e.detail")+`)
+			                AND e.source_id = 1 AND `+detailIs("e.detail")+`)
 			   OR EXISTS (SELECT 1 FROM symbols d CROSS JOIN edges e INDEXED BY idx_edges_dst
 			                ON e.index_run_id = ? AND e.dst_id = d.id
-			              WHERE d.file_id = tf.id AND e.source = 'compiler' AND `+detailIs("e.detail")+`)))`,
+			              WHERE d.file_id = tf.id AND e.source_id = 1 AND `+detailIs("e.detail")+`)))`,
 		checkedArgs(symbolID, runID)...).Scan(&checked); err != nil {
 		return fmt.Errorf("registry: was the file of symbol %d type-checked: %w", symbolID, err)
 	}
@@ -674,8 +674,8 @@ func (r *Registry) settleByGoTypes(ctx context.Context, runID, symbolID int64, n
 		   AND sr.resolution IN ('ambiguous','unresolved','pending')
 		   AND f.language = 'go'
 		   AND EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_evidence
-		                WHERE e.index_run_id = ? AND e.evidence_file = f.path
-		                  AND e.source = 'compiler' AND `+detailIs("e.detail")+`)
+		                WHERE e.index_run_id = ? AND e.evidence_file_id = f.id
+		                  AND e.source_id = 1 AND `+detailIs("e.detail")+`)
 		 GROUP BY 1`, append([]any{runID, name, runID}, detailArgs(GoTypesDetail)...)...)
 	if err != nil {
 		return fmt.Errorf("registry: references to %q the type check ruled out: %w", name, err)

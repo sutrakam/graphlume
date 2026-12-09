@@ -42,7 +42,7 @@ func FileEdgeCounts(ctx context.Context, db *sql.DB, runID int64) ([]FileEdges, 
 	rows, err := db.QueryContext(ctx, `
 		SELECT f.path, f.language, count(*),
 		       COALESCE(SUM(CASE WHEN e.confidence = 'exact' AND e.source = 'compiler' THEN 1 ELSE 0 END), 0)
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN files f ON f.index_run_id = e.index_run_id AND f.path = e.evidence_file
 		 WHERE e.index_run_id = ? AND e.kind IN ('CALLS', 'REFERENCES')
 		 GROUP BY f.id`, runID)

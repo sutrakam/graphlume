@@ -34,7 +34,7 @@ func streamDump(t *testing.T, db *store.DB, runID int64) string {
 			lines = append(lines, prefix+fmt.Sprint(vals...))
 		}
 	}
-	q("edge ", `SELECT s.fqn, d.fqn, e.kind, e.confidence, e.source, e.evidence_file, e.evidence_line FROM edges e JOIN symbols s ON s.id=e.src_id JOIN symbols d ON d.id=e.dst_id WHERE e.index_run_id=?`)
+	q("edge ", `SELECT s.fqn, d.fqn, e.kind, e.confidence, e.source, e.evidence_file, e.evidence_line FROM edges_v e JOIN symbols s ON s.id=e.src_id JOIN symbols d ON d.id=e.dst_id WHERE e.index_run_id=?`)
 	q("cov ", `SELECT f.path, c.tool FROM compiler_coverage c JOIN files f ON f.id=c.file_id WHERE c.index_run_id=?`)
 	q("ref ", `SELECT f.path, r.start_line, r.name, r.resolution, r.resolution_source FROM symbol_references r JOIN files f ON f.id=r.file_id WHERE r.index_run_id=?`)
 	q("sym ", `SELECT fqn, kind, confidence FROM symbols WHERE index_run_id=?`)

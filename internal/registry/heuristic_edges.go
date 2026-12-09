@@ -29,7 +29,7 @@ func (r *Registry) HeuristicCallEdges(ctx context.Context, runID int64) ([]Heuri
 		       COALESCE(e.detail, ''),
 		       CASE WHEN e.prior_source = 'source_code' THEN e.prior_confidence ELSE e.confidence END,
 		       d.name, COALESCE(d.fqn, ''), COALESCE(df.path, '')
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols d ON d.id = e.dst_id
 		  LEFT JOIN files df ON df.id = d.file_id
 		  LEFT JOIN files f ON f.index_run_id = e.index_run_id AND f.path = e.evidence_file

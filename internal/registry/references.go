@@ -1374,7 +1374,7 @@ const (
 	compilerSitesSQL = `
 		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
 		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
 		  JOIN symbol_references r
@@ -1387,7 +1387,7 @@ const (
 	compilerSitesInSQL = `
 		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
 		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
 		  JOIN symbol_references r

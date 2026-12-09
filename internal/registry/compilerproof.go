@@ -379,7 +379,7 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 		case "go":
 			l.Checked, l.ExactEdges, l.Tool = 0, 0, ""
 			if err := r.db.QueryRowContext(ctx, `
-				SELECT count(DISTINCT evidence_file), count(*) FROM edges
+				SELECT count(DISTINCT evidence_file), count(*) FROM edges_v
 				 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"),
 				append([]any{runID}, detailArgs(goDetail)...)...).Scan(&l.Checked, &l.ExactEdges); err != nil {
 				return nil, fmt.Errorf("registry: count type-checked edges: %w", err)
@@ -392,7 +392,7 @@ func (r *Registry) CompilerCoverage(ctx context.Context, runID int64, goDetail s
 				continue
 			}
 			if err := r.db.QueryRowContext(ctx, `
-				SELECT count(*) FROM edges e
+				SELECT count(*) FROM edges_v e
 				 WHERE e.index_run_id = ? AND e.source = 'compiler'
 				   AND e.evidence_file IN (
 				       SELECT f.path FROM files f JOIN compiler_coverage c ON c.file_id = f.id

@@ -383,7 +383,7 @@ const (
 	edgesWrittenInBackslashSQL = `SELECT ` + edgesWrittenInCols + ` WHERE e.index_run_id = ?1 AND replace(e.evidence_file, '\', '/')` + edgesWrittenInTail
 	edgesWrittenInCols         = `e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
 	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
-	        FROM edges e
+	        FROM edges_v e
 	        JOIN symbols ss ON ss.id = e.src_id
 	        JOIN symbols ds ON ds.id = e.dst_id
 	      `
@@ -393,7 +393,7 @@ const (
 	      SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
 	             ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
 	        FROM symbols ss
-	        JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
+	        JOIN edges_v e ON e.index_run_id = ?1 AND e.src_id = ss.id
 	        JOIN symbols ds ON ds.id = e.dst_id
 	       WHERE ss.file_id IN (SELECT value FROM json_each(?3)) AND e.evidence_file = ''
 	         AND e.kind IN (SELECT value FROM json_each(?4))`

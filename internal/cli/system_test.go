@@ -163,13 +163,13 @@ func apiIndex(t *testing.T) string {
 		   VALUES(205,1,20,'function','Purge','internal/http/routes.go:Purge',
 		          82,90,'high','source_code')`,
 
-		`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+		`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, source, detail)
 		   VALUES(1,200,201,'EXPOSES','medium','internal/http/routes.go',31,'source_code','chi router')`,
-		`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+		`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, source, detail)
 		   VALUES(1,202,203,'EXPOSES','high','internal/http/routes.go',32,'source_code','chi router')`,
-		`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+		`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, source, detail)
 		   VALUES(1,204,205,'EXPOSES','high','internal/http/routes.go',33,'source_code','chi router')`,
 	})

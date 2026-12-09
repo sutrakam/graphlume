@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -225,8 +226,8 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	}
 	steps = append(steps, []sqlStep{
 		{"delete edges evidenced by file", `
-			DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?
-			   AND id NOT IN (SELECT value FROM json_each(?))`, []any{runID, file.Path, keptJSON}},
+			DELETE FROM edges WHERE ` + store.EdgeAtFile("", "?1", "?2") + `
+			   AND id NOT IN (SELECT value FROM json_each(?3))`, []any{runID, file.Path, keptJSON}},
 		{"delete edges of changed signatures", `
 			DELETE FROM edges WHERE index_run_id = ?
 			   AND (src_id IN (SELECT value FROM json_each(?)) OR dst_id IN (SELECT value FROM json_each(?)))`,
@@ -436,7 +437,7 @@ func evidenceFilesInto(ctx context.Context, tx *sql.Tx, runID int64, path string
 	}
 	js := jsonIDs(ids)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT evidence_file FROM edges
+		SELECT DISTINCT evidence_file FROM edges_v
 		 WHERE index_run_id = ? AND evidence_file <> ?
 		   AND (src_id IN (SELECT value FROM json_each(?)) OR dst_id IN (SELECT value FROM json_each(?)))`,
 		runID, path, js, js)
@@ -477,7 +478,7 @@ func keepGoCompilerEdges(ctx context.Context, tx *sql.Tx, runID, fileID int64, p
 	lm := NewLineMap(old, content)
 	aff := jsonIDs(affected)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, evidence_line FROM edges
+		SELECT id, evidence_line FROM edges_v
 		 WHERE index_run_id = ? AND evidence_file = ? AND source = 'compiler'
 		   AND src_id NOT IN (SELECT value FROM json_each(?))
 		   AND dst_id NOT IN (SELECT value FROM json_each(?))`, runID, path, aff, aff)

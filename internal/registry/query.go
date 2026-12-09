@@ -225,7 +225,7 @@ func (r *Registry) edgesFor(ctx context.Context, runID, symbolID int64, limit in
 		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
 		       e.evidence_file, e.evidence_line, e.evidence_col,
 		       COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
@@ -317,7 +317,7 @@ func (r *Registry) IncomingEdgeCount(ctx context.Context, runID, symbolID int64,
 	}
 
 	var n int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges e WHERE `+where, args...).Scan(&n); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges_v e WHERE `+where, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count incoming edges for symbol %d: %w", symbolID, err)
 	}
 	return n, nil
@@ -356,7 +356,7 @@ func (r *Registry) OutgoingEdgeCounts(ctx context.Context, runID int64, ids []in
 			where += w
 			args = append(args, wargs...)
 		}
-		rows, err := r.db.QueryContext(ctx, `SELECT e.src_id, COUNT(*) FROM edges e WHERE `+where+` GROUP BY e.src_id`, args...)
+		rows, err := r.db.QueryContext(ctx, `SELECT e.src_id, COUNT(*) FROM edges_v e WHERE `+where+` GROUP BY e.src_id`, args...)
 		if err != nil {
 			return nil, fmt.Errorf("registry: count outgoing edges: %w", err)
 		}

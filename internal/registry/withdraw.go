@@ -26,7 +26,7 @@ type HeuristicCall struct {
 func (r *Registry) HeuristicCalls(ctx context.Context, runID int64, language string) ([]HeuristicCall, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.id, e.dst_id, df.path, d.name, e.evidence_file, e.evidence_line
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN files ef ON ef.index_run_id = e.index_run_id AND ef.path = e.evidence_file
 		  JOIN symbols d ON d.id = e.dst_id
 		  JOIN files df ON df.id = d.file_id
@@ -64,7 +64,7 @@ INSERT OR IGNORE INTO edge_withdrawals(index_run_id, evidence_file, evidence_lin
                                        confidence, source, reason, withdrawn_unix)
 SELECT e.index_run_id, e.evidence_file, e.evidence_line, e.src_id, e.dst_id, e.kind,
        ` + resolverConfidence + `, ` + resolverSource + `, ?, ?
-  FROM edges e
+  FROM edges_v e
  WHERE `
 
 // DeleteEdges removes edges by id in one transaction and returns how many
@@ -121,7 +121,7 @@ func (r *Registry) GoTypesCoverage(ctx context.Context, runID int64, detail stri
 		return 0, 0, 0, fmt.Errorf("registry: count go files: %w", err)
 	}
 	if err = r.db.QueryRowContext(ctx, `
-		SELECT count(DISTINCT evidence_file), count(*) FROM edges
+		SELECT count(DISTINCT evidence_file), count(*) FROM edges_v
 		 WHERE index_run_id = ? AND source = 'compiler' AND `+detailIs("detail"), append([]any{runID}, detailArgs(detail)...)...).Scan(&checkedFiles, &edges); err != nil {
 		return 0, 0, 0, fmt.Errorf("registry: count type-checked edges: %w", err)
 	}
@@ -139,7 +139,7 @@ func (r *Registry) GoFilesWithOnlyGradedCode(ctx context.Context, runID int64, d
 	var n int64
 	if err := r.db.QueryRowContext(ctx, `
 		SELECT count(*) FROM (
-		  SELECT e.evidence_file FROM edges e
+		  SELECT e.evidence_file FROM edges_v e
 		   WHERE e.index_run_id = ?
 		     AND e.evidence_file IN (SELECT path FROM files WHERE index_run_id = ? AND language = 'go')
 		   GROUP BY e.evidence_file

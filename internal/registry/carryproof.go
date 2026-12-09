@@ -41,7 +41,7 @@ func (r *Registry) CarryCandidates(ctx context.Context, runID int64, detail stri
 	args = append(args, string(ej), string(tj))
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.kind, e.src_id, e.dst_id, e.evidence_file, e.evidence_line, e.evidence_col, sf.path, s.kind, df.path
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s  ON s.id = e.src_id
 		  JOIN files sf   ON sf.id = s.file_id
 		  JOIN symbols d  ON d.id = e.dst_id

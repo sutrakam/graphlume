@@ -174,7 +174,7 @@ func TestDoctorDetectsDanglingEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 9999, 'CALLS', 'high', 'source_code')`); err != nil {
 		t.Fatalf("seed dangling edge: %v", err)
 	}
@@ -207,21 +207,21 @@ func TestDoctorDetectsUnprovenExactEdge(t *testing.T) {
 
 	// Layer 1: the storage CHECK must reject the corrupt write outright.
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'exact', 'inferred')`); err == nil {
 		t.Fatal("storage accepted confidence=exact with source=inferred")
 	}
 
 	// A legitimate exact edge must still be insertable...
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 2, 'CALLS', 'exact', 'compiler')`); err != nil {
 		t.Fatalf("legitimate compiler-backed exact edge rejected: %v", err)
 	}
 	// ...and must not be downgradable into a false claim afterwards.
 	updateErr := func() error {
 		_, err := db.ExecContext(ctx,
-			`UPDATE edges SET source = 'inferred' WHERE confidence = 'exact'`)
+			`UPDATE edges_v SET source = 'inferred' WHERE confidence = 'exact'`)
 		return err
 	}()
 	if updateErr == nil {
@@ -320,7 +320,7 @@ func TestStatusReportsStubbedImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = db.ExecContext(context.Background(), `INSERT INTO edges(id, index_run_id, src_id, dst_id, kind, confidence, source, detail, evidence_file) VALUES(1, 1, 1, 2, 'calls', 'exact', 'compiler', 'go/types (built in)', 'main.go')`)
+	_, _ = db.ExecContext(context.Background(), `INSERT INTO edges_v(id, index_run_id, src_id, dst_id, kind, confidence, source, detail, evidence_file) VALUES(1, 1, 1, 2, 'calls', 'exact', 'compiler', 'go/types (built in)', 'main.go')`)
 	_ = db.Close()
 
 	out, err := run(t, root, "status")

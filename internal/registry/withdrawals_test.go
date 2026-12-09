@@ -37,7 +37,7 @@ func edgeAt(t *testing.T, reg *Registry, line int) int64 {
 	t.Helper()
 	var id int64
 	if err := reg.db.QueryRowContext(context.Background(),
-		`SELECT id FROM edges WHERE index_run_id = 1 AND evidence_file = 'pkg/a.go' AND evidence_line = ? AND source = 'source_code'`,
+		`SELECT id FROM edges_v WHERE index_run_id = 1 AND evidence_file = 'pkg/a.go' AND evidence_line = ? AND source = 'source_code'`,
 		line).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestDeleteEdgesOverAListWithRepeatsAndStrangers(t *testing.T) {
 	}
 	var left int
 	if err := reg.db.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM edges WHERE id IN (?, ?, ?)`, ids[0], ids[1], ids[2]).Scan(&left); err != nil {
+		`SELECT count(*) FROM edges_v WHERE id IN (?, ?, ?)`, ids[0], ids[1], ids[2]).Scan(&left); err != nil {
 		t.Fatal(err)
 	}
 	if left != 0 {
@@ -103,7 +103,7 @@ func TestWithdrawContradictedCallsRecordsTheResolversClaim(t *testing.T) {
 	ctx := context.Background()
 	for _, s := range []string{
 		`INSERT INTO compiler_coverage(index_run_id, file_id, tool) VALUES(1, 1, 'scip-go')`,
-		`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
+		`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
 		 VALUES(1, 1, 2, 'CALLS', 'exact', 'pkg/a.go', 106, 'compiler')`,
 	} {
 		if _, err := reg.db.ExecContext(ctx, s); err != nil {

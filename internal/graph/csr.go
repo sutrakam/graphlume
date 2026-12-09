@@ -293,7 +293,7 @@ func (c *CSRGraph) forEachHop(ctx context.Context, ids []int64, kinds []model.Ed
 	return nil
 }
 
-// csrEdgeScans counts the SELECT ... FROM edges queries LoadCSR runs.
+// csrEdgeScans counts the SELECT ... FROM edges_v queries LoadCSR runs.
 var csrEdgeScans atomic.Int64
 
 // loadedEdge is one edge held between LoadCSR's scan and its placement.
@@ -319,7 +319,7 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 	csrEdgeScans.Add(1)
 	rows, err := tx.QueryContext(ctx, `
 		SELECT src_id, dst_id, kind, confidence
-		FROM edges
+		FROM edges_v
 		WHERE index_run_id = ?
 	`, runID)
 	if err != nil {

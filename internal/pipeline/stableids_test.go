@@ -55,7 +55,7 @@ func (h *harness) idsIn(path string) map[string]int64 {
 func (h *harness) callEdges(src, dst string) []string {
 	h.t.Helper()
 	rows, err := h.db.QueryContext(context.Background(), `
-		SELECT e.dst_id, e.source FROM edges e
+		SELECT e.dst_id, e.source FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
 		 WHERE e.index_run_id = ? AND e.kind = 'CALLS' AND s.name = ? AND d.name = ?
 		 ORDER BY e.dst_id`, h.runID, src, dst)
@@ -132,7 +132,7 @@ func TestRenameRebindsCallers(t *testing.T) {
 	}
 	var dangling int
 	if err := h.db.QueryRowContext(context.Background(), `
-		SELECT count(*) FROM edges WHERE index_run_id = ? AND (src_id = ?1 OR dst_id = ?1)`, h.runID, oldID).Scan(&dangling); err != nil {
+		SELECT count(*) FROM edges_v WHERE index_run_id = ? AND (src_id = ?1 OR dst_id = ?1)`, h.runID, oldID).Scan(&dangling); err != nil {
 		t.Fatal(err)
 	}
 	if dangling != 0 {
@@ -200,7 +200,7 @@ func TestEditKeepsIncomingExactEdges(t *testing.T) {
 	ctx := context.Background()
 	var edgeID int64
 	if err := h.db.QueryRowContext(ctx, `
-		SELECT e.id FROM edges e JOIN symbols s ON s.id = e.src_id
+		SELECT e.id FROM edges_v e JOIN symbols s ON s.id = e.src_id
 		 WHERE e.index_run_id = ? AND s.name = 'caller' AND e.source = 'compiler'`, h.runID).Scan(&edgeID); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestEditKeepsIncomingExactEdges(t *testing.T) {
 		t.Fatalf("stats = %+v, want one file modified", stats)
 	}
 	var source, confidence string
-	if err := h.db.QueryRowContext(ctx, `SELECT source, confidence FROM edges WHERE id = ?`, edgeID).Scan(&source, &confidence); err != nil {
+	if err := h.db.QueryRowContext(ctx, `SELECT source, confidence FROM edges_v WHERE id = ?`, edgeID).Scan(&source, &confidence); err != nil {
 		t.Fatalf("the compiler edge %d is gone: %v", edgeID, err)
 	}
 	if source != "compiler" || confidence != "exact" {
@@ -257,7 +257,7 @@ func TestCrashDuringInPlaceUpdateLeavesOldState(t *testing.T) {
 		rows, err := h.db.QueryContext(context.Background(), `
 			SELECT 's', id, COALESCE(stable_key, ''), start_line, name FROM symbols
 			UNION ALL
-			SELECT 'e', id, kind || ' ' || src_id || '>' || dst_id, evidence_line, source FROM edges
+			SELECT 'e', id, kind || ' ' || src_id || '>' || dst_id, evidence_line, source FROM edges_v
 			ORDER BY 1, 2`)
 		if err != nil {
 			t.Fatal(err)

@@ -229,12 +229,12 @@ func updateTouchedFiles(ctx context.Context, tx rollupTx, runID int64) (written,
 		     x AS (
 		       SELECT e.id, e.kind, e.confidence, s.file_id AS sf, d.file_id AS df
 		         FROM t CROSS JOIN symbols s ON s.file_id = t.id
-		         CROSS JOIN edges e ON e.index_run_id = ?1 AND e.src_id = s.id
+		         CROSS JOIN edges_v e ON e.index_run_id = ?1 AND e.src_id = s.id
 		         JOIN symbols d ON d.id = e.dst_id
 		       UNION
 		       SELECT e.id, e.kind, e.confidence, s.file_id, d.file_id
 		         FROM t CROSS JOIN symbols d ON d.file_id = t.id
-		         CROSS JOIN edges e ON e.index_run_id = ?1 AND e.dst_id = d.id
+		         CROSS JOIN edges_v e ON e.index_run_id = ?1 AND e.dst_id = d.id
 		         JOIN symbols s ON s.id = e.src_id)
 		SELECT sf, df, kind, confidence, count(*) FROM x
 		 WHERE sf <> df

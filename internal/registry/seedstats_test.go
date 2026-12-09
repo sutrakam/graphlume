@@ -9,14 +9,14 @@ import (
 // writePathLookups are the point lookups the write path and the resolver make
 // while a run is still filling. Each must plan as a seek.
 var writePathLookups = map[string]string{
-	"incoming sorted":      `SELECT src_id FROM edges WHERE index_run_id = ? AND dst_id = ? ORDER BY src_id`,
-	"incoming by conf":     `SELECT src_id FROM edges WHERE index_run_id = ? AND dst_id = ? AND confidence IN (?, ?)`,
-	"outgoing by conf":     `SELECT dst_id FROM edges WHERE index_run_id = ? AND src_id = ? AND confidence = ?`,
+	"incoming sorted":      `SELECT src_id FROM edges_v WHERE index_run_id = ? AND dst_id = ? ORDER BY src_id`,
+	"incoming by conf":     `SELECT src_id FROM edges_v WHERE index_run_id = ? AND dst_id = ? AND confidence IN (?, ?)`,
+	"outgoing by conf":     `SELECT dst_id FROM edges_v WHERE index_run_id = ? AND src_id = ? AND confidence = ?`,
 	"symbols by file":      `SELECT id FROM symbols WHERE file_id = ? AND name = ?`,
 	"symbols by name":      `SELECT id FROM symbols WHERE index_run_id = ? AND name = ?`,
 	"symbols by fqn":       `SELECT id FROM symbols WHERE index_run_id = ? AND fqn = ?`,
-	"edges out of symbol":  `SELECT dst_id FROM edges WHERE src_id = ? AND kind = ? AND index_run_id = ?`,
-	"edges into symbol":    `SELECT src_id FROM edges WHERE dst_id = ? AND kind = ? AND index_run_id = ?`,
+	"edges out of symbol":  `SELECT dst_id FROM edges_v WHERE src_id = ? AND kind = ? AND index_run_id = ?`,
+	"edges into symbol":    `SELECT src_id FROM edges_v WHERE dst_id = ? AND kind = ? AND index_run_id = ?`,
 	"references by name":   `SELECT id FROM symbol_references WHERE index_run_id = ? AND name = ?`,
 	"references by status": `SELECT id FROM symbol_references WHERE index_run_id = ? AND resolution = ?`,
 	"file by path":         `SELECT id FROM files WHERE index_run_id = ? AND path = ?`,

@@ -61,7 +61,7 @@ func TestProtectedRetractionKeepsWhatThePassCouldNotJudge(t *testing.T) {
 	}
 	detailOf := func(src, dst string) (string, bool) {
 		var d string
-		err := db.DB.QueryRowContext(ctx, `SELECT COALESCE(detail,'') FROM edges WHERE index_run_id = ? AND src_id = ? AND dst_id = ?`,
+		err := db.DB.QueryRowContext(ctx, `SELECT COALESCE(detail,'') FROM edges_v WHERE index_run_id = ? AND src_id = ? AND dst_id = ?`,
 			run.ID, ids[src], ids[dst]).Scan(&d)
 		return d, err == nil
 	}
@@ -84,7 +84,7 @@ func TestProtectedRetractionKeepsWhatThePassCouldNotJudge(t *testing.T) {
 		t.Fatal("the edge the pass could judge and did not prove was not retracted")
 	}
 	var tier string
-	if err := db.DB.QueryRowContext(ctx, `SELECT confidence || '/' || source FROM edges WHERE index_run_id = ? AND src_id = ?`,
+	if err := db.DB.QueryRowContext(ctx, `SELECT confidence || '/' || source FROM edges_v WHERE index_run_id = ? AND src_id = ?`,
 		run.ID, ids["q.goX"]).Scan(&tier); err != nil || tier != "exact/compiler" {
 		t.Fatalf("the carried edge's tier is %q (%v), want exact/compiler", tier, err)
 	}

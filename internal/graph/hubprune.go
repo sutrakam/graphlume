@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // minHubDegree floors any percentile-derived limit.
@@ -345,9 +347,7 @@ func degreeQuery(dir edgeDir, nIDs, nKinds, nConfs int) string {
 // no caller-supplied text reaches the SQL.
 func writeEdgeFilters(b *strings.Builder, nKinds, nConfs int) {
 	if nKinds > 0 {
-		b.WriteString(" AND kind IN (")
-		writePlaceholders(b, nKinds)
-		b.WriteString(")")
+		b.WriteString(" AND " + store.EdgeKindIDIn("", nKinds))
 	}
 	if nConfs > 0 {
 		b.WriteString(" AND confidence IN (")

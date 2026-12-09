@@ -69,7 +69,7 @@ func parityDump(t *testing.T, db *store.DB) string {
 	for _, q := range []string{
 		`SELECT id, index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line,
 		        evidence_col, source, quote(detail), prior_confidence, prior_source
-		   FROM edges ORDER BY id`,
+		   FROM edges_v ORDER BY id`,
 		`SELECT index_run_id, file_id FROM file_rollup_dirty ORDER BY index_run_id, file_id`,
 		`SELECT name, seq FROM sqlite_sequence WHERE name = 'edges'`,
 	} {
@@ -153,14 +153,14 @@ func TestUpgradeEdgesMatchesPerEdge(t *testing.T) {
 				pc, ps := randClaim(rng)
 				prior, priorSrc = string(pc), string(ps)
 			}
-			seedSQL = append(seedSQL, fmt.Sprintf(`INSERT OR IGNORE INTO edges
+			seedSQL = append(seedSQL, fmt.Sprintf(`INSERT OR IGNORE INTO edges_v
 				(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line,
 				 evidence_col, source, detail, prior_confidence, prior_source)
 				VALUES (%d, %d, %d, '%s', '%s', '%s', %d, %d, '%s', 'seed', '%s', '%s')`,
 				runID, k.src, k.dst, k.kind, c, k.file, k.line, rng.Intn(4), s, prior, priorSrc))
 		}
 		for _, db := range []*store.DB{refDB, newDB} {
-			for _, q := range append([]string{`DELETE FROM edges`}, seedSQL...) {
+			for _, q := range append([]string{`DELETE FROM edges_v`}, seedSQL...) {
 				if _, err := db.ExecContext(ctx, q); err != nil {
 					t.Fatal(err)
 				}

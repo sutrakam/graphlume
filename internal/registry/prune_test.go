@@ -99,7 +99,7 @@ func TestPruneImpossibleEdges(t *testing.T) {
 	}
 
 	var edgeCount int
-	if err := reg.db.QueryRowContext(ctx, `SELECT count(*) FROM edges WHERE index_run_id = ?`, runID).Scan(&edgeCount); err != nil {
+	if err := reg.db.QueryRowContext(ctx, `SELECT count(*) FROM edges_v WHERE index_run_id = ?`, runID).Scan(&edgeCount); err != nil {
 		t.Fatalf("count edges: %v", err)
 	}
 	if edgeCount != 0 {

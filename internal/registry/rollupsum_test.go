@@ -90,7 +90,7 @@ func TestTheFullSumRepairsEveryRowItWrites(t *testing.T) {
 	if err := d.db.QueryRowContext(ctx, `
 		WITH live AS (
 		  SELECT s.file_id AS sf, d.file_id AS df, e.kind, e.confidence, count(*) AS n
-		    FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
+		    FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
 		   WHERE e.index_run_id = ?1 AND s.file_id <> d.file_id
 		   GROUP BY 1, 2, 3, 4),
 		     kept AS (SELECT src_file_id, dst_file_id, kind, confidence, n FROM file_edges WHERE index_run_id = ?1)

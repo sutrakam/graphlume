@@ -51,7 +51,7 @@ func retractFixture(t *testing.T, detail string) (*Registry, int64, map[string]i
 	}
 	has := func(path string) bool {
 		var n int
-		if err := db.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges WHERE index_run_id = ? AND src_id = ?`, run.ID, src[path]).Scan(&n); err != nil {
+		if err := db.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges_v WHERE index_run_id = ? AND src_id = ?`, run.ID, src[path]).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n > 0

@@ -157,7 +157,7 @@ func TestOracleSkipSections(t *testing.T) {
 func TestOracleCoversEveryTable(t *testing.T) {
 	_, db := newTestRegistry(t)
 	ctx := context.Background()
-	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite%' ORDER BY name`)
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite%' ORDER BY name`)
 	if err != nil {
 		t.Fatal(err)
 	}

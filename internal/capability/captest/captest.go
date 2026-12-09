@@ -206,7 +206,7 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 
 	inTx(tb, db, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `
-			INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
+			INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence,
 			                   evidence_file, evidence_line, evidence_col, source)
 			VALUES (?,?,?,?,?,?,?,0,?)`)
 		if err != nil {

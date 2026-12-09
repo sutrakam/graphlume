@@ -30,7 +30,7 @@ func TestHeuristicCallEdgesAreTheResolversClaims(t *testing.T) {
 func TestHeuristicCallEdgesKeepTheTierBeforeAnUpgrade(t *testing.T) {
 	reg := seedAdjudication(t, false)
 	ctx := context.Background()
-	if _, err := reg.db.ExecContext(ctx, `UPDATE edges SET confidence='exact', source='compiler',
+	if _, err := reg.db.ExecContext(ctx, `UPDATE edges_v SET confidence='exact', source='compiler',
 		prior_confidence='low', prior_source='source_code' WHERE evidence_line=109`); err != nil {
 		t.Fatal(err)
 	}
