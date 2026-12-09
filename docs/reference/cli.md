@@ -248,6 +248,7 @@ the compiler; it never stops the onboarding.
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
 | `--dry-run` | print every file init would write and every git hook it would install (with `--json`, one document with `"dry_run": true`), and write nothing: not the index, the agent configs, the guidance files nor the hooks |
+| `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
 | `--hook command\|mcp` | with `--claude` (refused without it): how the hook runs. `command` (default) starts `graphlume hook pre-tool` per tool call; `mcp` asks the running `graphlume serve` instead, which needs a Claude Code that runs `mcp_tool` PreToolUse hooks and has not yet been verified against one |
 | `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
@@ -381,6 +382,7 @@ that found nothing to change.
 |---|---|
 | `--full` | rebuild from scratch. Discards resolved edges; re-run `resolve` |
 | `--rehash` | incremental, but read and hash every file instead of trusting an unchanged size and modification time |
+| `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--accuracy fast\|auto\|exact` | override the accuracy mode (full path only) |
 | `--workers N` | parse concurrency. The default is half the CPUs, from 4 to 8 (every CPU on a machine with fewer than 4), and fewer when the soft memory limit cannot hold that many: `(limit − 256 MiB) / 64 MiB`. Peak memory scales with this, not with repository size |
 | `--memory-limit SIZE` | soft heap limit for this run, such as `1GiB`, or `off` (default 768 MiB for a run that finds up to 64 MiB of source: 18% less peak memory for no measured time on 561 C files; a larger run keeps none, since the limit cost 11% there). `GOMEMLIMIT` takes precedence; `GRAPHLUME_MEMORY_LIMIT` also sets it |

@@ -33,6 +33,7 @@ func newIndexCmd(g *Global) *cobra.Command {
 		full     bool
 		rehash   bool
 		memLimit string
+		planOnly bool
 		// keepNested is this command's --keep-nested; see the flag.
 		keepNested bool
 	)
@@ -66,6 +67,11 @@ revision in place.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if keepNested {
 				g.keepNested = true
+			}
+			// --plan walks and reports; it must run before anything is
+			// created, locked or opened for writing.
+			if planOnly {
+				return runIndexPlan(cmd.Context(), cmd.OutOrStdout(), g)
 			}
 			// Validate before choosing a path. Validating only inside
 			// the full-index branch would let `index --accuracy nonsense` exit 0
@@ -159,6 +165,8 @@ revision in place.`,
 		"rebuild from scratch instead of updating incrementally (drops compiler-proved edges; re-run 'graphlume resolve' to prove them again)")
 	cmd.Flags().BoolVar(&rehash, "rehash", false,
 		"read and hash every file instead of trusting an unchanged size and modification time")
+	cmd.Flags().BoolVar(&planOnly, "plan", false,
+		"walk only and report what an index would cover and cost: files per language with proof tier, indexers found or missing, the largest excluded trees, and time, memory and size estimates; writes nothing (--json for a document)")
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }

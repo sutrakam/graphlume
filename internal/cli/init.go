@@ -38,6 +38,7 @@ func newInitCmd(g *Global) *cobra.Command {
 		assumeYes    bool
 		allowBuild   bool
 		dryRun       bool
+		planOnly     bool
 		localOnly    bool
 		profileFlag  string
 		ide          string
@@ -152,6 +153,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				return err
 			}
 
+			if planOnly {
+				return runIndexPlan(ctx, cmd.OutOrStdout(), g)
+			}
 			if dryRun {
 				return runInitDryRun(cmd.OutOrStdout(), g.JSON, initPlan{
 					root: cfg.RepoRoot, force: force, index: withIndex, agents: withAgents, rules: withRules,
@@ -586,6 +590,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print every file init would write and every hook it would install, and write nothing")
+	cmd.Flags().BoolVar(&planOnly, "plan", false, "walk only and report what indexing this repository would cover and cost (languages with proof tier, indexers found or missing, largest excluded trees, time, memory and size estimates), and write nothing")
 	cmd.Flags().BoolVar(&force, "force", false, "recreate the index if it already exists")
 	cmd.Flags().BoolVar(&g.keepNested, "keep-nested", false, keepNestedHelp)
 	cmd.Flags().BoolVar(&withAll, "all", false, "run full onboarding wizard (guided compiler indexer setup, index, resolve, register agents, inject rules)")
