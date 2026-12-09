@@ -1088,6 +1088,17 @@ systems). `watch` refuses more than 8,192 directories with a named error before
 that is reached. Hidden tool directories (`.venv`, `.idea`, `.claude` and the
 like) are not watched; see [index](#index).
 
+### `service install`, `service uninstall`, `service status`
+
+**Answers:** how do I keep every repository current without leaving a terminal
+open? `service install` registers a per-user login service that runs
+`graphlume watch --all`: a launchd LaunchAgent on macOS, a `systemd --user`
+unit on Linux, a Task Scheduler logon task on Windows. It needs no
+administrator rights. The service runs this binary by its resolved path, so
+reinstall after moving or upgrading it to a new location. `service status`
+says whether it is installed and running; `service uninstall` stops and
+removes it.
+
 ### `status`
 
 **Answers:** what state is the index in, and how much is in it? All figures are

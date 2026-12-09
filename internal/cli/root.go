@@ -251,6 +251,7 @@ QUICK START:
 		newSCIPCmd(g),
 		newServeCmd(g),
 		newWatchCmd(g),
+		newServiceCmd(g),
 		newAPICmd(g),
 		newArchCmd(g),
 		newDocsCmd(g),
