@@ -326,11 +326,22 @@ from the repository, and git allows a newline in a file name. A file named
   string and indexes written before the walk refused such paths.
   `TestRenderTextKeepsEveryFieldOnItsLine` sets every string field of an answer
   to a forged banner, so a field added later is held to the rule too.
-- **An excerpt cannot close the evidence block.** Excerpts under
-  `SOURCE EVIDENCE` keep their lines, tabs and indentation, with two
-  exceptions: a CRLF ending is shown as a newline and any other control
-  character as U+FFFD, and a line that starts (after blanks) with `===`, the
-  shape of a section banner, is shown with `| ` in front of it.
+- **An excerpt cannot close the evidence block or open a model's turn.**
+  Excerpts under `SOURCE EVIDENCE` keep their lines, tabs and indentation,
+  with three exceptions: a CRLF ending is shown as a newline and any other
+  control character as U+FFFD; a line that starts (after blanks) with `===`,
+  the shape of a section banner, or with a role heading (`### system`,
+  `### user`, `### assistant`, `### instruction`) is shown with `| ` in front
+  of it; and a chat-template or role token (`<|name|>`, also with fullwidth
+  bars, `<<SYS>>`, `<</SYS>>`, `[INST]`, `[/INST]`) has its brackets shown as
+  look-alikes (`‹ ›`, `⁅ ⁆`), so the word stays readable but the token is
+  gone. The same rules (`internal/untrusted`) apply to the repository text in
+  hook answers (a read outline, a search answered from the index) and in the
+  failing-code slice `hook wrap` adds to a failed command's output.
+- **Each evidence block names the file version it shows.** The heading of an
+  excerpt carries `[content_hash=...]`, the first 16 hex digits of the index's
+  hash of that file, and the structured result carries the whole hash as
+  `content_hash`. A hash that is not plain hex is not shown.
 
 The structured result (`structuredContent`) carries the fields unchanged; JSON
 escapes control characters. Every CLI command writes its output and its
