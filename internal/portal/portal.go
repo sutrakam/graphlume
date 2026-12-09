@@ -35,11 +35,20 @@
 package portal
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
+	"fmt"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
+	"path"
 	"strings"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
 )
 
 //go:embed assets
@@ -57,12 +66,17 @@ func Handler(api http.Handler) http.Handler {
 	// No method on this pattern: "GET /" would conflict with the method-less
 	// API patterns above, which the mux refuses at registration.
 	mux.Handle("/", Assets())
-	return Guard(mux)
+	return Guard(httpx.Gzip(mux))
 }
 
 // Assets serves the embedded page and its files, GET and HEAD only. The UI
 // hub mounts it under each project's path; every reference in the page is
 // relative, so the same files work at / and at /p/<id>/.
+//
+// The page names its stylesheet, icon and script by content-hashed paths
+// (app.1a2b3c4d.js), which are cached for a year: a new build has new paths,
+// so a stale copy is never served. The page itself and the plain names stay
+// no-store.
 func Assets() http.Handler {
 	sub, err := fs.Sub(assets, "assets")
 	if err != nil {
@@ -70,20 +84,128 @@ func Assets() http.Handler {
 		// defect, not a runtime condition.
 		panic("portal: embedded assets are missing: " + err.Error())
 	}
-	return serveAssets(http.FileServer(http.FS(sub)))
+	set, err := buildAssetSet(sub)
+	if err != nil {
+		panic("portal: " + err.Error())
+	}
+	return serveAssets(set)
 }
+
+// assetSet is the embedded files, each under its plain name and, for all but
+// the page, under a hashed name.
+type assetSet struct {
+	plain  map[string][]byte // plain name -> bytes as embedded
+	hashed map[string][]byte // hashed name -> bytes with references rewritten
+	page   []byte            // index.html with references rewritten
+}
+
+// buildAssetSet hashes every file other than index.html. A file's hash covers
+// its bytes after the names it refers to were replaced by their hashed names,
+// so a change in map.js changes app.js's hash too.
+func buildAssetSet(fsys fs.FS) (*assetSet, error) {
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return nil, err
+	}
+	set := &assetSet{plain: map[string][]byte{}, hashed: map[string][]byte{}}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		b, err := fs.ReadFile(fsys, e.Name())
+		if err != nil {
+			return nil, err
+		}
+		set.plain[e.Name()] = b
+	}
+	names := map[string]string{} // plain name -> hashed name
+	var resolve func(name string, stack map[string]bool) (string, error)
+	resolve = func(name string, stack map[string]bool) (string, error) {
+		if h, ok := names[name]; ok {
+			return h, nil
+		}
+		if stack[name] {
+			return "", fmt.Errorf("assets %s refer to each other in a cycle", name)
+		}
+		stack[name] = true
+		defer delete(stack, name)
+		body, err := set.rewrite(name, func(dep string) (string, error) { return resolve(dep, stack) })
+		if err != nil {
+			return "", err
+		}
+		sum := sha256.Sum256(body)
+		ext := path.Ext(name)
+		h := strings.TrimSuffix(name, ext) + "." + hex.EncodeToString(sum[:4]) + ext
+		names[name] = h
+		set.hashed[h] = body
+		return h, nil
+	}
+	for name := range set.plain {
+		if name == "index.html" {
+			continue
+		}
+		if _, err := resolve(name, map[string]bool{}); err != nil {
+			return nil, err
+		}
+	}
+	set.page, err = set.rewrite("index.html", func(dep string) (string, error) { return resolve(dep, map[string]bool{}) })
+	return set, err
+}
+
+// rewrite returns name's bytes with each quoted reference to another asset
+// ("app.css", './map.js') replaced by that asset's hashed name.
+func (s *assetSet) rewrite(name string, hashedName func(string) (string, error)) ([]byte, error) {
+	out := string(s.plain[name])
+	for dep := range s.plain {
+		if dep == name || dep == "index.html" {
+			continue
+		}
+		for _, form := range []string{`"` + dep + `"`, `'./` + dep + `'`, `"./` + dep + `"`} {
+			if !strings.Contains(out, form) {
+				continue
+			}
+			h, err := hashedName(dep)
+			if err != nil {
+				return nil, err
+			}
+			out = strings.ReplaceAll(out, form, strings.ReplaceAll(form, dep, h))
+		}
+	}
+	return []byte(out), nil
+}
+
+// immutableCache is for the hashed paths only: the bytes behind a path never
+// change. "private" keeps a shared proxy from keeping a copy of the page's code.
+const immutableCache = "private, max-age=31536000, immutable"
 
 // serveAssets serves the embedded page and its files. It is a named handler,
 // not the file server passed straight to the mux, so the route has a symbol
 // that `graphlume blindspots` and a reader can both follow.
-func serveAssets(files http.Handler) http.HandlerFunc {
+func serveAssets(set *assetSet) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "the portal's pages are read-only", http.StatusMethodNotAllowed)
 			return
 		}
-		files.ServeHTTP(w, r)
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		var body []byte
+		switch {
+		case name == "" || name == "index.html":
+			name, body = "index.html", set.page
+		case set.hashed[name] != nil:
+			body = set.hashed[name]
+			w.Header().Set("Cache-Control", immutableCache)
+		case set.plain[name] != nil:
+			body = set.plain[name]
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
 	}
 }
 

@@ -55,7 +55,7 @@ func get(t *testing.T, ts *httptest.Server, path string, mutate func(*http.Reque
 func TestServesThePageAndItsAssets(t *testing.T) {
 	ts := serve(t)
 	for path, want := range map[string]string{
-		"/":        `<script type="module" src="app.js">`,
+		"/":        `<script type="module" src="app.`,
 		"/app.js":  "THE PAGE HAS NO DATA ROUTES OF ITS OWN",
 		"/app.css": "--accent:",
 	} {
@@ -639,5 +639,48 @@ func TestMapEdgeEvidenceLinksToItsWhy(t *testing.T) {
 	}
 	if !strings.Contains(asset(t, "app.js"), "pathHref") {
 		t.Error("app.js no longer defines pathHref, which the map's why? links use")
+	}
+}
+
+var hashedRef = regexp.MustCompile(`(?:src|href)="(app\.[0-9a-f]{8}\.(?:js|css))"`)
+
+// The page names its script and stylesheet by content-hashed paths, which are
+// cached for a year; the page, the plain names and the API are never cached.
+func TestAssetsCachedAPIsNot(t *testing.T) {
+	ts := serve(t)
+	page := get(t, ts, "/", nil)
+	refs := hashedRef.FindAllStringSubmatch(page.body, -1)
+	if len(refs) != 2 {
+		t.Fatalf("the page names %d hashed assets, want its script and stylesheet: %s", len(refs), page.body)
+	}
+	if page.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("the page itself is cacheable: %q", page.header.Get("Cache-Control"))
+	}
+	for _, ref := range refs {
+		resp := get(t, ts, "/"+ref[1], nil)
+		if resp.status != http.StatusOK {
+			t.Fatalf("GET /%s: status %d", ref[1], resp.status)
+		}
+		cc := resp.header.Get("Cache-Control")
+		if !strings.Contains(cc, "max-age=31536000") || !strings.Contains(cc, "private") || strings.Contains(cc, "no-store") {
+			t.Errorf("/%s Cache-Control = %q, want private, max-age=31536000", ref[1], cc)
+		}
+	}
+	// app.js imports map.js by its hashed name, so the module graph is cached
+	// as one.
+	var script string
+	for _, ref := range refs {
+		if strings.HasSuffix(ref[1], ".js") {
+			script = get(t, ts, "/"+ref[1], nil).body
+		}
+	}
+	if strings.Contains(script, "'./map.js'") || !regexp.MustCompile(`'\./map\.[0-9a-f]{8}\.js'`).MatchString(script) {
+		t.Errorf("app.js does not import map.js by its hashed name")
+	}
+	if cc := get(t, ts, "/app.js", nil).header.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("the plain /app.js is cacheable: %q", cc)
+	}
+	if cc := get(t, ts, APIPrefix+"/tools", nil).header.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("the API answer is cacheable: %q", cc)
 	}
 }

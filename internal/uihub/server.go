@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/portal"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
@@ -90,7 +91,7 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("/p/{id}/", s.project(assets))
 	mux.HandleFunc("/{$}", s.root(assets))
 	mux.Handle("GET /{file}", assets)
-	return portal.Guard(s.withLogin(mux))
+	return portal.Guard(httpx.Gzip(s.withLogin(mux)))
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
