@@ -329,6 +329,9 @@ func newIndexPullCmd(g *Global) *cobra.Command {
 		workflow string
 
 		attestation string
+		from        string
+		digest      string
+		job         string
 	)
 	cmd := &cobra.Command{
 		Use:   "pull",
@@ -362,7 +365,14 @@ newest artifact among the previous commits on the first-parent line is used
 run it right away.
 
 An existing index is never replaced without --force. With --force it is kept as
-index.db.bak until the new one is in place.`,
+index.db.bak until the new one is in place.
+
+--from takes the artifact from somewhere other than GitHub: an https:// URL, a
+presigned S3 URL (s3:// itself is not read; no SDK is built in), or
+gitlab:GROUP/PROJECT[@REF] (a public project's job artifact). Such a source
+records no digest, so --digest sha256:<hex> is required and the zip must match
+it. The result is not attested, and the request is written to the network
+ledger like every other download.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if lookback < 0 {
@@ -374,6 +384,7 @@ index.db.bak until the new one is in place.`,
 			}
 			rep, err := pullIndexArtifact(cmd, g, pullOptions{
 				Commit: commit, Repo: repo, Force: force, Lookback: lookback, Workflow: workflow, Attestation: mode,
+				From: from, Digest: digest, Job: job,
 			})
 			if err != nil {
 				return err
@@ -419,6 +430,9 @@ index.db.bak until the new one is in place.`,
 	cmd.Flags().BoolVar(&update, "update", false, "after installing, run an incremental 'graphlume index' to catch up with the working tree")
 	cmd.Flags().IntVar(&lookback, "lookback", defaultPullLookback, "how many earlier first-parent commits to search when the commit has no artifact")
 	cmd.Flags().StringVar(&attestation, "attestation", "auto", "check the artifact's build-provenance attestation: auto (when gh 2.67+ and GitHub support it), required, or off")
+	cmd.Flags().StringVar(&from, "from", "", "fetch the index zip from another source instead of GitHub: an https:// URL (a presigned S3 URL works) or gitlab:GROUP/PROJECT[@REF]; needs --digest")
+	cmd.Flags().StringVar(&digest, "digest", "", "with --from: the SHA-256 of the artifact zip, as sha256:<hex>; the download is refused if it differs")
+	cmd.Flags().StringVar(&job, "job", "", "with --from gitlab:...: the CI job that uploaded the index (default "+defaultGitLabJob+")")
 	cmd.Flags().StringVar(&workflow, "workflow", "", "accept only artifacts uploaded by this workflow file, e.g. .github/workflows/graphlume.yml (default: pull.workflow in user config, else any workflow on the default branch)")
 	return cmd
 }
@@ -431,6 +445,8 @@ type pullOptions struct {
 	Workflow string
 	// Attestation is how strictly the artifact's attestation is checked.
 	Attestation attestMode
+	// From is a non-GitHub source (URL or gitlab:), with Digest pinning the zip.
+	From, Digest, Job string
 }
 
 // ghArtifact is the part of a GitHub artifact listing entry we use.
@@ -481,6 +497,9 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 			"(the current one is kept as %s until the new one is installed)", dbPath, filepath.Base(dbPath)+".bak")
 	}
 
+	if opt.From != "" {
+		return pullFromSource(cmd, g, opt)
+	}
 	if err := refuseIfDownloadsForbidden(g, "graphlume index pull"); err != nil {
 		return nil, err
 	}

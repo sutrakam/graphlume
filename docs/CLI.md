@@ -502,7 +502,7 @@ repository.
 
 ```
 graphlume index export --out DIR [--allow-dirty]
-graphlume index pull [--commit SHA] [--repo OWNER/NAME] [--force] [--update] [--lookback N] [--workflow FILE] [--attestation auto|required|off]
+graphlume index pull [--commit SHA] [--repo OWNER/NAME] [--force] [--update] [--lookback N] [--workflow FILE] [--attestation auto|required|off] [--from URL|gitlab:GROUP/PROJECT[@REF] --digest sha256:HEX [--job NAME]]
 graphlume index import DIR [--force] [--update]
 ```
 
@@ -567,6 +567,13 @@ repository's Actions artifacts (default: the `origin` remote), downloads it with
   `.graphlume.yml`), also pins the workflow file. A refused artifact is named
   with the reason, and an older commit's artifact is tried next. The report's
   `run` field names the run that was used.
+- **Other sources.** `--from` takes the artifact zip from an `https://` URL (a
+  presigned S3 URL works; `s3://` itself is refused because no SDK is built in)
+  or from `gitlab:GROUP/PROJECT[@REF]` (a public project's job artifact, from
+  `--job`, default `graphlume-index`). Those sources record no digest, so
+  `--digest sha256:HEX` is required and a zip that differs is not installed.
+  The index passes the same checks as any pulled index, is recorded as not
+  attested, and every request is a line in the network ledger.
 - **Attestation.** `--attestation auto` (the default) also checks the
   artifact's build-provenance attestation when `gh` 2.67 or later and GitHub
   support it (public repositories, GitHub Enterprise Cloud): it must name this
