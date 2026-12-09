@@ -103,3 +103,28 @@ func skipped(p string) bool {
 	}
 	return false
 }
+
+// TestScoopInstructionHasOneSource holds the Scoop install command to one
+// place. installation.md carries the instruction that works today (install by
+// manifest URL, since there is no bucket yet); distribution.md links to it
+// rather than repeating a bucket command that does not exist.
+func TestScoopInstructionHasOneSource(t *testing.T) {
+	repo := filepath.Join("..", "..")
+	dist, err := os.ReadFile(filepath.Join(repo, "docs", "operations", "distribution.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(dist), "scoop install") {
+		t.Error("docs/operations/distribution.md repeats a Scoop install command; link to docs/getting-started/installation.md#scoop instead")
+	}
+	if !strings.Contains(string(dist), "installation.md#scoop") {
+		t.Error("docs/operations/distribution.md does not link to the Scoop section of installation.md")
+	}
+	inst, err := os.ReadFile(filepath.Join(repo, "docs", "getting-started", "installation.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(inst), "scoop install "); n != 1 {
+		t.Errorf("docs/getting-started/installation.md has %d Scoop install commands, want 1", n)
+	}
+}

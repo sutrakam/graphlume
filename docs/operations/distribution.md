@@ -12,7 +12,7 @@ Run the workflow in the public repository: GitHub-hosted runners cost nothing th
 | `go install` | `go install …/cmd/graphlume@latest` | none | none | none: the Go module proxy serves every tag |
 | Homebrew tap | `brew install sutrakam/tap/graphlume` | `homebrew` | `HOMEBREW_TAP_TOKEN` | the `sutrakam/homebrew-tap` repository |
 | npm | `npm i -g @sutrakam/graphlume` | `npm` | `NPM_TOKEN` | the `@sutrakam` npm scope |
-| Scoop | `scoop install graphlume` | `scoop` | `SCOOP_BUCKET_TOKEN` | the `sutrakam/scoop-bucket` repository |
+| Scoop | [install by manifest URL](../getting-started/installation.md#scoop) | `scoop` | `SCOOP_BUCKET_TOKEN` | the `sutrakam/scoop-bucket` repository |
 | winget | `winget install Sutrakam.GraphLume` | `winget` | `WINGET_TOKEN` | the first version by hand, see [Winget](#winget) |
 | PyPI | `pipx install graphlume`, `uvx graphlume` | `pypi` | `PYPI_TOKEN` | a PyPI account; the `graphlume` name was free on 2026-11-29 |
 | VS Code Marketplace | Extensions view | `vscode` | `VSCE_PAT` | a Marketplace publisher matching `publisher` in `editors/vscode/package.json` |
