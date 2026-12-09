@@ -4,7 +4,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 func driftCount(m map[string][]string) int {
@@ -70,7 +73,62 @@ func TestDriftUsesWorkingTreeSnapshot(t *testing.T) {
 	if driftCount(rep.Missing)+driftCount(rep.Stale) != 0 {
 		t.Fatalf("drift against HEAD instead of the working tree: %+v", rep)
 	}
-	if _, err := os.Stat(filepath.Join(root, "main.go")); err != nil {
+	if rep.Compared == 0 {
+		t.Fatalf("clean build compared no edges: %+v", rep)
+	}
+	// The call a -> b exists only in the uncommitted edit; a snapshot of HEAD
+	// would not produce it.
+	if !hasCallsEdge(rep.edges, "a", "b") {
+		t.Fatalf("clean build lacks the uncommitted CALLS edge a -> b: %v", rep.edges)
+	}
+}
+
+// hasCallsEdge reports whether edges holds a CALLS edge from the function
+// named src to the function named dst, whatever their file and package
+// prefix (ends read "path::qualified" with ":" or "." before the name).
+func hasCallsEdge(edges map[string]string, src, dst string) bool {
+	named := func(end, name string) bool {
+		return strings.HasSuffix(end, ":"+name) || strings.HasSuffix(end, "."+name)
+	}
+	for k, kind := range edges {
+		if kind != "CALLS" {
+			continue
+		}
+		ends := strings.SplitN(k[len(kind)+1:], " -> ", 2)
+		if len(ends) == 2 && named(ends[0], src) && named(ends[1], dst) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDriftSnapshotCopiesOnlyIndexedFiles(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"main.go":             "package main\n\nfunc main() {}\n",
+		".gitignore":          "ignored.go\n",
+		"ignored.go":          "package main\n\nfunc ignored() {}\n",
+		"vendor/dep/dep.go":   "package dep\n\nfunc Dep() {}\n",
+		config.RepoConfigName: "{}\n",
+	})
+	if err := os.WriteFile(filepath.Join(root, "blob.go"), []byte("package main\x00\x01\x02\xff\xfe"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "main.go"), filepath.Join(root, "link.go")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	dst := t.TempDir()
+	if err := snapshotTree(t.Context(), root, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"main.go", config.RepoConfigName} {
+		if _, err := os.Lstat(filepath.Join(dst, rel)); err != nil {
+			t.Errorf("%s not copied: %v", rel, err)
+		}
+	}
+	for _, rel := range []string{"ignored.go", "vendor/dep/dep.go", "blob.go", "link.go"} {
+		if _, err := os.Lstat(filepath.Join(dst, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Errorf("%s copied into the snapshot (err=%v)", rel, err)
+		}
 	}
 }
