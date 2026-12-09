@@ -1014,6 +1014,27 @@ fix the cause.
 
 ---
 
+## Index size by `index.capture` family
+
+`index.capture` (see the user manual) leaves families of nodes and edges out of
+the index. Measured on a synthetic repository of 300 TypeScript classes with 12
+fields each and 300 Go files with two table accesses each, indexed from scratch
+with `graphlume init` then `graphlume index`, `index.db` size on disk:
+
+| `index.capture` | `index.db` | Left out |
+|---|---|---|
+| unset (every family) | 2600 KB | nothing |
+| `[fields, io]` | 2600 KB | nothing |
+| `[fields]` | 2520 KB | io: table accesses, event bindings, outbound calls |
+| `[io]` | 1696 KB | fields: member nodes |
+| `[]` | 1624 KB | both |
+
+Field nodes dominate here because the fixture is member-heavy; a repository of
+plain functions saves little. The synthetic fixture shows the order of the cost,
+not a figure for any real repository.
+
+---
+
 ## Reporting a number that disagrees
 
 Include: the corpus and how it was obtained (`--depth 1` clone at a named

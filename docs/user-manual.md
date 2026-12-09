@@ -1837,6 +1837,10 @@ index:
                                 #   giving the index file's free space back
   include_data_dumps: false     # bool. Default false. true indexes SQL that is
                                 #   only rows, and data files over the size limit
+  capture: [fields, io]         # []string. Default: every family. Listed families are
+                                #   kept, the rest are not indexed ([] keeps none).
+                                #   fields: field nodes. io: table reads and writes,
+                                #   event publish/consume, outbound HTTP calls
   incremental_engine: v1        # v1 | v2. v2: stable symbol ids and bounded
                                 #   re-resolution on an incremental pass; off for one release
 
