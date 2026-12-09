@@ -13,5 +13,3 @@ func detach(c *exec.Cmd) {
 	const detachedProcess = 0x00000008
 	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | detachedProcess}
 }
-
-func lowerPriority() {}

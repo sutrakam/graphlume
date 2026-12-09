@@ -8,11 +8,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/watch"
@@ -26,6 +30,9 @@ func newWatchCmd(g *Global) *cobra.Command {
 		debounce time.Duration
 		all      bool
 		maxRepos int
+		debugMem bool
+		workers  int
+		memLimit string
 	)
 
 	cmd := &cobra.Command{
@@ -59,9 +66,24 @@ initialise or use others. Updates across them share the machine's background
 slots, so a pull in ten repositories is applied a few at a time. The rest stay
 current through their git hooks and an agent's edit check.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateMemoryFlags(workers, memLimit); err != nil {
+				return err
+			}
 			defer registerProcess(g, "watch", "", "")()
+			// Only the watch command: `serve --watch` runs the same loop
+			// inside the server, which stays at normal priority.
+			backgroundWatch(g.Log())
+			g.watchWorkers = workers
+			if memLimit != "" {
+				// An explicit limit replaces the background default.
+				limiter, err := newIndexMemoryLimit(memLimit, g.Log())
+				if err != nil {
+					return err
+				}
+				defer limiter.Restore()
+			}
 			if all {
-				return watchAll(cmd.Context(), g, debounce, maxRepos, cmd.OutOrStdout())
+				return watchAll(cmd.Context(), g, debounce, maxRepos, debugMem, cmd.OutOrStdout())
 			}
 			err := runWatch(cmd, g, debounce)
 			if errors.Is(err, errAlreadyWatched) {
@@ -71,9 +93,12 @@ current through their git hooks and an agent's edit check.`,
 		},
 	}
 
+	addMemoryFlags(cmd, &workers, &memLimit)
 	cmd.Flags().DurationVar(&debounce, "debounce", 300*time.Millisecond,
 		"quiet period before reacting to a burst of edits")
 	cmd.Flags().BoolVar(&all, "all", false, "watch every repository registered by init (~/.graphlume/registry.json) from this one process, the most recently used first")
+	cmd.Flags().BoolVar(&debugMem, "debug-mem", false, "with --all, print each repository's heap before and after it releases its idle writer")
+	_ = cmd.Flags().MarkHidden("debug-mem")
 	cmd.Flags().IntVar(&maxRepos, "max", watchAllDefaultMax, "with --all, how many repositories to watch at once (watch_policy: always in the registry is watched beyond it, disabled never)")
 	addWorkspaceFlag(cmd, g)
 	cmd.AddCommand(newWatchStopCmd(g))
@@ -89,6 +114,66 @@ func runWatch(cmd *cobra.Command, g *Global, debounce time.Duration) error {
 // progress; serve passes io.Discard for both, because on stdio its stdout is
 // the MCP transport and any stray byte there corrupts the protocol.
 func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errOut io.Writer) error {
+	return watchLoopOpts(ctx, g, debounce, out, errOut, watchOpts{})
+}
+
+// watchOpts tunes one watchLoop. The zero value is the plain `watch`.
+type watchOpts struct {
+	// idle, when positive, is how long a repository may see no change before
+	// its writer connection and walker caches are let go; the next change
+	// opens them again. `watch --all` sets it so a dozen quiet repositories
+	// do not each hold a connection and a parsed ignore tree.
+	idle time.Duration
+	// onHold is told "released" and "reopened" as the held state changes.
+	onHold func(event string)
+	// memLine, when set, receives one line of memory use after each release,
+	// for `--debug-mem`.
+	memLine func(heapBefore, heapAfter uint64)
+	// onReleased, when set, is given the connection just closed and whether
+	// the ignore rules are still held, after each release. A test seam.
+	onReleased func(closed *sql.DB, ignoreHeld bool)
+}
+
+// lazyIgnore answers the watcher's ignore questions from a walker it builds on
+// demand and can drop. The watcher lives for the whole run, so a predicate
+// taken straight from the refresh walker would keep that walker's ignore tree
+// and caches alive after release; this one holds nothing while idle and
+// rebuilds on the next event.
+type lazyIgnore struct {
+	mu   sync.Mutex
+	cfg  config.Config
+	root string
+	pred func(string, bool) bool
+}
+
+func (l *lazyIgnore) ignore(rel string, isDir bool) bool {
+	l.mu.Lock()
+	if l.pred == nil {
+		w, err := fs.NewWalker(l.root, l.cfg)
+		if err != nil {
+			l.mu.Unlock()
+			return false
+		}
+		l.pred = w.IgnorePredicate()
+	}
+	p := l.pred
+	l.mu.Unlock()
+	return p(rel, isDir)
+}
+
+func (l *lazyIgnore) drop() {
+	l.mu.Lock()
+	l.pred = nil
+	l.mu.Unlock()
+}
+
+func (l *lazyIgnore) held() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.pred != nil
+}
+
+func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, errOut io.Writer, opts watchOpts) error {
 	cfg := g.Config()
 	log := g.Log()
 
@@ -109,7 +194,11 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	if err != nil {
 		return err
 	}
-	defer func() { _ = db.Close() }()
+	defer func() {
+		if db != nil {
+			_ = db.Close()
+		}
+	}()
 	if err := reRedactOnOpen(ctx, g, db); err != nil {
 		return err
 	}
@@ -145,6 +234,59 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 		return fmt.Errorf("prepare discovery: %w", err)
 	}
 
+	// release lets go of the writer connection and the walker's caches while
+	// the repository is quiet; reopen brings them back before the next
+	// update. The filesystem watcher itself stays, so no event is missed.
+	ign := &lazyIgnore{cfg: cfg, root: cfg.RepoRoot}
+	release := func() {
+		if db == nil {
+			return
+		}
+		closed := db.DB
+		ign.drop()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_ = db.Close()
+		db, guard, reg, walker = nil, nil, nil, nil
+		runtime.GC()
+		debug.FreeOSMemory()
+		runtime.ReadMemStats(&after)
+		if opts.onHold != nil {
+			opts.onHold("released")
+		}
+		if opts.memLine != nil {
+			opts.memLine(before.HeapInuse, after.HeapInuse)
+		}
+		if opts.onReleased != nil {
+			opts.onReleased(closed, ign.held())
+		}
+	}
+	reopen := func() error {
+		if db != nil {
+			return nil
+		}
+		ndb, err := openWritable(ctx, g, dbPath)
+		if err != nil {
+			return err
+		}
+		nguard, err := newSchemaGuard(ctx, ndb.DB)
+		if err != nil {
+			_ = ndb.Close()
+			return err
+		}
+		nwalker, err := fs.NewWalker(cfg.RepoRoot, cfg)
+		if err != nil {
+			_ = ndb.Close()
+			return fmt.Errorf("prepare discovery: %w", err)
+		}
+		db, guard, walker, reg = ndb, nguard, nwalker, registry.New(ndb)
+		if opts.onHold != nil {
+			opts.onHold("reopened")
+		}
+		return nil
+	}
+	lastActive := time.Now()
+
 	// Watch first, reconcile second.
 	//
 	// The other order loses edits in the gap between the two:
@@ -165,7 +307,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 		}
 	}
 	w, err := watch.New(cfg.RepoRoot, watch.Options{
-		Ignore:   walker.IgnorePredicate(),
+		Ignore:   ign.ignore,
 		Debounce: debounce,
 		Context:  ctx,
 		Progress: progress,
@@ -204,7 +346,11 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	// repository, and a large change applied in slices that let go of the
 	// lock between them, as a hook's auto-index does. No external compiler is
 	// started from a watcher; resolve and enrich run those.
-	wg := g.cloneForBackground(autoIndexWorkers(), true)
+	watchWorkers := g.watchWorkers
+	if watchWorkers == 0 {
+		watchWorkers = autoIndexWorkers()
+	}
+	wg := g.cloneForBackground(watchWorkers, true)
 	wg.refreshBatch, wg.refreshBudget, wg.refreshResolveCap = autoIndexBatch, autoIndexBudget, autoIndexResolveCap
 	// A change too large to apply in place (pipeline.ErrBulkChange: at least
 	// bulkRebuildMin files and one in bulkRebuildShare of the index) is
@@ -214,6 +360,10 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 	// update brings the index up to date with the tree: in slices, or by a
 	// rebuild when the change is that large.
 	update := func(why string) (pipeline.IncrementalStats, error) {
+		lastActive = time.Now()
+		if err := reopen(); err != nil {
+			return pipeline.IncrementalStats{}, err
+		}
 		stats, err := lockedRefresh(ctx, lockPath, wg, reg, current, walker, cfg.RepoRoot, guard, db.DB)
 		var bulk *pipeline.ErrBulkChange
 		if !errors.As(err, &bulk) {
@@ -298,6 +448,9 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			return nil
 
 		case <-ticker.C:
+			if opts.idle > 0 && db != nil && time.Since(lastActive) >= opts.idle {
+				release()
+			}
 			if _, opInProgress := git.OperationInProgress(cfg.RepoRoot); !opInProgress {
 				if _, err := os.Stat(pendingPath); err == nil {
 					stats, err := update("a git hook or rebase left reindex.pending")
@@ -329,6 +482,7 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 			if len(batch) == 0 {
 				continue
 			}
+			lastActive = time.Now()
 			if _, ok := git.OperationInProgress(cfg.RepoRoot); ok {
 				// A git operation walks the work tree through intermediate
 				// commits or conflict states. Note that something changed and

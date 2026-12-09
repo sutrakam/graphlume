@@ -162,6 +162,10 @@ type Stats struct {
 	// cache (Options.ParseCache) instead of a parse. They are counted in
 	// FilesIndexed and FilesSkipped as a parsed file would be.
 	FilesFromCache int64
+	// ParseChunks counts the chunks of ParseChunkBytes of source the run
+	// parsed in, and MaxChunkBytes is the source size of the largest.
+	ParseChunks   int64
+	MaxChunkBytes int64
 
 	// Reconciliation proves the run covered everything it discovered, which is
 	// a separate guarantee from the registry's atomic swap proving it was
@@ -398,6 +402,13 @@ func NewRunner(walker *fs.Walker, opts Options) *Runner {
 	return r
 }
 
+// ParseChunkBytes is the source a run parses before it lets every result of
+// the chunk reach the sink (and the parse cache behind the parser) and closes
+// the trees: parse state is held for at most one chunk, not for the run. A
+// chunk ends at the first file that would take it past this size, so a chunk
+// holds at most ParseChunkBytes plus one file.
+const ParseChunkBytes int64 = 20 << 20
+
 // writeWindowPerWorker is how many files per parse worker may be parsed and
 // not yet written: the room the in-order writer gives the workers to run
 // ahead of a file that is slow to parse (see Runner.Run).
@@ -526,6 +537,9 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		seq     int64
 	}
 	window := make(chan struct{}, r.workers*writeWindowPerWorker)
+	// wroteOne is nudged after each file the sink has written, for the chunk
+	// barrier in dispatch.
+	wroteOne := make(chan struct{}, 1)
 	queue := make(chan written, cap(window))
 	writerDone := make(chan struct{})
 	batcher, _ := sink.(BatchSink)
@@ -542,6 +556,10 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 			}
 
 			n := done.Add(1)
+			select {
+			case wroteOne <- struct{}{}:
+			default:
+			}
 			if r.onProg != nil {
 				r.onProg(n, total)
 			}
@@ -630,8 +648,35 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 
 	// dispatch hands a file to the workers once the window has room. False
 	// when the run was stopped first.
-	var seq int64
+	var seq, chunkBytes int64
+	// endChunk waits until every file dispatched so far is written, then
+	// closes the trees the chunk left in the parsers' pools.
+	endChunk := func() bool {
+		for done.Load() < seq {
+			select {
+			case <-wroteOne:
+			case <-time.After(20 * time.Millisecond):
+			case <-ctx.Done():
+				return false
+			}
+		}
+		r.drainPools()
+		return true
+	}
 	dispatch := func(d fs.Discovered) bool {
+		if !d.Skipped {
+			if chunkBytes > 0 && chunkBytes+d.SizeBytes > ParseChunkBytes {
+				if !endChunk() {
+					return false
+				}
+				chunkBytes = 0
+			}
+			if chunkBytes == 0 {
+				stats.ParseChunks++
+			}
+			chunkBytes += d.SizeBytes
+			stats.MaxChunkBytes = max(stats.MaxChunkBytes, chunkBytes)
+		}
 		select {
 		case window <- struct{}{}:
 		case <-ctx.Done():

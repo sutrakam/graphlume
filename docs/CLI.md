@@ -219,6 +219,13 @@ is kept, and the previous file as `settings.json.graphlume.bak`), writes a defau
 `--all` does not imply it. See [`hook pre-tool`](#hook-pre-tool); `clean --agents`
 takes it out.
 
+The indexing step of `init` also takes:
+
+| Flag | Effect |
+|---|---|
+| `--workers N` | parse concurrency for the indexing `init` runs, as for [`index`](#index), and the Go packages its resolve type-checks at once, as for [`resolve`](#resolve) |
+| `--memory-limit SIZE` | soft heap limit for that run, such as `1GiB`, or `off`; a limit above the machine memory budget, from the flag or `GRAPHLUME_MEMORY_LIMIT`, is refused with `ErrOverBudget` |
+
 `--indexers` (and so `--all`) runs a guided setup before indexing, and `--index`
 offers it too when a person is at the terminal. Compiler indexers prove most
 relationships in a language; without one, its answers are graded, not proven.
@@ -883,6 +890,8 @@ which does not exist until every file has been parsed.
 | `--lsp` | also run the language servers configured for the project to resolve references the heuristics left ambiguous |
 | `--foreground` | run the compiler indexers before returning, even at a terminal, instead of leaving them to a background [`enrich`](#enrich) |
 | `--timeout DURATION` | bound on each indexer subprocess (default `10m`) |
+| `--workers N` | Go packages type-checked at once (default `GRAPHLUME_GOTYPES_WORKERS`, else the CPUs); the machine memory budget may hold it lower |
+| `--memory-limit SIZE` | soft heap limit for this run, such as `1GiB`, or `off`; a limit above the machine memory budget, from the flag or `GRAPHLUME_MEMORY_LIMIT`, is refused with `ErrOverBudget` |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |
 | `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does. Java in a container needs no consent, but a policy with `allow_repo_build: false` refuses it too, since Maven or Gradle still runs the repository's build inside the container |
 
@@ -1060,6 +1069,8 @@ external calls. `--json` carries `by_confidence` (references bound by this pass)
 | `--workspace <name\|dir>` | keep only one monorepo workspace current; see [Sparse workspaces](#sparse-workspaces) |
 | `--all` | watch every repository `init` registered (`~/.graphlume/registry.json`) from this one process, the most recently used first |
 | `--max <n>` | with `--all`, how many repositories to watch at once (default 8); a registry entry with `watch_policy: always` is watched beyond it, `disabled` never |
+| `--workers N` | parse concurrency for each update; same meaning as for [`index`](#index) |
+| `--memory-limit SIZE` | soft heap limit for the watcher, such as `1GiB`, or `off`; a limit above the machine memory budget is refused with `ErrOverBudget` (from `GRAPHLUME_MEMORY_LIMIT`, the watcher warns and takes the budget instead) |
 
 Editors emit bursts of events for one save, so changes are debounced and
 coalesced. Each file updates in its own transaction, so an agent querying
@@ -1616,9 +1627,12 @@ graphlume resolve --foreground --trace-file resolve.json
 
 ### `--pprof`
 
-`--pprof cpu|heap|block|mutex` writes a Go profile of the command when it ends,
+`--pprof cpu|heap|heap-peak|block|mutex` writes a Go profile of the command when it ends,
 to `--pprof-out` (default `graphlume-<kind>.pprof`). Attach it to a report of a
-slow or memory-hungry run; read it with `go tool pprof <file>`.
+slow or memory-hungry run; read it with `go tool pprof <file>`. `heap` is the
+live heap at the end; `heap-peak` is the heap profile taken when the live heap
+was largest, for a run whose memory peaks mid-way (type checking during
+`index` or `resolve`) and has fallen back by the end.
 
 ### `ps` and `reload`
 

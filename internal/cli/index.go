@@ -88,7 +88,7 @@ revision in place.`,
 
 			limiter, err := newIndexMemoryLimit(memLimit, g.Log())
 			if err != nil {
-				return fmt.Errorf("--memory-limit: %w", err)
+				return err
 			}
 			defer limiter.Restore()
 
@@ -152,10 +152,7 @@ revision in place.`,
 
 	cmd.AddCommand(newIndexExportCmd(g), newIndexPullCmd(g), newIndexCompactCmd(g), newIndexImportCmd(g))
 
-	cmd.Flags().IntVar(&workers, "workers", 0,
-		"parse concurrency (default: half the CPUs, 4 to 8, fewer when the memory limit is low; peak memory scales with this)")
-	cmd.Flags().StringVar(&memLimit, "memory-limit", "",
-		"soft heap limit for this run, such as 1GiB, or off (default 768MiB; GOMEMLIMIT and GRAPHLUME_MEMORY_LIMIT also set it)")
+	addMemoryFlags(cmd, &workers, &memLimit)
 	cmd.Flags().BoolVar(&showDig, "digest", false, "print the registry digest (determinism gate)")
 	// Bound to its own variable: init builds this command too, and binding
 	// g.keepNested here would reset what init's own flag set.

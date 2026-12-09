@@ -161,12 +161,87 @@ func (g *Global) packSemantic(reg *registry.Registry, experimental bool) devctx.
 // searcher returns semantic search over reg's stored vectors with the
 // loaded model, or nil (an untyped nil, so callers can test it) when
 // semantic search is off for this process.
+//
+// The model is not decoded here: a server builds this at its handshake, and
+// decoding a model costs time and memory a session that never searches by
+// meaning should not pay. Only a cheap check runs (the model is known,
+// permitted, and built in or cached at its pinned size); when it fails the
+// searcher is nil, so search stays lexical by default and packs carry no
+// semantic note, as with semantic search off, and the one diagnostic is
+// warned now. The searcher loads the model on its first query, and a model
+// that still cannot load (its bytes not the pinned hash) answers with
+// devctx.ErrSemanticUnavailable, which every caller turns into the lexical
+// result.
 func (s *semanticRuntime) searcher(reg *registry.Registry) devctx.SemanticSearcher {
-	m, pin := s.Model()
-	if m == nil || reg == nil {
+	if s == nil || reg == nil || !s.consent.Enabled || s.consent.CapProblem() != "" {
 		return nil
 	}
-	return devctx.NewSemanticIndex(reg, m, pin.SHA256)
+	if !s.present() {
+		s.Model() // fails at once, without reading the model, and warns why
+		return nil
+	}
+	return &lazySearcher{rt: s, reg: reg}
+}
+
+// present is the searcher's cheap check that the consented model can load:
+// it is known to this build, permitted, and built in or cached at its pinned
+// size. The model's bytes are not read.
+func (s *semanticRuntime) present() bool {
+	id := strings.TrimSpace(s.consent.Model)
+	if id == "" {
+		id = semantic.DefaultModelID
+	}
+	pin, ok := s.lookup(id)
+	if !ok || fetch.Permitted(s.restrictions, pin) != nil {
+		return false
+	}
+	return fetch.Present(s.consent, pin, s.cacheDir)
+}
+
+// lazySearcher is a semantic searcher that loads the runtime's model on its
+// first query.
+type lazySearcher struct {
+	rt  *semanticRuntime
+	reg *registry.Registry
+
+	once  sync.Once
+	index *devctx.SemanticIndex
+}
+
+var _ devctx.TestInclusiveSearcher = (*lazySearcher)(nil)
+
+func (l *lazySearcher) open() (*devctx.SemanticIndex, error) {
+	l.once.Do(func() {
+		if m, pin := l.rt.Model(); m != nil {
+			l.index = devctx.NewSemanticIndex(l.reg, m, pin.SHA256)
+		}
+	})
+	if l.index == nil {
+		return nil, fmt.Errorf("%w: no model is loaded", devctx.ErrSemanticUnavailable)
+	}
+	return l.index, nil
+}
+
+// SemanticSearch implements devctx.SemanticSearcher.
+func (l *lazySearcher) SemanticSearch(ctx stdctx.Context, runID int64, query string, k int) ([]devctx.SemanticHit, error) {
+	x, err := l.open()
+	if err != nil {
+		return nil, err
+	}
+	return x.SemanticSearch(ctx, runID, query, k)
+}
+
+// IncludingTests implements devctx.TestInclusiveSearcher.
+func (l *lazySearcher) IncludingTests() devctx.SemanticSearcher { return lazyWithTests{l} }
+
+type lazyWithTests struct{ l *lazySearcher }
+
+func (w lazyWithTests) SemanticSearch(ctx stdctx.Context, runID int64, query string, k int) ([]devctx.SemanticHit, error) {
+	x, err := w.l.open()
+	if err != nil {
+		return nil, err
+	}
+	return x.IncludingTests().SemanticSearch(ctx, runID, query, k)
 }
 
 // options is EmbedRun's configuration for the loaded model, or false when

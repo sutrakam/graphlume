@@ -153,6 +153,8 @@ graphlume init --all
 | `--local` / `--project-scope` | Write only project-scoped agent configs (`.mcp.json`, `.cursor/mcp.json`, …), nothing in your home directory |
 | `--profile <name>` | The MCP profile registered with agents (default `minimal`; see [Profiles](#choose-a-profile)) |
 | `--allow-repo-build` | Allow indexers that run the repository's own build (Maven, Gradle, C/C++ compilers, cargo build scripts) |
+| `--workers N` | Parse concurrency of the index step (default: half the CPUs, 4 to 8). `index` and `watch` take it too; `resolve` accepts it for symmetry |
+| `--memory-limit SIZE` | Soft heap limit for the run, such as `1GiB`, or `off`; refused above the machine memory budget. `index`, `watch` and `resolve` take it too |
 | `--yes` | Without a terminal, accept only the small pinned, checksum-verified downloads: the indexers and, with `--all`, the semantic search model; never a toolchain or a build |
 | `--force` | Recreate the index if one exists |
 | `--keep-nested` | Keep nested `.graphlume` indexes instead of folding or warning |

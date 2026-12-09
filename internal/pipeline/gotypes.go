@@ -35,6 +35,9 @@ type GoTypesOptions struct {
 	// checks every indexed Go file. With a limit, stale proof is retracted
 	// only in these files: a pass over some files cannot speak for the rest.
 	Files []string
+	// Workers is how many packages are checked at once; zero is the
+	// checker's default. See gotypes.Options.Workers.
+	Workers int
 	// Session keeps the checked dependencies between the checks of one
 	// process; nil checks without one. See gotypes.Session.
 	Session *gotypes.Session
@@ -94,6 +97,7 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 	res, err := gotypes.Check(ctx, gotypes.Options{
 		Root: opts.Root, Files: goFiles, Env: opts.Env,
 		Timeout: opts.Timeout, MemoryLimit: opts.MemoryLimit, Session: opts.Session,
+		Workers: opts.Workers,
 	})
 	if err != nil {
 		out.Err = err

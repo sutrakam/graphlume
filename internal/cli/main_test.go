@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/governor"
 )
 
 // detachedStarts records every command this package's code tried to start
@@ -138,6 +140,10 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	startDetached = recordDetached
+	// Commands run in-process here: one that lowered its priority or set a
+	// memory limit would do it to the whole test binary.
+	lowerPriority = func() {}
+	machineBudget = func() (governor.Budget, error) { return governor.Budget{}, nil }
 	historyWalkBudget = testHistoryWalkBudget
 	spawned, err := os.MkdirTemp("", "graphlume-cli-spawned-*")
 	if err != nil {
@@ -165,6 +171,9 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("HOME", home)
 	_ = os.Setenv("USERPROFILE", home)
+	// The go/types admission reserves from the machine-wide budget: keep it
+	// under the throwaway home, apart from any GraphLume on the machine.
+	governor.SetDefaultBudgetDir(filepath.Join(home, ".graphlume", "governor"))
 	started := time.Now()
 	code := m.Run()
 	if err := checkRunBudget(currentRunShape(), time.Since(started)); err != nil && code == 0 {

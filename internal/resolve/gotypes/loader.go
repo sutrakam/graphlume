@@ -65,6 +65,11 @@ type Options struct {
 	// leaves the run exactly as it would be without one.
 	CacheDir string
 
+	// Workers is how many repository packages are checked at once (resolve
+	// --workers); zero means GRAPHLUME_GOTYPES_WORKERS, else GOMAXPROCS. The
+	// memory budget may hold it lower.
+	Workers int
+
 	// Session, when set, keeps the dependency and standard-library packages
 	// this check loads for the next check of the same session, and answers
 	// from what an earlier one kept. Long-lived processes (watch, serve) hold
@@ -78,6 +83,9 @@ type Options struct {
 	// 1 is the serial path, the reference the concurrent one is proved
 	// against; 0 means GRAPHLUME_GOTYPES_WORKERS, else GOMAXPROCS.
 	workers int
+	// adm overrides the admission repository packages are checked under
+	// (see admission.go); nil means one on the machine-wide budget.
+	adm *admission
 	// cacheLimit overrides the cache's size bound; tests use it.
 	cacheLimit int64
 	// ctxOverride adjusts the build contexts before anything is read. Tests
@@ -197,6 +205,10 @@ func newLoader(ctx context.Context, opts Options, root string, env func(string) 
 		report:    map[string]bool{},
 		allPath:   map[string]*unit{},
 		out:       newBuilder(),
+		adm:       opts.adm,
+	}
+	if l.adm == nil {
+		l.adm = newAdmission(nil)
 	}
 	if len(opts.Overlay) > 0 {
 		l.overlay = make(map[string][]byte, len(opts.Overlay))
@@ -273,7 +285,8 @@ type loader struct {
 	repoFile map[string]string // absolute filename -> repo-relative, every file of every unit
 	report   map[string]bool   // repo-relative files that may carry facts
 
-	cc concurrency // what lets units be checked at once; see concurrency.go
+	cc  concurrency // what lets units be checked at once; see concurrency.go
+	adm *admission  // the memory budget packages are checked under; see admission.go
 
 	heapTick   int // heapTick to memStopped: guarded by cc.memMu
 	heapPeak   uint64

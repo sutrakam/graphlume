@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -627,6 +628,21 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			res.Err = err
 			tree.Release()
 			return nil, nil, stop, nil, nil, true, nil //nolint:nilerr // deliberate: recorded on the result, see above
+		}
+		if stop.heapCeilingStopped() {
+			// The process-heap ceiling stopped the parse. What was read is a
+			// prefix cut where the process happened to be, so nothing is
+			// extracted from it; the file stays searchable by its text. The
+			// ceiling measures the whole process heap, so the stop depends on
+			// the run, not the bytes: it is out of budget (never cached, tried
+			// again next run), not a text-only file.
+			res.Status = StatusPartial
+			res.Reason = model.ParseReasonBudgetExceeded
+			res.Err = errors.New(model.FormatParseError(res.Reason, fmt.Sprintf(
+				"the parse hit the process heap ceiling (%s MiB, %s) at byte %d of %d; text is indexed for search, no symbols are extracted",
+				os.Getenv(heapCeilingEnv), heapCeilingEnv, stop.parsedBytes, len(src))))
+			tree.Release()
+			return nil, nil, stop, nil, nil, true, nil
 		}
 		if deeper(tree.RootNode(), maxQueryDepth) {
 			// The definition query is quadratic in nesting depth, and has no
