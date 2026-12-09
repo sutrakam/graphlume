@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -49,7 +50,7 @@ func treeState(t *testing.T, root string) map[string]string {
 		if err != nil {
 			return err
 		}
-		got[p] = info.ModTime().String() + "/" + string(rune(info.Size()))
+		got[p] = info.ModTime().String() + "/" + strconv.FormatInt(info.Size(), 10)
 		return nil
 	})
 	if err != nil {
