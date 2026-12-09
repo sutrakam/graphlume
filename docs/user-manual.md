@@ -2064,10 +2064,18 @@ accuracy:
     repo_builds:                # repositories whose own build you agreed to run, per language
       - path: /Users/me/src/shop
         languages: [java]
+        identity:               # written by setup: the repository the yes was given for
+          root_commit: 3f2a9c…  # first-parent root of HEAD's history
+          origin: github.com/me/shop # origin remote, normalised
+          inode: 1234567        # repository root directory's inode (0 on Windows)
     languages: [java, go]       # []string
     ci_proved:                  # repositories and languages you answered "CI only" for
       - path: /Users/me/src/shop
         languages: [java]
+        identity:               # same shape as under repo_builds
+          root_commit: 3f2a9c…
+          origin: github.com/me/shop
+          inode: 1234567
     timeout: "10m"              # Go duration string. Bounds one indexer subprocess
     mount_local_artifacts: false # bool. Give a containerised build the host's ~/.m2
     max_parallel: 2             # int. Compiler indexers run at once (default: half the CPUs, 2 to 4)
