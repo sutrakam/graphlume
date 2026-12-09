@@ -1169,3 +1169,25 @@ func TestInstallPS1PathSetForSession(t *testing.T) {
 		t.Error("install.ps1 must add the install dir to the session PATH only when it is missing")
 	}
 }
+
+// install.ps1 resolves "latest" through the releases/latest redirect: GitHub
+// answers with a Location header naming the tag, which does not count against
+// the unauthenticated API rate limit that the api.github.com call did. The
+// behavioural pwsh test (Pester, card 12.32, "latest via redirect") runs where
+// pwsh is installed.
+func TestInstallPS1ResolvesLatestThroughRedirect(t *testing.T) {
+	parallelTest(t)
+	ps := repoFile(t, "install.ps1")
+	if strings.Contains(ps, "api.github.com") {
+		t.Error("install.ps1 resolves latest through the GitHub API; it must follow the releases/latest redirect instead")
+	}
+	if !strings.Contains(ps, "/releases/latest") {
+		t.Fatal("install.ps1 does not request /releases/latest")
+	}
+	if !strings.Contains(ps, "AllowAutoRedirect = $false") {
+		t.Error("install.ps1 does not stop at the releases/latest redirect, so it cannot read the Location header")
+	}
+	if !strings.Contains(ps, `$loc = $resp.Headers["Location"]`) {
+		t.Error("install.ps1 does not read the tag from the Location header of releases/latest")
+	}
+}

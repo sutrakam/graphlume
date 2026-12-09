@@ -96,8 +96,23 @@ if ($Uninstall) {
 }
 
 if ($Version -eq "latest") {
-    $rel = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repo/releases/latest"
-    $Version = $rel.tag_name
+    # GitHub answers releases/latest with a redirect whose Location names the
+    # tag (.../releases/tag/v1.2.3). Reading that header avoids the API, which
+    # rate-limits unauthenticated callers. Automatic redirects are off so the
+    # Location header is still there to read.
+    $req = [System.Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest")
+    $req.AllowAutoRedirect = $false
+    $req.UserAgent = "graphlume-installer"
+    try {
+        $resp = $req.GetResponse()
+    } catch [System.Net.WebException] {
+        if (-not $_.Exception.Response) { throw }
+        $resp = $_.Exception.Response
+    }
+    $loc = $resp.Headers["Location"]
+    $resp.Close()
+    $Version = $null
+    if ($loc) { $Version = ($loc.TrimEnd('/') -split '/')[-1] }
 }
 if (-not $Version) { throw "could not resolve the latest release tag" }
 
