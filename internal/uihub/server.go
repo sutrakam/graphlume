@@ -103,6 +103,7 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		"hub":          true,
 		"version":      s.Version,
 		"pid":          os.Getpid(),
+		"owner":        OwnerID(),
 		"address":      addr,
 		"home_project": s.HomeProject,
 		// Whether this request carries the hub token. The token itself is

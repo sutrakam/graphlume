@@ -385,14 +385,18 @@ type hubInfo struct {
 	PID         int    `json:"pid"`
 	Address     string `json:"address"`
 	HomeProject string `json:"home_project"`
+	// Owner is a hash of the uid the hub runs as. A hub that names another
+	// owner is not joined; one that names none is an older build, and is.
+	Owner string `json:"owner"`
 }
 
 type probeResult int
 
 const (
-	probeFree    probeResult = iota // nothing listens there
-	probeIsHub                      // a GraphLume hub answers
-	probeForeign                    // something else holds the port
+	probeFree       probeResult = iota // nothing listens there
+	probeIsHub                         // a GraphLume hub answers
+	probeForeign                       // something else holds the port
+	probeOtherOwner                    // a GraphLume hub of another user answers
 )
 
 var hubClient = &http.Client{
@@ -415,6 +419,9 @@ func probeHub(addr string) (hubInfo, probeResult) {
 			// it. The URL printed, and the token appended to it, go to the
 			// address that was asked, never to one the answer names.
 			info.Address = addr
+			if info.Owner != "" && info.Owner != uihub.OwnerID() {
+				return info, probeOtherOwner
+			}
 			return info, probeIsHub
 		}
 		return hubInfo{}, probeForeign
@@ -426,6 +433,10 @@ func probeHub(addr string) (hubInfo, probeResult) {
 	_ = ln.Close()
 	return hubInfo{}, probeFree
 }
+
+// hubPortAfterOtherOwner is the port a `ui` starts its own hub on when the
+// requested one is held by another user's hub: any free port.
+func hubPortAfterOtherOwner(uiOptions) int { return 0 }
 
 // findHub finds the hub `ui` should join. With a port, it is whatever answers
 // there. With port 0 (any port), it is the newest recorded portal that

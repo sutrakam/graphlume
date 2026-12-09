@@ -423,6 +423,14 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 				return serr
 			}
 		}
+	case probeOtherOwner:
+		// Another user's hub holds the port. Its token is that user's, so it
+		// is never joined: start this user's own hub on the next free port.
+		joined = false
+		opts.Port = hubPortAfterOtherOwner(opts)
+		if info, err = spawnHub(g, home, opts); err != nil {
+			return err
+		}
 	case probeForeign:
 		return fmt.Errorf("%s", portInUseGuidance(addr, opts.Port, errors.New("held by a program that is not a GraphLume hub")))
 	default:

@@ -290,3 +290,38 @@ func TestUIRestartsOlderHub(t *testing.T) {
 		}
 	}
 }
+
+func TestUIDoesNotJoinOtherUsersHub(t *testing.T) {
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	other := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "pid": 4300, "owner": "not-this-user"})
+	mine := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "pid": 4301, "owner": uihub.OwnerID()})
+
+	if _, res := probeHub(other); res != probeOtherOwner {
+		t.Errorf("a hub of another user: probe = %v, want probeOtherOwner", res)
+	}
+	if _, res := probeHub(mine); res != probeIsHub {
+		t.Errorf("this user's hub: probe = %v, want probeIsHub", res)
+	}
+
+	// Port 0 skips a recorded hub of another user.
+	done, err := procreg.Register(procreg.Entry{Command: "ui", Addr: other, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if _, res, _ := findHub("127.0.0.1", 0); res == probeIsHub {
+		t.Error("findHub on any port joined another user's hub")
+	}
+
+	// A named port held by another user's hub: ui starts its own hub on a free port.
+	was := hubStartWait
+	hubStartWait = 300 * time.Millisecond
+	t.Cleanup(func() { hubStartWait = was })
+	g := testGlobal(t, t.TempDir())
+	if _, err := spawnHub(g, t.TempDir(), uiOptions{Host: "127.0.0.1", Port: 0}); err == nil {
+		t.Error("spawnHub on any port joined another user's hub")
+	}
+	if got := hubPortAfterOtherOwner(uiOptions{Host: "127.0.0.1", Port: portOf(t, other)}); got != 0 {
+		t.Errorf("port after another user's hub = %d, want 0 (next free port)", got)
+	}
+}

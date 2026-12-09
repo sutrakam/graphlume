@@ -344,3 +344,16 @@ func TestServerIndexDeletedAfterLoadIs409NoIndex(t *testing.T) {
 		t.Fatalf("%s", body)
 	}
 }
+
+func TestServerHealthNamesTheOwner(t *testing.T) {
+	t.Parallel()
+	h := newHub(t)
+	_, body := h.do(t, http.MethodGet, "/api/v1/hub", nil)
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["owner"] != OwnerID() || OwnerID() == "" {
+		t.Fatalf("owner = %v, want %q", m["owner"], OwnerID())
+	}
+}
