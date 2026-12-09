@@ -217,6 +217,7 @@ var storedTextLayouts = []struct {
 }{{"inline", false}, {"compressed", true}}
 
 func TestIndexPullRedactsStoredFileText(t *testing.T) {
+	skipUnlessSlow(t)
 	for _, l := range storedTextLayouts {
 		t.Run(l.name, func(t *testing.T) {
 			gh := installFakeGH(t)

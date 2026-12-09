@@ -756,6 +756,7 @@ func writeStub(t *testing.T, dir, name, body string) {
 // verification that fails always aborts; --require-provenance (or
 // GRAPHLUME_REQUIRE_PROVENANCE=1) turns "not checked" into an error.
 func TestInstallShVerifiesProvenanceWhenItCan(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}

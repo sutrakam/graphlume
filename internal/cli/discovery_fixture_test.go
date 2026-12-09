@@ -105,6 +105,7 @@ func fixtureRegistry(t *testing.T, root string) (*registry.Registry, int64) {
 type noCounts struct{ tourSource }
 
 func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
+	skipUnlessSlow(t)
 	root := fixtureIndex(t)
 	ctx := stdctx.Background()
 

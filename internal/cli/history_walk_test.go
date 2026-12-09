@@ -81,6 +81,7 @@ func historyAnswers(t *testing.T, root string) map[string]string {
 // TestHistoryWalkOnTheDemoWorkspace shares one indexed fixture between the
 // history-walk checks, since building it is most of their cost.
 func TestHistoryWalkOnTheDemoWorkspace(t *testing.T) {
+	skipUnlessSlow(t)
 	root := demoWorkspace(t)
 	t.Run("answers are unchanged", func(t *testing.T) { historyToolsAnswerTheSame(t, root) })
 	t.Run("a budgeted walk continues", func(t *testing.T) { historyWalkContinuesAfterItsBudgetRunsOut(t, root) })

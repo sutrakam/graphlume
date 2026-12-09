@@ -617,6 +617,7 @@ func TestIndexPullRefusesPlantedTriggersAndBrokenGraphs(t *testing.T) {
 }
 
 func TestIndexPullRefusesHostileZips(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)

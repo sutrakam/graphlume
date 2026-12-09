@@ -38,6 +38,7 @@ func setStoredPath(p string) func(db *store.DB) {
 }
 
 func TestIndexPullRefusesStoredPathsOutsideTheRepository(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
