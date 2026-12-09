@@ -1341,6 +1341,17 @@ var parseOnceCalls atomic.Uint64
 // parseOnceWithin is parseOnce with the wall-clock allowance given in
 // microseconds (never zero, which the parser reads as no limit).
 func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros uint64) (tree *ts.Tree, stop stopInfo, err error) {
+	return p.parseOnceFrom(ctx, src, micros, nil, true)
+}
+
+// parseOnceFrom is parseOnceWithin, reparsing incrementally from old when old
+// is not nil. old must already carry the edit that turns its source into src
+// (Tree.Edit); the caller keeps ownership of it and releases it once.
+//
+// bounded false parses with no cancellation flag and no clock. Only for a
+// source a bounded parse has already read to the end, or an incremental
+// reparse from such a tree; see opentrees.go for why the controls are left off.
+func (p *genericParser) parseOnceFrom(ctx context.Context, src []byte, micros uint64, old *ts.Tree, bounded bool) (tree *ts.Tree, stop stopInfo, err error) {
 	parseOnceCalls.Add(1)
 	ps := p.getParser()
 	if ps == nil {
@@ -1355,8 +1366,13 @@ func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros 
 	// return, and it must not be able to cancel whatever parse the parser is
 	// handed next.
 	var cancelFlag uint32
-	ps.SetCancellationFlag(&cancelFlag)
-	ps.SetTimeoutMicros(micros)
+	if bounded {
+		ps.SetCancellationFlag(&cancelFlag)
+		ps.SetTimeoutMicros(micros)
+	} else {
+		ps.SetCancellationFlag(nil)
+		ps.SetTimeoutMicros(0)
+	}
 	if p.cfg.iterationLimit > 0 {
 		ps.SetParseWorkLimits(ts.ParseWorkLimits{IterationLimit: p.cfg.iterationLimit})
 	}
@@ -1387,7 +1403,11 @@ func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros 
 		}
 	}()
 
-	tree, err = ps.Parse(src)
+	if old != nil {
+		tree, err = ps.ParseIncremental(src, old)
+	} else {
+		tree, err = ps.Parse(src)
+	}
 	if err != nil {
 		tree.Release() // nil-safe; a tree that came with an error is never read
 		return nil, stop, fmt.Errorf("parser error: %w", err)
