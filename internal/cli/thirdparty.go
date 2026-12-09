@@ -113,6 +113,12 @@ func goCommandEnv() []string {
 	return env
 }
 
+// linkedModulesFormat prints one "path version" line per linked module. A
+// module replaced by a directory in this tree (a replace with no version,
+// such as internal/thirdparty/gopointer) is GraphLume's own source and is
+// left out.
+const linkedModulesFormat = "{{with .Module}}{{if not .Main}}{{if not (and .Replace (not .Replace.Version))}}{{.Path}} {{.Version}}{{end}}{{end}}{{end}}"
+
 // linkedModules lists the modules whose packages ./cmd/graphlume links for
 // one target: exactly the `dep` lines `go version -m` prints for that
 // binary, computed without building it.
@@ -123,7 +129,7 @@ func linkedModules(ctx context.Context, root string, t releaseTarget) (map[strin
 		args = append(args, "-tags", "cgo_parser")
 		cgo = "1"
 	}
-	args = append(args, "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}", "./cmd/graphlume")
+	args = append(args, "-f", linkedModulesFormat, "./cmd/graphlume")
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = root
 	cmd.Env = append(goCommandEnv(), "GOOS="+t.GOOS, "GOARCH="+t.GOARCH, "CGO_ENABLED="+cgo)

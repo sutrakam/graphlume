@@ -180,7 +180,9 @@ jobs:
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: Pure-Go and CGO parsers agree
         env: { CGO_ENABLED: "1" }
-        run: go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
+        run: |
+          go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
+          go test -count=1 -tags cgo_parser -race -run 'TestGoPointer' ./internal/parse/
 
   zero-egress:
     name: zero egress (no network, every connect traced)

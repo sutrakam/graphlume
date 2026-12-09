@@ -9,6 +9,7 @@ import (
 	"debug/buildinfo"
 	"fmt"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"unicode"
@@ -114,6 +115,9 @@ func binaryDrift(paths []string, mods []moduleInfo) ([]string, error) {
 			return nil, fmt.Errorf("read the build info of %s: %w", p, err)
 		}
 		for _, d := range bi.Deps {
+			if inTreeReplacement(d) {
+				continue
+			}
 			ver := d.Version
 			if d.Replace != nil {
 				ver = d.Replace.Version
@@ -146,4 +150,15 @@ func npmGateModules() []moduleInfo {
 		}
 	}
 	return out
+}
+
+// inTreeReplacement reports whether a binary's dependency was replaced by a
+// directory in this tree. That code is GraphLume's own (internal/thirdparty),
+// so it is not a third-party module and the inventory does not list it.
+func inTreeReplacement(d *debug.Module) bool {
+	if d.Replace == nil {
+		return false
+	}
+	p := d.Replace.Path
+	return strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../") || filepath.IsAbs(p)
 }

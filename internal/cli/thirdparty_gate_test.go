@@ -120,3 +120,27 @@ func TestEveryNPMClosurePassesTheLicenceGate(t *testing.T) {
 		t.Fatalf("licences outside the allowlist:\n%s", strings.Join(p, "\n"))
 	}
 }
+
+// A module replaced by a directory in this tree (internal/thirdparty) is
+// GraphLume's own source: a built binary records it as "(devel)", and it is
+// neither third-party drift nor a row in the inventory.
+func TestInTreeReplacementIsNotThirdParty(t *testing.T) {
+	cases := []struct {
+		d    *debug.Module
+		want bool
+	}{
+		{&debug.Module{Path: "github.com/mattn/go-pointer", Version: "v0.0.1",
+			Replace: &debug.Module{Path: "./internal/thirdparty/gopointer", Version: "(devel)"}}, true},
+		{&debug.Module{Path: "example.com/a", Version: "v1.0.0"}, false},
+		{&debug.Module{Path: "example.com/a", Version: "v1.0.0",
+			Replace: &debug.Module{Path: "example.com/fork", Version: "v1.0.1"}}, false},
+	}
+	for _, c := range cases {
+		if got := inTreeReplacement(c.d); got != c.want {
+			t.Errorf("inTreeReplacement(%s => %v) = %v, want %v", c.d.Path, c.d.Replace, got, c.want)
+		}
+	}
+	if !strings.Contains(linkedModulesFormat, "not .Replace.Version") {
+		t.Errorf("linkedModulesFormat %q does not skip directory replacements", linkedModulesFormat)
+	}
+}

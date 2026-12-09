@@ -82,7 +82,6 @@ The `graphlume_<tag>_linux_<arch>_cgo.tar.gz` archives add these.
 
 | Module | Version | Direct | Licence | Targets |
 |---|---|---|---|---|
-| `github.com/mattn/go-pointer` | v0.0.1 | no | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/go-tree-sitter` | v0.25.0 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/tree-sitter-go` | v0.25.0 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/tree-sitter-java` | v0.23.5 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
