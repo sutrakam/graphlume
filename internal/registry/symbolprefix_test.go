@@ -27,7 +27,7 @@ func TestSymbolPrefixSearch(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	seedPrefixNames(t, r, []string{"GetUser", "GetOrder", "getAccount", "GetItem", "SetUser", "ForgetIt", "Get_Raw", "GetXYZ"})
 
-	got, more, err := r.SymbolsByPrefix(ctx, 1, "get", "", 3, 0)
+	got, more, err := r.SymbolsByPrefix(ctx, 1, "get", "", "", 3, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestSymbolPrefixSearch(t *testing.T) {
 			t.Errorf("%s does not start with get", h.Name)
 		}
 	}
-	rest, more2, err := r.SymbolsByPrefix(ctx, 1, "get", "", 3, 3)
+	rest, more2, err := r.SymbolsByPrefix(ctx, 1, "get", "", "", 3, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,11 +58,11 @@ func TestSymbolPrefixSearch(t *testing.T) {
 	}
 
 	// LIKE metacharacters in the query are plain letters.
-	none, _, err := r.SymbolsByPrefix(ctx, 1, "%", "", 5, 0)
+	none, _, err := r.SymbolsByPrefix(ctx, 1, "%", "", "", 5, 0)
 	if err != nil || len(none) != 0 {
 		t.Errorf("percent matched %d rows: %v", len(none), err)
 	}
-	under, _, err := r.SymbolsByPrefix(ctx, 1, "Get_", "", 5, 0)
+	under, _, err := r.SymbolsByPrefix(ctx, 1, "Get_", "", "", 5, 0)
 	if err != nil || len(under) != 1 || under[0].Name != "Get_Raw" {
 		t.Errorf("underscore: %+v, %v", under, err)
 	}
@@ -73,11 +73,11 @@ func TestSymbolFuzzyPaged(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	seedPrefixNames(t, r, []string{"TransactionService", "TransactionRepo", "TransactionLog", "Transaction", "UserService"})
 
-	page1, more, err := r.FuzzySymbolsPaged(ctx, 1, "Transactio", "", 2, 0)
+	page1, more, err := r.FuzzySymbolsPaged(ctx, 1, "Transactio", "", "", 2, 0)
 	if err != nil || len(page1) != 2 || !more {
 		t.Fatalf("page 1: %+v more=%v err=%v", page1, more, err)
 	}
-	page2, more2, err := r.FuzzySymbolsPaged(ctx, 1, "Transactio", "", 2, 2)
+	page2, more2, err := r.FuzzySymbolsPaged(ctx, 1, "Transactio", "", "", 2, 2)
 	if err != nil || len(page2) == 0 {
 		t.Fatalf("page 2: %+v err=%v", page2, err)
 	}

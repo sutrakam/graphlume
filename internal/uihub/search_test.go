@@ -30,6 +30,13 @@ func searchHub(t *testing.T, n int, hits func(id string) []map[string]any, durin
 // answer, for projects that refuse, fail or frame their answer.
 func searchHubAnswers(t *testing.T, n int, answer func(id string, w http.ResponseWriter), during func()) (*hubFixture, *atomic.Int32) {
 	t.Helper()
+	return searchHubKeeping(t, n, max(n, 4), answer, during)
+}
+
+// searchHubKeeping is searchHubAnswers with a hub that keeps at most keep
+// runtimes open.
+func searchHubKeeping(t *testing.T, n, keep int, answer func(id string, w http.ResponseWriter), during func()) (*hubFixture, *atomic.Int32) {
+	t.Helper()
 	home, base := t.TempDir(), t.TempDir()
 	ctx := context.Background()
 	for i := range n {
@@ -78,7 +85,7 @@ func searchHubAnswers(t *testing.T, n int, answer func(id string, w http.Respons
 			answer(id, w)
 		})
 	}
-	rts := NewRuntimes(context.Background(), f.build, Config{Max: max(n, 4), Idle: time.Hour})
+	rts := NewRuntimes(context.Background(), f.build, Config{Max: keep, Idle: time.Hour})
 	live := NewLive(cat, rts.Retire)
 	h := Handler(Options{Catalog: cat, Live: live, Runtimes: rts, Version: "test", Token: "t0k3n"})
 	srv := httptest.NewServer(h)
@@ -290,5 +297,54 @@ func TestHubSearchKeepsEachProjectsFraming(t *testing.T) {
 	p := a.Projects[0]
 	if !p.Truncated || p.TruncatedReason != "limit" || p.IndexStatus != "stale" || len(p.Notes) != 1 {
 		t.Errorf("project framing lost: %+v", p)
+	}
+}
+
+// With more attached projects than the hub keeps open, a hub search asks the
+// open ones first and no more than fit, so it never closes a runtime to open
+// another: the projects it skipped are named, and the answer is truncated.
+func TestHubSearchAsksNoMoreProjectsThanStayOpen(t *testing.T) {
+	t.Parallel()
+	h, _ := searchHubKeeping(t, 5, 2, func(id string, w http.ResponseWriter) {
+		writeJSON(w, http.StatusOK, map[string]any{"tool": "search", "result": map[string]any{
+			"items": []map[string]any{{"path": id + "/a.go"}}}})
+	}, nil)
+	// p3 is open before the search.
+	h.do(t, http.MethodGet, "/p/p3/api/v1/nothing", nil)
+	a := searchAnswer(t, h, "/api/v1/hub/search?q=parse")
+	asked := map[string]bool{}
+	skipped := 0
+	for _, p := range a.Projects {
+		switch {
+		case p.Count == 1:
+			asked[p.Project] = true
+		case p.Code == "not_searched":
+			skipped++
+		default:
+			t.Errorf("project %+v", p)
+		}
+	}
+	if len(asked) != 2 || !asked["p3"] || skipped != 3 {
+		t.Errorf("asked %v, skipped %d; want p3 and one more, three skipped", asked, skipped)
+	}
+	if !a.Truncated {
+		t.Error("an answer that skipped projects is not truncated")
+	}
+	before := 0
+	for i := range 5 {
+		b, _ := h.f.counts(fmt.Sprintf("p%d", i))
+		before += b
+	}
+	searchAnswer(t, h, "/api/v1/hub/search?q=parse")
+	after := 0
+	for i := range 5 {
+		b, closed := h.f.counts(fmt.Sprintf("p%d", i))
+		after += b
+		if closed != 0 {
+			t.Errorf("p%d was closed %d time(s) by a search", i, closed)
+		}
+	}
+	if after != before {
+		t.Errorf("a repeated search built %d runtime(s)", after-before)
 	}
 }

@@ -121,17 +121,23 @@ func (g *gzipWriter) begin(compress bool) {
 }
 
 // Flush pushes buffered output to the client. A held-back JSON body is sent
-// as it is: a handler that flushes wants it delivered now.
+// as it is: a handler that flushes wants it delivered now. An event stream
+// flushed before its first write (to send its headers) is compressed from
+// the start, as one written first is.
 func (g *gzipWriter) Flush() {
 	if !g.started {
-		if g.kind() == "" && g.buf.Len() == 0 {
+		switch k := g.kind(); {
+		case k == "stream":
+			g.begin(true)
+		case k == "" && g.buf.Len() == 0:
 			// Nothing written yet and not a compressible type: leave the
 			// decision to the first Write.
 			return
+		default:
+			g.begin(false)
+			_, _ = g.ResponseWriter.Write(g.buf.Bytes())
+			g.buf.Reset()
 		}
-		g.begin(false)
-		_, _ = g.ResponseWriter.Write(g.buf.Bytes())
-		g.buf.Reset()
 	}
 	if g.zw != nil {
 		_ = g.zw.Flush()

@@ -348,6 +348,9 @@ func (r *Runtimes) Open(id string) bool {
 	return ok
 }
 
+// Max is how many runtimes stay open.
+func (r *Runtimes) Max() int { return r.cfg.Max }
+
 // Close retires every runtime; ones still serving close at their last release.
 func (r *Runtimes) Close() {
 	r.mu.Lock()

@@ -1612,9 +1612,10 @@ function fileView({ path, ...params }) {
     { id: 'routes', label: 'Routes', count: routes.then((a) => routesHere(a).length),
       lede: 'Routes declared in this file, and routes answered by a function in it.',
       panel: () => pending(routes, 'the routes', (a) => fileRoutesPanel(a, routesHere(a), next)) },
-    { id: 'source', label: 'Source',
+    // The source route is the hub's: `graphlume view` and `serve --http` have none.
+    ...(hub.on ? [{ id: 'source', label: 'Source',
       lede: 'The file as the index stored it, with line numbers. A secret the index kept out is not shown, and this is not the working copy.',
-      panel: () => sourcePanel(path, params.line) },
+      panel: () => sourcePanel(path, params.line) }] : []),
   ];
 
   const body = h('div', null, verdict, tabbed(fileHref(path), params, tabs, `Views of ${path}`));
@@ -2531,6 +2532,13 @@ async function fetchSettings() {
 }
 const LAYER_WORDS = { user: 'Your user config', repo: 'This repository (.graphlume.yml)', default: 'Default' };
 function settingsView() {
+  // The config route is the hub's: `graphlume view` and `serve --http` have none.
+  if (!hub.on) {
+    return [h('h1', { class: 'page-title', text: 'Settings' }),
+      nothing('Settings are shown by the hub',
+        'This page is served without a hub, which is what reads the configuration. Run this in the project and open it there to see the values in force:',
+        copyable('graphlume ui'))];
+  }
   return [
     h('h1', { class: 'page-title', text: 'Settings' }),
     h('p', { class: 'lede', text: 'The values in force for this project and where each one comes from. This page only reads them: change a value in your user config or in .graphlume.yml.' }),
@@ -3956,6 +3964,8 @@ function refreshIndexState() {
 let polledRevision = null;
 async function pollFreshness() {
   if (document.hidden) return;
+  // Without a hub there is no revision route: the overview is the poll.
+  if (!hub.on) { refreshIndexState().catch(() => {}); return; }
   try {
     const res = await fetch(`${API}/revision`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
     if (!res.ok) throw new Error(`revision answered ${res.status}`);
@@ -3973,12 +3983,14 @@ window.pollFreshness = pollFreshness; // the many-tabs spec drives the poll dire
    stays as the fallback. A dropped stream (a proxy, sleep and wake, a hub
    restart) is reopened with backoff, 1 s doubling to 30 s, and every
    reconnect asks the revision route once, so a change missed while it was
-   down still shows. The backoff resets after an event arrives. */
+   down still shows. The backoff resets after an event arrives. The stream is
+   a hub route: `graphlume view` and `serve --http` have none, so there the
+   60 s poll is all there is. */
 let eventSource = null;
 let eventDelay = 1000;
 let eventTimer = null;
 function connectEvents() {
-  if (typeof EventSource === 'undefined') return;
+  if (typeof EventSource === 'undefined' || !hub.on) return;
   clearTimeout(eventTimer);
   if (eventSource) eventSource.close();
   const es = new EventSource(`${API}/events`);

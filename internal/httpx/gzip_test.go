@@ -85,3 +85,23 @@ func TestGzipStreamFlushesEachEvent(t *testing.T) {
 		t.Error("Flush did not reach the underlying writer")
 	}
 }
+
+// An event stream that flushes its headers before writing (as the hub's
+// events route does) is still compressed.
+func TestGzipStreamFlushedBeforeWriting(t *testing.T) {
+	sse := "event: m\ndata: {}\n\n"
+	h := Gzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		_, _ = io.WriteString(w, sse)
+		w.(http.Flusher).Flush()
+	}))
+	resp := fetch(t, h, true)
+	if resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("a stream flushed before its first write was not compressed: %v", resp.Header)
+	}
+	if got := body(t, resp); got != sse {
+		t.Errorf("body %q, want %q", got, sse)
+	}
+}

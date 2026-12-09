@@ -288,7 +288,11 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	})
 	rts := uihub.NewRuntimes(hubCtx, portalRuntime(g), uihub.DefaultConfig())
 	defer rts.Close()
-	live := uihub.NewLive(cat, rts.Retire)
+	revs := newHubRevisions(cat)
+	live := uihub.NewLive(cat, func(id string) {
+		rts.Retire(id)
+		revs.Forget(id)
+	})
 	live.Refresh()
 	go rts.Run(hubCtx)
 	go func() {
@@ -317,7 +321,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		LoginDir: uihub.LoginDir(home),
 		Cleaner:  hubCleaner{home: cat.Home},
 		Enricher: newHubEnricher(defaultEnrichLimit, 2*time.Second),
-		Revision: hubRevision(cat),
+		Revision: revs.Read,
 		Stop:     stopFromPage,
 	})
 

@@ -66,10 +66,15 @@ type hubSearchProject struct {
 }
 
 // search answers GET /api/v1/hub/search?q=…&limit=…: the search tool asked of
-// every attached project, at most hubSearchFanOut at a time and each through
+// the attached projects, at most hubSearchFanOut at a time and each through
 // the runtime pool like a page's own request, with the lists merged by
 // reciprocal rank fusion. A project that cannot answer is named in projects
 // with its code; the others still answer.
+//
+// No more projects are asked than the pool keeps open, those already open
+// first (searchOrder): asking every one of a larger set would open each and
+// close the others, on every query. A project left out is named with the
+// code not_searched and the answer is truncated.
 func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
@@ -96,6 +101,7 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, p.ID)
 		}
 	}
+	ids, skipped := s.searchOrder(ids)
 	args, err := json.Marshal(map[string]any{"query": q, "limit": limit})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error(), nil)
@@ -141,12 +147,37 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	for _, a := range answers {
 		truncated = truncated || a.Truncated
 	}
+	for _, id := range skipped {
+		answers = append(answers, hubSearchProject{Project: id, Code: "not_searched",
+			Error: fmt.Sprintf("%s was not searched: more projects are attached than the hub keeps open (%d); open it, or search inside it", id, s.Runtimes.Max())})
+		truncated = true
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"query":     q,
 		"items":     items,
 		"projects":  answers,
 		"truncated": truncated,
 	})
+}
+
+// searchOrder splits the attached projects into those a hub search asks and
+// those it leaves out: the ones with an open runtime first, then the rest in
+// catalog order, up to the number of runtimes the pool keeps open.
+func (s *server) searchOrder(ids []string) (asked, skipped []string) {
+	keep := s.Runtimes.Max()
+	if len(ids) <= keep {
+		return ids, nil
+	}
+	var open, cold []string
+	for _, id := range ids {
+		if s.Runtimes.Open(id) {
+			open = append(open, id)
+		} else {
+			cold = append(cold, id)
+		}
+	}
+	all := append(open, cold...)
+	return all[:keep], all[keep:]
 }
 
 // searchOne asks one project's search tool through serveAPI, so the project

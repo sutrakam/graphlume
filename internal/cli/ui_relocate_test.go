@@ -113,3 +113,62 @@ func TestUIRebindsSameRepo(t *testing.T) {
 		t.Errorf("root %q, want %q", p.RootPath, moved)
 	}
 }
+
+// The registry never holds a credential from the origin URL: only a hash of
+// the normalised origin is kept, and the https-with-token and ssh spellings
+// of one repository hash alike.
+func TestRepoIdentityKeepsNoCredential(t *testing.T) {
+	ctx := stdctx.Background()
+	withToken := gitRepoWithOrigin(t, "ident-token", "https://alice:s3cr3t-token@Example.com/acme/rebind.git")
+	ssh := gitRepoWithOrigin(t, "ident-ssh", "git@example.com:acme/rebind")
+	a, _ := repoIdentity(ctx, withToken)
+	b, _ := repoIdentity(ctx, ssh)
+	if a == "" || strings.Contains(a, "s3cr3t") || strings.Contains(a, "alice") || strings.Contains(a, "example.com") {
+		t.Errorf("origin key %q is empty or carries the URL", a)
+	}
+	if a != b {
+		t.Errorf("one repository, two keys: %q and %q", a, b)
+	}
+}
+
+// A shallow clone's first reachable commit is its boundary, which differs
+// clone to clone, so it is not recorded as the root commit.
+func TestRepoIdentityShallowHasNoRootCommit(t *testing.T) {
+	ctx := stdctx.Background()
+	src := gitRepoWithOrigin(t, "ident-src", "https://example.com/acme/shallow.git")
+	gitRun(t, src, "commit", "-q", "--allow-empty", "-m", "second")
+	dst := filepath.Join(t.TempDir(), "ident-shallow")
+	gitRun(t, src, "clone", "-q", "--depth", "1", "file://"+src, dst)
+	if _, rc := repoIdentity(ctx, dst); rc != "" {
+		t.Errorf("shallow clone recorded root commit %q", rc)
+	}
+	if _, rc := repoIdentity(ctx, src); rc == "" {
+		t.Error("full clone recorded no root commit")
+	}
+}
+
+// Indexing reuses the root commit the registry already holds rather than
+// walking the history again.
+func TestUpdateProjectRegistryReusesRootCommit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := stdctx.Background()
+	home, _ := os.UserHomeDir()
+	root := gitRepoWithOrigin(t, "ident-cache", "https://example.com/acme/cache.git")
+	id := registered(t, root, "ident-cache")
+	const cached = "0000000000000000000000000000000000000001"
+	if err := multirepo.MutateGlobalRegistry(ctx, home, func(r *multirepo.GlobalRegistry) error {
+		p, _ := multirepo.FindProjectByID(r, id)
+		p.RootCommit = cached
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updateProjectRegistry(ctx, root, "ident-cache", filepath.Join(root, ".graphlume", "index.db"), "", nil)
+	p := registryEntry(t, id)
+	if p.RootCommit != cached {
+		t.Errorf("root commit %q, want the cached %q", p.RootCommit, cached)
+	}
+	if p.Origin == "" {
+		t.Error("origin key not recorded")
+	}
+}

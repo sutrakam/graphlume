@@ -337,6 +337,10 @@ SELECT deg FROM (SELECT COUNT(*) AS deg, ROW_NUMBER() OVER (ORDER BY COUNT(*), i
 SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags, s.start_line, s.start_col FROM symbols s INDEXED BY idx_symbols_file_name JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.name IN (?) AND s.file_id IN (?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH s USING INDEX idx_symbols_file_name (file_id=? AND name=?)
+### registry.(*Registry).AmbiguousNames
+SELECT sr.name, COUNT(*) AS n FROM symbol_references sr INDEXED BY idx_refs_name_binding WHERE sr.index_run_id = ? AND sr.resolution = 'ambiguous' GROUP BY sr.name ORDER BY n DESC, sr.name LIMIT ?
+  SEARCH sr USING COVERING INDEX idx_refs_name_binding (index_run_id=?)
+  USE TEMP B-TREE FOR ORDER BY
 ### registry.(*Registry).BoundSites
 SELECT f.path, sr.start_line, sr.receiver, sr.receiver_kind FROM symbol_references sr INDEXED BY idx_refs_bound_sites JOIN files f ON f.id = sr.file_id WHERE sr.resolved_symbol_id = ? AND sr.index_run_id = ? AND sr.resolution = 'resolved' ORDER BY f.path, sr.start_line, sr.id LIMIT ?
   SEARCH sr USING INDEX idx_refs_bound_sites (resolved_symbol_id=?)
@@ -368,6 +372,15 @@ SELECT s.id, s.name, s.fqn, s.kind, f.path, d.in_degree FROM (SELECT dst_id, COU
 ### registry.(*Registry).IncomingEdgeCounts
 SELECT e.dst_id, COUNT(*) FROM edges e INDEXED BY idx_edges_dst WHERE e.index_run_id = ? AND e.dst_id IN (?) GROUP BY e.dst_id
   SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
+### registry.(*Registry).IsolatedSymbols
+SELECT s.name, s.kind, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind IN ('function','method','class') AND f.path NOT LIKE '%\_test.%' ESCAPE '\' AND f.path NOT LIKE '%/test/%' AND f.path NOT LIKE '%/tests/%' AND NOT EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_src WHERE e.src_id = s.id AND e.index_run_id = ?) AND NOT EXISTS (SELECT 1 FROM edges e INDEXED BY idx_edges_dst WHERE e.dst_id = s.id AND e.index_run_id = ?) ORDER BY f.path, s.start_line LIMIT ?
+  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH e USING COVERING INDEX idx_edges_src (src_id=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
 ### registry.(*Registry).NameBinding
 SELECT COUNT(*) FROM symbols s INDEXED BY idx_symbols_name JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.name = ? AND s.kind IN ('function','method','class','interface','type_alias','variable','constant','field') AND f.language IN (?)
   SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)

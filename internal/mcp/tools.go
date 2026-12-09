@@ -1019,7 +1019,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 				"Pass match as exact, prefix or fuzzy, then call symbol again.",
 				"match must be exact, prefix or fuzzy")
 		}
-		return s.findSymbolLike(ctx, req, args, m, runID, status, limit)
+		return s.findSymbolLike(ctx, req, args, m, minConf, runID, status, limit)
 	}
 	syms, err := s.deps.Registry.FindSymbolsByNamePaged(ctx, runID, args.Name, args.Kind, args.Within, limit+1, args.Offset)
 	if err != nil {
@@ -1100,15 +1100,17 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 // whose names start with, or resemble, the query, paged by offset. A name found
 // this way is a candidate, not the definition the reader asked for by name, so
 // the answer says how it was matched.
-func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs, mode string, runID int64, status string, limit int) (*sdk.CallToolResult, *Response, error) {
+func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs, mode string, minConf model.Confidence, runID int64, status string, limit int) (*sdk.CallToolResult, *Response, error) {
 	var syms []registry.SymbolHit
 	var more bool
 	var err error
+	// within narrows in SQL, before the page is cut, so a page is never empty
+	// while matches lie further on and next_offset counts the rows read.
 	if mode == "prefix" {
-		syms, more, err = s.deps.Registry.SymbolsByPrefix(ctx, runID, args.Name, args.Kind, limit, args.Offset)
+		syms, more, err = s.deps.Registry.SymbolsByPrefix(ctx, runID, args.Name, args.Kind, args.Within, limit, args.Offset)
 	} else {
 		var fz []registry.FuzzyHit
-		fz, more, err = s.deps.Registry.FuzzySymbolsPaged(ctx, runID, args.Name, args.Kind, limit, args.Offset)
+		fz, more, err = s.deps.Registry.FuzzySymbolsPaged(ctx, runID, args.Name, args.Kind, args.Within, limit, args.Offset)
 		for _, h := range fz {
 			syms = append(syms, h.SymbolHit)
 		}
@@ -1116,14 +1118,12 @@ func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, a
 	if err != nil {
 		return failFrom(err, "symbol lookup failed: %v", err)
 	}
-	if within := strings.TrimPrefix(strings.TrimSpace(args.Within), "./"); within != "" {
-		kept := syms[:0]
-		for _, h := range syms {
-			if matchesWithinPath(h.FilePath, within) {
-				kept = append(kept, h)
-			}
-		}
-		syms = kept
+	// The page advances by the rows read, before the confidence floor drops
+	// any, so the next page starts where this one's query stopped.
+	read := len(syms)
+	syms, dropped := atLeastConfidence(syms, minConf)
+	if read > 0 && len(syms) == 0 && !more {
+		return s.belowFloorOnly(ctx, req, runID, status, args.Name, minConf, dropped)
 	}
 	resp := &Response{
 		IndexRevision: runID,
@@ -1131,7 +1131,7 @@ func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, a
 		Summary:       fmt.Sprintf("%d definition(s) with a name matching %q (%s).", len(syms), args.Name, mode),
 	}
 	if more {
-		next := args.Offset + len(syms)
+		next := args.Offset + read
 		resp.markTruncated(fmt.Sprintf("more definition(s) match %q; pass offset=%d", args.Name, next))
 		resp.Page = &Page{
 			Offset:     args.Offset,
@@ -1143,15 +1143,18 @@ func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, a
 			max:        limit,
 		}
 	}
+	if note := floorNote(minConf, dropped); note != "" {
+		resp.Notes = append(resp.Notes, note)
+	}
 	for _, sym := range syms {
 		resp.Items = append(resp.Items, Item{
 			Kind: sym.Kind, Name: sym.Name, FQN: sym.FQN, Path: sym.FilePath, Line: sym.StartLine,
 			Confidence: sym.Confidence, Source: sym.Source, Excerpt: sym.Signature,
 		})
 	}
-	if len(syms) == 0 {
+	if len(syms) == 0 && dropped == 0 {
 		resp.Notes = append(resp.Notes, "No name matched. Names are compared without regard to case; try a shorter start of the name.")
-	} else {
+	} else if len(syms) > 0 {
 		resp.Notes = append(resp.Notes, "These names match the query by "+mode+"; they are candidates, not the exact name asked for.")
 	}
 	return s.reply(ctx, req, resp)

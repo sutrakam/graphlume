@@ -34,3 +34,20 @@ func TestContextWithoutTaskSuggestsQuestions(t *testing.T) {
 		t.Errorf("whitespace task failed:\n%s", resultText(res))
 	}
 }
+
+// A signal that could not be read is not an absence: the answer must not say
+// the index holds nothing to ask about, and it is marked incomplete.
+func TestSuggestedQuestionsReadFailureIsNotAbsence(t *testing.T) {
+	resp := suggestionsResponse(7, "ready", questions.Signals{}, []string{"isolated symbols could not be read: boom"})
+	all := strings.Join(resp.Notes, "\n")
+	if strings.Contains(all, "The index holds no") {
+		t.Errorf("an absence claim after a failed read:\n%s", all)
+	}
+	if resp.Reliability == nil || resp.Reliability.Level != ReliabilityIncomplete {
+		t.Errorf("a failed read is not marked incomplete: %+v", resp.Reliability)
+	}
+	ok := suggestionsResponse(7, "ready", questions.Signals{}, nil)
+	if !strings.Contains(strings.Join(ok.Notes, "\n"), "The index holds no") || ok.Reliability != nil {
+		t.Errorf("a clean empty read lost its absence note or gained a reliability mark: %+v", ok)
+	}
+}

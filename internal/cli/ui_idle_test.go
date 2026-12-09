@@ -49,6 +49,40 @@ func TestHubIdleExit(t *testing.T) {
 	}
 }
 
+// TestHubIdleKeptByOpenStream: a request still being served (an open page's
+// events stream, whose tab sends nothing while hidden) is activity for as long
+// as it stays open.
+func TestHubIdleKeptByOpenStream(t *testing.T) {
+	act := newHubActivity()
+	release := make(chan struct{})
+	started := make(chan struct{})
+	h := act.Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+	}))
+	go h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	<-started
+
+	ctx, cancel := stdctx.WithCancel(stdctx.Background())
+	defer cancel()
+	exited := make(chan struct{})
+	go func() {
+		act.WatchIdle(ctx, 100*time.Millisecond, 10*time.Millisecond, cancel)
+		close(exited)
+	}()
+	time.Sleep(400 * time.Millisecond)
+	if ctx.Err() != nil {
+		t.Fatal("the hub exited while a stream was open")
+	}
+	close(release)
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("the hub did not exit after the stream closed and the idle period passed")
+	}
+	<-exited
+}
+
 func TestHubIdleExitConfig(t *testing.T) {
 	var c config.Config
 	if got := c.UIIdleExitDuration(); got != 8*time.Hour {

@@ -48,8 +48,10 @@ type ProjectEntry struct {
 	GitHead       string   `json:"git_head,omitempty"`
 	SchemaVersion int      `json:"schema_version"`
 	WatchPolicy   string   `json:"watch_policy,omitempty"` // "auto_lru", "disabled", "always"
-	// Origin and RootCommit identify the repository across a move: the
-	// origin remote URL and the first commit. Both empty when unknown.
+	// Origin and RootCommit identify the repository across a move: a hash of
+	// the normalised origin remote URL (never the URL, which can carry a
+	// credential) and the first commit. Both empty when unknown; RootCommit
+	// is empty for a shallow clone.
 	Origin     string `json:"origin,omitempty"`
 	RootCommit string `json:"root_commit,omitempty"`
 }

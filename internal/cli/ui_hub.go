@@ -796,22 +796,48 @@ func portalRevision(dbPath, repoRoot string) func(stdctx.Context) string {
 	}
 }
 
-// hubRevision is the freshness poll's token for a hub project: the same one
-// that keys its answer cache (portalRevision), read without opening the
-// project's runtime. The per-project reader holds the repository open, so
-// it is made once and kept.
-func hubRevision(cat uihub.Catalog) func(stdctx.Context, uihub.Project) string {
-	var mu sync.Mutex
-	readers := map[string]func(stdctx.Context) string{}
-	return func(ctx stdctx.Context, p uihub.Project) string {
-		key := p.ID + "\x00" + p.Path
-		mu.Lock()
-		rd, ok := readers[key]
-		if !ok {
-			rd = portalRevision(cat.IndexPath(p.Path), p.Path)
-			readers[key] = rd
-		}
-		mu.Unlock()
-		return rd(ctx)
+// hubRevisions reads the freshness poll's token for hub projects: the same
+// one that keys a project's answer cache (portalRevision), read without
+// opening its runtime. A reader holds the repository open, so one is kept per
+// project ID: a relocated project's reader is replaced, and a detached one's
+// dropped (Forget), so readers never pile up for paths the hub no longer
+// serves.
+type hubRevisions struct {
+	cat     uihub.Catalog
+	mu      sync.Mutex
+	readers map[string]hubRevisionReader
+}
+
+type hubRevisionReader struct {
+	path string
+	read func(stdctx.Context) string
+}
+
+func newHubRevisions(cat uihub.Catalog) *hubRevisions {
+	return &hubRevisions{cat: cat, readers: map[string]hubRevisionReader{}}
+}
+
+// Read is p's revision token.
+func (h *hubRevisions) Read(ctx stdctx.Context, p uihub.Project) string {
+	h.mu.Lock()
+	rd, ok := h.readers[p.ID]
+	if !ok || rd.path != p.Path {
+		rd = hubRevisionReader{path: p.Path, read: portalRevision(h.cat.IndexPath(p.Path), p.Path)}
+		h.readers[p.ID] = rd
 	}
+	h.mu.Unlock()
+	return rd.read(ctx)
+}
+
+// Forget drops id's reader: the hub calls it when id is detached.
+func (h *hubRevisions) Forget(id string) {
+	h.mu.Lock()
+	delete(h.readers, id)
+	h.mu.Unlock()
+}
+
+func (h *hubRevisions) len() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.readers)
 }

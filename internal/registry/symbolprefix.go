@@ -12,11 +12,12 @@ import (
 // SymbolsByPrefix lists definitions whose name starts with prefix, case and
 // normalisation folded (see internal/namefold), ordered by name then place so
 // a page boundary is stable. It returns up to limit rows after skipping
-// offset, and whether more rows follow.
+// offset, and whether more rows follow. within, when set, narrows to a path
+// prefix in SQL, before the page is cut, as FindSymbolsByNamePaged does.
 //
 // The exact lookup stays exact; this is what the portal's search asks for so a
 // half-typed name finds its definitions without reading every name in memory.
-func (r *Registry) SymbolsByPrefix(ctx context.Context, runID int64, prefix, kind string, limit, offset int) ([]SymbolHit, bool, error) {
+func (r *Registry) SymbolsByPrefix(ctx context.Context, runID int64, prefix, kind, within string, limit, offset int) ([]SymbolHit, bool, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -39,6 +40,10 @@ func (r *Registry) SymbolsByPrefix(ctx context.Context, runID int64, prefix, kin
 	if kind != "" {
 		q += ` AND s.kind = ?`
 		args = append(args, kind)
+	}
+	if w, wargs := withinColumnSQL("f.path", within); w != "" {
+		q += w
+		args = append(args, wargs...)
 	}
 	q += ` ORDER BY s.name, f.path, s.start_line, s.id LIMIT ? OFFSET ?`
 	args = append(args, limit+1, offset)
@@ -71,8 +76,9 @@ func (r *Registry) SymbolsByPrefix(ctx context.Context, runID int64, prefix, kin
 // FuzzySymbolsPaged is FuzzySymbols as pages: the same resemblance ranking
 // (prefix, substring, letters in order, a typo or two), every definition of
 // every ranked name, best name first, offset rows skipped, up to limit rows
-// returned and whether more follow.
-func (r *Registry) FuzzySymbolsPaged(ctx context.Context, runID int64, name, kind string, limit, offset int) ([]FuzzyHit, bool, error) {
+// returned and whether more follow. within narrows each name's definitions to
+// a path prefix before the page is cut.
+func (r *Registry) FuzzySymbolsPaged(ctx context.Context, runID int64, name, kind, within string, limit, offset int) ([]FuzzyHit, bool, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -109,7 +115,7 @@ func (r *Registry) FuzzySymbolsPaged(ctx context.Context, runID int64, name, kin
 		if len(all) >= want {
 			break
 		}
-		hits, err := r.FindSymbolsByName(ctx, runID, c.name, kind, want)
+		hits, err := r.FindSymbolsByNamePaged(ctx, runID, c.name, kind, within, want, 0)
 		if err != nil {
 			return nil, false, err
 		}

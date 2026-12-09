@@ -3,6 +3,8 @@ package cli
 import (
 	"bufio"
 	stdctx "context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -11,24 +13,52 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 )
 
-// repoIdentity is what names a repository across a move: its origin remote
-// URL and its first commit. Either is empty when git cannot say.
+// repoIdentity is what names a repository across a move: a key for its
+// origin remote and its first commit. Either is empty when git cannot say.
 func repoIdentity(ctx stdctx.Context, root string) (origin, rootCommit string) {
-	if out, err := gitexec.Command(ctx, root, "config", "--get", "remote.origin.url").Output(); err == nil {
-		origin = strings.TrimSpace(string(out))
+	return repoOriginKey(ctx, root), repoRootCommit(ctx, root)
+}
+
+// repoOriginKey is a hash of the origin remote's URL in normalised form
+// (config.NormaliseOrigin): the registry is a plain file in the home
+// directory, and an https origin can carry a user and token. Rebinding only
+// compares two keys, so the URL itself is never stored.
+func repoOriginKey(ctx stdctx.Context, root string) string {
+	out, err := gitexec.Command(ctx, root, "config", "--get", "remote.origin.url").Output()
+	if err != nil {
+		return ""
 	}
-	if out, err := gitexec.Command(ctx, root, "rev-list", "--max-parents=0", "HEAD").Output(); err == nil {
-		roots := strings.Fields(string(out))
-		slices.Sort(roots)
-		if len(roots) > 0 {
-			rootCommit = roots[0]
-		}
+	n := config.NormaliseOrigin(strings.TrimSpace(string(out)))
+	if n == "" {
+		return ""
 	}
-	return origin, rootCommit
+	sum := sha256.Sum256([]byte(n))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// repoRootCommit is the repository's first commit, or "" in a shallow clone,
+// whose first reachable commit is its boundary and differs clone to clone.
+// It walks the whole history, so callers that run often reuse a recorded one.
+func repoRootCommit(ctx stdctx.Context, root string) string {
+	if out, err := gitexec.Command(ctx, root, "rev-parse", "--is-shallow-repository").Output(); err != nil ||
+		strings.TrimSpace(string(out)) != "false" {
+		return ""
+	}
+	out, err := gitexec.Command(ctx, root, "rev-list", "--max-parents=0", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	roots := strings.Fields(string(out))
+	if len(roots) == 0 {
+		return ""
+	}
+	slices.Sort(roots)
+	return roots[0]
 }
 
 // rebindCandidate is a registered project whose directory is gone and whose

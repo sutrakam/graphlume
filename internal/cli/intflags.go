@@ -73,6 +73,7 @@ var intFlagMinimum = map[string]int{
 	"graphlume tour --width":               1,
 	"graphlume ui --port":                  intFlagOwnRange,
 	"graphlume ui export --depth":          intFlagOwnRange,
+	"graphlume view --port":                intFlagOwnRange,
 }
 
 // isIntFlag reports a flag that holds a whole number.
