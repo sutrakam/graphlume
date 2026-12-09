@@ -19,6 +19,7 @@ Available on every command.
 | `--project <dir>` | project root (default: current directory) |
 | `-q`, `--quiet` | suppress all logging |
 | `-v`, `--verbose` | verbose logging |
+| `--color <mode>` | colour the output: `auto` (default: on for a terminal), `always` or `never`. In `auto`, `FORCE_COLOR` or `CLICOLOR_FORCE` (any value but `0` or `false`) turns colour on for a pipe or file, and `NO_COLOR` or `TERM=dumb` turns it off. The flag wins over all of them, and `always` still needs a terminal that accepts escape sequences |
 | `--allow-root` | run as root; without it every command but `version`, `help`, `completion` and bare `statusline` refuses, because it would make `~/.graphlume` and the index root-owned. Only the bare `statusline` is exempt, because it writes nothing; `statusline install` and `statusline remove` write Claude Code's settings file and refuse like any other command. The `hook` commands never fail a tool call, so as root they do not refuse: they record nothing and keep no log, and `hook wrap` still runs the command |
 
 Every query command takes `--json`. That is deliberate: a git hook or a CI check

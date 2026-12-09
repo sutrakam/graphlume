@@ -46,15 +46,45 @@ var forceColor bool
 // every terminal already interprets them. A test replaces it.
 var enableVT = func(io.Writer) bool { return true }
 
-// colorSupported reports whether w is an interactive terminal that accepts ANSI escapes.
+// colorMode is the --color flag: auto, always or never.
+var colorMode = "auto"
+
+// checkColorMode rejects a --color value other than auto, always or never.
+func checkColorMode(mode string) error {
+	switch mode {
+	case "auto", "always", "never":
+		return nil
+	}
+	return fmt.Errorf("--color %q: use auto, always or never", mode)
+}
+
+// envForcesColor reports whether FORCE_COLOR or CLICOLOR_FORCE asks for
+// colour on a writer that is not a terminal. "0" and "false" ask for none.
+func envForcesColor() bool {
+	for _, k := range []string{"FORCE_COLOR", "CLICOLOR_FORCE"} {
+		if v := os.Getenv(k); v != "" && v != "0" && v != "false" {
+			return true
+		}
+	}
+	return false
+}
+
+// colorSupported reports whether colour goes to w. Order: --color=never is
+// off and --color=always is on (ahead of the environment); then NO_COLOR and
+// TERM=dumb turn it off; then FORCE_COLOR and CLICOLOR_FORCE turn it on for
+// any writer; otherwise it is on for a terminal. Where escapes cannot be
+// enabled (a Windows console without virtual terminal processing) it is off.
 func colorSupported(w io.Writer) bool {
-	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+	if colorMode == "never" {
+		return false
+	}
+	if colorMode != "always" && (os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb") {
 		return false
 	}
 	if !enableVT(w) {
 		return false
 	}
-	if forceColor {
+	if forceColor || colorMode == "always" || envForcesColor() {
 		return true
 	}
 	if f, ok := w.(interface{ Fd() uintptr }); ok {

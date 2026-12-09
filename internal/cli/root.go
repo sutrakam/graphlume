@@ -208,6 +208,9 @@ QUICK START:
 			// (termsafe.go). Execute installs it already; this covers a root
 			// run with writers of its own (tests, the agent server).
 			guardCommandOutput(cmd)
+			if err := checkColorMode(colorMode); err != nil {
+				return err
+			}
 			// A command run as root would leave ~/.graphlume and the index
 			// root-owned (rootguard.go).
 			if err := refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, cmd.CommandPath()); err != nil {
@@ -239,6 +242,7 @@ QUICK START:
 	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|block|mutex (read it with go tool pprof)")
 	pf.StringVar(&g.PprofOut, "pprof-out", "", "where --pprof writes (default graphlume-<kind>.pprof)")
 	pf.BoolVar(&g.AllowRoot, "allow-root", false, "run as root (refused otherwise: it would make ~/.graphlume and the index root-owned)")
+	pf.StringVar(&colorMode, "color", "auto", "colour the output: auto (a terminal; FORCE_COLOR and CLICOLOR_FORCE force it, NO_COLOR turns it off), always or never")
 	pf.StringVar(&g.TraceFile, "trace-file", "", "write where this command's time went to this file, as a Chrome trace (open it in chrome://tracing or ui.perfetto.dev); local only")
 
 	root.AddCommand(

@@ -259,3 +259,61 @@ func TestColorOffWhenVTUnavailable(t *testing.T) {
 		t.Fatal("colour must be off when virtual terminal processing cannot be enabled")
 	}
 }
+
+func TestColorFlagAndEnv(t *testing.T) {
+	oldVT, oldForce, oldMode := enableVT, forceColor, colorMode
+	t.Cleanup(func() { enableVT, forceColor, colorMode = oldVT, oldForce, oldMode })
+	enableVT = func(io.Writer) bool { return true }
+	forceColor = false
+	var buf bytes.Buffer // not a terminal
+
+	cases := []struct {
+		name string
+		mode string
+		env  map[string]string
+		want bool
+	}{
+		{"auto on a pipe is plain", "auto", nil, false},
+		{"FORCE_COLOR forces colour", "auto", map[string]string{"FORCE_COLOR": "1"}, true},
+		{"FORCE_COLOR=0 keeps it off", "auto", map[string]string{"FORCE_COLOR": "0"}, false},
+		{"CLICOLOR_FORCE forces colour", "auto", map[string]string{"CLICOLOR_FORCE": "1"}, true},
+		{"CLICOLOR_FORCE=0 keeps it off", "auto", map[string]string{"CLICOLOR_FORCE": "0"}, false},
+		{"NO_COLOR beats FORCE_COLOR", "auto", map[string]string{"NO_COLOR": "1", "FORCE_COLOR": "1"}, false},
+		{"TERM=dumb beats FORCE_COLOR", "auto", map[string]string{"TERM": "dumb", "FORCE_COLOR": "1"}, false},
+		{"always on a pipe", "always", nil, true},
+		{"always beats NO_COLOR", "always", map[string]string{"NO_COLOR": "1"}, true},
+		{"never beats FORCE_COLOR", "never", map[string]string{"FORCE_COLOR": "1"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			for _, k := range []string{"NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "TERM"} {
+				t.Setenv(k, "")
+			}
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+			colorMode = c.mode
+			if got := colorSupported(&buf); got != c.want {
+				t.Errorf("colorSupported = %v, want %v", got, c.want)
+			}
+		})
+	}
+
+	t.Run("always still needs a terminal that takes escapes", func(t *testing.T) {
+		colorMode = "always"
+		enableVT = func(io.Writer) bool { return false }
+		if colorSupported(&buf) {
+			t.Error("colour on where escapes cannot be enabled")
+		}
+	})
+
+	t.Run("flag is validated", func(t *testing.T) {
+		root := isolate(t)
+		if out, err := run(t, root, "--color=sometimes", "version"); err == nil || !strings.Contains(err.Error()+out, "auto, always or never") {
+			t.Errorf("want an error naming the choices, got err=%v out=%q", err, out)
+		}
+		if out, err := run(t, root, "--color=never", "version"); err != nil {
+			t.Errorf("--color=never: %v\n%s", err, out)
+		}
+	})
+}
