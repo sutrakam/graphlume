@@ -3,6 +3,7 @@ package uihub
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -49,13 +50,19 @@ func (i hubSearchItem) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// hubSearchProject is how one project answered: how many items it gave, or
-// the hub's refusal code and message (no_index, path_missing, …).
+// hubSearchProject is how one project answered: how many items it gave with
+// its own framing of them (truncated, index status, notes, verdict), or its
+// refusal code and message (no_index, path_missing, unknown_tool, …).
 type hubSearchProject struct {
-	Project string `json:"project"`
-	Count   int    `json:"count"`
-	Code    string `json:"code,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Project         string          `json:"project"`
+	Count           int             `json:"count"`
+	Code            string          `json:"code,omitempty"`
+	Error           string          `json:"error,omitempty"`
+	Truncated       bool            `json:"truncated,omitempty"`
+	TruncatedReason string          `json:"truncated_reason,omitempty"`
+	IndexStatus     string          `json:"index_status,omitempty"`
+	Notes           []string        `json:"notes,omitempty"`
+	Verdict         json.RawMessage `json:"verdict,omitempty"`
 }
 
 // search answers GET /api/v1/hub/search?q=…&limit=…: the search tool asked of
@@ -103,6 +110,15 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			// net/http recovers only its own handler goroutine, so a panic
+			// here (serveAPI re-panics one that began its answer) would end
+			// the hub. One project's failure stays that project's answer.
+			defer func() {
+				if v := recover(); v != nil {
+					answers[i] = hubSearchProject{Project: id, Code: "internal", Error: fmt.Sprintf("%s: internal error: %v", id, v)}
+					lists[i] = nil
+				}
+			}()
 			select {
 			case sem <- struct{}{}:
 			case <-r.Context().Done():
@@ -116,9 +132,14 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	wg.Wait()
 
 	items := fuseRanks(ids, lists)
+	// The merged answer is complete only when every project's was: each was
+	// asked for limit items, so one that stopped there may hold more.
 	truncated := len(items) > limit
 	if truncated {
 		items = items[:limit]
+	}
+	for _, a := range answers {
+		truncated = truncated || a.Truncated
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"query":     q,
@@ -144,7 +165,12 @@ func (s *server) searchOne(r *http.Request, id string, args []byte) (hubSearchPr
 
 	var body struct {
 		Result struct {
-			Items []map[string]json.RawMessage `json:"items"`
+			Items           []map[string]json.RawMessage `json:"items"`
+			Truncated       bool                         `json:"truncated"`
+			TruncatedReason string                       `json:"truncated_reason"`
+			IndexStatus     string                       `json:"index_status"`
+			Notes           []string                     `json:"notes"`
+			Verdict         json.RawMessage              `json:"verdict"`
 		} `json:"result"`
 		IsError bool            `json:"is_error"`
 		Text    string          `json:"text"`
@@ -155,28 +181,48 @@ func (s *server) searchOne(r *http.Request, id string, args []byte) (hubSearchPr
 		return hubSearchProject{Project: id, Code: "bad_answer", Error: "the project's answer is not JSON"}, nil
 	}
 	if rec.code != http.StatusOK {
-		return hubSearchProject{Project: id, Code: body.Code, Error: errorText(body.Error, rec.code)}, nil
+		code, msg := errorCode(body.Code, body.Error, rec.code)
+		return hubSearchProject{Project: id, Code: code, Error: msg}, nil
 	}
 	if body.IsError {
 		return hubSearchProject{Project: id, Code: "tool_error", Error: body.Text}, nil
 	}
-	return hubSearchProject{Project: id, Count: len(body.Result.Items)}, body.Result.Items
+	res := body.Result
+	return hubSearchProject{
+		Project: id, Count: len(res.Items),
+		Truncated: res.Truncated, TruncatedReason: res.TruncatedReason,
+		IndexStatus: res.IndexStatus, Notes: res.Notes, Verdict: res.Verdict,
+	}, res.Items
 }
 
-// errorText is the message of a hub error ("error": "…") or a tool endpoint
-// error ("error": {"message": "…"}).
-func errorText(raw json.RawMessage, code int) string {
+// errorCode is the code and message of a refusal: a hub error carries them
+// as "code" and "error": "…", a tool endpoint error as "error": {"code",
+// "message"}. A refusal that names no code is "http_<status>", so it never
+// reads as a project with no matches.
+func errorCode(top string, raw json.RawMessage, status int) (code, msg string) {
+	code = top
 	var s string
-	if json.Unmarshal(raw, &s) == nil && s != "" {
-		return s
+	if json.Unmarshal(raw, &s) == nil {
+		msg = s
+	} else {
+		var o struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(raw, &o) == nil {
+			msg = o.Message
+			if code == "" {
+				code = o.Code
+			}
+		}
 	}
-	var o struct {
-		Message string `json:"message"`
+	if code == "" {
+		code = "http_" + strconv.Itoa(status)
 	}
-	if json.Unmarshal(raw, &o) == nil && o.Message != "" {
-		return o.Message
+	if msg == "" {
+		msg = "the project answered " + strconv.Itoa(status)
 	}
-	return "the project answered " + strconv.Itoa(code)
+	return code, msg
 }
 
 // fuseRanks merges ranked lists by reciprocal rank fusion. Lists from
