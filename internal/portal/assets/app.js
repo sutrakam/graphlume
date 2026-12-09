@@ -67,7 +67,35 @@ function toast(message) {
 
 // ---------------------------------------------------------------- api
 
+const CALL_TIMEOUT_MS = 30000;
+
+// call asks one tool. It ends after CALL_TIMEOUT_MS with an error naming the
+// tool and the wait, so a stalled answer never leaves a page waiting. The
+// caller's own signal still cancels it, and that cancel stays an AbortError.
 async function call(tool, args = {}, { signal } = {}) {
+  const ctl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, CALL_TIMEOUT_MS);
+  const onAbort = () => ctl.abort();
+  if (signal) {
+    if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    return await callOnce(tool, args, ctl.signal);
+  } catch (e) {
+    if (timedOut && e && e.name === 'AbortError') {
+      const err = new Error(`${tool} did not answer within ${CALL_TIMEOUT_MS / 1000} s.`);
+      err.code = 'timeout';
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function callOnce(tool, args, signal) {
   const res = await fetch(`${API}/tools/${tool}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
