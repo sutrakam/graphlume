@@ -414,6 +414,17 @@ type UserConfig struct {
 			Timeout     string      `yaml:"timeout"`
 			MaxParallel int         `yaml:"max_parallel"`
 			NodeHeapMB  int         `yaml:"node_heap_mb"`
+			// PassEnv names environment variables passed to indexers and
+			// language servers beyond the built-in allow-list (see
+			// internal/childenv). Credentials (*_TOKEN, *_SECRET*,
+			// *_PASSWORD, AWS_*, AZURE_*, GOOGLE_*) and GRAPHLUME_* are
+			// stripped whatever it says. USER CONFIG ONLY: a repository
+			// must not choose what reaches the programs run over it.
+			PassEnv []string `yaml:"pass_env"`
+			// ContainerMemory and ContainerCPUs bound every indexer
+			// container (docker --memory and --cpus). Empty means 4g and 2.
+			ContainerMemory string `yaml:"container_memory"`
+			ContainerCPUs   string `yaml:"container_cpus"`
 
 			// MountLocalArtifacts lets a containerised build read and write the
 			// invoking user's local artifact cache (~/.m2).
@@ -491,6 +502,33 @@ type UserConfig struct {
 
 	// Freshness opts in to the process-model changes; see FreshnessUserConfig.
 	Freshness FreshnessUserConfig `yaml:"freshness,omitempty"`
+
+	// The keys below are the ones .graphlume.yml may also set. Here they
+	// are the user's own choice, and the repository layer cannot override
+	// or raise them: see clampRepoLayer.
+	Context      UserContextConfig `yaml:"context,omitempty"`
+	MCP          UserMCPConfig     `yaml:"mcp,omitempty"`
+	Capabilities []string          `yaml:"capabilities,omitempty"`
+	Engine       struct {
+		GoTypesScope string `yaml:"gotypes_scope,omitempty"`
+	} `yaml:"engine,omitempty"`
+	Index struct {
+		IncrementalEngine string `yaml:"incremental_engine,omitempty"`
+	} `yaml:"index,omitempty"`
+}
+
+// UserContextConfig is the user's context: block: the budgets a task
+// context may spend. A repository can lower each one, never raise it.
+type UserContextConfig struct {
+	MaxFiles      int `yaml:"max_files,omitempty"`
+	MaxSymbols    int `yaml:"max_symbols,omitempty"`
+	MaxLines      int `yaml:"max_lines,omitempty"`
+	MaxGraphDepth int `yaml:"max_graph_depth,omitempty"`
+}
+
+// UserMCPConfig is the user's mcp: block.
+type UserMCPConfig struct {
+	Profile MCPProfile `yaml:"profile,omitempty"`
 }
 
 // AuditUserConfig is the user-scoped audit: block.
@@ -741,6 +779,12 @@ type Config struct {
 	IndexerTimeout             time.Duration
 	IndexerMaxParallel         int
 	IndexerNodeHeapMB          int
+	// IndexerPassEnv is accuracy.indexers.pass_env. User config only.
+	IndexerPassEnv []string
+	// IndexerContainerMemory and IndexerContainerCPUs are
+	// accuracy.indexers.container_memory and container_cpus. User config only.
+	IndexerContainerMemory string
+	IndexerContainerCPUs   string
 
 	// W6 keys; see UserConfig.Accuracy.Indexers. User config only.
 	IndexerNPMInstall        string
@@ -819,6 +863,17 @@ type Config struct {
 	// GoTypesScope is engine.gotypes_scope: GoTypesScopeFull or
 	// GoTypesScopeAffected.
 	GoTypesScope string
+
+	// userSet records which of the keys .graphlume.yml can also set were
+	// set by the user config, so clampRepoLayer can let the user's choice
+	// win over the repository's.
+	userSet userSetKeys
+}
+
+// userSetKeys names the shared keys the user config set.
+type userSetKeys struct {
+	MaxFiles, MaxSymbols, MaxLines, MaxGraphDepth          bool
+	Profile, Capabilities, GoTypesScope, IncrementalEngine bool
 }
 
 // DefaultMaxFileBytes is the size limit when a repository sets none: 2 MiB.
@@ -854,10 +909,15 @@ const (
 // DefaultBuildOutputExcludes returns the default any-depth build-output
 // exclude globs. Callers apply them only to directories that hold no tracked
 // source files (unless .gitignore lists them).
+//
+// bin/ is not one of them: Perl, OCaml (dune), shell and Node projects keep
+// the programs they ship there as source, and a repository that is not under
+// git has no tracked files to keep them by. The compiled files a .NET or
+// Java bin/ holds are binary and skipped as such.
 func DefaultBuildOutputExcludes() []string {
 	return []string{
 		"**/node_modules/**", "**/target/**", "**/build/**", "**/dist/**",
-		"**/bin/**", "**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
+		"**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
 		"**/__pycache__/**", "**/Pods/**", "**/DerivedData/**",
 	}
 }
@@ -889,6 +949,10 @@ func Defaults() Config {
 		IndexerVueMirrors:  VueMirrorsBeside,
 		IndexerTimeout:     10 * time.Minute,
 		IndexerMaxParallel: defaultIndexerParallel(),
+		// Every indexer container is bounded (indexer.DefaultContainerMemory
+		// and DefaultContainerCPUs hold the same values).
+		IndexerContainerMemory: "4g",
+		IndexerContainerCPUs:   "2",
 		// Prompt grounding is opt-in: off until the user config, a flag or
 		// the environment turns it on.
 		PromptGrounding: PromptGroundingConfig{
@@ -993,7 +1057,9 @@ func LoadWith(repoRoot string, opts LoadOptions) (Config, error) {
 		repoLayer = rc.Restrictions.Layer
 		repoLayer.Name = "repo config " + repoConfigFile
 		cfg.RepoConfigFile = repoConfigFile
+		userCfg := cfg
 		applyRepo(&cfg, rc)
+		cfg.Warnings = append(cfg.Warnings, clampRepoLayer(&userCfg, &cfg)...)
 		if err := validateWorkspaces(rc.Workspaces); err != nil {
 			return cfg, fmt.Errorf("repo config: %w", err)
 		}
@@ -1253,6 +1319,17 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.Accuracy.Indexers.NodeHeapMB > 0 {
 		cfg.IndexerNodeHeapMB = uc.Accuracy.Indexers.NodeHeapMB
 	}
+	for _, k := range uc.Accuracy.Indexers.PassEnv {
+		if k = strings.TrimSpace(k); k != "" {
+			cfg.IndexerPassEnv = append(cfg.IndexerPassEnv, k)
+		}
+	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.ContainerMemory); v != "" {
+		cfg.IndexerContainerMemory = v
+	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.ContainerCPUs); v != "" {
+		cfg.IndexerContainerCPUs = v
+	}
 	if v := strings.TrimSpace(uc.Accuracy.Indexers.NPMInstall); v != "" {
 		cfg.IndexerNPMInstall = v
 	}
@@ -1285,6 +1362,33 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.Deps.MaxMB != 0 {
 		// Taken as written, so Validate can name a value that is no cap.
 		cfg.DepsMaxMB = uc.Deps.MaxMB
+	}
+	applyUserShared(cfg, uc)
+}
+
+// applyUserShared applies the user's values for the keys .graphlume.yml can
+// also set, and records which were set.
+func applyUserShared(cfg *Config, uc UserConfig) {
+	set := func(v int, dst *int, flag *bool) {
+		if v > 0 {
+			*dst, *flag = v, true
+		}
+	}
+	set(uc.Context.MaxFiles, &cfg.MaxFiles, &cfg.userSet.MaxFiles)
+	set(uc.Context.MaxSymbols, &cfg.MaxSymbols, &cfg.userSet.MaxSymbols)
+	set(uc.Context.MaxLines, &cfg.MaxLines, &cfg.userSet.MaxLines)
+	set(uc.Context.MaxGraphDepth, &cfg.MaxGraphDepth, &cfg.userSet.MaxGraphDepth)
+	if uc.MCP.Profile != "" {
+		cfg.MCPProfile, cfg.userSet.Profile = uc.MCP.Profile, true
+	}
+	if len(uc.Capabilities) > 0 {
+		cfg.Capabilities, cfg.userSet.Capabilities = append([]string(nil), uc.Capabilities...), true
+	}
+	if s := strings.TrimSpace(uc.Engine.GoTypesScope); s != "" {
+		cfg.GoTypesScope, cfg.userSet.GoTypesScope = s, true
+	}
+	if s := strings.TrimSpace(uc.Index.IncrementalEngine); s != "" {
+		cfg.IncrementalEngine, cfg.userSet.IncrementalEngine = s, true
 	}
 }
 
@@ -1366,6 +1470,13 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	// by the decoder rather than accepted and ignored.
 }
 
+// containerMemoryRE and containerCPUsRE are the forms container_memory and
+// container_cpus accept: what docker's --memory and --cpus take.
+var (
+	containerMemoryRE = regexp.MustCompile(`^[0-9]+[bkmgBKMG]?$`)
+	containerCPUsRE   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+)
+
 // Validate rejects incoherent configuration.
 func (c Config) Validate() error {
 	if err := c.Storage.Validate(); err != nil {
@@ -1410,6 +1521,12 @@ func (c Config) Validate() error {
 	case "", NPMInstallNPM, NPMInstallNative, NPMInstallNPMCI:
 	default:
 		return fmt.Errorf("accuracy.indexers.npm_install %q: want npm, native or npm-ci", c.IndexerNPMInstall)
+	}
+	if c.IndexerContainerMemory != "" && !containerMemoryRE.MatchString(c.IndexerContainerMemory) {
+		return fmt.Errorf("accuracy.indexers.container_memory %q: want a size such as 4g or 512m", c.IndexerContainerMemory)
+	}
+	if c.IndexerContainerCPUs != "" && !containerCPUsRE.MatchString(c.IndexerContainerCPUs) {
+		return fmt.Errorf("accuracy.indexers.container_cpus %q: want a number such as 2 or 1.5", c.IndexerContainerCPUs)
 	}
 	switch c.IndexerVueMirrors {
 	case "", VueMirrorsBeside, VueMirrorsShadow:
@@ -1508,27 +1625,42 @@ func (c Config) validatePolicy() error {
 }
 
 // RepoBuild is one repository whose own build the user agreed to run, and for
-// which languages.
+// which languages. Identity is the repository the yes was given for (see
+// RepoIdentity); a consent without one, or whose identity no longer matches
+// the repository at Path, allows nothing and is asked again.
 type RepoBuild struct {
-	Path      string   `yaml:"path"`
-	Languages []string `yaml:"languages"`
+	Path      string        `yaml:"path"`
+	Languages []string      `yaml:"languages"`
+	Identity  *RepoIdentity `yaml:"identity,omitempty"`
 }
 
 // RepoBuildAllowed reports whether the user agreed to run this repository's
 // own build for lang's indexer (accuracy.indexers.repo_builds). The repository
-// is cfg.RepoRoot, compared after resolving symbolic links. A restriction
-// against repository builds (allow_repo_build: false) beats the agreement.
+// is cfg.RepoRoot, compared after resolving symbolic links, and the agreement
+// must carry the identity of the repository now at that path (RepoIdentity):
+// a different repository at the same path, or a consent recorded without an
+// identity, is not agreed to, so an interactive run asks again and any other
+// run refuses. A restriction against repository builds (allow_repo_build:
+// false) beats the agreement.
 func (c Config) RepoBuildAllowed(lang string) bool {
 	root := canonicalDir(c.RepoRoot)
 	if root == "" || c.Restrictions.RepoBuildForbidden() {
 		return false
 	}
+	var now *RepoIdentity
 	for _, rb := range c.IndexerRepoBuilds {
-		if canonicalDir(rb.Path) != root {
+		if canonicalDir(rb.Path) != root || rb.Identity == nil {
 			continue
 		}
 		for _, l := range rb.Languages {
-			if strings.EqualFold(strings.TrimSpace(l), lang) {
+			if !strings.EqualFold(strings.TrimSpace(l), lang) {
+				continue
+			}
+			if now == nil {
+				id := RepoIdentityOf(root)
+				now = &id
+			}
+			if *rb.Identity == *now {
 				return true
 			}
 		}

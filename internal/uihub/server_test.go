@@ -50,6 +50,12 @@ func newHub(t *testing.T) *hubFixture {
 	return &hubFixture{srv: srv, cat: cat, ids: ids, f: f, rts: rts, token: "t0k3n"}
 }
 
+// session is the cookie this hub sets for its token.
+func (h *hubFixture) session() *http.Cookie {
+	s := &server{Options: Options{Token: h.token}}
+	return &http.Cookie{Name: SessionCookie, Value: s.sessionValue()}
+}
+
 func (h *hubFixture) do(t *testing.T, method, path string, hdr map[string]string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(method, h.srv.URL+path, nil)
@@ -58,6 +64,11 @@ func (h *hubFixture) do(t *testing.T, method, path string, hdr map[string]string
 	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)
+	}
+	// Reads carry the session a browser holds after login; writes and health
+	// carry only what the test gives them, so their token checks stay visible.
+	if method == http.MethodGet && path != "/api/v1/hub" {
+		req.AddCookie(h.session())
 	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)

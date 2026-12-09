@@ -347,10 +347,10 @@ func searchFailure(query string, err error) (*sdk.CallToolResult, *Response, err
 	// engine reports one anyway, that is a query this tool cannot run,
 	// which is the caller's to change — not an internal failure.
 	if strings.Contains(err.Error(), "fts5") || strings.Contains(err.Error(), "syntax error") {
-		return failWith("invalid_argument",
+		return failEcho("invalid_argument",
 			"Search for plain words or identifiers. AND, OR and NOT are accepted between two terms, "+
 				"and a trailing * matches a prefix.",
-			"the query %q could not be searched: %v", query, err)
+			"the query %q could not be searched"+errEvidenceTail, err.Error(), query)
 	}
 	return failFrom(err, "search failed: %v", err)
 }

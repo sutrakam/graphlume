@@ -42,8 +42,17 @@ nothing for a command that fails. The cache figures need Claude Code 2.1.251 or
 later, miss causes 2.1.260. They cover the main conversation, not subagents.`,
 		Args: cobra.NoArgs,
 		// In place of the root's: that reads the project's configuration and
-		// opens the request ledger, and this runs every few seconds.
-		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+		// opens the request ledger, and this runs every few seconds. Cobra runs
+		// only this pre-run for install and remove too, so it applies the root
+		// guard (rootguard.go) to them: they write Claude Code's settings file
+		// and a .graphlume.bak, which root would leave root-owned. The bare
+		// status line writes nothing and stays exempt.
+		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
+			if c.Name() == "statusline" {
+				return nil
+			}
+			return refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, c.CommandPath())
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			st := cacheobs.NoData()
 			if s, ok := cacheobs.Read(cmd.InOrStdin(), statuslineReadLimit); ok {

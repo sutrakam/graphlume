@@ -848,6 +848,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	if r.Provenance == nil {
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)
 	}
+	s.stampContentHashes(ctx, r)
 	s.attachInvariants(ctx, r)
 	// The tool's own summary, kept so the lead can be recomputed in front of
 	// it. What the lead says depends on what Bound cuts, and what Bound cuts
@@ -897,6 +898,31 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	return &sdk.CallToolResult{
 		Content: []sdk.Content{&sdk.TextContent{Text: r.RenderText()}},
 	}, r, nil
+}
+
+// stampContentHashes sets ContentHash on every item that carries an excerpt
+// of a file the index holds at r's revision and has none yet. One lookup per
+// distinct path; a path the index does not hold, or a failed lookup, leaves
+// the item unstamped rather than failing the answer.
+func (s *Server) stampContentHashes(ctx context.Context, r *Response) {
+	if s.deps.Registry == nil || r.IndexRevision == 0 {
+		return
+	}
+	known := map[string]string{}
+	for i := range r.Items {
+		it := &r.Items[i]
+		if it.Excerpt == "" || it.Path == "" || it.ContentHash != "" {
+			continue
+		}
+		h, ok := known[it.Path]
+		if !ok {
+			if f, err := s.deps.Registry.FileByPath(ctx, r.IndexRevision, it.Path); err == nil && f != nil {
+				h = f.ContentHash
+			}
+			known[it.Path] = h
+		}
+		it.ContentHash = h
+	}
 }
 
 // dedup withholds what this session already holds, or records what a fresh

@@ -1640,7 +1640,7 @@ Limits:
 | `accuracy.mode` (user) | fast, auto or exact | `auto` |
 | `accuracy.enrichment` (user) | background or foreground resolve | background (`enrich.go:62`) |
 | `accuracy.indexers.provision` (user) | never, prompt or auto | `prompt` |
-| `.runner`, `.containers`, `.repo_builds`, `.languages`, `.timeout`, `.max_parallel`, `.node_heap_mb`, `.mount_local_artifacts`, `.declined` (user) | What may execute | native, 10 min, `clamp(NumCPU/2, 2, 4)` (`:716-745`) |
+| `.runner`, `.containers`, `.repo_builds`, `.languages`, `.timeout`, `.max_parallel`, `.node_heap_mb`, `.container_memory`, `.container_cpus`, `.mount_local_artifacts`, `.declined` (user) | What may execute | native, 10 min, `clamp(NumCPU/2, 2, 4)` (`:716-745`) |
 | `semantic` consent, `serve.stateless`, `audit.max_mb`/`max_backups`/`retention_days`, `prompt_grounding.*`, `allow_edits`, `estate`, `workspaces[].repo`, `deps` (user) | — | audit 100 MB |
 
 **Environment variables:**

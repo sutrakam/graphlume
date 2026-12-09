@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/childenv"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
@@ -107,6 +109,37 @@ type Executor struct {
 
 	// NodeHeapMB configures maximum old space size in MB for Node-based indexers (scip-python, scip-typescript).
 	NodeHeapMB int
+
+	// PassEnv is config indexers.pass_env: variables the user wants passed to
+	// every indexer beyond childenv's allow-list. Credentials are stripped
+	// whatever it says.
+	PassEnv []string
+
+	// ContainerMemory and ContainerCPUs are config
+	// accuracy.indexers.container_memory and container_cpus: the --memory and
+	// --cpus every indexer container runs with. Empty means
+	// DefaultContainerMemory and DefaultContainerCPUs.
+	ContainerMemory string
+	ContainerCPUs   string
+}
+
+// DefaultContainerMemory and DefaultContainerCPUs bound an indexer container
+// when the user config sets no limit of its own.
+const (
+	DefaultContainerMemory = "4g"
+	DefaultContainerCPUs   = "2"
+)
+
+// containerLimits is the --memory and --cpus pair for an indexer container.
+func (e *Executor) containerLimits() []string {
+	mem, cpus := strings.TrimSpace(e.ContainerMemory), strings.TrimSpace(e.ContainerCPUs)
+	if mem == "" {
+		mem = DefaultContainerMemory
+	}
+	if cpus == "" {
+		cpus = DefaultContainerCPUs
+	}
+	return []string{"--memory=" + mem, "--cpus=" + cpus}
 }
 
 // OutputDir creates the one directory this package writes to.
@@ -199,6 +232,11 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 
 	if inst.Indexer == SCIPJava && e.kindFor(p.Language) == RunnerDocker && e.ContainerWorkcopy && runErr == nil && res.ExitCode == 0 && !JVMHomeWarmed() {
 		_ = MarkJVMHomeWarmed()
+	}
+	if cmd.warmMarker != "" && runErr == nil && res.ExitCode == 0 {
+		// The pinned package is in the npm cache now: the next run of this
+		// indexer needs no network.
+		_ = os.WriteFile(cmd.warmMarker, nil, 0o600)
 	}
 
 	ex := Execution{
@@ -309,7 +347,7 @@ func (e *Executor) timeout() time.Duration {
 // enrichment under GRAPHLUME_OFFLINE=1 downloaded the fixture's
 // golang.org/x/net through the module proxy.
 func (e *Executor) scipGoEnv(projectDir string) []string {
-	env := goEnv("GOTOOLCHAIN=" + e.goToolchain(projectDir))
+	env := goEnvFrom(childenv.For("go", e.PassEnv), "GOTOOLCHAIN="+e.goToolchain(projectDir))
 	if e.NoDownloads {
 		env = envWith(env, "GOPROXY=off")
 	}
@@ -370,7 +408,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 				args = append(args, "--infer-tsconfig")
 			}
 		}
-		env := download.ChildEnv(os.Environ())
+		env := download.ChildEnv(childenv.For("node", e.PassEnv))
 		if e.ManagedNodeBin != "" {
 			env = prependEnv(env, "PATH", e.ManagedNodeBin, filepath.ListSeparator)
 		}
@@ -393,7 +431,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			"--project-name", "graphlume-repository",
 			"--project-version", "0.0.0",
 		}
-		env := download.ChildEnv(os.Environ())
+		env := download.ChildEnv(childenv.For("python", e.PassEnv))
 		if e.ManagedNodeBin != "" {
 			env = prependEnv(env, "PATH", e.ManagedNodeBin, filepath.ListSeparator)
 		}
@@ -448,7 +486,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: []string{"--compdb-path=compile_commands.json", "--index-output-path=" + indexPath},
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  childenv.For("clang", e.PassEnv),
 		}, nil
 
 	case SCIPRustAnalyzer:
@@ -459,7 +497,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		args := []string{"scip", ".", "--output", indexPath}
 		// Never let rustup fetch a toolchain a rust-toolchain file names: that
 		// is a download the repository chose.
-		env := setEnv(os.Environ(), "RUSTUP_AUTO_INSTALL", "0")
+		env := setEnv(childenv.For("rust", e.PassEnv), "RUSTUP_AUTO_INSTALL", "0")
 		if !e.buildAllowed(LangRust) {
 			// Safe by default: build scripts (build.rs) and procedural macros
 			// are repository code that rust-analyzer would otherwise run while
@@ -481,7 +519,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: []string{"index", "--output", indexPath},
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  childenv.For("dotnet", e.PassEnv),
 		}, nil
 
 	case SCIPRuby:
@@ -490,7 +528,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: []string{"--gem-metadata", slugFor(p) + "@0.0.1", "."},
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  childenv.For("ruby", e.PassEnv),
 		}, nil
 
 	case SCIPJava:
@@ -501,7 +539,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		// build files. See Options.AllowRepoBuild for why reaching this point
 		// requires an explicit decision, and java.go for why the argv is not
 		// simply "index --output".
-		env := jvmEnv(os.Environ(), e.Toolchain)
+		env := jvmEnv(childenv.For("java", e.PassEnv), e.Toolchain)
 		if searchesOffPath(e.Runner) {
 			if javaBuildTool(p) == "gradle" {
 				// See gradlejdk.go: an older Gradle does not run on a newer JDK.
@@ -598,6 +636,12 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 		"-v", outDir + ":" + outMount,
 		"-w", workdir,
 	}
+	// Java keeps its own rules: the repository's build runs in this
+	// container and has to fetch its dependencies, so --network=none comes
+	// only once an online run has warmed the cache (java_offline), and the
+	// rest of the confinement comes with container_workcopy. The memory and
+	// CPU limits apply always.
+	args = append(args, e.containerLimits()...)
 	if e.ContainerWorkcopy {
 		args = append(args, "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=4096",
 			"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=2g")
@@ -741,12 +785,19 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		workdir = workMount + "/" + rel
 	}
 
+	// The checkout is read-only: scip-typescript and scip-python only read
+	// it, and every file GraphLume writes for them (an inferred tsconfig, the
+	// index) goes to the output mount. scip-typescript's --infer-tsconfig,
+	// which writes into the project, is never used here (see below). No capabilities, no privilege
+	// escalation, bounded memory and CPU.
 	args := []string{
 		"run", "--rm",
-		"-v", repoRoot + ":" + workMount,
+		"-v", repoRoot + ":" + workMount + ":ro",
 		"-v", outDir + ":" + outMount,
 		"-w", workdir,
+		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 	}
+	args = append(args, e.containerLimits()...)
 	if uid := currentUser(); uid != "" {
 		args = append(args, "-u", uid)
 		args = append(args, "-e", "HOME="+outMount)
@@ -755,8 +806,24 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		args = append(args, "-e", fmt.Sprintf("NODE_OPTIONS=--max-old-space-size=%d", e.NodeHeapMB))
 	}
 
+	// The image is plain Node, so npx fetches the pinned package on the
+	// first run. It is fetched into GraphLume's own npm cache, mounted here;
+	// once one run of this package has succeeded the cache holds it, and
+	// every later run has no network at all and reads only the cache.
+	entry := inst.DockerEntryOr("npx")
+	var warmMarker string
+	if cache := NodeCacheDir(); cache != "" && safefile.MkdirPrivate(cache) == nil {
+		args = append(args, "-v", cache+":"+nodeCacheMount, "-e", "npm_config_cache="+nodeCacheMount)
+		marker := filepath.Join(cache, nodeWarmedMarker(entry))
+		if _, err := os.Stat(marker); err == nil {
+			args = append(args, "--network=none", "-e", "npm_config_offline=true")
+		} else {
+			warmMarker = marker
+		}
+	}
+
 	args = append(args, inst.Image)
-	args = append(args, inst.DockerEntryOr("npx")...)
+	args = append(args, entry...)
 
 	outIndex := outMount + "/" + filepath.Base(indexPath)
 	switch p.Language {
@@ -764,11 +831,15 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		if !p.hasMarker("tsconfig.json") {
 			name := slugFor(p) + inferredDirSuffix
 			hostProject := filepath.Join(repoRoot, filepath.FromSlash(rel))
-			if writeInferredTsconfig(filepath.Join(outDir, name), workdir, hostProject) == nil {
-				args = append(args, "index", "--cwd", workdir, "--output", outIndex, outMount+"/"+name)
-				break
+			// scip-typescript's own --infer-tsconfig writes tsconfig.json into
+			// the project, which the read-only mount refuses, so there is no
+			// in-place fallback here: without the inferred tsconfig on the
+			// output mount the run cannot succeed.
+			if err := writeInferredTsconfig(filepath.Join(outDir, name), workdir, hostProject); err != nil {
+				return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run",
+					fmt.Errorf("writing the inferred tsconfig for the read-only container checkout: %w", err))
 			}
-			args = append(args, "index", "--output", outIndex, "--infer-tsconfig")
+			args = append(args, "index", "--cwd", workdir, "--output", outIndex, outMount+"/"+name)
 			break
 		}
 		args = append(args, "index", "--output", outIndex)
@@ -780,7 +851,29 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		args = append(args, "--environment", "[]")
 	}
 
-	return Command{Path: docker, Args: args, Env: os.Environ()}, nil
+	return Command{Path: docker, Args: args, Env: os.Environ(), warmMarker: warmMarker}, nil
+}
+
+// nodeCacheMount is where the npm cache is mounted in a Node indexer
+// container.
+const nodeCacheMount = "/npm-cache"
+
+// NodeCacheDir is the npm cache the Node indexer containers share, beside
+// the toolchain directory, or "" when there is no user cache directory.
+func NodeCacheDir() string {
+	tc := ToolchainsDir()
+	if tc == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(tc), "node-cache")
+}
+
+// nodeWarmedMarker names the file, in NodeCacheDir, that records one
+// successful run of the container entry: the cache then holds that exact
+// pinned package. A new pin has a new name, so it is fetched online once.
+func nodeWarmedMarker(entry []string) string {
+	name := strings.NewReplacer("/", "_", "@", "_", " ", "_", ":", "_", "\\", "_").Replace(strings.Join(entry, " "))
+	return ".graphlume-warmed-" + name
 }
 
 // findPythonVenv locates a virtual environment for projectDir, checking

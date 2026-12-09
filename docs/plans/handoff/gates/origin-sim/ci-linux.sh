@@ -28,7 +28,7 @@ set +e; "$gl" verify --contract $T/contract.json --changed internal/capability/i
 diff -u $T/da/ARCHITECTURE.md $T/db/ARCHITECTURE.md; diff -u $T/da/CAPABILITIES.md $T/db/CAPABILITIES.md
 step bench; cd $w/fixtures/payment-platform; "$gl" init && "$gl" index && "$gl" resolve; "$gl" bench ../../fixtures/bench/payment.yml --fail-on-regression
 cd /src
-step "wall-clock parser tests"; go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses' ./internal/parse/
+step "wall-clock parser tests"; go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses|TestStatedTypesLinear|TestStatedTypesAdversarialScope' ./internal/parse/
 step cross-compile; for t in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -o /dev/null ./cmd/graphlume; done
 step govulncheck; go run golang.org/x/vuln/cmd/govulncheck@latest ./... 
 echo; echo "LINUX CI PASSED"

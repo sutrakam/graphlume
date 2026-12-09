@@ -1405,9 +1405,9 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 		if errors.Is(err, os.ErrNotExist) {
 			return failFrom(err, "read file %q: %v", args.Path, err)
 		}
-		return failWith("invalid_argument",
+		return failEcho("invalid_argument",
 			"Pass a path relative to the project root that stays inside it, then call outline again.",
-			"path %q is not readable: %v", args.Path, err)
+			"path %q is not readable"+errEvidenceTail, err.Error(), args.Path)
 	}
 	src := f.Src
 

@@ -409,15 +409,17 @@ type ErrSchemaNewer struct {
 func (e *ErrSchemaNewer) Error() string {
 	return fmt.Sprintf(
 		"this index was made by a newer graphlume (schema v%d > v%d, the newest this build knows) — "+
-			"upgrade graphlume, or rebuild the index with 'graphlume init --force' then 'graphlume index'",
+			"upgrade graphlume to the version that wrote this index (see 'graphlume version' on the machine that built it)",
 		e.Found, e.Latest)
 }
 
 // ErrorCode, Fix and Versions: see ErrSchemaOutdated. No command of this
-// build repairs a newer index, so Fix is a sentence, not a command.
+// build repairs a newer index, so Fix is a sentence, not a command. It never
+// advises a rebuild: deleting an index a newer build wrote throws away work
+// (and human-written tables) that the matching build reads fine.
 func (e *ErrSchemaNewer) ErrorCode() string { return "schema_newer" }
 func (e *ErrSchemaNewer) Fix() string {
-	return "upgrade graphlume, or rebuild with 'graphlume init --force' then 'graphlume index'"
+	return "upgrade graphlume to the version that wrote this index (see 'graphlume version' on the machine that built it)"
 }
 func (e *ErrSchemaNewer) Versions() (found, wanted int) { return e.Found, e.Latest }
 

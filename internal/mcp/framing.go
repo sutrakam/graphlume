@@ -497,6 +497,12 @@ type Item struct {
 	// Excerpt is bounded repository content. Untrusted.
 	Excerpt string `json:"excerpt,omitempty"`
 
+	// ContentHash is the index's content hash of the file Excerpt was read
+	// from, set by the server on every item with an excerpt whose file the
+	// index holds. It is GraphLume's own, and the evidence block's heading
+	// carries it, so a reader can tell which version of the file it shows.
+	ContentHash string `json:"content_hash,omitempty"`
+
 	// Elided is GraphLume's own back-reference to an excerpt this session
 	// already delivered. Set only by the session dedup in dedup.go, and only
 	// when Excerpt has been cleared.
@@ -1347,12 +1353,30 @@ func evidenceBlockLen(it Item) int {
 	if it.Line > 0 {
 		n += 1 + decimalLen(it.Line)
 	}
+	n += len(hashTag(it.ContentHash))
 	excerpt := evidenceText(it.Excerpt)
 	n += len(" ---\n") + len(excerpt)
 	if !strings.HasSuffix(excerpt, "\n") {
 		n++
 	}
 	return n
+}
+
+// contentHashShown is how much of a content hash an evidence heading shows:
+// enough to tell two versions of a file apart, the whole of it in the JSON.
+const contentHashShown = 16
+
+// hashTag is the evidence heading's " [content_hash=...]", or empty when h is
+// not set. A hash that is not plain hex is not shown: the heading is
+// GraphLume's own line, and only GraphLume's own value may be on it.
+func hashTag(h string) string {
+	if h == "" || strings.Trim(h, "0123456789abcdefABCDEF") != "" {
+		return ""
+	}
+	if len(h) > contentHashShown {
+		h = h[:contentHashShown]
+	}
+	return " [content_hash=" + h + "]"
 }
 
 func decimalLen(n int) int {
@@ -1519,6 +1543,7 @@ func (r *Response) RenderText() string {
 			if it.Line > 0 {
 				fmt.Fprintf(&b, ":%d", it.Line)
 			}
+			b.WriteString(hashTag(it.ContentHash))
 			b.WriteString(" ---\n")
 			excerpt := evidenceText(it.Excerpt)
 			b.WriteString(excerpt)

@@ -19,6 +19,7 @@ Available on every command.
 | `--project <dir>` | project root (default: current directory) |
 | `-q`, `--quiet` | suppress all logging |
 | `-v`, `--verbose` | verbose logging |
+| `--allow-root` | run as root; without it every command but `version`, `help`, `completion` and bare `statusline` refuses, because it would make `~/.graphlume` and the index root-owned. Only the bare `statusline` is exempt, because it writes nothing; `statusline install` and `statusline remove` write Claude Code's settings file and refuse like any other command. The `hook` commands never fail a tool call, so as root they do not refuse: they record nothing and keep no log, and `hook wrap` still runs the command |
 
 Every query command takes `--json`. That is deliberate: a git hook or a CI check
 should not have to speak JSON-RPC to ask the same questions the MCP tools answer.
@@ -243,7 +244,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 | `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
 | `--profile PROFILE` | MCP profile to configure for agents (`minimal`, `standard`, `full`, `compact` or `frontdoor`; default `minimal`). Any other name is refused with `invalid_argument` before anything is written |
-| `--force` | recreate the index if it already exists |
+| `--force` | recreate the index if it already exists. Invariants are carried into the new index, and an old index that held any is kept as `index.db.pre-force` until the next successful `index` |
 
 At a terminal, on a C# project with no .NET SDK:
 
@@ -536,8 +537,12 @@ repository's Actions artifacts (default: the `origin` remote), downloads it with
   prints the token. Without `gh`, or when it is not logged in, the command says
   so and names `gh auth login`.
 - An existing index is not replaced without `--force`, and that refusal comes
-  before any network call. With `--force` the old index is kept as `index.db.bak`
-  until the new one is in place, and is put back if installing fails.
+  before any network call. With `--force` the old index's invariants are
+  carried into the new one, and the old index is kept as `index.db.bak`: put
+  back if installing fails, and otherwise kept until the next successful
+  `graphlume index`. Only an install cut off between its renames (it leaves
+  `index.db.installing`) is undone by the next command; a kept `index.db.bak`
+  is never put back on its own if `index.db` later goes missing.
 - When the commit has no artifact (CI has not finished, or it expired) the
   newest artifact among the previous first-parent commits is used, up to
   `--lookback` (default 50), and the command prints how many commits behind it
@@ -704,7 +709,7 @@ registers it.
 
 ### `hook wrap`
 
-`graphlume hook wrap [--always-tee] [--max-tokens N] -- <command> [args...]` runs
+`graphlume hook wrap [--always-tee] [--keep-raw] [--max-tokens N] -- <command> [args...]` runs
 a command with `sh`, prints its output shortened, and exits with its code
 (128 and the signal, when one ended it). One quoted argument is a whole command
 line: `graphlume hook wrap -- 'make check | tee log'`.
@@ -720,11 +725,15 @@ marks as one) or the index's own `[REDACTED:kind]`. Unbroken runs over 2 KB beco
 `[COLLAPSED_BLOB: NKB]`. A `git diff`, `show` or `log` keeps every line up to the
 budget.
 
-When the command fails, or with `--always-tee`, every byte it printed is saved to
-`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (mode 0600, **not** redacted), the
-code of the first failing definitions follows (3 at most, 35 lines together), and
-the last line names the log (by its full path when the command did not run in the
-project's root). Logs are kept 7 days, 50 at most. Output that cannot be saved is
+When the command fails, or with `--always-tee`, everything it printed is saved to
+`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (mode 0600), with credentials
+redacted as it is written by the same redactor as the output shown; the code of
+the first failing definitions follows (3 at most, 35 lines together), and the
+last line names the log (by its full path when the command did not run in the
+project's root). `--keep-raw` also keeps an unredacted copy under
+`.graphlume/tee/raw/` for a person: the output never names it, and the Read
+guard denies an agent's Read of anything under `.graphlume/tee/` except a log
+with nothing left for the redactor to find. Logs are kept 7 days, 50 at most. Output that cannot be saved is
 shown whole, as is a failure's outside a project, where nothing is created. A
 command that succeeds leaves no file; when lines were left out, the last line says
 how to keep all of them.
@@ -791,7 +800,7 @@ and swapped in under the index lock only when every check passes.
 |---|---|
 | `--from <file>` | snapshot file to install (required) |
 | `--sha <hex>` | expected SHA-256 (default: read from `FILE.sha256`) |
-| `--force` | replace an existing index (kept as `index.db.bak` until the new one is in place) |
+| `--force` | replace an existing index; its invariants are carried into the new one, and it is kept as `index.db.bak` until the next successful `index` |
 
 Run `graphlume index` afterwards to catch up with later commits; only changed
 files are indexed again.
@@ -4880,6 +4889,13 @@ the GraphLume processes of the user running the command: what they remove is
 that user's `~/.graphlume`, so another user's `serve` or `watch` is left
 running, even under `sudo`.
 
+A project clean that removes the index (the default, or any `--only`/`--keep`
+that leaves `index` in) first counts the invariants in `index.db` and the
+lessons in `lessons.jsonl`. When there are any it asks `This removes N
+invariant(s) and M lesson(s). Continue? [y/N]`; with no terminal to ask on it
+refuses unless `--force` is given. Save invariants first with
+`graphlume invariant export --out FILE`, or keep them with `--keep index`.
+
 `uninstall` is `clean --all`: it takes `--dry-run`, `--force` and `--self`. A
 binary installed by Homebrew, Scoop or WinGet is left for that package manager
 to remove.
@@ -4995,6 +5011,9 @@ graphlume invariant review
 graphlume invariant approve <id>
 graphlume invariant reject <id>
 graphlume invariant list --status approved
+graphlume invariant export --out invariants.json
+graphlume invariant import invariants.json
+graphlume invariant remove <id>
 ```
 
 | Subcommand / Flag | Effect |
@@ -5004,6 +5023,15 @@ graphlume invariant list --status approved
 | `reject <id>` | mark an invariant as `rejected` |
 | `review` | list `pending` and `stale` invariants, or pass `--approve <id>` / `--reject <id>` |
 | `list` | list invariants filtered by `--status` and `--target` |
+| `invariant export --out FILE` | write every invariant, whatever its status, to a JSON file |
+| `invariant import FILE` | add the invariants in a file written by `invariant export`, keeping their IDs, statuses and approvals; an ID already in the index is skipped. Import only a file you trust: approved invariants are shown to agents |
+| `invariant remove <id>` | delete an invariant |
+
+Invariants are written by people, so a rebuild cannot recreate them. `init --force`,
+`index pull --force` and `snapshot pull --force` carry them into the new index;
+the old file is kept (`index.db.pre-force` or `index.db.bak`) until the next
+successful `graphlume index`. `invariant import` reads at most 16 MiB and
+refuses a larger file.
 
 ### `completion`
 

@@ -1912,6 +1912,15 @@ non-empty; `index.exclude` **appends** to it. That is the point — a repository
 can add exclusions but can never un-exclude `.git` or `node_modules`. Negated
 exclude patterns (`!...`) are discarded rather than honoured.
 
+A repository can also lower your limits but never raise them. `context.max_files`,
+`max_symbols`, `max_lines` and `max_graph_depth` may also be set in your user
+config; the result is the smaller of your value and the repository's, and a
+repository's value is capped at 200 files, 2000 symbols and 20000 lines whether
+or not you set one. `mcp.profile`, `capabilities`, `engine.gotypes_scope` and
+`index.incremental_engine` in your user config win over the repository's, and a
+repository can never select the `full` profile. Each value lowered or ignored is
+printed as a warning by every command, `doctor` and `status` included.
+
 #### Hidden files and directories
 
 A name that begins with a dot is two different things. `.github/workflows/ci.yml`,
@@ -2055,14 +2064,25 @@ accuracy:
     repo_builds:                # repositories whose own build you agreed to run, per language
       - path: /Users/me/src/shop
         languages: [java]
+        identity:               # written by setup: the repository the yes was given for
+          root_commit: 3f2a9c…  # first-parent root of HEAD's history
+          origin: github.com/me/shop # origin remote, normalised
+          inode: 1234567        # repository root directory's inode (0 on Windows)
     languages: [java, go]       # []string
     ci_proved:                  # repositories and languages you answered "CI only" for
       - path: /Users/me/src/shop
         languages: [java]
+        identity:               # same shape as under repo_builds
+          root_commit: 3f2a9c…
+          origin: github.com/me/shop
+          inode: 1234567
     timeout: "10m"              # Go duration string. Bounds one indexer subprocess
     mount_local_artifacts: false # bool. Give a containerised build the host's ~/.m2
     max_parallel: 2             # int. Compiler indexers run at once (default: half the CPUs, 2 to 4)
     node_heap_mb: 0             # int. Node heap for scip-typescript / scip-python (0 = tool default)
+    pass_env: []                # list. Extra variables passed to indexers and language servers
+    container_memory: 4g        # docker --memory for every indexer container
+    container_cpus: "2"         # docker --cpus for every indexer container
     npm_install: native         # native | npm | npm-ci. How npm-distributed indexers are installed
     managed_node: false         # bool. Let GraphLume download its own pinned Node for the indexers
     container_workcopy: false   # bool. Run a containerised build on a disposable copy of the repository
@@ -2116,6 +2136,21 @@ workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders
     roots: [services/orders, libs/money]
     repo: /Users/me/src/shop    # optional: only this repository (absolute, or relative to this file)
+# The keys below may also be set in .graphlume.yml. Here they are your own
+# choice: a repository can lower a context budget, never raise it, and cannot
+# override the other four.
+context:                        # budgets every pack may spend; the smaller of yours and the repository's applies
+  max_files: 20                 # int, must be >= 1
+  max_symbols: 100              # int
+  max_lines: 5000               # int
+  max_graph_depth: 3            # int, must be 1..10
+mcp:
+  profile: minimal              # minimal | standard | full | compact | frontdoor. Wins over the repository's
+capabilities: [code, impact]    # []string. Wins over the repository's
+engine:
+  gotypes_scope: full           # full | affected. Wins over the repository's
+index:
+  incremental_engine: v1        # v1 | v2. Wins over the repository's
 ```
 
 | Key | Default | Meaning |
@@ -2123,7 +2158,7 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `accuracy.mode` | `auto` | `fast`: tree-sitter only. `auto`: compiler-backed where a toolchain exists. `exact`: compiler-backed everywhere, fails loudly otherwise |
 | `accuracy.indexers.provision` | `prompt` | `never`: download nothing. `prompt`: ask before each download. `auto`: download without asking, checksums still verified |
 | `accuracy.indexers.runner` | `native` | `native` or `docker`, for every language |
-| `accuracy.indexers.repo_builds` | unset | Written by `graphlume init` when you agree to index Java by running a repository's Maven or Gradle build: asked once per repository, then `resolve` runs scip-java there without `--allow-repo-build`. User config only; a repository cannot grant itself this |
+| `accuracy.indexers.repo_builds` | unset | Written by `graphlume init` when you agree to index Java by running a repository's Maven or Gradle build: asked once per repository, then `resolve` runs scip-java there without `--allow-repo-build`. The answer records the repository's identity (root commit, origin, directory inode); a different repository at the same path is asked again. User config only; a repository cannot grant itself this |
 | `accuracy.indexers.containers` | unset | `java`, `typescript` or `python`: these run in a container and the rest keep `runner`. `graphlume init` adds `java` when you accept the offer, since scip-java is installed only as a container image |
 | `accuracy.indexers.languages` | unset | Restrict which languages get compiler-backed indexing |
 | `accuracy.indexers.timeout` | `10m` | Bounds one indexer subprocess. Applied to the resolved config; an unparseable duration falls back to the default |
@@ -2131,6 +2166,7 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `accuracy.calibrated_tiers` | `false` | Gives each resolver edge the tier its rule measured against compiler truth in this release's calibration table instead of the rule's built-in tier. Compiler-proved edges never change. Turning it on can move edges between `high`, `medium` and `low`, so `--min-confidence` answers can change. User config only |
 | `accuracy.indexers.max_parallel` | half the CPUs, at least 2 and at most 4 (1 on a one-CPU machine) | How many compiler indexers run at the same time during `resolve`. Above 1, installs still happen one at a time and results keep plan order. Each scip-typescript or scip-python run holds its own Node heap, so raise this only with memory to spare |
 | `accuracy.indexers.node_heap_mb` | unset | Node heap size, in MB, for the Node-based indexers |
+| `accuracy.indexers.pass_env` | empty | Environment variables passed to indexers and language servers beyond the built-in allow-list (PATH, HOME, USER, locale, temporary directories, proxy and CA settings, toolchain locations). `GRAPHLUME_*`, `*_TOKEN`, `*_SECRET*`, `*_PASSWORD`, `AWS_*`, `AZURE_*` and `GOOGLE_*` are never passed, whatever this lists. User config only |
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |
 | `freshness.max_watch_dirs` | `0` (8192) | The most directories `watch`, and the watcher `serve` runs, will place a watch on; past it the watcher refuses to start with `watched directory limit exceeded`. Raise it only after raising the OS budget it protects (`fs.inotify.max_user_watches` on Linux, the open-file limit on macOS). 1 to 1,000,000; 0 keeps the default. User config only |
 | `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |

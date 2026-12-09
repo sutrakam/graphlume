@@ -165,7 +165,7 @@ graphlume init --all
 
 This builds the index in `.graphlume/index.db`, registers the MCP server with every coding agent it finds, and adds a short guidance block to `AGENTS.md` so the agent uses GraphLume before it falls back to grep. The compiler indexers GraphLume can install itself (pinned, checksum-verified, no npm needed) are offered together in one question, with what each downloads; anything that changes your system, such as a package manager or a build of the repository, is asked on its own; last comes the optional semantic search model (`--no-semantic` skips it). Nothing is installed without your confirmation.
 
-Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v22, and read-only commands and the portal say so until you do. The next `graphlume index` reads every file once more, and the next `resolve` rebuilds the compiler indexes in your user cache directory.
+Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v23, and read-only commands and the portal say so until you do. The next `graphlume index` reads every file once more, and the next `resolve` rebuilds the compiler indexes in your user cache directory.
 
 **3. Ask your agent**
 

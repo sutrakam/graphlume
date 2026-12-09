@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/spf13/cobra"
 )
 
@@ -252,10 +253,13 @@ type HookState struct {
 	Binary         string `json:"binary,omitempty"`
 	BinaryMissing  bool   `json:"binary_missing,omitempty"`
 	BinaryError    string `json:"binary_error,omitempty"`
+	// OtherBinary is the resolved path of a hook binary that is neither this
+	// executable nor the one GraphLume installed. It is reported, never run.
+	OtherBinary string `json:"other_binary,omitempty"`
 }
 
-// Healthy reports whether the hook is installed, wired, and its target binary
-// exists with a matching version.
+// Healthy reports whether the hook is installed, wired, and calls GraphLume's
+// own binary, which exists.
 func (h HookState) Healthy() bool {
 	return h.Installed && !h.NeedsWiring && !h.BinaryMissing && h.BinaryError == ""
 }
@@ -279,8 +283,7 @@ func hooksDir(root string) (string, error) {
 	// .git/worktrees/<name>/hooks is never consulted.
 	gitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	//nolint:gosec // G702: an argument vector, not a shell line; root is the project directory, passed as one argument
-	if out, err := exec.CommandContext(gitCtx, "git", "-C", root, "rev-parse", "--git-path", "hooks").Output(); err == nil {
+	if out, err := gitexec.Command(gitCtx, root, "rev-parse", "--git-path", "hooks").Output(); err == nil {
 		if p := strings.TrimSpace(string(out)); p != "" {
 			if filepath.IsAbs(p) {
 				return filepath.Clean(p), nil
@@ -628,7 +631,7 @@ func checkHook(root, name string) HookState {
 	str := string(data)
 	if strings.Contains(str, "# >>> graphlume") {
 		st := HookState{Path: path, Installed: true}
-		inspectHookBinary(&st, str)
+		inspectHookBinary(&st, root, str)
 		return st
 	}
 	if hasAux {
@@ -637,7 +640,7 @@ func checkHook(root, name string) HookState {
 		wired := strings.Contains(str, filepath.Base(auxPath))
 		st := HookState{Path: path, AuxiliaryPath: auxPath, Installed: wired, NeedsWiring: !wired}
 		if auxData, errAux := os.ReadFile(auxPath); errAux == nil { //nolint:gosec // G304: a hook path this package derives
-			inspectHookBinary(&st, string(auxData))
+			inspectHookBinary(&st, root, string(auxData))
 		}
 		return st
 	}
@@ -675,61 +678,58 @@ func extractHookBinary(script string) string {
 	return ""
 }
 
-func inspectHookBinary(st *HookState, script string) {
+// inspectHookBinary records which binary a hook calls and whether it is
+// GraphLume's own. It only looks the binary up; it never runs it, since a
+// committed hook directory can name any program.
+func inspectHookBinary(st *HookState, root, script string) {
 	bin := extractHookBinary(script)
 	if bin == "" {
 		return
 	}
 	st.Binary = bin
-	if filepath.IsAbs(bin) || strings.ContainsAny(bin, "/\\") {
-		if _, err := os.Stat(bin); err != nil {
-			st.BinaryMissing = true
-			st.BinaryError = fmt.Sprintf("hook binary missing: %s", bin)
-		}
-		return
-	}
-	if _, err := exec.LookPath(bin); err != nil {
+	resolved, ok := resolveHookBinary(root, bin)
+	if !ok {
 		st.BinaryMissing = true
 		st.BinaryError = fmt.Sprintf("hook binary missing: %s", bin)
+		return
 	}
+	if isOwnBinary(root, resolved) {
+		return
+	}
+	st.OtherBinary = resolved
+	st.BinaryError = fmt.Sprintf("hook runs a different binary: %s", resolved)
 }
 
-func checkHookBinaryVersion(bin string) string {
-	if bin == "" {
-		return ""
-	}
-	resolved := bin
-	if !filepath.IsAbs(bin) && !strings.ContainsAny(bin, "/\\") {
-		p, err := exec.LookPath(bin)
-		if err != nil {
-			return ""
+// resolveHookBinary finds the file a hook would run. Git runs hooks from the
+// top of the work tree, so a relative path is taken from root.
+func resolveHookBinary(root, bin string) (string, bool) {
+	if filepath.IsAbs(bin) || strings.ContainsAny(bin, "/\\") {
+		p := bin
+		if !filepath.IsAbs(p) && root != "" {
+			p = filepath.Join(root, p)
 		}
-		resolved = p
-	}
-	if exe, err := os.Executable(); err == nil {
-		if sameExecutable(resolved, exe) {
-			return ""
+		if _, err := os.Stat(p); err != nil {
+			return "", false
 		}
+		return p, true
 	}
-	base := strings.ToLower(filepath.Base(resolved))
-	if strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe") {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, resolved, "--version").CombinedOutput()
+	p, err := exec.LookPath(bin)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	fields := strings.Fields(string(out))
-	if len(fields) == 0 {
-		return ""
+	return p, true
+}
+
+// isOwnBinary reports whether resolved is this executable or the binary
+// GraphLume would install into the hook for root.
+func isOwnBinary(root, resolved string) bool {
+	if exe, err := os.Executable(); err == nil && sameExecutable(resolved, exe) {
+		return true
 	}
-	gotVer := fields[len(fields)-1]
-	if gotVer != "" && Version != "" && gotVer != Version {
-		return fmt.Sprintf("hook binary is %s, this is %s", gotVer, Version)
+	if own, ok := resolveHookBinary(root, resolveOwnBinary(root)); ok && sameExecutable(resolved, own) {
+		return true
 	}
-	return ""
+	return false
 }
 
 func sameExecutable(a, b string) bool {
@@ -757,12 +757,8 @@ func gitHooksDoctorChecks(root string) []check {
 		{"post-rewrite", rep.PostRewrite},
 	} {
 		if h.st.Installed {
-			errMsg := h.st.BinaryError
-			if errMsg == "" && !h.st.BinaryMissing {
-				errMsg = checkHookBinaryVersion(h.st.Binary)
-			}
-			if errMsg != "" {
-				issues = append(issues, fmt.Sprintf("%s: %s", h.name, errMsg))
+			if h.st.BinaryError != "" {
+				issues = append(issues, fmt.Sprintf("%s: %s", h.name, h.st.BinaryError))
 			}
 		}
 	}

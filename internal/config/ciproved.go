@@ -30,5 +30,5 @@ func RecordCIProved(path, root, lang string) error {
 			return nil
 		}
 	}
-	return appendRepoLanguage(path, []string{"accuracy", "indexers", "ci_proved"}, root, lang)
+	return appendRepoLanguage(path, []string{"accuracy", "indexers", "ci_proved"}, root, lang, nil)
 }

@@ -54,10 +54,15 @@ type Global struct {
 	// profile of the command.
 	Pprof    string
 	PprofOut string
-	JSON     bool
-	Verbose  bool
-	Quiet    bool
-	Project  string
+	// AllowRoot, set by --allow-root, lets a command run as root.
+	AllowRoot bool
+	// hookReadOnly, set by the hook group's pre-run, is true when a hook runs
+	// as root without --allow-root: it then records and keeps nothing.
+	hookReadOnly bool
+	JSON         bool
+	Verbose      bool
+	Quiet        bool
+	Project      string
 	// Workspace, set by --workspace on the commands that walk the
 	// repository, narrows the index to one monorepo workspace.
 	Workspace string
@@ -203,6 +208,14 @@ QUICK START:
 			// (termsafe.go). Execute installs it already; this covers a root
 			// run with writers of its own (tests, the agent server).
 			guardCommandOutput(cmd)
+			// A command run as root would leave ~/.graphlume and the index
+			// root-owned (rootguard.go).
+			if err := refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, cmd.CommandPath()); err != nil {
+				return err
+			}
+			// ~/.graphlume holds the index-trust key and the registry; a
+			// mode an earlier build left open to the group is tightened.
+			tightenUserDir()
 			// Every request GraphLume sends, whichever command sends it, is
 			// recorded where `stats --card` reads it back.
 			download.SetLedger(download.LedgerPath())
@@ -225,6 +238,7 @@ QUICK START:
 	pf.StringVar(&g.Project, "project", "", "project root (default: current directory)")
 	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|block|mutex (read it with go tool pprof)")
 	pf.StringVar(&g.PprofOut, "pprof-out", "", "where --pprof writes (default graphlume-<kind>.pprof)")
+	pf.BoolVar(&g.AllowRoot, "allow-root", false, "run as root (refused otherwise: it would make ~/.graphlume and the index root-owned)")
 	pf.StringVar(&g.TraceFile, "trace-file", "", "write where this command's time went to this file, as a Chrome trace (open it in chrome://tracing or ui.perfetto.dev); local only")
 
 	root.AddCommand(

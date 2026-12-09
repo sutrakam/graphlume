@@ -20,11 +20,17 @@ import (
 
 // The bridge tests below start a real process for the language server: this
 // test binary, re-run with fakeServerEnv set, answering every definition
-// request with the locations in fakeDefEnv.
+// request with the locations in fakeDefEnv. A server gets childenv's
+// environment, which never carries GRAPHLUME_* variables, so the wrapper
+// script sets both itself, the answer read from fakeDefFile.
 const (
 	fakeServerEnv = "GRAPHLUME_TEST_FAKE_LSP"
 	fakeDefEnv    = "GRAPHLUME_TEST_FAKE_LSP_DEF"
 )
+
+// fakeDefFile is where answer writes what the fake server answers. The tests
+// that use it set PATH with t.Setenv, so none runs in parallel.
+var fakeDefFile string
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeServerEnv) == "1" {
@@ -80,8 +86,12 @@ func installServers(t *testing.T, servers map[string]string) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
+	fakeDefFile = filepath.Join(t.TempDir(), "answer.json")
 	for name, marker := range servers {
-		body := "#!/bin/sh\n" + fakeServerEnv + "=1 exec '" + exe + "'\n"
+		// PATH holds only these scripts, so the answer is read with the
+		// shell's own read rather than cat.
+		body := "#!/bin/sh\nD=\n[ -f '" + fakeDefFile + "' ] && IFS= read -r D < '" + fakeDefFile + "'\n" +
+			fakeServerEnv + "=1 " + fakeDefEnv + "=\"$D\" exec '" + exe + "'\n"
 		if marker != "" {
 			body = "#!/bin/sh\n: > '" + marker + "'\nexit 1\n"
 		}
@@ -220,7 +230,9 @@ func answer(t *testing.T, root, file string, sl, sc, el, ec int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(fakeDefEnv, string(b))
+	if err := os.WriteFile(fakeDefFile, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func edgeBetween(t *testing.T, reg *registry.Registry, runID, src, dst int64) model.Edge {

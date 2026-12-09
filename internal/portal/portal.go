@@ -15,9 +15,12 @@
 // # Security
 //
 // The portal renders the structure of a private codebase and has no login, so
-// it is reachable from this machine only, and three checks keep a web page in
-// the user's own browser from reading it:
+// it is reachable from this machine only, and four checks keep a web page in
+// the user's own browser, or another machine, from reading it:
 //
+//   - the connection must come from this machine, and a fetch the browser
+//     declares cross-site (Sec-Fetch-Site) is refused, before anything else
+//     runs, so no other site can make the hub open a project;
 //   - the Host header must name this machine, which defeats DNS rebinding;
 //   - a request carrying an Origin must carry this server's own, which stops a
 //     cross-site page from calling the tool endpoint with a simple POST;
@@ -86,6 +89,10 @@ func serveAssets(files http.Handler) http.HandlerFunc {
 // its own router in it, so every route it serves has the same protections.
 func Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuseCrossSite(r) {
+			http.Error(w, "cross-site and remote requests are refused", http.StatusForbidden)
+			return
+		}
 		if !loopbackHost(r.Host) {
 			http.Error(w, "this portal answers only on this machine", http.StatusForbidden)
 			return
@@ -108,6 +115,29 @@ func Guard(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// refuseCrossSite reports whether a request must be refused before it reaches
+// any route: the browser declared it a cross-site fetch, or the connection
+// came from another machine. The Host header is the client's to write, so a
+// remote client could name 127.0.0.1 and pass loopbackHost; the connection's
+// own address is what says where the request came from, should the listener
+// have been bound wider than loopback.
+func refuseCrossSite(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return true
+	}
+	return !loopbackRemote(r.RemoteAddr)
+}
+
+// loopbackRemote reports whether a connection's remote address is on this machine.
+func loopbackRemote(remote string) bool {
+	host := remote
+	if h, _, err := net.SplitHostPort(remote); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
 }
 
 // loopbackHost reports whether a Host header names this machine.

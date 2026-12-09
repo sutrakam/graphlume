@@ -17,6 +17,12 @@ import (
 // backward key walk, checks for it.
 const redactPrefix = "[REDACTED:"
 
+// RedactorVersion identifies the set of rules Redact applies. An index records
+// the version its stored text was redacted with, and text redacted under an
+// older version is redacted again. Bump it whenever a detector is added or a
+// pattern widened.
+const RedactorVersion = 2
+
 const (
 	// minValueLen is the shortest literal treated as a credential. Below this a
 	// "value" is punctuation or a type name, and redacting it only damages the
@@ -223,6 +229,10 @@ func appendAnchored(out []span, text string, d *detector) []span {
 			break
 		}
 		p += base
+		if d.boundary && p > 0 && isWordByte(text[p-1]) {
+			base = p + len(d.anchor)
+			continue
+		}
 		m := d.re.FindStringSubmatchIndex(text[p:])
 		if m == nil {
 			base = p + len(d.anchor)
@@ -234,6 +244,11 @@ func appendAnchored(out []span, text string, d *detector) []span {
 		base = p + m[1]
 	}
 	return out
+}
+
+// isWordByte reports whether c is a regexp word byte: [A-Za-z0-9_].
+func isWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // acceptStandalone rejects a vendor-pattern match that is, or contains, output

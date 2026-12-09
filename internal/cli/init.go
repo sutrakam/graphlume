@@ -135,6 +135,9 @@ func newInitCmd(g *Global) *cobra.Command {
 			if err := refuseLinkedIndexDir(dir); err != nil {
 				return err
 			}
+			if err := refuseTrackedIndexDir(cfg.RepoRoot); err != nil {
+				return err
+			}
 
 			if err := os.MkdirAll(dir, 0o750); err != nil {
 				return fmt.Errorf("create %s: %w", dir, err)
@@ -160,6 +163,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			defer releaseInit()
 
 			existed := false
+			var carried *heldRows
 			if _, err := os.Stat(primary); err == nil && !force {
 				// Running init again is how people check their setup, so it
 				// reuses the index rather than failing. A damaged index is
@@ -196,7 +200,23 @@ func newInitCmd(g *Global) *cobra.Command {
 					}
 				}
 			} else if err == nil && force {
-				if err := os.Remove(primary); err != nil {
+				// Invariants are written by people; a rebuild cannot recreate
+				// them. They are held in memory across the remove and put into
+				// the new index, and the old file is kept as index.db.pre-force
+				// until the next successful index.
+				kept, err := holdHumanRows(ctx, primary)
+				if err != nil {
+					return err
+				}
+				if kept != nil {
+					defer kept.close()
+					carried = kept
+					checkpointForBackup(ctx, primary)
+					_ = os.Remove(primary + preForceSuffix)
+					if err := os.Rename(primary, primary+preForceSuffix); err != nil {
+						return fmt.Errorf("set the existing index aside: %w", err)
+					}
+				} else if err := os.Remove(primary); err != nil {
 					return fmt.Errorf("remove existing index: %w", err)
 				}
 				_ = os.Remove(primary + "-wal")
@@ -235,6 +255,14 @@ func newInitCmd(g *Global) *cobra.Command {
 				releaseInit()
 				return err
 			}
+			keptInvariants := 0
+			if carried != nil && carried.db != nil {
+				if keptInvariants, err = store.CarryHumanTables(ctx, carried.db.DB, db); err != nil {
+					_ = db.Close()
+					releaseInit()
+					return fmt.Errorf("put the invariants back (they are still in %s): %w", primary+preForceSuffix, err)
+				}
+			}
 			_ = db.Close()
 			releaseInit()
 
@@ -271,6 +299,9 @@ func newInitCmd(g *Global) *cobra.Command {
 					"accuracy_mode":      cfg.Accuracy,
 					"indexed":            false,
 				}
+				if carried != nil {
+					doc["kept_invariants"] = keptInvariants
+				}
 				if withClaude {
 					doc["claude_hook"] = hookDid
 				}
@@ -292,6 +323,15 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 			if withClaude {
 				printClaudeHookSetup(out, hookDid)
+			}
+			if carried != nil {
+				if carried.db == nil {
+					_, _ = fmt.Fprintf(out, "The old index could not be read, so no invariants were carried over; it stays at %s "+
+						"(graphlume invariant export can read it once it is moved back).\n", primary+preForceSuffix)
+				} else {
+					_, _ = fmt.Fprintf(out, "kept %d invariant(s); the old index stays at %s until the next successful graphlume index\n",
+						keptInvariants, primary+preForceSuffix)
+				}
 			}
 			if !hasProjectFiles(cfg.RepoRoot) {
 				_, _ = fmt.Fprintf(out, "No source files in %s yet, so the index will be empty. Run graphlume index after you add code.\n", cfg.RepoRoot)

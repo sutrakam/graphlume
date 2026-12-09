@@ -6,11 +6,17 @@ export const SYM = 'writeJSON'; // services/checkout-api/internal/api/json.go: 8
 export const test = base.extend({
   // The hub's URL is only known after global setup started it.
   baseURL: async ({}, use) => { await use(process.env.PORTAL_URL); },
-  // Every page holds the hub token as one opened from `graphlume ui`'s link does
-  // (the app keeps it in this origin's storage).
+  // Every page holds the hub's session cookie, as one opened from `graphlume
+  // ui`'s link does: the hub trades the token in that link for the cookie.
   page: async ({ page }, use) => {
-    await page.addInitScript((t) => { try { localStorage.setItem('graphlume.hub_token', t); } catch { /* no storage */ } }, process.env.PORTAL_HUB_TOKEN ?? '');
+    await page.context().addCookies([{ name: 'graphlume_hub', value: process.env.PORTAL_HUB_COOKIE ?? '', url: process.env.PORTAL_URL!, httpOnly: true, sameSite: 'Strict' }]);
     await use(page);
+  },
+  // A script reads the hub with its token in the header, as the CLI does.
+  request: async ({ playwright }, use) => {
+    const ctx = await playwright.request.newContext({ extraHTTPHeaders: { 'X-GraphLume-Hub-Token': process.env.PORTAL_HUB_TOKEN ?? '' } });
+    await use(ctx);
+    await ctx.dispose();
   },
 });
 

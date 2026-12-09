@@ -164,8 +164,8 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 	}
 	floor, err := parseMinConfidence(args.MinConfidence)
 	if err != nil {
-		return failAs[folderReport](failWith("invalid_argument",
-			"Pass min_confidence as exact, high, medium or low, or omit it.", "%v", err))
+		return failAs[folderReport](failEcho("invalid_argument",
+			"Pass min_confidence as exact, high, medium or low, or omit it.", "min_confidence is not a tier"+errEvidenceTail, err.Error()))
 	}
 	depth := args.Depth
 	if depth == 0 {

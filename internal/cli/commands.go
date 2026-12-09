@@ -54,6 +54,9 @@ func writeIfAbsent(path, content string) error {
 	if err := refuseLinkedIndexDir(filepath.Dir(path)); err != nil {
 		return err
 	}
+	if err := refuseTrackedIndexDirAt(filepath.Dir(path)); err != nil {
+		return err
+	}
 	fi, err := os.Lstat(path)
 	switch {
 	case err == nil && fi.Mode()&os.ModeSymlink != 0:
@@ -1272,6 +1275,9 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 			}
 			checks = append(checks, check{Name: "repo config", Status: "ok", Detail: rcDetail})
 			checks = append(checks, policyChecks(cfg)...)
+			if c, ok := repoBuildConsentCheck(cfg); ok {
+				checks = append(checks, c)
+			}
 			checks = append(checks, semanticModelCheck(cfg))
 			if c, ok := auditRedactionCheck(cfg); ok {
 				checks = append(checks, c)
@@ -1420,7 +1426,7 @@ func indexHealthCheck(cmd *cobra.Command, dbPath string) *check {
 		c.Detail = dbPath + " is corrupt: " + corrupt.Cause.Error()
 		c.Remedy = "run 'graphlume init': it moves the damaged file aside as a backup and creates a new index; then 'graphlume index'"
 	case errors.As(err, &newer):
-		c.Remedy = "upgrade graphlume, or rebuild with 'graphlume init --force' then 'graphlume index'"
+		c.Remedy = newer.Fix()
 	}
 	return &c
 }

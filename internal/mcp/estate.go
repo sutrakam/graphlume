@@ -432,9 +432,9 @@ func (s *Server) symbolRefused(ctx context.Context, req *sdk.CallToolRequest, er
 	}
 	switch pe.Kind {
 	case multirepo.PickMalformed, multirepo.PickUnknownMember:
-		return failWith("invalid_argument",
+		return failEcho("invalid_argument",
 			"Pass symbol as member:name, where member is one of: "+strings.Join(members, ", ")+".",
-			"%s", pe.Error())
+			"symbol is not a member:name this estate has"+errEvidenceTail, pe.Error())
 	case multirepo.PickNotFound:
 		return s.reply(ctx, req, &Response{
 			IndexStatus: estateStatus,

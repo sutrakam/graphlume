@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 // Lock represents an exclusive cross-process advisory lock.
@@ -25,6 +27,11 @@ type Lock struct {
 // lock covers one byte at offset 0 and, like flock, is released by the OS when
 // the process exits.
 func TryLock(path string) (*Lock, error) {
+	// CreateFile follows a link, so a link the repository put in its place
+	// is refused before the open.
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("open lockfile %s: %w", path, &safefile.ErrLink{Path: filepath.Clean(path)})
+	}
 	f, err := openShared(filepath.Clean(path), windows.OPEN_ALWAYS)
 	if err != nil {
 		return nil, fmt.Errorf("open lockfile %s: %w", path, err)

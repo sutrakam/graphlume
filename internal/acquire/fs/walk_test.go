@@ -839,17 +839,17 @@ func TestNestedBuildExcludeKeepsTrackedSourceWhenGitignoreSaysSo(t *testing.T) {
 	}
 }
 
-// bin/ is a build-output name and also where OCaml executables, Perl scripts
-// and extensionless shell scripts live. Without git to say what is source, it
-// stays in the index; the other build-output defaults still apply.
-func TestBinSourceKeptWithoutGit(t *testing.T) {
+// TestBinScriptsAreSourceByDefault: bin/ is where Perl, OCaml (dune), shell
+// and Node projects keep the programs they ship, as source. A default
+// any-depth bin/** exclude dropped them in every repository not under git.
+func TestBinScriptsAreSourceByDefault(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
+		"bin/run.pl":      "use strict;\nsub main { 1 }\n",
 		"bin/main.ml":     "let () = print_endline \"hi\"\n",
-		"bin/run.pl":      "print \"hi\\n\";\n",
-		"bin/deploy":      "#!/bin/sh\necho deploy\n",
+		"bin/deploy":      "#!/usr/bin/env bash\necho deploy\n",
 		"sub/target/a.go": "package a\n",
 	})
 

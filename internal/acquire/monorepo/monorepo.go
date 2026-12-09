@@ -33,6 +33,7 @@ package monorepo
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -45,6 +46,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/globmatch"
 	"gopkg.in/yaml.v3"
 )
 
@@ -52,6 +54,11 @@ import (
 // this size: workspace manifests are small, and a huge one is not a reason
 // to spend memory.
 const MaxManifestBytes = 1 << 20
+
+// MaxManifestGlobs bounds the globs one manifest may list. Every listed
+// directory is matched against every glob, so the count is a multiplier on
+// the walk; a manifest over the limit declares no members, and says so.
+const MaxManifestGlobs = 256
 
 // maxBazelPackages bounds how many BUILD files are read, and maxWalkDirs how
 // many directories are listed looking for them and for pnpm packages.
@@ -127,8 +134,12 @@ func CleanRoot(r string) (string, error) {
 
 // Resolve reads repo's workspace manifests and returns the scope reached
 // from roots. A root need not be a member: one inside a member brings that
-// member in, and one above several brings them all.
-func Resolve(repo string, roots []string) (Scope, error) {
+// member in, and one above several brings them all. A cancelled ctx stops
+// the walk, and Resolve returns its error.
+func Resolve(ctx context.Context, repo string, roots []string) (Scope, error) {
+	if err := ctx.Err(); err != nil {
+		return Scope{}, err
+	}
 	if len(roots) == 0 {
 		return Scope{}, errors.New("workspace: no roots")
 	}
@@ -137,7 +148,7 @@ func Resolve(repo string, roots []string) (Scope, error) {
 		return Scope{}, fmt.Errorf("workspace: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	rd := &reader{root: root, read: map[string]bool{}}
+	rd := &reader{ctx: ctx, root: root, read: map[string]bool{}}
 
 	var sc Scope
 	seen := map[string]bool{}
@@ -156,6 +167,9 @@ func Resolve(repo string, roots []string) (Scope, error) {
 	var members []Member
 	for _, find := range []func() ([]Member, error){rd.goWork, rd.pnpm, rd.maven, rd.bazel} {
 		ms, err := find()
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			return Scope{}, err
 		}
@@ -271,6 +285,8 @@ func related(dir string, keep []string) bool {
 // or symlink that leads out of the repository is refused by the file system
 // layer, not by a prefix check that could be raced.
 type reader struct {
+	// ctx stops the walk and the per-directory reads when cancelled.
+	ctx  context.Context
 	root *os.Root
 	// read records every manifest read, repository-relative.
 	read map[string]bool
@@ -320,7 +336,7 @@ func (r *reader) dirs() []string {
 	var out []string
 	var walk func(rel string)
 	walk = func(rel string) {
-		if len(out) >= maxWalkDirs {
+		if len(out) >= maxWalkDirs || r.ctx.Err() != nil {
 			return
 		}
 		out = append(out, rel)
@@ -480,6 +496,10 @@ func (r *reader) pnpm() ([]Member, error) {
 		r.problem("pnpm-workspace.yaml", err)
 		return nil, nil
 	}
+	if len(ws.Packages) > MaxManifestGlobs {
+		r.problem("pnpm-workspace.yaml", fmt.Errorf("it lists %d globs, more than the %d allowed", len(ws.Packages), MaxManifestGlobs))
+		return nil, nil
+	}
 	var include, exclude []string
 	for _, g := range ws.Packages {
 		g = strings.TrimSuffix(strings.TrimSpace(g), "/")
@@ -491,6 +511,9 @@ func (r *reader) pnpm() ([]Member, error) {
 	}
 	var out []Member
 	for _, d := range r.dirs() {
+		if err := r.ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !matchAny(include, d) || matchAny(exclude, d) {
 			continue
 		}
@@ -526,37 +549,16 @@ func (r *reader) pnpm() ([]Member, error) {
 	return out, nil
 }
 
-// matchAny reports whether dir matches one of the pnpm globs.
+// matchAny reports whether dir matches one of the pnpm globs, through the
+// shared linear matcher: a glob is repository content, and a recursive "**"
+// search would let one with many "**" segments hang the walk.
 func matchAny(globs []string, dir string) bool {
 	for _, g := range globs {
-		if globMatch(strings.Split(g, "/"), strings.Split(dir, "/")) {
+		if globmatch.Path(g, dir) {
 			return true
 		}
 	}
 	return false
-}
-
-// globMatch matches path segments against glob segments, where "**" is any
-// number of segments and a segment uses path.Match's syntax.
-func globMatch(glob, segs []string) bool {
-	for len(glob) > 0 {
-		if glob[0] == "**" {
-			for i := 0; i <= len(segs); i++ {
-				if globMatch(glob[1:], segs[i:]) {
-					return true
-				}
-			}
-			return false
-		}
-		if len(segs) == 0 {
-			return false
-		}
-		if ok, err := path.Match(glob[0], segs[0]); err != nil || !ok {
-			return false
-		}
-		glob, segs = glob[1:], segs[1:]
-	}
-	return len(segs) == 0
 }
 
 // ---------------------------------------------------------------- Maven
@@ -638,6 +640,9 @@ func (r *reader) bazel() ([]Member, error) {
 	}
 	var out []Member
 	for _, d := range r.dirs() {
+		if err := r.ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(out) >= maxBazelPackages {
 			break
 		}

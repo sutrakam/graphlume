@@ -95,3 +95,25 @@ func TestDockerTSCommandUsesContainerPaths(t *testing.T) {
 		t.Fatalf("tsconfig = %s", b)
 	}
 }
+
+// The docker runner mounts the checkout read-only, so scip-typescript's own
+// --infer-tsconfig, which writes tsconfig.json into the project, cannot run
+// there. When the inferred tsconfig cannot be written to the output mount,
+// the command is refused rather than built to fail inside the container.
+func TestDockerTSCommandWithoutInferredTsconfigIsRefused(t *testing.T) {
+	root := writeFiles(t, t.TempDir(), map[string]string{"frontend/package.json": `{}`, "frontend/a.ts": "export {}"})
+	out := t.TempDir()
+	p := Project{Language: LangTypeScript, Dir: "frontend", Markers: []string{"package.json"}}
+	// A file where the inferred tsconfig's directory goes makes the write fail.
+	if err := os.WriteFile(filepath.Join(out, slugFor(p)+inferredDirSuffix), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := &Executor{Runner: newFakeRunner("docker"), RunnerKind: RunnerDocker}
+	cmd, err := e.dockerNodeCommand(Installed{Indexer: SCIPTypeScript, Image: "img@sha256:x"}, p, "frontend", root, out, filepath.Join(out, "ts.scip"))
+	if err == nil {
+		t.Fatalf("command built against a read-only checkout: %s", strings.Join(cmd.Args, " "))
+	}
+	if hasArg(cmd.Args, "--infer-tsconfig") {
+		t.Fatalf("args = %v", cmd.Args)
+	}
+}

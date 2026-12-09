@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
 	"github.com/spf13/cobra"
@@ -221,6 +222,9 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 		return false, err
 	}
 	defer func() { _ = db.Close() }()
+	if err := reRedactOnOpen(ctx, g, db); err != nil {
+		return false, err
+	}
 
 	reg := registry.New(db)
 	// A full index that died leaves its uncommitted staging run, a whole copy
@@ -292,6 +296,7 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 
 	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, headRevision(ctx, cfg.RepoRoot),
 		indexedLanguages(ctx, reg, current.ID))
+	dropRecoveryCopies(dbPath)
 	report.Nested = g.settleNested(cfg.RepoRoot, walker.NestedIndexes())
 
 	if g.JSON {
@@ -405,10 +410,14 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return err
 	}
 	defer func() { _ = db.Close() }()
+	if err := reRedactOnOpen(ctx, g, db); err != nil {
+		return err
+	}
 
 	// Stamped with this build, so an index produced by different resolution
-	// rules is detectable later rather than silently answering with them.
-	reg := registry.New(db, registry.WithProducerVersion(Version))
+	// (or redaction) rules is detectable later rather than silently answering
+	// with them.
+	reg := registry.New(db, registry.WithProducerVersion(Version), registry.WithRedactorVersion(security.RedactorVersion))
 
 	// A previous run may have died mid-index. Its rows are invisible (never
 	// committed) but they occupy space, so reclaim before starting.
@@ -745,6 +754,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 
 	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, report.GitRevision,
 		indexedLanguages(ctx, reg, run.ID))
+	dropRecoveryCopies(dbPath)
 
 	// The index is published and answers queries: a sub-folder's own index
 	// is now a second, staler copy of part of it.

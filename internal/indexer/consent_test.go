@@ -53,7 +53,7 @@ func TestDockerJavaNeedsNoConsent(t *testing.T) {
 func TestPlanUsesEachLanguagesOwnConsent(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.RepoRoot = t.TempDir()
-	cfg.IndexerRepoBuilds = []config.RepoBuild{{Path: cfg.RepoRoot, Languages: []string{"java"}}}
+	cfg.IndexerRepoBuilds = []config.RepoBuild{config.NewRepoBuild(cfg.RepoRoot, "java")}
 	got := buildConsentFrom(cfg)
 	if !got[LangJava] || got[LangCPP] || got[LangCSharp] || got[LangRust] {
 		t.Fatalf("buildConsentFrom = %v, want java only", got)

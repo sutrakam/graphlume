@@ -12,6 +12,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 // indexLockWait is how long `index` and `resolve` wait for another writer
@@ -60,6 +61,9 @@ func lockIndexFair(ctx stdctx.Context, dbPath string, fair bool) (func(), error)
 	}
 	// reindex.lock and its .pid are created in the index directory.
 	if err := refuseLinkedIndexDir(filepath.Dir(dbPath)); err != nil {
+		return nil, err
+	}
+	if err := refuseTrackedIndexDirAt(filepath.Dir(dbPath)); err != nil {
 		return nil, err
 	}
 	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
@@ -138,7 +142,8 @@ func (h *heldLock) Unlock() error {
 func nameHolder(lockPath string) string {
 	pidPath := lockPath + ".pid"
 	now := time.Now()
-	_ = os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"+lockCommand()+"\n"+
+	// Never through a link the repository put in its place.
+	_ = safefile.WriteNoFollow(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"+lockCommand()+"\n"+
 		strconv.FormatInt(now.Unix(), 10)+"\n"+strconv.FormatInt(now.UnixNano(), 10)+"\n"), 0o600)
 	return pidPath
 }

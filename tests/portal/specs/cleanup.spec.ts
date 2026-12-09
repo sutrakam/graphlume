@@ -23,14 +23,14 @@ async function mockClean(page: Page, request: APIRequestContext, planStatus = 20
   } }));
   await page.route('**/api/v1/hub/clean/plan', (r) => {
     const body = r.request().postDataJSON();
-    calls.plan.push(body); calls.tokens.push(r.request().headers()['x-graphlume-hub-token'] ?? '');
+    calls.plan.push(body); calls.tokens.push(r.request().headers()['cookie'] ?? '');
     if (planStatus !== 200) return r.fulfill({ status: planStatus, json: { error: 'payments-core changed since it was read; preview again' } });
     return r.fulfill({ json: { plan_id: 'plan-1', parts: body.parts, expires: '2099-01-01T00:00:00Z',
       projects: body.projects.map((id: string) => ({ id, name: (projects as Proj[]).find((p) => p.id === id)!.name, path: '/x',
         actions: body.parts.map((part: string) => ({ part, text: `would remove ${part}` })) })) } });
   });
   await page.route('**/api/v1/hub/clean/apply', (r) => {
-    calls.apply.push(r.request().postDataJSON()); calls.tokens.push(r.request().headers()['x-graphlume-hub-token'] ?? '');
+    calls.apply.push(r.request().postDataJSON()); calls.tokens.push(r.request().headers()['cookie'] ?? '');
     const plan = calls.plan[calls.plan.length - 1];
     return r.fulfill({ json: { parts: plan.parts, failed: 0,
       projects: plan.projects.map((id: string) => ({ id, name: (projects as Proj[]).find((p) => p.id === id)!.name, path: '/x', actions: plan.parts.map((part: string) => ({ part, text: 'removed' })) })) } });
@@ -76,7 +76,7 @@ test.describe('cleanup', () => {
       await expect(result.getByRole('heading', { name: 'Cleaned', exact: true })).toBeVisible();
       await expect(result).toContainText(`${t.name} ${DETACH.length} things removed`);
       expect(calls.apply).toEqual([{ plan_id: 'plan-1' }]);
-      expect(calls.tokens.every((tok) => tok !== '')).toBe(true);
+      expect(calls.tokens.every((tok) => tok.includes('graphlume_hub='))).toBe(true);
       await result.getByRole('button', { name: 'Done' }).click();
       await expect(result).toHaveCount(0);
     });

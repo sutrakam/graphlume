@@ -70,7 +70,7 @@ func TestFailureKeepsEveryByteAndTheExitCode(t *testing.T) {
 			t.Errorf("exit %d: %+v", code, r)
 		}
 		if !regexp.MustCompile(`^\.graphlume/tee/\d{8}-\d{6}-[0-9a-f]{8}\.log$`).MatchString(r.Log) ||
-			!strings.HasSuffix(r.Shown, "\n[graphlume tee] full raw output saved: "+r.Log) {
+			!strings.HasSuffix(r.Shown, "\n[graphlume tee] full output saved, credentials redacted: "+r.Log) {
 			t.Errorf("exit %d: %q", code, r.Shown)
 		}
 		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(r.Log)))
@@ -100,7 +100,7 @@ func TestStandardErrorIsKeptInOrder(t *testing.T) {
 
 func TestAlwaysTeeAndSilentFailure(t *testing.T) {
 	root := t.TempDir()
-	if r := tryRun(t, root, "echo fine", func(o *Options) { o.AlwaysTee = true }); r.ExitCode != 0 || r.Log == "" || !strings.Contains(r.Shown, "raw output saved") {
+	if r := tryRun(t, root, "echo fine", func(o *Options) { o.AlwaysTee = true }); r.ExitCode != 0 || r.Log == "" || !strings.Contains(r.Shown, "full output saved") {
 		t.Errorf("%+v", r)
 	}
 	if r := tryRun(t, root, "exit 9"); r.ExitCode != 9 || r.Shown != "" || r.Log != "" {

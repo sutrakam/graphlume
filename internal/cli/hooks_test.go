@@ -539,7 +539,7 @@ func TestDoctorHookHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks = gitHooksDoctorChecks(root)
-	if len(checks) == 0 || checks[0].Status != "warn" || !strings.Contains(checks[0].Detail, "hook binary is v0.0.1, this is ") {
-		t.Fatalf("version mismatch checks = %+v, want warn with 'hook binary is v0.0.1, this is ...'", checks)
+	if len(checks) == 0 || checks[0].Status != "warn" || !strings.Contains(checks[0].Detail, "hook runs a different binary: "+fakeBin) {
+		t.Fatalf("different binary checks = %+v, want warn with 'hook runs a different binary: %s'", checks, fakeBin)
 	}
 }

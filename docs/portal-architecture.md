@@ -33,11 +33,12 @@ that holds every attached index and serves each under `/p/<id>/`.
 
 ```
 GET  /p/<id>/…              the embedded page (portal.Assets), for any id
-*    /p/<id>/api/v1/…       that project's runtime: the REST handler above
+*    /p/<id>/api/v1/…       that project's runtime: the REST handler above (session)
 GET  /api/v1/hub            health: name, hub: true, version, pid, authorised (never the token)
-GET  /api/v1/hub/projects   registry joined with hub.json, fresh each time
+GET  /login?code=…          trades a one-time code for the session cookie
+GET  /api/v1/hub/projects   registry joined with hub.json, fresh each time (session)
 POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
-*    /api/v1/…              the project the hub was started for (pre-hub URLs)
+*    /api/v1/…              the project the hub was started for (pre-hub URLs; session)
 ```
 
 - **Catalog** (`catalog.go`) joins `~/.graphlume/registry.json` (what exists)
@@ -59,12 +60,21 @@ POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
   joined, a free port gets a hub started in the background
   (`ui --foreground`, output in `~/.graphlume/hub.log`), anything else gets
   the port-in-use guidance. The hub records its bound address in procreg.
-- **The token.** The writing routes need the per-start hub token in
-  `X-GraphLume-Hub-Token`. It is never returned by a route: the hub writes it
-  to a 0600 file beside its procreg entry, and `graphlume ui` (starting or
-  joining the hub) prints the page URL with `?hub_token=…`. The page stores it
-  for the origin and drops it from the address; health's `authorised` says
-  whether the token the page sent is the hub's. See
+- **The token and the session.** Every route that answers with project
+  data, and every write, needs the per-start hub token: in
+  `X-GraphLume-Hub-Token` (a script), or as the `graphlume_hub` session
+  cookie (a browser). Only health and the page's static files answer
+  without it; `/` without a session serves the page rather than naming a
+  project to redirect to. The token is never returned by a route: the hub
+  writes it to a 0600 file beside its procreg entry, and `graphlume ui`
+  (starting or joining the hub) prints the page URL with `?hub_token=…`. A
+  GET carrying `?hub_token=` is answered by `login` (`session.go`): it sets
+  the cookie (an HMAC keyed by the token; HttpOnly, `SameSite=Strict`,
+  `Path=/`) and redirects to the same address without the token. `--open`
+  never puts the token in the browser's arguments: it writes a one-time
+  code to `~/.graphlume/hub-login/<code>` (0600, accepted once within 60 s)
+  and opens `/login?code=…&next=<page>`. Health's `authorised` says whether
+  the request carries the token or the session. See
   [security](security.md#the-portal-hub).
 - **Holding a project.** A cleanup from the Indexes page takes
   `Runtimes.Hold` on each project before deleting files: the runtime is

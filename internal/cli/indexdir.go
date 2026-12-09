@@ -1,10 +1,15 @@
 package cli
 
 import (
+	stdctx "context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -29,4 +34,30 @@ func refuseLinkedIndexDir(dir string) error {
 		return &store.ErrLinkedIndexPath{Path: dir}
 	}
 	return nil
+}
+
+// refuseTrackedIndexDir refuses a repository that commits .graphlume/. Every
+// file there is GraphLume's own (the index, its locks, pid files, logs and
+// caches); one the repository supplies is attacker-chosen content in a place
+// GraphLume writes, a link to a file in the user's home included. git is run
+// read-only, fsmonitor off. A git error, no git, or a directory that is not a
+// repository gives nil: there is nothing committed to refuse.
+func refuseTrackedIndexDir(root string) error {
+	ctx, cancel := stdctx.WithTimeout(stdctx.Background(), 5*time.Second)
+	defer cancel()
+	files, err := git.TrackedFiles(ctx, root, IndexDir)
+	if err != nil || len(files) == 0 {
+		return nil //nolint:nilerr // no git or no repository: nothing is committed
+	}
+	return fmt.Errorf("%s/ is committed to this repository (%d files); GraphLume will not use it. Remove it from git: git rm -r --cached %s", IndexDir, len(files), IndexDir)
+}
+
+// refuseTrackedIndexDirAt is refuseTrackedIndexDir for a caller that holds
+// the index directory rather than the repository root. A directory not named
+// .graphlume (an index kept elsewhere, a staging directory) is not checked.
+func refuseTrackedIndexDirAt(dir string) error {
+	if filepath.Base(dir) != IndexDir {
+		return nil
+	}
+	return refuseTrackedIndexDir(filepath.Dir(dir))
 }

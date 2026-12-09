@@ -72,7 +72,9 @@ func atomicWriteRule(pkgs []*packages.Package, pkgPath string) []finding {
 			switch {
 			case isPkgFunc(f, "os", "Rename"):
 				renames = true
-			case isPkgFunc(f, "os", "WriteFile", "Create"):
+			case isPkgFunc(f, "os", "WriteFile", "Create"),
+				// It truncates and writes in place, refusing only a link.
+				isPkgFunc(f, modulePath+"/internal/safefile", "WriteNoFollow"):
 				writes = append(writes, call)
 			case isPkgFunc(f, "os", "OpenFile") && len(call.Args) == 3 && overwrites(p, call.Args[1]):
 				writes = append(writes, call)

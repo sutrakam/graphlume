@@ -34,6 +34,7 @@ import (
 	"time"
 
 	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 // DefaultLockWait is how long a line waits for the lock before it is dropped.
@@ -392,7 +393,7 @@ func splitName(path string) (stem, ext string) {
 // which tools were asked about what, which is a map of what someone is
 // working on.
 func openLog(path string) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := safefile.OpenNoFollow(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open audit log %s: %w", path, err)
 	}

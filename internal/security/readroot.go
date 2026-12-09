@@ -100,6 +100,16 @@ func ReadFileContained(repoRoot, requested string, opts ...ReadOption) (data []b
 	if o.maxBytes > 0 && int64(len(data)) > o.maxBytes {
 		return nil, "", fmt.Errorf("read %q within %q: %w: limit %d", requested, repoRoot, ErrTooLarge, o.maxBytes)
 	}
+	// On Windows the returned path is the long name of the opened handle, so a
+	// caller classifying the file's sensitivity judges the file it got. It is
+	// used only when it lies inside the resolved root.
+	if long, ok := handleLongName(f); ok {
+		if abs, err := filepath.Abs(repoRoot); err == nil {
+			if realRoot, err := filepath.EvalSymlinks(abs); err == nil && within(realRoot, long) {
+				resolved = long
+			}
+		}
+	}
 	return data, resolved, nil
 }
 

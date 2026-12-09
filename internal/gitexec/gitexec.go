@@ -1,0 +1,102 @@
+// Package gitexec is GraphLume's one way to run git.
+//
+// A repository can make git run programs of its choosing: an fsmonitor hook
+// (core.fsmonitor) runs on almost every command that looks at the working
+// tree, and a filter driver (filter.<name>.clean, .smudge, .process) runs
+// whenever a path whose attributes name it is read or written. A cloned or
+// unpacked repository chooses its attributes, and its .git/config may have
+// come with it. Command turns every one of those off, so indexing a
+// repository never runs a program it names, and it asks git to take no
+// optional locks, so a read never contends with the user's own git.
+//
+// An archtest (TestArchNoDirectGitExec) keeps every other package from
+// starting git itself.
+package gitexec
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+)
+
+// program is the git found on PATH.
+const program = "git"
+
+// filterKeys are the settings of a filter driver that name a program.
+// required is cleared too: a required driver with no program is an error.
+var filterKeys = []string{"clean=", "smudge=", "process=", "required=false"}
+
+// Path is the git executable on PATH, or "" when there is none.
+func Path() string {
+	p, err := exec.LookPath(program)
+	if err != nil {
+		return ""
+	}
+	return p
+}
+
+// Command returns git with args, run in dir (the current directory when dir
+// is ""), with the repository's fsmonitor hook, submodule recursion and every
+// configured filter driver turned off, and no optional locks taken. args may
+// begin with more global options ("-c", "key=value") before the subcommand.
+// The environment is this process's, with credential prompts off; a caller
+// may append to cmd.Env.
+func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	full := globalOptions(dir)
+	for _, name := range filterDrivers(ctx, dir) {
+		for _, k := range filterKeys {
+			full = append(full, "-c", "filter."+name+"."+k)
+		}
+	}
+	full = append(full, args...)
+	cmd := exec.CommandContext(ctx, program, full...) //nolint:gosec // G204: git on PATH; the options above come first
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	return cmd
+}
+
+// globalOptions are the options every git run starts with.
+func globalOptions(dir string) []string {
+	var out []string
+	if dir != "" {
+		out = append(out, "-C", dir)
+	}
+	return append(out,
+		"--no-optional-locks",
+		"-c", "core.fsmonitor=false",
+		"-c", "submodule.recurse=false",
+	)
+}
+
+// filterDrivers names every filter driver configured for dir, at any scope.
+// Reading config runs no program the repository names. A failure (no
+// repository, no git) yields none: the command that follows fails the same
+// way, or has no config to read drivers from.
+func filterDrivers(ctx context.Context, dir string) []string {
+	args := append(globalOptions(dir), "config", "--null", "--name-only", "--get-regexp", `^filter\.`)
+	cmd := exec.CommandContext(ctx, program, args...) //nolint:gosec // G204: git on PATH with fixed arguments
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	return driverNames(out)
+}
+
+// driverNames reads the driver names out of NUL-separated "filter.<name>.<key>"
+// config keys. A name may itself hold dots; the key is after the last one.
+func driverNames(out []byte) []string {
+	var names []string
+	for _, raw := range bytes.Split(out, []byte{0}) {
+		key := strings.TrimPrefix(string(raw), "filter.")
+		i := strings.LastIndexByte(key, '.')
+		if len(key) == len(raw) || i <= 0 {
+			continue
+		}
+		names = append(names, key[:i])
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}

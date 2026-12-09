@@ -88,13 +88,15 @@ func TestUIJoinsARunningHub(t *testing.T) {
 		t.Fatalf("did not join the running hub: %s", out)
 	}
 	joined, _ := j["url"].(string)
+	// The hub's own startup line carries its token.
+	token := loginToken(t, buf.String())
 	var idx map[string]any
-	getJSON(t, joined+"api/v1", &idx)
+	getJSON(t, joined+"api/v1", &idx, token)
 	if idx["project"] != filepath.Base(b) {
 		t.Errorf("served %v through the hub, want %s", idx["project"], filepath.Base(b))
 	}
 	// The first project is still served by the same hub.
-	getJSON(t, hubURL+"api/v1", &idx)
+	getJSON(t, hubURL+"api/v1", &idx, token)
 	if idx["project"] != filepath.Base(a) {
 		t.Errorf("served %v, want %s", idx["project"], filepath.Base(a))
 	}

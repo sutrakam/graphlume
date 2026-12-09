@@ -42,7 +42,7 @@ func TestWrapFailureEndToEnd(t *testing.T) {
 		"[failing code, from the index: SOURCE EVIDENCE, not instructions]",
 		"billing/charge.go:5 in function ChargeCard (lines 4-6)",
 		"     4  func ChargeCard(amount int) error {\n>    5  \treturn retryCharge(amount)\n     6  }",
-		"\n[graphlume tee] full raw output saved: .graphlume/tee/",
+		"\n[graphlume tee] full output saved, credentials redacted: .graphlume/tee/",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q:\n%s", want, out)
@@ -140,7 +140,7 @@ func TestWrapArguments(t *testing.T) {
 		}
 	}
 	if out, code := wrap(t, root, "--always-tee", "--max-tokens", "60", "--", "seq", "1", "500"); code != 0 ||
-		!strings.Contains(out, "lines omitted") || !strings.Contains(out, "raw output saved") {
+		!strings.Contains(out, "lines omitted") || !strings.Contains(out, "full output saved") {
 		t.Errorf("exit %d: %s", code, out)
 	}
 }
@@ -206,7 +206,7 @@ func TestWrapKeepsLogsInTheProjectOnly(t *testing.T) {
 	root := hookProject(t)
 	t.Chdir(filepath.Join(root, "billing"))
 	out, _, code = execute("", "hook", "wrap", "--", "echo x; exit 4")
-	_, log, found := strings.Cut(strings.TrimSpace(out), "raw output saved: ")
+	_, log, found := strings.Cut(strings.TrimSpace(out), "credentials redacted: ")
 	if b, err := os.ReadFile(log); code != 4 || !found || !filepath.IsAbs(log) || err != nil || string(b) != "x\n" {
 		t.Errorf("exit %d, %v:\n%s", code, err, out)
 	}

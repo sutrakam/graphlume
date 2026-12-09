@@ -2956,33 +2956,31 @@ class DetachedError extends Error {
   }
 }
 
-/* The hub token guards the hub's writes (attach, detach, cleanup, enrich).
-   No route returns it: it arrives once, in the URL `graphlume ui` prints
-   (?hub_token=…), is kept in this origin's storage and taken out of the
-   address. A page opened without it reads everything and is told how to get
-   it when it tries to change something. */
-const HUB_TOKEN_KEY = 'graphlume.hub_token';
-function takeHubToken() {
+/* The hub token guards everything the hub answers with project data, and its
+   writes (attach, detach, cleanup, enrich). No route returns it, and the page
+   never holds it: the link `graphlume ui` prints (?hub_token=…) or the
+   one-time code `graphlume ui --open` opens is traded by the hub for an
+   HttpOnly session cookie that every same-origin request carries. Should an
+   address still show the token (a page restored from history), it is taken
+   out of the address here. */
+function dropHubTokenFromAddress() {
   const params = new URLSearchParams(location.search);
-  const fresh = params.get('hub_token');
-  if (fresh) {
-    try { localStorage.setItem(HUB_TOKEN_KEY, fresh); } catch { /* storage refused: the token lives for this page */ }
-    params.delete('hub_token');
-    const q = params.toString();
-    history.replaceState(history.state, '', location.pathname + (q ? `?${q}` : '') + location.hash);
-    return fresh;
-  }
-  try { return localStorage.getItem(HUB_TOKEN_KEY) || ''; } catch { return ''; }
+  if (!params.has('hub_token')) return;
+  params.delete('hub_token');
+  const q = params.toString();
+  history.replaceState(history.state, '', location.pathname + (q ? `?${q}` : '') + location.hash);
 }
+dropHubTokenFromAddress();
+try { localStorage.removeItem('graphlume.hub_token'); } catch { /* nothing kept */ }
 
-const hub = { on: false, token: takeHubToken(), authorised: false, enrich: false, projects: [], current: currentProject() };
+const hub = { on: false, authorised: false, enrich: false, projects: [], current: currentProject() };
 
-const hubHeaders = (extra = {}) => ({ Accept: 'application/json', ...(hub.token ? { 'X-GraphLume-Hub-Token': hub.token } : {}), ...extra });
+const hubHeaders = (extra = {}) => ({ Accept: 'application/json', ...extra });
 
 /* What a refused write says: a 403 is a missing or stale token, which only
    the link `graphlume ui` prints can mend. */
 function hubWriteError(res, body) {
-  if (res.status === 403) return new Error('This page cannot make changes: open the link `graphlume ui` printed (it carries the hub\u2019s key), then try again.');
+  if (res.status === 403 || res.status === 401) return new Error('This page cannot make changes: open the link `graphlume ui` printed (or run `graphlume ui --open`), then try again.');
   return new Error(body.error || `The hub answered ${res.status}.`);
 }
 
@@ -3005,11 +3003,6 @@ async function hubInit() {
   if (!info.hub) return;
   hub.on = true;
   hub.authorised = !!info.authorised;
-  if (hub.token && !hub.authorised) {
-    // A token from an earlier hub on this address: it no longer works.
-    hub.token = '';
-    try { localStorage.removeItem(HUB_TOKEN_KEY); } catch { /* nothing kept */ }
-  }
   hub.enrich = !!info.enrich;
   await hubLoad();
 }

@@ -602,7 +602,7 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 		if err := config.AllowRepoBuild(s.configPath, s.cfg.RepoRoot, lang); err != nil {
 			return fmt.Errorf("record the answer in %s: %w", s.configPath, err)
 		}
-		rb := config.RepoBuild{Path: s.cfg.RepoRoot, Languages: []string{lang}}
+		rb := config.NewRepoBuild(s.cfg.RepoRoot, lang)
 		s.cfg.IndexerRepoBuilds = append(s.cfg.IndexerRepoBuilds, rb)
 		s.g.cfg.IndexerRepoBuilds = append(s.g.cfg.IndexerRepoBuilds, rb)
 		s.printf("    Remembered for this repository in %s.\n", s.configPath)

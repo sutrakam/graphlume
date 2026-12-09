@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 const (
@@ -165,7 +166,7 @@ func LoadGlobalRegistry(home string) (*GlobalRegistry, error) {
 func SaveGlobalRegistry(home string, reg *GlobalRegistry) error {
 	guardRealHome(home)
 	dir := filepath.Join(home, GlobalRegistryDir)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := safefile.MkdirPrivate(dir); err != nil {
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
 	}
 
@@ -279,7 +280,7 @@ func acquireLock(ctx context.Context, lockPath, guarded string) (*fs.FileLock, e
 func MutateGlobalRegistry(ctx context.Context, home string, fn func(reg *GlobalRegistry) error) error {
 	guardRealHome(home)
 	dir := filepath.Join(home, GlobalRegistryDir)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := safefile.MkdirPrivate(dir); err != nil {
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
 	}
 

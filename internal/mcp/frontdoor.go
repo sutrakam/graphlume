@@ -138,8 +138,8 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			pageArg:                 pageArg{Cursor: args.Cursor},
 			contextMinConfidenceArg: contextMinConfidenceArg{MinConfidence: args.MinConfidence},
 			hubDegreeLimitArg:       hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
-			freshArg:          freshArg{Fresh: args.Fresh},
-			expandArg:         expandArg{Expand: args.Expand},
+			freshArg:                freshArg{Fresh: args.Fresh},
+			expandArg:               expandArg{Expand: args.Expand},
 		})
 
 	case "search":

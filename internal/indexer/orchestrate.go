@@ -202,6 +202,16 @@ type Plan struct {
 	NodeHeapMB  int
 	MaxParallel int
 
+	// PassEnv is accuracy.indexers.pass_env (user config only): variables
+	// passed to every indexer beyond childenv's allow-list.
+	PassEnv []string
+
+	// ContainerMemory and ContainerCPUs bound every indexer container
+	// (accuracy.indexers.container_memory and container_cpus, user config
+	// only). Empty means the Executor's defaults.
+	ContainerMemory string `json:"-"`
+	ContainerCPUs   string `json:"-"`
+
 	// AllowRepoBuild is the caller's opt-in to indexers that run the
 	// repository's own build, carried so that Execute builds the same
 	// commands the plan described: a Rust run without it is told not to run
@@ -402,6 +412,9 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		ContainerWorkcopy:   cfg.IndexerContainerWorkcopy,
 		JavaOffline:         cfg.IndexerJavaOffline,
 		NodeHeapMB:          cfg.IndexerNodeHeapMB,
+		PassEnv:             cfg.IndexerPassEnv,
+		ContainerMemory:     cfg.IndexerContainerMemory,
+		ContainerCPUs:       cfg.IndexerContainerCPUs,
 		MaxParallel:         cfg.IndexerMaxParallel,
 		AllowRepoBuild:      cfg.Restrictions.PermitRepoBuild(opts.AllowRepoBuild),
 		BuildConsent:        buildConsentFrom(cfg),
@@ -988,6 +1001,9 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		ContainerWorkcopy:   plan.ContainerWorkcopy,
 		JavaOffline:         plan.JavaOffline,
 		NodeHeapMB:          plan.NodeHeapMB,
+		PassEnv:             plan.PassEnv,
+		ContainerMemory:     plan.ContainerMemory,
+		ContainerCPUs:       plan.ContainerCPUs,
 		NoDownloads:         plan.DownloadsForbiddenBy() != "",
 	}
 	if v, ok := installedGo(plan.Toolchain); ok {

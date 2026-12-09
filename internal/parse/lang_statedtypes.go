@@ -1,12 +1,11 @@
 package parse
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
-	"regexp"
-	"strings"
+	"context"
 
 	ts "github.com/odvcencio/gotreesitter"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -31,76 +30,188 @@ import (
 type statedTypeRule struct {
 	// scopes are the node types whose text holds a local's declaration.
 	scopes map[string]bool
-	// patterns have one %s, the identifier, and capture the type's name.
-	patterns []string
+	// patterns name the declared identifier (group id) and the type (group typ).
+	patterns []statedPattern
 	// fields are patterns over the whole file for what a script declares at its top
 	// level, matched at the start of a line: a call in any method is made on them.
-	fields []string
+	fields []statedPattern
 }
+
+// statedPattern is one declaration form. The regexp holds no anchor at its start:
+// what must come before the match is checked in code (statedGuard), so that a
+// match the guard refuses consumes nothing and one pass over a scope finds every
+// declaration of every identifier.
+type statedPattern struct {
+	re    *relazy.Regexp
+	guard statedGuard
+}
+
+// statedGuard is what the byte before a match must be. At the start of the text
+// searched (a scope, or the file for fields) every guard holds.
+type statedGuard uint8
+
+const (
+	guardNone      statedGuard = iota
+	guardNotWord               // not a word character (\b)
+	guardCrystal               // not a word character, `@`, `.` or `:`
+	guardGDScript              // not a word character or `.`
+	guardD                     // not a word character, `.` or `!`
+	guardLineStart             // a newline
+)
+
+func (g statedGuard) allows(text string, at int) bool {
+	if at == 0 || g == guardNone {
+		return true
+	}
+	c := text[at-1]
+	word := isWordByte(c)
+	switch g {
+	case guardNotWord:
+		return !word
+	case guardCrystal:
+		return !word && c != '@' && c != '.' && c != ':'
+	case guardGDScript:
+		return !word && c != '.'
+	case guardD:
+		return !word && c != '.' && c != '!'
+	case guardLineStart:
+		return c == '\n'
+	}
+	return true
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+// next is the first position after at, refused by the guard, that the guard
+// could allow. Every position inside the word run that starts at at follows a
+// word character, so each word guard refuses all of them; the line-start guard
+// refuses every position up to and including the next newline.
+func (g statedGuard) next(text string, at int) int {
+	i := at
+	switch g {
+	case guardLineStart:
+		for i < len(text) && text[i] != '\n' {
+			i++
+		}
+		return i + 1
+	case guardNotWord, guardCrystal, guardGDScript, guardD:
+		for i < len(text) && isWordByte(text[i]) {
+			i++
+		}
+	}
+	return max(i, at+1)
+}
+
+const (
+	statedIdent = `(?P<id>[a-z_]\w*)`
+	// statedReceiverCap is the most receivers one file has rewritten from its text;
+	// past it the rest keep the shape shape.go gave them.
+	statedReceiverCap = 10_000
+	// statedCtxEvery is how many tags pass between two checks of the context.
+	statedCtxEvery = 1_000
+)
 
 var statedTypes = map[string]statedTypeRule{
 	"crystal": {
 		scopes: map[string]bool{"method_def": true},
-		patterns: []string{
-			`(?:^|[^\w@.:])%s\s+:\s*([A-Z][\w]*(?:::[A-Z]\w*)*)`,
-			`(?:^|[^\w@.:])%s\s*=\s*([A-Z][\w]*(?:::[A-Z]\w*)*)\.new\b`,
+		patterns: []statedPattern{
+			{relazy.New(statedIdent + `\s+:\s*(?P<typ>[A-Z][\w]*(?:::[A-Z]\w*)*)`), guardCrystal},
+			{relazy.New(statedIdent + `\s*=\s*(?P<typ>[A-Z][\w]*(?:::[A-Z]\w*)*)\.new\b`), guardCrystal},
 		},
 	},
 	"gdscript": {
 		scopes: map[string]bool{"function_definition": true},
-		patterns: []string{
-			`(?:^|[^\w.])%s\s*:\s*([A-Z]\w*)`,
-			`\bvar\s+%s\s*(?::=|=)\s*([A-Z]\w*)\.new\b`,
+		patterns: []statedPattern{
+			{relazy.New(statedIdent + `\s*:\s*(?P<typ>[A-Z]\w*)`), guardGDScript},
+			{relazy.New(`var\s+` + statedIdent + `\s*(?::=|=)\s*(?P<typ>[A-Z]\w*)\.new\b`), guardNotWord},
 		},
-		fields: []string{
-			`(?m)^(?:@\w+(?:\([^)]*\))?\s+)*var\s+%s\s*:\s*([A-Z]\w*)`,
-			`(?m)^(?:@\w+(?:\([^)]*\))?\s+)*var\s+%s\s*(?::=|=)\s*([A-Z]\w*)\.new\b`,
+		fields: []statedPattern{
+			{relazy.New(`(?:@\w+(?:\([^)]*\))?\s+)*var\s+` + statedIdent + `\s*:\s*(?P<typ>[A-Z]\w*)`), guardLineStart},
+			{relazy.New(`(?:@\w+(?:\([^)]*\))?\s+)*var\s+` + statedIdent + `\s*(?::=|=)\s*(?P<typ>[A-Z]\w*)\.new\b`), guardLineStart},
 		},
 	},
 	"d": {
 		scopes: map[string]bool{"function_declaration": true, "constructor": true},
-		patterns: []string{
-			`(?:^|[^\w.!])([A-Z]\w*)(?:\[\s*\])?\s+%s\s*(?:=|;|,|\))`,
-			`\bauto\s+%s\s*=\s*new\s+([A-Z]\w*)`,
+		patterns: []statedPattern{
+			{relazy.New(`(?P<typ>[A-Z]\w*)(?:\[\s*\])?\s+` + statedIdent + `\s*(?:=|;|,|\))`), guardD},
+			{relazy.New(`auto\s+` + statedIdent + `\s*=\s*new\s+(?P<typ>[A-Z]\w*)`), guardNotWord},
 		},
 	},
 }
 
 var plainIdentifier = relazy.New(`^[a-z_][A-Za-z0-9_]*$`)
 
+// statedDecl is one declaration: where it starts in the file and the type it states.
+type statedDecl struct {
+	offset int
+	typ    string
+}
+
+// statedDecls reads every declaration the patterns find in text, which starts at
+// base in the file, in one pass per pattern: identifier → its declarations.
+// A match whose guard fails is dropped and the search goes on from the first
+// position the guard could allow (statedGuard.next), so it hides no declaration
+// that starts inside it and never re-reads a long word once per byte.
+// The context is checked every statedCtxEvery searches; a cancelled scan
+// returns what it has read so far.
+func statedDecls(ctx context.Context, text string, base int, patterns []statedPattern) map[string][]statedDecl {
+	out := map[string][]statedDecl{}
+	searches := 0
+	for _, p := range patterns {
+		re := p.re.Re()
+		id, typ := re.SubexpIndex("id"), re.SubexpIndex("typ")
+		for pos := 0; pos < len(text); searches++ {
+			if searches%statedCtxEvery == 0 && ctx.Err() != nil {
+				return out
+			}
+			m := re.FindStringSubmatchIndex(text[pos:])
+			if m == nil {
+				break
+			}
+			start, end := pos+m[0], pos+m[1]
+			if !p.guard.allows(text, start) {
+				pos = p.guard.next(text, start)
+				continue
+			}
+			if m[2*id] >= 0 && m[2*typ] >= 0 {
+				name := text[pos+m[2*id] : pos+m[2*id+1]]
+				out[name] = append(out[name], statedDecl{offset: base + start, typ: text[pos+m[2*typ] : pos+m[2*typ+1]]})
+			}
+			if end == start {
+				end++
+			}
+			pos = end
+		}
+	}
+	return out
+}
+
 // applyStatedTypes rewrites the shape of each call made on a local whose type the
 // source states into a call on that type. It runs for the languages above and
 // changes nothing for any other.
-func (p *genericParser) applyStatedTypes(tree *ts.Tree, src []byte, tags []ts.Tag, facts *shapeFacts) {
+//
+// Each scope's text is read once, into identifier → declared types, however many
+// receivers it holds; the file's fields likewise. The context is checked every
+// statedCtxEvery tags and every statedCtxEvery searches of a scan, and at most statedReceiverCap receivers are read per file,
+// so a generated file of a million calls costs a bounded, linear pass.
+func (p *genericParser) applyStatedTypes(ctx context.Context, tree *ts.Tree, src []byte, tags []ts.Tag, facts *shapeFacts) {
 	rule, ok := statedTypes[p.entry.Name]
 	if !ok || tree == nil || facts == nil {
 		return
 	}
 	defer recoverPanic()
 	root := tree.RootNode()
-	cache := map[string]*regexp.Regexp{}
-	compiled := func(pattern, ident string) *regexp.Regexp {
-		key := pattern + "\x00" + ident
-		if re, ok := cache[key]; ok {
-			return re
+
+	scopeDecls := map[uint32]map[string][]statedDecl{}
+	var fileDecls map[string][]statedDecl
+	receivers := 0
+
+	for i, tag := range tags {
+		if i%statedCtxEvery == 0 && ctx.Err() != nil {
+			return
 		}
-		re := regexp.MustCompile(strings.ReplaceAll(pattern, "%s", regexp.QuoteMeta(ident)))
-		cache[key] = re
-		return re
-	}
-
-	type scopeDecl struct {
-		offset int
-		typ    string
-	}
-	type scopeKey struct {
-		start uint32
-		ident string
-	}
-	scopeFoundCache := map[scopeKey][]scopeDecl{}
-	fileFoundCache := map[string][]scopeDecl{}
-
-	for _, tag := range tags {
 		if !isCallTag(tag.Kind) {
 			continue
 		}
@@ -108,6 +219,9 @@ func (p *genericParser) applyStatedTypes(tree *ts.Tree, src []byte, tags []ts.Ta
 		shape, ok := facts.calls[at]
 		if !ok || shape.notCall || (shape.kind != model.ReceiverValue && shape.kind != model.ReceiverName) || !plainIdentifier.MatchString(shape.receiver) {
 			continue
+		}
+		if receivers++; receivers > statedReceiverCap {
+			return
 		}
 		n := root.NamedDescendantForByteRange(at, tag.NameRange.EndByte)
 		var scope *ts.Node
@@ -119,51 +233,30 @@ func (p *genericParser) applyStatedTypes(tree *ts.Tree, src []byte, tags []ts.Ta
 		}
 		found := map[string]struct{}{}
 		if scope != nil {
-			sKey := scopeKey{start: scope.StartByte(), ident: shape.receiver}
-			decls, ok := scopeFoundCache[sKey]
+			decls, ok := scopeDecls[scope.StartByte()]
 			if !ok {
-				scopeStart := int(scope.StartByte())
+				scopeStart := min(int(scope.StartByte()), len(src))
 				scopeEnd := min(int(scope.EndByte()), len(src))
-				scopeText := string(src[scopeStart:scopeEnd])
-				for _, pat := range rule.patterns {
-					re := compiled(pat, shape.receiver)
-					matches := re.FindAllStringSubmatchIndex(scopeText, -1)
-					for _, m := range matches {
-						if len(m) >= 4 && m[2] >= 0 && m[3] >= 0 {
-							decls = append(decls, scopeDecl{
-								offset: scopeStart + m[0],
-								typ:    scopeText[m[2]:m[3]],
-							})
-						}
-					}
+				decls = statedDecls(ctx, string(src[scopeStart:scopeEnd]), scopeStart, rule.patterns)
+				if ctx.Err() != nil {
+					return
 				}
-				scopeFoundCache[sKey] = decls
+				scopeDecls[scope.StartByte()] = decls
 			}
-			for _, d := range decls {
+			for _, d := range decls[shape.receiver] {
 				if d.offset < int(at) {
 					found[d.typ] = struct{}{}
 				}
 			}
 		}
 		if len(found) == 0 && len(rule.fields) > 0 {
-			decls, ok := fileFoundCache[shape.receiver]
-			if !ok {
-				fileText := string(src)
-				for _, pat := range rule.fields {
-					re := compiled(pat, shape.receiver)
-					matches := re.FindAllStringSubmatchIndex(fileText, -1)
-					for _, m := range matches {
-						if len(m) >= 4 && m[2] >= 0 && m[3] >= 0 {
-							decls = append(decls, scopeDecl{
-								offset: m[0],
-								typ:    fileText[m[2]:m[3]],
-							})
-						}
-					}
+			if fileDecls == nil {
+				fileDecls = statedDecls(ctx, string(src), 0, rule.fields)
+				if ctx.Err() != nil {
+					return
 				}
-				fileFoundCache[shape.receiver] = decls
 			}
-			for _, d := range decls {
+			for _, d := range fileDecls[shape.receiver] {
 				if d.offset < int(at) {
 					found[d.typ] = struct{}{}
 				}

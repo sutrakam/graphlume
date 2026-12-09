@@ -352,6 +352,8 @@ func connectionPragmas(opts Options) []string {
 	if opts.FastReadOnly {
 		return []string{
 			"busy_timeout(" + itoa(busyMillis(opts)) + ")",
+			"trusted_schema(0)",
+			"cell_size_check(1)",
 			"temp_store(MEMORY)",
 			"cache_size(-8000)",
 		}
@@ -360,6 +362,13 @@ func connectionPragmas(opts Options) []string {
 		// Referential integrity. The graph invariant gate depends on it.
 		"foreign_keys(1)",
 		"busy_timeout(" + itoa(busyMillis(opts)) + ")",
+		// A database file is input: a repository can commit one, and a
+		// snapshot comes from elsewhere. With trusted_schema off, SQL
+		// functions with side effects cannot run from its views, triggers
+		// or CHECK constraints; with cell_size_check on, a malformed b-tree
+		// page is reported as corruption instead of being read past.
+		"trusted_schema(0)",
+		"cell_size_check(1)",
 		"synchronous(NORMAL)",
 		"temp_store(MEMORY)",
 		"cache_size(-64000)",

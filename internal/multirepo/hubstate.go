@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 // Hub state records which registered projects the GraphLume UI hub serves.
@@ -102,7 +104,7 @@ func (s *HubState) Detach(id string) bool {
 // file from a newer GraphLume is refused, never overwritten.
 func MutateHubState(ctx context.Context, home string, fn func(*HubState) error) error {
 	dir := filepath.Join(home, GlobalRegistryDir)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := safefile.MkdirPrivate(dir); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
 	lock, err := acquireLock(ctx, filepath.Join(dir, HubStateLockFile), HubStatePath(home))

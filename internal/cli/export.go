@@ -3,8 +3,12 @@ package cli
 import (
 	"bytes"
 	stdctx "context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +17,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
 	"github.com/satyendrakumarsingh/graphlume/internal/export"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -641,7 +646,7 @@ func emitExport(ctx stdctx.Context, ex export.Exporter, g metrics.Graph, out, er
 // either the old content or no file at all.
 func writeAtomic(path string, data []byte) (err error) {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	f, err := createUmaskTemp(dir, "."+filepath.Base(path)+".tmp-")
 	if err != nil {
 		return fmt.Errorf("create temp file in %s: %w", dir, err)
 	}
@@ -659,21 +664,40 @@ func writeAtomic(path string, data []byte) (err error) {
 	if _, err = f.Write(data); err != nil {
 		return fmt.Errorf("write %s: %w", tmp, err)
 	}
-	if err = f.Sync(); err != nil {
+	if err = safefile.Sync(f); err != nil {
 		return fmt.Errorf("sync %s: %w", tmp, err)
 	}
 	if err = f.Close(); err != nil {
 		return fmt.Errorf("close %s: %w", tmp, err)
 	}
-	// 0600 from CreateTemp is too strict for an artifact meant to be opened by
-	// another tool; 0644 matches what a shell redirection would have produced.
-	if err = os.Chmod(tmp, 0o644); err != nil { //nolint:gosec // G302: a document for another tool, not a secret; 0644 matches a shell redirection
-		return fmt.Errorf("chmod %s: %w", tmp, err)
-	}
 	if err = os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("rename %s to %s: %w", tmp, path, err)
 	}
+	// The rename itself survives a power loss only once the directory is
+	// synced.
+	if err = safefile.SyncDir(dir); err != nil {
+		return fmt.Errorf("sync %s: %w", dir, err)
+	}
 	return nil
+}
+
+// createUmaskTemp creates a new, uniquely named file in dir with mode 0666
+// less the user's umask: the mode a shell redirection gives a new file, so an
+// export is as private as the user's other files, never forced to 0644.
+func createUmaskTemp(dir, prefix string) (*os.File, error) {
+	for range 100 {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return nil, err
+		}
+		name := filepath.Join(dir, prefix+hex.EncodeToString(b[:]))
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666) //nolint:gosec // G302,G304: a document for another tool under the user's umask, at a name built here
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		return f, err
+	}
+	return nil, fmt.Errorf("no free temporary name in %s", dir)
 }
 
 // exportProvenance is what an export artifact describes: which index run, and

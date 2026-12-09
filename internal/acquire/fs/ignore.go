@@ -8,6 +8,8 @@ import (
 	"os"
 	"path"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/globmatch"
 )
 
 // Why this file exists rather than a dependency:
@@ -273,83 +275,17 @@ func (p *pattern) literalName() (string, bool) {
 }
 
 // matchComps matches compiled components against path components, where "**"
-// spans zero or more components.
+// spans zero or more components, through the shared linear matcher: an
+// ignore file is repository content, and its cost must not grow faster than
+// the pattern and the path.
 func matchComps(comps []seg, parts []string) bool {
-	// Two fast paths that avoid allocating DP rows. Between them they cover
-	// every pattern shape that occurs in practice; the general case below is
-	// the correctness backstop for forms like "a/**/b/**/c".
-	switch {
-	case len(comps) == 0:
+	if len(comps) == 0 {
 		return false
-	case !hasDoubleStar(comps):
-		if len(comps) != len(parts) {
-			return false
-		}
-		// len(comps) == len(parts) was established immediately above; indexing
-		// parts by a comps index is therefore in range. Ranging over the
-		// shorter slice explicitly makes that legible to a reader and to
-		// gosec's bounds analysis.
-		if len(comps) != len(parts) {
-			return false
-		}
-		// Iterate parts, not comps, and index comps: gosec tracks the bound on
-		// the ranged slice, so ranging the one being indexed is what makes the
-		// safety visible to it as well as to a reader.
-		for i, part := range parts {
-			if !matchSeg(comps[i], part) {
-				return false
-			}
-		}
-		return true
-	case comps[0].s == "**" && !hasDoubleStar(comps[1:]):
-		// A leading "**" followed by fixed-arity components: only one
-		// alignment is possible, so no search is needed.
-		tail := comps[1:]
-		if len(parts) < len(tail) {
-			return false
-		}
-		off := len(parts) - len(tail)
-		for i := range tail {
-			if !matchSeg(tail[i], parts[off+i]) {
-				return false
-			}
-		}
-		return true
 	}
-
-	// next[j] reports whether comps[i+1:] matches parts[j:]. The table is
-	// O(len(comps)*len(parts)) and never backtracks, so an adversarial pattern
-	// costs time linear in its own size rather than exponential.
-	n, m := len(comps), len(parts)
-	next := make([]bool, m+1)
-	cur := make([]bool, m+1)
-	next[m] = true
-	for i := n - 1; i >= 0; i-- {
-		if comps[i].s == "**" {
-			cur[m] = next[m]
-			for j := m - 1; j >= 0; j-- {
-				// Either "**" matches nothing here, or it swallows parts[j].
-				cur[j] = next[j] || cur[j+1]
-			}
-		} else {
-			cur[m] = false
-			for j := m - 1; j >= 0; j-- {
-				cur[j] = next[j+1] && matchSeg(comps[i], parts[j])
-			}
-		}
-		cur, next = next, cur
-	}
-	return next[0]
+	return globmatch.Match(comps, parts, segIsDoubleStar, matchSeg)
 }
 
-func hasDoubleStar(comps []seg) bool {
-	for i := range comps {
-		if comps[i].s == "**" {
-			return true
-		}
-	}
-	return false
-}
+func segIsDoubleStar(s seg) bool { return s.s == globmatch.DoubleStar }
 
 func matchSeg(s seg, name string) bool {
 	if s.lit {

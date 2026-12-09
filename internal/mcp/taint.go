@@ -62,7 +62,7 @@ func (s *Server) runTaint(ctx context.Context, call *sdk.CallToolRequest, args t
 	}
 	changed, err := taintFiles(s.deps.Config.RepoRoot, args.Files)
 	if err != nil {
-		return failWith("invalid_argument", "Pass paths relative to the repository root, inside it.", "%v", err)
+		return failEcho("invalid_argument", "Pass paths relative to the repository root, inside it.", "a named file is not a path inside the repository"+errEvidenceTail, err.Error())
 	}
 	var notes []string
 	if args.Scope != "full" && len(changed) == 0 {

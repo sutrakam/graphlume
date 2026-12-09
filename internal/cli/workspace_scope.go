@@ -39,7 +39,7 @@ func applyWorkspace(cmd *cobra.Command, g *Global, cfg *config.Config) error {
 				errInvalidArgument, name, r, definedWorkspaces(*cfg))
 		}
 	}
-	sc, err := monorepo.Resolve(cfg.RepoRoot, roots)
+	sc, err := monorepo.Resolve(cmd.Context(), cfg.RepoRoot, roots)
 	if err != nil {
 		return fmt.Errorf("--workspace %q: %w", name, err)
 	}

@@ -22,7 +22,7 @@ import (
 const hookSessionEnv = "CLAUDE_CODE_SESSION_ID"
 
 func newHookWrapCmd(g *Global) *cobra.Command {
-	var alwaysTee bool
+	var alwaysTee, keepRaw bool
 	var maxTokens int
 	cmd := &cobra.Command{
 		Use:         "wrap [flags] -- <command> [args...]",
@@ -34,9 +34,12 @@ repeated lines folded, credentials hidden, and the rest held to
 max_output_tokens (.graphlume/pipeline.toml) with the beginning, the errors and
 the end kept.
 
-When the command fails, every byte it printed is saved under .graphlume/tee and
-the code of the first failing definitions follows. Logs are kept for 7 days, 50
-at most. The exit code is the command's own.
+When the command fails, everything it printed is saved under .graphlume/tee,
+credentials redacted as it is written, and the code of the first failing
+definitions follows. --keep-raw also keeps an unredacted copy under
+.graphlume/tee/raw for a person; the output printed never names it, and the
+hook denies an agent's Read of it. Logs are kept for 7 days, 50 at most. The
+exit code is the command's own.
 
   graphlume hook wrap -- go test ./...
   graphlume hook wrap --always-tee -- make check
@@ -51,17 +54,18 @@ at most. The exit code is the command's own.
 			return checkJSONOutput(c, jsonFlag(c))
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runHookWrap(cmd, g, args, alwaysTee, maxTokens)
+			return runHookWrap(cmd, g, args, alwaysTee, keepRaw, maxTokens)
 		},
 	}
 	cmd.Flags().BoolVar(&alwaysTee, "always-tee", false, "save the whole output even when the command succeeds")
+	cmd.Flags().BoolVar(&keepRaw, "keep-raw", false, "also keep an unredacted copy of a saved log under .graphlume/tee/raw")
 	cmd.Flags().IntVar(&maxTokens, "max-tokens", 0, "most of the output to print, in tokens of 4 bytes (default: max_output_tokens)")
 	// Everything from the command on is the command's, with or without --.
 	cmd.Flags().SetInterspersed(false)
 	return cmd
 }
 
-func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, maxTokens int) error {
+func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee, keepRaw bool, maxTokens int) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -81,6 +85,12 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 	if maxTokens > 0 {
 		cfg.MaxOutputTokens = maxTokens
 	}
+	// As root nothing is kept: a log under .graphlume/tee would be
+	// root-owned. The command still runs and its output is still shortened.
+	keep := root
+	if g.hookReadOnly {
+		keep = ""
+	}
 	var closeIndex func()
 	defer func() {
 		if closeIndex != nil {
@@ -88,9 +98,12 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 		}
 	}()
 	res, err := tee.Run(cmd.Context(), tee.Options{
-		Root: root, Cwd: cwd, Shell: hookShell(), Command: line, Args: args, Stdin: os.Stdin,
-		MaxTokens: cfg.MaxOutputTokens, AlwaysTee: alwaysTee,
+		Root: keep, Cwd: cwd, Shell: hookShell(), Command: line, Args: args, Stdin: os.Stdin,
+		MaxTokens: cfg.MaxOutputTokens, AlwaysTee: alwaysTee, KeepRaw: keepRaw,
 		Index: func() *hookindex.Index {
+			if keep == "" {
+				return nil
+			}
 			ixCtx, cancel := context.WithTimeout(context.Background(), hookDecide)
 			defer cancel()
 			ix, stop := openHookIndex(ixCtx, root)
@@ -111,7 +124,7 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee bool, m
 		// The wrapped command's own output, for the agent: passed as it is.
 		_, _ = fmt.Fprint(rawWriter(cmd.OutOrStdout()), shown)
 	}
-	recordWrap(root, line, res, int64(len(shown)))
+	recordWrap(keep, line, res, int64(len(shown)))
 	if res.ExitCode != 0 {
 		return &ExitCodeError{Code: res.ExitCode, Silent: true}
 	}

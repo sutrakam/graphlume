@@ -252,3 +252,21 @@ func auditRedactionCheck(cfg config.Config) (check, bool) {
 		r.AuditRedactionBy, checked, plural(checked, "log", "logs"))
 	return c, true
 }
+
+// repoBuildConsentCheck reports recorded consents to run this repository's
+// build that no longer apply: the repository at the path is not the one the
+// yes was given for, or the yes was recorded without an identity. It reports
+// nothing when there are none.
+func repoBuildConsentCheck(cfg config.Config) (check, bool) {
+	probs := cfg.RepoBuildConsentProblems()
+	if len(probs) == 0 {
+		return check{}, false
+	}
+	return check{
+		Name:   "repo build consent",
+		Status: "warn",
+		Detail: strings.Join(probs, "; "),
+		Impact: "these languages' builds do not run until agreed to again; a run that cannot ask refuses them",
+		Remedy: "run 'graphlume init' at a terminal to answer again for this repository, or pass --allow-repo-build for one run",
+	}, true
+}

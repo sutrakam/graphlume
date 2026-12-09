@@ -80,6 +80,10 @@ type Registry struct {
 	// (docs/development.md §1).
 	producerVersion string
 
+	// redactorVersion is the redaction rules version a new run's text is
+	// written under; see WithRedactorVersion.
+	redactorVersion int
+
 	// adj caches the edges EdgesFrom and EdgesInto read; see adjacency.go.
 	adj adjacencyCache
 }
@@ -95,6 +99,15 @@ type Option func(*Registry)
 // direction.
 func WithProducerVersion(v string) Option {
 	return func(r *Registry) { r.producerVersion = v }
+}
+
+// WithRedactorVersion records v as the redaction rules a new run's stored
+// text is written under. A run that carries rows forward from the committed
+// one records the lower of the two versions, so text written under older
+// rules is never marked current. Zero (the default) marks every new run as
+// due for a rewrite.
+func WithRedactorVersion(v int) Option {
+	return func(r *Registry) { r.redactorVersion = v }
 }
 
 // DefaultBatchSize is the number of rows a Writer buffers per transaction.
@@ -138,9 +151,10 @@ func (r *Registry) BeginRun(ctx context.Context, accuracyMode, gitRev string) (*
 
 	started := r.now()
 	res, err := r.db.Writer().ExecContext(ctx,
-		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version)
-		 VALUES ('indexing', 0, ?, ?, ?, ?)`,
-		started, nullString(gitRev), accuracyMode, r.producerVersion)
+		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version, redactor_version)
+		 VALUES ('indexing', 0, ?1, ?2, ?3, ?4,
+		         min(?5, COALESCE((SELECT redactor_version FROM index_runs WHERE committed = 1), ?5)))`,
+		started, nullString(gitRev), accuracyMode, r.producerVersion, r.redactorVersion)
 	if err != nil {
 		return nil, fmt.Errorf("registry: begin run: %w", err)
 	}
@@ -738,6 +752,26 @@ type SymbolTextRedactor func(string) string
 
 var symbolTextRedactor SymbolTextRedactor
 
+// ErrNoRedactor is returned by every write of symbol text (a signature or a
+// doc) made while no SymbolTextRedactor is installed. A process that forgot
+// the wiring fails loudly instead of building an index whose symbols are
+// stored unredacted, or silently without their text.
+var ErrNoRedactor = errors.New("registry: symbol-text redactor not installed")
+
+// requireSymbolTextRedactor reports ErrNoRedactor when any of texts is
+// non-empty and no redactor is installed. Text-free writes need none.
+func requireSymbolTextRedactor(texts ...string) error {
+	if symbolTextRedactor != nil {
+		return nil
+	}
+	for _, t := range texts {
+		if t != "" {
+			return ErrNoRedactor
+		}
+	}
+	return nil
+}
+
 // SetSymbolTextRedactor installs the redactor every write path applies to
 // symbol signatures and docs. Call it once at process start, before any index
 // run; it is not safe to change while writers are active.
@@ -762,9 +796,11 @@ func extractorVersionOf(language string) string {
 	return extractorVersioner(language)
 }
 
-// redactSymbolText applies the injected redactor. Unwired it FAILS CLOSED: the
-// text is withheld entirely rather than stored unredacted, because an
-// identity default would silently reintroduce credentials into the index.
+// redactSymbolText applies the injected redactor. Every write path refuses
+// symbol text with ErrNoRedactor before it gets here when none is installed;
+// as a second line, an unwired call still FAILS CLOSED: the text is withheld
+// entirely rather than stored unredacted, because an identity default would
+// silently reintroduce credentials into the index.
 func redactSymbolText(s string) string {
 	if s == "" {
 		return s

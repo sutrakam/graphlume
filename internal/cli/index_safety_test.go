@@ -54,6 +54,9 @@ func TestAnInterruptedInstallIsPutBack(t *testing.T) {
 	for _, ext := range []string{"", "-wal", "-shm"} {
 		_ = os.Remove(dbPath + ".bak" + ext)
 	}
+	if err := os.WriteFile(dbPath+installingSuffix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(dbPath, dbPath+".bak"); err != nil {
 		t.Fatal(err)
 	}
@@ -75,9 +78,9 @@ func TestAnInterruptedInstallIsPutBack(t *testing.T) {
 	if out, err := run(t, root, "status"); err != nil {
 		t.Fatalf("status after an interrupted install: %v\n%s", err, out)
 	}
-	if !fileExists(dbPath) || fileExists(dbPath+".bak") {
-		t.Errorf("index.db present %v, index.db.bak present %v; want the backup put back",
-			fileExists(dbPath), fileExists(dbPath+".bak"))
+	if !fileExists(dbPath) || fileExists(dbPath+".bak") || fileExists(dbPath+installingSuffix) {
+		t.Errorf("index.db present %v, index.db.bak present %v, marker present %v; want the backup put back",
+			fileExists(dbPath), fileExists(dbPath+".bak"), fileExists(dbPath+installingSuffix))
 	}
 }
 
@@ -204,10 +207,15 @@ func TestNewerSchemaIsRefusedByEveryCommand(t *testing.T) {
 			t.Errorf("%v accepted an index from a newer build:\n%s", args, out)
 			continue
 		}
-		for _, want := range []string{"newer graphlume", "v99", "init --force"} {
+		for _, want := range []string{"newer graphlume", "v99", "upgrade graphlume to the version that wrote this index"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%v: error %q lacks %q", args, err, want)
 			}
+		}
+		// A newer index is never advised to be deleted: the build that wrote
+		// it reads it fine.
+		if strings.Contains(err.Error(), "--force") {
+			t.Errorf("%v: error advises deleting a newer index: %q", args, err)
 		}
 		if strings.Contains(err.Error(), "to upgrade it") {
 			t.Errorf("%v: error still tells the user to run a command that cannot upgrade it: %q", args, err)

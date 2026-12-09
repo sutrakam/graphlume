@@ -472,3 +472,48 @@ func tableFlags(text string) []string {
 	}
 	return out
 }
+
+// TestDocsSyncGlobalFlags: every flag the root gives every command is in
+// docs/CLI.md, as a row of the "Global flags" table or in a section headed by
+// a global flag (### `--pprof` also covers --pprof-out), and every row of
+// that table names a real global flag. --allow-root, which decides whether a
+// command runs as root at all, would otherwise go unnamed.
+func TestDocsSyncGlobalFlags(t *testing.T) {
+	doc := readCLIDoc(t)
+	rows := map[string]bool{}
+	var elsewhere strings.Builder
+	found := false
+	for _, h := range doc.headings {
+		title := strings.TrimSpace(strings.TrimLeft(h.title, "#"))
+		switch {
+		case title == "Global flags":
+			found = true
+			for _, l := range strings.Split(h.body, "\n") {
+				cells := strings.Split(l, "|")
+				if len(cells) < 3 || strings.HasPrefix(strings.TrimSpace(cells[1]), "---") {
+					continue
+				}
+				for _, m := range flagMention.FindAllStringSubmatch(cells[1], -1) {
+					rows[m[1]] = true
+				}
+			}
+		case strings.HasPrefix(title, "`--"):
+			elsewhere.WriteString(h.body)
+		}
+	}
+	if !found {
+		t.Fatal(`docs/CLI.md has no "Global flags" section`)
+	}
+	pf := NewRoot().PersistentFlags()
+	pf.VisitAll(func(f *pflag.Flag) {
+		if f.Hidden || rows[f.Name] || mentionsFlag(elsewhere.String(), f.Name) {
+			return
+		}
+		t.Errorf("global flag --%s is neither in docs/CLI.md's Global flags table nor in a section headed by a global flag", f.Name)
+	})
+	for name := range rows {
+		if pf.Lookup(name) == nil {
+			t.Errorf("docs/CLI.md's Global flags table lists --%s, which is not a global flag", name)
+		}
+	}
+}
