@@ -27,6 +27,7 @@
 //     match is held.
 //  13. doublestar_test.go: no recursive "**" matcher outside
 //     internal/globmatch.
+//  14. gitexec_test.go: git runs only through internal/gitexec.
 //
 // The package has no non-test code beyond this comment.
 package archtest

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/spf13/cobra"
 )
 
@@ -282,8 +283,7 @@ func hooksDir(root string) (string, error) {
 	// .git/worktrees/<name>/hooks is never consulted.
 	gitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	//nolint:gosec // G702: an argument vector, not a shell line; root is the project directory, passed as one argument
-	if out, err := exec.CommandContext(gitCtx, "git", "-C", root, "rev-parse", "--git-path", "hooks").Output(); err == nil {
+	if out, err := gitexec.Command(gitCtx, root, "rev-parse", "--git-path", "hooks").Output(); err == nil {
 		if p := strings.TrimSpace(string(out)); p != "" {
 			if filepath.IsAbs(p) {
 				return filepath.Clean(p), nil

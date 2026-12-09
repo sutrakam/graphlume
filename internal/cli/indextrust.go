@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -20,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -236,17 +236,15 @@ func forgetLegacyIndex(path string) {
 // SQLite keeps beside it: the repository commits it. False when git or the
 // repository is absent. Only read; the repository's fsmonitor is off.
 func gitTracksIndex(ctx stdctx.Context, path string) bool {
-	bin, err := exec.LookPath("git")
-	if err != nil {
+	if gitexec.Path() == "" {
 		return false
 	}
 	root := filepath.Dir(filepath.Dir(path))
 	ctx, cancel := stdctx.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rel := IndexDir + "/" + IndexFile
-	cmd := exec.CommandContext(ctx, bin, "-C", root, "-c", "core.fsmonitor=false", "ls-files", "-z", "--", //nolint:gosec // G204: fixed git subcommand
-		rel, rel+"-wal", rel+"-shm", rel+"-journal")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd := gitexec.Command(ctx, root, "ls-files", "-z", "--", rel, rel+"-wal", rel+"-shm", rel+"-journal")
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	out, err := cmd.Output()
 	return err == nil && len(bytes.TrimSpace(out)) > 0
 }

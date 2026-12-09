@@ -29,7 +29,6 @@ import (
 	"io"
 	iofs "io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -39,6 +38,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
 )
 
@@ -1088,7 +1088,7 @@ func loadTrackedSourceDirs(root string) map[string]bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z")
+	cmd := gitexec.Command(ctx, root, "ls-files", "-z")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil
