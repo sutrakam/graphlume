@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -762,5 +763,25 @@ func portalRevision(dbPath, repoRoot string) func(stdctx.Context) string {
 			b.WriteString(head)
 		}
 		return b.String()
+	}
+}
+
+// hubRevision is the freshness poll's token for a hub project: the same one
+// that keys its answer cache (portalRevision), read without opening the
+// project's runtime. The per-project reader holds the repository open, so
+// it is made once and kept.
+func hubRevision(cat uihub.Catalog) func(stdctx.Context, uihub.Project) string {
+	var mu sync.Mutex
+	readers := map[string]func(stdctx.Context) string{}
+	return func(ctx stdctx.Context, p uihub.Project) string {
+		key := p.ID + "\x00" + p.Path
+		mu.Lock()
+		rd, ok := readers[key]
+		if !ok {
+			rd = portalRevision(cat.IndexPath(p.Path), p.Path)
+			readers[key] = rd
+		}
+		mu.Unlock()
+		return rd(ctx)
 	}
 }

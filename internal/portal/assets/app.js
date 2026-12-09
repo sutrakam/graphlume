@@ -3531,6 +3531,25 @@ function refreshIndexState() {
   }).catch((e) => { const chip = $('#index-state'); chip.textContent = 'index unreachable'; chip.className = 'index-chip down'; throw e; });
 }
 
+/* The freshness poll asks the revision route, a few stats on the server that
+   open no index and build no runtime, so a tab left open (or eight of them)
+   costs the hub nothing. The overview question runs only when the revision
+   moved, or when the route cannot answer, which is how a down hub shows. */
+let polledRevision = null;
+async function pollFreshness() {
+  if (document.hidden) return;
+  try {
+    const res = await fetch(`${API}/revision`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (!res.ok) throw new Error(`revision answered ${res.status}`);
+    const body = await res.json();
+    const moved = polledRevision != null && body.revision !== polledRevision;
+    polledRevision = body.revision;
+    if (!moved && indexState.rev != null) return;
+  } catch { /* fall through: overview reports what is wrong */ }
+  refreshIndexState().catch(() => {});
+}
+window.pollFreshness = pollFreshness; // the many-tabs spec drives the poll directly
+
 /* The compiler-proof pill: whether the compiler indexers that turn "very
    likely" into "proven" have run, are running or failed (upkeep). Hidden when
    upkeep cannot answer: the pill is a convenience, Index Health says it too. */
@@ -3905,4 +3924,4 @@ hubInit().catch(() => {})
       .then((info) => { if (info.project) $('#project').textContent = info.project; });
   })
   .catch(() => {})
-  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); refreshProof(); setInterval(() => { if (!document.hidden) refreshIndexState().catch(() => {}); }, 60000); });
+  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); refreshProof(); setInterval(pollFreshness, 60000); });

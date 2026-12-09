@@ -303,6 +303,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		LoginDir: uihub.LoginDir(home),
 		Cleaner:  hubCleaner{home: cat.Home},
 		Enricher: hubEnricher{},
+		Revision: hubRevision(cat),
 	})
 
 	if g.JSON {

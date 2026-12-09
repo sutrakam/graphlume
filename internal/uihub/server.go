@@ -1,6 +1,7 @@
 package uihub
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -46,6 +47,10 @@ type Options struct {
 	// Enricher starts compiler enrichment from the page's Raise accuracy
 	// button; nil leaves that route answering 404.
 	Enricher Enricher
+	// Revision is the state token of one project's answers, read without
+	// opening a runtime (the page's freshness poll); nil falls back to the
+	// index file's size and modification time.
+	Revision func(ctx context.Context, p Project) string
 }
 
 type server struct {
@@ -203,6 +208,10 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 		if rest == "/api/v1" || strings.HasPrefix(rest, "/api/v1/") {
 			if !s.authorisedRead(r) {
 				writeLoginNeeded(w)
+				return
+			}
+			if rest == "/api/v1/revision" && r.Method == http.MethodGet {
+				s.revision(w, r, id)
 				return
 			}
 			// The project's API answers with links under its own prefix, not
