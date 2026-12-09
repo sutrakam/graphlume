@@ -3050,7 +3050,7 @@ Here the two test files call the method through a mock and a field that
 GraphLume did not bind, so the old name survives; the exit code is 3, never 0,
 until you handle them by hand. Verify passing does not make a rename complete.
 
-MCP equivalent: none. The MCP `rename` and `plan` tools only plan. The MCP server's own edit actions (`replace_body`, `insert_after`, `safe_delete`, on the `compact` profile's front door) preview by default and write only when the server runs with `serve --allow-edits` or `allow_edits: true` in the user config; see [`serve`](#serve).
+MCP equivalent: none. The MCP `rename` and `plan` tools only plan. The MCP server's edit actions (`replace_body`, `insert_after`, `safe_delete`) are the `graphlume_edit` tool, listed only when the server runs with `serve --allow-edits` or `allow_edits: true` in the user config; see [`serve`](#serve).
 
 ### `move <symbol> <from-file> <to-file>`
 
@@ -4815,7 +4815,7 @@ no index is named in the answers along with `graphlume init --all`.
 | `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check (except `handoff`, which reads the working tree itself, and `prompt`, whose grounding answers inside its own time budget from the index as it stands); `--check-edits=false` turns it off |
 | `--watch` | also keep the index current between questions, as `graphlume watch` does |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |
-| `--allow-edits` | let the edit actions (`replace_body`, `insert_after`, `safe_delete`) write to disk. Without it, or `allow_edits: true` in the user config, they only preview (`dry_run`) and a write is refused with `permission_denied`. With `--tokens-file`, only an `editor` or `admin` token may write |
+| `--allow-edits` | list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`) so edits can write to disk. Without it, or `allow_edits: true` in the user config, the tool is not offered and the front door refuses those actions. With `--tokens-file`, only an `editor` or `admin` token may write |
 | `--reuse-token` | with `--http`, keep using an existing `.graphlume/mcp-token` across restarts instead of generating a new one each run |
 
 **Edits are in the next answer.** An agent works by asking, editing and asking

@@ -625,7 +625,8 @@ func profileTools(p config.MCPProfile) map[string]bool {
 
 	switch p {
 	case config.MCPCompact, config.MCPFrontdoor:
-		return map[string]bool{"graphlume": true}
+		// graphlume_edit is named here but registers only under --allow-edits.
+		return map[string]bool{"graphlume": true, "graphlume_edit": true}
 	case config.MCPStandard:
 		return set(standard)
 	case config.MCPFull:
@@ -668,6 +669,9 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	}
 	if allowed != nil && !allowed[t.Name] {
 		return
+	}
+	if t.Annotations == nil {
+		t.Annotations = annotationsFor(t.Name)
 	}
 	if t.OutputSchema == nil {
 		t.OutputSchema = compactOutputSchema()
@@ -1193,4 +1197,26 @@ func addProjectArg[In any](t *sdk.Tool) {
 			"Omit it for the first indexed root. The estate tool's action 'roots' lists them.",
 	}
 	t.InputSchema = schema
+}
+
+// writingTools are the tools that change the repository. Every other tool
+// reads the index and answers the same way twice.
+var writingTools = map[string]bool{"graphlume_edit": true}
+
+// annotationsFor is the hint block a tool advertises: whether it only reads,
+// whether it can destroy, whether repeating it is harmless, and a title.
+// Clients use these to decide what to auto-approve, so a tool that writes is
+// the one that must not claim readOnlyHint.
+func annotationsFor(name string) *sdk.ToolAnnotations {
+	title := "GraphLume " + strings.ReplaceAll(strings.TrimPrefix(name, "graphlume_"), "_", " ")
+	if name == "graphlume" {
+		title = "GraphLume code intelligence"
+	}
+	closed := false
+	if writingTools[name] {
+		destructive := true
+		return &sdk.ToolAnnotations{Title: title, DestructiveHint: &destructive, OpenWorldHint: &closed}
+	}
+	destructive := false
+	return &sdk.ToolAnnotations{Title: title, ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: &closed}
 }
