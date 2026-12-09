@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -315,8 +316,15 @@ func maxOpenConns(opts Options) int {
 		// to ":memory:" would otherwise get its own empty database.
 		return 1
 	}
-	return 8
+	// Capped by the CPUs the process may use: more readers than that only
+	// add page caches without adding parallelism.
+	return max(1, min(8, runtime.GOMAXPROCS(0)))
 }
+
+// readerCachePragma is the page cache of a reader-pool connection (8 MB). The
+// writer keeps the 64 MB cache from connectionPragmas: it is the one
+// connection that rewrites many pages per transaction.
+const readerCachePragma = "cache_size(-8000)"
 
 // memCounter names in-memory databases uniquely.
 //
@@ -430,6 +438,9 @@ func buildDSN(opts Options) (dsn, path string) {
 func buildReaderPoolDSN(opts Options) (dsn, path string) {
 	params := make([]string, 0, 8)
 	for _, p := range connectionPragmas(opts) {
+		if strings.HasPrefix(p, "cache_size(") {
+			p = readerCachePragma
+		}
 		params = append(params, "_pragma="+p)
 	}
 	params = append(params, "_pragma=journal_size_limit("+itoa(JournalSizeLimitBytes)+")")
