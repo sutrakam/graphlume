@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
 )
 
 // FuzzyHit is a definition whose name resembles the query, with how closely.
@@ -45,7 +47,7 @@ func (r *Registry) FuzzySymbols(ctx context.Context, runID int64, name, kind str
 	if limit <= 0 {
 		limit = 10
 	}
-	q := strings.ToLower(strings.TrimSpace(name))
+	q := namefold.Fold(strings.TrimSpace(name))
 	if q == "" {
 		return nil, nil
 	}
@@ -109,11 +111,15 @@ func (r *Registry) fuzzyCandidateNames(ctx context.Context, runID int64, q, kind
 }
 
 // namesLike returns up to fuzzyNamesPerTrigram distinct definition names whose
-// lower-cased form matches a LIKE pattern.
+// folded form (symbols.name_fold, see internal/namefold) matches a LIKE
+// pattern. A row with no folded form yet (name_fold ”) is matched on its
+// ASCII-lowered name, so a row written by a path that does not fold is still
+// found by an ASCII query.
 func (r *Registry) namesLike(ctx context.Context, runID int64, pattern, kind string) ([]string, error) {
 	query := `SELECT DISTINCT s.name FROM symbols s
-	           WHERE s.index_run_id = ? AND s.kind <> 'file' AND lower(s.name) LIKE ? ESCAPE '\'`
-	args := []any{runID, pattern}
+	           WHERE s.index_run_id = ? AND s.kind <> 'file'
+	             AND (s.name_fold LIKE ? ESCAPE '\' OR (s.name_fold = '' AND lower(s.name) LIKE ? ESCAPE '\'))`
+	args := []any{runID, pattern, pattern}
 	if kind != "" {
 		query += ` AND s.kind = ?`
 		args = append(args, kind)
@@ -166,8 +172,8 @@ func likeEscape(s string) string {
 // query's letters in order, and a name within a typo or two (one edit per four
 // letters, at least one).
 func FuzzyScore(query, name string) float64 {
-	q := strings.ToLower(query)
-	n := strings.ToLower(name)
+	q := namefold.Fold(query)
+	n := namefold.Fold(name)
 	if q == "" || n == "" {
 		return 0
 	}
@@ -176,7 +182,7 @@ func FuzzyScore(query, name string) float64 {
 	}
 	// A longer name is a weaker match for the same query: the query covers less
 	// of it.
-	cover := float64(len(q)) / float64(len(n))
+	cover := float64(len([]rune(q))) / float64(len([]rune(n)))
 	switch {
 	case strings.HasPrefix(n, q):
 		return 0.8 + 0.15*cover
@@ -186,7 +192,7 @@ func FuzzyScore(query, name string) float64 {
 	best := 0.0
 	// The same letters in order are a resemblance only where they fill most of
 	// the name: in a long name almost any short query is a subsequence.
-	if len(q) >= 4 && cover >= 0.5 && isSubsequence(q, n) {
+	if len([]rune(q)) >= 4 && cover >= 0.5 && isSubsequence(q, n) {
 		best = 0.5 + 0.15*cover
 	}
 	maxEdits := len([]rune(q)) / 4

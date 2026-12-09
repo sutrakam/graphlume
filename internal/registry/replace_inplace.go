@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -330,7 +331,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-			nullString(keys[i]))
+			nullString(keys[i]), namefold.Fold(s.Name))
 		if err != nil {
 			return fmt.Errorf("insert symbol %q: %w", s.FQN, err)
 		}
