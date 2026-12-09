@@ -315,8 +315,19 @@ extracted="${tmp}/graphlume"
 # second name beside it; when the two names became the same, that line turned
 # into `ln -sf X X`, which replaces the binary just installed with a symlink
 # to itself, and the version check below then failed on every install.
-install -m 0755 "$extracted" "${INSTALL_DIR}/graphlume" 2>/dev/null \
-  || { cp "$extracted" "${INSTALL_DIR}/graphlume" && chmod 0755 "${INSTALL_DIR}/graphlume"; }
+#
+# The new binary is written beside the old one and renamed into place: a
+# rename in one directory is atomic, so a serve or watch started from the old
+# binary keeps running from the file it opened until it restarts. Writing into
+# the old file instead fails with "text file busy" on Linux and gets the
+# running process killed on macOS. TestInstallShUpgradeWhileRunning.
+staged="${INSTALL_DIR}/graphlume.new"
+rm -f "$staged"
+{ cp "$extracted" "$staged" && chmod 0755 "$staged" && mv -f "$staged" "${INSTALL_DIR}/graphlume"; } || {
+  rm -f "$staged"
+  echo "error: could not install graphlume into ${INSTALL_DIR}" >&2
+  exit 1
+}
 
 # Gatekeeper quarantines anything curl wrote. Without this the first run dies
 # with a dialog the user cannot dismiss from a terminal.
