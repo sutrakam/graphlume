@@ -2,6 +2,8 @@ package cli
 
 import (
 	stdctx "context"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -113,5 +115,80 @@ func TestInitAtATerminalEmbedsInTheBackground(t *testing.T) {
 	}
 	if p, _ := semantic.ReadJob(job); !p.Finished() {
 		t.Errorf("progress file after semantic embed = %+v, want done", p)
+	}
+}
+
+// TestDisableEndsTheEmbeddingJob: `semantic disable` removes the progress
+// file of an unfinished embedding job, so nothing says vectors are coming
+// and a detached job still running finds it gone and stops.
+func TestDisableEndsTheEmbeddingJob(t *testing.T) {
+	f := newSemFixture(t, false)
+	withTerminal(t, true)
+	inCI := inCIOrContainer
+	inCIOrContainer = func() bool { return false }
+	t.Cleanup(func() { inCIOrContainer = inCI })
+	t.Setenv("GRAPHLUME_ENRICH", "foreground")
+	root := f.project()
+	if out, errOut, err := runHook(t, root, strings.NewReader(""), "init", "--semantic", "--index"); err != nil {
+		t.Fatalf("init: %v\n%s%s", err, out, errOut)
+	}
+	job := filepath.Join(root, IndexDir, semantic.JobFile)
+	if p, ok := semantic.ReadJob(job); !ok || p.Finished() {
+		t.Fatalf("progress file after init = %+v (ok %v), want an unfinished job", p, ok)
+	}
+	if out, err := run(t, root, "semantic", "disable"); err != nil {
+		t.Fatalf("disable: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(job); !os.IsNotExist(err) {
+		t.Errorf("disable left the embedding job's progress file (%v)", err)
+	}
+}
+
+// TestEmbedJobGuard: a job step goes on only while semantic search is on
+// and the progress file is still this job's. The first step may start
+// without a file, or from one a previous (killed) job left; after this job
+// has written, a missing file or one another process wrote stops it.
+func TestEmbedJobGuard(t *testing.T) {
+	ctx := stdctx.Background()
+	path := filepath.Join(t.TempDir(), semantic.JobFile)
+	on := true
+	guard := newEmbedJobGuard(path, func() (bool, error) { return on, nil })
+	if err := guard(ctx); err != nil {
+		t.Fatalf("first step without a progress file: %v", err)
+	}
+	if err := semantic.WriteJob(path, semantic.JobProgress{RunID: 1, Total: 4, Done: 1, State: semantic.JobRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard(ctx); err != nil {
+		t.Fatalf("step with this job's progress file: %v", err)
+	}
+	if err := semantic.WriteJob(path, semantic.JobProgress{RunID: 1, Total: 4, Done: 2, State: semantic.JobRunning, PID: os.Getpid() + 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard(ctx); err == nil {
+		t.Error("a progress file another process wrote did not stop the job")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard(ctx); err == nil {
+		t.Error("a removed progress file did not stop the job")
+	}
+
+	path2 := filepath.Join(t.TempDir(), semantic.JobFile)
+	if err := semantic.WriteJob(path2, semantic.JobProgress{RunID: 1, Total: 4, State: semantic.JobPending, PID: os.Getpid() + 1}); err != nil {
+		t.Fatal(err)
+	}
+	guard2 := newEmbedJobGuard(path2, func() (bool, error) { return on, nil })
+	if err := guard2(ctx); err != nil {
+		t.Fatalf("first step from the pending file init wrote: %v", err)
+	}
+	on = false
+	if err := guard2(ctx); err == nil {
+		t.Error("semantic search turned off did not stop the job")
+	}
+	broken := newEmbedJobGuard(path2, func() (bool, error) { return false, errors.New("unreadable") })
+	if err := broken(ctx); err == nil {
+		t.Error("an unreadable consent did not stop the job")
 	}
 }

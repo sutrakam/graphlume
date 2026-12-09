@@ -142,11 +142,13 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 	return resp, nil
 }
 
-// embeddingJobNote is the note a search by meaning carries while the
-// embedding job (semantic.JobFile in the index directory) has not finished:
-// the graph was published first, and the vectors are still being written,
-// so meaning reaches only the symbols embedded so far. Empty when there is
-// no job or it is done.
+// embeddingJobNote is the note a search answered by meaning carries while
+// the embedding job (semantic.JobFile in the index directory) has not
+// finished: the graph was published first, and meaning reaches only the
+// symbols embedded so far. Empty when there is no job or it is done. It
+// says how far the vectors are, not that a job is running: one that died
+// is finished by `graphlume semantic embed`. A search that fell back to
+// text does not carry it.
 func (s *Server) embeddingJobNote() string {
 	if s.deps.MetaDir == "" {
 		return ""
@@ -156,5 +158,5 @@ func (s *Server) embeddingJobNote() string {
 		return ""
 	}
 	return fmt.Sprintf("degraded: embeddings %d%% done; results by meaning cover only the symbols embedded so far "+
-		"(`graphlume semantic status` shows the job).", p.Percent())
+		"(`graphlume semantic status` shows the job; `graphlume semantic embed` finishes one that stopped).", p.Percent())
 }

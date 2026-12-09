@@ -501,18 +501,17 @@ the next time it starts.`,
 				return err
 			}
 
-			// The index first, under its lock: a lock that cannot be had
-			// stops the command with nothing changed.
-			dropped, reclaimed, note, err := g.dropVectors(ctx)
-			if err != nil {
-				return err
-			}
 			opts := fetch.Options{Pin: pin}
 			var cached []string
 			if purge {
 				cached = cachedModelFiles(pin)
 			}
-			if err := fetch.Disable(opts, purge); err != nil {
+			// The index first, under its lock: a lock that cannot be had
+			// stops the command with nothing changed. The consent is
+			// cleared before the lock is let go, so an embedding job that
+			// loaded the model earlier finds it off at its next step.
+			dropped, reclaimed, note, err := g.dropVectors(ctx, func() error { return fetch.Disable(opts, purge) })
+			if err != nil {
 				return err
 			}
 			c, err := config.ReadSemanticConsent(uc)
@@ -597,16 +596,32 @@ func cachedModelFiles(pin semantic.Pin) []string {
 // can remove: the note says so and the caller still clears the consent, which
 // matters more. Only a lock that cannot be had is an error, with nothing
 // changed.
-func (g *Global) dropVectors(ctx context.Context) (dropped, reclaimed int64, note string, err error) {
+//
+// whileLocked (the consent's clearing) runs once the vectors are gone and
+// before the lock is let go; its error is the command's. The embedding
+// job's progress file is removed under the lock too, so nothing says
+// vectors are coming.
+func (g *Global) dropVectors(ctx context.Context, whileLocked func() error) (dropped, reclaimed int64, note string, err error) {
 	dbPath := g.DBPath()
 	if _, statErr := os.Stat(dbPath); statErr != nil {
-		return 0, 0, "there is no index in this repository, so there are no vectors to remove", nil
+		removeEmbedJob(embedJobPath(dbPath))
+		return 0, 0, "there is no index in this repository, so there are no vectors to remove", whileLocked()
 	}
 	unlock, err := lockIndex(ctx, dbPath)
 	if err != nil {
 		return 0, 0, "", err
 	}
 	defer unlock()
+	defer func() {
+		if werr := whileLocked(); werr != nil && err == nil {
+			err = werr
+		}
+	}()
+	// The embedding job ends here: no progress file says vectors are
+	// coming, and a detached job still running finds the consent off (and
+	// the file gone) at its next step, under this lock, and stops before
+	// it writes.
+	removeEmbedJob(embedJobPath(dbPath))
 	db, err := openWritableCurrent(ctx, dbPath)
 	if err != nil {
 		var outdated *store.ErrSchemaOutdated

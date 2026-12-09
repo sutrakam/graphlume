@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 
@@ -28,7 +29,16 @@ type EmbedJobConfig struct {
 	// release. A step computes its vectors without it and takes it only to
 	// write them, so the graph stays writable while the model runs.
 	Lock func(ctx context.Context) (unlock func(), err error)
+	// Continue, when set, is asked under the lock before each step writes:
+	// an error stops the job with nothing more written, wrapped in
+	// ErrEmbedJobStopped. A job that loaded its model before semantic
+	// search was turned off must not write vectors back after the disable
+	// removed them.
+	Continue func(ctx context.Context) error
 }
+
+// ErrEmbedJobStopped is the error of a job that Continue stopped.
+var ErrEmbedJobStopped = errors.New("the embedding job stopped")
 
 // RunEmbedJob brings the committed index's vectors up to date as a
 // resumable job, after the graph is published: semantic search never holds
@@ -69,6 +79,11 @@ func RunEmbedJob(ctx context.Context, reg *registry.Registry, o EmbedOptions, pr
 				return semantic.JobProgress{}, err
 			}
 			defer unlock()
+		}
+		if cfg.Continue != nil {
+			if err := cfg.Continue(ctx); err != nil {
+				return semantic.JobProgress{}, fmt.Errorf("%w: %w", ErrEmbedJobStopped, err)
+			}
 		}
 		// The run committed now, which an update may have replaced since
 		// the vectors were computed: writeStep keeps only those that still

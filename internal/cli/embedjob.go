@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
@@ -96,10 +97,69 @@ func (g *Global) runEmbeddingJob(ctx stdctx.Context) (semantic.JobProgress, erro
 		return semantic.JobProgress{}, err
 	}
 	defer func() { _ = db.Close() }()
-	return pipeline.RunEmbedJob(ctx, registry.New(db), o, embedJobPath(dbPath), pipeline.EmbedJobConfig{
-		Lock: func(ctx stdctx.Context) (func(), error) { return lockIndex(ctx, dbPath) },
+	path := embedJobPath(dbPath)
+	p, err := pipeline.RunEmbedJob(ctx, registry.New(db), o, path, pipeline.EmbedJobConfig{
+		Lock:     func(ctx stdctx.Context) (func(), error) { return lockIndex(ctx, dbPath) },
+		Continue: newEmbedJobGuard(path, semanticConsentOn),
 	})
+	if errors.Is(err, pipeline.ErrEmbedJobStopped) {
+		if on, cerr := semanticConsentOn(); cerr == nil && !on {
+			// Turned off while the job ran: a progress file it wrote after
+			// the disable removed the last one must not say vectors are
+			// coming.
+			removeEmbedJob(path)
+		}
+	}
+	return p, err
 }
+
+// semanticConsentOn reports whether the user's consent to semantic search
+// is on now, read from the user config each time.
+func semanticConsentOn() (bool, error) {
+	uc, err := config.UserConfigPath()
+	if err != nil {
+		return false, err
+	}
+	c, err := config.ReadSemanticConsent(uc)
+	if err != nil {
+		return false, err
+	}
+	return c.Enabled, nil
+}
+
+// newEmbedJobGuard is the embedding job's Continue check, asked under the
+// index lock before each step writes. The job goes on only while semantic
+// search is on and, once it has written, while the progress file at path is
+// still there and still its own: `semantic disable` removes the file, and a
+// newer job or a full index pass that took the job over rewrites it. The
+// first step may start without a file or from one a killed job left.
+func newEmbedJobGuard(path string, enabled func() (bool, error)) func(stdctx.Context) error {
+	first := true
+	return func(stdctx.Context) error {
+		on, err := enabled()
+		if err != nil {
+			return fmt.Errorf("the semantic consent could not be read: %w", err)
+		}
+		if !on {
+			return errors.New("semantic search was turned off")
+		}
+		if first {
+			first = false
+			return nil
+		}
+		p, ok := semantic.ReadJob(path)
+		if !ok {
+			return errors.New("its progress file was removed")
+		}
+		if p.PID != os.Getpid() {
+			return fmt.Errorf("process %d took the job over", p.PID)
+		}
+		return nil
+	}
+}
+
+// removeEmbedJob removes the embedding job's progress file, if any.
+func removeEmbedJob(path string) { _ = os.Remove(path) }
 
 // backgroundEmbedding decides whether init leaves the embedding job to a
 // detached process: at a person's terminal, as the compiler enrichment.

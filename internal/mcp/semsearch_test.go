@@ -340,9 +340,10 @@ func TestSearchSemanticModeIncludesTestFiles(t *testing.T) {
 }
 
 // TestSearchSaysDegradedWhileEmbeddingRuns: while the embedding job has not
-// finished, a search by meaning says how far it is, whether it answered from
-// the vectors written so far or fell back to text; once it is done, or for a
-// lexical search, nothing is said.
+// finished, a search answered by meaning says how far it is; once it is
+// done, for a lexical search, or when semantic search could not answer (off,
+// or no usable vectors: a job file left by a disable or a dead job says
+// nothing then), nothing is said.
 func TestSearchSaysDegradedWhileEmbeddingRuns(t *testing.T) {
 	seeded := &semanticSeeded{}
 	meta := t.TempDir()
@@ -362,10 +363,16 @@ func TestSearchSaysDegradedWhileEmbeddingRuns(t *testing.T) {
 		t.Errorf("a lexical search spoke of the embedding job:\n%s", text)
 	}
 
-	failing := namedSemantic{seeded: seeded, err: fmt.Errorf("%w: the index holds no vectors yet", devctx.ErrSemanticUnavailable)}
-	fs2 := newFullServer(t, seeded.seed, func(d *Deps) { d.MetaDir = meta }, withSemantic(failing))
-	if text, _ := answer(t, fs2.sess, "search", map[string]any{"query": "card", "mode": "semantic"}); !strings.Contains(text, "degraded: embeddings 25% done") {
-		t.Errorf("the lexical fallback while embedding has no degraded note:\n%s", text)
+	for _, why := range []string{"off", "the index holds no vectors yet"} {
+		failing := namedSemantic{seeded: seeded, err: fmt.Errorf("%w: %s", devctx.ErrSemanticUnavailable, why)}
+		fs2 := newFullServer(t, seeded.seed, func(d *Deps) { d.MetaDir = meta }, withSemantic(failing))
+		text, _ := answer(t, fs2.sess, "search", map[string]any{"query": "card", "mode": "semantic"})
+		if strings.Contains(text, "degraded") {
+			t.Errorf("the lexical fallback (%s) spoke of the embedding job:\n%s", why, text)
+		}
+		if !strings.Contains(text, "Semantic search could not answer") {
+			t.Errorf("the lexical fallback (%s) does not say why:\n%s", why, text)
+		}
 	}
 
 	if err := semantic.WriteJob(job, semantic.JobProgress{RunID: 1, Total: 200, Done: 200, State: semantic.JobDone}); err != nil {

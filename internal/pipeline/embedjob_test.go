@@ -132,3 +132,33 @@ func TestEmbeddingJobEmbedsOutsideTheLock(t *testing.T) {
 		t.Errorf("embedded %d symbols under the index lock and %d outside it, want 0 and 4", m.underLock, m.unlockedRun)
 	}
 }
+
+// TestEmbeddingJobStopsWhenItMayNotGoOn: the job asks, under the index lock
+// and before each write, whether it may go on. Once it may not (semantic
+// search was turned off, or the job was taken over), it writes nothing more
+// and records no run: the vectors a disable removed do not come back.
+func TestEmbeddingJobStopsWhenItMayNotGoOn(t *testing.T) {
+	ctx := context.Background()
+	reg, db, run := seedSymbols(t, paymentSymbols())
+	path := filepath.Join(t.TempDir(), semantic.JobFile)
+	model := tinyModel(t)
+	steps := 0
+	stop := errors.New("semantic search is off")
+	cont := func(context.Context) error {
+		steps++
+		if steps > 1 {
+			return stop
+		}
+		return nil
+	}
+	_, err := RunEmbedJob(ctx, reg, EmbedOptions{Model: model, ModelSHA256: "sha-tiny"}, path, EmbedJobConfig{Batch: 1, Continue: cont})
+	if !errors.Is(err, ErrEmbedJobStopped) || !errors.Is(err, stop) {
+		t.Fatalf("stopped job returned %v, want ErrEmbedJobStopped wrapping the reason", err)
+	}
+	if n := len(embeddingRows(t, db)); n != 1 {
+		t.Errorf("the stopped job left %d vectors, want only the first step's 1", n)
+	}
+	if cur, _ := VectorsCurrent(ctx, reg, run, EmbedOptions{Model: model, ModelSHA256: "sha-tiny"}); cur {
+		t.Error("a stopped job recorded its run")
+	}
+}
