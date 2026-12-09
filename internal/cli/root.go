@@ -45,7 +45,9 @@ type Global struct {
 	// of sub-folders this index covers. nestedAfterResolve makes the index
 	// step leave them for init to remove once resolution has finished too;
 	// nestedFound is what that step found.
-	keepNested         bool
+	keepNested bool
+	// watchWorkers is watch's --workers: the parse concurrency of its updates (0: the default).
+	watchWorkers       int
 	nestedAfterResolve bool
 	nestedFound        []string
 

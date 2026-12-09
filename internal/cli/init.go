@@ -44,6 +44,8 @@ func newInitCmd(g *Global) *cobra.Command {
 		profileFlag  string
 		ide          string
 		clientFlag   []string
+		workers      int
+		memLimit     string
 	)
 	cmd := &cobra.Command{
 		Use:   "init",
@@ -91,6 +93,9 @@ func newInitCmd(g *Global) *cobra.Command {
    symbol searches from the index (when --claude is passed). It changes how Claude Code's tool
    calls run, so --all does not imply it. 'graphlume clean --agents' takes it out.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateMemoryFlags(workers, memLimit); err != nil {
+				return err
+			}
 			if withSemantic && noSemantic {
 				return fmt.Errorf("%w: --semantic and --no-semantic contradict each other", errInvalidArgument)
 			}
@@ -442,6 +447,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				g.nestedAfterResolve = true
 				idxCmd := newIndexCmd(g)
 				idxCmd.Annotations = map[string]string{"caller": "init"}
+				forwardMemoryFlags(idxCmd, workers, memLimit)
 				idxCmd.SetContext(ctx)
 				idxCmd.SetOut(out)
 				idxCmd.SetErr(cmd.ErrOrStderr())
@@ -452,6 +458,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				_, _ = fmt.Fprintln(out)
 				ui.StepHeader(2, 2, "Resolving cross-file reference graph")
 				resCmd := newResolveCmd(g)
+				forwardMemoryFlags(resCmd, workers, memLimit)
 				if allowBuild {
 					_ = resCmd.Flags().Set("allow-repo-build", "true")
 				}
@@ -653,6 +660,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
 	cmd.Flags().BoolVarP(&assumeYes, "yes", "y", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")
+	addMemoryFlags(cmd, &workers, &memLimit)
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
 	addProfileFlag(cmd, &profileFlag, string(config.DefaultProfile))

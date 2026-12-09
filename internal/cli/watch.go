@@ -31,6 +31,8 @@ func newWatchCmd(g *Global) *cobra.Command {
 		all      bool
 		maxRepos int
 		debugMem bool
+		workers  int
+		memLimit string
 	)
 
 	cmd := &cobra.Command{
@@ -64,10 +66,22 @@ initialise or use others. Updates across them share the machine's background
 slots, so a pull in ten repositories is applied a few at a time. The rest stay
 current through their git hooks and an agent's edit check.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateMemoryFlags(workers, memLimit); err != nil {
+				return err
+			}
 			defer registerProcess(g, "watch", "", "")()
 			// Only the watch command: `serve --watch` runs the same loop
 			// inside the server, which stays at normal priority.
 			backgroundWatch(g.Log())
+			g.watchWorkers = workers
+			if memLimit != "" {
+				// An explicit limit replaces the background default.
+				limiter, err := newIndexMemoryLimit(memLimit, g.Log())
+				if err != nil {
+					return fmt.Errorf("--memory-limit: %w", err)
+				}
+				defer limiter.Restore()
+			}
 			if all {
 				return watchAll(cmd.Context(), g, debounce, maxRepos, debugMem, cmd.OutOrStdout())
 			}
@@ -79,6 +93,7 @@ current through their git hooks and an agent's edit check.`,
 		},
 	}
 
+	addMemoryFlags(cmd, &workers, &memLimit)
 	cmd.Flags().DurationVar(&debounce, "debounce", 300*time.Millisecond,
 		"quiet period before reacting to a burst of edits")
 	cmd.Flags().BoolVar(&all, "all", false, "watch every repository registered by init (~/.graphlume/registry.json) from this one process, the most recently used first")
@@ -331,7 +346,11 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 	// repository, and a large change applied in slices that let go of the
 	// lock between them, as a hook's auto-index does. No external compiler is
 	// started from a watcher; resolve and enrich run those.
-	wg := g.cloneForBackground(autoIndexWorkers(), true)
+	watchWorkers := g.watchWorkers
+	if watchWorkers == 0 {
+		watchWorkers = autoIndexWorkers()
+	}
+	wg := g.cloneForBackground(watchWorkers, true)
 	wg.refreshBatch, wg.refreshBudget, wg.refreshResolveCap = autoIndexBatch, autoIndexBudget, autoIndexResolveCap
 	// A change too large to apply in place (pipeline.ErrBulkChange: at least
 	// bulkRebuildMin files and one in bulkRebuildShare of the index) is

@@ -7,6 +7,9 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/governor"
+	"github.com/spf13/cobra"
 )
 
 // DefaultIndexMemoryLimit is the soft heap limit `graphlume index` runs
@@ -77,8 +80,51 @@ func newIndexMemoryLimit(flag string, log *slog.Logger) (*indexMemoryLimit, erro
 	if err != nil {
 		return m, err
 	}
+	if flag != "" {
+		if err := checkLimitWithinBudget(n); err != nil {
+			return m, err
+		}
+	}
 	m.set(n)
 	return m, nil
+}
+
+// checkLimitWithinBudget refuses an explicit limit larger than the
+// machine-wide budget the governor admits stages against: a run allowed more
+// heap than the whole family may reserve could never be admitted. "off" (0)
+// asks for no limit and is not checked.
+func checkLimitWithinBudget(limit int64) error {
+	if limit <= 0 {
+		return nil
+	}
+	b, err := watchBudget()
+	if err != nil || b.Bytes == 0 {
+		return nil
+	}
+	if uint64(limit) > b.Bytes {
+		return fmt.Errorf("%w: %d bytes asked, the machine budget is %d bytes (60%% of the memory this process may use)", governor.ErrOverBudget, limit, b.Bytes)
+	}
+	return nil
+}
+
+// addMemoryFlags registers --workers and --memory-limit on an indexing
+// command, with the same meaning everywhere.
+func addMemoryFlags(cmd *cobra.Command, workers *int, memLimit *string) {
+	cmd.Flags().IntVar(workers, "workers", 0,
+		"parse concurrency (default: half the CPUs, 4 to 8, fewer when the memory limit is low; peak memory scales with this)")
+	cmd.Flags().StringVar(memLimit, "memory-limit", "",
+		"soft heap limit for this run, such as 1GiB, or off (default 768MiB; GOMEMLIMIT and GRAPHLUME_MEMORY_LIMIT also set it)")
+}
+
+// forwardMemoryFlags passes the values given to a parent command on to the
+// index command it runs.
+func forwardMemoryFlags(dst *cobra.Command, workers int, memLimit string) {
+	if workers != 0 {
+		_ = dst.Flags().Set("workers", strconv.Itoa(workers))
+	}
+	if memLimit != "" {
+		_ = dst.Flags().Set("memory-limit", memLimit)
+	}
 }
 
 func (m *indexMemoryLimit) set(limit int64) {
@@ -149,4 +195,23 @@ func parseMemoryLimit(s string) (int64, error) {
 		return 0, fmt.Errorf("memory limit %q: want a size such as 1GiB or 512MB, a number of bytes, or off", s)
 	}
 	return n * mult, nil
+}
+
+// validateMemoryFlags checks --workers and --memory-limit before a command
+// does any work, so a bad value fails at once whichever command took it.
+func validateMemoryFlags(workers int, memLimit string) error {
+	if workers < 0 {
+		return fmt.Errorf("--workers %d: must be zero (use the default) or positive", workers)
+	}
+	if memLimit == "" {
+		return nil
+	}
+	n, err := parseMemoryLimit(memLimit)
+	if err == nil {
+		err = checkLimitWithinBudget(n)
+	}
+	if err != nil {
+		return fmt.Errorf("--memory-limit: %w", err)
+	}
+	return nil
 }

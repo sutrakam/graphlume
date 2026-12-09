@@ -41,6 +41,8 @@ func newResolveCmd(g *Global) *cobra.Command {
 	var reResolve bool
 	var resolveTimeout time.Duration
 	var foreground bool
+	var workers int
+	var memLimit string
 
 	cmd := &cobra.Command{
 		Use:   "resolve",
@@ -76,6 +78,14 @@ typescript-language-server, rust-analyzer, jdtls, csharp-ls, ruby-lsp,
 phpactor) for remaining ambiguous call sites (requires --allow-repo-build for
 servers that evaluate project build files).`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateMemoryFlags(workers, memLimit); err != nil {
+				return err
+			}
+			limiter, err := newIndexMemoryLimit(memLimit, g.Log())
+			if err != nil {
+				return fmt.Errorf("--memory-limit: %w", err)
+			}
+			defer limiter.Restore()
 			ctx := cmd.Context()
 			cfg := g.Config()
 			start := time.Now()
@@ -562,6 +572,7 @@ servers that evaluate project build files).`,
 			return nil
 		},
 	}
+	addMemoryFlags(cmd, &workers, &memLimit)
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "", "drop bindings weaker than: high|medium|low")
 	cmd.Flags().StringVar(&accuracy, "accuracy", "",
 		"override the accuracy mode for this run: fast|auto|exact (fast skips the Go type check)")
