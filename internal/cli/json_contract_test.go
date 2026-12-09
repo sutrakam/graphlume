@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -348,7 +349,7 @@ func TestJSONErrorCodeClasses(t *testing.T) {
 			t.Errorf("%v: code %q, want %q", c.err, got, c.code)
 		}
 	}
-	if e := errNoIndex("/p"); e.Error() != "no index at /p — run 'graphlume init' first" {
+	if e := errNoIndex("/p"); e.Error() != "no index at /p — run 'graphlume init --all' first" {
 		t.Errorf("message changed: %q", e)
 	}
 }
@@ -585,5 +586,32 @@ func TestAmbiguousJSONSummaryMatchesTheAnswer(t *testing.T) {
 		if strings.Contains(doc.Summary, "for none") || !strings.Contains(doc.Summary, where) || len(doc.Candidates) != 2 {
 			t.Errorf("%s: summary %q, target %s, %d candidates", cmdName, doc.Summary, where, len(doc.Candidates))
 		}
+	}
+}
+
+// TestNoIndexAdviceSaysInitAll: the advice for a missing index names the
+// command that creates and fills it, not 'init' alone, which leaves it empty.
+func TestNoIndexAdviceSaysInitAll(t *testing.T) {
+	msg := errNoIndex("/p").Error()
+	if !strings.Contains(msg, "graphlume init --all") || strings.Contains(msg, "'graphlume init' first") {
+		t.Errorf("advice = %q, want it to say 'graphlume init --all'", msg)
+	}
+}
+
+// TestIndexCreatesMissingIndex: index in a project init never ran in builds
+// the index instead of refusing.
+func TestIndexCreatesMissingIndex(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+	out, err := run(t, root, "index")
+	if err != nil {
+		t.Fatalf("index without init: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, IndexDir, IndexFile)); err != nil {
+		t.Fatalf("index not created: %v", err)
+	}
+	sym, err := run(t, root, "symbol", "main")
+	if err != nil || !strings.Contains(sym, "main") {
+		t.Errorf("symbol after index: %v\n%s", err, sym)
 	}
 }

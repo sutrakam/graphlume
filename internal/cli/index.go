@@ -94,7 +94,11 @@ revision in place.`,
 			// build alike (the first can fall through to the second).
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-				return errNoIndex(dbPath)
+				// Asking to index a project is asking for its index: create
+				// the empty one init would, then fill it.
+				if err := createMissingIndex(cmd, g); err != nil {
+					return err
+				}
 			}
 			unlock, err := lockIndexFair(cmd.Context(), dbPath, g.Config().Freshness.Fair())
 			if err != nil {
@@ -986,6 +990,30 @@ func resolveAfterRebuild(cmd *cobra.Command, g *Global) error {
 	res.SetErr(cmd.ErrOrStderr())
 	if err := res.RunE(res, nil); err != nil {
 		return fmt.Errorf("resolve after rebuild: %w", err)
+	}
+	return nil
+}
+
+// createMissingIndex runs a plain 'graphlume init' for the project: it creates
+// the index directory, the empty index and the registry entry, and nothing
+// else (no agent files, hooks or rules). Its prose goes to stderr, or nowhere
+// under --json, so index's own output is unchanged.
+func createMissingIndex(cmd *cobra.Command, g *Global) error {
+	initCmd := newInitCmd(g)
+	initCmd.SilenceUsage = true
+	initCmd.SilenceErrors = true
+	initCmd.SetArgs(nil)
+	initCmd.SetIn(cmd.InOrStdin())
+	if g.JSON || g.Quiet {
+		initCmd.SetOut(io.Discard)
+		initCmd.SetErr(io.Discard)
+	} else {
+		initCmd.SetOut(cmd.ErrOrStderr())
+		initCmd.SetErr(cmd.ErrOrStderr())
+	}
+	initCmd.SetContext(cmd.Context())
+	if err := initCmd.Execute(); err != nil {
+		return fmt.Errorf("no index at %s and creating one failed: %w", g.DBPath(), err)
 	}
 	return nil
 }

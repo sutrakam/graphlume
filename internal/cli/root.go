@@ -651,9 +651,10 @@ func classed(class, err error) error {
 	return &classedError{class: class, err: err}
 }
 
-// errNoIndex is the error of a command run before 'graphlume init'.
+// errNoIndex is the error of a command run before 'graphlume init --all',
+// which creates the index and fills it.
 func errNoIndex(dbPath string) error {
-	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath))
+	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init --all' first", dbPath))
 }
 
 // jsonErrorCode is the code of err's --json error document: invalid_argument,

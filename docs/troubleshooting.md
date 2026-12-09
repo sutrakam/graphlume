@@ -9,10 +9,10 @@ behaviour.
 
 ## Getting started
 
-### `error: no index at /path/.graphlume/index.db — run 'graphlume init' first`
+### `error: no index at /path/.graphlume/index.db — run 'graphlume init --all' first`
 
-**Cause.** `index`, `resolve` and `watch` all require the database file to exist.
-`init` creates it. `serve` reports the same condition with a slightly longer
+**Cause.** `resolve` and `watch` require the database file to exist. `index`
+creates it when it is missing; `init --all` creates it and sets up the rest. `serve` reports the same condition with a slightly longer
 message, `no index at ... — run 'graphlume init' and 'graphlume index' first`,
 when it is run from a terminal or with `--http`.
 
