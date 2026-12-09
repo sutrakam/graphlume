@@ -134,3 +134,65 @@ func TestSchemasMatchStructs(t *testing.T) {
 		}
 	}
 }
+
+// topLevelKeyCount counts how often key appears at the top level of the JSON
+// object in doc; a decoded map would hide a duplicate.
+func topLevelKeyCount(t *testing.T, doc, key string) (n int, isObject bool) {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(doc))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return 0, false
+	}
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if k == key {
+			n++
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return n, true
+}
+
+// TestSchemaVersionIsTheDocumentVersionOnly: the commands that report the
+// index database's version name it "index_schema_version", so "schema_version"
+// appears once in their --json document and is the document's version.
+func TestSchemaVersionIsTheDocumentVersionOnly(t *testing.T) {
+	root := fixtureCopyHeuristic(t, "payment-platform")
+	gitRepo(t, root, nil)
+	scratch := t.TempDir()
+	runs := [][]string{
+		{"status"},
+		{"index", "export", "--allow-dirty", "--out", filepath.Join(scratch, "export")},
+		{"snapshot", "pack", "--allow-dirty", "--out", filepath.Join(scratch, "snap.tar.gz")},
+		{"snapshot", "pull", "--force", "--from", filepath.Join(scratch, "snap.tar.gz")},
+		{"index", "import", "--force", filepath.Join(scratch, "export")},
+		{"init"},
+	}
+	for _, args := range runs {
+		out, stderr, err := runSplit(t, root, append([]string{"--json"}, args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s\n%s", args, err, out, stderr)
+		}
+		n, obj := topLevelKeyCount(t, out, "schema_version")
+		if !obj || n != 1 {
+			t.Errorf("%v: schema_version appears %d times (object %v)\n%s", args, n, obj, out)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if doc["schema_version"] != float64(JSONSchemaVersion) {
+			t.Errorf("%v: schema_version = %v, want %d", args, doc["schema_version"], JSONSchemaVersion)
+		}
+		if _, ok := doc["index_schema_version"]; !ok && args[0] != "init" {
+			t.Errorf("%v: no index_schema_version\n%s", args, out)
+		}
+	}
+}

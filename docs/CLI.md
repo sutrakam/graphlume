@@ -68,6 +68,11 @@ for the main documents (`error`, `ci-check`, `guard-diff`, `vulns`) are in
 `go run ./scripts/schemas`, and `TestSchemasMatchStructs` fails when one is out
 of step.
 
+**The index database's version is `index_schema_version`.** Documents that
+report it (`status`, `init`, `setup`, the `index` and `snapshot` commands) name
+it `index_schema_version`, so `schema_version` is always the version of the
+document's own shape.
+
 **Change policy: additive only.** A new field may appear in any document
 without a version change, so a consumer must ignore keys it does not know. A
 field is never removed, renamed or given a different meaning within a

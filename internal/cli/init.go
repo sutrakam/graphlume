@@ -292,12 +292,12 @@ func newInitCmd(g *Global) *cobra.Command {
 			var doc map[string]any
 			if g.JSON {
 				doc = map[string]any{
-					"project":            cfg.ProjectName,
-					"index_path":         primary,
-					"schema_version":     version,
-					"migrations_applied": applied,
-					"accuracy_mode":      cfg.Accuracy,
-					"indexed":            false,
+					"project":              cfg.ProjectName,
+					"index_path":           primary,
+					"index_schema_version": version,
+					"migrations_applied":   applied,
+					"accuracy_mode":        cfg.Accuracy,
+					"indexed":              false,
 				}
 				if carried != nil {
 					doc["kept_invariants"] = keptInvariants

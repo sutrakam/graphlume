@@ -428,7 +428,7 @@ type statusReport struct {
 	Project       string `json:"project"`
 	IndexPath     string `json:"index_path"`
 	IndexStatus   string `json:"index_status"`
-	SchemaVersion int    `json:"schema_version"`
+	SchemaVersion int    `json:"index_schema_version"`
 	// ExpectedSchema is set only when the index is behind this build, so that
 	// a JSON consumer can tell "v4, current" from "v4, needs upgrade to v5".
 	ExpectedSchema int `json:"expected_schema,omitempty"`

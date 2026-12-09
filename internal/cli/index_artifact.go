@@ -65,6 +65,19 @@ var (
 	maxArtifactManifestBytes int64 = 1 << 20
 )
 
+// jsonView is the manifest as a --json document: the manifest file keeps its
+// "schema_version" key (the index database version, an on-disk format), and the
+// document renames it "index_schema_version" so that "schema_version" is the
+// version of the document alone (see JSONSchemaVersion).
+func (m *indexManifest) jsonView() map[string]any {
+	b, _ := json.Marshal(m)
+	var doc map[string]any
+	_ = json.Unmarshal(b, &doc)
+	doc["index_schema_version"] = doc["schema_version"]
+	delete(doc, "schema_version")
+	return doc
+}
+
 // indexManifest is manifest.json. The field order is the declaration order, so
 // two exports of the same snapshot differ only in created_at.
 type indexManifest struct {
@@ -119,7 +132,7 @@ than no artifact. --allow-dirty overrides both and records "dirty": true.`,
 				return err
 			}
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), m)
+				return emitJSON(cmd.OutOrStdout(), m.jsonView())
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), donePrefix(cmd.OutOrStdout())+
 				"Exported the index at %s to %s (%d files, %d symbols, %d edges, %s, sha256 %s)\n",
@@ -303,7 +316,7 @@ type pullReport struct {
 	CommitsBehind   int    `json:"commits_behind"`
 	ArtifactID      int64  `json:"artifact_id"`
 	IndexPath       string `json:"index_path"`
-	SchemaVersion   int    `json:"schema_version"`
+	SchemaVersion   int    `json:"index_schema_version"`
 	Files           int64  `json:"files"`
 	Symbols         int64  `json:"symbols"`
 	Edges           int64  `json:"edges"`
@@ -651,7 +664,7 @@ type importReport struct {
 	Commit          string `json:"commit"`
 	Head            string `json:"head,omitempty"`
 	IndexPath       string `json:"index_path"`
-	SchemaVersion   int    `json:"schema_version"`
+	SchemaVersion   int    `json:"index_schema_version"`
 	Files           int64  `json:"files"`
 	Symbols         int64  `json:"symbols"`
 	Edges           int64  `json:"edges"`

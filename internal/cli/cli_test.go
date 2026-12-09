@@ -118,8 +118,8 @@ func TestStatusJSONIsMachineReadable(t *testing.T) {
 	if got["index_status"] != "empty" {
 		t.Errorf("index_status = %v, want empty", got["index_status"])
 	}
-	if got["schema_version"].(float64) < 1 {
-		t.Errorf("schema_version = %v, want >= 1", got["schema_version"])
+	if got["index_schema_version"].(float64) < 1 {
+		t.Errorf("index_schema_version = %v, want >= 1", got["index_schema_version"])
 	}
 }
 

@@ -46,7 +46,7 @@ type snapshotPackReport struct {
 	SHA256        string `json:"sha256"`
 	Commit        string `json:"commit"`
 	Dirty         bool   `json:"dirty,omitempty"`
-	SchemaVersion int    `json:"schema_version"`
+	SchemaVersion int    `json:"index_schema_version"`
 	Files         int64  `json:"files"`
 	Symbols       int64  `json:"symbols"`
 	Edges         int64  `json:"edges"`
@@ -145,7 +145,7 @@ type snapshotPullReport struct {
 	IndexPath       string `json:"index_path"`
 	Commit          string `json:"commit"`
 	Head            string `json:"head,omitempty"`
-	SchemaVersion   int    `json:"schema_version"`
+	SchemaVersion   int    `json:"index_schema_version"`
 	Files           int64  `json:"files"`
 	Symbols         int64  `json:"symbols"`
 	Edges           int64  `json:"edges"`

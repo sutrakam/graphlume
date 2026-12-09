@@ -237,19 +237,19 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 
 	if g.JSON {
 		if err := emitJSON(out, map[string]any{
-			"project":            cfg.ProjectName,
-			"index_path":         primary,
-			"schema_version":     version,
-			"migrations_applied": applied,
-			"clients":            installSummary,
-			"rules_injected":     rulesInjected,
-			"session_hook":       hookPath,
-			"session_hook_added": hookChanged,
-			"dry_run":            opts.dryRun,
-			"index":              nestedJSON(idxJSON.Bytes()),
-			"resolve":            nestedJSON(resJSON.Bytes()),
-			"nested_indexes":     nested,
-			"errors":             failures,
+			"project":              cfg.ProjectName,
+			"index_path":           primary,
+			"index_schema_version": version,
+			"migrations_applied":   applied,
+			"clients":              installSummary,
+			"rules_injected":       rulesInjected,
+			"session_hook":         hookPath,
+			"session_hook_added":   hookChanged,
+			"dry_run":              opts.dryRun,
+			"index":                nestedJSON(idxJSON.Bytes()),
+			"resolve":              nestedJSON(resJSON.Bytes()),
+			"nested_indexes":       nested,
+			"errors":               failures,
 		}); err != nil {
 			return err
 		}
