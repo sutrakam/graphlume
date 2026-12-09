@@ -149,9 +149,23 @@ function noteRevision(res) {
   if (!rev) return;
   if (seenRevision != null && rev !== seenRevision) {
     kept.clear();
-    toast('The index changed. Answers below may be from before; reload the page to refresh them.');
+    staleBanner();
   }
   seenRevision = rev;
+}
+
+/* The index moved under this page. A toast would be gone in two seconds, so
+   the page says it in a banner that stays until the reader reloads. The time
+   is the first change seen; later changes do not move it. */
+function staleBanner() {
+  const b = $('#stale-banner');
+  if (!b || !b.hidden) return;
+  const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  b.replaceChildren(h('p', null,
+    h('strong', { text: `Index changed at ${at}. ` }),
+    'Answers on this page may be from before. ',
+    h('button', { class: 'btn', type: 'button', text: 'Reload', onclick: () => location.reload() })));
+  b.hidden = false;
 }
 const PER_REVISION = new Set(['overview', 'coverage', 'blindspots', 'hotspots', 'deadcode', 'endpoints', 'tables']);
 const kept = new Map();
@@ -3614,6 +3628,7 @@ async function pollFreshness() {
     const body = await res.json();
     const moved = polledRevision != null && body.revision !== polledRevision;
     polledRevision = body.revision;
+    if (moved) { kept.clear(); staleBanner(); }
     if (!moved && indexState.rev != null) return;
   } catch { /* fall through: overview reports what is wrong */ }
   refreshIndexState().catch(() => {});
