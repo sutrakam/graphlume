@@ -838,3 +838,55 @@ func TestNestedBuildExcludeKeepsTrackedSourceWhenGitignoreSaysSo(t *testing.T) {
 		t.Errorf("indexed = %v, want %v", got, want)
 	}
 }
+
+// bin/ is a build-output name and also where OCaml executables, Perl scripts
+// and extensionless shell scripts live. Without git to say what is source, it
+// stays in the index; the other build-output defaults still apply.
+func TestBinSourceKeptWithoutGit(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"bin/main.ml":     "let () = print_endline \"hi\"\n",
+		"bin/run.pl":      "print \"hi\\n\";\n",
+		"bin/deploy":      "#!/bin/sh\necho deploy\n",
+		"sub/target/a.go": "package a\n",
+	})
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{"bin/deploy", "bin/main.ml", "bin/run.pl"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+// In a git repository any tracked file marks its directory as source,
+// whatever its language; untracked build output is still left out.
+func TestTrackedFileOfAnyLanguageKeepsBuildNamedDir(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"bin/run.pl":     "print \"hi\\n\";\n",
+		"tools/bin/sync": "#!/bin/sh\necho sync\n",
+		"out/gen.ml":     "let x = 1\n",
+	})
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	git("add", "bin/run.pl", "tools/bin/sync")
+	git("commit", "-m", "init")
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{"bin/run.pl", "tools/bin/sync"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}

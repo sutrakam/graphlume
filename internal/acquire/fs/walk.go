@@ -169,9 +169,12 @@ type Walker struct {
 	exclude []excludePattern
 
 	// trackedSourceDirs holds repo-relative slash-separated directory paths
-	// that contain (directly or transitively) a git-tracked *.go, *.py, *.ts,
-	// or *.java file. Default build-output excludes do not drop these dirs.
+	// that contain (directly or transitively) a git-tracked file. Default
+	// build-output excludes do not drop these dirs: build output is untracked.
 	trackedSourceDirs map[string]bool
+	// gitKnown is true when git listed the tracked files, so trackedSourceDirs
+	// is the answer and not merely empty.
+	gitKnown bool
 
 	// detector decides each file's language. It carries the repository's
 	// index.language_overrides, which is why it belongs to the walker rather
@@ -288,10 +291,11 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		if isBuild {
 			hasBuildDefault = true
 		}
-		w.exclude = append(w.exclude, excludePattern{p: p, buildDefault: isBuild})
+		w.exclude = append(w.exclude, excludePattern{p: p, buildDefault: isBuild, sourceHome: isBuild && g == binBuildDefault})
 	}
 	if hasBuildDefault {
 		w.trackedSourceDirs = loadTrackedSourceDirs(w.root)
+		w.gitKnown = w.trackedSourceDirs != nil
 	}
 
 	overrides := make([]langdetect.Override, 0, len(cfg.LanguageOverrides))
@@ -1080,7 +1084,14 @@ func (w *Walker) configExcluded(rel string, isDir bool) bool {
 type excludePattern struct {
 	p            pattern
 	buildDefault bool
+	// sourceHome marks a build-output default whose directory name is also a
+	// conventional home for source (bin/ holds OCaml executables, Perl and
+	// shell scripts). Without git to tell output from source, it is not applied.
+	sourceHome bool
 }
+
+// binBuildDefault is the build-output default that is also a source home.
+const binBuildDefault = "**/bin/**"
 
 func loadTrackedSourceDirs(root string) map[string]bool {
 	if _, err := os.Lstat(filepath.Join(root, ".git")); err != nil {
@@ -1099,9 +1110,6 @@ func loadTrackedSourceDirs(root string) map[string]bool {
 			continue
 		}
 		rel := string(raw)
-		if !isTrackedSourceExt(rel) {
-			continue
-		}
 		for dir := path.Dir(rel); dir != "." && dir != ""; dir = path.Dir(dir) {
 			if dirs[dir] {
 				break
@@ -1110,15 +1118,6 @@ func loadTrackedSourceDirs(root string) map[string]bool {
 		}
 	}
 	return dirs
-}
-
-func isTrackedSourceExt(rel string) bool {
-	switch path.Ext(rel) {
-	case ".go", ".py", ".ts", ".java":
-		return true
-	default:
-		return false
-	}
 }
 
 func (w *Walker) hasTrackedSource(rel string, isDir bool) bool {
@@ -1137,6 +1136,9 @@ func (w *Walker) hasTrackedSource(rel string, isDir bool) bool {
 func (w *Walker) configExcludedPath(rp *relPath, isDir bool) bool {
 	for i := range w.exclude {
 		if w.exclude[i].buildDefault && w.hasTrackedSource(rp.rel, isDir) {
+			continue
+		}
+		if w.exclude[i].sourceHome && !w.gitKnown {
 			continue
 		}
 		if isDir {
