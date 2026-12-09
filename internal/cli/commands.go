@@ -492,9 +492,9 @@ func freeSpaceLine(s storageStatus) string {
 	case s.AutoCompact:
 		return humanBytes(s.FreeBytes) + " (reclaimed automatically)"
 	case s.AutoVacuum == "incremental":
-		return humanBytes(s.FreeBytes) + " (index.auto_compact is false; 'graphlume doctor --vacuum' reclaims it)"
+		return humanBytes(s.FreeBytes) + " (index.auto_compact is false; 'graphlume index compact' reclaims it)"
 	default:
-		return humanBytes(s.FreeBytes) + " (this index was made without auto_vacuum; 'graphlume doctor --vacuum' reclaims it)"
+		return humanBytes(s.FreeBytes) + " (this index was made without auto_vacuum; 'graphlume index compact' reclaims it)"
 	}
 }
 
@@ -1319,44 +1319,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 					}
 				}
 				if vacuum {
-					unlock, lerr := lockIndex(ctx, dbPath)
-					rw, err := (*store.DB)(nil), lerr
-					if lerr == nil {
-						rw, err = store.Open(ctx, store.Options{Path: dbPath})
-					}
-					if err != nil {
-						if lerr == nil {
-							unlock()
-						}
-						checks = append(checks, check{Name: "vacuum", Status: "fail", Detail: err.Error()})
-					} else {
-						var beforeSize int64
-						if fi, err := os.Stat(dbPath); err == nil {
-							beforeSize = fi.Size()
-						}
-						stop := busy(cmd.OutOrStdout(), g, "Compacting the index (VACUUM)")
-						if err := registry.New(rw).OptimizeFTS(ctx); err != nil {
-							checks = append(checks, check{Name: "fts optimize", Status: "warn", Detail: err.Error()})
-						}
-						_, vErr := rw.ExecContext(ctx, "VACUUM")
-						stop()
-						_ = rw.Close()
-						unlock()
-						if vErr != nil {
-							checks = append(checks, check{Name: "vacuum", Status: "fail", Detail: vErr.Error()})
-						} else {
-							var afterSize int64
-							if fi, err := os.Stat(dbPath); err == nil {
-								afterSize = fi.Size()
-							}
-							saved := beforeSize - afterSize
-							detail := fmt.Sprintf("reclaimed %s (now %s)", humanBytes(saved), humanBytes(afterSize))
-							if saved <= 0 {
-								detail = fmt.Sprintf("already compact (%s)", humanBytes(afterSize))
-							}
-							checks = append(checks, check{Name: "vacuum", Status: "ok", Detail: detail})
-						}
-					}
+					checks = append(checks, compactIndex(ctx, cmd, g, dbPath)...)
 				} else {
 					dbRO, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
 					if err == nil {
@@ -1372,7 +1335,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 								checks = append(checks, check{
 									Name:   "storage",
 									Status: "warn",
-									Detail: fmt.Sprintf("%s in %d freelist pages — run 'graphlume doctor --vacuum' to reclaim", humanBytes(fragBytes), freelist),
+									Detail: fmt.Sprintf("%s in %d freelist pages — run 'graphlume index compact' to reclaim", humanBytes(fragBytes), freelist),
 								})
 							}
 						}
@@ -1387,7 +1350,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit 1 when any check warns, for CI gates; without it warnings alone exit 0")
 	cmd.Flags().BoolVar(&precision, "resolution-precision", false,
 		"measure the heuristic resolver against imported compiler facts")
-	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "reclaim freelist pages and defragment index database")
+	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "alias for 'graphlume index compact': reclaim freelist pages and defragment the index database")
 	cmd.Flags().BoolVar(&locks, "locks", false, "report who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck")
 	cmd.Flags().BoolVar(&claude, "claude", false, "check only how Claude Code is set up to use GraphLume: status line, MCP registration, tool list, cache plugins and the PreToolUse hook; reads files, sends nothing")
 	cmd.Flags().BoolVar(&engine, "engine", false, "run the v1 and v2 incremental engines on copies of the index and compare them")

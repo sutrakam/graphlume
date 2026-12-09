@@ -175,6 +175,6 @@ func writeIndexSize(w io.Writer, s indexSize) {
 		_, _ = fmt.Fprintf(w, "\n%d runs are stored; one is current. The next `graphlume index` reclaims the rest.\n", s.Runs)
 	}
 	if s.FreePages > 64<<20 && s.FreePages*5 > s.Database {
-		_, _ = fmt.Fprintln(w, "\nMore than a fifth of the database is free pages: `graphlume doctor --vacuum` returns them to the disk.")
+		_, _ = fmt.Fprintln(w, "\nMore than a fifth of the database is free pages: `graphlume index compact` returns them to the disk.")
 	}
 }
