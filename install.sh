@@ -11,11 +11,12 @@ REPO="${REPO:-sutrakam/graphlume}"
 INSTALL_DIR="${HOME}/.local/bin"
 VERSION="latest"
 FULL=0
+MODIFY_PATH=1
 REQUIRE_PROVENANCE="${GRAPHLUME_REQUIRE_PROVENANCE:-0}"
 
 usage() {
   cat <<'USAGE'
-Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--require-provenance]
+Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--no-modify-path] [--require-provenance]
 
   --dir                 install location (default: ~/.local/bin)
   --version             release tag such as v1.1.0 (default: latest)
@@ -25,6 +26,9 @@ Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--require-provenanc
                         installed with `graphlume indexers install --from`,
                         so code is proven offline from the first run (not on
                         arm64 musl Linux, which has no pack)
+  --no-modify-path      never offer to add the install directory to PATH in
+                        your shell rc file (the offer is made only at a
+                        terminal, and only when the directory is not on PATH)
   --require-provenance  fail unless the signature (cosign) or the build
                         provenance (gh 2.67+, signed in) was verified;
                         GRAPHLUME_REQUIRE_PROVENANCE=1 does the same
@@ -38,6 +42,7 @@ while [ $# -gt 0 ]; do
     --version) VERSION="$2"; shift 2 ;;
     --version=*) VERSION="${1#--version=}"; shift ;;
     --full) FULL=1; shift ;;
+    --no-modify-path) MODIFY_PATH=0; shift ;;
     --require-provenance) REQUIRE_PROVENANCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
@@ -351,9 +356,43 @@ if [ -n "$pack" ]; then
   echo "in a project, graphlume doctor --offline says what it can prove with no network"
 fi
 
+# offer_path_line: at a terminal, ask before appending the PATH line to the
+# rc file of the user's shell (zsh, bash or fish). The answer is read from
+# /dev/tty so it works under `curl ... | sh`, where stdin is the script. With
+# no terminal, or --no-modify-path, nothing is asked and nothing is written.
+offer_path_line() {
+  [ "$MODIFY_PATH" = 1 ] || return 0
+  [ -t 1 ] || return 0
+  (exec </dev/tty) 2>/dev/null || return 0
+  case "${SHELL##*/}" in
+    zsh)  rc="${ZDOTDIR:-$HOME}/.zshrc"; line="export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
+    bash) rc="${HOME}/.bashrc"; [ "$os" = "darwin" ] && rc="${HOME}/.bash_profile"
+          line="export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
+    fish) rc="${HOME}/.config/fish/config.fish"; line="fish_add_path \"${INSTALL_DIR}\"" ;;
+    *) return 0 ;;
+  esac
+  if [ -f "$rc" ] && grep -qF "$line" "$rc" 2>/dev/null; then return 0; fi
+  printf 'Add that line to %s? [y/N] ' "$rc"
+  answer=""
+  read -r answer </dev/tty || answer=""
+  case "$answer" in
+    y|Y|yes|YES)
+      mkdir -p "$(dirname "$rc")"
+      printf '\n# added by the GraphLume installer\n%s\n' "$line" >> "$rc"
+      echo "added to ${rc}; open a new shell to pick it up" ;;
+    *) echo "left ${rc} alone" ;;
+  esac
+}
+
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;
-  *) echo ""; echo "note: ${INSTALL_DIR} is not on PATH. Add:"; echo "  export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
+  *)
+    echo ""; echo "note: ${INSTALL_DIR} is not on PATH. Add:"
+    case "${SHELL##*/}" in
+      fish) echo "  fish_add_path \"${INSTALL_DIR}\"" ;;
+      *) echo "  export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
+    esac
+    offer_path_line ;;
 esac
 
 echo ""
