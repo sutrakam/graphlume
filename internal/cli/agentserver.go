@@ -44,6 +44,9 @@ type agentServerOptions struct {
 	FillDeps bool
 	// AllowEdits permits write modifications to source files on disk.
 	AllowEdits bool
+	// ReadOnly drops the write actions (serve --read-only); it wins over
+	// AllowEdits.
+	ReadOnly bool
 	// ListAllProjects is set for a local stdio server only; see
 	// mcp.Deps.ListAllProjects.
 	ListAllProjects bool
@@ -88,6 +91,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 	if opts.AllowEdits {
 		cfg.AllowEdits = true
+	}
+	if opts.ReadOnly {
+		cfg.ReadOnly, cfg.AllowEdits = true, false
 	}
 
 	dbPath := g.DBPath()

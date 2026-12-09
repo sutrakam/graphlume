@@ -30,6 +30,7 @@ func newServeCmd(g *Global) *cobra.Command {
 		watchTree            bool
 		checkEdits           bool
 		allowEdits           bool
+		readOnly             bool
 		estateFile           string
 		stateless            bool
 		reuseToken           bool
@@ -163,6 +164,7 @@ someone other than you.`,
 				CheckEdits: checkEdits,
 				FillDeps:   true,
 				AllowEdits: allowEdits,
+				ReadOnly:   readOnly,
 				Estate:     estateFile,
 				// Over stdio the client is this machine's own user.
 				ListAllProjects: httpAddr == "",
@@ -367,6 +369,8 @@ someone other than you.`,
 	addProfileFlag(cmd, &profileFlag, "")
 	cmd.Flags().BoolVar(&allowEdits, "allow-edits", false,
 		"allow editing actions (replace_body, insert_after, safe_delete) to write changes to disk (otherwise dry-run only)")
+	cmd.Flags().BoolVar(&readOnly, "read-only", false,
+		"drop the editing actions (replace_body, insert_after, safe_delete) and mark every tool read-only; wins over --allow-edits")
 	cmd.Flags().StringVar(&estateFile, "estate", "",
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
 	cmd.AddCommand(newServeCreateTokenCmd(g))

@@ -4808,6 +4808,7 @@ tried, and how to fix it; it never picks a folder for you.
 | `--watch` | also keep the index current between questions, as `graphlume watch` does |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |
 | `--allow-edits` | let the edit actions (`replace_body`, `insert_after`, `safe_delete`) write to disk. Without it, or `allow_edits: true` in the user config, they only preview (`dry_run`) and a write is refused with `permission_denied`. With `--tokens-file`, only an `editor` or `admin` token may write |
+| `--read-only` | drop the edit actions (`replace_body`, `insert_after`, `safe_delete`): the front door refuses them and no longer lists them, and every tool carries `readOnlyHint` and `destructiveHint` so a client can tell reads from writes. Wins over `--allow-edits` |
 | `--reuse-token` | with `--http`, keep using an existing `.graphlume/mcp-token` across restarts instead of generating a new one each run |
 
 **Edits are in the next answer.** An agent works by asking, editing and asking

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -67,11 +68,33 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 		return
 	}
 	descs := toolDescriptions()
-	addTool(s, allowed, &sdk.Tool{
+	t := &sdk.Tool{
 		Meta:        frontDoorMeta(),
 		Name:        "graphlume",
 		Description: descs["graphlume"],
-	}, s.graphlumeFrontdoor)
+	}
+	if s.deps.Config.ReadOnly {
+		t.InputSchema = readOnlyFrontdoorSchema()
+	}
+	addTool(s, allowed, t, s.graphlumeFrontdoor)
+}
+
+// readOnlyFrontdoorSchema is the front door's input schema with the write
+// actions taken out of the action argument's description, so a read-only
+// server does not offer what it will refuse.
+func readOnlyFrontdoorSchema() *jsonschema.Schema {
+	sch, err := jsonschema.For[frontdoorArgs](nil)
+	if err != nil {
+		return nil
+	}
+	if p := sch.Properties["action"]; p != nil {
+		d := p.Description
+		for _, a := range frontdoorWriteActions {
+			d = strings.Replace(d, "'"+a+"', ", "", 1)
+		}
+		p.Description = d
+	}
+	return sch
 }
 
 // frontdoorNeeds refuses a front-door call that lacks an argument its action
@@ -100,6 +123,12 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		return failWith("invalid_argument",
 			"Specify an action: "+frontdoorActionList()+".",
 			"action is required")
+	}
+
+	if s.deps.Config.ReadOnly && isFrontdoorWriteAction(action) {
+		return failWith("permission_denied",
+			"This server was started with --read-only, so it has no edit actions. Make the change in the editor, then call graphlume again.",
+			"action %q is not available: the server is read-only", action)
 	}
 
 	switch action {
