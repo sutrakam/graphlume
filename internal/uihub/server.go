@@ -278,6 +278,12 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 	}
 	// The catalog's status is cached until the registry changes, so the
 	// directory is looked at again: a moved project is not "not indexed".
+	if p.Status == StatusUnreachable {
+		writeErr(w, http.StatusServiceUnavailable,
+			fmt.Sprintf("%s did not answer within %v (%s); is its disk or network mount reachable?", id, DefaultStatTimeout, p.Path),
+			map[string]any{"code": "unreachable", "project": id})
+		return
+	}
 	if p.Status == StatusPathMissing || !isDir(p.Path) {
 		writePathMissing(w, id, p.Path)
 		return

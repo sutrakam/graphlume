@@ -49,7 +49,7 @@ func hubHome() (string, error) {
 }
 
 func hubCatalog(home string) uihub.Catalog {
-	return uihub.Catalog{Home: home, IndexPath: projectIndexPath}
+	return uihub.Catalog{Home: home, IndexPath: projectIndexPath, Cache: uihub.NewStatCache(uihub.DefaultStatCacheTTL)}
 }
 
 // findByRoot is the registered project whose root is root.

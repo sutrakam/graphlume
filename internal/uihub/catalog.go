@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
@@ -34,6 +35,9 @@ const (
 	StatusNotIndexed Status = "not indexed"
 	// StatusPathMissing: the root is gone, or the ID is no longer registered.
 	StatusPathMissing Status = "path missing"
+	// StatusUnreachable: looking at the root took longer than the probe
+	// timeout (a hung network mount), so nothing more is known about it.
+	StatusUnreachable Status = "unreachable"
 )
 
 // Project is one registered project as the hub sees it.
@@ -59,6 +63,53 @@ type Catalog struct {
 	// Head returns the commit HEAD points at in root, or "" when unknown.
 	// Nil reads it from the repository.
 	Head func(root string) string
+	// Stat looks at a path. Nil is os.Stat. It is a field so a test can
+	// stand in for a mount that never answers.
+	Stat func(path string) (os.FileInfo, error)
+	// StatTimeout bounds the look at one root. Zero is 500 ms.
+	StatTimeout time.Duration
+	// Cache remembers each root's status for a while. Nil looks every time.
+	Cache *StatCache
+}
+
+// DefaultStatTimeout is how long the catalog waits to learn a root's status.
+const DefaultStatTimeout = 500 * time.Millisecond
+
+// DefaultStatCacheTTL is how long a root's status is reused.
+const DefaultStatCacheTTL = 10 * time.Second
+
+// StatCache keeps the status of each project root for a short time, so a
+// root on a hung mount costs one timeout per window, not one per request.
+type StatCache struct {
+	ttl time.Duration
+	mu  sync.Mutex
+	m   map[string]statEntry
+}
+
+type statEntry struct {
+	status Status
+	at     time.Time
+}
+
+// NewStatCache returns a cache whose entries last ttl.
+func NewStatCache(ttl time.Duration) *StatCache {
+	return &StatCache{ttl: ttl, m: map[string]statEntry{}}
+}
+
+func (sc *StatCache) get(root string) (Status, bool) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	e, ok := sc.m[root]
+	if !ok || time.Since(e.at) >= sc.ttl {
+		return "", false
+	}
+	return e.status, true
+}
+
+func (sc *StatCache) put(root string, s Status) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.m[root] = statEntry{status: s, at: time.Now()}
 }
 
 // Load returns every registered project in registry (ID) order, then any
@@ -148,11 +199,39 @@ func (c Catalog) headOf(ctx context.Context, root string) string {
 	return head
 }
 
+// status reports whether root can be served. The look runs in its own
+// goroutine and is abandoned after StatTimeout, so one hung mount cannot hold
+// the catalog; the answer is cached when a Cache is set.
 func (c Catalog) status(root string) Status {
-	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+	if c.Cache != nil {
+		if s, ok := c.Cache.get(root); ok {
+			return s
+		}
+	}
+	timeout := cmp.Or(c.StatTimeout, DefaultStatTimeout)
+	res := make(chan Status, 1)
+	go func() { res <- c.probe(root) }()
+	var s Status
+	select {
+	case s = <-res:
+	case <-time.After(timeout):
+		s = StatusUnreachable
+	}
+	if c.Cache != nil {
+		c.Cache.put(root, s)
+	}
+	return s
+}
+
+func (c Catalog) probe(root string) Status {
+	stat := c.Stat
+	if stat == nil {
+		stat = os.Stat
+	}
+	if fi, err := stat(root); err != nil || !fi.IsDir() {
 		return StatusPathMissing
 	}
-	if _, err := os.Stat(c.IndexPath(root)); err != nil {
+	if _, err := stat(c.IndexPath(root)); err != nil {
 		return StatusNotIndexed
 	}
 	return StatusIndexed

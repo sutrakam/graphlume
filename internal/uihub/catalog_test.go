@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,5 +195,60 @@ func TestCatalogLastIndexedFallsBackToRegistry(t *testing.T) {
 	i := slices.IndexFunc(ps, func(p Project) bool { return p.ID == ids.indexed })
 	if ps[i].HeadMatches != nil {
 		t.Errorf("head_matches set for an unreadable index: %v", *ps[i].HeadMatches)
+	}
+}
+
+// A root on a hung mount must not hold the whole catalog: it reads as
+// unreachable after the probe timeout, and the other projects still load.
+func TestCatalogHungRootDoesNotBlock(t *testing.T) {
+	t.Parallel()
+	c, ids := fixture(t)
+	ps, err := c.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hung string
+	for _, p := range ps {
+		if p.ID == ids.indexed {
+			hung = p.Path
+		}
+	}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var calls atomic.Int32
+	c.Stat = func(path string) (os.FileInfo, error) {
+		if path == hung {
+			calls.Add(1)
+			<-release
+			return nil, os.ErrNotExist
+		}
+		return os.Stat(path)
+	}
+	c.StatTimeout = 50 * time.Millisecond
+	c.Cache = NewStatCache(10 * time.Second)
+	start := time.Now()
+	ps, err = c.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Load blocked for %v", d)
+	}
+	got := map[string]Project{}
+	for _, p := range ps {
+		got[p.ID] = p
+	}
+	if got[ids.indexed].Status != StatusUnreachable {
+		t.Errorf("hung root: %+v", got[ids.indexed])
+	}
+	if got[ids.unindexed].Status != StatusNotIndexed {
+		t.Errorf("other project: %+v", got[ids.unindexed])
+	}
+	// Cached: a second load within the window does not probe again.
+	if _, err := c.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("hung root probed %d times in the cache window, want 1", n)
 	}
 }
