@@ -333,8 +333,8 @@ toolchain's arch, so an Intel toolchain on an Apple Silicon Mac builds an
 The script reads the arch from `graphlume version`, refuses a binary built for
 another one, and records `binary_arch` and `host_arch` in the JSON.
 
-`repos.txt` holds one git repository or git worktree per line, optionally
-followed by the file to edit, relative to that repository (an absolute path or
+`repos.txt` holds one git repository or git worktree per line (absolute, or
+relative to the directory you run the script from), optionally followed by the file to edit, relative to that repository (an absolute path or
 one with `..` is refused); blank lines and `#` lines are skipped. Each
 repository is copied into a scratch directory and indexed there, with a scratch
 `HOME` and offline, so the listed ones are never touched; a worktree's git data

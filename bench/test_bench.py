@@ -98,7 +98,7 @@ class MultirepoTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(a, ".graphlume")))
         self.assertEqual(open(os.path.join(a, "main.go")).read(), "package main\n\nfunc main() {}\n")
 
-    def run_list(self, d, lines, stub=STUB):
+    def run_list(self, d, lines, stub=STUB, cwd=None):
         gl = os.path.join(d, "gl")
         open(gl, "w").write(stub)
         os.chmod(gl, 0o755)
@@ -106,7 +106,7 @@ class MultirepoTest(unittest.TestCase):
         open(lst, "w").write("\n".join(lines) + "\n")
         out = os.path.join(d, "out")
         p = subprocess.run(["bash", self.SCRIPT, "--bin", gl, "--edits", "2", "--out", out, lst],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, cwd=cwd)
         doc = None
         if p.returncode == 0:
             doc = json.load(open(os.path.join(out, os.listdir(out)[0])))
@@ -170,6 +170,17 @@ class MultirepoTest(unittest.TestCase):
         p, doc = self.run_list(d, [self.git_repo(os.path.join(d, "x"), "ra"), self.git_repo(os.path.join(d, "y"), "ra")])
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual([r["repo"] for r in doc["repos"]], ["ra", "ra-2"])
+
+    def test_relative_repo_paths_resolve_against_the_starting_directory(self):
+        # Every entry, not only the first, is read relative to where the script was started.
+        d = tempfile.mkdtemp()
+        a, b = self.git_repo(d, "ra"), self.git_repo(d, "rb")
+        p, doc = self.run_list(d, ["ra", "rb main.go", "./ra"], cwd=d)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([r["repo"] for r in doc["repos"]], ["ra", "rb", "ra-2"])
+        for repo in (a, b):
+            self.assertFalse(os.path.exists(os.path.join(repo, ".graphlume")))
+            self.assertEqual(open(os.path.join(repo, "main.go")).read(), "package main\n\nfunc main() {}\n")
 
     def test_missing_list_is_a_usage_error(self):
         p = subprocess.run(["bash", self.SCRIPT], capture_output=True, text=True)

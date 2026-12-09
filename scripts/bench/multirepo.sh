@@ -6,9 +6,10 @@
 #   scripts/bench/multirepo.sh [--bin <graphlume>] [--edits N] [--out <dir>] <repos.txt>
 #
 # <repos.txt> lists one local git repository (or git worktree) per line,
-# optionally followed by the file the update runs edit, relative to the
-# repository, with no `..` and not absolute. Blank lines and lines starting
-# with # are skipped. Without a file, the first tracked source file is edited.
+# absolute or relative to the directory the script is run from, optionally
+# followed by the file the update runs edit, relative to the repository,
+# with no `..` and not absolute. Blank lines and lines starting with # are
+# skipped. Without a file, the first tracked source file is edited.
 #
 # The listed repositories are never touched: each is copied into a scratch
 # directory (a worktree's git data is copied with it), and GraphLume runs
@@ -36,7 +37,7 @@ set -euo pipefail
 trap 'echo "multirepo.sh: line $LINENO failed" >&2' ERR
 
 usage() {
-  sed -n '3,33p' "${BASH_SOURCE[0]}" | sed 's|^# \{0,1\}||' >&2
+  sed -n '3,34p' "${BASH_SOURCE[0]}" | sed 's|^# \{0,1\}||' >&2
   exit 2
 }
 
@@ -184,8 +185,11 @@ pct() {
 rows=$scratch/rows.jsonl
 : >"$rows"
 printf '%-12s %6s %8s %8s %8s %8s %8s %8s\n' repo files full_s full_MB update_p50_ms update_p95_ms upd_MB db_MB
+# Relative repository paths are read against the directory the script was
+# started in; the loop below cds into each scratch copy.
+start=$(pwd)
 while read -r src file _; do
-  case "$src" in ''|'#'*) continue ;; esac
+  case "$src" in ''|'#'*) continue ;; /*) ;; *) src=$start/$src ;; esac
   [ -e "$src/.git" ] && git -C "$src" rev-parse --git-dir >/dev/null 2>&1 ||
     { echo "multirepo.sh: $src is not a git repository" >&2; exit 1; }
   base=$(basename -- "$src")
