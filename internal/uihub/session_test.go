@@ -34,6 +34,7 @@ func newTestHub(t *testing.T, token string) http.Handler {
 func get(h http.Handler, target string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7777"+target, nil)
+	req.RemoteAddr = "127.0.0.1:50000" // the hub refuses connections from other machines
 	for _, c := range cookies {
 		req.AddCookie(c)
 	}
@@ -66,6 +67,7 @@ func TestHubReadsAcceptHeaderOrSession(t *testing.T) {
 	h := newTestHub(t, "tok")
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7777/p/alpha/api/v1/tools", nil)
+	req.RemoteAddr = "127.0.0.1:50000" // the hub refuses connections from other machines
 	req.Header.Set(HubAuthHeader, "tok")
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
