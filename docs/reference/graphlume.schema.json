@@ -183,6 +183,12 @@
         "auto_compact": {
           "type": "boolean"
         },
+        "capture": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "exclude": {
           "items": {
             "type": "string"

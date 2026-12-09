@@ -17,6 +17,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -249,6 +250,22 @@ func newInitCmd(g *Global) *cobra.Command {
 				g.Log().Warn("removed existing index", "path", primary)
 			}
 
+			// A new index starts from the shared store's committed index of
+			// HEAD or its nearest ancestor, when there is one; the index pass
+			// below then updates it to the working tree. --force starts over.
+			var shared *sharedstore.Store
+			seededFrom := ""
+			if withIndex {
+				shared = sharedStoreFor(g)
+			}
+			if shared != nil && !existed && !force {
+				if _, err := os.Lstat(primary); os.IsNotExist(err) {
+					if head, ok := sharedstore.Head(ctx, cfg.RepoRoot); ok {
+						seededFrom, _ = shared.Seed(cfg.RepoRoot, head)
+					}
+				}
+			}
+
 			initSpin := newProgressBar(cmd.ErrOrStderr(), "init", g.Quiet || g.JSON)
 			initSpin.StartSpinCycleTTYOnly([]string{
 				"Initializing local SQLite WAL store...",
@@ -327,6 +344,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				if carried != nil {
 					doc["kept_invariants"] = keptInvariants
 				}
+				if seededFrom != "" {
+					doc["seeded_from"] = seededFrom
+				}
 				if withClaude {
 					doc["claude_hook"] = hookDid
 				}
@@ -345,6 +365,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				_, _ = fmt.Fprintf(out, "Using the existing GraphLume index for %q; it is updated below.\n", cfg.ProjectName)
 			} else {
 				_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q\n", cfg.ProjectName)
+			}
+			if seededFrom != "" {
+				_, _ = fmt.Fprintf(out, "Started the index from the shared store's index of commit %s; it is updated below.\n", shortSHA(seededFrom))
 			}
 			if withClaude {
 				printClaudeHookSetup(out, hookDid)
@@ -434,6 +457,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				if err := resCmd.RunE(resCmd, nil); err != nil {
 					return fmt.Errorf("initial resolve: %w", err)
 				}
+				commitToSharedStore(ctx, g, shared, primary)
 				if doc != nil {
 					doc["indexed"] = true
 				}
