@@ -4902,7 +4902,7 @@ flags widen the scope:
 | `--explain` | describe every artifact GraphLume writes and how to recover it |
 | `--all-projects` | clean every registered project, and nothing machine-wide |
 | `--everything` | the same as `--all` |
-| `--project <id\|name\|dir>` | clean this registered project instead of the current one (repeatable) |
+| `--target <id\|name\|dir>` | clean this registered project instead of the current one (repeatable) (a registered name given to `--project` still works for one release, deprecated) |
 | `--list` | list the registered projects and what GraphLume has in each |
 | `--only <parts>` | clean only these parts, comma-separated: `processes`, `claude`, `hooks`, `guidance`, `ignore`, `mcp`, `index`, `cache`, `registry` |
 | `--keep <parts>` | clean every part except these, comma-separated (the same names) |

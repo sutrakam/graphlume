@@ -183,7 +183,7 @@ func TestCleanOnlyAndKeepChooseTheParts(t *testing.T) {
 func TestCleanNamedProjectsFromAnywhere(t *testing.T) {
 	lab := newCleanLab(t)
 	elsewhere := t.TempDir() // not a project: --project must not need to be run inside one
-	out, err := lab.clean(t, elsewhere, "--project", "alpha", "--project", lab.roots["beta"])
+	out, err := lab.clean(t, elsewhere, "--target", "alpha", "--target", lab.roots["beta"])
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -194,7 +194,7 @@ func TestCleanNamedProjectsFromAnywhere(t *testing.T) {
 	}
 	lab.untouched(t, "gamma")
 
-	if _, err := lab.clean(t, elsewhere, "--project", "nobody"); err == nil || !strings.Contains(err.Error(), "nobody") {
+	if _, err := lab.clean(t, elsewhere, "--target", "nobody"); err == nil || !strings.Contains(err.Error(), "nobody") {
 		t.Errorf("a name that is no project gave %v", err)
 	}
 	lab.untouched(t, "gamma")
@@ -282,7 +282,7 @@ func TestCleanAProjectWhoseDirectoryIsGone(t *testing.T) {
 	if err := os.RemoveAll(lab.roots["beta"]); err != nil {
 		t.Fatal(err)
 	}
-	out, err := lab.clean(t, t.TempDir(), "--project", "beta")
+	out, err := lab.clean(t, t.TempDir(), "--target", "beta")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -325,7 +325,7 @@ func TestCleanRefusesHomeAndSharedNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := lab.clean(t, t.TempDir(), "--project", "shared"); err == nil || !strings.Contains(err.Error(), "names 2 projects") {
+	if _, err := lab.clean(t, t.TempDir(), "--target", "shared"); err == nil || !strings.Contains(err.Error(), "names 2 projects") {
 		t.Errorf("an ambiguous name gave %v", err)
 	}
 	lab.untouched(t, "alpha")
@@ -391,5 +391,46 @@ func TestCleanGitHooksReportsAFailedRemoval(t *testing.T) {
 
 	if acts, err := cleanProjectGitHooks(t.TempDir(), "", false); err != nil || len(acts) != 0 {
 		t.Errorf("not a Git repository: %v, %v; want nothing to do", acts, err)
+	}
+}
+
+// TestCleanTargetFlag: clean names registered projects with --target, which no
+// longer collides with the global --project; --project stays as a deprecated
+// alias for one release and the two spellings add up.
+func TestCleanTargetFlag(t *testing.T) {
+	lab := newCleanLab(t)
+	elsewhere := t.TempDir()
+	out, err := lab.clean(t, elsewhere, "--target", "alpha")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if lab.exists("alpha", IndexDir) || lab.registered(t, "alpha") {
+		t.Errorf("--target alpha did not clean alpha:\n%s", out)
+	}
+	lab.untouched(t, "gamma")
+
+	// The old spelling still works, says what replaced it, and mixes with --target.
+	// A registered name given to the global --project (what the old local flag
+	// took) is still read as a project, with a notice.
+	rootCmd := NewRoot()
+	var buf bytes.Buffer
+	rootCmd.SetOut(&buf)
+	rootCmd.SetErr(&buf)
+	rootCmd.SetArgs([]string{"--quiet", "clean", "--project", "beta", "--yes"})
+	err = rootCmd.ExecuteContext(context.Background())
+	out = buf.String()
+	if err != nil {
+		t.Fatalf("--project beta: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "--target") {
+		t.Errorf("--project should print a deprecation naming --target:\n%s", out)
+	}
+	if lab.exists("beta", IndexDir) {
+		t.Errorf("--project beta did not clean beta:\n%s", out)
+	}
+	lab.untouched(t, "gamma")
+
+	if _, err := lab.clean(t, elsewhere, "--target", "nobody"); err == nil || !strings.Contains(err.Error(), "--target") {
+		t.Errorf("an unknown target should fail naming --target, got %v", err)
 	}
 }

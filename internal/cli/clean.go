@@ -52,7 +52,7 @@ func newCleanCmd(g *Global) *cobra.Command {
 
 WHERE (pick one; the default is the current project):
   (none)           The current project.
-  --project X      The registered project X (id, name or directory); repeatable.
+  --target X       The registered project X (id, name or directory); repeatable.
                    Run it from anywhere.
   --all-projects   Every registered project, and nothing machine-wide.
   --everything, -a Every project, plus processes, agent registrations and
@@ -98,7 +98,7 @@ EXAMPLES:
   $ graphlume clean --list
 
   # Detach two projects from Claude and git, keeping their indexes
-  $ graphlume clean --project api --project web --keep index,cache,registry
+  $ graphlume clean --target api --target web --keep index,cache,registry
 
   # Delete every index and leave every setting alone
   $ graphlume clean --all-projects --only index,cache
@@ -126,6 +126,12 @@ EXAMPLES:
 			}
 
 			home, _ := os.UserHomeDir()
+			// An old `clean --project NAME` (see the root's pre-run) is read as
+			// --target for one release.
+			if g.cleanLegacyProject != "" && len(projectSpecs) == 0 {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Flag --project %q is not a directory; reading it as a registered project. Use --target to name one; this fallback ends next release.\n", g.cleanLegacyProject)
+				projectSpecs = []string{g.cleanLegacyProject}
+			}
 			root := g.Config().RepoRoot
 
 			if list {
@@ -170,7 +176,7 @@ EXAMPLES:
 			case len(projectSpecs) > 0:
 				ts, err := resolveTargets(home, projectSpecs)
 				if err != nil {
-					return fmt.Errorf("--project: %w", err)
+					return fmt.Errorf("--target: %w", err)
 				}
 				targets = ts
 			case allProjects || all:
@@ -384,7 +390,7 @@ EXAMPLES:
 	// --all was the first name of --everything; it is an alias for one release.
 	cmd.Flags().BoolVar(&all, "all", false, "deprecated alias for --everything")
 	_ = cmd.Flags().MarkDeprecated("all", "use --everything")
-	cmd.Flags().StringArrayVar(&projectSpecs, "project", nil, "clean this registered project (id, name or directory) instead of the current one; repeatable")
+	cmd.Flags().StringArrayVar(&projectSpecs, "target", nil, "clean this registered project (id, name or directory) instead of the current one; repeatable")
 	cmd.Flags().BoolVar(&allProjects, "all-projects", false, "clean every registered project, and nothing machine-wide")
 	cmd.Flags().StringVar(&only, "only", "", "clean only these parts, comma-separated: "+partNames())
 	cmd.Flags().StringVar(&keep, "keep", "", "clean every part except these, comma-separated")

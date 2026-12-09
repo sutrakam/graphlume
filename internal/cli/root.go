@@ -66,6 +66,9 @@ type Global struct {
 	Verbose      bool
 	Quiet        bool
 	Project      string
+	// cleanLegacyProject holds a --project value that clean reads as a
+	// registered project (its former meaning); see newCleanCmd.
+	cleanLegacyProject string
 	// Workspace, set by --workspace on the commands that walk the
 	// repository, narrows the index to one monorepo workspace.
 	Workspace string
@@ -439,6 +442,15 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	// are read by a program (--json), a warning is shown as a warning.
 	if !g.JSON && !g.Quiet && !g.Verbose && colorSupported(cmd.ErrOrStderr()) {
 		g.log = slog.New(observe.WithTrace(newHumanLogHandler(cmd.ErrOrStderr(), observe.Level(level))))
+	}
+
+	// clean used to take its own --project (a registered project's id or
+	// name). A value that is no directory is that old use: hand it to clean
+	// as a registered project instead of failing on it as a root.
+	if cmd.Name() == "clean" && g.Project != "" {
+		if fi, err := os.Stat(g.Project); err != nil || !fi.IsDir() {
+			g.cleanLegacyProject, g.Project = g.Project, ""
+		}
 	}
 
 	root := g.Project

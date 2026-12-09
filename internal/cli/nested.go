@@ -94,7 +94,7 @@ func writeNestedOutcomes(w io.Writer, root string, outcomes []nestedOutcome) {
 			}
 			continue
 		}
-		_, _ = fmt.Fprintf(w, "Kept the index in %s/ (%s). It is covered by this index of %s; remove it with: graphlume clean --project %s\n",
+		_, _ = fmt.Fprintf(w, "Kept the index in %s/ (%s). It is covered by this index of %s; remove it with: graphlume clean --target %s\n",
 			o.Folder, o.Kept, root, filepath.Join(root, filepath.FromSlash(o.Folder)))
 	}
 }
