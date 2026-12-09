@@ -67,3 +67,44 @@ func TestLicensePolicyRejectsUnknownKeysAndBareExceptions(t *testing.T) {
 		t.Error("an unrecognisable id must be an error")
 	}
 }
+
+// An exception names a package in one ecosystem: an npm foo must not excuse a
+// PyPI foo with a denied licence. Without an ecosystem it covers the name
+// only while one ecosystem has it.
+func TestLicenseExceptionIsScopedToItsEcosystem(t *testing.T) {
+	p, err := ParsePolicy([]byte(`
+deny: [GPL-3.0-only]
+exceptions:
+  - package: foo
+    ecosystem: npm
+    reason: owner confirmed the terms
+  - package: bar
+    reason: owner confirmed the terms
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := []Dependency{
+		{Name: "foo", Ecosystem: "npm"},
+		{Name: "foo", Ecosystem: "pypi"},
+		{Name: "bar", Ecosystem: "npm"},
+		{Name: "bar", Ecosystem: "cargo"},
+	}
+	found := []Result{{License: "GPL-3.0-only"}, {License: "GPL-3.0-only"}, {License: "GPL-3.0-only"}, {License: "GPL-3.0-only"}}
+	got := p.Evaluate(deps, found)
+	want := []Verdict{VerdictExcepted, VerdictDenied, VerdictDenied, VerdictDenied}
+	for i, f := range got {
+		if f.Verdict != want[i] {
+			t.Errorf("%s (%s): verdict %s, want %s (%s)", f.Name, f.Ecosystem, f.Verdict, want[i], f.Reason)
+		}
+	}
+	if !strings.Contains(got[2].Reason, "ecosystem") {
+		t.Errorf("an unscoped exception skipped for a shared name should say to add an ecosystem: %q", got[2].Reason)
+	}
+
+	// The same unscoped exception applies when only one ecosystem has bar.
+	got = p.Evaluate(deps[2:3], found[2:3])
+	if got[0].Verdict != VerdictExcepted {
+		t.Errorf("unscoped exception, one ecosystem: %+v", got[0])
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -31,8 +32,15 @@ func TestBuildReleaseCgoUsesOldGlibcBuilder(t *testing.T) {
 	if strings.Contains(wf, "CC=aarch64-linux-gnu-gcc") {
 		t.Error("the cgo arm64 build must not use the runner's newer-glibc cross compiler")
 	}
-	if !strings.Contains(repoFile(t, "scripts/release/manylinux-run.sh"), "manylinux2014") {
+	run := repoFile(t, "scripts/release/manylinux-run.sh")
+	if !strings.Contains(run, "manylinux2014") {
 		t.Error("manylinux-run.sh must build in a manylinux2014 image")
+	}
+	// The shipped _cgo binaries are compiled in these images: a floating tag
+	// would let a changed upstream image into a signed release unnoticed.
+	pinned := regexp.MustCompile(`image="quay\.io/pypa/manylinux2014_(x86_64|aarch64)(:[\w.-]+)?@sha256:[0-9a-f]{64}"`)
+	if n := len(pinned.FindAllString(run, -1)); n != 2 {
+		t.Errorf("manylinux-run.sh: want both images pinned by digest, found %d pinned", n)
 	}
 }
 

@@ -915,9 +915,9 @@ jobs:
           printf 'module smoke\n\ngo 1.22\n' > "$fixture/go.mod"
           chmod 644 "$fixture/main.go" "$fixture/go.mod"
           docker run --rm --user 12345:12345 "$img" version
-          # HOME is pointed at /tmp until the image's HOME is writable by any
-          # uid (card 12.34); the workspace fixture is world-writable.
-          docker run --rm --user 12345:12345 -e HOME=/tmp -v "$fixture:/workspace" "$img" init --index
+          # An arbitrary uid with the image's own HOME (/home/graphlume, mode
+          # 1777), as shipped; the workspace fixture is world-writable.
+          docker run --rm --user 12345:12345 -v "$fixture:/workspace" "$img" init --index
 
       - name: Build and Push
         id: build
@@ -1058,9 +1058,9 @@ jobs:
           printf 'module smoke\n\ngo 1.22\n' > "$fixture/go.mod"
           chmod 644 "$fixture/main.go" "$fixture/go.mod"
           docker run --rm --user 12345:12345 "$img" version
-          # HOME is pointed at /tmp until the image's HOME is writable by any
-          # uid (card 12.34); the workspace fixture is world-writable.
-          docker run --rm --user 12345:12345 -e HOME=/tmp -v "$fixture:/workspace" "$img" init --index
+          # An arbitrary uid with the image's own HOME (/home/graphlume, mode
+          # 1777), as shipped; the workspace fixture is world-writable.
+          docker run --rm --user 12345:12345 -v "$fixture:/workspace" "$img" init --index
 
       - name: Build and Push (full image)
         id: build

@@ -3966,7 +3966,7 @@ $ graphlume licenses --check
 THIRD_PARTY.md is current (147 modules)
 ```
 
-The policy file lists SPDX ids and the exceptions that accept one package. An exception without a `reason`, an unknown key and an id GraphLume cannot read are errors, so a typo never becomes an empty policy. `deny` wins over `review`, and `review` over `allow`. When `allow` is not empty, any other id is denied. For an `OR` expression the project may pick the branch it can accept; for `AND` it must accept both.
+The policy file lists SPDX ids and the exceptions that accept one package. An exception without a `reason`, an unknown key and an id GraphLume cannot read are errors, so a typo never becomes an empty policy. `deny` wins over `review`, and `review` over `allow`. When `allow` is not empty, any other id is denied. For an `OR` expression the project may pick the branch it can accept; for `AND` it must accept both. An exception may name an `ecosystem` (`go`, `npm`, `pypi`, `cargo`, ...) and a `version`. One without an `ecosystem` covers the package only while a single ecosystem among the dependencies has that name: when an npm `foo` and a PyPI `foo` are both declared, it covers neither, and the finding says to add the ecosystem.
 
 ```yaml
 allow: [MIT, Apache-2.0, BSD-3-Clause]
@@ -3974,6 +3974,7 @@ deny: [AGPL-3.0-only]
 review: [MPL-2.0]
 exceptions:
   - package: example.com/internal-fork
+    ecosystem: go
     reason: owner confirmed the terms
 ```
 

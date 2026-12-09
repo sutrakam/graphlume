@@ -48,8 +48,9 @@ const (
 // Rank returns the low-tier edges that cross languages or communities, best
 // candidates first. Communities come from the edges of every other tier, at
 // file level, so a guess is judged against what the stronger evidence says
-// about the same files. limit <= 0 returns all.
-func Rank(ctx context.Context, edges []Edge, limit int) ([]Suspect, error) {
+// about the same files. limit <= 0 returns all. total is how many candidates
+// there were before the limit, so a caller can say the list was cut.
+func Rank(ctx context.Context, edges []Edge, limit int) (suspects []Suspect, total int, err error) {
 	type pair struct{ a, b string }
 	strong := map[pair]int{}
 	seen := map[string]bool{}
@@ -86,7 +87,7 @@ func Rank(ctx context.Context, edges []Edge, limit int) ([]Suspect, error) {
 	if len(medges) > 0 {
 		as, err := cluster.Detect(ctx, metrics.NewGraph(nodes, medges), cluster.DefaultOptions())
 		if err != nil {
-			return nil, fmt.Errorf("suspect edges: %w", err)
+			return nil, 0, fmt.Errorf("suspect edges: %w", err)
 		}
 		for _, a := range as {
 			community[a.Key] = a.ClusterID
@@ -130,8 +131,9 @@ func Rank(ctx context.Context, edges []Edge, limit int) ([]Suspect, error) {
 		}
 		return a.DstFile < b.DstFile
 	})
+	total = len(out)
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
-	return out, nil
+	return out, total, nil
 }

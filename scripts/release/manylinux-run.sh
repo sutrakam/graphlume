@@ -14,9 +14,13 @@ arch="${1:?usage: manylinux-run.sh <amd64|arm64> VAR=value... <command> [args...
 shift
 [ "$#" -gt 0 ] || { echo "manylinux-run.sh: no command" >&2; exit 2; }
 
+# The images are pinned by digest (the dated tag is for a reader): the shipped
+# _cgo binaries are compiled in them, so a signed release must not pick up
+# whatever the upstream tag points at that day. To move to a newer image, read
+# the digest of a dated tag for each arch from the registry and update both.
 case "$arch" in
-  amd64) image="quay.io/pypa/manylinux2014_x86_64"; platform="linux/amd64" ;;
-  arm64) image="quay.io/pypa/manylinux2014_aarch64"; platform="linux/arm64" ;;
+  amd64) image="quay.io/pypa/manylinux2014_x86_64:2026.12.09-1@sha256:cc6823d5b35a317f75c55431a036eb74dbf8b1e2d1bcdc46da5a6d3033e61e9c"; platform="linux/amd64" ;;
+  arm64) image="quay.io/pypa/manylinux2014_aarch64:2026.12.09-1@sha256:0cc97fd7dd03b7cc3165d195da5740db842514d4759238b9c33bafefd27529f5"; platform="linux/arm64" ;;
   *) echo "unsupported arch: $arch" >&2; exit 2 ;;
 esac
 

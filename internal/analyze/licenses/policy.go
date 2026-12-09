@@ -17,8 +17,14 @@ import (
 //	review: [MPL-2.0]             # needs a person's decision
 //	exceptions:
 //	  - package: example.com/x
+//	    ecosystem: go             # optional; see below
 //	    version: v1.2.3           # optional; any version when absent
 //	    reason: why this one is accepted
+//
+// An exception with an ecosystem covers the package in that ecosystem only.
+// One without covers the name while a single ecosystem among the dependencies
+// has it; when two do (an npm foo and a PyPI foo), it covers neither, because
+// it cannot say which one was meant.
 //
 // deny wins over review, review over allow. A licence that is not found, or is
 // not an SPDX expression GraphLume recognises, is never silently allowed: it
@@ -32,9 +38,10 @@ type Policy struct {
 
 // Exception accepts one package whatever its licence says.
 type Exception struct {
-	Package string `yaml:"package"`
-	Version string `yaml:"version"`
-	Reason  string `yaml:"reason"`
+	Package   string `yaml:"package"`
+	Ecosystem string `yaml:"ecosystem"`
+	Version   string `yaml:"version"`
+	Reason    string `yaml:"reason"`
 }
 
 // Verdict is the gate's decision for one dependency.
@@ -103,39 +110,54 @@ func ParsePolicy(data []byte) (*Policy, error) {
 // Evaluate gives every dependency a verdict. found[i] is the licence of deps[i].
 func (p *Policy) Evaluate(deps []Dependency, found []Result) []Finding {
 	allow, deny, review := idSet(p.Allow), idSet(p.Deny), idSet(p.Review)
+	ecosystems := map[string]map[string]bool{}
+	for _, d := range deps {
+		if ecosystems[d.Name] == nil {
+			ecosystems[d.Name] = map[string]bool{}
+		}
+		ecosystems[d.Name][strings.ToLower(d.Ecosystem)] = true
+	}
 	out := make([]Finding, 0, len(deps))
 	for i, d := range deps {
-		r := found[i]
-		f := Finding{Name: d.Name, Version: d.Version, Ecosystem: d.Ecosystem, License: r.License}
-		if e := p.exception(d); e != nil {
-			f.Verdict, f.Reason = VerdictExcepted, "exception: "+e.Reason
-			out = append(out, f)
-			continue
-		}
-		expr := NormalizeExpression(r.License)
-		if expr == "" || strings.EqualFold(r.License, "unknown") {
-			f.Verdict = VerdictReview
-			f.Reason = "licence unknown, a person must decide"
-			if r.Reason != "" {
-				f.Reason += " (" + r.Reason + ")"
-			} else if r.Declared != "" {
-				f.Reason += " (declared as " + r.Declared + ")"
-			}
-			out = append(out, f)
-			continue
-		}
-		toks := strings.Fields(strings.ReplaceAll(strings.ReplaceAll(expr, "(", " ( "), ")", " ) "))
-		ev := exprEval{toks: toks, allow: allow, deny: deny, review: review}
-		f.Verdict, f.Reason = ev.parseOr()
-		if f.Verdict == VerdictAllowed {
-			f.Reason = "on the allow list"
-			if len(allow) == 0 {
-				f.Reason = "no rule against it"
-			}
+		e, ambiguous := p.exception(d, len(ecosystems[d.Name]) > 1)
+		f := judge(d, found[i], e, allow, deny, review)
+		if ambiguous && f.Verdict != VerdictAllowed {
+			f.Reason += fmt.Sprintf("; the exception for %s names no ecosystem and more than one ecosystem has that name, so it is not applied (add ecosystem: %s to it)", d.Name, d.Ecosystem)
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// judge is one dependency's verdict: its exception when one applies (e), else
+// its licence against the lists.
+func judge(d Dependency, r Result, e *Exception, allow, deny, review map[string]bool) Finding {
+	f := Finding{Name: d.Name, Version: d.Version, Ecosystem: d.Ecosystem, License: r.License}
+	if e != nil {
+		f.Verdict, f.Reason = VerdictExcepted, "exception: "+e.Reason
+		return f
+	}
+	expr := NormalizeExpression(r.License)
+	if expr == "" || strings.EqualFold(r.License, "unknown") {
+		f.Verdict = VerdictReview
+		f.Reason = "licence unknown, a person must decide"
+		if r.Reason != "" {
+			f.Reason += " (" + r.Reason + ")"
+		} else if r.Declared != "" {
+			f.Reason += " (declared as " + r.Declared + ")"
+		}
+		return f
+	}
+	toks := strings.Fields(strings.ReplaceAll(strings.ReplaceAll(expr, "(", " ( "), ")", " ) "))
+	ev := exprEval{toks: toks, allow: allow, deny: deny, review: review}
+	f.Verdict, f.Reason = ev.parseOr()
+	if f.Verdict == VerdictAllowed {
+		f.Reason = "on the allow list"
+		if len(allow) == 0 {
+			f.Reason = "no rule against it"
+		}
+	}
+	return f
 }
 
 // HasFailures reports whether any finding stops the gate: a denied licence, or
@@ -149,14 +171,28 @@ func HasFailures(fs []Finding) bool {
 	return false
 }
 
-func (p *Policy) exception(d Dependency) *Exception {
+// exception is the exception that covers d, if any. shared is true when more
+// than one ecosystem among the dependencies has d's name; an exception that
+// names no ecosystem then covers none of them, and ambiguous reports that one
+// was passed over for that reason.
+func (p *Policy) exception(d Dependency, shared bool) (match *Exception, ambiguous bool) {
 	for i := range p.Exceptions {
 		e := &p.Exceptions[i]
-		if e.Package == d.Name && (e.Version == "" || e.Version == d.Version) {
-			return e
+		if e.Package != d.Name || (e.Version != "" && e.Version != d.Version) {
+			continue
+		}
+		switch {
+		case e.Ecosystem != "":
+			if strings.EqualFold(e.Ecosystem, d.Ecosystem) {
+				return e, false
+			}
+		case shared:
+			ambiguous = true
+		default:
+			return e, false
 		}
 	}
-	return nil
+	return nil, ambiguous
 }
 
 func idSet(ids []string) map[string]bool {

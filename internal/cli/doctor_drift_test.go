@@ -4,10 +4,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze/suspect"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 func driftCount(m map[string][]string) int {
@@ -145,5 +148,91 @@ func TestDoctorSuspectEdgesReportsAndIsQuiet(t *testing.T) {
 	}
 	if !strings.Contains(out, "No suspect edges") {
 		t.Fatalf("single-language repo should have none: %s", out)
+	}
+}
+
+// TestDriftCleanBuildIsNonInteractive: at a terminal the clean build must not
+// start the guided indexer setup (it would read the user's keystrokes while
+// its prompts go nowhere) nor hand compiler indexers to a background process
+// in a directory that is deleted on return.
+func TestDriftCleanBuildIsNonInteractive(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc a() { b() }\nfunc b() {}\n"})
+	if out, err := run(t, root, "init", "--index"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	prevTTY, prevCI, prevRunner := setupInteractive, inCIOrContainer, newSetupRunner
+	t.Cleanup(func() { setupInteractive, inCIOrContainer, newSetupRunner = prevTTY, prevCI, prevRunner })
+	setupInteractive = func() bool { return true }
+	inCIOrContainer = func() bool { return false }
+	t.Setenv("GRAPHLUME_ENRICH", "background")
+	guided := false
+	// Init's plain hints use the same runner; only a call from the guided
+	// setup counts.
+	newSetupRunner = func() setupRunner {
+		if strings.Contains(string(debug.Stack()), "runGuidedSetup") {
+			guided = true
+		}
+		return prevRunner()
+	}
+	rep, err := auditDrift(t.Context(), root, filepath.Join(root, IndexDir, IndexFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if guided {
+		t.Fatal("the clean build started the guided indexer setup at a terminal")
+	}
+	if rep.drifted() {
+		t.Fatalf("fresh index drifted: %+v", rep)
+	}
+}
+
+// TestDriftIgnoresCompilerOnlyEdges: the clean build runs no external
+// compiler indexer, so an edge only one proved is not reported as stale.
+func TestDriftIgnoresCompilerOnlyEdges(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc a() {}\nfunc b() {}\n"})
+	if out, err := run(t, root, "init", "--index"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	dbPath := filepath.Join(root, IndexDir, IndexFile)
+	db, err := store.Open(t.Context(), store.Options{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `
+INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, source)
+SELECT r.id, s.id, d.id, 'CALLS', 'exact', 'compiler'
+FROM index_runs r, symbols s, symbols d
+WHERE r.committed = 1 AND s.index_run_id = r.id AND d.index_run_id = r.id AND s.name = 'a' AND d.name = 'b'`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	rep, err := auditDrift(t.Context(), root, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.drifted() {
+		t.Fatalf("a compiler-only edge was reported as drift: %+v", rep)
+	}
+}
+
+func TestSuspectReportSaysWhenCut(t *testing.T) {
+	var in []suspect.Edge
+	for i := 0; i < 3; i++ {
+		in = append(in, suspect.Edge{Kind: "CALLS", Confidence: "low", Src: "a.go::A", Dst: "b.py::B",
+			SrcFile: "a.go", DstFile: "b.py", SrcLang: "go", DstLang: "python", Line: i + 1})
+	}
+	rep, err := rankSuspects(t.Context(), in, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Suspects) != 2 || rep.Total != 3 || !rep.Truncated {
+		t.Fatalf("want 2 of 3, truncated: %+v", rep)
+	}
+	var buf strings.Builder
+	writeSuspectReport(&buf, rep)
+	if !strings.HasPrefix(buf.String(), "INCOMPLETE: the top 2 of 3 ") {
+		t.Fatalf("text report hides the cut: %s", buf.String())
 	}
 }

@@ -24,9 +24,17 @@ $ProgressPreference = "SilentlyContinue"
 $repo = "sutrakam/graphlume"
 # Where releases are fetched from. GRAPHLUME_INSTALL_HOST exists so the
 # installer's own tests can point it at a local release server; the checksum
-# and provenance checks below are unchanged by it.
+# and provenance checks below are unchanged by it. It accepts a loopback
+# address only: SHA256SUMS comes from the same host as the archive, so a
+# remote override would be trusted on its own say-so.
 $gitHost = "https://github.com"
-if ($env:GRAPHLUME_INSTALL_HOST) { $gitHost = $env:GRAPHLUME_INSTALL_HOST.TrimEnd('/') }
+if ($env:GRAPHLUME_INSTALL_HOST) {
+    $override = $null
+    if (-not [Uri]::TryCreate($env:GRAPHLUME_INSTALL_HOST.TrimEnd('/'), [UriKind]::Absolute, [ref]$override) -or -not $override.IsLoopback) {
+        throw "GRAPHLUME_INSTALL_HOST must be a loopback address (it is for the installer's own tests); unset it to install from github.com"
+    }
+    $gitHost = $env:GRAPHLUME_INSTALL_HOST.TrimEnd('/')
+}
 
 # Get-Release <url> <file>: up to four attempts, so one dropped connection does
 # not end the install. Invoke-WebRequest in Windows PowerShell 5.1 cannot
@@ -270,12 +278,12 @@ try {
     }
     # An upgrade while `graphlume serve` or `watch` runs: Windows will not let
     # a running exe be overwritten, but it lets it be renamed. Move the old one
-    # aside, copy the new one in, and sweep the *.old files on the next run,
-    # once the process that held them has exited.
+    # aside, copy the new one in, and remove that graphlume.exe.old on the
+    # next run, once the process that held it has exited. Nothing else in
+    # -Dir is touched: it may be a directory shared with other programs.
     $dest = Join-Path $Dir "graphlume.exe"
     $aside = "$dest.old"
-    Get-ChildItem -Path $Dir -Filter "*.old" -ErrorAction SilentlyContinue |
-        Remove-Item -Force -ErrorAction SilentlyContinue
+    Remove-Item -Force $aside -ErrorAction SilentlyContinue
     if (Test-Path $dest) {
         Move-Item -Path $dest -Destination $aside -Force
     }

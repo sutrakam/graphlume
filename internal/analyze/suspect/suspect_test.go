@@ -25,11 +25,11 @@ func TestSuspectEdgesCrossLanguage(t *testing.T) {
 		edge("CALLS", "low", "a.go", "go", "b.go", "go"),        // same language, same community: not suspect
 		edge("CALLS", "medium", "b.go", "go", "y.py", "python"), // not low tier: ignored
 	)
-	got, err := Rank(t.Context(), in, 0)
+	got, total, err := Rank(t.Context(), in, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 {
+	if len(got) != 1 || total != 1 {
 		t.Fatalf("want exactly the cross-language low edge, got %+v", got)
 	}
 	s := got[0]
@@ -54,11 +54,14 @@ func TestSuspectEdgesRankedAndLimited(t *testing.T) {
 	in = append(in,
 		edge("CALLS", "low", "a.go", "go", "c.go", "go"), // community only
 		edge("CALLS", "low", "a.go", "go", "q.py", "python"))
-	got, err := Rank(t.Context(), in, 1)
+	got, total, err := Rank(t.Context(), in, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].Edge.DstFile != "q.py" {
 		t.Fatalf("cross-language edge should rank first and limit apply: %+v", got)
+	}
+	if total != 2 {
+		t.Fatalf("total counts every candidate before the limit, got %d", total)
 	}
 }

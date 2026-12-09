@@ -60,4 +60,13 @@ func TestDocsDockerExamplesHaveUser(t *testing.T) {
 	if !strings.Contains(string(d), "chmod 1777 /rootfs/tmp /rootfs/home/graphlume") {
 		t.Error("Dockerfile: /home/graphlume is not chmod 1777, so an arbitrary uid cannot write HOME")
 	}
+	// The release smoke test runs the image as an arbitrary uid as shipped: an
+	// overridden HOME would skip exactly the behaviour checked above.
+	rel, _ := os.ReadFile(filepath.Join(root, ".github", "workflows", "release.yml"))
+	if n := strings.Count(string(rel), "--user 12345:12345 -v"); n < 2 {
+		t.Errorf("release.yml: want both image smoke tests to run init as uid 12345 with the image's own HOME, found %d", n)
+	}
+	if strings.Contains(string(rel), "-e HOME=") {
+		t.Error("release.yml: an image smoke test overrides HOME, so the image's own HOME is never tested")
+	}
 }

@@ -69,6 +69,15 @@ exceptions:
 	if _, err := run(t, root, "licenses", "--policy", ".graphlume/licenses.yml"); err == nil {
 		t.Error("--policy needs --gate")
 	}
+	// The policy gate has no binary check, no JSON form and no --check: each
+	// is refused rather than silently skipped.
+	for _, extra := range [][]string{{"--binary", "graphlume"}, {"--json"}, {"--check"}} {
+		args := append([]string{"licenses", "--gate", "--policy", ".graphlume/licenses.yml"}, extra...)
+		out, err := run(t, root, args...)
+		if err == nil || !strings.Contains(err.Error()+out, extra[0]) {
+			t.Errorf("%v: want a refusal naming %s, got %v\n%s", args, extra[0], err, out)
+		}
+	}
 }
 
 func TestLicenseNoticeFile(t *testing.T) {

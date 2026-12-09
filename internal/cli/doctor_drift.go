@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // driftReport is what doctor --drift found: edges (source, target, kind) a
@@ -101,27 +103,25 @@ func copyRegular(src, dst string) error {
 }
 
 // edgeTriples reads the distinct (source, target, kind) triples of the
-// committed run, naming each end by file and fully qualified name.
+// committed run, naming each end by store.EdgeEnd.Key. An edge only a compiler
+// indexer produced is left out on both sides: the clean build runs no external
+// compiler indexer (it must not spawn one, and would take as long as the
+// indexer does), so it could never have one, and comparing them would report
+// every compiler-proven edge of the live index as stale. A resolver edge a
+// compiler upgraded stays in: the triple ignores confidence.
 func edgeTriples(ctx context.Context, db *sql.DB) (map[string]string, error) {
-	rows, err := db.QueryContext(ctx, `
-SELECT DISTINCT e.kind, sf.path || '::' || s.fqn, df.path || '::' || d.fqn
-FROM edges e
-JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
-JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
-WHERE e.index_run_id = (SELECT id FROM index_runs WHERE committed = 1)`)
+	rows, err := store.CommittedEdges(ctx, db)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
 	out := map[string]string{}
-	for rows.Next() {
-		var kind, src, dst string
-		if err := rows.Scan(&kind, &src, &dst); err != nil {
-			return nil, err
+	for _, r := range rows {
+		if r.CompilerOnly() {
+			continue
 		}
-		out[kind+"\x00"+src+" -> "+dst] = kind
+		out[r.Kind+"\x00"+r.Src.Key()+" -> "+r.Dst.Key()] = r.Kind
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // auditDrift snapshots the working tree under root, builds it clean in a
@@ -136,10 +136,17 @@ func auditDrift(ctx context.Context, root, dbPath string) (driftReport, error) {
 	if err := snapshotTree(ctx, root, tmp); err != nil {
 		return rep, fmt.Errorf("snapshot the working tree: %w", err)
 	}
-	clean := NewRoot()
+	// The clean build must never talk to the user's terminal or leave work
+	// behind in the temporary project it deletes: --json and an empty stdin
+	// keep init from starting the guided indexer setup (which would read the
+	// terminal while its prompts go nowhere), and noExternalCompilers keeps
+	// resolve from running, or handing to a detached background process, any
+	// out-of-process compiler indexer.
+	clean := newRoot(&Global{noExternalCompilers: true})
+	clean.SetIn(strings.NewReader(""))
 	clean.SetOut(io.Discard)
 	clean.SetErr(io.Discard)
-	clean.SetArgs([]string{"--project", tmp, "--quiet", "init", "--index"})
+	clean.SetArgs([]string{"--project", tmp, "--quiet", "--json", "init", "--index"})
 	if err := clean.ExecuteContext(ctx); err != nil {
 		return rep, fmt.Errorf("clean build: %w", err)
 	}
@@ -186,7 +193,7 @@ func (r driftReport) drifted() bool { return len(r.Missing)+len(r.Stale) > 0 }
 
 func writeDriftReport(out io.Writer, r driftReport) {
 	if !r.drifted() {
-		_, _ = fmt.Fprintf(out, "No drift: the live index has all %d edges a clean build of the working tree produces, and no others.\n", r.Compared)
+		_, _ = fmt.Fprintf(out, "No drift: the live index has all %d edges a clean build of the working tree produces, and no others (edges only a compiler indexer proved are not compared).\n", r.Compared)
 		return
 	}
 	for _, sec := range []struct {

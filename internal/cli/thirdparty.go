@@ -409,6 +409,18 @@ downloaded and no package manager is run. A licence not found locally is
 				return fmt.Errorf("%w: --notice cannot be combined with --gate or --check", errInvalidArgument)
 			}
 			if gate && policy != "" {
+				// The policy gate reads the project's declared dependencies
+				// and prints text: a binary check, JSON and --check belong to
+				// GraphLume's own inventory gate, and are refused rather than
+				// silently skipped.
+				switch {
+				case len(binaries) > 0:
+					return fmt.Errorf("%w: --binary cannot be combined with --policy; it checks GraphLume's own inventory", errInvalidArgument)
+				case g.JSON:
+					return fmt.Errorf("%w: --json cannot be combined with --gate --policy; the policy gate prints text", errInvalidArgument)
+				case check:
+					return fmt.Errorf("%w: --check cannot be combined with --policy; --gate --policy already only checks", errInvalidArgument)
+				}
 				return licenseGate(cmd, g, policy)
 			}
 			if notice {

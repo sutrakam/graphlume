@@ -5,6 +5,7 @@ package accuracy
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -55,23 +56,27 @@ func IndexEdges(ctx context.Context, dir string) ([]Edge, error) {
 	if _, err := pipeline.Resolve(ctx, reg, run.ID, pipeline.ResolveOptions{}); err != nil {
 		return nil, fmt.Errorf("resolve: %w", err)
 	}
-	rows, err := db.QueryContext(ctx, `
-		SELECT e.kind, sf.path, s.name, df.path, d.name, e.confidence
-		FROM edges e
-		JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
-		JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
-		ORDER BY 1,2,3,4,5`)
+	// The same committed-run edge read doctor --drift and --suspect-edges
+	// use; the corpus names an end by file and short name, not by the
+	// fully qualified name store.EdgeEnd.Key gives.
+	rows, err := store.CommittedEdges(ctx, db.DB)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []Edge
-	for rows.Next() {
-		var k, sp, sn, dp, dn, c string
-		if err := rows.Scan(&k, &sp, &sn, &dp, &dn, &c); err != nil {
-			return nil, err
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		ka := [5]string{a.Kind, a.Src.Path, a.Src.Name, a.Dst.Path, a.Dst.Name}
+		kb := [5]string{b.Kind, b.Src.Path, b.Src.Name, b.Dst.Path, b.Dst.Name}
+		for n := range ka {
+			if ka[n] != kb[n] {
+				return ka[n] < kb[n]
+			}
 		}
-		out = append(out, Edge{k, sp + ":" + sn, dp + ":" + dn, c})
+		return false
+	})
+	out := make([]Edge, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Edge{r.Kind, r.Src.Path + ":" + r.Src.Name, r.Dst.Path + ":" + r.Dst.Name, r.Confidence})
 	}
-	return out, rows.Err()
+	return out, nil
 }

@@ -105,9 +105,13 @@ Describe "install.ps1" -Skip:(-not $script:onWindows) {
             Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
             $running.WaitForExit(5000) | Out-Null
         }
-        # The next run sweeps the leftover.
+        # The next run sweeps the leftover, and only that: -Dir may be a shared
+        # directory holding other programs' *.old files.
+        $other = Join-Path $d 'notes.old'
+        Set-Content -Path $other -Value 'not ours'
         $null = Install-Graphlume $d @('-Version', $script:tag)
         Test-Path "$exe.old" | Should -BeFalse
+        Test-Path $other | Should -BeTrue
     }
 
     It "full installs pack" {

@@ -489,7 +489,31 @@ func TestActionInstallsRequestedVersionAndSupportsWindows(t *testing.T) {
 	if !strings.Contains(raw, "runner.os != 'Windows'") || !strings.Contains(raw, "runner.os == 'Windows'") {
 		t.Error("the install steps are not split by runner.os")
 	}
-	if !strings.Contains(raw, `grep -q "^graphlume ${want}[ -]"`) {
+	// A release binary prints its tag, "graphlume v1.1.0 (commit ...)", so the
+	// pattern takes an optional v; dots are literal.
+	const bashCheck = `grep -Eq "^graphlume v?${want//./\\.}[ -]"`
+	if !strings.Contains(raw, bashCheck) {
 		t.Error("an existing binary is used without comparing its version to the requested one")
+	}
+	if !strings.Contains(raw, `-match "^graphlume v?$([regex]::Escape($want))[ -]"`) {
+		t.Error("the pwsh branch does not accept the v a release binary prints")
+	}
+	if _, err := exec.LookPath("bash"); err == nil {
+		for _, c := range []struct {
+			printed string
+			reuse   bool
+		}{
+			{"graphlume v1.1.0 (commit abc, built x)", true},
+			{"graphlume 1.1.0-dev (commit abc)", true},
+			{"graphlume v1.1.01 (commit abc)", false},
+			{"graphlume v1x1x0 (commit abc)", false},
+		} {
+			script := `want="${VERSION#v}"; printf '%s\n' "$PRINTED" | ` + bashCheck
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Env = append(os.Environ(), "VERSION=v1.1.0", "PRINTED="+c.printed)
+			if got := cmd.Run() == nil; got != c.reuse {
+				t.Errorf("%q: reuse = %v, want %v", c.printed, got, c.reuse)
+			}
+		}
 	}
 }

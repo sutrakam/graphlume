@@ -1138,9 +1138,13 @@ func TestInstallPS1UpgradesAroundARunningExe(t *testing.T) {
 	if rename < 0 {
 		t.Fatal("install.ps1 never renames the running exe to graphlume.exe.old")
 	}
-	sweep := strings.Index(src, `-Filter "*.old"`)
-	if sweep < 0 {
-		t.Fatal("install.ps1 does not delete *.old leftovers from a previous upgrade")
+	if !strings.Contains(src, "Remove-Item -Force $aside") {
+		t.Fatal("install.ps1 does not delete the graphlume.exe.old a previous upgrade left")
+	}
+	// -Dir is the user's choice (C:\tools, say): a sweep of every *.old there
+	// would delete other programs' files.
+	if strings.Contains(src, `-Filter "*.old"`) {
+		t.Error("install.ps1 deletes every *.old file in the install directory, not just its own")
 	}
 	copyAt := strings.Index(src, `Copy-Item -Path $src`)
 	if copyAt < 0 {
@@ -1210,6 +1214,11 @@ func TestInstallPS1PesterCoversTheInstaller(t *testing.T) {
 	ps := repoFile(t, "install.ps1")
 	if !strings.Contains(ps, `$env:GRAPHLUME_INSTALL_HOST`) {
 		t.Error("install.ps1 has no GRAPHLUME_INSTALL_HOST hook, so a test cannot point it at a local release server")
+	}
+	// The hook is for the installer's own tests: confined to loopback, it
+	// cannot send a real install, checksums included, to another host.
+	if !strings.Contains(ps, ".IsLoopback") {
+		t.Error("install.ps1 lets GRAPHLUME_INSTALL_HOST point downloads at any host, not just loopback")
 	}
 	if strings.Count(ps, `$gitHost`) < 3 {
 		t.Error("install.ps1 must build both the releases/latest URL and the download base from $gitHost")
