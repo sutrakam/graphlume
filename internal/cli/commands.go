@@ -1080,6 +1080,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var size bool
 	var engine bool
 	var drift bool
+	var suspectEdges bool
 	var locks bool
 	var claude bool
 	var bundle bool
@@ -1119,6 +1120,10 @@ recorded size.
 --offline answers one question: can this machine index this repository with
 full compiler proof and no network? It lists what is missing (an indexer,
 Node, module dependencies) and how to bring it on a pack.
+
+--suspect-edges lists the low-confidence edges that cross languages or
+communities, each with its reasons, ranked for review. It reads the index and
+changes nothing.
 
 --verify-index runs the graph invariant gate: dangling edges, orphaned
 symbols, and edges claiming compiler certainty without compiler evidence.
@@ -1201,6 +1206,17 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				if !rep.DigestsEqual {
 					return fmt.Errorf("the v2 engine left a different graph than v1 (%s vs %s)", rep.DigestV2, rep.DigestV1)
 				}
+				return nil
+			}
+			if suspectEdges {
+				rep, err := auditSuspectEdges(cmd.Context(), g.DBPath())
+				if err != nil {
+					return err
+				}
+				if g.JSON {
+					return emitJSON(cmd.OutOrStdout(), rep)
+				}
+				writeSuspectReport(cmd.OutOrStdout(), rep)
 				return nil
 			}
 			if drift {
@@ -1410,6 +1426,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&locks, "locks", false, "report who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck")
 	cmd.Flags().BoolVar(&claude, "claude", false, "check only how Claude Code is set up to use GraphLume: status line, MCP registration, tool list, cache plugins and the PreToolUse hook; reads files, sends nothing")
 	cmd.Flags().BoolVar(&engine, "engine", false, "run the v1 and v2 incremental engines on copies of the index and compare them")
+	cmd.Flags().BoolVar(&suspectEdges, "suspect-edges", false, "list low-confidence edges that cross languages or communities, with the reasons, most suspect first (a review aid; changes nothing)")
 	cmd.Flags().BoolVar(&drift, "drift", false, "build a snapshot of the working tree clean and compare its edges with this index: missing and stale per kind; exit 1 on drift")
 	cmd.Flags().BoolVar(&offline, "offline", false, "say whether this machine can index this repository with full compiler proof and no network, and what is missing; reads files, sends nothing")
 	cmd.Flags().BoolVar(&verifyToolchains, "verify-toolchains", false, "re-hash every file of the full edition's shipped toolchains against the digests recorded when it was built; reads files, sends nothing")

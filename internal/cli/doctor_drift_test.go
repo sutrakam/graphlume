@@ -132,3 +132,18 @@ func TestDriftSnapshotCopiesOnlyIndexedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorSuspectEdgesReportsAndIsQuiet(t *testing.T) {
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc a() { b() }\nfunc b() {}\n"})
+	if out, err := run(t, root, "init", "--index"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	out, err := run(t, root, "doctor", "--suspect-edges")
+	if err != nil {
+		t.Fatalf("doctor --suspect-edges: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "No suspect edges") {
+		t.Fatalf("single-language repo should have none: %s", out)
+	}
+}
