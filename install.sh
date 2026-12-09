@@ -12,11 +12,14 @@ INSTALL_DIR="${HOME}/.local/bin"
 VERSION="latest"
 FULL=0
 MODIFY_PATH=1
+UNINSTALL=0
+PURGE=0
 REQUIRE_PROVENANCE="${GRAPHLUME_REQUIRE_PROVENANCE:-0}"
 
 usage() {
   cat <<'USAGE'
 Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--no-modify-path] [--require-provenance]
+       install.sh --uninstall [--dir <path>] [--purge]
 
   --dir                 install location (default: ~/.local/bin)
   --version             release tag such as v1.1.0 (default: latest)
@@ -32,6 +35,11 @@ Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--no-modify-path] [
   --require-provenance  fail unless the signature (cosign) or the build
                         provenance (gh 2.67+, signed in) was verified;
                         GRAPHLUME_REQUIRE_PROVENANCE=1 does the same
+  --uninstall           remove the binary from --dir, the Git hooks it wrote
+                        (graphlume hooks remove --all) and the PATH lines this
+                        installer added to your shell rc files; ~/.graphlume
+                        (indexes, settings) is kept
+  --purge               with --uninstall, also delete ~/.graphlume
 USAGE
 }
 
@@ -44,10 +52,52 @@ while [ $# -gt 0 ]; do
     --full) FULL=1; shift ;;
     --no-modify-path) MODIFY_PATH=0; shift ;;
     --require-provenance) REQUIRE_PROVENANCE=1; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    --purge) PURGE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
   esac
 done
+
+if [ "$PURGE" = 1 ] && [ "$UNINSTALL" != 1 ]; then
+  echo "error: --purge only goes with --uninstall" >&2
+  exit 2
+fi
+
+# --uninstall undoes what this installer did, and nothing else: the Git hooks
+# GraphLume wrote (asked of the binary itself, before it is removed), the
+# binary, and the PATH lines marked "added by the GraphLume installer" (that
+# comment and the line after it, when that line names the install directory).
+# ~/.graphlume holds indexes and settings the user may want back, so it stays
+# unless --purge is given.
+if [ "$UNINSTALL" = 1 ]; then
+  bin="${INSTALL_DIR}/graphlume"
+  if [ -x "$bin" ]; then
+    "$bin" hooks remove --all || echo "warning: could not remove the Git hooks with ${bin} hooks remove --all; in each repository, run: graphlume hooks uninstall" >&2
+    rm -f "$bin"
+    echo "removed ${bin}"
+  else
+    echo "no graphlume at ${bin}; nothing to remove there (use --dir if it is elsewhere)"
+  fi
+  for rc in "${ZDOTDIR:-$HOME}/.zshrc" "${HOME}/.zshrc" "${HOME}/.bashrc" "${HOME}/.bash_profile" "${HOME}/.profile" "${HOME}/.config/fish/config.fish"; do
+    [ -f "$rc" ] && grep -qF '# added by the GraphLume installer' "$rc" 2>/dev/null || continue
+    tmprc="${rc}.graphlume-uninstall.$$"
+    awk -v dir="$INSTALL_DIR" '
+      $0 == "# added by the GraphLume installer" { held = 1; next }
+      held && index($0, dir) { held = 0; next }
+      { held = 0; print }
+    ' "$rc" > "$tmprc" && cat "$tmprc" > "$rc"
+    rm -f "$tmprc"
+    echo "removed the installer's PATH line from ${rc}"
+  done
+  if [ "$PURGE" = 1 ]; then
+    rm -rf "${HOME}/.graphlume"
+    echo "removed ${HOME}/.graphlume"
+  elif [ -d "${HOME}/.graphlume" ]; then
+    echo "kept ${HOME}/.graphlume (indexes and settings); --purge deletes it"
+  fi
+  exit 0
+fi
 
 for tool in tar awk; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool is required" >&2; exit 1; }

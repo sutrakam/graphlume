@@ -944,3 +944,77 @@ func TestInstallShWgetFallback(t *testing.T) {
 		t.Errorf("the message does not name curl or wget:\n%s", out)
 	}
 }
+
+// install.sh --uninstall removes the binary, asks it to remove its hooks, and
+// takes out the PATH lines the installer added; ~/.graphlume stays unless
+// --purge is given. A line the user wrote themselves is never touched.
+func TestInstallShUninstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "awk"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+
+	setup := func() (home, dir, log, rc string) {
+		home = t.TempDir()
+		dir = filepath.Join(home, "bin")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		log = filepath.Join(t.TempDir(), "calls.log")
+		if err := os.WriteFile(filepath.Join(dir, "graphlume"), []byte(standInBinary("v9.9.9")), 0o755); err != nil { //nolint:gosec // a stand-in executable
+			t.Fatal(err)
+		}
+		rc = filepath.Join(home, ".zshrc")
+		body := "export KEEP=1\n\n# added by the GraphLume installer\nexport PATH=\"" + dir + ":$PATH\"\n" +
+			"export PATH=\"" + dir + ":$PATH\" # mine\nexport AFTER=2\n"
+		if err := os.WriteFile(rc, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(home, ".graphlume"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return home, dir, log, rc
+	}
+	bin := t.TempDir()
+
+	home, dir, log, rc := setup()
+	out, err := runInstallSh(t, bin, []string{"HOME=" + home, "GRAPHLUME_STANDIN_LOG=" + log}, "--uninstall", "--dir", dir)
+	if err != nil {
+		t.Fatalf("--uninstall failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "graphlume")); !os.IsNotExist(err) {
+		t.Errorf("the binary is still installed: %v\n%s", err, out)
+	}
+	calls, _ := os.ReadFile(log) //nolint:gosec // the test's own file
+	if !strings.Contains(string(calls), "hooks remove --all") {
+		t.Errorf("the hooks were not removed through the binary; it was called with %q", calls)
+	}
+	got, _ := os.ReadFile(rc) //nolint:gosec // the test's own file
+	if strings.Contains(string(got), "added by the GraphLume installer") || strings.Count(string(got), dir) != 1 {
+		t.Errorf("the installer's PATH lines were not removed exactly:\n%s", got)
+	}
+	if !strings.Contains(string(got), "export KEEP=1") || !strings.Contains(string(got), "export AFTER=2") || !strings.Contains(string(got), "# mine") {
+		t.Errorf("--uninstall changed lines it did not write:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".graphlume")); err != nil {
+		t.Errorf("~/.graphlume was removed without --purge: %v", err)
+	}
+
+	// --purge also removes ~/.graphlume.
+	home, dir, log, _ = setup()
+	if out, err := runInstallSh(t, bin, []string{"HOME=" + home, "GRAPHLUME_STANDIN_LOG=" + log}, "--uninstall", "--purge", "--dir", dir); err != nil {
+		t.Fatalf("--uninstall --purge failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".graphlume")); !os.IsNotExist(err) {
+		t.Errorf("~/.graphlume survived --purge: %v", err)
+	}
+
+	// --purge alone is a mistake, not an install.
+	if out, err := runInstallSh(t, bin, nil, "--purge"); err == nil || !strings.Contains(out, "--uninstall") {
+		t.Errorf("--purge without --uninstall was accepted: %v\n%s", err, out)
+	}
+}

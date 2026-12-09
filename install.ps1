@@ -7,7 +7,9 @@
 param(
     [string]$Dir = "$env:LOCALAPPDATA\Programs\graphlume",
     [string]$Version = "latest",
-    [switch]$RequireProvenance
+    [switch]$RequireProvenance,
+    [switch]$Uninstall,
+    [switch]$Purge
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,6 +55,41 @@ function Test-GhVersion([string]$Gh) {
         return ($maj -gt 2) -or ($maj -eq 2 -and $min -ge 67)
     }
     return $false
+}
+
+# -Uninstall undoes this installer and nothing else: the Git hooks GraphLume
+# wrote (asked of the binary itself, before it is removed), the binary, and
+# the install directory's entry in the user PATH. ~/.graphlume holds indexes
+# and settings, so it stays unless -Purge is given.
+if ($Purge -and -not $Uninstall) { throw "-Purge only goes with -Uninstall" }
+if ($Uninstall) {
+    $exe = Join-Path $Dir "graphlume.exe"
+    if (Test-Path $exe) {
+        & $exe hooks remove --all
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "could not remove the Git hooks with graphlume hooks remove --all; in each repository, run: graphlume hooks uninstall"
+        }
+        Remove-Item -Force $exe
+        Write-Host "removed $exe"
+    } else {
+        Write-Host "no graphlume.exe in $Dir; nothing to remove there (use -Dir if it is elsewhere)"
+    }
+    Remove-Item -Force (Join-Path $Dir "graphlume.exe.old") -ErrorAction SilentlyContinue
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ($userPath) {
+        $kept = @($userPath -split ';' | Where-Object { $_ -and $_ -ne $Dir })
+        [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "User")
+        Write-Host "removed $Dir from your user PATH"
+    }
+    $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+    $data = Join-Path $userHome ".graphlume"
+    if ($Purge) {
+        Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
+        Write-Host "removed $data"
+    } elseif (Test-Path $data) {
+        Write-Host "kept $data (indexes and settings); -Purge deletes it"
+    }
+    return
 }
 
 if ($Version -eq "latest") {
