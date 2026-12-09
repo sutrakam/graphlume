@@ -77,11 +77,12 @@ subcommands (`graphlume hooks --json`, `graphlume --json`) fails with
 script can tell "nothing found" from a match by the exit code alone.
 
 **Commands with text output only** refuse `--json` with `invalid_argument`
-rather than print text a script cannot parse: `migrate`, `clean`,
+rather than print text a script cannot parse: `migrate`,
 `uninstall`, `enrich wait`, `enrich stop`, `logs`, `indexers fix`,
 `statusline install`, `statusline remove`, `policy explain`, `install`,
 `report pr` (a Markdown comment), `bundle` (it writes a JSON file of its
-own) and `hook wrap`. Run them without
+own) and `hook wrap`. `clean` refuses it too, except for the two previews
+`--list` and `--dry-run`. Run them without
 `--json`. `ci check --json` prints the `--format json` report unless
 `--format` names another.
 
@@ -4897,13 +4898,13 @@ flags widen the scope:
 | `--processes` | only stop running `serve` and `watch` processes |
 | `--hooks` | only remove the git hooks |
 | `--self` | also remove the `graphlume` binary |
-| `--dry-run` | show every action, change nothing |
+| `--dry-run` | show every action, change nothing; with `--json`, print what it would do as one document (`dry_run`, `processes`, `agents`, `projects`, `global`) |
 | `-y`, `--yes` | do not ask for confirmation (`-f`, `--force` still works for one release, deprecated) |
 | `--explain` | describe every artifact GraphLume writes and how to recover it |
 | `--all-projects` | clean every registered project, and nothing machine-wide |
 | `--everything` | the same as `--all` |
 | `--target <id\|name\|dir>` | clean this registered project instead of the current one (repeatable) (a registered name given to `--project` still works for one release, deprecated) |
-| `--list` | list the registered projects and what GraphLume has in each |
+| `--list` | list the registered projects and what GraphLume has in each; with `--json`, print `{"projects": [...]}` |
 | `--only <parts>` | clean only these parts, comma-separated: `processes`, `claude`, `hooks`, `guidance`, `ignore`, `mcp`, `index`, `cache`, `registry` |
 | `--keep <parts>` | clean every part except these, comma-separated (the same names) |
 
@@ -4918,6 +4919,8 @@ lessons in `lessons.jsonl`. When there are any it asks `This removes N
 invariant(s) and M lesson(s). Continue? [y/N]`; with no terminal to ask on it
 refuses unless `--yes` is given. Save invariants first with
 `graphlume invariant export --out FILE`, or keep them with `--keep index`.
+
+A cleanup that changes things refuses `--json` (`invalid_argument`); only the two previews, `--list` and `--dry-run`, answer it.
 
 `uninstall` is `clean --everything`: it takes `--dry-run`, `--yes` and `--self`. A
 binary installed by Homebrew, Scoop or WinGet is left for that package manager

@@ -163,6 +163,7 @@ var jsonKeySkipped = map[string]string{
 	"indexers install":      "downloads indexers; its document is checked by TestIndexersInstallJSONKeys",
 	"events topic":          "the fixture has no event topic to name",
 	"setup":                 "writes agent configuration in the user's home directory",
+	"clean":                 "a --json refusal unless --list or --dry-run; both documents are checked by TestCleanListJSON and TestCleanDryRunJSON",
 }
 
 // jsonDataKeys are keys that are data rather than field names: they are

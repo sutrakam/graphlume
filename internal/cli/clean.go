@@ -45,9 +45,8 @@ func newCleanCmd(g *Global) *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:         "clean",
-		Annotations: map[string]string{textOnlyOutput: "true"},
-		Short:       "Clean GraphLume indexes, caches, processes, and agent configurations",
+		Use:   "clean",
+		Short: "Clean GraphLume indexes, caches, processes, and agent configurations",
 		Long: `Removes GraphLume artifacts, caches, background daemons, and agent integrations.
 
 WHERE (pick one; the default is the current project):
@@ -120,6 +119,15 @@ EXAMPLES:
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 
+			// --json answers a preview (--list, --dry-run) as one document; a
+			// cleanup that changes things prints text and refuses it.
+			asJSON := g.JSON || jsonFlag(cmd)
+			if asJSON && !list && !dryRun {
+				return fmt.Errorf("%w: '%s' prints text only and has no --json output unless it is a preview (--list or --dry-run); run it without --json", errInvalidArgument, cmd.CommandPath())
+			}
+			if asJSON && explain {
+				return fmt.Errorf("%w: '%s --explain' prints text only and has no --json output; run it without --json", errInvalidArgument, cmd.CommandPath())
+			}
 			if explain {
 				printCleanExplanation(out)
 				return nil
@@ -135,7 +143,19 @@ EXAMPLES:
 			root := g.Config().RepoRoot
 
 			if list {
+				if asJSON {
+					return printCleanListJSON(out, home)
+				}
 				return printCleanList(out, home)
+			}
+
+			// Under --json the text below is not printed; the dry run's
+			// findings are gathered into one document instead.
+			textOut := out
+			var doc *cleanPreview
+			if asJSON {
+				out = io.Discard
+				doc = &cleanPreview{DryRun: true, Processes: []int{}, Agents: []string{}, Projects: []projectResult{}, Global: []string{}}
 			}
 
 			parts, err := resolveParts(only, keep)
@@ -272,6 +292,9 @@ EXAMPLES:
 					g.Log().Warn("kill processes", "error", err)
 					stepFailures = append(stepFailures, "stop processes: "+err.Error())
 				}
+				if doc != nil {
+					doc.Processes = append(doc.Processes, pids...)
+				}
 				if len(pids) > 0 {
 					verb := "Terminated"
 					if dryRun {
@@ -296,6 +319,9 @@ EXAMPLES:
 					g.Log().Warn("clean agents", "error", err)
 					stepFailures = append(stepFailures, "unregister agents: "+err.Error())
 				}
+				if doc != nil {
+					doc.Agents = append(doc.Agents, agentActions...)
+				}
 				if len(agentActions) > 0 {
 					verb := "Unregistered"
 					if dryRun {
@@ -312,6 +338,15 @@ EXAMPLES:
 			failed := 0
 			for _, t := range targets {
 				res := runProject(t, home, parts, dryRun)
+				if doc != nil {
+					if res.Err != nil {
+						res.Error = res.Err.Error()
+					}
+					if res.Actions == nil {
+						res.Actions = []cleanAction{}
+					}
+					doc.Projects = append(doc.Projects, res)
+				}
 				switch {
 				case res.Skipped != "":
 					_, _ = fmt.Fprintf(out, infoMark(out)+" Skipping %s: %s.\n", t.Root, res.Skipped)
@@ -341,6 +376,9 @@ EXAMPLES:
 				if err != nil {
 					return fmt.Errorf("clean global state: %w", err)
 				}
+				if doc != nil {
+					doc.Global = append(doc.Global, globalActions...)
+				}
 				if len(globalActions) > 0 {
 					verb := "Removed"
 					if dryRun {
@@ -357,6 +395,9 @@ EXAMPLES:
 				if err != nil {
 					return fmt.Errorf("self-removal: %w", err)
 				}
+				if doc != nil {
+					doc.Binary = binaryPath
+				}
 				verb := "Removed"
 				if dryRun {
 					verb = "Would remove"
@@ -369,6 +410,14 @@ EXAMPLES:
 					infoMark(out), selfPM, packageManagerUninstall[selfPM])
 			}
 
+			if doc != nil {
+				doc.PackageManager = selfPM
+				doc.Failed = failed
+				doc.StepFailures = stepFailures
+				if err := emitJSON(textOut, doc); err != nil {
+					return err
+				}
+			}
 			if dryRun {
 				_, _ = fmt.Fprintln(out, "\nDry run complete. No files or processes were modified.")
 			} else {

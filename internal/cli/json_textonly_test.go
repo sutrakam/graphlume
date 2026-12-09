@@ -48,8 +48,9 @@ func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
 	walk(NewRoot())
 	// 14: report pr joined when the JSON key audit found it printing its
 	// Markdown comment under --json. 16: indexers bundle and stage, which
-	// printed prose under --json and were skipped by the key audit.
-	if marked != 16 {
+	// printed prose under --json and were skipped by the key audit. 15: clean
+	// answers --json for --list and --dry-run (it refuses a real cleanup).
+	if marked != 15 {
 		t.Errorf("%d commands marked text-only, want 16; update this test with the reason when the set changes", marked)
 	}
 }
