@@ -98,6 +98,79 @@ class MultirepoTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(a, ".graphlume")))
         self.assertEqual(open(os.path.join(a, "main.go")).read(), "package main\n\nfunc main() {}\n")
 
+    def run_list(self, d, lines, stub=STUB):
+        gl = os.path.join(d, "gl")
+        open(gl, "w").write(stub)
+        os.chmod(gl, 0o755)
+        lst = os.path.join(d, "repos.txt")
+        open(lst, "w").write("\n".join(lines) + "\n")
+        out = os.path.join(d, "out")
+        p = subprocess.run(["bash", self.SCRIPT, "--bin", gl, "--edits", "2", "--out", out, lst],
+                           capture_output=True, text=True)
+        doc = None
+        if p.returncode == 0:
+            doc = json.load(open(os.path.join(out, os.listdir(out)[0])))
+        return p, doc
+
+    def test_binary_built_for_another_arch_is_refused(self):
+        # A binary run under emulation would make every later native run look faster.
+        d = tempfile.mkdtemp()
+        a = self.git_repo(d, "ra")
+        stub = STUB.replace('echo "graphlume stub"', 'echo "graphlume dev (commit x, built y, linux/riscv64)"')
+        p, _ = self.run_list(d, [a], stub)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("riscv64", p.stderr)
+
+    def test_json_records_binary_and_host_arch(self):
+        d = tempfile.mkdtemp()
+        p, doc = self.run_list(d, [self.git_repo(d, "ra")])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(doc["binary_arch"], "unknown")  # the stub names no arch
+        self.assertIn(doc["host_arch"], ("arm64", "x86_64", "aarch64", "riscv64", "ppc64le", "s390x"))
+
+    def test_edit_kind_is_recorded_per_repo(self):
+        d = tempfile.mkdtemp()
+        rj, rt = self.git_repo(d, "rj"), self.git_repo(d, "rt")
+        open(os.path.join(rj, "A.java"), "w").write("class A {}\n")
+        open(os.path.join(rt, "notes.txt"), "w").write("x\n")
+        p, doc = self.run_list(d, [rj + " A.java", rt + " notes.txt", rj + " main.go"])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        got = [(r["edit_ext"], r["edit_kind"]) for r in doc["repos"]]
+        self.assertEqual(got, [("java", "definition"), ("txt", "comment"), ("go", "definition")])
+
+    def test_edit_file_outside_the_copy_is_refused(self):
+        d = tempfile.mkdtemp()
+        a = self.git_repo(d, "ra")
+        victim = os.path.join(d, "victim.go")
+        open(victim, "w").write("package v\n")
+        for entry in ("../victim.go", "sub/../../victim.go", victim):
+            p, _ = self.run_list(d, [a + " " + entry])
+            self.assertNotEqual(p.returncode, 0, entry)
+            self.assertEqual(open(victim).read(), "package v\n", entry)
+
+    def test_git_worktree_is_accepted_and_left_alone(self):
+        d = tempfile.mkdtemp()
+        a = self.git_repo(d, "ra")
+        wt = os.path.join(d, "wt")
+        subprocess.run(["git", "worktree", "add", "-q", wt], cwd=a, check=True)
+        gitdir = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=wt,
+                                capture_output=True, text=True, check=True).stdout.strip()
+        before = sorted(os.listdir(gitdir))
+        p, doc = self.run_list(d, [wt])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([r["repo"] for r in doc["repos"]], ["wt"])
+        self.assertEqual(sorted(os.listdir(gitdir)), before)
+        self.assertFalse(os.path.exists(os.path.join(wt, ".graphlume")))
+        self.assertEqual(open(os.path.join(wt, "main.go")).read(), "package main\n\nfunc main() {}\n")
+
+    def test_same_basename_gets_distinct_keys(self):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "x"))
+        os.makedirs(os.path.join(d, "y"))
+        p, doc = self.run_list(d, [self.git_repo(os.path.join(d, "x"), "ra"), self.git_repo(os.path.join(d, "y"), "ra")])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([r["repo"] for r in doc["repos"]], ["ra", "ra-2"])
+
     def test_missing_list_is_a_usage_error(self):
         p = subprocess.run(["bash", self.SCRIPT], capture_output=True, text=True)
         self.assertEqual(p.returncode, 2)
