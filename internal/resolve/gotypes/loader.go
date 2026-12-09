@@ -78,9 +78,9 @@ type Options struct {
 	// 1 is the serial path, the reference the concurrent one is proved
 	// against; 0 means GRAPHLUME_GOTYPES_WORKERS, else GOMAXPROCS.
 	workers int
-	// admit overrides the memory budget repository packages are admitted
-	// from (see admission.go); nil means the machine-wide one.
-	admit func(kind string, bytes uint64) (func(), error)
+	// adm overrides the admission repository packages are checked under
+	// (see admission.go); nil means one on the machine-wide budget.
+	adm *admission
 	// cacheLimit overrides the cache's size bound; tests use it.
 	cacheLimit int64
 	// ctxOverride adjusts the build contexts before anything is read. Tests
@@ -200,7 +200,10 @@ func newLoader(ctx context.Context, opts Options, root string, env func(string) 
 		report:    map[string]bool{},
 		allPath:   map[string]*unit{},
 		out:       newBuilder(),
-		adm:       newAdmission(opts.admit),
+		adm:       opts.adm,
+	}
+	if l.adm == nil {
+		l.adm = newAdmission(nil)
 	}
 	if len(opts.Overlay) > 0 {
 		l.overlay = make(map[string][]byte, len(opts.Overlay))

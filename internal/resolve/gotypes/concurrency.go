@@ -879,7 +879,7 @@ func (l *loader) runPhase(g *unitGraph, ph phase, workers int) {
 					files = append(append([]string(nil), u.srcFiles...), u.tstFiles...)
 				}
 				func() {
-					defer l.adm.acquire(l.estimate(files), func() bool { return l.ctx.Err() != nil })()
+					defer l.adm.acquire(l.ctx, l.estimate(files))()
 					if t%2 == 0 {
 						// Even with no files of its own: an importer may ask for
 						// it while its tests are checked, and must find it settled.

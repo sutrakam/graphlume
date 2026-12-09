@@ -1,10 +1,13 @@
 package gotypes
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/governor"
 )
@@ -64,19 +67,38 @@ func (b *fakeBudget) admit(kind string, n uint64) (func(), error) {
 
 // TestGoTypesConcurrencyBounded: the packages checked at once are as many as
 // the memory budget admits, at file bytes x 12 each, whatever the worker
-// count; a budget too small for even one package still lets the check finish,
-// one package at a time; and what is found is the serial run's.
+// count: a budget of one package's worth checks one at a time; a budget too
+// small for even one package still lets the check finish, one at a time; a
+// budget that fits everything checks several at once; and what is found is
+// the serial run's.
 func TestGoTypesConcurrencyBounded(t *testing.T) {
+	// Every source file is padded to the same length, so every task's
+	// estimate is the same: a budget of one estimate admits exactly one at a
+	// time, never two.
+	tree := workersTree()
+	longest := 0
+	for name, src := range tree {
+		if strings.HasSuffix(name, ".go") {
+			longest = max(longest, len(src))
+		}
+	}
+	for name, src := range tree {
+		if strings.HasSuffix(name, ".go") {
+			tree[name] = src + "\n//" + strings.Repeat("x", longest-len(src)) + "\n"
+		}
+	}
 	root := t.TempDir()
-	writeTree(t, root, workersTree())
+	writeTree(t, root, tree)
 	serial := run(t, root, "", workers(1))
 
-	// The largest single task's estimate: a budget of exactly that admits
-	// one task at a time at least, and two only when they fit together.
 	l := &loader{}
 	var biggest uint64
 	for _, f := range []string{"base/base.go", "top/top.go", "right/right.go", "left/left.go"} {
-		biggest = max(biggest, l.estimate([]string{root + "/" + f}))
+		e := l.estimate([]string{root + "/" + f})
+		if biggest != 0 && e != biggest {
+			t.Fatalf("estimates differ: %d and %d", e, biggest)
+		}
+		biggest = e
 	}
 	if biggest == 0 {
 		t.Fatal("no estimate for the tree's files")
@@ -90,30 +112,69 @@ func TestGoTypesConcurrencyBounded(t *testing.T) {
 		{"smaller than any package", 1},
 	} {
 		b := &fakeBudget{size: tc.size}
+		a := newAdmission(b.admit)
 		got := run(t, root, "", func(o *Options) {
 			o.workers = 16
-			o.admit = b.admit
+			o.adm = a
 		})
 		sameRun(t, tc.name, serial, got)
 		if b.kinds["gotypes"] == 0 {
 			t.Fatalf("%s: no gotypes reservation was asked for (kinds %v)", tc.name, b.kinds)
 		}
-		if b.peakBytes > tc.size {
-			t.Fatalf("%s: %d bytes reserved at once, budget %d", tc.name, b.peakBytes, tc.size)
+		if a.peak != 1 {
+			t.Fatalf("%s: %d packages checked at once with 16 workers, want 1", tc.name, a.peak)
 		}
-		if b.overBudget == 0 {
-			t.Fatalf("%s: 16 workers never met the budget; the bound was not exercised", tc.name)
+		if b.peakHeld > 1 {
+			t.Fatalf("%s: %d reservations held at once, want at most 1", tc.name, b.peakHeld)
 		}
 	}
 
-	// A budget that fits everything leaves the workers alone.
+	// A budget that fits everything leaves the workers alone: left and right
+	// depend only on base, so with each package kept counted a while they are
+	// checked side by side.
 	b := &fakeBudget{size: 1 << 40}
+	a := newAdmission(b.admit)
+	a.linger = func() { time.Sleep(200 * time.Millisecond) }
 	sameRun(t, "unbounded", serial, run(t, root, "", func(o *Options) {
 		o.workers = 16
-		o.admit = b.admit
+		o.adm = a
 	}))
 	if b.overBudget != 0 {
 		t.Fatalf("a budget that fits everything refused %d reservations", b.overBudget)
+	}
+	if a.peak < 2 {
+		t.Fatalf("a budget that fits everything checked %d packages at once, want more than 1", a.peak)
+	}
+	if b.peakHeld < 2 {
+		t.Fatalf("a budget that fits everything held %d reservations at once, want more than 1", b.peakHeld)
+	}
+}
+
+// TestGoTypesAdmissionWakesOnCancel: a package waiting for the budget goes
+// ahead as soon as the check's context is cancelled, without waiting for a
+// running package to end.
+func TestGoTypesAdmissionWakesOnCancel(t *testing.T) {
+	b := &fakeBudget{size: 10}
+	a := newAdmission(b.admit)
+	first := a.acquire(context.Background(), 10)
+	defer first()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		a.acquire(ctx, 10)()
+		close(done)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-done:
+		t.Fatal("a package over budget went ahead while another ran")
+	default:
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelling the context did not wake the waiting package")
 	}
 }
 
