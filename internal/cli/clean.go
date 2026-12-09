@@ -517,6 +517,18 @@ var pgrepUsable = func() bool {
 // list does not mean nothing is running.
 func killGraphlumeProcesses(dryRun bool) (pids []int, registryOnly bool, err error) {
 	if !pgrepUsable() {
+		if entries, snapErr := scanProcessSnapshot(); snapErr == nil {
+			var stopped []int
+			for _, pid := range graphlumeSnapshotPIDs(entries, os.Getpid()) {
+				if !dryRun {
+					if err := stopProcess(pid); err != nil {
+						continue // already gone
+					}
+				}
+				stopped = append(stopped, pid)
+			}
+			return stopped, false, nil
+		}
 		pids, err := stopRegisteredProcesses(dryRun)
 		return pids, true, err
 	}
