@@ -228,3 +228,44 @@ func TestHumanAgeReadsLikeAPerson(t *testing.T) {
 		}
 	}
 }
+
+// A hub left running from before an upgrade serves the old build's pages and
+// answers: `ui` stops it and starts one of this build, naming both versions,
+// instead of printing a command for the person to run.
+func TestUIRestartsOlderHub(t *testing.T) {
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	was := Version
+	Version = "v1.2.0"
+	t.Cleanup(func() { Version = was })
+	proj := hubRepo(t, "hub-older")
+	addr := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "version": "v1.1.0", "pid": 4242})
+	signalled := stubHubProcesses(t, []procreg.Entry{{PID: 4242, Command: "ui", Addr: addr, Version: "v1.1.0"}}, nil,
+		func(int) error { return nil })
+	before := detachedCount()
+
+	out, err := runUICommand(t, proj, "--port", strconv.Itoa(portOf(t, addr)))
+	if err != nil {
+		t.Fatalf("ui: %v\n%s", err, out)
+	}
+	if !slices.Equal(*signalled, []int{4242}) {
+		t.Errorf("signalled %v; want the older hub 4242", *signalled)
+	}
+	if got := detachedCount() - before; got != 1 {
+		t.Errorf("%d hubs started; want one of this build", got)
+	}
+	if !strings.Contains(out, "v1.1.0") || !strings.Contains(out, "v1.2.0") || strings.Contains(out, "ui stop &&") {
+		t.Errorf("the restart is not reported by version:\n%s", out)
+	}
+
+	// The same version, a newer hub and a version that is not a release are left alone.
+	for _, v := range []string{"v1.2.0", "v1.3.0", "dev", ""} {
+		a := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "version": v, "pid": 4243})
+		*signalled = nil
+		if _, err := runUICommand(t, proj, "--port", strconv.Itoa(portOf(t, a))); err != nil {
+			t.Fatal(err)
+		}
+		if len(*signalled) != 0 {
+			t.Errorf("a hub at %q was stopped", v)
+		}
+	}
+}

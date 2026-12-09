@@ -410,8 +410,19 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 
 	info, res, addr := findHub(opts.Host, opts.Port)
 	joined := true
+	restartedFrom := ""
 	switch res {
 	case probeIsHub:
+		// A hub left running from before an upgrade serves the old build's
+		// pages and reads its schema: replace it rather than join it.
+		if hubIsOlder(info.Version, Version) && restartOlderHub(info) {
+			restartedFrom = info.Version
+			joined = false
+			var serr error
+			if info, serr = spawnHub(g, home, opts); serr != nil {
+				return serr
+			}
+		}
 	case probeForeign:
 		return fmt.Errorf("%s", portInUseGuidance(addr, opts.Port, errors.New("held by a program that is not a GraphLume hub")))
 	default:
@@ -427,7 +438,7 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	if g.JSON {
 		if err := emitJSON(out, map[string]any{
 			"url": shown, "login_url": login, "project": proj.ID, "hub_pid": info.PID, "hub_version": info.Version,
-			"address": info.Address, "joined": joined,
+			"address": info.Address, "joined": joined, "restarted_from": restartedFrom,
 		}); err != nil {
 			return err
 		}
@@ -442,7 +453,9 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		u.TreeItem(false, "Hub:     PID %d · %s · %s", info.PID, info.Address, how)
 		u.TreeItem(false, "Others:  graphlume ui projects · graphlume ui attach <id>")
 		u.TreeItem(true, "Stop:    graphlume ui stop")
-		if info.Version != "" && info.Version != Version {
+		if restartedFrom != "" {
+			u.Info("Restarted the portal hub: it was GraphLume %s, now %s.", restartedFrom, Version)
+		} else if info.Version != "" && info.Version != Version {
 			u.Warn("The running hub is GraphLume %s; this is %s. Restart it to use this version: graphlume ui stop && graphlume ui",
 				info.Version, Version)
 		}
@@ -457,6 +470,65 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		openBrowser(open)
 	}
 	return nil
+}
+
+// hubIsOlder reports whether the hub's build is a release older than this
+// one. A version that is not vMAJOR.MINOR.PATCH (a development build, an
+// unnamed one) is never "older": it is left running.
+func hubIsOlder(hub, self string) bool {
+	h, ok1 := releaseTriple(hub)
+	s, ok2 := releaseTriple(self)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range h {
+		if h[i] != s[i] {
+			return h[i] < s[i]
+		}
+	}
+	return false
+}
+
+func releaseTriple(v string) ([3]int, bool) {
+	var t [3]int
+	v = strings.TrimPrefix(v, "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return t, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return t, false
+		}
+		t[i] = n
+	}
+	return t, true
+}
+
+// restartOlderHub stops the hub that answered the probe, when the process
+// registry lists a portal with that pid at that address (the probe is
+// unauthenticated: its pid alone is not trusted). It reports whether the hub
+// is gone; on false the caller joins it and warns.
+func restartOlderHub(info hubInfo) bool {
+	entries, err := hubProcesses()
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Command != "ui" || e.PID <= 0 || e.PID == os.Getpid() || e.PID != info.PID || e.Addr != info.Address {
+			continue
+		}
+		if killHubProcess(e.PID) != nil {
+			return false
+		}
+		forgetHub(e.PID)
+		return true
+	}
+	return false
 }
 
 // hubStopWait is how long ui stop waits for a hub to end after asking it to:
