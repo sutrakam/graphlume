@@ -88,7 +88,7 @@ revision in place.`,
 
 			limiter, err := newIndexMemoryLimit(memLimit, g.Log())
 			if err != nil {
-				return fmt.Errorf("--memory-limit: %w", err)
+				return err
 			}
 			defer limiter.Restore()
 

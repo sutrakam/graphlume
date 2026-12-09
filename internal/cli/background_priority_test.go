@@ -36,9 +36,9 @@ func TestWatchAppliesMemoryLimit(t *testing.T) {
 	keepMemoryLimit(t)
 	lowered := countLowering(t)
 	const budget = 3 << 30
-	prevBudget := watchBudget
-	watchBudget = func() (governor.Budget, error) { return governor.Budget{Dir: t.TempDir(), Bytes: budget}, nil }
-	t.Cleanup(func() { watchBudget = prevBudget })
+	prevBudget := machineBudget
+	machineBudget = func() (governor.Budget, error) { return governor.Budget{Dir: t.TempDir(), Bytes: budget}, nil }
+	t.Cleanup(func() { machineBudget = prevBudget })
 
 	// No index: the watcher stops at once, after the process is set up.
 	if _, err := run(t, root, "watch"); err == nil {
@@ -58,9 +58,9 @@ func TestWatchMemoryLimitLeavesGOMEMLIMIT(t *testing.T) {
 	keepMemoryLimit(t)
 	t.Setenv("GOMEMLIMIT", "123456789")
 	debug.SetMemoryLimit(123456789)
-	prevBudget := watchBudget
-	watchBudget = func() (governor.Budget, error) { return governor.Budget{Bytes: 1 << 30}, nil }
-	t.Cleanup(func() { watchBudget = prevBudget })
+	prevBudget := machineBudget
+	machineBudget = func() (governor.Budget, error) { return governor.Budget{Bytes: 1 << 30}, nil }
+	t.Cleanup(func() { machineBudget = prevBudget })
 	applyBackgroundMemoryLimit(nil)
 	if got := debug.SetMemoryLimit(-1); got != 123456789 {
 		t.Errorf("memory limit = %d, want GOMEMLIMIT's 123456789 kept", got)

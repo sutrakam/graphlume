@@ -587,6 +587,9 @@ func checkWorkers(opts Options, env func(string) string) int {
 	if opts.workers > 0 {
 		return opts.workers
 	}
+	if opts.Workers > 0 {
+		return opts.Workers
+	}
 	if n, err := strconv.Atoi(env("GRAPHLUME_GOTYPES_WORKERS")); err == nil && n > 0 {
 		return n
 	}

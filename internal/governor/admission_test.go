@@ -159,3 +159,24 @@ func TestTwoProcessesShareBudget(t *testing.T) {
 	}
 	r()
 }
+
+// TestSetDefaultBudgetDir: a test binary points the machine-wide budget at a
+// directory of its own, even after the default was first read, so its
+// reservations never land in the developer's home or share a budget with a
+// running GraphLume.
+func TestSetDefaultBudgetDir(t *testing.T) {
+	prev, _ := DefaultBudget()
+	t.Cleanup(func() { SetDefaultBudgetDir(prev.Dir) })
+	dir := t.TempDir()
+	SetDefaultBudgetDir(dir)
+	b, err := DefaultBudget()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Dir != dir {
+		t.Fatalf("default budget dir %q, want %q", b.Dir, dir)
+	}
+	if b.Bytes != EffectiveRAM()/100*budgetShare {
+		t.Fatalf("default budget size %d changed with its directory", b.Bytes)
+	}
+}

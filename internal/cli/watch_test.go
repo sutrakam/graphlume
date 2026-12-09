@@ -221,3 +221,17 @@ func TestIdleRepoReleasesWriter(t *testing.T) {
 		t.Fatal("watch did not stop")
 	}
 }
+
+// TestProjectGlobalKeepsWatchWorkers: watch --all builds each repository's
+// Global with projectGlobal, so --workers has to reach every repository, not
+// only the one the command started in.
+func TestProjectGlobalKeepsWatchWorkers(t *testing.T) {
+	root := t.TempDir()
+	g, err := projectGlobal(&Global{cfg: config.Config{RepoRoot: t.TempDir()}, watchWorkers: 3}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.watchWorkers != 3 {
+		t.Fatalf("watchWorkers = %d in another repository's Global, want 3", g.watchWorkers)
+	}
+}

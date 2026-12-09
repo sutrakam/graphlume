@@ -78,7 +78,7 @@ current through their git hooks and an agent's edit check.`,
 				// An explicit limit replaces the background default.
 				limiter, err := newIndexMemoryLimit(memLimit, g.Log())
 				if err != nil {
-					return fmt.Errorf("--memory-limit: %w", err)
+					return err
 				}
 				defer limiter.Restore()
 			}

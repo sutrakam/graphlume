@@ -278,7 +278,7 @@ func projectGlobal(parent *Global, root string) (*Global, error) {
 	}
 	pg := &Global{
 		JSON: parent.JSON, Verbose: parent.Verbose, Quiet: parent.Quiet, Project: root,
-		log: parent.log, osPolicy: parent.osPolicy,
+		log: parent.log, osPolicy: parent.osPolicy, watchWorkers: parent.watchWorkers,
 	}
 	cfg, err := config.LoadWith(root, config.LoadOptions{OSPolicy: pg.loadOSPolicy()})
 	if err != nil {

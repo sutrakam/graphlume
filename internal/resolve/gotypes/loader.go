@@ -65,6 +65,11 @@ type Options struct {
 	// leaves the run exactly as it would be without one.
 	CacheDir string
 
+	// Workers is how many repository packages are checked at once (resolve
+	// --workers); zero means GRAPHLUME_GOTYPES_WORKERS, else GOMAXPROCS. The
+	// memory budget may hold it lower.
+	Workers int
+
 	// Session, when set, keeps the dependency and standard-library packages
 	// this check loads for the next check of the same session, and answers
 	// from what an earlier one kept. Long-lived processes (watch, serve) hold

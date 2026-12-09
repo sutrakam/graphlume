@@ -47,6 +47,9 @@ func (l *loader) estimate(files []string) uint64 {
 }
 
 // admission gates the packages one check runs at once on the memory budget.
+// The budget is asked outside mu: asking it is file I/O (a guard lock, a read
+// of the reservations), so workers ask it side by side rather than one behind
+// another's.
 type admission struct {
 	admit   func(kind string, bytes uint64) (func(), error)
 	mu      sync.Mutex
@@ -55,6 +58,8 @@ type admission struct {
 	over    int // of those, the ones that went ahead unreserved over the budget
 	sized   int // of those, the ones with source to check (an estimate above 0)
 	peak    int // the most of sized at once; tests read it
+	asking  int // packages asking the budget now, outside mu
+	ended   int // packages whose hold has ended, ever; a refusal older than an end is asked again
 	// linger, when set, runs as a package's hold ends, before anything is
 	// given back: tests use it to keep packages counted a while.
 	linger func()
@@ -70,13 +75,17 @@ func newAdmission(admit func(string, uint64) (func(), error)) *admission {
 }
 
 // acquire waits until bytes may be checked and returns what ends the check's
-// hold. It waits only while another package of this check runs, so it always
-// returns: when nothing of this check runs, the budget cannot be read, or ctx
-// is done, the package goes ahead unreserved. Cancelling ctx wakes a waiting
-// package at once.
+// hold. It waits only while another package of this check runs or asks the
+// budget, so it always returns: when nothing of this check runs, the budget
+// cannot be read, or ctx is done, the package goes ahead unreserved. A package
+// with nothing to check (bytes 0) reserves nothing. Cancelling ctx wakes a
+// waiting package at once.
 func (a *admission) acquire(ctx context.Context, bytes uint64) func() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if bytes == 0 {
+		return a.start(0, nil, false, false)
+	}
 	var stopWake func() bool
 	defer func() {
 		if stopWake != nil {
@@ -86,11 +95,32 @@ func (a *admission) acquire(ctx context.Context, bytes uint64) func() {
 	for {
 		// While a package runs unreserved over the budget it is the only one
 		// with source: what it uses is not counted, so nothing else may be.
-		if a.over == 0 || bytes == 0 || ctx.Err() != nil {
+		if a.over == 0 || ctx.Err() != nil {
+			ended := a.ended
+			a.asking++
+			a.mu.Unlock()
 			release, err := a.admit("gotypes", bytes)
+			a.mu.Lock()
+			a.asking--
 			over := errors.Is(err, governor.ErrOverBudget)
-			if err == nil || !over || a.running == 0 || ctx.Err() != nil {
+			if err == nil && a.over > 0 && ctx.Err() == nil {
+				// One went ahead over the budget while this one asked: give
+				// the reservation back and wait for it.
+				a.mu.Unlock()
+				release()
+				a.mu.Lock()
+				continue
+			}
+			if err == nil || !over || ctx.Err() != nil {
 				return a.start(bytes, release, err == nil, over)
+			}
+			if a.ended != ended {
+				// A package gave its reservation back while this one asked:
+				// the refusal may be stale, so ask again.
+				continue
+			}
+			if a.running == 0 && a.asking == 0 {
+				return a.start(bytes, nil, false, true)
 			}
 		}
 		if stopWake == nil {
@@ -124,20 +154,26 @@ func (a *admission) start(bytes uint64, release func(), reserved, over bool) fun
 			if a.linger != nil {
 				a.linger()
 			}
-			// The reservation is given back and the package uncounted in one
-			// step, so no other package fits in a reservation this one has
-			// given back while it is still counted.
+			// The package stops counting as checked before its reservation
+			// is given back, and stays running until it has been: a package
+			// another worker is asking for in the freed room is never
+			// counted beside this one, and a waiting package, woken only
+			// after, asks a budget that no longer holds this reservation.
+			// The reservation is given back outside mu (it is file I/O).
 			a.mu.Lock()
+			if bytes > 0 {
+				a.sized--
+			}
+			a.mu.Unlock()
 			if release != nil {
 				release()
 			}
+			a.mu.Lock()
 			a.running--
 			if over {
 				a.over--
 			}
-			if bytes > 0 {
-				a.sized--
-			}
+			a.ended++
 			a.cond.Broadcast()
 			a.mu.Unlock()
 		})

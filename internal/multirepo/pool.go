@@ -702,11 +702,17 @@ func DefaultRuntimePoolConfig() RuntimePoolConfig {
 	return RuntimePoolConfig{MaxBytes: 1 << 30, MaxCallsPerRepo: 4}
 }
 
+// maxIndexResidentBytes is the most of an index a runtime keeps resident,
+// whatever its size on disk: the store's memory map (mmap_size, 256 MiB) and
+// page cache (cache_size, 64000 KiB), as internal/store opens it.
+const maxIndexResidentBytes = 256<<20 + 64000<<10
+
 // EstimateIndexBytes estimates what a runtime over the index at dbPath holds
-// in memory: the database and its write-ahead log as they stand on disk. A
-// read path touches at most that much, so the estimate scales with the
-// repository instead of counting every repository alike. A missing file
-// counts as 0.
+// in memory: the database and its write-ahead log as they stand on disk,
+// capped at what the store keeps resident (maxIndexResidentBytes). A read
+// path touches at most that much, so the estimate scales with the repository
+// instead of counting every repository alike, and one large index does not
+// count as more memory than it can hold. A missing file counts as 0.
 func EstimateIndexBytes(dbPath string) int64 {
 	var n int64
 	for _, p := range []string{dbPath, dbPath + "-wal"} {
@@ -714,7 +720,7 @@ func EstimateIndexBytes(dbPath string) int64 {
 			n += fi.Size()
 		}
 	}
-	return n
+	return min(n, maxIndexResidentBytes)
 }
 
 type runtimeEntry struct {
@@ -886,9 +892,13 @@ func (p *Pool) entry(ctx context.Context, repo string) (*runtimeEntry, error) {
 
 // evictLocked removes unused runtimes, least recently used first, until the
 // estimates fit MaxBytes or only runtimes in use remain.
+//
+// The most recently used runtime is never a victim: one larger than MaxBytes
+// alone stays open while it is the one in use, rather than being rebuilt on
+// every call, and goes once another repository is used.
 func (p *Pool) evictLocked() []*Runtime {
 	var victims []*Runtime
-	for el := p.lru.Back(); el != nil && p.bytes > p.cfg.MaxBytes; {
+	for el := p.lru.Back(); el != nil && el != p.lru.Front() && p.bytes > p.cfg.MaxBytes; {
 		prev := el.Prev()
 		if e := el.Value.(*runtimeEntry); e.refs == 0 {
 			p.lru.Remove(el)

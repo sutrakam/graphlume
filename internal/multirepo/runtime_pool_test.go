@@ -3,6 +3,7 @@ package multirepo
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -173,5 +174,50 @@ func TestPerRepoCallCap(t *testing.T) {
 	}
 	if n := p.Calls("a"); n != 0 {
 		t.Fatalf("calls in flight on a = %d, want 0", n)
+	}
+}
+
+// TestPoolKeepsOneOversizedRuntime: a runtime larger than the whole budget
+// stays open while it is the most recently used, so a repository bigger than
+// MaxBytes is not rebuilt on every call; using another repository evicts it.
+func TestPoolKeepsOneOversizedRuntime(t *testing.T) {
+	b := &sizedBuilder{sizes: map[string]int64{"huge": 500, "small": 10}, open: map[string]bool{}}
+	p := NewPool(RuntimePoolConfig{MaxBytes: 100}, b.build)
+	defer p.Close()
+	ctx := context.Background()
+	for range 3 {
+		_, release, err := p.Acquire(ctx, "huge")
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+	}
+	if n := b.builds.Load(); n != 1 {
+		t.Fatalf("the oversized runtime was built %d times over 3 calls, want 1", n)
+	}
+	_, release, err := p.Acquire(ctx, "small")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if b.isOpen("huge") {
+		t.Fatal("the oversized runtime stayed open after another repository was used")
+	}
+}
+
+// TestEstimateIndexBytesIsCapped: an index larger on disk than a runtime
+// keeps resident (the reader's memory map and page cache) counts only that.
+func TestEstimateIndexBytesIsCapped(t *testing.T) {
+	db := t.TempDir() + "/index.db"
+	f, err := os.Create(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxIndexResidentBytes * 4); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if got := EstimateIndexBytes(db); got != maxIndexResidentBytes {
+		t.Fatalf("estimate %d for a %d-byte index, want the cap %d", got, maxIndexResidentBytes*4, maxIndexResidentBytes)
 	}
 }

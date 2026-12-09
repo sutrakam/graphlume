@@ -3,6 +3,7 @@ package builtin
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
@@ -33,6 +34,11 @@ func TestBuiltinMatchesThePin(t *testing.T) {
 	if Has(other) {
 		t.Fatal("the built-in model was offered for a pin with another asset name")
 	}
+	rehashed := pin
+	rehashed.SHA256 = strings.Repeat("0", 64)
+	if Has(rehashed) {
+		t.Fatal("the built-in model was offered for a pin naming other bytes of the same name and size")
+	}
 	if !Has(pin) {
 		t.Fatal("asking for another pin first changed the answer for the real one")
 	}
@@ -49,8 +55,8 @@ func TestBuiltinModelDigest(t *testing.T) {
 		t.Skip("built without -tags embedmodel")
 	}
 	s := sha256.Sum256(asset)
-	if got := hex.EncodeToString(s[:]); got != pin.SHA256 {
-		t.Fatalf("embedded model has sha256 %s, pinned %s", got, pin.SHA256)
+	if got := hex.EncodeToString(s[:]); got != pin.SHA256 || got != assetSHA256 {
+		t.Fatalf("embedded model has sha256 %s, pinned %s, compiled-in constant %s", got, pin.SHA256, assetSHA256)
 	}
 	if int64(len(asset)) != pin.Size {
 		t.Fatalf("embedded model is %d bytes, pinned %d", len(asset), pin.Size)

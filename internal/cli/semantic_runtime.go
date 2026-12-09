@@ -162,17 +162,40 @@ func (g *Global) packSemantic(reg *registry.Registry, experimental bool) devctx.
 // loaded model, or nil (an untyped nil, so callers can test it) when
 // semantic search is off for this process.
 //
-// The model is not read here: a server builds this at its handshake, and
+// The model is not decoded here: a server builds this at its handshake, and
 // decoding a model costs time and memory a session that never searches by
-// meaning should not pay. The searcher loads it on its first query, and a
-// model that cannot load answers with devctx.ErrSemanticUnavailable, which
-// every caller turns into the lexical result (the one diagnostic is warned
-// then).
+// meaning should not pay. Only a cheap check runs (the model is known,
+// permitted, and built in or cached at its pinned size); when it fails the
+// searcher is nil, so search stays lexical by default and packs carry no
+// semantic note, as with semantic search off, and the one diagnostic is
+// warned now. The searcher loads the model on its first query, and a model
+// that still cannot load (its bytes not the pinned hash) answers with
+// devctx.ErrSemanticUnavailable, which every caller turns into the lexical
+// result.
 func (s *semanticRuntime) searcher(reg *registry.Registry) devctx.SemanticSearcher {
 	if s == nil || reg == nil || !s.consent.Enabled || s.consent.CapProblem() != "" {
 		return nil
 	}
+	if !s.present() {
+		s.Model() // fails at once, without reading the model, and warns why
+		return nil
+	}
 	return &lazySearcher{rt: s, reg: reg}
+}
+
+// present is the searcher's cheap check that the consented model can load:
+// it is known to this build, permitted, and built in or cached at its pinned
+// size. The model's bytes are not read.
+func (s *semanticRuntime) present() bool {
+	id := strings.TrimSpace(s.consent.Model)
+	if id == "" {
+		id = semantic.DefaultModelID
+	}
+	pin, ok := s.lookup(id)
+	if !ok || fetch.Permitted(s.restrictions, pin) != nil {
+		return false
+	}
+	return fetch.Present(s.consent, pin, s.cacheDir)
 }
 
 // lazySearcher is a semantic searcher that loads the runtime's model on its

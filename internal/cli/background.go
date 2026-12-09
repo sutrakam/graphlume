@@ -17,9 +17,10 @@ import (
 // lowerPriority lowers this process for good; tests count the calls.
 var lowerPriority = governor.LowerPriority
 
-// watchBudget is the machine-wide admitted budget `watch` takes its soft
-// memory limit from; tests set their own.
-var watchBudget = governor.DefaultBudget
+// machineBudget is the machine-wide admitted budget: `watch` takes its soft
+// memory limit from it, and no memory limit, from a flag or from
+// GRAPHLUME_MEMORY_LIMIT, may be larger. Tests set their own.
+var machineBudget = governor.DefaultBudget
 
 // backgroundWatch sets up a `watch` process: low priority, and a soft memory
 // limit the size of the admitted budget.
@@ -44,6 +45,11 @@ func applyBackgroundMemoryLimit(log *slog.Logger) {
 	if spec := os.Getenv(memoryLimitEnv); spec != "" {
 		n, err := parseMemoryLimit(spec)
 		if err == nil {
+			// Held to the machine budget as --memory-limit is; over it, the
+			// watcher takes the budget below instead.
+			err = checkLimitWithinBudget(n)
+		}
+		if err == nil {
 			if n > 0 {
 				debug.SetMemoryLimit(n)
 			}
@@ -51,7 +57,7 @@ func applyBackgroundMemoryLimit(log *slog.Logger) {
 		}
 		log.Warn("ignoring "+memoryLimitEnv, "error", err)
 	}
-	b, err := watchBudget()
+	b, err := machineBudget()
 	if err != nil || b.Bytes == 0 {
 		return
 	}

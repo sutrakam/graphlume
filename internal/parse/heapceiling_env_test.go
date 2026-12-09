@@ -54,8 +54,11 @@ func TestOversizedParseFallsBackToText(t *testing.T) {
 		if err != nil || res == nil {
 			t.Fatalf("parse: %v", err)
 		}
-		if res.Status != StatusSkipped || res.Reason != model.ParseReasonTextOnly {
-			t.Fatalf("status %v reason %v err %v, want a text-only file", res.Status, res.Reason, res.Err)
+		// The ceiling measures the whole process heap, so the stop depends on
+		// the run, not the bytes: it is reported as out of budget (never cached),
+		// not as a text-only file.
+		if res.Status != StatusPartial || res.Reason != model.ParseReasonBudgetExceeded {
+			t.Fatalf("status %v reason %v err %v, want a partial, out-of-budget file", res.Status, res.Reason, res.Err)
 		}
 		if len(res.Symbols) != 0 {
 			t.Errorf("%d symbols from a file stopped by the ceiling", len(res.Symbols))

@@ -195,3 +195,62 @@ func TestGoTypesEstimate(t *testing.T) {
 		t.Fatalf("overlay estimate = %d, want %d", got, want)
 	}
 }
+
+// TestGoTypesAdmissionSkipsEmptyAndAdmitsConcurrently: a package with nothing
+// to check reserves nothing (the budget's file work is not paid for it), and
+// two packages ask the budget at the same time rather than one behind the
+// other's file I/O.
+func TestGoTypesAdmissionSkipsEmptyAndAdmitsConcurrently(t *testing.T) {
+	var calls int
+	var mu sync.Mutex
+	a := newAdmission(func(string, uint64) (func(), error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return func() {}, nil
+	})
+	a.acquire(context.Background(), 0)()
+	if calls != 0 {
+		t.Fatalf("a zero-byte package asked the budget %d times, want 0", calls)
+	}
+
+	inside := make(chan struct{}, 2)
+	both := make(chan struct{})
+	a = newAdmission(func(string, uint64) (func(), error) {
+		inside <- struct{}{}
+		select {
+		case <-both:
+		case <-time.After(2 * time.Second):
+		}
+		return func() {}, nil
+	})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.acquire(context.Background(), 10)()
+		}()
+	}
+	for i := range 2 {
+		select {
+		case <-inside:
+		case <-time.After(time.Second):
+			t.Fatalf("only %d of 2 packages were asking the budget at once", i)
+		}
+	}
+	close(both)
+	wg.Wait()
+}
+
+// TestCheckWorkersFromOptions: a caller's worker count (resolve --workers)
+// sets how many packages are checked at once, ahead of the environment.
+func TestCheckWorkersFromOptions(t *testing.T) {
+	env := func(string) string { return "7" }
+	if n := checkWorkers(Options{Workers: 3}, env); n != 3 {
+		t.Fatalf("checkWorkers = %d with Workers 3, want 3", n)
+	}
+	if n := checkWorkers(Options{}, env); n != 7 {
+		t.Fatalf("checkWorkers = %d with no Workers, want the environment's 7", n)
+	}
+}

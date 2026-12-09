@@ -83,7 +83,7 @@ servers that evaluate project build files).`,
 			}
 			limiter, err := newIndexMemoryLimit(memLimit, g.Log())
 			if err != nil {
-				return fmt.Errorf("--memory-limit: %w", err)
+				return err
 			}
 			defer limiter.Restore()
 			ctx := cmd.Context()
@@ -257,7 +257,7 @@ servers that evaluate project build files).`,
 					stopGo = whileRunning(ui, "Type-checking Go packages")
 				}
 				endGo := phasetrace.Begin("resolve", "go/types")
-				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot})
+				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot, Workers: workers})
 				endGo()
 				stopGo()
 				if ctx.Err() != nil {
@@ -573,6 +573,7 @@ servers that evaluate project build files).`,
 		},
 	}
 	addMemoryFlags(cmd, &workers, &memLimit)
+	cmd.Flags().Lookup("workers").Usage = "Go packages type-checked at once (default: GRAPHLUME_GOTYPES_WORKERS, else the CPUs; the memory budget may hold it lower)"
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "", "drop bindings weaker than: high|medium|low")
 	cmd.Flags().StringVar(&accuracy, "accuracy", "",
 		"override the accuracy mode for this run: fast|auto|exact (fast skips the Go type check)")

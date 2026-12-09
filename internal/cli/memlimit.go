@@ -62,42 +62,42 @@ type indexMemoryLimit struct {
 // explicit one, applies it. flag is the value of --memory-limit ("" when not
 // given). Precedence: GOMEMLIMIT (left alone: the runtime has applied it),
 // then the flag, then GRAPHLUME_MEMORY_LIMIT, then the default, which is
-// applied by Discovered.
+// applied by Discovered. The flag and the variable are held to the same
+// rules, the machine budget included; the error names the one that broke
+// them.
 func newIndexMemoryLimit(flag string, log *slog.Logger) (*indexMemoryLimit, error) {
 	m := &indexMemoryLimit{log: log}
 	if os.Getenv("GOMEMLIMIT") != "" {
 		return m, nil
 	}
-	spec := flag
+	spec, source := flag, "--memory-limit"
 	if spec == "" {
-		spec = os.Getenv(memoryLimitEnv)
+		spec, source = os.Getenv(memoryLimitEnv), memoryLimitEnv
 	}
 	if spec == "" {
 		m.deferred = true
 		return m, nil
 	}
 	n, err := parseMemoryLimit(spec)
-	if err != nil {
-		return m, err
+	if err == nil {
+		err = checkLimitWithinBudget(n)
 	}
-	if flag != "" {
-		if err := checkLimitWithinBudget(n); err != nil {
-			return m, err
-		}
+	if err != nil {
+		return m, fmt.Errorf("%s: %w", source, err)
 	}
 	m.set(n)
 	return m, nil
 }
 
-// checkLimitWithinBudget refuses an explicit limit larger than the
-// machine-wide budget the governor admits stages against: a run allowed more
-// heap than the whole family may reserve could never be admitted. "off" (0)
-// asks for no limit and is not checked.
+// checkLimitWithinBudget refuses a limit larger than the machine-wide budget
+// the governor admits stages against: a run allowed more heap than the whole
+// family may reserve could never be admitted. "off" (0) asks for no limit and
+// is not checked.
 func checkLimitWithinBudget(limit int64) error {
 	if limit <= 0 {
 		return nil
 	}
-	b, err := watchBudget()
+	b, err := machineBudget()
 	if err != nil || b.Bytes == 0 {
 		return nil
 	}

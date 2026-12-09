@@ -80,6 +80,17 @@ func DefaultBudget() (Budget, error) {
 	return defaultBudget, defaultErr
 }
 
+// SetDefaultBudgetDir points the machine-wide budget at dir for the rest of
+// the process, keeping its size. Test binaries call it from TestMain, before
+// any test runs, so their reservations stay out of the developer's home and
+// apart from any GraphLume running on the machine; it replaces a default
+// already read.
+func SetDefaultBudgetDir(dir string) {
+	defaultOnce.Do(func() {})
+	defaultBudget = Budget{Dir: dir, Bytes: EffectiveRAM() / 100 * budgetShare}
+	defaultErr = nil
+}
+
 // Admit reserves bytes of the machine-wide budget for a stage of kind kind
 // ("parse", "gotypes", "semantic", ...). It returns ErrOverBudget, without
 // waiting, when the reservation does not fit; the caller may wait and retry

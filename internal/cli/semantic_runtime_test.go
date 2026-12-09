@@ -361,3 +361,27 @@ func TestServeHandshakeDoesNotLoadModel(t *testing.T) {
 		t.Fatal("the first query did not load the model")
 	}
 }
+
+// TestSearcherOffWhenModelCannotLoad: with consent on but the model file
+// missing, or not the pinned size, there is no searcher, so the search tool
+// stays lexical by default and packs carry no semantic note, as when
+// semantic search is off; the model is still not decoded at the handshake.
+func TestSearcherOffWhenModelCannotLoad(t *testing.T) {
+	data, pin := tinyAsset(t)
+	reg := registry.New(nil)
+	missing, _ := tinyRuntime(t, nil, pin)
+	if s := missing.searcher(reg); s != nil {
+		t.Fatal("a searcher with the model file missing")
+	}
+	short, _ := tinyRuntime(t, data[:len(data)-1], pin)
+	if s := short.searcher(reg); s != nil {
+		t.Fatal("a searcher with a model file that is not the pinned size")
+	}
+	ok, _ := tinyRuntime(t, data, pin)
+	if ok.searcher(reg) == nil {
+		t.Fatal("no searcher with the pinned model cached")
+	}
+	if ok.model != nil {
+		t.Fatal("checking the model decoded it")
+	}
+}
