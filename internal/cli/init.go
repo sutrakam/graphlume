@@ -40,6 +40,7 @@ func newInitCmd(g *Global) *cobra.Command {
 		localOnly    bool
 		profileFlag  string
 		ide          string
+		clientFlag   []string
 	)
 	cmd := &cobra.Command{
 		Use:   "init",
@@ -98,6 +99,17 @@ func newInitCmd(g *Global) *cobra.Command {
 			if cmd.Flags().Changed("hook") && !withClaude {
 				return fmt.Errorf("%w: --hook needs --claude: it chooses how the hook --claude registers runs", errInvalidArgument)
 			}
+			if len(clientFlag) > 0 {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return err
+				}
+				if err := checkOnlyClients(home, g.cfg.RepoRoot, clientFlag); err != nil {
+					return err
+				}
+				// Naming a client is asking for it to be registered.
+				withAgents = true
+			}
 			switch ide {
 			case "":
 			case "all":
@@ -107,7 +119,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				withAgents = true
 			default:
 				return fmt.Errorf("%w: --ide %q: the only value is all (every supported client detected on this machine, as --agents); "+
-					"for one client, run 'graphlume install --only <client>'", errInvalidArgument, ide)
+					"for named clients, use --client <name>", errInvalidArgument, ide)
 			}
 			wizard := withAll
 			if withAll {
@@ -447,7 +459,7 @@ func newInitCmd(g *Global) *cobra.Command {
 						Command: "graphlume",
 						Args:    serverArgs,
 					}
-					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, nil)
+					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, clientFlag)
 					if doc != nil {
 						doc["agents"] = results
 					}
@@ -571,7 +583,9 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withAgents, "agents", false, "auto-register MCP server with detected coding agents")
 	cmd.Flags().StringVar(&hookMode, "hook", hookModeCommand, "with --claude: how the PreToolUse hook runs; mcp asks the running graphlume server instead of starting a process per tool call (needs a Claude Code that runs mcp_tool PreToolUse hooks; not yet verified against one)")
 	cmd.Flags().BoolVar(&withClaude, "claude", false, "register GraphLume's PreToolUse hook in this project's .claude/settings.json (other hooks are kept), write a default .graphlume/pipeline.toml, and ignore .graphlume/tee/ in .gitignore and .claudeignore; not part of --all")
+	cmd.Flags().StringSliceVar(&clientFlag, "client", nil, "register the MCP server only in the named clients (e.g. --client cursor,claude-code); implies --agents")
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
+	_ = cmd.Flags().MarkDeprecated("ide", "use --agents, or --client <name>")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
 	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search and embed the index, without asking (the flag is the consent); a build without the built-in model takes it from --model-dir or GRAPHLUME_MODEL_MIRROR, verified first (on an existing repository, run \"graphlume semantic enable\" instead)")

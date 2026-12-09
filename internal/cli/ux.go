@@ -856,7 +856,7 @@ func printInstallSummary(w io.Writer, results []installResult) {
 		// The flags install has: --only picks clients, and --create writes a
 		// config for a client that was not detected, which is every client
 		// here.
-		ui.Hint("Configure a specific tool later: graphlume install --only <name> --create")
+		ui.Hint("Configure a specific tool later: graphlume install --client <name> --create")
 		ui.Hint("List supported tools:           graphlume install --list")
 		ui.Hint("Create configs for all tools:   graphlume install --create")
 		return
@@ -871,7 +871,7 @@ func printInstallSummary(w io.Writer, results []installResult) {
 		files = fmt.Sprintf(" in %d config files", configuredCount)
 	}
 	ui.Success("Registered GraphLume with %d coding %s%s (%s)", len(agents), plural(len(agents), "agent", "agents"), files, sample)
-	ui.Hint("List config files: graphlume install --list  ·  Add another IDE: graphlume install --only <name> --create")
+	ui.Hint("List config files: graphlume install --list  ·  Add another IDE: graphlume install --client <name> --create")
 }
 
 // NextSteps prints what to do after setup: the commands worth knowing, grouped

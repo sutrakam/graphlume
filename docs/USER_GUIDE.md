@@ -228,7 +228,7 @@ graphlume install               # write it
 
 | Flag | What it does |
 |---|---|
-| `--only <client>` | Only these clients, for example `--only claude-code` or `--only cursor` |
+| `--client <name>` | Only these clients, for example `--client claude-code` or `--client cursor` (`--only` is a deprecated alias) |
 | `--local` | Only project-scoped configs |
 | `--links` | Print one-click install links for Cursor, VS Code, Windsurf and LM Studio |
 | `--create` | Write every supported client's config, even where the client is not installed |
