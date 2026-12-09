@@ -103,7 +103,7 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("stats", "stats", in.audit), r("tour"), r("trace", "trace", in.otel), r("trace-lookup", "trace-lookup", in.stack),
 		r("bench", "bench", in.cases), r("ui projects"), r("verify"), r("version"),
 		r("vulns"), r("why", "why", "updateStatus", "save"), r("workspace detect"),
-		r("workspace list"),
+		r("workspace list"), r("workspace prune", "workspace", "prune", "--dry-run"),
 	}
 }
 

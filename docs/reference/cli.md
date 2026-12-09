@@ -3997,6 +3997,11 @@ row shows:
   own name.
 - `ROOT PATH`: the project root.
 
+`graphlume workspace prune` drops every registry entry whose project folder no
+longer exists (the `missing` rows above); a folder that cannot be read for
+another reason is kept, and nothing on disk is deleted. `--dry-run` lists what
+would be dropped and changes nothing; `--json` reports `dry_run` and `pruned`.
+
 `graphlume workspace detect` says what shape the project root has: one
 repository, an explicit `.graphlume/workspace.yaml`, a directory of
 independent repositories, or a monorepo of services.
