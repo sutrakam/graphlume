@@ -113,7 +113,8 @@ const retractBatch = 500
 // retractCandidatesSQL lists the compiler edges of a run under one detail. A
 // scoped query keeps the edges whose evidence file is in the retract_scope temp
 // table, and those carrying a note (which a kept edge outside the scope still
-// has cleared); its extra placeholder is carriedMark.
+// has cleared); its extra placeholder is carriedMark. The run's compiler edges
+// are read from idx_edges_compiler, not found among all its edges.
 func retractCandidatesSQL(scoped bool) string {
 	q := `
 		SELECT e.id, e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line, e.prior_confidence,
@@ -121,7 +122,9 @@ func retractCandidatesSQL(scoped bool) string {
 		  FROM edges_v e
 		  LEFT JOIN symbols ds ON ds.id = e.dst_id
 		  LEFT JOIN files df ON df.id = ds.file_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND ` + detailIs("e.detail")
+		 WHERE e.id IN (SELECT id FROM edges
+		                 WHERE index_run_id = ? AND source_id = 1)
+		   AND ` + detailIs("e.detail")
 	if scoped {
 		q += ` AND (e.evidence_file IN (SELECT path FROM temp.retract_scope) OR instr(COALESCE(e.detail, ''), ?) > 0)`
 	}

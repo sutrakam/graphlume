@@ -516,8 +516,7 @@ WITH unambiguous AS ( SELECT evidence_file_id AS fid, evidence_line AS l, MIN(ds
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   MATERIALIZE unambiguous
-  SEARCH edges USING INDEX edges_identity (index_run_id=?)
-  USE TEMP B-TREE FOR GROUP BY
+  SEARCH edges USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id>?)
   USE TEMP B-TREE FOR count(DISTINCT)
   SEARCH fl USING INDEX idx_files_lang (index_run_id=?)
   BLOOM FILTER ON u (fid=?)
@@ -581,8 +580,7 @@ WITH unambiguous AS ( SELECT evidence_file_id AS fid, evidence_line AS l, MIN(ds
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   MATERIALIZE unambiguous
-  SEARCH edges USING INDEX edges_identity (index_run_id=?)
-  USE TEMP B-TREE FOR GROUP BY
+  SEARCH edges USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id>?)
   USE TEMP B-TREE FOR count(DISTINCT)
   SEARCH fl USING INDEX idx_files_lang (index_run_id=?)
   BLOOM FILTER ON u (fid=?)

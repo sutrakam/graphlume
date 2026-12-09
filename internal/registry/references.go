@@ -1382,29 +1382,30 @@ const (
 	compilerSitesSQL = `
 		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
 		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
-		  FROM edges_v e
+		  FROM edges e
+		  JOIN files  ef ON ef.id = e.evidence_file_id
 		  JOIN symbols s ON s.id = e.dst_id
-		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
 		  JOIN symbol_references r
 		         ON r.file_id = ef.id
 		        AND r.start_line = e.evidence_line
 		        AND r.name = s.name
 		        AND r.index_run_id = e.index_run_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
+		 WHERE e.index_run_id = ? AND e.source_id = 1 AND e.evidence_line > 0
 		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
 	compilerSitesInSQL = `
 		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
 		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
-		  FROM edges_v e
+		  FROM temp.compiler_scope cs
+		  JOIN files  ef ON ef.index_run_id = ?1 AND ef.path = cs.path
+		  JOIN edges e
+		         ON e.index_run_id = ?1 AND e.evidence_file_id = ef.id
+		        AND e.source_id = 1 AND e.evidence_line > 0
 		  JOIN symbols s ON s.id = e.dst_id
-		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
 		  JOIN symbol_references r
 		         ON r.file_id = ef.id
 		        AND r.start_line = e.evidence_line
 		        AND r.name = s.name
 		        AND r.index_run_id = e.index_run_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
-		   AND e.evidence_file IN (SELECT path FROM temp.compiler_scope)
 		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
 )
 

@@ -22,6 +22,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -99,6 +100,10 @@ type IncrementalStats struct {
 	// GoTypesFiles is the Go files the scoped type check read (0 when it did
 	// not run or checked every file).
 	GoTypesFiles int
+	// GoTypesSessionHits is the dependency packages the pass's type check
+	// took from IncrementalOptions.GoTypes, loaded by an earlier check of the
+	// same process (gotypes.Stats.SessionHits).
+	GoTypesSessionHits int
 	// DurableFiles counts changed vendored or generated files, which take
 	// the coarse selection under v2.
 	DurableFiles int
@@ -394,6 +399,10 @@ type IncrementalOptions struct {
 	// limits the type check after a Go edit to the packages it can change;
 	// anything else checks every Go package.
 	GoTypesScope string
+	// GoTypes keeps the type checker's dependency packages from one pass to
+	// the next; a long-lived process (watch, serve) passes the same one to
+	// every pass. Nil checks each pass from the export-data cache.
+	GoTypes *gotypes.Session
 }
 
 // Incremental re-indexes only what changed, in place, on the committed run.
@@ -800,10 +809,11 @@ func Incremental(
 					stats.ScopedClientCalls++
 				}
 			}
-			typed, err := settleOwedChecked(ctx, reg, runID, opts.Root, owedNow, goFiles, wide)
+			typed, sessionHits, err := settleOwedChecked(ctx, reg, runID, opts.Root, opts.GoTypes, owedNow, goFiles, wide)
 			if err != nil {
 				return stats, err
 			}
+			stats.GoTypesSessionHits += sessionHits
 			if typed {
 				// Re-judged by the type check just run, except where the check
 				// did not look: a kept edge in a file outside its scope stands
@@ -1030,6 +1040,8 @@ type RefreshOptions struct {
 	Engine Engine
 	// GoTypesScope is passed to Incremental; see IncrementalOptions.GoTypesScope.
 	GoTypesScope string
+	// GoTypes is passed to Incremental; see IncrementalOptions.GoTypes.
+	GoTypes *gotypes.Session
 }
 
 // Refresh brings a committed run up to date with the working tree, in place,
@@ -1095,7 +1107,7 @@ func Refresh(
 	incOpts := IncrementalOptions{
 		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
 		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope,
-		ShouldYield: opts.ShouldYield,
+		GoTypes: opts.GoTypes, ShouldYield: opts.ShouldYield,
 	}
 	began := time.Now()
 	stats, err := incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget)

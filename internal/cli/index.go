@@ -853,6 +853,7 @@ func refreshIndex(
 		Budget:       g.refreshBudget,
 		Engine:       pipeline.EngineFrom(g.Config().IncrementalEngine),
 		GoTypesScope: g.Config().GoTypesScope,
+		GoTypes:      goTypesSession(),
 	}
 	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
 		ropts.ResolveCap = g.refreshResolveCap

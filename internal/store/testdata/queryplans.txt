@@ -2549,8 +2549,7 @@ WITH unambiguous AS ( SELECT evidence_file_id AS fid, evidence_line AS l, MIN(ds
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   MATERIALIZE unambiguous
-  SEARCH edges USING INDEX edges_identity (index_run_id=?)
-  USE TEMP B-TREE FOR GROUP BY
+  SEARCH edges USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id>?)
   USE TEMP B-TREE FOR count(DISTINCT)
   SEARCH fl USING INDEX idx_files_lang (index_run_id=?)
   BLOOM FILTER ON u (fid=?)
@@ -2615,8 +2614,7 @@ WITH unambiguous AS ( SELECT evidence_file_id AS fid, evidence_line AS l, MIN(ds
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   MATERIALIZE unambiguous
-  SEARCH edges USING INDEX edges_identity (index_run_id=?)
-  USE TEMP B-TREE FOR GROUP BY
+  SEARCH edges USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id>?)
   USE TEMP B-TREE FOR count(DISTINCT)
   SEARCH fl USING INDEX idx_files_lang (index_run_id=?)
   BLOOM FILTER ON u (fid=?)
@@ -3016,15 +3014,11 @@ UPDATE client_calls SET bound_symbol_id = ?, binding = ? WHERE id = ?
   SEARCH client_calls USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).markCompilerResolutions
-SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution, r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id FROM edges_v e JOIN symbols s ON s.id = e.dst_id JOIN files ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id JOIN symbol_references r ON r.file_id = ef.id AND r.start_line = e.evidence_line AND r.name = s.name AND r.index_run_id = e.index_run_id WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 5
+SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution, r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id FROM edges e JOIN files ef ON ef.id = e.evidence_file_id JOIN symbols s ON s.id = e.dst_id JOIN symbol_references r ON r.file_id = ef.id AND r.start_line = e.evidence_line AND r.name = s.name AND r.index_run_id = e.index_run_id WHERE e.index_run_id = ? AND e.source_id = 1 AND e.evidence_line > 0 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col
+  SEARCH r USING INDEX idx_refs_name_binding (index_run_id=?)
+  SEARCH ef USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id=? AND evidence_line=?)
   SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH ef USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH r USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).mentionFiles
@@ -3134,15 +3128,15 @@ DELETE FROM edges WHERE id IN (?)
   SEARCH edges USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).retractStale
-SELECT e.id, e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line, e.prior_confidence, COALESCE(e.detail, ''), COALESCE(df.path, '') FROM edges_v e LEFT JOIN symbols ds ON ds.id = e.dst_id LEFT JOIN files df ON df.id = ds.file_id WHERE e.index_run_id = ? AND e.source = 'compiler' AND (e.detail = ? OR instr(e.detail, ?) = 1)
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+SELECT e.id, e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line, e.prior_confidence, COALESCE(e.detail, ''), COALESCE(df.path, '') FROM edges_v e LEFT JOIN symbols ds ON ds.id = e.dst_id LEFT JOIN files df ON df.id = ds.file_id WHERE e.id IN (SELECT id FROM edges WHERE index_run_id = ? AND source_id = 1) AND (e.detail = ? OR instr(e.detail, ?) = 1)
+  SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 1
+  SEARCH edges USING COVERING INDEX idx_edges_compiler (index_run_id=?)
   SEARCH ds USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
   SEARCH df USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 4
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 5
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).retractStale
@@ -4045,18 +4039,18 @@ SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON 
   SCAN files_fts VIRTUAL TABLE INDEX 0:=
 
 ### registry.keepGoCompilerEdges
-SELECT id, evidence_line FROM edges_v WHERE index_run_id = ? AND evidence_file = ? AND source = 'compiler' AND src_id NOT IN (SELECT value FROM json_each(?)) AND dst_id NOT IN (SELECT value FROM json_each(?))
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
+SELECT id, evidence_line FROM edges_v WHERE id IN (SELECT id FROM edges WHERE index_run_id = ? AND evidence_file_id = ? AND source_id = 1) AND evidence_file = ? AND src_id NOT IN (SELECT value FROM json_each(?)) AND dst_id NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
   LIST SUBQUERY 1
-  SCAN json_each VIRTUAL TABLE INDEX 1:
-  CREATE BLOOM FILTER
+  SEARCH edges USING COVERING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id=?)
   LIST SUBQUERY 2
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 6
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 3
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
   CORRELATED SCALAR SUBQUERY 7
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.keepGoCompilerEdges
 UPDATE edges SET evidence_line = -id WHERE id = ?

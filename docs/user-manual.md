@@ -1846,8 +1846,8 @@ index:
 
 engine:                         # behaviour that ships off for one release
   edge_correctness: false       # bool. Fewer exact claims, fewer test matches
-  gotypes_scope: full           # full | affected. affected re-checks only the Go
-                                #   packages an edit can change
+  gotypes_scope: affected       # affected | full. Default affected: re-checks only
+                                #   the Go packages an edit can change; full re-checks all
 
 languages: [java, go]           # []string. Parsed and validated; not yet consumed
 capabilities: [code, impact]    # []string. Default ["code"]. Reported by `status`

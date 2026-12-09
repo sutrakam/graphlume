@@ -375,6 +375,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 		Vectors:           r.g.semanticRuntime().vectors(),
 		Engine:            pipeline.EngineFrom(r.g.Config().IncrementalEngine),
 		GoTypesScope:      r.g.Config().GoTypesScope,
+		GoTypes:           goTypesSession(),
 	}); err != nil {
 		return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
 	}
@@ -493,6 +494,7 @@ func (r *editRefresher) step(ctx stdctx.Context, run *model.IndexRun, batch []pi
 		Resolve: true, Root: r.g.Config().RepoRoot, Vectors: r.g.semanticRuntime().vectors(),
 		Engine:       pipeline.EngineFrom(r.g.Config().IncrementalEngine),
 		GoTypesScope: r.g.Config().GoTypesScope,
+		GoTypes:      goTypesSession(),
 	})
 	if err != nil {
 		return err

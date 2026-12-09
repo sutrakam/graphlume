@@ -457,6 +457,19 @@ func evidenceFilesInto(ctx context.Context, tx *sql.Tx, runID int64, path string
 	return out, rows.Err()
 }
 
+// keptCompilerEdgesSQL lists one file's compiler edges whose endpoints are
+// not in the affected ids. Its arguments: run, file id, path, affected ids
+// twice (JSON arrays). The edges come from idx_edges_compiler by the file's
+// id: a file that is indexed has no edge evidenced by its path alone, since
+// indexing it deleted those.
+const keptCompilerEdgesSQL = `
+		SELECT id, evidence_line FROM edges_v
+		 WHERE id IN (SELECT id FROM edges
+		               WHERE index_run_id = ? AND evidence_file_id = ? AND source_id = 1)
+		   AND evidence_file = ?
+		   AND src_id NOT IN (SELECT value FROM json_each(?))
+		   AND dst_id NOT IN (SELECT value FROM json_each(?))`
+
 // keepGoCompilerEdges keeps the file's compiler edges whose line survived the
 // edit and whose endpoints are kept with an unchanged signature, moves them
 // to their new lines (in two phases, past the UNIQUE key), and clears their
@@ -477,11 +490,7 @@ func keepGoCompilerEdges(ctx context.Context, tx *sql.Tx, runID, fileID int64, p
 	}
 	lm := NewLineMap(old, content)
 	aff := jsonIDs(affected)
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, evidence_line FROM edges_v
-		 WHERE index_run_id = ? AND evidence_file = ? AND source = 'compiler'
-		   AND src_id NOT IN (SELECT value FROM json_each(?))
-		   AND dst_id NOT IN (SELECT value FROM json_each(?))`, runID, path, aff, aff)
+	rows, err := tx.QueryContext(ctx, keptCompilerEdgesSQL, runID, fileID, path, aff, aff)
 	if err != nil {
 		return nil, fmt.Errorf("read the file's compiler edges: %w", err)
 	}

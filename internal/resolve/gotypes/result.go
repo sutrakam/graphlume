@@ -229,6 +229,9 @@ type Stats struct {
 	CacheWrites   int
 	CacheRejected int
 	CacheEvicted  int
+	// SessionHits are dependency packages a Session kept from an earlier
+	// check of the same process, read neither from source nor from the cache.
+	SessionHits int
 
 	MissingImports []string // sorted import paths replaced by stubs
 	MissingCount   int

@@ -11,6 +11,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 )
 
 // incrementalInSlices applies changes in steps of batch files, stopping to
@@ -111,6 +112,7 @@ func (s *IncrementalStats) add(o IncrementalStats) {
 	s.ScopedBinders += o.ScopedBinders
 	s.ScopedClientCalls += o.ScopedClientCalls
 	s.GoTypesFiles += o.GoTypesFiles
+	s.GoTypesSessionHits += o.GoTypesSessionHits
 	s.DurableFiles += o.DurableFiles
 	// A path resolved again by two slices is one path, and the list stays
 	// sorted, as ReResolvedPaths promises.
@@ -306,7 +308,7 @@ func drainResolveBacklog(
 			}
 			owed = owedNow.Or(owedFor(resolved))
 		}
-		if err := settleOwed(ctx, reg, runID, opts.Root, owed); err != nil {
+		if err := settleOwed(ctx, reg, runID, opts.Root, opts.GoTypes, owed); err != nil {
 			return 0, err
 		}
 		return 0, backlog.save(ctx, nil, registry.ResolveOwed{})
@@ -315,32 +317,34 @@ func drainResolveBacklog(
 
 // settleOwed runs the run-wide passes a queue deferred, once, when it is
 // empty.
-func settleOwed(ctx context.Context, reg *registry.Registry, runID int64, root string, owed registry.ResolveOwed) error {
-	_, err := settleOwedChecked(ctx, reg, runID, root, owed, nil, ResolveOptions{})
+func settleOwed(ctx context.Context, reg *registry.Registry, runID int64, root string, session *gotypes.Session, owed registry.ResolveOwed) error {
+	_, _, err := settleOwedChecked(ctx, reg, runID, root, session, owed, nil, ResolveOptions{})
 	return err
 }
 
 // settleOwedChecked is settleOwed that also says whether the Go type check ran
 // to completion: the compiler's edges kept across an edit stand only if it did
-// (see registry.WithKeptGoCompilerEdges).
+// (see registry.WithKeptGoCompilerEdges). sessionHits is the check's
+// gotypes.Stats.SessionHits.
 //
 // goFiles, when non-nil, limits the type check to those files (see
 // ScopedGoFiles); a settle of a persisted queue passes nil, because the files
 // an earlier pass changed are not kept.
-func settleOwedChecked(ctx context.Context, reg *registry.Registry, runID int64, root string, owed registry.ResolveOwed, goFiles []string, wide ResolveOptions) (typed bool, err error) {
+func settleOwedChecked(ctx context.Context, reg *registry.Registry, runID int64, root string, session *gotypes.Session, owed registry.ResolveOwed, goFiles []string, wide ResolveOptions) (typed bool, sessionHits int, err error) {
 	if owed.Binders || owed.GoMounts || owed.RouteMounts {
 		if err := RunWideBinders(ctx, reg, runID, withMounts(wide, owed)); err != nil {
-			return false, fmt.Errorf("run-wide binders: %w", err)
+			return false, 0, fmt.Errorf("run-wide binders: %w", err)
 		}
 	}
 	if owed.GoTypes {
 		if root != "" {
-			out := CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: root, Files: goFiles})
+			out := CheckGoTypes(ctx, reg, runID, GoTypesOptions{Root: root, Files: goFiles, Session: session})
 			typed = out.Ran && out.Err == nil
+			sessionHits = out.Check.SessionHits
 		}
 		_, _ = MountGoRouters(ctx, reg, runID)
 	}
-	return typed, nil
+	return typed, sessionHits, nil
 }
 
 // recoverQueuedChanges re-resolves the callers of files an earlier pass
@@ -381,7 +385,7 @@ func recoverQueuedChanges(ctx context.Context, reg *registry.Registry, runID int
 	if lim.take && len(left) > 0 {
 		return len(resolved), backlog.save(ctx, left, owedNow)
 	}
-	if err := settleOwed(ctx, reg, runID, opts.Root, owedNow); err != nil {
+	if err := settleOwed(ctx, reg, runID, opts.Root, opts.GoTypes, owedNow); err != nil {
 		return len(resolved), err
 	}
 	// Settled for the files resolved so far; the type check stays owed if a
