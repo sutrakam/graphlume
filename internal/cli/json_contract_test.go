@@ -290,14 +290,15 @@ func TestJSONErrorsForEveryFailure(t *testing.T) {
 		dir  string
 		args []string
 		code string
+		exit int
 	}{
-		{root, []string{"--json", "nosuchcmd"}, "invalid_argument"},
-		{root, []string{"nosuchcmd", "--json"}, "invalid_argument"},
-		{root, []string{"symbol", "Rect", "--bogus", "--json"}, "invalid_argument"},
-		{root, []string{"tour", "-n", "0", "--json"}, "invalid_argument"},
-		{root, []string{"symbol", "--json"}, "invalid_argument"},
-		{root, []string{"callers", "NoSuchName", "--json"}, "not_found"},
-		{empty, []string{"callers", "X", "--json"}, "not_indexed"},
+		{root, []string{"--json", "nosuchcmd"}, "invalid_argument", 2},
+		{root, []string{"nosuchcmd", "--json"}, "invalid_argument", 2},
+		{root, []string{"symbol", "Rect", "--bogus", "--json"}, "invalid_argument", 2},
+		{root, []string{"tour", "-n", "0", "--json"}, "invalid_argument", 2},
+		{root, []string{"symbol", "--json"}, "invalid_argument", 2},
+		{root, []string{"callers", "NoSuchName", "--json"}, "not_found", 1},
+		{empty, []string{"callers", "X", "--json"}, "not_indexed", 3},
 	} {
 		t.Run(strings.Join(c.args, "_"), func(t *testing.T) {
 			cmd := NewRoot()
@@ -305,8 +306,8 @@ func TestJSONErrorsForEveryFailure(t *testing.T) {
 			cmd.SetOut(&out)
 			cmd.SetErr(&errb)
 			code := executeRootArgs(context.Background(), cmd, append([]string{"--project", c.dir, "--quiet"}, c.args...), &out, &errb)
-			if code != 1 {
-				t.Errorf("exit %d, want 1", code)
+			if code != c.exit {
+				t.Errorf("exit %d, want %d", code, c.exit)
 			}
 			var doc jsonError
 			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
@@ -421,8 +422,8 @@ func TestEveryJSONAnswerIsOneDocument(t *testing.T) {
 				return
 			}
 			e, _ := doc["error"].(map[string]any)
-			if code != 1 || e == nil || e["code"] != c.errCode {
-				t.Errorf("exit %d, doc %v; want exit 1 and code %s", code, doc, c.errCode)
+			if code != 2 || e == nil || e["code"] != c.errCode {
+				t.Errorf("exit %d, doc %v; want exit 2 (usage) and code %s", code, doc, c.errCode)
 			}
 		})
 	}
@@ -480,12 +481,17 @@ func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
 func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
 	root := surfaceProject(t)
 	gitRepo(t, root, nil)
-	for _, args := range [][]string{
-		{"handoff", "--budget", "-5"},
-		{"handoff", "--budget", "0"},
-		{"handoff", "--base", "nosuchref"},
-		{"scope", "x", "--max-files", "-1"},
+	// Usage mistakes exit 2; a refusal the tool itself makes exits 1.
+	for _, c := range []struct {
+		args []string
+		exit int
+	}{
+		{[]string{"handoff", "--budget", "-5"}, 2},
+		{[]string{"handoff", "--budget", "0"}, 2},
+		{[]string{"handoff", "--base", "nosuchref"}, 1},
+		{[]string{"scope", "x", "--max-files", "-1"}, 1},
 	} {
+		args := c.args
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			cmd := NewRoot()
 			var out, errb bytes.Buffer
@@ -496,7 +502,7 @@ func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
 				t.Fatalf("stdout is not a JSON error document: %v\n%s", err, out.String())
 			}
-			if code != 1 || doc.Error.Code != "invalid_argument" || doc.Error.Message == "" || strings.Contains(doc.Error.Message, "SYSTEM METADATA") {
+			if code != c.exit || doc.Error.Code != "invalid_argument" || doc.Error.Message == "" || strings.Contains(doc.Error.Message, "SYSTEM METADATA") {
 				t.Errorf("exit %d, error %+v", code, doc.Error)
 			}
 
@@ -506,7 +512,7 @@ func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
 			cmd.SetOut(&out)
 			cmd.SetErr(&errb)
 			code = executeRootArgs(context.Background(), cmd, append([]string{"--project", root, "--quiet"}, args...), &out, &errb)
-			if code != 1 || strings.TrimSpace(out.String()) != "" || !strings.Contains(errb.String(), "out of range") && !strings.Contains(errb.String(), "nosuchref") {
+			if code != c.exit || strings.TrimSpace(out.String()) != "" || !strings.Contains(errb.String(), "out of range") && !strings.Contains(errb.String(), "nosuchref") {
 				t.Errorf("text: exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
 			}
 		})

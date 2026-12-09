@@ -85,16 +85,21 @@ func TestLimitMustBePositive(t *testing.T) {
 
 func TestJSONErrorsGoToStdout(t *testing.T) {
 	root := surfaceProject(t)
-	for _, args := range [][]string{
-		{"callers", "nonexistent"},
-		{"callers", "a.*b[("},
-		{"callers", strings.Repeat("x", 10000)},
-		{"search", ""},
-		{"symbol", "Dup", "-n", "0"},
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"callers", "nonexistent"}, 1},
+		{[]string{"callers", "a.*b[("}, 1},
+		{[]string{"callers", strings.Repeat("x", 10000)}, 1},
+		// A bad argument is a usage error under the exit-code convention.
+		{[]string{"search", ""}, 2},
+		{[]string{"symbol", "Dup", "-n", "0"}, 2},
 	} {
+		args := tc.args
 		out, errText, code := execute(root, append([]string{"--json"}, args...)...)
-		if code != 1 {
-			t.Errorf("%v: exit %d, want 1", args[:1], code)
+		if code != tc.want {
+			t.Errorf("%v: exit %d, want %d", args[:1], code, tc.want)
 		}
 		var v struct {
 			Error struct {

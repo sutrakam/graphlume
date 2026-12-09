@@ -102,6 +102,14 @@ func TestLegacyExitCodes(t *testing.T) {
 			t.Errorf("%s: exit %d, want %d", tc.name, got, tc.want)
 		}
 	}
+	// A real gate, through the root: rename's refusal was 2 and is 4.
+	repo := seedVerifyRepo(t)
+	if got := runCode(t, "--project", repo, "--quiet", "rename", "CreateOrder", "InsertOrder"); got != 4 {
+		t.Errorf("rename refused: exit %d, want 4", got)
+	}
+	if got := runCode(t, "--exit-codes=legacy", "--project", repo, "--quiet", "rename", "CreateOrder", "InsertOrder"); got != 2 {
+		t.Errorf("rename refused under legacy: exit %d, want 2", got)
+	}
 	root := NewRoot()
 	root.SetArgs([]string{"--exit-codes=bogus", "version"})
 	var out, errOut bytes.Buffer
