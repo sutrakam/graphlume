@@ -43,7 +43,7 @@ var atomicAllow = allowList{
 	"internal/cli.startResolveProfile":         profile,
 	"internal/cli.newAutoIndexCmd":             marker + " (reindex.pending)",
 	"internal/cli.enrichRun":                   marker + " (the enricher's rerun request, empty)",
-	"internal/cli.hubEnricher.Start":           marker + " (the enricher's rerun request, empty)",
+	"internal/cli.enrichQueue.Start":           marker + " (the enricher's rerun request, empty)",
 	"internal/cli.editRefresher.leaderPass":    marker + " (reindex.pending)",
 	"internal/cli.editRefresher.followerCheck": marker + " (reindex.pending)",
 	"internal/cli.nameHolder":                  "the lock's .pid note under .graphlume/, read only to name the holder in a message",
