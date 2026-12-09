@@ -15,3 +15,12 @@ func sendReload(int) error {
 }
 
 const reloadSupported = false
+
+// terminateProcess ends pid. A seam for tests.
+var terminateProcess = func(pid int) error {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Kill()
+}

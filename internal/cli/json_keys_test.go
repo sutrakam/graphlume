@@ -126,7 +126,7 @@ func jsonKeyWriteRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("invariant remove", "invariant", "remove", in.invariants[1]),
 		r("lesson add", "lesson", "add", "--task", "rename updateStatus"),
 		r("brief", "brief", "--agents-md"), r("hooks install"), r("hooks uninstall"),
-		r("deps prune"), r("reload"), r("semantic disable"),
+		r("deps prune"), r("reload"), r("ps stop", "ps", "stop", "999999"), r("watch stop", "watch", "stop"), r("semantic disable"),
 		r("serve create-token", "serve", "create-token", "--name", "keys-test"),
 		r("index export", "index", "export", "--allow-dirty", "--out", filepath.Join(in.scratch, "export")),
 		r("snapshot pack", "snapshot", "pack", "--allow-dirty", "--out", filepath.Join(in.scratch, "snap.tar.gz")),

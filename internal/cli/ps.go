@@ -74,6 +74,7 @@ they have run. Only this project's, unless --all.`,
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "list every project's, not only this one's")
+	cmd.AddCommand(newPsStopCmd(g))
 	return cmd
 }
 

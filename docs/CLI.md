@@ -1481,6 +1481,11 @@ every project): pid, address, uptime and version. Each process records itself
 in `run/` beside the user config while it runs; an entry whose process is gone,
 or is not a GraphLume process, is dropped.
 
+`graphlume ps stop <pid|repo>` asks a listed process (or every one running for
+that repository) to finish, and `graphlume watch stop [repo]` does the same for
+a repository's watcher. Only processes this user started and `ps` still lists
+are touched, and the command never stops itself.
+
 `graphlume reload [pid]` makes a running `serve --tokens-file` server read its
 tokens file again without dropping a connection (SIGHUP on Unix; a Windows server reads the file again within 5 seconds of a change).
 Nothing else needs a reload: a server reads the index afresh for each answer.
