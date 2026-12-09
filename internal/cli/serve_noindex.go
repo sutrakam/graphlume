@@ -73,8 +73,23 @@ type pendingServer struct {
 	root string // absolute project root, as the user must cd to it
 	db   string // where the index will be
 
+	// pinned: --project was given, so no client root can change the project.
+	pinned bool
+	// base marks a server that began on an existing index: its own tools
+	// answer for baseRoot, and this type only steps in when a client root
+	// names another project.
+	base     bool
+	baseRoot string
+	baseProj string
+	baseCfg  config.Config
+
+	// rootsMu serialises asking the client, so concurrent calls make one
+	// round of requests, not several.
+	rootsMu sync.Mutex
+
 	mu           sync.Mutex
 	rootsChecked bool
+	retired      []func()        // servers for a root the client has since left
 	live         *devmcp.Invoker // the real server, once an index exists
 	liveStop     func()
 	// liveErr is why an index file that now exists could not be opened, kept
@@ -140,20 +155,51 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
-	p := &pendingServer{g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath()}
+	p := &pendingServer{g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath(), pinned: g.Project != ""}
 	srv.SDK().AddReceivingMiddleware(p.middleware)
 
 	cleanup := func() {
-		p.mu.Lock()
-		if p.liveStop != nil {
-			_ = p.live.Close()
-			p.liveStop()
-		}
-		p.mu.Unlock()
+		p.release()
 		_ = db.Close()
 		_ = os.RemoveAll(tmp)
 	}
 	return srv, cleanup, nil
+}
+
+// release closes the real server and every one retired from a root change.
+func (p *pendingServer) release() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.liveStop != nil {
+		_ = p.live.Close()
+		p.liveStop()
+		p.live, p.liveStop = nil, nil
+	}
+	for _, f := range p.retired {
+		f()
+	}
+	p.retired = nil
+}
+
+// attachRootRouting lets a server that began on an existing index follow the
+// client's roots as well. The index found from the working directory is a
+// guess; a root the client names is not, so a root wins, and one that changes
+// mid-session moves the answers with it. Calls go to srv's own tools until a
+// root names a different project.
+func attachRootRouting(ctx context.Context, g *Global, srv *devmcp.Server, opts agentServerOptions, closeSrv func()) func() {
+	root := g.Config().RepoRoot
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	p := &pendingServer{
+		g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath(), pinned: g.Project != "",
+		base: true, baseRoot: root, baseProj: g.Project, baseCfg: g.Config(),
+	}
+	srv.SDK().AddReceivingMiddleware(p.middleware)
+	return func() {
+		p.release()
+		closeSrv()
+	}
 }
 
 func (p *pendingServer) location() (root, db string) {
@@ -285,31 +331,59 @@ func (p *pendingServer) liveInvoker() (*devmcp.Invoker, error) {
 // the filesystem root, as a desktop client's often is), every answer says so
 // and names the fixes (startedOutside). It never guesses a folder.
 
-// resolveRootFromSession queries MCP client roots when the server was started
-// without --project (e.g. desktop clients spawning from "/"). The SDK refuses
-// the request for a client on 2026-07-28, which leaves the working directory.
+// rootsRetryDelays are the waits before each new request for the client's
+// roots when one was not answered: a client that has just started often is
+// not ready for it yet. A variable so a test need not wait seconds.
+var rootsRetryDelays = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
+
+// rootsAskTimeout bounds one request for the roots.
+var rootsAskTimeout = 500 * time.Millisecond
+
+// resolveRootFromSession asks the client for its roots whenever it advertises
+// them, and binds the server to the one that names a project. A root the
+// client names beats the working directory's guess. Unless --project was
+// given, an answer is kept until the client says its roots changed
+// (notifications/roots/list_changed), which asks again.
 func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.CallToolRequest) {
-	if call == nil || call.Session == nil || p.g.Project != "" {
+	if call == nil || call.Session == nil || p.pinned {
 		return
 	}
+	p.rootsMu.Lock()
+	defer p.rootsMu.Unlock()
 	p.mu.Lock()
 	checked := p.rootsChecked
-	p.rootsChecked = true
 	p.mu.Unlock()
 	if checked {
 		return
 	}
-	if call.ClientCapabilities() == nil {
+	caps := call.ClientCapabilities()
+	if caps == nil || (caps.RootsV2 == nil && !caps.Roots.ListChanged) {
+		p.markChecked()
 		return
 	}
-	rctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-	defer cancel()
 	// Roots are deprecated from protocol 2026-07-28 (SEP-2577) but remain the
 	// only way an agent that started us outside its workspace says where that
 	// workspace is; clients on earlier protocol versions still send them.
-	res, err := call.Session.ListRoots(rctx, &sdk.ListRootsParams{}) //nolint:staticcheck // SA1019: see above
-	if err != nil || res == nil || len(res.Roots) == 0 {
-		return
+	var res *sdk.ListRootsResult
+	for i := 0; ; i++ {
+		rctx, cancel := context.WithTimeout(ctx, rootsAskTimeout)
+		r, err := call.Session.ListRoots(rctx, &sdk.ListRootsParams{}) //nolint:staticcheck // SA1019: see above
+		cancel()
+		if err == nil && r != nil {
+			res = r
+			break
+		}
+		if i >= len(rootsRetryDelays) || ctx.Err() != nil {
+			// Never answered: the working directory decides, until the
+			// client says its roots changed.
+			p.markChecked()
+			return
+		}
+		select {
+		case <-time.After(rootsRetryDelays[i]):
+		case <-ctx.Done():
+			return
+		}
 	}
 	uris := make([]string, 0, len(res.Roots))
 	for _, r := range res.Roots {
@@ -317,8 +391,33 @@ func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.Ca
 			uris = append(uris, r.URI)
 		}
 	}
-	picked := pickWorkspaceRoot(uris)
-	if picked == "" {
+	p.markChecked()
+	if picked := pickWorkspaceRoot(uris); picked != "" {
+		p.bindRoot(picked)
+	} else {
+		p.bindBase()
+	}
+}
+
+func (p *pendingServer) markChecked() {
+	p.mu.Lock()
+	p.rootsChecked = true
+	p.mu.Unlock()
+}
+
+// rootsChanged makes the next call ask for the roots again.
+func (p *pendingServer) rootsChanged() {
+	p.mu.Lock()
+	p.rootsChecked = false
+	p.mu.Unlock()
+}
+
+// bindRoot points the server at a project the client named.
+func (p *pendingServer) bindRoot(picked string) {
+	p.mu.Lock()
+	same := p.root == picked
+	p.mu.Unlock()
+	if same {
 		return
 	}
 	cfg, err := config.Load(picked)
@@ -328,13 +427,38 @@ func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.Ca
 	if cfg.ProjectName == "" {
 		cfg.ProjectName = filepath.Base(picked)
 	}
-	p.mu.Lock()
-	p.g.Project = picked
-	p.g.cfg = cfg
-	p.root = picked
-	p.db = projectIndexPath(picked)
-	p.mu.Unlock()
+	p.rebind(picked, picked, cfg)
 	p.g.Log().Info("bound MCP server to client workspace root", "root", picked)
+}
+
+// bindBase goes back to where the server began, when the client no longer
+// names a usable root.
+func (p *pendingServer) bindBase() {
+	if !p.base {
+		return
+	}
+	p.mu.Lock()
+	same := p.root == p.baseRoot
+	p.mu.Unlock()
+	if !same {
+		p.rebind(p.baseProj, p.baseRoot, p.baseCfg)
+	}
+}
+
+func (p *pendingServer) rebind(project, root string, cfg config.Config) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.g.Project = project
+	p.g.cfg = cfg
+	p.root = root
+	p.db = projectIndexPath(root)
+	if p.live != nil {
+		// A call may still be using it: close it with the server, not now.
+		live, stop := p.live, p.liveStop
+		p.retired = append(p.retired, func() { _ = live.Close(); stop() })
+		p.live, p.liveStop = nil, nil
+	}
+	p.liveErr = nil
 }
 
 func parseFileRootURI(raw string) string {
@@ -387,9 +511,15 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 				// No path: instructions are part of what an agent is sent
 				// before its first question, and the answer to any tool call
 				// names the project and the commands.
-				init.Instructions = noIndexInstructions + init.Instructions
+				if !p.base {
+					init.Instructions = noIndexInstructions + init.Instructions
+				}
 			}
 			return res, err
+		}
+		if method == "notifications/roots/list_changed" {
+			p.rootsChanged()
+			return next(ctx, method, req)
 		}
 		if method != "tools/call" {
 			return next(ctx, method, req)
@@ -400,6 +530,14 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 		}
 
 		p.resolveRootFromSession(ctx, call)
+		if p.base {
+			p.mu.Lock()
+			onBase := p.root == p.baseRoot
+			p.mu.Unlock()
+			if onBase {
+				return next(ctx, method, req)
+			}
+		}
 
 		inv, openErr := p.liveInvoker()
 		if inv != nil {
@@ -423,6 +561,9 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 		// Let the placeholder server handle the call first, so it is counted
 		// and written to the audit log like any other, then replace its
 		// answer. A name that is not a tool stays the protocol error it is.
+		if p.base {
+			return p.absent(openErr), nil // next would answer for the other project
+		}
 		res, err := next(ctx, method, req)
 		if err != nil {
 			return res, err

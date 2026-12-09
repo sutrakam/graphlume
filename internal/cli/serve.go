@@ -199,6 +199,13 @@ someone other than you.`,
 			if err != nil {
 				return err
 			}
+			if !listTools && g.Project == "" && serveWithoutIndex(httpAddr != "", stdinIsTerminal()) {
+				// An index found from the working directory is a guess: the
+				// client's roots, when it has them, decide.
+				if _, statErr := os.Stat(dbPath); statErr == nil {
+					closeServer = attachRootRouting(ctx, g, srv, serverOpts, closeServer)
+				}
+			}
 			defer closeServer()
 
 			if watchTree && !listTools {
