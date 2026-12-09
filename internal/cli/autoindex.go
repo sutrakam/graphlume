@@ -18,6 +18,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 	"github.com/spf13/cobra"
 )
 
@@ -176,6 +177,13 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				if baseCtx == nil {
 					baseCtx = context.Background()
 				}
+				// A checkout with no index yet (the post-checkout hook of
+				// `git worktree add`, a fresh clone) starts from the shared
+				// store's committed index of HEAD or its nearest ancestor, so
+				// the pass below is an incremental update, not a cold build.
+				if from := seedFromSharedStore(baseCtx, autoG); from != "" {
+					logMsg("started from the shared store's index of commit %s; updating it to the work tree", shortSHA(from))
+				}
 				hadRun := hasCommittedIndexRun(baseCtx, autoG)
 				// Only an update has a backstop: a first build of a large
 				// repository can need longer than any cap, and cutting it off
@@ -328,4 +336,25 @@ func logWriter(f *os.File) io.Writer {
 		return io.Discard
 	}
 	return f
+}
+
+// seedFromSharedStore copies the shared store's committed index of HEAD, or
+// of its nearest ancestor, to the checkout's index path when the checkout has
+// no index, and returns the commit it came from. It returns "" when there is
+// an index already, the store is off or refused, or it has no index to give.
+func seedFromSharedStore(ctx context.Context, g *Global) string {
+	if _, err := os.Lstat(g.DBPath()); !os.IsNotExist(err) {
+		return ""
+	}
+	s := sharedStoreFor(g)
+	if s == nil {
+		return ""
+	}
+	root := g.Config().RepoRoot
+	head, ok := sharedstore.Head(ctx, root)
+	if !ok {
+		return ""
+	}
+	from, _ := s.Seed(root, head)
+	return from
 }
