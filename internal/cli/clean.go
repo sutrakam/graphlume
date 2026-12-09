@@ -85,7 +85,7 @@ OTHER:
   --list       The registered projects and what GraphLume holds in each
   --hooks      The current project's git hooks only (same as --only hooks)
   --dry-run    Preview every action without changing anything
-  --force, -f  Skip the confirmation that more than one project, --everything
+  --yes, -y    Skip the confirmation that more than one project, --everything
                and --self ask for, and the one a project clean asks for when
                its index holds invariants or lessons
   --explain    A guide to every artifact, file and recovery step
@@ -203,7 +203,7 @@ EXAMPLES:
 			broad := all || self || len(targets) > 1
 			if broad && !force && !dryRun && !isInteractiveTerminal() {
 				return errors.New("refusing a cleanup of this size without confirmation: no terminal to ask on. " +
-					"Run it again with --force, or preview it with --dry-run")
+					"Run it again with --yes, or preview it with --dry-run")
 			}
 			if broad && !force && !dryRun && isInteractiveTerminal() {
 				what := fmt.Sprintf("%d project(s) (%s)", len(targets), strings.Join(parts.names(), ", "))
@@ -391,7 +391,11 @@ EXAMPLES:
 	cmd.Flags().BoolVar(&processes, "processes", false, "terminate your running GraphLume processes (not other users')")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "uninstall GraphLume git hooks from current repository")
 	cmd.Flags().BoolVar(&self, "self", false, "remove the graphlume executable binary itself")
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "skip the confirmation prompts: a full cleanup, and a project whose index holds invariants or lessons")
+	cmd.Flags().BoolVarP(&force, "yes", "y", false, "do not ask: skip the confirmation for a full cleanup and for a project whose index holds invariants or lessons")
+	// --force used to mean "no prompt" here; it is now an alias for one release.
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "deprecated alias for --yes")
+	_ = cmd.Flags().MarkDeprecated("force", "use --yes (-y)")
+	_ = cmd.Flags().MarkShorthandDeprecated("force", "use -y")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show actions without making changes")
 	cmd.Flags().BoolVar(&explain, "explain", false, "display in-depth architectural guide of all artifacts and recovery steps")
 

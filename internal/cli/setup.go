@@ -43,6 +43,7 @@ func newSetupCmd(g *Global) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "show actions without modifying files or config")
+	cmd.Flags().BoolP("yes", "y", false, "accepted for uniformity with the other commands: setup never prompts")
 	cmd.Flags().BoolVar(&opts.noIndex, "no-index", false, "skip initial indexing and resolution")
 	cmd.Flags().BoolVar(&opts.noRules, "no-rules", false, "skip injecting AGENTS.md / CLAUDE.md guidance")
 	cmd.Flags().BoolVar(&opts.hooks, "hooks", false,

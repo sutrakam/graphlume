@@ -578,7 +578,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withHooks, "hooks", false, "install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background (implied by --all)")
 	cmd.Flags().BoolVar(&noHooks, "no-hooks", false, "with --all, do everything except installing git hooks")
 	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
-	cmd.Flags().BoolVar(&assumeYes, "yes", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
+	cmd.Flags().BoolVarP(&assumeYes, "yes", "y", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")

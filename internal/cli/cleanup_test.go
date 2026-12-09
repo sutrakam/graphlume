@@ -116,7 +116,7 @@ func (l *cleanLab) clean(t *testing.T, root string, args ...string) (string, err
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs(append(args, "--force"))
+	cmd.SetArgs(append(args, "--yes"))
 	err := cmd.Execute()
 	return out.String(), err
 }

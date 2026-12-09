@@ -262,7 +262,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 | `--no-semantic` | with `--all`, do everything except the semantic search model |
 | `--hooks` | install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background after commits, merges, branch switches and the end of a rebase (implied by `--all`); hooks kept in the work tree (`core.hooksPath`, shared with the team) are left for `hooks install` |
 | `--no-hooks` | with `--all`, do everything except installing git hooks |
-| `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
+| `-y`, `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
 | `--profile PROFILE` | MCP profile to configure for agents (`minimal`, `standard`, `full`, `compact` or `frontdoor`; default `minimal`). Any other name is refused with `invalid_argument` before anything is written |
 | `--force` | recreate the index if it already exists. Invariants are carried into the new index, and an old index that held any is kept as `index.db.pre-force` until the next successful `index` |
@@ -313,6 +313,7 @@ indexes and resolves the project so it is queryable at once.
 | `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full`; any other name is refused with `invalid_argument` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--hooks` | also add a Claude Code SessionStart hook to `.claude/settings.json`; `doctor --claude` checks it and `clean --agents` takes it out |
+| `-y`, `--yes` | accepted so scripts can pass the same flag to every command; `setup` never prompts |
 | `--no-index` | skip the first index and resolve |
 | `--no-rules` | do not write the guidance files |
 | `--dry-run` | show what would change, change nothing |
@@ -1568,7 +1569,7 @@ installing, and an indexer with no recorded digest is never fetched at all.
 
 | Flag | Effect |
 |---|---|
-| `--yes` | install without prompting (still verifies digests) |
+| `-y`, `--yes` | install without prompting (still verifies digests) |
 | `--managed-node` | when no usable Node.js is installed, let GraphLume download its own pinned, SHA-256-checked Node for the Node-based indexers. It is kept off your `PATH` and the choice is remembered in your user config (`accuracy.indexers.managed_node`) |
 | `--from FILE` | install from a toolchain pack written by `indexers bundle`, for a machine with no network (see below) |
 | `--ask-again` | forget the setup offers you declined during `init` (`accuracy.indexers.declined` in your user config), so `init` asks again; installs nothing |
@@ -1686,7 +1687,7 @@ It is **off until you turn it on**, and it never uses the network:
 
 | Command | What it does |
 |---|---|
-| `semantic enable [--yes] [--model-dir DIR]` | Fetch and verify the model if it is not cached, record consent, then embed the **existing** index in place. The index run is unchanged; nothing is re-indexed. Safe to run again: only symbols whose text changed are embedded again. `--yes` accepts a changed pinned model without a question (a new GraphLume that pins a different file asks again; without a terminal and without `--yes` it stops) |
+| `semantic enable [-y|--yes] [--model-dir DIR]` | Fetch and verify the model if it is not cached, record consent, then embed the **existing** index in place. The index run is unchanged; nothing is re-indexed. Safe to run again: only symbols whose text changed are embedded again. `--yes` accepts a changed pinned model without a question (a new GraphLume that pins a different file asks again; without a terminal and without `--yes` it stops) |
 | `semantic disable [--purge-model]` | Clear the consent and delete this repository's vectors. `--purge-model` also removes the cached model and its licence. Other repositories keep their unused vectors until you run it in each |
 | `semantic status [--json]` | Whether it is on, the model and its source, vectors against eligible symbols, bytes, the `max_symbols` cap when it leaves symbols out, and whether the vectors are current with the index run |
 
@@ -4896,7 +4897,7 @@ flags widen the scope:
 | `--hooks` | only remove the git hooks |
 | `--self` | also remove the `graphlume` binary |
 | `--dry-run` | show every action, change nothing |
-| `-f`, `--force` | do not ask for confirmation |
+| `-y`, `--yes` | do not ask for confirmation (`-f`, `--force` still works for one release, deprecated) |
 | `--explain` | describe every artifact GraphLume writes and how to recover it |
 | `--all-projects` | clean every registered project, and nothing machine-wide |
 | `--everything` | the same as `--all` |
@@ -4914,10 +4915,10 @@ A project clean that removes the index (the default, or any `--only`/`--keep`
 that leaves `index` in) first counts the invariants in `index.db` and the
 lessons in `lessons.jsonl`. When there are any it asks `This removes N
 invariant(s) and M lesson(s). Continue? [y/N]`; with no terminal to ask on it
-refuses unless `--force` is given. Save invariants first with
+refuses unless `--yes` is given. Save invariants first with
 `graphlume invariant export --out FILE`, or keep them with `--keep index`.
 
-`uninstall` is `clean --all`: it takes `--dry-run`, `--force` and `--self`. A
+`uninstall` is `clean --all`: it takes `--dry-run`, `--yes` and `--self`. A
 binary installed by Homebrew, Scoop or WinGet is left for that package manager
 to remove.
 

@@ -777,7 +777,7 @@ them again. It installs nothing.`,
 			return failed
 		},
 	}
-	cmd.Flags().BoolVar(&yes, "yes", false, "install without prompting (still verifies digests)")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "install without prompting (still verifies digests)")
 	// Named for what it costs, not for what it unlocks. The blocked-step
 	// message points here; before this flag existed it named an opt-in with no
 	// CLI surface at all, so the only way past the Java gate was to edit config

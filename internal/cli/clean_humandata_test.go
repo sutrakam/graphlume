@@ -55,7 +55,7 @@ func TestCleanRefusesNonInteractiveWithHumanData(t *testing.T) {
 		t.Fatalf("clean with invariants and no terminal ran:\n%s", out)
 	}
 	msg := out + err.Error()
-	for _, want := range []string{"--force", "invariant export", "1 invariant(s)", "1 lesson(s)"} {
+	for _, want := range []string{"--yes", "invariant export", "1 invariant(s)", "1 lesson(s)"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the refusal does not mention %q: %s", want, msg)
 		}
@@ -65,7 +65,7 @@ func TestCleanRefusesNonInteractiveWithHumanData(t *testing.T) {
 	}
 
 	// --force goes ahead.
-	if out, err := run(t, root, "clean", "--force"); err != nil {
+	if out, err := run(t, root, "clean", "--yes"); err != nil {
 		t.Fatalf("clean --force: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(root, IndexDir)); !os.IsNotExist(err) {

@@ -269,11 +269,11 @@ func TestWriteFileAtomicKeepsMode(t *testing.T) {
 func TestFullCleanRefusesWithoutATerminal(t *testing.T) {
 	root := t.TempDir()
 	out, err := run(t, root, "clean", "--all")
-	if err == nil || !strings.Contains(out+err.Error(), "--force") {
+	if err == nil || !strings.Contains(out+err.Error(), "--yes") {
 		t.Fatalf("clean --all without a terminal ran: %v\n%s", err, out)
 	}
 	out, err = run(t, root, "uninstall")
-	if err == nil || !strings.Contains(out+err.Error(), "--force") {
+	if err == nil || !strings.Contains(out+err.Error(), "--yes") {
 		t.Fatalf("uninstall without a terminal ran: %v\n%s", err, out)
 	}
 }
@@ -366,7 +366,7 @@ func TestUninstallSelfOnBrewSkipsBinary(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"uninstall", "--self", "--dry-run"},
-		{"clean", "--self", "--force"},
+		{"clean", "--self", "--yes"},
 	} {
 		out, err := run(t, t.TempDir(), args...)
 		if err != nil {
