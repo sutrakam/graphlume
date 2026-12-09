@@ -1095,3 +1095,30 @@ func TestInstallShUninstall(t *testing.T) {
 		t.Errorf("--purge without --uninstall was accepted: %v\n%s", err, out)
 	}
 }
+
+// A running graphlume.exe cannot be overwritten on Windows, but it can be
+// renamed. install.ps1 must move the old binary aside before the copy, and
+// sweep the *.old leftovers on the next run (the process that held the file
+// has exited by then).
+func TestInstallPS1UpgradesAroundARunningExe(t *testing.T) {
+	parallelTest(t)
+	src := repoFile(t, "install.ps1")
+	rename := strings.Index(src, `graphlume.exe.old`)
+	if rename < 0 {
+		t.Fatal("install.ps1 never renames the running exe to graphlume.exe.old")
+	}
+	sweep := strings.Index(src, `-Filter "*.old"`)
+	if sweep < 0 {
+		t.Fatal("install.ps1 does not delete *.old leftovers from a previous upgrade")
+	}
+	copyAt := strings.Index(src, `Copy-Item -Path $src`)
+	if copyAt < 0 {
+		t.Fatal("install.ps1 no longer copies the new exe")
+	}
+	if !strings.Contains(src[:copyAt], "Move-Item") {
+		t.Error("install.ps1 must move the old exe aside before Copy-Item")
+	}
+	if !strings.Contains(src[copyAt:], "Move-Item") {
+		t.Error("install.ps1 must restore the old exe when the copy fails")
+	}
+}

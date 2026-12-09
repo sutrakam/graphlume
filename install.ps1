@@ -211,7 +211,27 @@ try {
     if (-not (Test-Path $src)) {
         throw "graphlume.exe is not at the root of $archive"
     }
-    Copy-Item -Path $src -Destination (Join-Path $Dir "graphlume.exe") -Force
+    # An upgrade while `graphlume serve` or `watch` runs: Windows will not let
+    # a running exe be overwritten, but it lets it be renamed. Move the old one
+    # aside, copy the new one in, and sweep the *.old files on the next run,
+    # once the process that held them has exited.
+    $dest = Join-Path $Dir "graphlume.exe"
+    $aside = "$dest.old"
+    Get-ChildItem -Path $Dir -Filter "*.old" -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    if (Test-Path $dest) {
+        Move-Item -Path $dest -Destination $aside -Force
+    }
+    try {
+        Copy-Item -Path $src -Destination $dest -Force
+    } catch {
+        # Put the previous binary back so a failed copy leaves a working install.
+        if ((Test-Path $aside) -and -not (Test-Path $dest)) {
+            Move-Item -Path $aside -Destination $dest -Force
+        }
+        throw
+    }
+    Remove-Item -Path $aside -Force -ErrorAction SilentlyContinue
 
     Write-Host "installed $Dir\graphlume.exe"
     & (Join-Path $Dir "graphlume.exe") version
