@@ -191,6 +191,7 @@ output.`,
 	cmd.Flags().StringVar(&format, "format", "markdown", "output format: 'markdown', 'sarif', or 'json'")
 	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write report to file instead of stdout")
 	cmd.Flags().BoolVar(&failOnViolations, "fail-on-violations", false, "fail with exit code 2 if architectural or error-severity policy violations are found")
+	addFailOnGate(cmd, "fail-on-violations", "violations")
 
 	return cmd
 }

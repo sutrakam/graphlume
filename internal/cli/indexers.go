@@ -208,6 +208,7 @@ This is pure inspection: it changes nothing and installs nothing.`,
 		},
 	}
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit 1 when any detected language's indexer is not ready")
+	addFailOnGate(cmd, "strict", "not-ready")
 	return cmd
 }
 

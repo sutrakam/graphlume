@@ -143,5 +143,6 @@ and conflating them would be the most flattering possible mistake.`,
 	}
 	cmd.Flags().BoolVar(&failOnRegression, "fail-on-regression", false,
 		"exit non-zero when any case fails, for CI")
+	addFailOnGate(cmd, "fail-on-regression", "regression")
 	return cmd
 }

@@ -83,6 +83,7 @@ gating on the day contract generation breaks and nobody notices.`,
 	cmd.Flags().String("min-confidence", "", "raise the confidence floor findings rest on (exact|high|medium|low)")
 	cmd.Flags().Bool("local-proof-only", false, "refuse to verify against compiler proof pulled from CI or a snapshot; exact must mean proved on this machine")
 	cmd.Flags().Bool("fail-on-leads", false, "exit non-zero when only leads were found")
+	addFailOnGate(cmd, "fail-on-leads", "leads")
 	return cmd
 }
 

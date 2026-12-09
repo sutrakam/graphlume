@@ -465,6 +465,7 @@ downloaded and no package manager is run. A licence not found locally is
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "verify the committed file is current instead of writing it")
+	addFailOnGate(cmd, "check", "drift")
 	cmd.Flags().BoolVar(&gate, "gate", false, "fail on an unknown licence or one outside the allowlist (run 'go mod download' first); implies --check")
 	cmd.Flags().StringArrayVar(&binaries, "binary", nil, "with --gate: also check this built binary's linked modules against the file (repeatable)")
 	return cmd

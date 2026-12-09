@@ -51,6 +51,7 @@ build rather than being noticed months later.`,
 
 	cmd.Flags().StringP("out", "o", "", "write ARCHITECTURE.md and CAPABILITIES.md to this directory (default: stdout)")
 	cmd.Flags().Bool("check", false, "regenerate and compare against the files in --out; exit non-zero on drift")
+	addFailOnGate(cmd, "check", "drift")
 	cmd.Flags().Int("max-components", 0, "cap declared components in the output (0 = default)")
 	cmd.Flags().Int("max-endpoints", 0, "cap endpoint flow diagrams in the output (0 = default)")
 	cmd.Flags().Int("max-depth", 0, "cap call depth followed from a handler (0 = default)")

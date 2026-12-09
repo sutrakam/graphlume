@@ -1280,6 +1280,7 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	}
 	cmd.Flags().BoolVar(&verifyIndex, "verify-index", false, "run graph invariant checks")
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit 1 when any check warns, for CI gates; without it warnings alone exit 0")
+	addFailOnGate(cmd, "strict", "warn")
 	cmd.Flags().BoolVar(&precision, "resolution-precision", false,
 		"measure the heuristic resolver against imported compiler facts")
 	cmd.Flags().BoolVar(&vacuum, "vacuum", false, "alias for 'graphlume index compact': reclaim freelist pages and defragment the index database")
@@ -2693,6 +2694,7 @@ exit code is 1 when there are any.`,
 		},
 	}
 	cmd.Flags().Bool("check", false, "list the pending migrations without applying them; exit 1 if there are any")
+	addFailOnGate(cmd, "check", "pending")
 	return cmd
 }
 
