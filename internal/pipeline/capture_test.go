@@ -6,6 +6,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -81,5 +82,52 @@ func TestCaptureGroupOff(t *testing.T) {
 	onlyIO := captureFacts(t, []string{config.CaptureIO}, true)
 	if countFields(onlyIO) != 0 || len(onlyIO.Analysis.Accesses) == 0 {
 		t.Errorf("capture [io]: fields=%d accesses=%d", countFields(onlyIO), len(onlyIO.Analysis.Accesses))
+	}
+}
+
+// TestCaptureGroupOffIncremental: a file re-indexed after an edit, the
+// incremental path, also drops the families index.capture leaves out.
+func TestCaptureGroupOffIncremental(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		capture []string
+		set     bool
+		wantOff bool
+	}{
+		{"unset keeps all", nil, false, false},
+		{"empty drops all", []string{}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"pkg/a.go": captureSrc, "web/account.ts": captureTS})
+			cfg := config.Defaults()
+			if tc.set {
+				cfg.Capture = tc.capture
+			}
+			w, err := fs.NewWalker(root, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Edit both files, then re-index them one by one.
+			writeTree(t, root, map[string]string{
+				"pkg/a.go":       captureSrc + "\nfunc Other() {}\n",
+				"web/account.ts": captureTS + "\nexport const x = 1;\n",
+			})
+			var fields, accesses int
+			for _, p := range []string{"pkg/a.go", "web/account.ts"} {
+				f, err := reindexOne(context.Background(), w, parse.NewRegistry(), p, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				fields += countFields(f)
+				accesses += len(f.Analysis.Accesses)
+			}
+			if tc.wantOff && (fields != 0 || accesses != 0) {
+				t.Errorf("capture [] after edit: fields=%d accesses=%d, want none", fields, accesses)
+			}
+			if !tc.wantOff && (fields == 0 || accesses == 0) {
+				t.Errorf("capture unset after edit: fields=%d accesses=%d, want both", fields, accesses)
+			}
+		})
 	}
 }
