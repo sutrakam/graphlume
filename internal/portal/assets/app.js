@@ -3832,6 +3832,32 @@ async function pollFreshness() {
 }
 window.pollFreshness = pollFreshness; // the many-tabs spec drives the poll directly
 
+/* The events stream tells the page the moment the revision moves; the 60 s poll
+   stays as the fallback. A dropped stream (a proxy, sleep and wake, a hub
+   restart) is reopened with backoff, 1 s doubling to 30 s, and every
+   reconnect asks the revision route once, so a change missed while it was
+   down still shows. The backoff resets after an event arrives. */
+let eventSource = null;
+let eventDelay = 1000;
+let eventTimer = null;
+function connectEvents() {
+  if (typeof EventSource === 'undefined') return;
+  clearTimeout(eventTimer);
+  if (eventSource) eventSource.close();
+  const es = new EventSource(`${API}/events`);
+  eventSource = es;
+  es.addEventListener('revision', () => { eventDelay = 1000; pollFreshness(); });
+  es.onerror = () => {
+    es.close();
+    if (eventSource !== es) return;
+    eventSource = null;
+    eventTimer = setTimeout(() => { pollFreshness(); connectEvents(); }, eventDelay);
+    eventDelay = Math.min(eventDelay * 2, 30000);
+  };
+}
+window.connectEvents = connectEvents; // the live-reconnect spec reopens the stream directly
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollFreshness(); if (!eventSource) connectEvents(); } });
+
 /* The compiler-proof pill: whether the compiler indexers that turn "very
    likely" into "proven" have run, are running or failed (upkeep). Hidden when
    upkeep cannot answer: the pill is a convenience, Index Health says it too. */
@@ -4206,4 +4232,4 @@ hubInit().catch(() => {})
       .then((info) => { if (info.project) $('#project').textContent = info.project; });
   })
   .catch(() => {})
-  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); refreshProof(); setInterval(pollFreshness, 60000); });
+  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); refreshProof(); connectEvents(); setInterval(pollFreshness, 60000); });

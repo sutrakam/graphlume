@@ -214,6 +214,10 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 				s.revision(w, r, id)
 				return
 			}
+			if rest == "/api/v1/events" && r.Method == http.MethodGet {
+				s.events(w, r, id)
+				return
+			}
 			if rest == "/api/v1/source" && r.Method == http.MethodGet {
 				s.source(w, r, id)
 				return
