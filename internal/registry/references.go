@@ -789,11 +789,21 @@ func (r *Registry) ResolutionStats(ctx context.Context, runID int64) (Resolution
 	} else if ok {
 		return s, nil
 	}
+	// Changed since: the per-file shares, with the files the change touched
+	// counted again, rather than every reference of the run.
+	if s, ok, err := r.sharesResolutionStats(ctx, runID); err != nil {
+		return ResolutionStats{}, err
+	} else if ok {
+		return s, nil
+	}
 	return r.computeResolutionStats(ctx, runID)
 }
 
 // computeResolutionStats is ResolutionStats read from the reference table.
 func (r *Registry) computeResolutionStats(ctx context.Context, runID int64) (ResolutionStats, error) {
+	if fullFigureScanHook != nil {
+		fullFigureScanHook()
+	}
 	var s ResolutionStats
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM symbol_references
