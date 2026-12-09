@@ -2537,9 +2537,13 @@ func newMigrateCmd(g *Global) *cobra.Command {
 		Annotations: map[string]string{textOnlyOutput: "true"},
 		Short:       "Bring an existing index schema up to date with this build",
 		Long: `Applies any unapplied schema migrations to the project's index database.
-Safe and idempotent; does not rebuild or clear existing indexed data.`,
+Safe and idempotent; does not rebuild or clear existing indexed data.
+
+With --check, nothing is changed: the pending migrations are listed and the
+exit code is 1 when there are any.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			check, _ := cmd.Flags().GetBool("check")
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 				return errNoIndex(dbPath)
@@ -2562,6 +2566,9 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			latest, err := store.LatestVersion()
 			if err != nil {
 				return err
+			}
+			if check {
+				return reportPendingMigrations(cmd.OutOrStdout(), before)
 			}
 			keepCopy := ""
 			if before < latest {
@@ -2609,7 +2616,32 @@ Safe and idempotent; does not rebuild or clear existing indexed data.`,
 			return nil
 		},
 	}
+	cmd.Flags().Bool("check", false, "list the pending migrations without applying them; exit 1 if there are any")
 	return cmd
+}
+
+// reportPendingMigrations prints the embedded migrations newer than the
+// index's schema version and returns an error (exit 1) when there are any.
+func reportPendingMigrations(w io.Writer, have int) error {
+	all, err := store.LoadMigrations()
+	if err != nil {
+		return err
+	}
+	var pending []store.Migration
+	for _, m := range all {
+		if m.Version > have {
+			pending = append(pending, m)
+		}
+	}
+	if len(pending) == 0 {
+		fmt.Fprintf(w, "no pending migrations; the index is at schema v%d\n", have)
+		return nil
+	}
+	fmt.Fprintf(w, "%d pending migration(s); the index is at schema v%d:\n", len(pending), have)
+	for _, m := range pending {
+		fmt.Fprintf(w, "  v%d %s\n", m.Version, m.Name)
+	}
+	return fmt.Errorf("%d pending migration(s); run 'graphlume migrate'", len(pending))
 }
 
 // changedSinceIndex counts the files on disk that differ from run, compared

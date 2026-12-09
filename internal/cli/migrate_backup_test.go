@@ -69,3 +69,33 @@ func TestMigrateRefusesLowSpace(t *testing.T) {
 		t.Fatal("a copy was made despite the refusal")
 	}
 }
+
+func TestMigrateCheck(t *testing.T) {
+	root, old := setupOutdatedIndex(t)
+	dbPath := filepath.Join(root, ".graphlume", "index.db")
+
+	out, err := run(t, root, "migrate", "--check")
+	if err == nil {
+		t.Fatalf("migrate --check must fail while migrations are pending:\n%s", out)
+	}
+	if !strings.Contains(out, "upgrade_probe") {
+		t.Fatalf("output should name the pending migration:\n%s", out)
+	}
+	if got := schemaVersionOf(t, dbPath); got != old {
+		t.Fatalf("--check changed the schema to v%d", got)
+	}
+	if _, err := os.Stat(dbPath + ".pre-v" + strconv.Itoa(old)); !os.IsNotExist(err) {
+		t.Fatal("--check made a copy")
+	}
+
+	if out, err := run(t, root, "migrate"); err != nil {
+		t.Fatalf("migrate: %v\n%s", err, out)
+	}
+	out, err = run(t, root, "migrate", "--check")
+	if err != nil {
+		t.Fatalf("nothing pending, --check must pass: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "no pending") {
+		t.Fatalf("want a no-pending line:\n%s", out)
+	}
+}

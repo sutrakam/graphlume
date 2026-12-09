@@ -1271,6 +1271,10 @@ does not. It then keeps a copy of the index as it was, `index.db.pre-vN` (N is
 the schema version before the upgrade) beside the index. The copy stays until
 the next successful `migrate` run removes it.
 
+`migrate --check` changes nothing: it lists the pending migrations and exits 1
+when there are any (0 when the index is current), so a deploy script can gate
+on it.
+
 ### `blindspots`
 
 **Answers:** where is this index blind? It lists unresolved calls, untested
