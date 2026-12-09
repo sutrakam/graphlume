@@ -641,3 +641,26 @@ func TestMapEdgeEvidenceLinksToItsWhy(t *testing.T) {
 		t.Error("app.js no longer defines pathHref, which the map's why? links use")
 	}
 }
+
+// The map is drawn on a canvas, so keyboard reach is wiring a browser test
+// cannot see node by node: the canvas takes focus, its own keydown moves over
+// the scene's nodes and opens the inspector, and a polite live region says
+// which node has focus (card 10.19; tests/portal/specs/map-keyboard.spec.ts
+// drives it in a browser).
+func TestMapCanvasIsKeyboardReachable(t *testing.T) {
+	js := asset(t, "map.js")
+	for _, want := range []string{
+		`role: 'application', tabindex: '0'`,
+		`'aria-live': 'polite'`,
+		`cv.addEventListener('keydown'`,
+		`function nextFocus(`,
+		`selectNode(n)`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("map.js: keyboard support lost %q", want)
+		}
+	}
+	if !strings.Contains(asset(t, "app.css"), ".mp-announce") {
+		t.Error("app.css no longer hides the map's live region")
+	}
+}

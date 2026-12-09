@@ -236,7 +236,8 @@ export function mapView(params, deps) {
   ui.bar = h('div', { class: 'mp-bar' });
   ui.crumbs = h('div', { class: 'mp-crumbs' });
   ui.stage = h('div', { class: 'mp-stage' });
-  ui.canvas = h('canvas', { class: 'mp-canvas', 'aria-label': 'Graph of the code. Use the panel on the right for the same facts as text.', role: 'img' });
+  ui.canvas = h('canvas', { class: 'mp-canvas', 'aria-label': 'Graph of the code. Use the panel on the right for the same facts as text.', role: 'application', tabindex: '0' });
+  ui.announce = h('div', { class: 'mp-announce', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
   ui.status = h('div', { class: 'mp-status', role: 'status' });
   ui.legend = h('div', { class: 'mp-legend' });
   ui.mini = h('canvas', { class: 'mp-mini', 'aria-hidden': 'true' });
@@ -252,7 +253,7 @@ export function mapView(params, deps) {
   ui.statusbar = h('div', { class: 'mp-statusbar', role: 'status', 'aria-live': 'polite' });
   ui.tree = h('nav', { class: 'mp-tree', 'aria-label': 'Repository explorer' });
   ui.svgWrap = h('div', { class: 'svg-canvas-wrap' });
-  ui.stage.append(ui.svgWrap, ui.canvas, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
+  ui.stage.append(ui.svgWrap, ui.canvas, ui.announce, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
   ui.body = h('div', { class: `mp-body${S.treeOff ? ' no-tree' : ''}` }, ui.tree, ui.stage, ui.insp);
   ui.root.append(ui.bar, ui.crumbs, ui.body, ui.tip, ui.menu);
   S.ui = ui;
@@ -1780,6 +1781,20 @@ function bindCanvas() {
   ui.mini.addEventListener('pointermove', (ev) => { if (mdown) mgo(ev); });
   ui.mini.addEventListener('pointerup', () => { mdown = false; saveCam(); });
   new ResizeObserver(() => { size(); if (S.scene) S.scene.dirty = true; }).observe(ui.stage);
+  cv.addEventListener('keydown', (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey || !S.scene) return;
+    if (ev.key === 'Enter') {
+      const n = S.focus && S.scene.byId.get(S.focus);
+      if (!n) return; ev.preventDefault();
+      if (S.sel && S.sel.node === n.id && (n.drill || n.key || n.sym)) openNode(n); else selectNode(n);
+      return;
+    }
+    const n = nextFocus(S.scene.nodes.filter((x) => x.shape !== 'cell' || x.pair), S.focus, ev.key, ev.shiftKey);
+    if (n === undefined) return;
+    ev.preventDefault();
+    if (n) focusNode(n);
+  });
+  cv.addEventListener('blur', () => { if (S.hover && S.hover.kbd) { S.hover = null; S.scene.dirty = true; } });
   if (!bindCanvas.keys) {
     bindCanvas.keys = true;
     document.addEventListener('keydown', (ev) => {
@@ -1791,6 +1806,41 @@ function bindCanvas() {
       else if (ev.key === 'Escape') { hideMenu(); S.sel = null; if (S.scene) S.scene.dirty = true; drawInspector(); }
     });
   }
+}
+
+// Keyboard order and direction over the drawn nodes. Returns the node to focus,
+// null to stay (an arrow with nothing that way), or undefined for a key that is
+// not ours (so Tab at either end leaves the canvas).
+function nextFocus(nodes, curId, key, back) {
+  if (!nodes.length) return undefined;
+  const ord = [...nodes].sort((a, b) => (a.ty - b.ty) || (a.tx - b.tx) || String(a.id).localeCompare(String(b.id)));
+  const at = ord.findIndex((n) => n.id === curId);
+  if (key === 'Tab') {
+    if (at < 0) return back ? undefined : ord[0];
+    const i = at + (back ? -1 : 1);
+    return i < 0 || i >= ord.length ? undefined : ord[i];
+  }
+  const dir = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[key];
+  if (!dir) return undefined;
+  if (at < 0) return ord[0];
+  const c = ord[at]; let best = null, bd = Infinity;
+  for (const n of ord) {
+    if (n === c) continue;
+    const dx = n.tx - c.tx, dy = n.ty - c.ty, along = dx * dir[0] + dy * dir[1], across = Math.abs(dx * dir[1] - dy * dir[0]);
+    if (along <= 0) continue;
+    const d = along + 2 * across;
+    if (d < bd) { bd = d; best = n; }
+  }
+  return best;
+}
+function focusNode(n) {
+  S.focus = n.id; S.hover = { n, kbd: true }; S.scene.dirty = true;
+  const cam = S.camera, cv = S.ui.canvas, w = cv.clientWidth, h = cv.clientHeight;
+  if (cam && w) {
+    const sx = n.x * cam.k + cam.x, sy = n.y * cam.k + cam.y;
+    if (sx < 40 || sy < 40 || sx > w - 40 || sy > h - 40) { S.camera = { ...cam, x: cam.x + w / 2 - sx, y: cam.y + h / 2 - sy }; }
+  }
+  S.ui.announce.textContent = `${n.label || n.id}${n.sub ? ', ' + n.sub : ''}. Press Enter for details.`;
 }
 
 function showTip(x, y, hh) {
