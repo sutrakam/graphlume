@@ -17,3 +17,7 @@ Precision is correct edges over edges produced at that tier. Recall is truth edg
 | typescript | hand | CALLS | 2 | 100% | n/a | 100% (2/2) | n/a | n/a |
 | typescript | hand | IMPORTS | 0 | n/a | n/a | n/a | n/a | n/a |
 | typescript | hand | INHERITS | 1 | 100% | n/a | 100% (1/1) | n/a | n/a |
+
+## Known gaps
+
+- **IMPORTS has no ground truth yet.** The resolver emits no symbol-level IMPORTS edges for these corpora, so there is nothing to score and the IMPORTS rows read `n/a`; `TestAccuracyFloors` cannot fire for that kind. Open item: add an IMPORTS truth set when import edges are resolved to symbols, and extend the corpora with a multi-import module for each language.

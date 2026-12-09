@@ -56,6 +56,8 @@ func main() {
 			b.WriteString(" |\n")
 		}
 	}
+	b.WriteString("\n## Known gaps\n\n")
+	b.WriteString("- **IMPORTS has no ground truth yet.** The resolver emits no symbol-level IMPORTS edges for these corpora, so there is nothing to score and the IMPORTS rows read `n/a`; `TestAccuracyFloors` cannot fire for that kind. Open item: add an IMPORTS truth set when import edges are resolved to symbols, and extend the corpora with a multi-import module for each language.\n")
 	out := filepath.Join("docs", "accuracy-fixtures.md")
 	if err := os.WriteFile(out, []byte(b.String()), 0o644); err != nil {
 		fatal(err)
