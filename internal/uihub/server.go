@@ -218,6 +218,10 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 				s.events(w, r, id)
 				return
 			}
+			if rest == "/api/v1/config" && r.Method == http.MethodGet {
+				s.settings(w, r, id)
+				return
+			}
 			if rest == "/api/v1/source" && r.Method == http.MethodGet {
 				s.source(w, r, id)
 				return

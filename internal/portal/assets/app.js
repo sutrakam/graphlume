@@ -2473,6 +2473,39 @@ function sbomPanel(a) {
     askNote(a));
 }
 
+/* Settings: the configuration in force for this project, each value with the
+   layer that decided it (user config, the repository's .graphlume.yml, or the
+   default), and what was held back from the repository's layer. Read-only. */
+async function fetchSettings() {
+  const res = await fetch(`${API}/config`, { headers: { Accept: 'application/json' } });
+  noteRevision(res);
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { /* keep the status */ }
+    const err = new Error((body && (typeof body.error === 'string' ? body.error : body.error && body.error.message)) || `The server answered ${res.status}.`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+const LAYER_WORDS = { user: 'Your user config', repo: 'This repository (.graphlume.yml)', default: 'Default' };
+function settingsView() {
+  return [
+    h('h1', { class: 'page-title', text: 'Settings' }),
+    h('p', { class: 'lede', text: 'The values in force for this project and where each one comes from. This page only reads them: change a value in your user config or in .graphlume.yml.' }),
+    pending(fetchSettings(), 'the settings', (a) => [
+      (a.warnings || []).length
+        ? h('section', { class: 'section', 'aria-label': 'Held back' },
+          h('h2', { text: 'Held back' }),
+          h('ul', { class: 'warns' }, a.warnings.map((w) => h('li', { class: 'sev-caution', text: w }))))
+        : null,
+      h('section', { class: 'section', 'aria-label': 'Effective values' },
+        h('h2', { text: 'Effective values' }),
+        simpleTable(['Setting', 'Value', 'Set by'], (a.values || []).map((v) => [h('code', { text: v.key }), v.value || '(empty)', LAYER_WORDS[v.layer] || v.layer]))),
+    ], () => render()),
+  ];
+}
+
 /* Policy & CI: the rules this repository declares for itself (policy: and
    architecture: in .graphlume.yml), checked the way CI checks them, by the
    same commands. Read-only: nothing here gates or changes anything. */
@@ -3646,6 +3679,7 @@ function render() {
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
   else if (head === 'indexes') { nodes = indexesView(); section = 'indexes'; title = 'Indexes'; }
   else if (head === 'policy') { nodes = policyView(params); section = 'policy'; title = 'Policy & CI'; }
+  else if (head === 'settings') { nodes = settingsView(); section = 'settings'; title = 'Settings'; }
   else if (head === 'estate') { nodes = estateView(params); section = 'estate'; title = 'Estate'; }
   else if (head === 'deps') { nodes = depsView(params); section = 'deps'; title = 'Dependencies'; }
   else if (head === 'home' || ['s', 'f', 'r', 't', 'search'].includes(head)) { nodes = homeView(); section = 'home'; title = 'Home'; }
@@ -3716,7 +3750,7 @@ const COMMANDS = [
   ['Map: call flow lanes', '#/map?v=flow'], ['Map: communities', '#/map?v=communities'],
   ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
   ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'], ['Dependencies, advisories and licences', '#/deps'],
-  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
+  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Settings: effective configuration', '#/settings'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
   ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
 ];
 const jump = { items: [], at: -1, seq: 0 };
