@@ -424,21 +424,38 @@ func sharedStoreFor(g *Global) *sharedstore.Store {
 	if cfg.RepoRoot == "" || !sharedstore.Enabled(cfg.Storage.Shared) {
 		return nil
 	}
-	if _, err := sharedstore.Key(cfg.RepoRoot); err != nil {
-		return nil
-	}
 	s, err := sharedstore.Open(cfg.RepoRoot, indexSettingsHash(g), machineIndexKey)
 	if err != nil {
-		g.Log().Warn("the shared index store is not used", "err", err)
+		if !errors.Is(err, sharedstore.ErrNoStore) {
+			g.Log().Warn("the shared index store is not used", "err", err)
+		}
 		return nil
 	}
 	return s
 }
 
-// parseCacheFor opens the parse cache in the shared store of the project g
-// serves, or returns nil when there is no store (see sharedStoreFor) or the
-// cache cannot be opened: then every file is parsed, as without a store.
+// parseCaches holds the parse cache opened for each project and store base
+// in this process (parseCacheKey -> *parsecache.Cache). A refresh, whether a
+// hook's, a watch pass's or serve's, reuses it: opening it again would
+// compute the store key and read the cache's whole index each time, where
+// the open cache only reads what other processes appended since.
+var parseCaches sync.Map
+
+type parseCacheKey struct{ root, base string }
+
+// parseCacheFor is the parse cache in the shared store of the project g
+// serves, or nil when there is no store (see sharedStoreFor) or the cache
+// cannot be opened: then every file is parsed, as without a store. It is
+// opened once per process; only an open that succeeded is kept.
 func parseCacheFor(g *Global) pipeline.ParseCache {
+	cfg := g.Config()
+	if cfg.RepoRoot == "" || !sharedstore.Enabled(cfg.Storage.Shared) {
+		return nil
+	}
+	key := parseCacheKey{root: cfg.RepoRoot, base: sharedstore.BaseDir()}
+	if c, ok := parseCaches.Load(key); ok {
+		return c.(*parsecache.Cache)
+	}
 	s := sharedStoreFor(g)
 	if s == nil {
 		return nil
@@ -448,7 +465,8 @@ func parseCacheFor(g *Global) pipeline.ParseCache {
 		g.Log().Warn("the parse cache is not used", "err", err)
 		return nil
 	}
-	return c
+	got, _ := parseCaches.LoadOrStore(key, c)
+	return got.(*parsecache.Cache)
 }
 
 // indexSettingsHash names what an index of this project depends on besides

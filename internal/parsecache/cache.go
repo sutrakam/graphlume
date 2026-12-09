@@ -1,10 +1,11 @@
 package parsecache
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,13 +19,14 @@ import (
 )
 
 const (
-	indexName = "index.json"
+	indexName = "index.log"
 	lockName  = "lock"
 
-	// indexVersion is index.json's own format.
-	indexVersion = 1
+	// indexVersion is index.log's own format.
+	indexVersion = 2
 
-	// maxIndexBytes bounds the read of index.json: about a million entries.
+	// maxIndexBytes bounds the read of index.log: well over a million
+	// entries, past what eviction (Prune) lets a cache grow to.
 	maxIndexBytes = 256 << 20
 
 	// lockWait is how long a writer waits for another writer's append.
@@ -34,43 +36,63 @@ const (
 // entry is where one blob's section is: pack number, byte range, and the
 // SHA-256 of the section's bytes.
 type entry struct {
-	Pack   int    `json:"pack"`
-	Off    int64  `json:"off"`
-	Len    int64  `json:"len"`
-	SHA256 string `json:"sha256"`
+	Pack   int
+	Off    int64
+	Len    int64
+	SHA256 string
 }
 
-// indexFile is index.json.
-type indexFile struct {
-	Version  int              `json:"version"`
-	Identity string           `json:"identity"`
-	Pack     int              `json:"pack"` // the pack new sections go to
-	Entries  map[string]entry `json:"entries"`
+// header is index.log's first line. Gen changes whenever the log is
+// rewritten (by Evict, or over a log that does not read), so a reader that
+// read part of the old one starts again rather than reading on from its
+// offset into a different file.
+type header struct {
+	Version  int    `json:"version"`
+	Identity string `json:"identity"`
+	Pack     int    `json:"pack"` // the lowest pack new sections may go to
+	Gen      string `json:"gen"`
+}
+
+// logLine is one entry of index.log, one line each, appended by a writer.
+type logLine struct {
+	Key    string `json:"k"`
+	Pack   int    `json:"p"`
+	Off    int64  `json:"o"`
+	Len    int64  `json:"l"`
+	SHA256 string `json:"s"`
+}
+
+// indexState is index.log as this Cache has read it.
+type indexState struct {
+	valid   bool   // the header read, for this version and identity
+	gen     string // the header's Gen
+	pack    int    // the pack new sections go to
+	entries map[string]entry
+	fi      os.FileInfo // the file as last read; nil when there was none
+	off     int64       // bytes read: through the last complete line
 }
 
 // Cache is one parser identity's cache under a directory. Its methods are
 // safe for concurrent use, and any number of Caches, in any number of
-// processes, may share a directory: appends and index rewrites are serialised
-// by a file lock, packs are only ever appended to, and index.json is replaced
-// atomically, so a reader holding an older index keeps answering from it.
+// processes, may share a directory: appends are serialised by a file lock,
+// packs are only ever appended to, and index.log is only appended to (a line
+// per entry) except when Evict replaces it atomically. A Cache reads only the
+// lines appended since it last read, and a reader holding an older view keeps
+// answering from it.
 type Cache struct {
 	dir     string
 	id      [32]byte
 	packMax int64
 
-	mu    sync.Mutex
-	index indexFile
-	seen  indexStamp // index.json as it was when index was loaded
+	// mu guards idx. It is never held across a pack append or an fsync, so
+	// a Get is not held up by another worker's flush.
+	mu  sync.Mutex
+	idx indexState
 
 	// smu guards the sections Stage holds until they are written.
 	smu         sync.Mutex
 	staged      []section
 	stagedBytes int64
-}
-
-type indexStamp struct {
-	size int64
-	mod  time.Time
 }
 
 // Open opens the cache for this build's Identity under root, creating it.
@@ -84,25 +106,23 @@ func OpenIdentity(root string, id [32]byte) (*Cache, error) {
 		return nil, fmt.Errorf("parse cache: %w", err)
 	}
 	c := &Cache{dir: dir, id: id, packMax: defaultPackMax}
-	c.index = c.emptyIndex()
+	c.idx = emptyState()
 	c.mu.Lock()
 	c.reloadLocked()
 	c.mu.Unlock()
 	return c, nil
 }
 
-func (c *Cache) emptyIndex() indexFile {
-	return indexFile{Version: indexVersion, Identity: hex.EncodeToString(c.id[:]), Entries: map[string]entry{}}
-}
+func emptyState() indexState { return indexState{entries: map[string]entry{}} }
 
 // Get returns the result cached for the file content whose SHA-256 is blob.
 // Anything short of an intact section written for this identity is a miss.
 func (c *Cache) Get(blob [32]byte) (*parse.Result, bool) {
 	key := hex.EncodeToString(blob[:])
 	c.mu.Lock()
-	e, ok := c.index.Entries[key]
+	e, ok := c.idx.entries[key]
 	if !ok && c.reloadLocked() {
-		e, ok = c.index.Entries[key]
+		e, ok = c.idx.entries[key]
 	}
 	c.mu.Unlock()
 	if !ok {
@@ -208,120 +228,210 @@ func (c *Cache) takeStagedLocked() []section {
 	return secs
 }
 
-// write appends secs to the packs and publishes them in index.json.
+// write appends secs to the packs and their entries to index.log. Only the
+// new lines are written: a flush costs what it adds, not the size of the
+// index. c.mu is held only to read and refresh the in-memory index, never
+// across the appends and syncs.
 func (c *Cache) write(secs []section) error {
 	if len(secs) == 0 {
 		return nil
 	}
-
+	// The directory may have been removed (clean --everything) under a
+	// long-lived process; a write puts it back.
+	if err := safefile.MkdirPrivate(c.dir); err != nil {
+		return fmt.Errorf("parse cache: %w", err)
+	}
 	lock, err := lockfile.Within(context.Background(), filepath.Join(c.dir, lockName), lockWait)
 	if err != nil {
 		return fmt.Errorf("parse cache: %w", err)
 	}
 	defer func() { _ = lock.Unlock() }()
 
+	// Under the lock, index.log is the latest any writer published: read
+	// what was appended since, so no entry is written twice.
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	// Under the lock, index.json is the latest any writer published: start
-	// from it so no other writer's entries are dropped.
 	c.reloadLocked()
-	idx := c.index
-	entries := make(map[string]entry, len(idx.Entries)+len(secs))
-	for k, v := range idx.Entries {
-		entries[k] = v
-	}
-	added := 0
-	app := &packAppender{dir: c.dir, n: idx.Pack, max: c.packMax}
-	defer func() { _ = app.close() }()
+	valid, pack, off := c.idx.valid, c.idx.pack, c.idx.off
+	fresh := make([]section, 0, len(secs))
+	seen := make(map[string]bool, len(secs))
 	for _, s := range secs {
-		if _, ok := entries[s.key]; ok {
+		if _, ok := c.idx.entries[s.key]; ok || seen[s.key] {
 			continue
 		}
-		pack, off, err := app.add(s.z)
+		seen[s.key] = true
+		fresh = append(fresh, s)
+	}
+	c.mu.Unlock()
+	if len(fresh) == 0 {
+		return nil
+	}
+
+	path := filepath.Join(c.dir, indexName)
+	if !valid {
+		// No log, or one that does not read: start a new one.
+		data, err := c.headerLine(pack)
+		if err != nil {
+			return err
+		}
+		if err := safefile.WriteAtomic(path, data, 0o600); err != nil {
+			return fmt.Errorf("parse cache: %w", err)
+		}
+		off = int64(len(data))
+	}
+
+	var lines bytes.Buffer
+	app := &packAppender{dir: c.dir, n: pack, max: c.packMax}
+	defer func() { _ = app.close() }()
+	enc := json.NewEncoder(&lines)
+	for _, s := range fresh {
+		p, o, err := app.add(s.z)
 		if err != nil {
 			return fmt.Errorf("parse cache: %w", err)
 		}
-		idx.Pack = pack
-		entries[s.key] = entry{Pack: pack, Off: off, Len: int64(len(s.z)), SHA256: hex.EncodeToString(s.sum[:])}
-		added++
-	}
-	// The sections are synced before the index names them.
-	if err := app.close(); err != nil {
-		return fmt.Errorf("parse cache: %w", err)
-	}
-	if added == 0 {
-		return nil
-	}
-	idx.Entries = entries
-	data, err := json.Marshal(idx)
-	if err != nil {
-		return fmt.Errorf("parse cache: %w", err)
+		if err := enc.Encode(logLine{Key: s.key, Pack: p, Off: o, Len: int64(len(s.z)), SHA256: hex.EncodeToString(s.sum[:])}); err != nil {
+			return fmt.Errorf("parse cache: %w", err)
+		}
 	}
 	// The sections are synced before the index names them: a crash leaves
 	// bytes no entry points at, never an entry pointing at missing bytes.
-	if err := safefile.WriteAtomic(filepath.Join(c.dir, indexName), data, 0o600); err != nil {
+	if err := app.close(); err != nil {
 		return fmt.Errorf("parse cache: %w", err)
 	}
-	c.index = idx
-	c.seen = c.statIndex()
+	if err := appendLines(path, off, lines.Bytes()); err != nil {
+		return fmt.Errorf("parse cache: %w", err)
+	}
+	c.mu.Lock()
+	c.reloadLocked()
+	c.mu.Unlock()
 	return nil
 }
 
-func (c *Cache) statIndex() indexStamp {
-	fi, err := os.Lstat(filepath.Join(c.dir, indexName))
+// appendLines writes data at off in the log, cutting off first any torn
+// line a writer that died mid-append left past it, and syncs it.
+func appendLines(path string, off int64, data []byte) error {
+	f, err := safefile.OpenNoFollow(path, os.O_WRONLY, 0)
 	if err != nil {
-		return indexStamp{}
+		return err
 	}
-	return indexStamp{size: fi.Size(), mod: fi.ModTime()}
+	if err := f.Truncate(off); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.WriteAt(data, off); err != nil {
+		f.Close()
+		return err
+	}
+	if err := safefile.Sync(f); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
-// reloadLocked re-reads index.json when it changed since it was last read,
-// and reports whether it did. An index.json that is missing, unreadable, of
-// another version or another identity reads as empty: every Get misses and
-// the next Put writes a good one.
+// headerLine is a new log's first line, with a new generation.
+func (c *Cache) headerLine(pack int) ([]byte, error) {
+	var g [8]byte
+	if _, err := rand.Read(g[:]); err != nil {
+		return nil, fmt.Errorf("parse cache: %w", err)
+	}
+	data, err := json.Marshal(header{Version: indexVersion, Identity: hex.EncodeToString(c.id[:]), Pack: pack, Gen: hex.EncodeToString(g[:])})
+	if err != nil {
+		return nil, fmt.Errorf("parse cache: %w", err)
+	}
+	return append(data, '\n'), nil
+}
+
+// reloadLocked reads what changed in index.log since it was last read, and
+// reports whether anything did. Lines appended to the same log are read from
+// where the last read stopped; a log replaced since (another generation) is
+// read again from the start. A log that is missing, unreadable, of another
+// version or another identity reads as empty: every Get misses and the next
+// write starts a good one. A line that does not read (a torn last line) is
+// skipped.
 func (c *Cache) reloadLocked() bool {
-	st := c.statIndex()
-	if st == c.seen {
+	path := filepath.Join(c.dir, indexName)
+	st, err := os.Lstat(path)
+	if err != nil {
+		if c.idx.fi == nil {
+			return false
+		}
+		c.idx = emptyState()
+		return true
+	}
+	if prev := c.idx.fi; prev != nil && os.SameFile(prev, st) && prev.Size() == st.Size() && prev.ModTime().Equal(st.ModTime()) {
 		return false
 	}
-	c.seen = st
-	idx, err := c.readIndex()
+	f, err := safefile.OpenNoFollow(path, os.O_RDONLY, 0)
 	if err != nil {
-		idx = c.emptyIndex()
-	}
-	c.index = idx
-	return true
-}
-
-func (c *Cache) readIndex() (indexFile, error) {
-	f, err := safefile.OpenNoFollow(filepath.Join(c.dir, indexName), os.O_RDONLY, 0)
-	if err != nil {
-		return indexFile{}, err
+		c.idx = emptyState()
+		return true
 	}
 	defer f.Close()
 	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxIndexBytes {
+		c.idx = emptyState()
+		c.idx.fi = fi
+		return true
+	}
+	if !(c.idx.valid && c.idx.fi != nil && os.SameFile(c.idx.fi, fi) && fi.Size() >= c.idx.off && c.sameGen(f)) {
+		c.idx = emptyState()
+	}
+	c.idx.fi = fi
+	data, err := io.ReadAll(io.NewSectionReader(f, c.idx.off, fi.Size()-c.idx.off))
 	if err != nil {
-		return indexFile{}, err
+		c.idx = emptyState()
+		c.idx.fi = fi
+		return true
 	}
-	if !fi.Mode().IsRegular() {
-		return indexFile{}, errors.New("parse cache: index.json is not a regular file")
+	if c.idx.off == 0 {
+		nl := bytes.IndexByte(data, '\n')
+		if nl < 0 || !c.readHeader(data[:nl]) {
+			c.idx = emptyState()
+			c.idx.fi = fi
+			return true
+		}
+		data = data[nl+1:]
+		c.idx.off = int64(nl + 1)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxIndexBytes+1))
-	if err != nil {
-		return indexFile{}, err
+	last := bytes.LastIndexByte(data, '\n')
+	if last < 0 {
+		return true
 	}
-	if len(data) > maxIndexBytes {
-		return indexFile{}, errors.New("parse cache: index.json is too large")
+	for _, line := range bytes.Split(data[:last], []byte{'\n'}) {
+		var l logLine
+		if json.Unmarshal(line, &l) != nil || len(l.Key) != 64 || l.Pack < 0 || l.Len <= 0 || l.Off < 0 {
+			continue
+		}
+		if _, ok := c.idx.entries[l.Key]; ok {
+			continue
+		}
+		c.idx.entries[l.Key] = entry{Pack: l.Pack, Off: l.Off, Len: l.Len, SHA256: l.SHA256}
+		if l.Pack > c.idx.pack {
+			c.idx.pack = l.Pack
+		}
 	}
-	var idx indexFile
-	if err := json.Unmarshal(data, &idx); err != nil {
-		return indexFile{}, err
+	c.idx.off += int64(last + 1)
+	return true
+}
+
+// readHeader checks a log's first line and starts c.idx from it.
+func (c *Cache) readHeader(line []byte) bool {
+	var h header
+	if json.Unmarshal(line, &h) != nil || h.Version != indexVersion || h.Identity != hex.EncodeToString(c.id[:]) || h.Pack < 0 || h.Gen == "" {
+		return false
 	}
-	if idx.Version != indexVersion || idx.Identity != hex.EncodeToString(c.id[:]) || idx.Pack < 0 {
-		return indexFile{}, errors.New("parse cache: index.json is for another version or identity")
+	c.idx.valid, c.idx.gen, c.idx.pack = true, h.Gen, h.Pack
+	return true
+}
+
+// sameGen reports whether the log open as f is the generation c.idx read.
+func (c *Cache) sameGen(f *os.File) bool {
+	buf := make([]byte, 512)
+	n, _ := f.ReadAt(buf, 0)
+	nl := bytes.IndexByte(buf[:n], '\n')
+	if nl < 0 {
+		return false
 	}
-	if idx.Entries == nil {
-		idx.Entries = map[string]entry{}
-	}
-	return idx, nil
+	var h header
+	return json.Unmarshal(buf[:nl], &h) == nil && h.Gen == c.idx.gen
 }

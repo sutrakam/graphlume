@@ -66,11 +66,13 @@ func pruneCompilerCaches(g *Global) {
 // pruneSharedStore removes, at most once a day, the committed indexes of the
 // project's shared store that no branch needs: it keeps the newest
 // sharedstore.PruneKeepPerTip on each branch tip's history and every one
-// committed in the last sharedstore.PruneMaxAge. A checkout that does not
-// use the store (no .graphlume/store.json) leaves it alone.
+// committed in the last sharedstore.PruneMaxAge. The same pass keeps the
+// store's parse cache in bounds (see Store.PruneIfDue). A checkout that uses
+// neither the store's indexes (no .graphlume/store.json) nor its parse cache
+// (the store is off, or it has none) leaves it alone.
 func pruneSharedStore(g *Global) {
 	root := g.Config().RepoRoot
-	if _, ok := sharedstore.ReadPointer(root); !ok {
+	if _, ok := sharedstore.ReadPointer(root); !ok && parseCacheFor(g) == nil {
 		return
 	}
 	s := sharedStoreFor(g)

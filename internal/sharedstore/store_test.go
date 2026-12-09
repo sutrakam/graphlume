@@ -2,12 +2,14 @@ package sharedstore
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
@@ -335,5 +337,55 @@ func TestSharedStoreOff(t *testing.T) {
 		if got := Enabled(tc.cfg); got != tc.want {
 			t.Errorf("env %q, config %v: Enabled = %v, want %v", tc.env, tc.cfg, got, tc.want)
 		}
+	}
+}
+
+// A repository with an origin is keyed by it alone: Key never walks the
+// history to the root commit, which on a long history costs seconds on
+// every refresh.
+func TestKeyWithOriginSkipsRootCommitWalk(t *testing.T) {
+	a, _ := newRepo(t, 2)
+	git(t, a, "remote", "add", "origin", "https://example.com/acme/app.git")
+	walked := 0
+	old := repoIdentityOf
+	repoIdentityOf = func(root string) config.RepoIdentity { walked++; return old(root) }
+	t.Cleanup(func() { repoIdentityOf = old })
+	if _, err := Key(a); err != nil {
+		t.Fatal(err)
+	}
+	if walked != 0 {
+		t.Fatalf("Key read the full identity %d times for a repository with an origin", walked)
+	}
+	b, _ := newRepo(t, 1)
+	if _, err := Key(b); err != nil || walked != 1 {
+		t.Fatalf("a repository with no origin: %v, identity read %d times, want 1", err, walked)
+	}
+	if _, err := Key(t.TempDir()); !errors.Is(err, ErrNoStore) {
+		t.Fatalf("not a repository: %v, want ErrNoStore", err)
+	}
+}
+
+// The daily prune keeps the parse cache in bounds too: the cache of a parser
+// identity nothing has written to for a week is removed with it.
+func TestPruneIfDuePrunesParseCache(t *testing.T) {
+	testBase(t)
+	root, _ := newRepo(t, 1)
+	s, err := Open(root, "s", machine(t, "machine-one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(s.ParseCacheDir(), strings.Repeat("ab", 32))
+	if err := os.MkdirAll(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PruneIfDue(root, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("the stale parse cache survived the daily prune: %v", err)
 	}
 }

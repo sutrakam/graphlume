@@ -111,10 +111,10 @@ func TestParseCacheRoundTrip(t *testing.T) {
 		t.Error("a cache with another parser identity answered")
 	}
 
-	// The files are where the layout says: packs and index.json.
+	// The files are where the layout says: packs and index.log.
 	sub := filepath.Join(dir, hex.EncodeToString(testID[:]))
-	if _, err := os.Stat(filepath.Join(sub, "index.json")); err != nil {
-		t.Errorf("index.json: %v", err)
+	if _, err := os.Stat(filepath.Join(sub, "index.log")); err != nil {
+		t.Errorf("index.log: %v", err)
 	}
 	packs, _ := filepath.Glob(filepath.Join(sub, "pack-*"+packExt))
 	if len(packs) != 1 {
@@ -198,8 +198,8 @@ func TestCorruptSectionIsMiss(t *testing.T) {
 		t.Error("a section past the end of a truncated pack answered")
 	}
 
-	// An unreadable index.json is an empty cache, not a failure.
-	if err := os.WriteFile(filepath.Join(c.dir, "index.json"), []byte("{not json"), 0o600); err != nil {
+	// An unreadable index.log is an empty cache, not a failure.
+	if err := os.WriteFile(filepath.Join(c.dir, "index.log"), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	broken, err := OpenIdentity(dir, testID)
@@ -319,7 +319,7 @@ func TestOldIndexStillAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The writer appends more, past a pack rollover, and rewrites index.json.
+	// The writer appends more, past a pack rollover, and to index.log.
 	for i := 0; i < 8; i++ {
 		if err := writer.Put(blobOf(fmt.Sprint("new", i)), sampleResult(fmt.Sprintf("New%d", i))); err != nil {
 			t.Fatal(err)
@@ -333,7 +333,7 @@ func TestOldIndexStillAnswers(t *testing.T) {
 	}
 	sameResult(t, got, sampleResult("Old"))
 	// And an entry its index has not seen yet is found by re-reading
-	// index.json, not reported missing for good.
+	// index.log, not reported missing for good.
 	got, ok = reader.Get(blobOf("new7"))
 	if !ok {
 		t.Fatal("entry written after the reader opened missed")

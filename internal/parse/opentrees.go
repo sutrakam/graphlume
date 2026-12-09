@@ -6,10 +6,18 @@ package parse
 // the next parse of that file is a commit away. A file being edited is the
 // opposite case. Its next version arrives a keystroke later and differs by a
 // few bytes, and parsing 5,000 lines from nothing for every keystroke costs
-// far more than an edit check can spend. So `serve` keeps the last tree of each
-// open file, and an edit that arrives as a byte range is applied to that tree
-// (Tree.Edit) and reparsed incrementally, reusing every subtree the edit did
-// not touch.
+// far more than an edit check can spend. So OpenTrees keeps the last tree of
+// each open file, and an edit that arrives as a byte range is applied to that
+// tree (Tree.Edit) and reparsed incrementally, reusing every subtree the edit
+// did not touch.
+//
+// STATUS. OpenTrees is a library with no production caller yet: nothing in
+// `serve` constructs it. It is for the editor's change path (a didChange that
+// carries byte ranges), which is not built; until then every edit check
+// parses in full. Whoever wires it passes the plain parse registry
+// (parse.NewRegistry), not a wrapper such as the pipeline's parse-cache
+// registry: parserFor needs the registry's own *genericParser, and every file
+// of a wrapping registry would be refused.
 //
 // WHAT IS KEPT. At most DefaultOpenTrees trees (or the capacity given), least
 // recently used first out. A tree is memory sized to its file, so the cap is

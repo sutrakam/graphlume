@@ -6,9 +6,16 @@
 //
 // Layout, under the directory a caller opens:
 //
-//	<identity hex>/index.json        blob sha256 -> pack, offset, length, section sha256
+//	<identity hex>/index.log         a header line, then one line per entry:
+//	                                 blob sha256 -> pack, offset, length, section sha256
 //	<identity hex>/pack-NNNNNN.glpack append-only, at most 32 MiB each
-//	<identity hex>/lock              taken by a writer for the append and the index rewrite
+//	<identity hex>/lock              taken by a writer for an append, and by Evict
+//
+// index.log is only appended to, so a flush writes the entries it adds and
+// an open cache reads only the lines added since it last read. Evict (run by
+// Prune, from the shared store's daily prune) drops the oldest packs past a
+// size cap and rewrites the log without their entries; Prune also removes
+// the caches of other parser identities nothing has written to for a week.
 //
 // A section is one result, gob-encoded and zstd-compressed. Its SHA-256 is in
 // the index and is checked on every read: a corrupt, torn or truncated

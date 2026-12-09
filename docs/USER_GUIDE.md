@@ -1015,7 +1015,7 @@ All environment variables are optional:
 | `GRAPHLUME_PROMPT_GROUNDING` | `1`/`0` (or `true`/`false`, `on`/`off`, `yes`/`no`) turns prompt grounding on or off for this shell or hook, whatever the flags and config say; any other value is an error |
 | `GRAPHLUME_ENRICH` | `foreground` makes `resolve` run the compiler indexers before it returns; `background` lets them finish in the background where that is possible |
 | `GRAPHLUME_SQLITE_OFD_LOCK`, `GRAPHLUME_SQLITE_FDATASYNC` | `1`/`0` override `storage.ofd_locking` and `storage.fdatasync` in the user config (Linux open-file-description locks; `fdatasync` instead of `fsync`) |
-| `GRAPHLUME_SHARED_STORE` | `0`/`off` stops `init --index` using the shared index store under `~/.graphlume/stores` (`storage.shared` in the user config); `1`/`on` uses it whatever the config says |
+| `GRAPHLUME_SHARED_STORE` | `0`/`off` turns off the shared store under `~/.graphlume/stores` (`storage.shared` in the user config): `init --index` neither publishes nor seeds from it, a new worktree's post-checkout hook builds its index cold, and `index`, hook refreshes and `watch` parse every changed file instead of reading the parse cache kept there. `1`/`on` uses it whatever the config says |
 | `GRAPHLUME_MCP_TOKEN` | The bearer token for `serve --http`, at least 24 characters (default: a random token per run, written to `.graphlume/mcp-token`) |
 | `GRAPHLUME_MCP_ALWAYS_LOAD` | `1` asks Claude Code to load the `compact` profile's front-door tool at session start instead of deferring it behind tool search |
 | `GRAPHLUME_AUDIT_LOG` | The audit log file for `serve` and `tool call`, as `--audit-log` sets it |

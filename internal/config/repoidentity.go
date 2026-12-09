@@ -43,15 +43,35 @@ func RepoIdentityOf(root string) RepoIdentity {
 	if err != nil {
 		return id
 	}
-	if rc, err := repo.Remote("origin"); err == nil {
-		if urls := rc.Config().URLs; len(urls) > 0 {
-			id.Origin = NormaliseOrigin(urls[0])
-		}
-	}
+	id.Origin = originOf(repo)
 	if head, err := repo.Head(); err == nil {
 		id.RootCommit = rootCommit(repo, head.Hash())
 	}
 	return id
+}
+
+// RepoOriginOf is the normalised origin URL of the repository at root, or ""
+// when it has none or is not a repository. Unlike RepoIdentityOf it never
+// walks the history, so it stays cheap on a long one.
+func RepoOriginOf(root string) string {
+	dir := canonicalDir(root)
+	if dir == "" {
+		return ""
+	}
+	repo, err := gogit.PlainOpenWithOptions(dir, &gogit.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
+	if err != nil {
+		return ""
+	}
+	return originOf(repo)
+}
+
+func originOf(repo *gogit.Repository) string {
+	if rc, err := repo.Remote("origin"); err == nil {
+		if urls := rc.Config().URLs; len(urls) > 0 {
+			return NormaliseOrigin(urls[0])
+		}
+	}
+	return ""
 }
 
 // rootCommits caches the first-parent root per HEAD: a commit's history never

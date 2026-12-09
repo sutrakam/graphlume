@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 )
 
@@ -105,8 +106,30 @@ func TestIndexFillsSharedParseCache(t *testing.T) {
 	if out, err := run(t, root, "init", "--index"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
 	}
-	m, _ := filepath.Glob(filepath.Join(home, ".graphlume", "stores", "*", "parse", "*", "index.json"))
+	m, _ := filepath.Glob(filepath.Join(home, ".graphlume", "stores", "*", "parse", "*", "index.log"))
 	if len(m) != 1 {
 		t.Fatalf("parse cache indexes %v, want 1", m)
+	}
+}
+
+// The parse cache is opened once per process for a project, not on every
+// refresh: each open would compute the store key and read the cache's
+// whole index again.
+func TestParseCacheForIsOpenedOncePerProcess(t *testing.T) {
+	isolateHome(t)
+	t.Setenv(sharedstore.EnvShared, "")
+	root := sharedStoreRepo(t)
+	g := &Global{cfg: config.Config{RepoRoot: root}}
+	first := parseCacheFor(g)
+	if first == nil {
+		t.Fatal("no parse cache for a committed repository with the store on")
+	}
+	again := parseCacheFor(&Global{cfg: config.Config{RepoRoot: root}})
+	if again != first {
+		t.Fatal("a second refresh opened the parse cache again")
+	}
+	t.Setenv(sharedstore.EnvShared, "off")
+	if c := parseCacheFor(g); c != nil {
+		t.Fatal("GRAPHLUME_SHARED_STORE=off still returns the parse cache")
 	}
 }

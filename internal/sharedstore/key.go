@@ -26,20 +26,32 @@ import (
 // identity.
 const keyDomain = "graphlume shared store v1\x00"
 
+// ErrNoStore is Key's (and Open's) answer for a directory that has no store:
+// not a git repository, or one with no commit and no origin. It is not a
+// failure, only a project the store does not serve.
+var ErrNoStore = errors.New("no shared store")
+
+// repoIdentityOf reads the full identity, root commit included; a test
+// counts the calls.
+var repoIdentityOf = config.RepoIdentityOf
+
 // Key is the store directory name for the repository at root: a hash of its
 // normalised origin URL, so the https and ssh spellings of one remote share
 // a store, or of its root commit when it has no origin. A directory that is
-// not a repository, or a repository with no commit and no origin, has none.
+// not a repository, or a repository with no commit and no origin, has none
+// (ErrNoStore). The history is walked to the root commit only when there is
+// no origin: the walk costs seconds on a long history, and Key runs on every
+// refresh.
 func Key(root string) (string, error) {
-	id := config.RepoIdentityOf(root)
 	var ident string
-	switch {
-	case id.Origin != "":
+	if origin := config.RepoOriginOf(root); origin != "" {
+		ident = "origin:" + origin
+	} else if id := repoIdentityOf(root); id.Origin != "" {
 		ident = "origin:" + id.Origin
-	case id.RootCommit != "":
+	} else if id.RootCommit != "" {
 		ident = "root:" + id.RootCommit
-	default:
-		return "", errors.New("no shared store: " + root + " is not a git repository with an origin or a commit")
+	} else {
+		return "", fmt.Errorf("%w: %s is not a git repository with an origin or a commit", ErrNoStore, root)
 	}
 	sum := sha256.Sum256([]byte(keyDomain + ident))
 	return hex.EncodeToString(sum[:16]), nil

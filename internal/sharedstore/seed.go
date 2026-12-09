@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
+	"github.com/satyendrakumarsingh/graphlume/internal/parsecache"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -172,13 +174,17 @@ const (
 // pruneStamp, in the store, records the last prune.
 const pruneStamp = ".last-prune"
 
-// PruneIfDue runs Prune with the defaults at most once a day per store.
+// PruneIfDue runs Prune with the defaults at most once a day per store, and
+// keeps the store's parse cache in bounds: the caches of parser identities
+// nothing wrote to for parsecache.DefaultStaleAge are removed, and this
+// build's oldest packs past parsecache.DefaultMaxBytes are evicted.
 func (s *Store) PruneIfDue(root string, now time.Time) (int, error) {
 	stamp := filepath.Join(s.Dir, pruneStamp)
 	if fi, err := os.Stat(stamp); err == nil && now.Sub(fi.ModTime()) < 24*time.Hour {
 		return 0, nil
 	}
 	n, err := s.Prune(root, PruneKeepPerTip, PruneMaxAge, now)
+	err = errors.Join(err, parsecache.Prune(s.ParseCacheDir(), parsecache.DefaultMaxBytes, parsecache.DefaultStaleAge, now))
 	if err == nil {
 		_ = os.WriteFile(stamp, nil, 0o600)
 		_ = os.Chtimes(stamp, now, now)
