@@ -247,6 +247,7 @@ the compiler; it never stops the onboarding.
 | `--ide all` (deprecated) | the same as `--agents`, under the name people ask for: registers the MCP server in every supported client detected on this machine (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Zed, Cline and the rest `graphlume install --list` names). A client that is not installed gets nothing, and `--local` still writes only the project's own files. `all` is the only value; for named clients use `--client <name>` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
+| `--dry-run` | print every file init would write and every git hook it would install (with `--json`, one document with `"dry_run": true`), and write nothing: not the index, the agent configs, the guidance files nor the hooks |
 | `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
 | `--hook command\|mcp` | with `--claude` (refused without it): how the hook runs. `command` (default) starts `graphlume hook pre-tool` per tool call; `mcp` asks the running `graphlume serve` instead, which needs a Claude Code that runs `mcp_tool` PreToolUse hooks and has not yet been verified against one |
 | `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |

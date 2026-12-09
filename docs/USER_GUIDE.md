@@ -146,6 +146,7 @@ graphlume init --all
 | `--rules` | Inject agent guidance into `AGENTS.md` / `.cursorrules` |
 | `--hooks` / `--no-hooks` | Install GraphLume's git hooks (`--hooks` is implied by `--all`; `--no-hooks` skips them) |
 | `--semantic` / `--no-semantic` | Turn on semantic search without a question, or leave it out of `--all` |
+| `--dry-run` | Print every file and git hook init would write, and write nothing |
 | `--claude` | Register GraphLume's `PreToolUse` hook in `.claude/settings.json` (not part of `--all`) |
 | `--hook <mode>` | With `--claude`: how the `PreToolUse` hook runs (`command` or `mcp`) |
 | `--local` / `--project-scope` | Write only project-scoped agent configs (`.mcp.json`, `.cursor/mcp.json`, …), nothing in your home directory |

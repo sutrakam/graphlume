@@ -37,6 +37,7 @@ func newInitCmd(g *Global) *cobra.Command {
 		noSemantic   bool
 		assumeYes    bool
 		allowBuild   bool
+		dryRun       bool
 		localOnly    bool
 		profileFlag  string
 		ide          string
@@ -151,6 +152,14 @@ func newInitCmd(g *Global) *cobra.Command {
 				return err
 			}
 
+			if dryRun {
+				return runInitDryRun(cmd.OutOrStdout(), g.JSON, initPlan{
+					root: cfg.RepoRoot, force: force, index: withIndex, agents: withAgents, rules: withRules,
+					hooks: withHooks, claude: withClaude, hookMode: hookMode, indexers: withIndexers,
+					semantic: withSemantic || (wizard && !noSemantic), profile: profileFlag,
+					localOnly: localOnly, clients: clientFlag, auditLogPath: filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"),
+				})
+			}
 			if err := os.MkdirAll(dir, 0o750); err != nil {
 				return fmt.Errorf("create %s: %w", dir, err)
 			}
@@ -576,6 +585,7 @@ func newInitCmd(g *Global) *cobra.Command {
 		},
 	}
 
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print every file init would write and every hook it would install, and write nothing")
 	cmd.Flags().BoolVar(&force, "force", false, "recreate the index if it already exists")
 	cmd.Flags().BoolVar(&g.keepNested, "keep-nested", false, keepNestedHelp)
 	cmd.Flags().BoolVar(&withAll, "all", false, "run full onboarding wizard (guided compiler indexer setup, index, resolve, register agents, inject rules)")
