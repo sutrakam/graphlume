@@ -16,11 +16,18 @@ import (
 // zstd-compressed, with its length and SHA-256. files_fts is contentless and
 // indexes the text without keeping it.
 
+// MaxFileBlobBytes is the most text one file_blobs row may hold: the largest
+// file the indexer can be configured to read (config.HardMaxFileBytes). An
+// index may have been pulled from elsewhere, so a row's raw_len and frame are
+// not trusted to stay under it: a read past it is an error.
+const MaxFileBlobBytes int64 = 8 << 20
+
 // One encoder and one decoder serve every caller: EncodeAll and DecodeAll are
 // safe for concurrent use.
 var (
 	blobEncoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
-	blobDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(0))
+	blobDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(0),
+		zstd.WithDecoderMaxMemory(uint64(MaxFileBlobBytes)))
 )
 
 // EncodeFileBlob is what file_blobs stores for text: its zstd frame, its
@@ -31,10 +38,11 @@ func EncodeFileBlob(text string) (z []byte, rawLen int, sum []byte) {
 }
 
 // DecodeFileBlob is EncodeFileBlob's inverse. A frame that does not decode to
-// rawLen bytes is an error, not a short text.
+// rawLen bytes is an error, not a short text, and so is a rawLen or a frame
+// past MaxFileBlobBytes.
 func DecodeFileBlob(z []byte, rawLen int64) (string, error) {
-	if rawLen < 0 {
-		return "", fmt.Errorf("file blob: raw_len %d", rawLen)
+	if rawLen < 0 || rawLen > MaxFileBlobBytes {
+		return "", fmt.Errorf("file blob: raw_len %d is outside 0..%d", rawLen, MaxFileBlobBytes)
 	}
 	out, err := blobDecoder.DecodeAll(z, make([]byte, 0, rawLen))
 	if err != nil {

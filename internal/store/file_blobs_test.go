@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 func TestFileBlobRoundTrip(t *testing.T) {
@@ -139,5 +142,48 @@ func assertNoContentCopy(t *testing.T, db *DB) {
 	}
 	if tableExists(t, db, "file_text") {
 		t.Fatal("file_text is still there; its rows belong in file_blobs")
+	}
+}
+
+// TestFileBlobDecodeIsBounded: raw_len and the frame come from an index that
+// may have been pulled from elsewhere, so neither may make a read allocate
+// past the largest indexable file. A huge raw_len and a small frame that
+// expands past the cap are errors, not a panic or an exhausted heap.
+func TestFileBlobDecodeIsBounded(t *testing.T) {
+	if MaxFileBlobBytes != config.HardMaxFileBytes {
+		t.Fatalf("MaxFileBlobBytes %d, want config.HardMaxFileBytes %d", MaxFileBlobBytes, config.HardMaxFileBytes)
+	}
+	z, _, _ := EncodeFileBlob("package a\n")
+	for _, n := range []int64{1 << 40, MaxFileBlobBytes + 1} {
+		if _, err := DecodeFileBlob(z, n); err == nil {
+			t.Fatalf("raw_len %d decoded", n)
+		}
+	}
+	// A bomb: 64 MiB of zeros compresses to a few KiB.
+	bomb, _, _ := EncodeFileBlob(strings.Repeat("\x00", 64<<20))
+	if len(bomb) > 1<<20 {
+		t.Fatalf("bomb frame is %d bytes", len(bomb))
+	}
+	for _, n := range []int64{64 << 20, MaxFileBlobBytes, 10} {
+		if _, err := DecodeFileBlob(bomb, n); err == nil {
+			t.Fatalf("a frame expanding past the cap decoded with raw_len %d", n)
+		}
+	}
+	// The SQL function refuses the same rows.
+	db, err := Open(context.Background(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var s sql.NullString
+	if err := db.QueryRowContext(context.Background(),
+		`SELECT `+FileBlobFunc+`(?, ?)`, z, int64(1)<<40).Scan(&s); err == nil {
+		t.Fatal("gl_file_blob decoded a raw_len of 1<<40")
+	}
+	// Text at the cap still round-trips.
+	big := strings.Repeat("a", int(MaxFileBlobBytes))
+	bz, bn, _ := EncodeFileBlob(big)
+	if got, err := DecodeFileBlob(bz, int64(bn)); err != nil || len(got) != len(big) {
+		t.Fatalf("text at the cap: %d bytes, %v", len(got), err)
 	}
 }
