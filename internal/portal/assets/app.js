@@ -3602,12 +3602,22 @@ const COMMANDS = [
   ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
 ];
 const jump = { items: [], at: -1, seq: 0 };
+let jumpIds = 0;
 function jumpRow(kind, text, where, href) {
-  return h('a', { class: 'jump-item', role: 'option', href, 'aria-selected': 'false' },
+  return h('a', { class: 'jump-item', role: 'option', id: `jump-opt-${++jumpIds}`, href, 'aria-selected': 'false' },
     h('span', { class: 'k', text: kind }), h('span', { class: 't', text }), h('span', { class: 'w', text: where || '' }));
 }
-function closeJump() { $('#jump').classList.remove('on'); $('#q').setAttribute('aria-expanded', 'false'); jump.at = -1; }
-function markJump() { jump.items.forEach((el, i) => el.setAttribute('aria-selected', String(i === jump.at))); if (jump.items[jump.at]) jump.items[jump.at].scrollIntoView({ block: 'nearest' }); }
+// A labelled group: the listbox holds only groups, each named by its heading.
+function jumpGroup(label, ...rows) {
+  const id = `jump-grp-${++jumpIds}`;
+  return h('div', { role: 'group', 'aria-labelledby': id }, h('p', { class: 'jump-group', id, text: label }), ...rows);
+}
+function closeJump() { $('#jump').classList.remove('on'); $('#q').setAttribute('aria-expanded', 'false'); $('#q').removeAttribute('aria-activedescendant'); jump.at = -1; }
+function markJump() {
+  jump.items.forEach((el, i) => el.setAttribute('aria-selected', String(i === jump.at)));
+  const cur = jump.items[jump.at];
+  if (cur) { $('#q').setAttribute('aria-activedescendant', cur.id); cur.scrollIntoView({ block: 'nearest' }); } else $('#q').removeAttribute('aria-activedescendant');
+}
 async function fillJump() {
   const q = $('#q').value.trim(); const seq = ++jump.seq; const box = $('#jump');
   const lower = q.toLowerCase();
@@ -3618,20 +3628,19 @@ async function fillJump() {
     if (seq !== jump.seq) return;
     const d = defs.status === 'fulfilled' ? (defs.value.items || []) : [];
     const t = hits.status === 'fulfilled' ? (hits.value.items || []) : [];
-    if (d.length > 8) groups.push(h('p', { class: 'jump-note', text: `“${q}” names ${d.length} definitions. A tool asked for it by name alone refuses to guess; open the one you mean.` }));
-    if (d.length) groups.push(h('p', { class: 'jump-group', text: 'Defined as' }), ...d.slice(0, 12).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || q, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || q, i.path, { line: i.line ? String(i.line) : '' }))));
+    if (d.length) groups.push(jumpGroup('Defined as', d.length > 8 && h('p', { class: 'jump-note', text: `“${q}” names ${d.length} definitions. A tool asked for it by name alone refuses to guess; open the one you mean.` }), ...d.slice(0, 12).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || q, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || q, i.path, { line: i.line ? String(i.line) : '' })))));
     if (!d.length) {
       const vs = await variantDefinitions(q);
       if (seq !== jump.seq) return;
-      vs.forEach((v) => groups.push(h('p', { class: 'jump-group', text: `Defined as ${v.name} (capitalised differently)` }),
-        ...v.items.slice(0, 4).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || v.name, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || v.name, i.path, { line: i.line ? String(i.line) : '' })))));
+      vs.forEach((v) => groups.push(jumpGroup(`Defined as ${v.name} (capitalised differently)`,
+        ...v.items.slice(0, 4).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || v.name, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || v.name, i.path, { line: i.line ? String(i.line) : '' }))))));
     }
-    if (t.length) groups.push(h('p', { class: 'jump-group', text: 'Mentioned in' }), ...t.map((i) => jumpRow('file', i.path || i.name, i.why || '', fileHref(i.path || i.name))));
-    groups.push(jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`));
+    if (t.length) groups.push(jumpGroup('Mentioned in', ...t.map((i) => jumpRow('file', i.path || i.name, i.why || '', fileHref(i.path || i.name)))));
+    groups.push(jumpGroup('Search', jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`)));
   }
-  if (cmds.length) groups.push(h('p', { class: 'jump-group', text: 'Go to' }), ...cmds);
+  if (cmds.length) groups.push(jumpGroup('Go to', ...cmds));
   box.replaceChildren(...groups);
-  jump.items = [...box.querySelectorAll('.jump-item')]; jump.at = -1;
+  jump.items = [...box.querySelectorAll('.jump-item')]; jump.at = -1; $('#q').removeAttribute('aria-activedescendant');
   box.classList.toggle('on', groups.length > 0); $('#q').setAttribute('aria-expanded', String(groups.length > 0));
 }
 let jumpTimer = 0;
