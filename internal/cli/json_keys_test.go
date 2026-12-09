@@ -150,6 +150,7 @@ var jsonKeySkipped = map[string]string{
 	"completion":            "prints a shell completion script",
 	"hook pre-tool":         "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
 	"hook post-tool":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
+	"ps profile":            "needs a running GraphLume process to profile; TestPsProfileHeapWritten covers it, and its keys are pid, kind, path, project",
 	"serve":                 "speaks MCP on standard input and output",
 	"statusline":            "prints Claude Code's status line from the JSON Claude Code sends on standard input",
 	"watch":                 "runs until stopped",

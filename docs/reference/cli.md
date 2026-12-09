@@ -1537,6 +1537,13 @@ or is not a GraphLume process, is dropped.
 tokens file again without dropping a connection (SIGHUP; restart on Windows).
 Nothing else needs a reload: a server reads the index afresh for each answer.
 
+`graphlume ps profile <pid> --kind heap|goroutine|cpu [--seconds N]` takes a Go
+profile of one of those processes (`cpu` samples for `--seconds`, default 30).
+The request goes through a control file beside the registry entry, which only
+this user can write, so no network listener is opened and another user's
+process is refused. The target writes the profile to its project's
+`.graphlume/profiles/`; read it with `go tool pprof`.
+
 ### `indexers`
 
 **Answers:** which compiler-backed indexers apply here, and can this machine run

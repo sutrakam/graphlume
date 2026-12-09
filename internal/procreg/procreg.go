@@ -82,7 +82,11 @@ func Register(e Entry) (func(), error) {
 		_ = os.Remove(name)
 		return func() {}, err
 	}
-	return func() { _ = os.Remove(path) }, nil
+	return func() {
+		_ = os.Remove(path)
+		_ = os.Remove(ctlPath(dir, e.PID))
+		_ = os.Remove(resultPath(dir, e.PID))
+	}, nil
 }
 
 // List returns the live entries, oldest first, removing those whose process

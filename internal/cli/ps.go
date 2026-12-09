@@ -19,8 +19,12 @@ func registerProcess(g *Global, command, addr, reloads string) func() {
 	})
 	if err != nil {
 		g.Log().Debug("could not record this process for graphlume ps", "error", err)
+		return done
 	}
-	return done
+	// Answer `graphlume ps profile`, through the registry's control file.
+	root := g.Config().RepoRoot
+	stop := procreg.ServeProfiles(func(r procreg.ProfileRequest) (string, error) { return writeRequestedProfile(root, r) })
+	return func() { stop(); done() }
 }
 
 func newPsCmd(g *Global) *cobra.Command {
@@ -74,6 +78,7 @@ they have run. Only this project's, unless --all.`,
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "list every project's, not only this one's")
+	cmd.AddCommand(newPsProfileCmd(g))
 	return cmd
 }
 
