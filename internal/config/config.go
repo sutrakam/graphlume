@@ -414,6 +414,13 @@ type UserConfig struct {
 			Timeout     string      `yaml:"timeout"`
 			MaxParallel int         `yaml:"max_parallel"`
 			NodeHeapMB  int         `yaml:"node_heap_mb"`
+			// PassEnv names environment variables passed to indexers and
+			// language servers beyond the built-in allow-list (see
+			// internal/childenv). Credentials (*_TOKEN, *_SECRET*,
+			// *_PASSWORD, AWS_*, AZURE_*, GOOGLE_*) and GRAPHLUME_* are
+			// stripped whatever it says. USER CONFIG ONLY: a repository
+			// must not choose what reaches the programs run over it.
+			PassEnv []string `yaml:"pass_env"`
 			// ContainerMemory and ContainerCPUs bound every indexer
 			// container (docker --memory and --cpus). Empty means 4g and 2.
 			ContainerMemory string `yaml:"container_memory"`
@@ -772,6 +779,8 @@ type Config struct {
 	IndexerTimeout             time.Duration
 	IndexerMaxParallel         int
 	IndexerNodeHeapMB          int
+	// IndexerPassEnv is accuracy.indexers.pass_env. User config only.
+	IndexerPassEnv []string
 	// IndexerContainerMemory and IndexerContainerCPUs are
 	// accuracy.indexers.container_memory and container_cpus. User config only.
 	IndexerContainerMemory string
@@ -1304,6 +1313,11 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	if uc.Accuracy.Indexers.NodeHeapMB > 0 {
 		cfg.IndexerNodeHeapMB = uc.Accuracy.Indexers.NodeHeapMB
+	}
+	for _, k := range uc.Accuracy.Indexers.PassEnv {
+		if k = strings.TrimSpace(k); k != "" {
+			cfg.IndexerPassEnv = append(cfg.IndexerPassEnv, k)
+		}
 	}
 	if v := strings.TrimSpace(uc.Accuracy.Indexers.ContainerMemory); v != "" {
 		cfg.IndexerContainerMemory = v

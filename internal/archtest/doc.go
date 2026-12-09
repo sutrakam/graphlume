@@ -28,6 +28,8 @@
 //  13. doublestar_test.go: no recursive "**" matcher outside
 //     internal/globmatch.
 //  14. gitexec_test.go: git runs only through internal/gitexec.
+//  15. childenv_test.go: no subprocess gets os.Environ(); children get
+//     internal/childenv's allow-listed environment.
 //
 // The package has no non-test code beyond this comment.
 package archtest

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/childenv"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
@@ -108,6 +109,11 @@ type Executor struct {
 
 	// NodeHeapMB configures maximum old space size in MB for Node-based indexers (scip-python, scip-typescript).
 	NodeHeapMB int
+
+	// PassEnv is config indexers.pass_env: variables the user wants passed to
+	// every indexer beyond childenv's allow-list. Credentials are stripped
+	// whatever it says.
+	PassEnv []string
 
 	// ContainerMemory and ContainerCPUs are config
 	// accuracy.indexers.container_memory and container_cpus: the --memory and
@@ -341,7 +347,7 @@ func (e *Executor) timeout() time.Duration {
 // enrichment under GRAPHLUME_OFFLINE=1 downloaded the fixture's
 // golang.org/x/net through the module proxy.
 func (e *Executor) scipGoEnv(projectDir string) []string {
-	env := goEnv("GOTOOLCHAIN=" + e.goToolchain(projectDir))
+	env := goEnvFrom(childenv.For("go", e.PassEnv), "GOTOOLCHAIN="+e.goToolchain(projectDir))
 	if e.NoDownloads {
 		env = envWith(env, "GOPROXY=off")
 	}
@@ -402,7 +408,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 				args = append(args, "--infer-tsconfig")
 			}
 		}
-		env := download.ChildEnv(os.Environ())
+		env := download.ChildEnv(childenv.For("node", e.PassEnv))
 		if e.ManagedNodeBin != "" {
 			env = prependEnv(env, "PATH", e.ManagedNodeBin, filepath.ListSeparator)
 		}
@@ -425,7 +431,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			"--project-name", "graphlume-repository",
 			"--project-version", "0.0.0",
 		}
-		env := download.ChildEnv(os.Environ())
+		env := download.ChildEnv(childenv.For("python", e.PassEnv))
 		if e.ManagedNodeBin != "" {
 			env = prependEnv(env, "PATH", e.ManagedNodeBin, filepath.ListSeparator)
 		}
@@ -480,7 +486,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: []string{"--compdb-path=compile_commands.json", "--index-output-path=" + indexPath},
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  childenv.For("clang", e.PassEnv),
 		}, nil
 
 	case SCIPRustAnalyzer:
@@ -491,7 +497,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		args := []string{"scip", ".", "--output", indexPath}
 		// Never let rustup fetch a toolchain a rust-toolchain file names: that
 		// is a download the repository chose.
-		env := setEnv(os.Environ(), "RUSTUP_AUTO_INSTALL", "0")
+		env := setEnv(childenv.For("rust", e.PassEnv), "RUSTUP_AUTO_INSTALL", "0")
 		if !e.buildAllowed(LangRust) {
 			// Safe by default: build scripts (build.rs) and procedural macros
 			// are repository code that rust-analyzer would otherwise run while
@@ -513,7 +519,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: []string{"index", "--output", indexPath},
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  childenv.For("dotnet", e.PassEnv),
 		}, nil
 
 	case SCIPRuby:
@@ -522,7 +528,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 			Path: inst.Path,
 			Args: []string{"--gem-metadata", slugFor(p) + "@0.0.1", "."},
 			Dir:  projectDir,
-			Env:  os.Environ(),
+			Env:  childenv.For("ruby", e.PassEnv),
 		}, nil
 
 	case SCIPJava:
@@ -533,7 +539,7 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 		// build files. See Options.AllowRepoBuild for why reaching this point
 		// requires an explicit decision, and java.go for why the argv is not
 		// simply "index --output".
-		env := jvmEnv(os.Environ(), e.Toolchain)
+		env := jvmEnv(childenv.For("java", e.PassEnv), e.Toolchain)
 		if searchesOffPath(e.Runner) {
 			if javaBuildTool(p) == "gradle" {
 				// See gradlejdk.go: an older Gradle does not run on a newer JDK.

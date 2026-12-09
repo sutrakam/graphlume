@@ -493,7 +493,14 @@ func envWith(base []string, kv ...string) []string {
 // They are cleared rather than merely defaulted because they are inherited from
 // the user's environment, where they may be set for unrelated reasons.
 func goEnv(extra ...string) []string {
-	base := envWith(os.Environ(),
+	return goEnvFrom(os.Environ(), extra...)
+}
+
+// goEnvFrom is goEnv over an explicit base environment: the scip-go run
+// passes childenv.For's, so the repository's packages never see this
+// process's credentials.
+func goEnvFrom(env []string, extra ...string) []string {
+	base := envWith(env,
 		"GOTOOLCHAIN="+runtime.Version(),
 		"GOFLAGS=",
 		"GOPRIVATE=",

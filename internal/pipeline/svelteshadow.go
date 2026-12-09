@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/childenv"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/sourcemap"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -107,7 +108,7 @@ func (c *svelteConverter) convert(ctx context.Context, comps []svelteInput) (map
 		return nil, "", err
 	}
 	res, err := c.runner.Run(ctx, indexer.Command{
-		Path: c.node, Args: []string{script, c.module, work}, Dir: work, Env: os.Environ(), Timeout: c.timeout,
+		Path: c.node, Args: []string{script, c.module, work}, Dir: work, Env: childenv.For("node", nil), Timeout: c.timeout,
 	})
 	diag := firstLine(res.Diagnostic())
 	if err != nil {
