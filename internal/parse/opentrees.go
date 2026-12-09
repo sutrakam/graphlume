@@ -136,7 +136,14 @@ func (o *OpenTrees) Edit(ctx context.Context, path string, edit ByteEdit, newSrc
 	}
 	ot := el.Value.(*openTree)
 	src := prepareOpen(ot.p, newSrc)
-	if !editApplies(edit, ot.src, src) {
+	if limit := ot.p.cfg.sourceLimit(); len(src) > limit {
+		// The kept tree no longer matches any text that will be read.
+		o.drop(el)
+		return nil, false, errors.New(openTooLarge(len(src), limit))
+	}
+	if !editApplies(edit, ot.src, src) || edit.NewEnd-edit.Start > maxIncrementalInsert {
+		// A large insertion was not part of what the bounded first parse
+		// proved tractable, so it goes through the bounded parse again.
 		o.drop(el)
 		syms, err = o.full(ctx, path, newSrc)
 		return syms, false, err
@@ -205,6 +212,13 @@ func (o *OpenTrees) full(ctx context.Context, path string, src []byte) ([]Tagged
 	o.keep(&openTree{path: path, p: p, src: src, tree: tree})
 	return syms, nil
 }
+
+// maxIncrementalInsert is the most bytes one edit may insert and still be
+// reparsed incrementally. The incremental parse runs without the flag and the
+// clock (see NO FLAG, NO CLOCK), and the file was proven tractable only as it
+// was; inserted text was not part of that proof. A larger insertion is parsed
+// in full, under the budget, like a file opened fresh.
+const maxIncrementalInsert = 64 << 10
 
 func openTooLarge(size, limit int) string {
 	return fmt.Sprintf("parse: open file is %d bytes, over the %d-byte parse limit; no tree is kept", size, limit)

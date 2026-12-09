@@ -211,3 +211,57 @@ func BenchmarkEditCheckOpenFile(b *testing.B) {
 	}
 	b.ReportMetric(float64(p95.Microseconds())/1000, "p95-ms")
 }
+
+func TestEditBoundsGrowthAndInsertion(t *testing.T) {
+	ctx := context.Background()
+	const path = "demo/grow.go"
+	src := goSource(10)
+
+	t.Run("edit grows the file past the limit", func(t *testing.T) {
+		limit := len(src) + 64
+		o := NewOpenTrees(NewRegistry(WithMaxSourceBytes(limit)), 0)
+		if _, err := o.Open(ctx, path, src); err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		block := strings.Repeat("// padding line that grows the file\n", 10)
+		next, edit := splice(src, len(src), len(src), block)
+		syms, incremental, err := o.Edit(ctx, path, edit, next)
+		if err == nil || !strings.Contains(err.Error(), "parse limit") {
+			t.Fatalf("an edit past the parse limit was read: incremental=%v syms=%d err=%v", incremental, len(syms), err)
+		}
+		if incremental || syms != nil {
+			t.Fatalf("over-limit edit returned incremental=%v syms=%d", incremental, len(syms))
+		}
+		if n := o.Len(); n != 0 {
+			t.Fatalf("the tree for an over-limit file is still kept: %d trees", n)
+		}
+	})
+
+	t.Run("large insertion is parsed in full", func(t *testing.T) {
+		o := NewOpenTrees(NewRegistry(), 0)
+		if _, err := o.Open(ctx, path, src); err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		block := string(goSource(maxIncrementalInsert / 30)[len("package demo\n\n"):])
+		block = strings.ReplaceAll(block, "func Fn", "func Big")
+		if len(block) <= maxIncrementalInsert {
+			t.Fatalf("test block is %d bytes, want over %d", len(block), maxIncrementalInsert)
+		}
+		next, edit := splice(src, len(src), len(src), block)
+		got, incremental, err := o.Edit(ctx, path, edit, next)
+		if err != nil {
+			t.Fatalf("edit: %v", err)
+		}
+		if incremental {
+			t.Fatal("a large insertion was reparsed incrementally, outside the bounded parse")
+		}
+		if want := freshSymbols(t, path, next); !reflect.DeepEqual(got, want) {
+			t.Fatalf("symbols differ from a fresh parse: got %d want %d", len(got), len(want))
+		}
+		// The full parse kept a tree, so a small edit after it is incremental.
+		again, small := splice(next, len(next), len(next), "\n")
+		if _, inc, err := o.Edit(ctx, path, small, again); err != nil || !inc {
+			t.Fatalf("edit after large insertion: incremental=%v err=%v", inc, err)
+		}
+	})
+}
