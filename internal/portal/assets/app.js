@@ -418,9 +418,7 @@ function upgradeBanner(err) {
   const versions = s.have != null && s.want != null ? ` (index schema v${s.have}; this GraphLume reads v${s.want})` : '';
   if (err.code === 'schema_newer') {
     b.replaceChildren(
-      h('p', null, h('strong', { text: `This index was built by a newer GraphLume${versions}. ` }), err.fix || 'Use the GraphLume that built it.'),
-      h('p', { text: 'If the GraphLume on this machine is newer than this hub, run this to replace the hub with one of that build:' }),
-      copyable('graphlume ui'));
+      h('p', null, h('strong', { text: `This index was built by a newer GraphLume${versions}. ` }), err.fix || 'Use the GraphLume that built it.'));
   } else {
     b.replaceChildren(
       h('p', null, h('strong', { text: `This index was built by an older GraphLume${versions}. ` }),

@@ -268,4 +268,25 @@ func TestUIRestartsOlderHub(t *testing.T) {
 			t.Errorf("a hub at %q was stopped", v)
 		}
 	}
+
+	// An older hub the registry does not vouch for (another pid, or another
+	// address) is left running and joined.
+	for name, e := range map[string]procreg.Entry{
+		"pid not listed":  {PID: 9999, Command: "ui", Version: "v1.1.0"},
+		"address differs": {PID: 4244, Command: "ui", Addr: "127.0.0.1:1", Version: "v1.1.0"},
+		"not a portal":    {PID: 4244, Command: "serve", Version: "v1.1.0"},
+	} {
+		a := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "version": "v1.1.0", "pid": 4244})
+		if e.Addr == "" {
+			e.Addr = a
+		}
+		signalled := stubHubProcesses(t, []procreg.Entry{e}, nil, func(int) error { return nil })
+		before := detachedCount()
+		if _, err := runUICommand(t, proj, "--port", strconv.Itoa(portOf(t, a))); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(*signalled) != 0 || detachedCount() != before {
+			t.Errorf("%s: the hub was stopped or replaced (signalled %v)", name, *signalled)
+		}
+	}
 }
