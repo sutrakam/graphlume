@@ -95,3 +95,88 @@ func TestCachedWrapsAnAPIWithoutThePage(t *testing.T) {
 		t.Fatal("a nil revision must return the API unchanged")
 	}
 }
+
+// rewarmRig is a cache whose revision a test moves by hand, with the rewarm
+// timings shortened to milliseconds.
+type rewarmRig struct {
+	c   *answerCache
+	api *countingAPI
+	rev func(string)
+}
+
+func newRewarmRig(t *testing.T, quiet, idle time.Duration) *rewarmRig {
+	t.Helper()
+	api := newCountingAPI()
+	var mu sync.Mutex
+	cur := "r1"
+	c := newAnswerCache(api, func(context.Context) string {
+		mu.Lock()
+		defer mu.Unlock()
+		return cur
+	})
+	c.quiet, c.idleAfter, c.recentWindow = quiet, idle, time.Minute
+	c.seeds = []warmCall{{Tool: "overview", Args: "{}"}}
+	life, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go c.watch(life, 5*time.Millisecond)
+	return &rewarmRig{c: c, api: api, rev: func(v string) { mu.Lock(); cur = v; mu.Unlock() }}
+}
+
+func TestRewarmDebounced(t *testing.T) {
+	r := newRewarmRig(t, 150*time.Millisecond, time.Minute)
+	call(t, r.c, "tables", `{}`)
+	base := r.api.count("tables")
+	// The revision keeps moving: no re-ask while it does.
+	end := time.Now().Add(400 * time.Millisecond)
+	for i := 0; time.Now().Before(end); i++ {
+		r.rev(fmt.Sprintf("r%d", i+2))
+		r.c.currentRevision(context.Background())
+		time.Sleep(30 * time.Millisecond)
+	}
+	if got := r.api.count("tables"); got != base {
+		t.Fatalf("tables re-asked %d times while the revision kept moving, want 0", got-base)
+	}
+	// Once quiet, it is re-asked once.
+	deadline := time.Now().Add(3 * time.Second)
+	for r.api.count("tables") == base && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r.api.count("tables") != base+1 {
+		t.Fatalf("tables asked %d times after the quiet period, want %d", r.api.count("tables"), base+1)
+	}
+	if r.api.count("overview") == 0 {
+		t.Fatal("the seed call was not re-asked")
+	}
+}
+
+func TestRewarmSkipsIdleRuntime(t *testing.T) {
+	r := newRewarmRig(t, 10*time.Millisecond, 80*time.Millisecond)
+	call(t, r.c, "tables", `{}`)
+	base := r.api.count("tables")
+	time.Sleep(150 * time.Millisecond) // no page activity past idleAfter
+	r.rev("r2")
+	r.c.currentRevision(context.Background())
+	time.Sleep(300 * time.Millisecond)
+	if got := r.api.count("tables") + r.api.count("overview"); got != base {
+		t.Fatalf("an idle runtime re-asked %d calls, want none", got-base)
+	}
+}
+
+func TestRewarmOnlyRecentCalls(t *testing.T) {
+	r := newRewarmRig(t, 10*time.Millisecond, time.Minute)
+	r.c.recentWindow = 100 * time.Millisecond
+	call(t, r.c, "tables", `{}`)
+	time.Sleep(200 * time.Millisecond)
+	call(t, r.c, "events", `{}`)
+	baseT, baseE := r.api.count("tables"), r.api.count("events")
+	r.rev("r2")
+	r.c.currentRevision(context.Background())
+	deadline := time.Now().Add(3 * time.Second)
+	for r.api.count("events") == baseE && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if r.api.count("events") != baseE+1 || r.api.count("tables") != baseT {
+		t.Fatalf("events %d->%d tables %d->%d, want only the recent call re-asked", baseE, r.api.count("events"), baseT, r.api.count("tables"))
+	}
+}
