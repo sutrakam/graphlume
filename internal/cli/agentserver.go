@@ -44,6 +44,9 @@ type agentServerOptions struct {
 	FillDeps bool
 	// AllowEdits permits write modifications to source files on disk.
 	AllowEdits bool
+	// ToolProfile narrows the tools to a subagent set (scout or analysis);
+	// see mcp.ToolProfileNames. Empty keeps the profile's tools.
+	ToolProfile string
 	// ReadOnly drops the write actions (serve --read-only); it wins over
 	// AllowEdits.
 	ReadOnly bool
@@ -92,6 +95,16 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	if opts.AllowEdits {
 		cfg.AllowEdits = true
 	}
+	var allowTools []string
+	if opts.ToolProfile != "" {
+		names, ok := devmcp.ToolProfileNames(opts.ToolProfile)
+		if !ok {
+			return nil, nil, fmt.Errorf("--tool-profile %q: want scout or analysis", opts.ToolProfile)
+		}
+		// The sets name tools of several profiles; the allow-list can only
+		// narrow, so start from the one that has them all.
+		allowTools, cfg.MCPProfile = names, config.MCPFull
+	}
 	if opts.ReadOnly {
 		cfg.ReadOnly, cfg.AllowEdits = true, false
 	}
@@ -116,11 +129,12 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 
 	deps := devmcp.Deps{
-		Registry:  registry.New(db),
-		Graph:     graph.New(db, graph.WithCSR()),
-		Config:    cfg,
-		Judgeable: bindsReferences,
-		MetaDir:   filepath.Dir(dbPath),
+		Registry:   registry.New(db),
+		Graph:      graph.New(db, graph.WithCSR()),
+		Config:     cfg,
+		AllowTools: allowTools,
+		Judgeable:  bindsReferences,
+		MetaDir:    filepath.Dir(dbPath),
 
 		ListAllProjects: opts.ListAllProjects,
 		SessionMode:     opts.SessionMode,

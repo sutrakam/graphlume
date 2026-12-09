@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,5 +96,40 @@ func TestReadOnlyServeHasNoWriteTools(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Error("a write action on a read-only server must be refused")
+	}
+}
+
+func TestToolProfileScout(t *testing.T) {
+	for name, want := range map[string]int{"scout": 8, "analysis": 13} {
+		names, ok := ToolProfileNames(name)
+		if !ok || len(names) != want {
+			t.Fatalf("%s: got %d names, ok=%v", name, len(names), ok)
+		}
+		sess := hintServer(t, func(*config.Config) {}, names)
+		got := toolNames(t, sess)
+		for _, g := range got {
+			if !slices.Contains(names, g) {
+				t.Errorf("%s lists %q outside its set", name, g)
+			}
+		}
+		if len(got) != want {
+			t.Errorf("%s: lists %d tools %v, want %d", name, len(got), got, want)
+		}
+	}
+	if _, ok := ToolProfileNames("nope"); ok {
+		t.Error("unknown profile accepted")
+	}
+}
+
+func TestAlwaysLoadMeta(t *testing.T) {
+	tools := listedTools(t, hintServer(t, func(*config.Config) {}, nil))
+	for _, name := range []string{"context", "symbol", "search"} {
+		tl := tools[name]
+		if tl == nil || tl.Meta["anthropic/alwaysLoad"] != true {
+			t.Errorf("%s lacks _meta anthropic/alwaysLoad", name)
+		}
+	}
+	if tools["callers"].Meta["anthropic/alwaysLoad"] != nil {
+		t.Error("callers must stay deferred")
 	}
 }

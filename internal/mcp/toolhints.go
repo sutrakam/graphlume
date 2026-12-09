@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"slices"
+
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -20,7 +22,35 @@ func isFrontdoorWriteAction(action string) bool {
 	return false
 }
 
-// annotate sets the behaviour hints on a tool that has none. Every tool is annotated here, in the one
+// alwaysLoadTools are the core tools a client should load at session start
+// instead of deferring behind tool search.
+var alwaysLoadTools = []string{"context", "symbol", "search"}
+
+// Tool profiles for subagents: a short allow-list of tools, chosen by
+// `serve --tool-profile`. scout is the eight a read-only explorer needs;
+// analysis adds the five that answer "what does this change touch".
+var (
+	scoutTools    = []string{"context", "overview", "search", "symbol", "definition", "references", "callers", "explore"}
+	analysisTools = append(slices.Clone(scoutTools), "tests", "impact", "outline", "plan", "callees")
+)
+
+// ToolProfileNames returns the tools a named tool profile exposes, and false
+// for a name that is not one.
+func ToolProfileNames(name string) ([]string, bool) {
+	switch name {
+	case "scout":
+		return slices.Clone(scoutTools), true
+	case "analysis":
+		return slices.Clone(analysisTools), true
+	}
+	return nil, false
+}
+
+// ToolProfileFlagUsage documents --tool-profile.
+const ToolProfileFlagUsage = "expose only a subagent's tool set: scout (8 tools) or analysis (13); empty keeps the --profile tools"
+
+// annotate sets the behaviour hints on a tool that has none, and the
+// always-load hint on the core tools. Every tool is annotated here, in the one
 // place that registers them, so a new tool cannot be left unannotated.
 func (s *Server) annotate(t *sdk.Tool) {
 	if t.Annotations == nil {
@@ -32,5 +62,11 @@ func (s *Server) annotate(t *sdk.Tool) {
 			a.ReadOnlyHint, a.DestructiveHint = false, &yes
 		}
 		t.Annotations = a
+	}
+	if slices.Contains(alwaysLoadTools, t.Name) {
+		if t.Meta == nil {
+			t.Meta = sdk.Meta{}
+		}
+		t.Meta["anthropic/alwaysLoad"] = true
 	}
 }
