@@ -64,12 +64,12 @@ func TestCleanRefusesNonInteractiveWithHumanData(t *testing.T) {
 		t.Fatalf("the refused clean removed the index: %v", err)
 	}
 
-	// --force goes ahead.
+	// --yes goes ahead.
 	if out, err := run(t, root, "clean", "--yes"); err != nil {
-		t.Fatalf("clean --force: %v\n%s", err, out)
+		t.Fatalf("clean --yes: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(root, IndexDir)); !os.IsNotExist(err) {
-		t.Fatalf("clean --force left %s: %v", IndexDir, err)
+		t.Fatalf("clean --yes left %s: %v", IndexDir, err)
 	}
 }
 

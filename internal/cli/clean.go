@@ -113,7 +113,7 @@ EXAMPLES:
   $ graphlume clean --processes
 
   # Completely eradicate GraphLume from your system including binary
-  $ graphlume clean --all --self -f
+  $ graphlume clean --all --self -y
 
   # Read in-depth architectural explanation of all GraphLume files
   $ graphlume clean --explain`,
