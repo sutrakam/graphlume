@@ -491,7 +491,7 @@ recovered from or got nothing out of; a parse failure is a file with no symbols
 at all. The JSON form carries them as `symbols`, `partial_parses` and
 `parse_failures`.
 
-### `index export`, `index pull`
+### `index export`, `index pull`, `index import`
 
 **Answers:** can I skip indexing locally? CI builds the index once per commit
 and stores it as a GitHub Actions artifact named `graphlume-index-<full sha>`;
@@ -502,7 +502,15 @@ repository.
 ```
 graphlume index export --out DIR [--allow-dirty]
 graphlume index pull [--commit SHA] [--repo OWNER/NAME] [--force] [--update] [--lookback N] [--workflow FILE] [--attestation auto|required|off]
+graphlume index import DIR [--force] [--update]
 ```
+
+**`index import`** installs a directory written by `index export` without any
+network: it holds only `index.db` and `manifest.json`, `index.db` must match the
+manifest, and it passes the same schema, integrity and graph checks as `index
+pull` before it is swapped in under the index lock. Invariants already in this
+project are carried into the imported index. An existing index needs `--force`
+(kept as `index.db.bak`); `--update` then runs an incremental `graphlume index`.
 
 **`index export`** writes `DIR/index.db`, a consistent snapshot of the committed
 index, and `DIR/manifest.json`:
@@ -776,7 +784,7 @@ and `manifest.json`) in one gzip-compressed tar, with its SHA-256 beside it in
 
 ```
 graphlume snapshot pack --out /tmp/index.tar.gz
-graphlume snapshot pull --from /tmp/index.tar.gz
+graphlume snapshot pull --from /tmp/index.tar.gz [--update]
 ```
 
 `pack` copies the database with SQLite's `VACUUM INTO` under the index lock, so
@@ -801,8 +809,9 @@ and swapped in under the index lock only when every check passes.
 | `--from <file>` | snapshot file to install (required) |
 | `--sha <hex>` | expected SHA-256 (default: read from `FILE.sha256`) |
 | `--force` | replace an existing index; its invariants are carried into the new one, and it is kept as `index.db.bak` until the next successful `index` |
+| `--update` | after installing, run an incremental `graphlume index` |
 
-Run `graphlume index` afterwards to catch up with later commits; only changed
+Run `graphlume index` afterwards (or pass `--update`) to catch up with later commits; only changed
 files are indexed again.
 
 ### `resolve`

@@ -625,6 +625,149 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 	}, nil
 }
 
+// ---------------------------------------------------------------- import
+
+type importReport struct {
+	Dir             string `json:"dir"`
+	Commit          string `json:"commit"`
+	Head            string `json:"head,omitempty"`
+	IndexPath       string `json:"index_path"`
+	SchemaVersion   int    `json:"schema_version"`
+	Files           int64  `json:"files"`
+	Symbols         int64  `json:"symbols"`
+	Edges           int64  `json:"edges"`
+	ReplacedExisted bool   `json:"replaced_existing"`
+	Updated         bool   `json:"updated"`
+}
+
+func newIndexImportCmd(g *Global) *cobra.Command {
+	var (
+		force  bool
+		update bool
+	)
+	cmd := &cobra.Command{
+		Use:   "import DIR",
+		Short: "Install a directory written by 'index export' as this project's index",
+		Long: `Installs DIR/index.db and DIR/manifest.json, as written by 'graphlume index
+export', as this project's index. Nothing is downloaded.
+
+The directory is untrusted. It may hold only those two regular files, within the
+size caps; index.db must match the SHA-256 and size in the manifest; and it must
+pass the same checks as 'index pull' (this build's schema version exactly,
+nothing this build does not create, PRAGMA integrity_check, the graph
+invariants 'doctor --verify-index' runs) before anything is swapped in under
+the index lock. Invariants written here are carried into the imported index.
+
+An existing index is replaced only with --force; it is kept as index.db.bak
+until the new one is in place. --update then runs an incremental 'graphlume
+index' to catch up with the working tree.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			rep, err := importIndexDir(cmd, g, args[0], force)
+			if err != nil {
+				return err
+			}
+			if update {
+				if err := runIncrementalAfterPull(cmd, g); err != nil {
+					return err
+				}
+				rep.Updated = true
+			}
+			if g.JSON {
+				return emitJSON(cmd.OutOrStdout(), rep)
+			}
+			w := cmd.OutOrStdout()
+			_, _ = fmt.Fprintf(w, "%sInstalled the index for %s from %s at %s (%d files, %d symbols, %d edges)\n",
+				donePrefix(w), shortSHA(rep.Commit), rep.Dir, rep.IndexPath, rep.Files, rep.Symbols, rep.Edges)
+			if !rep.Updated && rep.Head != "" && rep.Head != rep.Commit {
+				_, _ = fmt.Fprintf(w, "HEAD is %s; run 'graphlume index' to catch up incrementally (or use --update).\n", shortSHA(rep.Head))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&force, "force", false, "replace an existing index (kept as index.db.bak until the new one is installed)")
+	cmd.Flags().BoolVar(&update, "update", false, "after installing, run an incremental 'graphlume index' to catch up with the working tree")
+	return cmd
+}
+
+func importIndexDir(cmd *cobra.Command, g *Global, dir string, force bool) (*importReport, error) {
+	ctx := cmd.Context()
+	dbPath := g.DBPath()
+	if fileExists(dbPath) && !force {
+		return nil, fmt.Errorf("an index already exists at %s; pass --force to replace it "+
+			"(the current one is kept as %s until the new one is installed)", dbPath, filepath.Base(dbPath)+".bak")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		if e.Name() != indexArtifactDB && e.Name() != indexArtifactMani {
+			return nil, fmt.Errorf("refusing the directory: unexpected entry %q (only %s and %s are allowed)",
+				e.Name(), indexArtifactDB, indexArtifactMani)
+		}
+		if !e.Type().IsRegular() {
+			return nil, fmt.Errorf("refusing the directory: %q is not a regular file", e.Name())
+		}
+	}
+	stageParent := filepath.Dir(dbPath)
+	if err := os.MkdirAll(stageParent, 0o750); err != nil {
+		return nil, fmt.Errorf("create %s: %w", stageParent, err)
+	}
+	if err := writeIfAbsent(filepath.Join(stageParent, ".gitignore"), "*\n"); err != nil {
+		return nil, err
+	}
+	stage, err := os.MkdirTemp(stageParent, ".import-")
+	if err != nil {
+		return nil, fmt.Errorf("create a staging directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+
+	steps := newBusySteps(cmd.OutOrStdout(), g)
+	defer steps.stop()
+	steps.step("Copying and verifying the index")
+	// Verified on a private copy, so the files cannot change between the
+	// check and the use.
+	for name, limit := range map[string]int64{indexArtifactDB: maxArtifactDBBytes, indexArtifactMani: maxArtifactManifestBytes} {
+		if err := copyCapped(filepath.Join(dir, name), filepath.Join(stage, name), limit); err != nil {
+			return nil, fmt.Errorf("refusing the directory: %s: %w", name, err)
+		}
+	}
+	m, err := checkExtractedArtifact(stage)
+	if err != nil {
+		return nil, err
+	}
+	candidate := filepath.Join(stage, indexArtifactDB)
+	counts, err := admitIndexCandidate(cmd, candidate, m)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := lockIndex(ctx, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	replaced := fileExists(dbPath)
+	if replaced && !force {
+		return nil, fmt.Errorf("an index appeared at %s while the directory was checked; pass --force to replace it", dbPath)
+	}
+	steps.step("Installing the index")
+	if err := installIndex(ctx, candidate, dbPath); err != nil {
+		return nil, err
+	}
+	if err := proofsource.Save(stageParent, proofsource.Record{
+		Origin: proofsource.OriginSnapshot, Commit: m.Commit, PulledUnix: time.Now().Unix(),
+	}); err != nil {
+		return nil, fmt.Errorf("the index is installed, but its provenance could not be recorded: %w", err)
+	}
+	steps.stop()
+	return &importReport{
+		Dir: dir, Commit: m.Commit, Head: headRevision(ctx, g.Config().RepoRoot), IndexPath: dbPath,
+		SchemaVersion: m.SchemaVersion, Files: counts.Files, Symbols: counts.Symbols, Edges: counts.Edges,
+		ReplacedExisted: replaced,
+	}, nil
+}
+
 // runIncrementalAfterPull is `graphlume index` run in-process on the freshly
 // installed database, for --update.
 func runIncrementalAfterPull(cmd *cobra.Command, g *Global) error {

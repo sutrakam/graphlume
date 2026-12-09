@@ -131,6 +131,7 @@ func jsonKeyWriteRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("index export", "index", "export", "--allow-dirty", "--out", filepath.Join(in.scratch, "export")),
 		r("snapshot pack", "snapshot", "pack", "--allow-dirty", "--out", filepath.Join(in.scratch, "snap.tar.gz")),
 		r("snapshot pull", "snapshot", "pull", "--force", "--from", filepath.Join(in.scratch, "snap.tar.gz")),
+		r("index import", "index", "import", "--force", filepath.Join(in.scratch, "export")),
 		r("system index", "system", "index", "--member", "a="+in.root, "--member", "b="+in.root),
 		r("workspace sync", "workspace", "sync", "--member", "a="+in.root),
 		r("workspace links", "workspace", "links", "a"),
