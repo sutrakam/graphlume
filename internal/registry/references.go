@@ -203,6 +203,11 @@ type FileRefs struct {
 	// every definition (see FileCallerKind), or 0 when it has none. A reference
 	// no symbol of Symbols encloses is attributed to it.
 	FileCaller int64
+
+	// ExternalSites are the {line, col} of call identifiers the compiler proved
+	// leave the repository. A reference at one of them is not bound by the
+	// heuristic resolver. Nil when the compiler has judged none.
+	ExternalSites map[[2]int]struct{}
 }
 
 // EachFileWithRefs streams files that have unresolved references.
@@ -391,6 +396,9 @@ func (r *Registry) loadFilePage(ctx context.Context, files []fileRow) ([]FileRef
 			return nil, err
 		}
 		if fr.Refs, err = r.refsForFile(ctx, f.id); err != nil {
+			return nil, err
+		}
+		if fr.ExternalSites, err = r.externalSitesForFile(ctx, f.id); err != nil {
 			return nil, err
 		}
 		syms, err := r.FileSymbols(ctx, f.id)

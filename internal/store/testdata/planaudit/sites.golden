@@ -27,7 +27,7 @@ internal/registry/filecaller.go:234 idx_edges_src
 internal/registry/guided.go:114 idx_symbols_file_name
 internal/registry/hierarchy.go:52 idx_refs_name_binding
 internal/registry/languages.go:104 idx_symbols_name
-internal/registry/references.go:232 idx_refs_bound_sites
+internal/registry/references.go:237 idx_refs_bound_sites
 internal/registry/reresolve.go:323 idx_refs_run_receiver
 internal/registry/reresolve.go:332 idx_refs_run_receiver
 internal/registry/runstats.go:281 idx_edges_dst

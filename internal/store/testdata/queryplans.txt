@@ -133,6 +133,10 @@ SELECT 1 FROM "edges" WHERE "source_id" = ?
 SELECT 1 FROM "edges" WHERE "src_id" = ?
   SEARCH edges USING COVERING INDEX idx_edges_src (src_id=?)
 
+### fk external_sites(file_id) -> files
+SELECT 1 FROM "external_sites" WHERE "file_id" = ?
+  SEARCH external_sites USING PRIMARY KEY (file_id=?)
+
 ### fk file_blobs(file_id) -> files
 SELECT 1 FROM "file_blobs" WHERE "file_id" = ?
   SEARCH file_blobs USING INTEGER PRIMARY KEY (rowid=?)
@@ -3055,6 +3059,7 @@ DELETE FROM defs_fts WHERE rowid IN (SELECT id FROM symbols WHERE file_id = ?)
 ### registry.(*Registry).reclaimChunk
 DELETE FROM files WHERE id = ?
   SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH external_sites USING PRIMARY KEY (file_id=?)
   SEARCH file_blobs USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH edges USING COVERING INDEX idx_edges_evidence (evidence_file_id=?)
   SEARCH file_import_targets USING PRIMARY KEY (file_id=?)
@@ -3563,6 +3568,7 @@ DELETE FROM edges WHERE (evidence_file_id = (SELECT id FROM files WHERE index_ru
 ### registry.deleteFileRows
 DELETE FROM files WHERE index_run_id = ? AND path = ?
   SEARCH files USING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+  SEARCH external_sites USING PRIMARY KEY (file_id=?)
   SEARCH file_blobs USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH edges USING COVERING INDEX idx_edges_evidence (evidence_file_id=?)
   SEARCH file_import_targets USING PRIMARY KEY (file_id=?)

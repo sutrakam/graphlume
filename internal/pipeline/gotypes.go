@@ -121,7 +121,7 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 	facts := res.CallSites()
 	sites := make([]scipimport.CallSite, len(facts))
 	for i, f := range facts {
-		sites[i] = scipimport.CallSite{Path: f.Path, Line: f.Line, Name: f.Name, Known: f.Known, DstFQN: f.DstFQN}
+		sites[i] = scipimport.CallSite{Path: f.Path, Line: f.Line, Col: f.Col, CallLine: f.CallLine, CallCol: f.CallCol, Name: f.Name, Known: f.Known, DstFQN: f.DstFQN, External: f.External}
 	}
 	out.Import, out.Err = imp.ImportFacts(ctx, res.FileFacts(), sites, gotypes.Tool, gotypes.Detail)
 	return out

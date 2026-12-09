@@ -111,13 +111,21 @@ type Impl struct {
 // heuristic's target.
 type Callee struct {
 	Line, Col int
-	Name      string
+	// CallLine and CallCol are where the call expression starts, which is where
+	// a parser's call reference sits; every call in a chain such as
+	// a.F().G() starts at the same place.
+	CallLine, CallCol int
+	Name              string
 	// Known is true when the checker resolved the identifier (to anything: a
 	// local, a field, a standard-library function). False means it could not
 	// say, and no conclusion may be drawn from this call.
 	Known bool
 	// Dst is the FQN of the repository declaration it resolves to, or "".
 	Dst string
+	// External is true when the checker resolved the identifier to an object of
+	// the standard library or a dependency: the call leaves the repository, so
+	// no repository function can be its target.
+	External bool
 }
 
 // FileFact is everything known about one repository file.

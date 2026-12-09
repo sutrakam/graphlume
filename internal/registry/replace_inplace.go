@@ -68,7 +68,7 @@ type ReplaceReport struct {
 var perFileTables = []string{
 	"symbol_references", "file_imports", "table_accesses", "config_usages", "client_calls",
 	"infra_units", "infra_keys", "infra_problems", "generated_from", "schema_columns",
-	"file_hashes", "file_import_targets",
+	"file_hashes", "file_import_targets", "external_sites",
 }
 
 // inPlaceFault, when set, is called after the matched rows are updated and its

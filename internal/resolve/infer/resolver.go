@@ -651,6 +651,15 @@ func (r *Resolver) ResolveFile(
 	// different candidate set.
 	resolveRef := func(ref registry.Reference) {
 
+		// A call the compiler proved leaves the repository has no repository
+		// target, whatever shares its name (external_sites).
+		if len(fr.ExternalSites) > 0 && edgeKindFor(ref.Kind) == model.EdgeCalls {
+			if _, ext := fr.ExternalSites[[2]int{ref.Line, ref.Col}]; ext {
+				unresolved(ref, true)
+				return
+			}
+		}
+
 		// The type an impl block is written for rides in the receiver, which
 		// no tier below should read for a relation that has none.
 		implementer = ""
