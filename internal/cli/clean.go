@@ -150,6 +150,17 @@ EXAMPLES:
 
 			scoped := len(projectSpecs) > 0 || allProjects
 			machine := all || agents || processes || self
+			// A binary a package manager owns is not ours to delete: skip it
+			// before anything is confirmed or removed, and say who removes it.
+			var selfPM string
+			if self {
+				if exe, err := selfExecutable(); err == nil {
+					if pm := packageManagerOf(exe); pm != "" {
+						selfPM = pm
+						self = false
+					}
+				}
+			}
 			isDefaultProjectClean := !machine && !scoped
 			cleanThis := isDefaultProjectClean || all || hooks || (partsGiven && !scoped)
 
@@ -345,6 +356,11 @@ EXAMPLES:
 					verb = "Would remove"
 				}
 				_, _ = fmt.Fprintf(out, "%s %s GraphLume binary (%s)\n", successMark(out), verb, binaryPath)
+			}
+
+			if selfPM != "" {
+				_, _ = fmt.Fprintf(out, "%s The GraphLume binary was installed by %s and was left in place; remove it with %s.\n",
+					infoMark(out), selfPM, packageManagerUninstall[selfPM])
 			}
 
 			if dryRun {
@@ -765,14 +781,23 @@ func cleanGlobalState(home string, dryRun bool) ([]string, error) {
 	return actions, nil
 }
 
-func cleanBinarySelf(dryRun bool) (string, error) {
+// selfExecutable is the running binary with symlinks resolved. A variable so
+// this package's tests can stand in a package-managed path.
+var selfExecutable = func() (string, error) {
 	execPath, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("resolve executable: %w", err)
 	}
-	resolved, err := filepath.EvalSymlinks(execPath)
-	if err == nil {
+	if resolved, err := filepath.EvalSymlinks(execPath); err == nil {
 		execPath = resolved
+	}
+	return execPath, nil
+}
+
+func cleanBinarySelf(dryRun bool) (string, error) {
+	execPath, err := selfExecutable()
+	if err != nil {
+		return "", err
 	}
 	if pm := packageManagerOf(execPath); pm != "" {
 		return execPath, fmt.Errorf("%s was installed by %s; remove it with %s so the package manager's records stay consistent",

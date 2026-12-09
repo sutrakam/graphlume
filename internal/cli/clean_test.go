@@ -347,3 +347,39 @@ func TestCleanRemovesTheCompilerCache(t *testing.T) {
 		t.Fatalf("the compiler cache %s survived clean (stat err %v)", dir, err)
 	}
 }
+
+// On a package-manager install, --self leaves the binary alone, names the
+// manager's own command and still exits 0: the rest of the cleanup is done.
+func TestUninstallSelfOnBrewSkipsBinary(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	bin := filepath.Join(t.TempDir(), "Cellar", "graphlume", "1.0.0", "bin", "graphlume")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := selfExecutable
+	selfExecutable = func() (string, error) { return bin, nil }
+	t.Cleanup(func() { selfExecutable = old })
+
+	for _, args := range [][]string{
+		{"uninstall", "--self", "--dry-run"},
+		{"clean", "--self", "--force"},
+	} {
+		out, err := run(t, t.TempDir(), args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		if !strings.Contains(out, "brew uninstall graphlume") {
+			t.Errorf("%v: output does not name the package manager's command:\n%s", args, out)
+		}
+		if strings.Contains(out, "Removed GraphLume binary") || strings.Contains(out, "Would remove GraphLume binary") {
+			t.Errorf("%v: claims to remove a package-managed binary:\n%s", args, out)
+		}
+		if _, err := os.Stat(bin); err != nil {
+			t.Fatalf("%v: the binary was removed: %v", args, err)
+		}
+	}
+}
