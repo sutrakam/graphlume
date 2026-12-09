@@ -140,12 +140,7 @@ func (r *editRefresher) leaderPass(ctx stdctx.Context) bool {
 	}
 	meta := filepath.Dir(r.lockPath)
 	began := time.Now()
-	stats, err := pipeline.Refresh(ctx, r.reg, run.ID, r.walker, pipeline.RefreshOptions{
-		RunningAs: run.ProducerVersion, Root: r.g.Config().RepoRoot,
-		Vectors: r.g.semanticRuntime().vectors(),
-		Batch:   autoIndexBatch, Budget: autoIndexBudget, ResolveCap: autoIndexResolveCap,
-		BacklogDir: meta,
-	})
+	stats, err := pipeline.Refresh(ctx, r.reg, run.ID, r.walker, r.leaderRefreshOptions(run.ProducerVersion, meta))
 	if err != nil {
 		return false
 	}
@@ -158,6 +153,23 @@ func (r *editRefresher) leaderPass(ctx stdctx.Context) bool {
 	_ = writeRefreshStamp(meta, began)
 	r.requestEmbed(run.ID)
 	return true
+}
+
+// leaderRefreshOptions is the leader pass's capped refresh. It uses the
+// configured engine and Go type-check scope, and the process's one type-check
+// session, as an edit check does, so applying another process's hint does
+// not load the dependency packages again.
+func (r *editRefresher) leaderRefreshOptions(runningAs, meta string) pipeline.RefreshOptions {
+	cfg := r.g.Config()
+	return pipeline.RefreshOptions{
+		RunningAs: runningAs, Root: cfg.RepoRoot,
+		Vectors: r.g.semanticRuntime().vectors(),
+		Batch:   autoIndexBatch, Budget: autoIndexBudget, ResolveCap: autoIndexResolveCap,
+		BacklogDir:   meta,
+		Engine:       pipeline.EngineFrom(cfg.IncrementalEngine),
+		GoTypesScope: cfg.GoTypesScope,
+		GoTypes:      goTypesSession(),
+	}
 }
 
 // followerCheck is a follower's edit check: hint the leader and wait briefly

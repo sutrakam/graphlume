@@ -54,12 +54,12 @@ var affectedFixtures = map[string]affectedFixture{
 	},
 }
 
-// TestAffectedScopeEqualsFull: under the default engine.gotypes_scope, an edit
+// TestAffectedScopeEqualsFull: under engine.gotypes_scope: affected, an edit
 // type-checks only the packages it can change and still ends in the edges, the
 // type checker's included, that a full index with a full check holds.
 func TestAffectedScopeEqualsFull(t *testing.T) {
 	ctx := context.Background()
-	scope := config.Defaults().GoTypesScope
+	scope := config.GoTypesScopeAffected
 	for fname, fx := range affectedFixtures {
 		for ename, edit := range fx.edits {
 			t.Run(fname+"/"+ename, func(t *testing.T) {

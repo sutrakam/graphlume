@@ -900,10 +900,11 @@ const DefaultMaxFileBytes int64 = 2 << 20
 
 // GoTypesScopeFull and GoTypesScopeAffected are the values of
 // engine.gotypes_scope. Full re-checks every Go package after a Go edit;
-// affected, the default, re-checks the dirty packages, their reverse
-// importers and the packages a changed method name could make implement an
-// interface (pipeline.GoTypesScope), and ends in the edges a full check
-// holds (pipeline.TestAffectedScopeEqualsFull).
+// affected re-checks the dirty packages, their reverse importers and the
+// packages a changed method name could make implement an interface
+// (pipeline.GoTypesScope), and ends in the edges a full check holds
+// (pipeline.TestAffectedScopeEqualsFull). Full stays the default until that
+// equality is shown on real repositories as well as the fixtures.
 const (
 	GoTypesScopeFull     = "full"
 	GoTypesScopeAffected = "affected"
@@ -980,7 +981,7 @@ func Defaults() Config {
 		Semantic:     SemanticConsent{MaxSymbols: DefaultSemanticMaxSymbols},
 		AuditMaxMB:   DefaultAuditMaxMB,
 		DepsMaxMB:    DefaultDepsMaxMB,
-		GoTypesScope: GoTypesScopeAffected,
+		GoTypesScope: GoTypesScopeFull,
 	}
 }
 
