@@ -494,6 +494,9 @@ type UserConfig struct {
 	// Audit bounds the audit log that --audit-log writes.
 	Audit AuditUserConfig `yaml:"audit,omitempty"`
 
+	// UI configures the portal hub (`graphlume ui`).
+	UI UIUserConfig `yaml:"ui,omitempty"`
+
 	// Restrictions tighten what the OS policy and the environment allow on
 	// this machine; they cannot relax either. See restrictions.go.
 	Restrictions restrictionsYAML `yaml:"restrictions,omitempty"`
@@ -570,6 +573,20 @@ const (
 	MaxAuditMaxBackups    = 10000
 	MaxAuditRetentionDays = 36500
 )
+
+// UIUserConfig is the user-scoped ui: block.
+//
+// USER CONFIG ONLY: how long a hub on this machine lives is the operator's
+// choice, not a repository's.
+type UIUserConfig struct {
+	// IdleExit is how long the hub serves with no request before it exits, as a
+	// Go duration such as "8h". Unset means DefaultUIIdleExit; "0" keeps the
+	// hub running until it is stopped.
+	IdleExit string `yaml:"idle_exit,omitempty"`
+}
+
+// DefaultUIIdleExit is the hub's idle lifetime when the user sets none.
+const DefaultUIIdleExit = 8 * time.Hour
 
 // ServeUserConfig is the user-scoped serve: block.
 //
@@ -825,6 +842,10 @@ type Config struct {
 	// PullWorkflow is pull.workflow from user config. User config only.
 	PullWorkflow string
 
+	// UIIdleExit is ui.idle_exit from user config, as written. Read it
+	// through UIIdleExitDuration. User config only.
+	UIIdleExit string
+
 	// AuditMaxMB, AuditMaxBackups and AuditRetentionDays are the audit:
 	// block of user config. User config only.
 	AuditMaxMB         int
@@ -935,6 +956,20 @@ func DefaultBuildOutputExcludes() []string {
 		"**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
 		"**/__pycache__/**", "**/Pods/**", "**/DerivedData/**",
 	}
+}
+
+// UIIdleExitDuration is how long the hub may serve with no request before it
+// exits: DefaultUIIdleExit when unset, 0 meaning never. A value Validate would
+// refuse also yields the default.
+func (c Config) UIIdleExitDuration() time.Duration {
+	if c.UIIdleExit == "" {
+		return DefaultUIIdleExit
+	}
+	d, err := time.ParseDuration(c.UIIdleExit)
+	if err != nil || d < 0 {
+		return DefaultUIIdleExit
+	}
+	return d
 }
 
 // Defaults returns a Config with safe defaults applied.
@@ -1301,6 +1336,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	cfg.ServeStateless = uc.Serve.Stateless
 	cfg.PullWorkflow = strings.TrimSpace(uc.Pull.Workflow)
+	cfg.UIIdleExit = strings.TrimSpace(uc.UI.IdleExit)
 	// Applied when set at all, so a negative value reaches Validate and is
 	// refused instead of being quietly replaced by the default.
 	if uc.Audit.MaxMB != 0 {
@@ -1608,6 +1644,11 @@ func (c Config) Validate() error {
 	}
 	if m := c.Freshness.MaxWatchDirs; m < 0 || m > MaxMaxWatchDirs {
 		return fmt.Errorf("freshness.max_watch_dirs %d: want 1..%d (0 keeps the default)", m, MaxMaxWatchDirs)
+	}
+	if c.UIIdleExit != "" {
+		if d, err := time.ParseDuration(c.UIIdleExit); err != nil || d < 0 {
+			return fmt.Errorf("ui.idle_exit %q: want a duration such as 8h, or 0 to never exit", c.UIIdleExit)
+		}
 	}
 	if c.AuditMaxMB < 0 || c.AuditMaxMB > MaxAuditMaxMB {
 		return fmt.Errorf("audit.max_mb %d: want 1..%d", c.AuditMaxMB, MaxAuditMaxMB)

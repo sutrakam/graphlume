@@ -272,6 +272,17 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	cat := hubCatalog(home)
 	hubCtx, stopHub := stdctx.WithCancel(ctx)
 	defer stopHub()
+	// A hub with no request for ui.idle_exit (default 8 h) ends the process,
+	// through the same shutdown path as Ctrl+C.
+	serveCtx, endServe := stdctx.WithCancel(ctx)
+	defer endServe()
+	activity := newHubActivity()
+	idleExit := g.Config().UIIdleExitDuration()
+	go activity.WatchIdle(serveCtx, idleExit, time.Minute, func() {
+		g.Log().Info("the portal hub is idle; exiting", "idle_exit", idleExit.String())
+		endServe()
+		stopHub()
+	})
 	rts := uihub.NewRuntimes(hubCtx, portalRuntime(g), uihub.DefaultConfig())
 	defer rts.Close()
 	live := uihub.NewLive(cat, rts.Retire)
@@ -336,7 +347,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	}
 
 	httpSrv := &http.Server{
-		Handler: handler,
+		Handler: activity.Wrap(handler),
 		// A local server still gets scanned, and an idle half-open connection
 		// should not be able to hold a slot forever (docs/development.md §4.4).
 		ReadHeaderTimeout: 5 * time.Second,
@@ -351,7 +362,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	// how a server ENDS rather than how it fails — reporting it as an error
 	// would make `graphlume ui` exit non-zero on every Ctrl-C.
 	g.Log().Info("serving the portal hub", "url", shown)
-	return serveUntilDone(ctx, httpSrv, ln, func(err error) { g.Log().Debug("portal shutdown", "error", err) })
+	return serveUntilDone(serveCtx, httpSrv, ln, func(err error) { g.Log().Debug("portal shutdown", "error", err) })
 }
 
 // serveUntilDone serves on ln until ctx ends, then shuts the server down
