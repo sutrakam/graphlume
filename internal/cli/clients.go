@@ -419,29 +419,11 @@ func mergeClientConfig(c mcpClient, existing []byte, spec agentServerSpec) ([]by
 	return nil, fmt.Errorf("unknown config format")
 }
 
-// mergeJSONKey inserts entry under doc[key][name], preserving every other key.
+// mergeJSONKey inserts entry under doc[key][name]. Only that member is
+// edited (claudeconfig.SetNested): every other byte of the file, key order and
+// number literals included, stays as it was.
 func mergeJSONKey(existing []byte, key, name string, entry map[string]any) ([]byte, error) {
-	doc := map[string]any{}
-	if len(bytes.TrimSpace(existing)) > 0 {
-		if err := json.Unmarshal(existing, &doc); err != nil {
-			return nil, fmt.Errorf("existing config is not plain JSON (it may contain comments); refusing to rewrite it: %w", err)
-		}
-	}
-	servers, ok := doc[key].(map[string]any)
-	if !ok {
-		if _, present := doc[key]; present {
-			return nil, fmt.Errorf("existing %q is not an object; refusing to rewrite it", key)
-		}
-		servers = map[string]any{}
-	}
-	servers[name] = entry
-	doc[key] = servers
-
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("encode config: %w", err)
-	}
-	return append(out, '\n'), nil
+	return claudeconfig.SetNested(existing, key, name, entry)
 }
 
 // mergeCodexTOML writes a [mcp_servers.<name>] table. The rest of the file is
@@ -605,28 +587,7 @@ func unmergeClientConfig(c mcpClient, existing []byte, name string) ([]byte, boo
 }
 
 func unmergeJSONKey(existing []byte, key, name string) ([]byte, bool, error) {
-	if len(bytes.TrimSpace(existing)) == 0 {
-		return nil, false, nil
-	}
-	doc := map[string]any{}
-	if err := json.Unmarshal(existing, &doc); err != nil {
-		return nil, false, fmt.Errorf("existing config is not plain JSON: %w", err)
-	}
-	servers, ok := doc[key].(map[string]any)
-	if !ok {
-		return nil, false, nil
-	}
-	if _, present := servers[name]; !present {
-		return nil, false, nil
-	}
-	delete(servers, name)
-	doc[key] = servers
-
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, false, fmt.Errorf("encode config: %w", err)
-	}
-	return append(out, '\n'), true, nil
+	return claudeconfig.RemoveNested(existing, key, name)
 }
 
 func unmergeCodexTOML(existing []byte, name string) ([]byte, bool, error) {

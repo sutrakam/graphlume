@@ -638,18 +638,39 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 		if _, err := os.Stat(c.Path); err != nil {
 			continue
 		}
-		data, err := readClientConfig(c, root)
+		var removed bool
+		var writeErr error
+		var write func([]byte) error
+		if !dryRun {
+			write = func(unmerged []byte) error {
+				if err := writeFileAtomic(c.Path, unmerged); err != nil {
+					writeErr = fmt.Errorf("write %s: %w", c.Path, err)
+					return writeErr
+				}
+				return nil
+			}
+		}
+		_, _, err := claudeconfig.Apply(c.Path,
+			func() ([]byte, error) { return readClientConfig(c, root) },
+			func(data []byte) ([]byte, error) {
+				out, did, err := unmergeClientConfig(c, data, agentMCPName)
+				removed = did
+				if err != nil || !did {
+					return data, err // nothing to take out: nothing to write
+				}
+				return out, nil
+			}, write)
+		if writeErr != nil || errors.Is(err, claudeconfig.ErrBusy) {
+			if writeErr == nil {
+				writeErr = fmt.Errorf("%s: %w", c.Path, err)
+			}
+			return actions, writeErr
+		}
 		if err != nil {
 			continue
 		}
-		unmerged, removed, err := unmergeClientConfig(c, data, agentMCPName)
-		if err != nil || !removed {
+		if !removed {
 			continue
-		}
-		if !dryRun {
-			if err := writeFileAtomic(c.Path, unmerged); err != nil {
-				return actions, fmt.Errorf("write %s: %w", c.Path, err)
-			}
 		}
 		actions = append(actions, fmt.Sprintf("%s (%s)", c.Name, c.Path))
 	}

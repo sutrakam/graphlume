@@ -23,6 +23,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
 	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
 )
 
@@ -324,11 +325,6 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 				continue
 			}
 		}
-		existing, err := readClientConfig(c, root)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: "could not read: " + err.Error()})
-			continue
-		}
 		var entry agentServerSpec
 		if isProjectScoped(c, root) {
 			entry = projectLevelSpec(spec, root)
@@ -338,10 +334,45 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 				entry.Command = guiCommand(entry.Command)
 			}
 		}
-		merged, err := mergeClientConfig(c, existing, entry)
-		if err != nil {
-			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: err.Error() + "; see " + c.Docs})
+		// The client may rewrite its own file while it is edited here
+		// (Claude Code does, while it runs): claudeconfig.Apply checks the
+		// file did not move under the edit, redoes it once, then gives up.
+		var readErr, mergeErr error
+		var write func([]byte) error
+		if !dryRun {
+			write = func(merged []byte) error {
+				if err := os.MkdirAll(filepath.Dir(c.Path), 0o750); err != nil {
+					return fmt.Errorf("create directory for %s: %w", c.Name, err)
+				}
+				if err := writeFileAtomic(c.Path, merged); err != nil {
+					return fmt.Errorf("write %s config: %w", c.Name, err)
+				}
+				return nil
+			}
+		}
+		existing, merged, err := claudeconfig.Apply(c.Path,
+			func() ([]byte, error) {
+				b, err := readClientConfig(c, root)
+				readErr = err
+				return b, err
+			},
+			func(before []byte) ([]byte, error) {
+				m, err := mergeClientConfig(c, before, entry)
+				mergeErr = err
+				return m, err
+			}, write)
+		switch {
+		case readErr != nil && !errors.Is(readErr, os.ErrNotExist):
+			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: "could not read: " + readErr.Error()})
 			continue
+		case mergeErr != nil:
+			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: mergeErr.Error() + "; see " + c.Docs})
+			continue
+		case errors.Is(err, claudeconfig.ErrBusy):
+			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: err.Error()})
+			continue
+		case err != nil:
+			return results, err
 		}
 
 		action := "updated"
@@ -350,14 +381,6 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 			action = "created"
 		case string(existing) == string(merged):
 			action = "unchanged"
-		}
-		if !dryRun && action != "unchanged" {
-			if err := os.MkdirAll(filepath.Dir(c.Path), 0o750); err != nil {
-				return results, fmt.Errorf("create directory for %s: %w", c.Name, err)
-			}
-			if err := writeFileAtomic(c.Path, merged); err != nil {
-				return results, fmt.Errorf("write %s config: %w", c.Name, err)
-			}
 		}
 		results = append(results, installResult{Client: c.Name, Path: c.Path, Action: action})
 	}
