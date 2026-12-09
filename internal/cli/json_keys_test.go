@@ -158,6 +158,7 @@ var jsonKeySkipped = map[string]string{
 	"statusline":            "prints Claude Code's status line from the JSON Claude Code sends on standard input",
 	"watch":                 "runs until stopped",
 	"ui":                    "starts the portal hub",
+	"view":                  "starts a read-only viewer server and serves until stopped",
 	"ui attach":             "starts the portal runtime",
 	"ui detach":             "drives the portal runtime",
 	"ui export":             "drives the portal runtime",
