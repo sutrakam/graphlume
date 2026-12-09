@@ -124,16 +124,39 @@ set_yaml() {
   cat "$tmp/out" > "$file"
 }
 
+
+# set_arch_yaml <file> <arch> <key> <value>: replaces the value of <key> in
+# the installer block whose Architecture is <arch>. A winget manifest lists one
+# block per architecture, so set_yaml would write every block. Fails unless
+# exactly one such key is found.
+set_arch_yaml() {
+  local file="$1" arch="$2" key="$3" value="$4"
+  awk -v arch="$arch" -v key="$key" -v val="$value" '
+    /^[ -]*Architecture: / { cur = $NF }
+    $0 ~ ("^[ -]*" key ": ") && cur == arch { sub(/: .*/, ": " val); hits++ }
+    { print }
+    END { if (hits != 1) { print "error: " hits " " key " lines for " arch " in the manifest" > "/dev/stderr"; exit 1 } }' "$file" > "$tmp/out" || exit 1
+  cat "$tmp/out" > "$file"
+}
+
 win_zip="graphlume_${tag}_windows_amd64.zip"
 win_hash="$(hash_of "$win_zip")"
 is_sha256 "$win_hash" || { echo "error: ${win_zip} is absent from the checksums" >&2; exit 1; }
 win_url="${base}/${win_zip}"
 
+# The Windows arm64 archive is the same kind of asset: Scoop and winget name
+# it under the "arm64" architecture.
+win_arm_zip="graphlume_${tag}_windows_arm64.zip"
+win_arm_hash="$(hash_of "$win_arm_zip")"
+is_sha256 "$win_arm_hash" || { echo "error: ${win_arm_zip} is absent from the checksums" >&2; exit 1; }
+win_arm_url="${base}/${win_arm_zip}"
+
 # --- Scoop -------------------------------------------------------------------
 scoop="$root/packaging/scoop/graphlume.json"
 rewrite "$scoop" \
-  '.version = $v | .architecture."64bit".url = $u | .architecture."64bit".hash = $h' \
-  --arg v "$ver" --arg u "$win_url" --arg h "$win_hash"
+  '.version = $v | .architecture."64bit".url = $u | .architecture."64bit".hash = $h
+   | .architecture.arm64.url = $au | .architecture.arm64.hash = $ah' \
+  --arg v "$ver" --arg u "$win_url" --arg h "$win_hash" --arg au "$win_arm_url" --arg ah "$win_arm_hash"
 echo "updated ${scoop#"$root"/}"
 
 # --- winget ------------------------------------------------------------------
@@ -142,8 +165,10 @@ id="Sutrakam.GraphLume"
 for f in "$winget/$id.yaml" "$winget/$id.installer.yaml" "$winget/$id.locale.en-US.yaml"; do
   set_yaml "$f" PackageVersion "$ver"
 done
-set_yaml "$winget/$id.installer.yaml" InstallerUrl "$win_url"
-set_yaml "$winget/$id.installer.yaml" InstallerSha256 "$(printf '%s' "$win_hash" | tr '[:lower:]' '[:upper:]')"
+set_arch_yaml "$winget/$id.installer.yaml" x64 InstallerUrl "$win_url"
+set_arch_yaml "$winget/$id.installer.yaml" x64 InstallerSha256 "$(printf '%s' "$win_hash" | tr '[:lower:]' '[:upper:]')"
+set_arch_yaml "$winget/$id.installer.yaml" arm64 InstallerUrl "$win_arm_url"
+set_arch_yaml "$winget/$id.installer.yaml" arm64 InstallerSha256 "$(printf '%s' "$win_arm_hash" | tr '[:lower:]' '[:upper:]')"
 set_yaml "$winget/$id.installer.yaml" ReleaseDate "$date"
 set_yaml "$winget/$id.locale.en-US.yaml" ReleaseNotesUrl "https://github.com/${REPO}/releases/tag/${tag}"
 echo "updated ${winget#"$root"/}/$id.*.yaml"

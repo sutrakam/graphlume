@@ -58,6 +58,12 @@
     "workspaceContains:.graphlume/index.db"
   ],
   "contributes": {
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "graphlume.mcpServer",
+        "label": "GraphLume"
+      }
+    ],
     "commands": [
       {
         "command": "graphlume.showCallers",

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -420,5 +421,75 @@ func TestActionAttestsWhatItUploads(t *testing.T) {
 	push := "on:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n  id-token: write\n  attestations: write\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n"
 	if p := workflowProblems("push", []byte(push)); len(p) != 0 {
 		t.Errorf("a push workflow that attests was refused: %v", p)
+	}
+}
+
+// TestActionFetchKeepsFullClone runs the Action's base-fetch script against a
+// local origin. A full clone stays full (no --depth=1 turning it shallow), a
+// shallow clone is deepened, and either way origin/<base> resolves.
+func TestActionFetchKeepsFullClone(t *testing.T) {
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "action", "fetch-base.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	origin := t.TempDir()
+	git(origin, "init", "-q", "-b", "main")
+	for i := 0; i < 3; i++ {
+		if err := os.WriteFile(filepath.Join(origin, "f"), []byte(fmt.Sprint(i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(origin, "add", "f")
+		git(origin, "commit", "-q", "-m", fmt.Sprint("c", i))
+	}
+	for _, shallow := range []bool{false, true} {
+		clone := filepath.Join(t.TempDir(), "clone")
+		args := []string{"clone", "-q"}
+		if shallow {
+			args = append(args, "--depth=1")
+		}
+		args = append(args, "file://"+origin, clone)
+		git(t.TempDir(), args...)
+		cmd := exec.Command("sh", script, "main")
+		cmd.Dir = clone
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("shallow=%v: fetch-base: %v\n%s", shallow, err, out)
+		}
+		got := git(clone, "rev-parse", "--is-shallow-repository")
+		if !shallow && got != "false" {
+			t.Errorf("a full clone became shallow after the fetch")
+		}
+		if shallow && git(clone, "rev-list", "--count", "origin/main") == "1" {
+			t.Errorf("a shallow clone was not deepened")
+		}
+		git(clone, "rev-parse", "--verify", "origin/main")
+	}
+}
+
+// TestActionInstallsRequestedVersionAndSupportsWindows holds the Action's
+// binary step to the requested version and gives Windows runners a pwsh path.
+func TestActionInstallsRequestedVersionAndSupportsWindows(t *testing.T) {
+	raw := repoFile(t, "action.yml")
+	if strings.Contains(raw, "--depth=1") {
+		t.Error("action.yml fetches with --depth=1")
+	}
+	if !strings.Contains(raw, "shell: pwsh") || !strings.Contains(raw, "install.ps1") {
+		t.Error("action.yml has no pwsh install branch for Windows")
+	}
+	if !strings.Contains(raw, "runner.os != 'Windows'") || !strings.Contains(raw, "runner.os == 'Windows'") {
+		t.Error("the install steps are not split by runner.os")
+	}
+	if !strings.Contains(raw, `grep -q "^graphlume ${want}[ -]"`) {
+		t.Error("an existing binary is used without comparing its version to the requested one")
 	}
 }
