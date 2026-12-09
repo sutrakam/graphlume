@@ -278,8 +278,11 @@ var oracleIgnoredTables = map[string]string{
 // oracleIgnoredColumns are columns of section tables no section hashes. "*"
 // applies to every table.
 var oracleIgnoredColumns = map[string][]string{
-	"*":                {"id", "index_run_id"},
-	"files":            {"mod_time_unix", "extractor_version"}, // which build read the file, not what it holds
+	"*": {"id", "index_run_id"},
+	// mod_time_unix and extractor_version: which build read the file, not
+	// what it holds. file_row_digest: a hash of the file's rollup rows,
+	// which name files by row id; bookkeeping for skipping a write.
+	"files":            {"mod_time_unix", "extractor_version", "file_row_digest"},
 	"run_stats":        {"computed_unix"},
 	"coverage_imports": {"imported_unix"},
 	"edge_withdrawals": {"withdrawn_unix"},
