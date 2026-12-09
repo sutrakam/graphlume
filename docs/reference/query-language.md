@@ -3,7 +3,7 @@
 The index is a SQLite file, and its query language is SQL. Two surfaces expose it, both read-only:
 
 - `graphlume query "<sql>"` for a person at a terminal.
-- The `graph` tool, for an agent, with the same tables and a `limit` argument.
+- The `graph` tool, for an agent, over the same tables with a `limit` argument and tighter bounds.
 
 Use them for a question no other command answers. The tables are the index's own storage and change between versions, so a script that must keep working should call [`graphlume tool call`](mcp-tools.md) instead.
 
@@ -11,9 +11,11 @@ Use them for a question no other command answers. The tables are the index's own
 
 | Rule | Detail |
 |---|---|
-| One statement | A single `SELECT` or `WITH`. `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ATTACH`, `PRAGMA`, `VACUUM` and a second statement after `;` are refused |
-| Read-only | The index is opened read-only, so a write hidden inside a `WITH` fails too |
-| Bounded | At most `--limit` rows (default 50, never above 5000). A query that runs longer than 15 seconds is cancelled |
+| One statement | A single `SELECT` or `WITH`; a second statement after `;` is refused on both surfaces |
+| Writes refused | `graphlume query` accepts only a statement whose first word is `SELECT` or `WITH`, so `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ATTACH`, `PRAGMA` and `VACUUM` are refused for that reason. The `graph` tool scans the whole query and refuses a list of write and admin keywords (those plus `ALTER`, `CREATE`, `REPLACE`, `BEGIN`, `COMMIT` and others), `pragma_*` functions, `load_extension`, `randomblob`, `zeroblob` and the raw-page tables, and any bind parameter |
+| Read-only | Both open the index read-only (the tool on a `query_only` connection), so a write hidden inside a `WITH` fails too |
+| Rows | `graphlume query`: at most `--limit` rows, default 50, never above 5000. `graph`: at most `limit` rows, default 50, never above 200 |
+| Time | `graphlume query`: a query that runs longer than 15 seconds is cancelled. `graph`: the limit is 3 seconds |
 | `:run` | In `graphlume query`, `:run` is the id of the committed index run. The `graph` tool takes no bind parameters |
 
 Every table holds rows for every run, so filter on `index_run_id = :run` in `graphlume query`, or a symbol counts twice after a re-index.
@@ -33,6 +35,11 @@ graphlume query --schema
 | `edges` | relationship between two symbols | `src_id`, `dst_id`, `kind` (`CALLS`, ...), `confidence`, `source`, `evidence_file`, `evidence_line` |
 | `file_edges` | `(src_file_id, dst_file_id, kind, confidence)` | `n`, the number of edges summed |
 | `file_symbols` | file | `file_id`, `n`, the number of definitions |
+| `symbol_references` | identifier use, resolved or not | `id`, `index_run_id`, `file_id`, `name`, `kind`, `receiver`, `start_line`, `resolved_symbol_id`, `resolution` |
+| `table_accesses` | database table a symbol reads or writes | `id`, `index_run_id`, `file_id`, `table_name`, `access`, `verb`, `src_symbol_id`, `start_line` |
+| `client_calls` | outgoing HTTP call | `id`, `index_run_id`, `file_id`, `method`, `path`, `client`, `src_symbol_id`, `start_line` |
+
+The `graph` tool's argument text names `references`, `http_routes` and `data_access`. None of the three is a table: `references` is not even a valid bare name in SQL, and the other two are refused as unknown. Use `symbol_references`, `table_accesses` and `client_calls` above.
 
 `edges.src_id` and `edges.dst_id` join to `symbols.id`; `symbols.file_id` joins to `files.id`.
 
@@ -104,9 +111,9 @@ ORDER BY fe.n DESC, a.path, b.path
 LIMIT 20
 ```
 
-Files that failed to parse:
+Files that failed to parse (none, in a healthy index):
 
-```sql
+```sql empty
 SELECT path, parse_status, parse_error
 FROM files
 WHERE index_run_id = :run AND parse_status <> 'ok'
@@ -115,3 +122,31 @@ WHERE index_run_id = :run AND parse_status <> 'ok'
 ## From an agent
 
 The `graph` tool takes the same tables but no bind parameters, so write the run filter as a literal or leave it out. Its rows come back under SOURCE EVIDENCE, because text columns such as `doc` and `signature` hold what the repository wrote.
+
+Definitions by kind, over every run:
+
+```sql graph
+SELECT kind, COUNT(*) AS n
+FROM symbols
+GROUP BY kind
+ORDER BY n DESC
+```
+
+Where a symbol is defined:
+
+```sql graph
+SELECT s.name, s.kind, f.path, s.start_line
+FROM symbols s
+JOIN files f ON f.id = s.file_id
+WHERE s.name = 'Settle'
+```
+
+Identifier uses by how they resolved:
+
+```sql graph
+SELECT name, kind, resolution, COUNT(*) AS n
+FROM symbol_references
+GROUP BY name, kind, resolution
+ORDER BY n DESC
+LIMIT 20
+```
