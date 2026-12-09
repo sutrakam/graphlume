@@ -881,6 +881,44 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Build the image for the runner's own platform into the local daemon and
+      # run it before anything is pushed: as an arbitrary uid (the way
+      # Kubernetes and `docker run --user` run it), print the version, then
+      # index a fixture. A broken image fails the job here, not on the registry.
+      - name: Build lean for the Smoke Test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: graphlume-smoke:lean
+          provenance: false
+          sbom: false
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+            GO_TAGS=embedmodel
+
+      - name: Smoke Test the Image (lean)
+        shell: bash
+        run: |
+          set -euo pipefail
+          img="graphlume-smoke:lean"
+          fixture="$(mktemp -d)"
+          chmod 777 "$fixture"
+          printf 'package main\n\nfunc main() { helper() }\n\nfunc helper() {}\n' > "$fixture/main.go"
+          printf 'module smoke\n\ngo 1.22\n' > "$fixture/go.mod"
+          chmod 644 "$fixture/main.go" "$fixture/go.mod"
+          docker run --rm --user 12345:12345 "$img" version
+          # HOME is pointed at /tmp until the image's HOME is writable by any
+          # uid (card 12.34); the workspace fixture is world-writable.
+          docker run --rm --user 12345:12345 -e HOME=/tmp -v "$fixture:/workspace" "$img" init --index
+
       - name: Build and Push
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -984,6 +1022,45 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Build the image for the runner's own platform into the local daemon and
+      # run it before anything is pushed: as an arbitrary uid (the way
+      # Kubernetes and `docker run --user` run it), print the version, then
+      # index a fixture. A broken image fails the job here, not on the registry.
+      - name: Build full for the Smoke Test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.meta.outputs.epoch }}
+        with:
+          context: .
+          file: Dockerfile.full
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: graphlume-smoke:full
+          provenance: false
+          sbom: false
+          build-args: |
+            GO_VERSION=${{ env.GO_VERSION }}
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+            GO_TAGS=embedmodel
+
+      - name: Smoke Test the Image (full)
+        shell: bash
+        run: |
+          set -euo pipefail
+          img="graphlume-smoke:full"
+          fixture="$(mktemp -d)"
+          chmod 777 "$fixture"
+          printf 'package main\n\nfunc main() { helper() }\n\nfunc helper() {}\n' > "$fixture/main.go"
+          printf 'module smoke\n\ngo 1.22\n' > "$fixture/go.mod"
+          chmod 644 "$fixture/main.go" "$fixture/go.mod"
+          docker run --rm --user 12345:12345 "$img" version
+          # HOME is pointed at /tmp until the image's HOME is writable by any
+          # uid (card 12.34); the workspace fixture is world-writable.
+          docker run --rm --user 12345:12345 -e HOME=/tmp -v "$fixture:/workspace" "$img" init --index
 
       - name: Build and Push (full image)
         id: build

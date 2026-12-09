@@ -85,3 +85,28 @@ func TestWorkflowsPassActionlint(t *testing.T) {
 		t.Errorf("actionlint:\n%s", out)
 	}
 }
+
+// TestReleaseImageSmokeTestedBeforePush: the container image is built into the
+// local daemon and run as an arbitrary uid (version, then init --index on a
+// fixture) in a step that comes before the one that pushes it, so a broken
+// image never reaches the registry.
+func TestReleaseImageSmokeTestedBeforePush(t *testing.T) {
+	wf := repoFile(t, ".github/workflows/release.yml")
+	for _, name := range []string{"image", "image-full"} {
+		job := workflowJob(t, wf, name)
+		smoke := strings.Index(job, "docker run --rm --user 12345:12345")
+		push := strings.Index(job, "push: true")
+		if smoke < 0 {
+			t.Errorf("%s job has no smoke test running the image as an arbitrary uid", name)
+			continue
+		}
+		if push < 0 || smoke > push {
+			t.Errorf("%s job must smoke-test the image before the step that pushes it", name)
+		}
+		for _, want := range []string{"load: true", " version", "init --index"} {
+			if !strings.Contains(job[:push], want) {
+				t.Errorf("%s job: smoke test before the push lacks %q", name, want)
+			}
+		}
+	}
+}
