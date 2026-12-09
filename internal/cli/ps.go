@@ -88,7 +88,7 @@ request. A file that no longer parses leaves the loaded tokens in place, and
 the server's log says why.
 
 Nothing else needs a reload: every server reads the index afresh for each
-answer. Not available on Windows; restart the server there.`,
+answer. The command is Unix-only; a Windows server reads the file again within 5 seconds of a change.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !reloadSupported {

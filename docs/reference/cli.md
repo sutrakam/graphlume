@@ -1472,7 +1472,7 @@ in `run/` beside the user config while it runs; an entry whose process is gone,
 or is not a GraphLume process, is dropped.
 
 `graphlume reload [pid]` makes a running `serve --tokens-file` server read its
-tokens file again without dropping a connection (SIGHUP; restart on Windows).
+tokens file again without dropping a connection (SIGHUP on Unix; a Windows server reads the file again within 5 seconds of a change).
 Nothing else needs a reload: a server reads the index afresh for each answer.
 
 ### `indexers`
@@ -4697,8 +4697,7 @@ that has already passed.
 
 With `--tokens-file`, `serve` takes a token only as `Authorization: Bearer`, a
 tool outside a token's scope does not exist for it, `GRAPHLUME_MCP_TOKEN` is
-ignored, and the file is read at start and again on `graphlume reload` (on
-Windows, restart): a revoked token is refused on its next request. A malformed
+ignored, and the file is read at start and again on `graphlume reload` (SIGHUP on Unix), or within 5 seconds of a change to the file on Windows: a revoked token is refused on its next request. A malformed
 file stops the server at start; on a reload it leaves the tokens as they were. Running it behind a reverse proxy, and what
 shared mode does not do (no SSO, no per-repository permissions, no user
 directory): [sharing one index with a team](../guides/protocols.md#sharing-one-index-with-a-team).

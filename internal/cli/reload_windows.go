@@ -11,7 +11,7 @@ import (
 func notifyReload(chan<- os.Signal) {}
 
 func sendReload(int) error {
-	return errors.New("reload is not available on Windows; restart the server")
+	return errors.New("reload is not available on Windows; edit the tokens file and the server reads it again within 5 seconds")
 }
 
 const reloadSupported = false
