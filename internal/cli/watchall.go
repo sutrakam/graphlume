@@ -24,6 +24,16 @@ const watchAllDefaultMax = 8
 // up a repository just initialised and follow which ones are in use.
 const watchAllRescan = time.Minute
 
+// watchAllIdle is how long a repository under `watch --all` may see no change
+// before it lets go of its writer connection and caches.
+const watchAllIdle = 5 * time.Minute
+
+// watchAllIdleOverride and watchAllHold are test seams.
+var (
+	watchAllIdleOverride time.Duration
+	watchAllHold         func(event string)
+)
+
 // watchTarget is a registered repository `watch --all` may watch.
 type watchTarget struct {
 	root, name, policy string
@@ -77,7 +87,7 @@ func watchTargets(reg *multirepo.GlobalRegistry, max int) []watchTarget {
 // means a `watch` or `serve --watch` already running on one is left to it.
 // Updates across every repository share the machine's background slots
 // (governor.go), so a pull in ten repositories is applied a few at a time.
-func watchAll(ctx stdctx.Context, g *Global, debounce time.Duration, max int, out io.Writer) error {
+func watchAll(ctx stdctx.Context, g *Global, debounce time.Duration, max int, debugMem bool, out io.Writer) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -129,7 +139,17 @@ func watchAll(ctx stdctx.Context, g *Global, debounce time.Duration, max int, ou
 			defer wg.Done()
 			defer close(r.done)
 			w := &prefixWriter{prefix: "[" + t.name + "] ", w: sink}
-			err := watchLoop(rctx, pg, debounce, w, io.Discard)
+			opts := watchOpts{idle: watchAllIdle}
+			if watchAllIdleOverride > 0 {
+				opts.idle = watchAllIdleOverride
+			}
+			opts.onHold = watchAllHold
+			if debugMem {
+				opts.memLine = func(before, after uint64) {
+					_, _ = fmt.Fprintf(w, "idle: released writer and caches, heap %d MB -> %d MB\n", before>>20, after>>20)
+				}
+			}
+			err := watchLoopOpts(rctx, pg, debounce, w, io.Discard, opts)
 			switch {
 			case rctx.Err() != nil:
 			case errors.Is(err, errAlreadyWatched):
