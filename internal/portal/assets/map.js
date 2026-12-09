@@ -62,6 +62,7 @@ for (const q of Object.values(highContrast)) q.addEventListener('change', () => 
 const S = {
   done: new Set(), floor: 'medium', refs: false, depth: 3, cam: new Map(), unfold: new Map(), sel: null,
   tab: 'evidence', calls: [], scene: null, hover: null, trace: null, ctx: null, rename: null,
+  persona: 'all', pathMode: null, tour: null,
 };
 
 // ---------------------------------------------------------------- helpers
@@ -228,6 +229,7 @@ export function mapView(params, deps) {
   const { h } = D;
   S.view = VIEWS.some((v) => v.id === params.v) ? params.v : (params.v === 'trace' ? 'trace' : 'map');
   if ('arch' in params) S.archOn = params.arch === '1';
+  if ('persona' in params) S.persona = PERSONAS.some((x) => x.id === params.persona) ? params.persona : 'all';
   const at = params.at || '';
   if (at !== S.at) {
     if (at && S.view === 'layers') S.sel = null;
@@ -256,6 +258,7 @@ export function mapView(params, deps) {
     h('button', { type: 'button', title: 'Zoom out', 'aria-label': 'Zoom out', onclick: () => zoomBy(0.8) }, '−'),
     h('button', { type: 'button', title: 'Fit to view (F)', 'aria-label': 'Fit to view', onclick: () => fit(true) }, '⤢'),
     h('button', { type: 'button', title: 'Show or hide the overview', 'aria-label': 'Toggle overview', 'aria-pressed': String(!!S.miniOn), onclick: (e) => { S.miniOn = !S.miniOn; ui.mini.classList.toggle('on', S.miniOn); e.currentTarget.setAttribute('aria-pressed', String(S.miniOn)); size(); if (S.scene) S.scene.dirty = true; } }, '▣'));
+  ui.guide = h('div', { class: 'mp-guide', role: 'region', 'aria-label': 'Guide', 'aria-live': 'polite', hidden: true });
   ui.tip = h('div', { class: 'mp-tip', role: 'tooltip' });
   ui.menu = h('div', { class: 'mp-menu', role: 'menu' });
   ui.insp = h('aside', { class: 'mp-insp', 'aria-label': 'Selection details' });
@@ -263,18 +266,100 @@ export function mapView(params, deps) {
   ui.statusbar = h('div', { class: 'mp-statusbar', role: 'status', 'aria-live': 'polite' });
   ui.tree = h('nav', { class: 'mp-tree', 'aria-label': 'Repository explorer' });
   ui.svgWrap = h('div', { class: 'svg-canvas-wrap' });
-  ui.stage.append(ui.svgWrap, ui.canvas, ui.table, ui.announce, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
+  ui.stage.append(ui.svgWrap, ui.canvas, ui.table, ui.announce, ui.guide, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
   ui.body = h('div', { class: `mp-body${S.treeOff ? ' no-tree' : ''}` }, ui.tree, ui.stage, ui.insp);
   ui.root.append(ui.bar, ui.crumbs, ui.body, ui.tip, ui.menu);
   S.ui = ui;
 
   drawBar();
+  drawGuide();
   drawCrumbs();
   drawTree();
   drawInspector();
   bindCanvas();
   load();
   return [ui.root];
+}
+
+/* Persona: "architect" leaves out function and method nodes, so a file reads as
+   its types, tables and routes. Everyone sees every definition. */
+const PERSONAS = [
+  { id: 'all', label: 'Everyone', use: 'Every definition' },
+  { id: 'architect', label: 'Architect', use: 'Hide functions and methods; keep types, tables and routes' },
+];
+const hiddenByPersona = (kind) => S.persona === 'architect' && (kind === 'function' || kind === 'method');
+
+/* The guide strip on the stage: the hint while a path is being picked, and the
+   steps of the tour. It is a live region, so a reader hears each step. */
+function drawGuide() {
+  const ui = S.ui; if (!ui || !ui.guide) return; const { h } = D; const g = ui.guide;
+  if (S.pathMode) {
+    const m = S.pathMode;
+    g.hidden = false;
+    g.replaceChildren(h('span', { class: 'mp-guide-title', text: m.from ? `Start: ${m.from.name}. Pick the end node.` : 'Pick the start node, then the end node.' }),
+      h('button', { type: 'button', class: 'quiet-btn', onclick: cancelPath }, 'Cancel'));
+    return;
+  }
+  const t = S.tour;
+  if (!t) { g.hidden = true; g.replaceChildren(); return; }
+  const stop = t.stops[t.i];
+  const routes = (stop.routes || []).length ? ` · serves ${stop.routes.join(', ')}` : '';
+  g.hidden = false;
+  g.replaceChildren(
+    h('span', { class: 'mp-guide-title', text: `Stop ${t.i + 1} of ${t.stops.length}: ${stop.entry}${routes}${stop.where ? ' · ' + stop.where : ''}` }),
+    h('button', { type: 'button', class: 'quiet-btn', disabled: t.i === 0, onclick: () => tourStep(-1) }, 'Previous'),
+    h('button', { type: 'button', class: 'quiet-btn', disabled: t.i >= t.stops.length - 1, onclick: () => tourStep(1) }, 'Next'),
+    h('button', { type: 'button', class: 'quiet-btn', onclick: stopTour }, 'Stop tour'));
+}
+
+/* Find path: the first node picked is the start, the second the end; trace
+   answers, and the Trace view draws its route. */
+function startPath() { S.tour = null; S.pathMode = { from: null }; drawBar(); drawGuide(); }
+function cancelPath() { S.pathMode = null; drawBar(); drawGuide(); }
+function pathPick(n) {
+  const m = S.pathMode; const sym = n.sym;
+  if (!m.from) { m.from = { name: sym.name, path: sym.path || '', line: sym.line ? String(sym.line) : '' }; drawGuide(); S.ui.announce.textContent = `Start: ${sym.name}. Pick the end node.`; return; }
+  if (m.from.name === sym.name && m.from.path === (sym.path || '')) { S.ui.announce.textContent = 'That is the start node. Pick a different end node.'; return; }
+  const from = m.from; S.pathMode = null;
+  S.traceDraft = { from: from.name, fromPath: from.path, fromLine: from.line, to: sym.name, toPath: sym.path || '', toLine: sym.line ? String(sym.line) : '', auto: true };
+  S.tab = 'trace'; drawBar(); drawGuide(); drawInspector();
+}
+
+/* The guided tour: the entry points the tour tool names, one per stop. Each
+   stop opens the file the entry point is in and moves the camera to it. */
+async function startTour() {
+  S.pathMode = null; drawBar();
+  let a;
+  try { a = await tool('tour', { limit: 6, depth: 2, width: 4 }, 'a reading order from the entry points'); } catch (err) { setStatus(`The tour could not be read: ${err.message}`, 'bad'); return; }
+  const stops = (a.stops || []).map((st) => { const m = /^(.*):(\d+)$/.exec(st.where || ''); return { ...st, path: m ? m[1] : '', line: m ? m[2] : '' }; }).filter((st) => st.entry && st.path);
+  if (!stops.length) { setStatus(a.summary || 'No entry point was found to start a tour from.', 'empty'); return; }
+  S.tour = { stops, i: 0 }; drawGuide(); tourGo();
+}
+function tourStep(d) { const t = S.tour; if (!t) return; t.i = Math.max(0, Math.min(t.stops.length - 1, t.i + d)); drawGuide(); tourGo(); }
+function stopTour() { S.tour = null; drawGuide(); }
+function tourGo() {
+  const t = S.tour; if (!t) return; const stop = t.stops[t.i];
+  const target = hashFor({ v: 'map', at: stop.path });
+  if (location.hash === target && S.scene && S.scene.kind === 'map') tourArrive();
+  else location.hash = target;
+}
+function tourArrive() {
+  const t = S.tour; const sc = S.scene; if (!t || !sc || !S.ui) return; const stop = t.stops[t.i];
+  const n = sc.nodes.find((x) => x.sym && x.sym.name === stop.entry && (!x.sym.path || x.sym.path === stop.path));
+  drawGuide();
+  if (!n) { fit(!reduced.matches); S.ui.announce.textContent = `${stop.entry} is not drawn here${S.persona === 'architect' ? ' (the Architect persona hides functions)' : ''}.`; return; }
+  centerOn(n); focusNode(n);
+}
+/* centerOn puts the node in the middle of the stage at a readable scale. The
+   camera it settles on is written to the canvas, so a test or a script can see
+   that it moved. */
+function centerOn(n) {
+  size();
+  const k = 1;
+  const to = { k, x: S.vw / 2 - n.tx * k, y: S.vh / 2 - n.ty * k };
+  if (!reduced.matches && S.camera) anim = { from: { ...S.camera }, to, t0: performance.now() }; else S.camera = to;
+  S.scene.dirty = true; saveCam();
+  S.ui.canvas.dataset.tourCamera = `${n.label}|${Math.round(to.x)}|${Math.round(to.y)}|${k}`;
 }
 
 function drawBar() {
@@ -303,9 +388,16 @@ function drawBar() {
   const treeBtn = h('button', { type: 'button', class: 'quiet-btn mp-treebtn', 'aria-pressed': String(!S.treeOff), title: 'Show or hide the explorer (E)', onclick: toggleTree }, 'Explorer');
   const tableBtn = h('button', { type: 'button', class: 'quiet-btn mp-tablebtn', 'aria-pressed': String(!!S.tableOn), title: 'Read the nodes and relationships as a table instead of the picture',
     onclick: () => { S.tableOn = !S.tableOn; drawBar(); renderTable(); } }, 'View as table');
-  ui.bar.replaceChildren(treeBtn, views, h('span', { class: 'mp-sep' }), h('span', { class: 'mp-lab', text: 'Show' }), floors, depth, refs, arch,
+  const persona = h('div', { class: 'seg', role: 'group', 'aria-label': 'Persona' },
+    PERSONAS.map((p) => h('button', { type: 'button', 'aria-pressed': String(S.persona === p.id), title: p.use,
+      onclick: () => { S.persona = p.id; S.unfold.clear(); S.done.clear(); reload(); } }, p.label)));
+  const findPath = h('button', { type: 'button', class: 'quiet-btn', 'aria-pressed': String(!!S.pathMode), title: 'Pick two nodes; trace finds the route from the first to the second',
+    onclick: () => (S.pathMode ? cancelPath() : startPath()) }, 'Find path');
+  const tourBtn = h('button', { type: 'button', class: 'quiet-btn', 'aria-pressed': String(!!S.tour), title: 'Walk the entry points one by one; the camera moves to each',
+    onclick: () => (S.tour ? stopTour() : startTour()) }, 'Tour');
+  ui.bar.replaceChildren(treeBtn, views, h('span', { class: 'mp-sep' }), h('span', { class: 'mp-lab', text: 'Show' }), floors, depth, refs, arch, persona,
     h('span', { class: 'mp-grow' }),
-    tableBtn,
+    tableBtn, findPath, tourBtn,
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => openTrace(), title: 'Shortest route from one symbol to another' }, 'Trace'),
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => { S.tab = 'context'; drawInspector(); }, title: 'What to read for a task' }, 'Context'));
 }
@@ -542,12 +634,12 @@ async function walk(start, depth, why) {
     const r = await sql(`${why}, hop ${d}`, `
       SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el,
              x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
-        FROM edges e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
+        FROM edges_v e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
        WHERE e.index_run_id = ${RUN} AND e.src_id IN ${idList(frontier)} AND e.kind IN ${FLOW_KINDS} AND e.confidence IN ${confIn()}
       UNION ALL
       SELECT e.dst_id AS a, e.src_id AS b, 'DELIVERS' AS k, e.confidence AS c, e.evidence_line AS el,
              x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
-        FROM edges e JOIN symbols ev ON ev.id = e.dst_id JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
+        FROM edges_v e JOIN symbols ev ON ev.id = e.dst_id JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
        WHERE e.index_run_id = ${RUN} AND e.dst_id IN ${idList(frontier)} AND ev.kind = 'event' AND e.kind = 'CONSUMES' AND e.confidence IN ${confIn()}
       ORDER BY a, el`);
     if (r.capped) capped = true;
@@ -580,30 +672,30 @@ async function pathsToData(startIds, maxHops, why) {
   const r = await sql(why, `
     WITH RECURSIVE w(id, d) AS (
       SELECT id, 0 FROM symbols WHERE id IN ${idList(startIds)}
-      UNION SELECT e.dst_id, w.d + 1 FROM edges e JOIN w ON e.src_id = w.id JOIN symbols x ON x.id = e.dst_id
+      UNION SELECT e.dst_id, w.d + 1 FROM edges_v e JOIN w ON e.src_id = w.id JOIN symbols x ON x.id = e.dst_id
        WHERE e.index_run_id = ${RUN} AND w.d < ${maxHops} AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C} AND x.kind <> 'table'
-      UNION SELECT e.src_id, w.d + 1 FROM edges e JOIN w ON e.dst_id = w.id
+      UNION SELECT e.src_id, w.d + 1 FROM edges_v e JOIN w ON e.dst_id = w.id
        WHERE e.index_run_id = ${RUN} AND w.d < ${maxHops} AND e.kind = 'IMPLEMENTS' AND e.confidence IN ${C}),
     m AS (SELECT id, min(d) AS d FROM w GROUP BY id),
     hit AS (SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el, m.d AS d
-              FROM edges e JOIN m ON m.id = e.src_id JOIN symbols t ON t.id = e.dst_id
+              FROM edges_v e JOIN m ON m.id = e.src_id JOIN symbols t ON t.id = e.dst_id
              WHERE e.index_run_id = ${RUN} AND e.kind IN ('READS','WRITES') AND e.confidence IN ${C} AND t.kind = 'table'),
     near AS (SELECT b, min(d) AS d FROM hit GROUP BY b ORDER BY d, b LIMIT 8),
     tail AS (SELECT hit.* FROM hit JOIN near ON near.b = hit.b AND near.d = hit.d),
     back(id) AS (SELECT a FROM tail
-      UNION SELECT e.src_id FROM edges e JOIN back ON e.dst_id = back.id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = back.id
+      UNION SELECT e.src_id FROM edges_v e JOIN back ON e.dst_id = back.id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = back.id
        WHERE e.index_run_id = ${RUN} AND ms.d = md.d - 1 AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C}
-      UNION SELECT e.dst_id FROM edges e JOIN back ON e.src_id = back.id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = back.id
+      UNION SELECT e.dst_id FROM edges_v e JOIN back ON e.src_id = back.id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = back.id
        WHERE e.index_run_id = ${RUN} AND ms.d = md.d - 1 AND e.kind = 'IMPLEMENTS' AND e.confidence IN ${C})
     SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el, md.d AS hop,
            x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
-      FROM edges e JOIN back bs ON bs.id = e.src_id JOIN back bd ON bd.id = e.dst_id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = e.dst_id
+      FROM edges_v e JOIN back bs ON bs.id = e.src_id JOIN back bd ON bd.id = e.dst_id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = e.dst_id
       JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
      WHERE e.index_run_id = ${RUN} AND md.d = ms.d + 1 AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C}
     UNION ALL
     SELECT e.dst_id, e.src_id, 'IMPLEMENTED_BY', e.confidence, e.evidence_line, md.d,
            x.name, x.kind, xf.path, x.start_line
-      FROM edges e JOIN back bs ON bs.id = e.dst_id JOIN back bd ON bd.id = e.src_id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = e.src_id
+      FROM edges_v e JOIN back bs ON bs.id = e.dst_id JOIN back bd ON bd.id = e.src_id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = e.src_id
       JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
      WHERE e.index_run_id = ${RUN} AND md.d = ms.d + 1 AND e.kind = 'IMPLEMENTS' AND e.confidence IN ${C}
     UNION ALL
@@ -644,7 +736,7 @@ async function routesUnder(base, limit) {
   const r = await sql(`routes served under ${where(base)}`, `
     SELECT ep.id AS eid, ep.name AS ename, epf.path AS epath, ep.start_line AS eline,
            h.id AS id, h.name AS name, h.kind AS kind, hf.path AS path, h.start_line AS line, e.confidence AS c, e.evidence_line AS el
-      FROM edges e JOIN symbols ep ON ep.id = e.src_id JOIN symbols h ON h.id = e.dst_id
+      FROM edges_v e JOIN symbols ep ON ep.id = e.src_id JOIN symbols h ON h.id = e.dst_id
       LEFT JOIN files epf ON epf.id = ep.file_id LEFT JOIN files hf ON hf.id = h.file_id
      WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.confidence IN ${routeConfIn()}
        ${base ? `AND (${likeCol('hf.path', base)} OR ${likeCol('epf.path', base)})` : ''}
@@ -659,7 +751,7 @@ async function forwardersOf(routeIds) {
   if (!routeIds.length) return [];
   const r = await sql('what forwards requests to these routes', `
     SELECT e.dst_id AS b, g.id AS id, g.name AS name, g.kind AS kind, gf.path AS path, g.start_line AS line, e.confidence AS c, e.evidence_line AS el
-      FROM edges e JOIN symbols g ON g.id = e.src_id LEFT JOIN files gf ON gf.id = g.file_id
+      FROM edges_v e JOIN symbols g ON g.id = e.src_id LEFT JOIN files gf ON gf.id = g.file_id
      WHERE e.index_run_id = ${RUN} AND e.kind = 'CONSUMES' AND e.dst_id IN ${idList(routeIds)} AND e.confidence IN ${routeConfIn()}
      ORDER BY gf.path, e.evidence_line`);
   return r.rows;
@@ -743,7 +835,7 @@ async function focusSymbol(base) {
   }
   const r = await sql(`the most depended-on definition under ${where(base)}`, `
     SELECT s.id AS id, s.name AS name, s.kind AS kind, sf.path AS path, s.start_line AS line, count(*) AS n
-      FROM edges e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
+      FROM edges_v e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
      WHERE e.index_run_id = ${RUN} AND e.kind IN ('CALLS','INSTANTIATES','CONSUMES') AND e.confidence IN ${confIn()}
        ${base ? `AND ${likeCol('sf.path', base)}` : ''}
      GROUP BY s.id ORDER BY n DESC LIMIT 1`);
@@ -763,11 +855,11 @@ async function renderRadial(base, depth) {
   for (let d = 1; d <= depth && frontier.length; d++) {
     const r = await sql(`ring ${d} around ${focus.name}`, `
       SELECT 'out' AS dir, e.src_id AS a, x.id AS id, x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line, e.kind AS k, e.confidence AS c, e.evidence_line AS el
-        FROM edges e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
+        FROM edges_v e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
        WHERE e.index_run_id = ${RUN} AND e.src_id IN ${idList(frontier)} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}
       UNION ALL
       SELECT 'in' AS dir, e.dst_id AS a, x.id AS id, x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line, e.kind AS k, e.confidence AS c, e.evidence_line AS el
-        FROM edges e JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
+        FROM edges_v e JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
        WHERE e.index_run_id = ${RUN} AND e.dst_id IN ${idList(frontier)} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}`);
     if (r.capped) capped = true;
     const next = []; let placed = 0;
@@ -838,7 +930,7 @@ async function renderCluster(base, depth) {
   const per = [4, 6, 8][depth - 1] || 6;
   const members = await Promise.all(parts.map((p) => sql(`the most used definitions in ${p.k}`, `
     SELECT s.id AS id, s.name AS name, s.kind AS kind, sf.path AS path, s.start_line AS line, count(*) AS n
-      FROM edges e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
+      FROM edges_v e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
      WHERE e.index_run_id = ${RUN} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} AND ${isDir(p.k) ? likeCol('sf.path', p.k) : `sf.path = ${q(p.k)}`}
      GROUP BY s.id ORDER BY n DESC LIMIT ${per}`).then((r) => r.rows)));
   const bridges = parts.length > 1 ? (await sql(`relationships between the parts of ${where(base)}`, `
@@ -897,7 +989,7 @@ async function renderSequence(base, depth) {
     const rows = route
       ? (await sql(`the handler serving ${route.name}`, `
           SELECT h.id AS id, h.name AS name, h.kind AS kind, hf.path AS path, h.start_line AS line
-            FROM edges e JOIN symbols h ON h.id = e.dst_id LEFT JOIN files hf ON hf.id = h.file_id
+            FROM edges_v e JOIN symbols h ON h.id = e.dst_id LEFT JOIN files hf ON hf.id = h.file_id
            WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.src_id = ${+route.id} LIMIT 1`)).rows
       : await routesUnder(base, 1);
     if (rows.length) {
@@ -907,7 +999,7 @@ async function renderSequence(base, depth) {
   } else {
     const r = await sql(`the route serving ${entry.name}`, `
       SELECT ep.id AS id, ep.name AS name, epf.path AS path, ep.start_line AS line
-        FROM edges e JOIN symbols ep ON ep.id = e.src_id LEFT JOIN files epf ON epf.id = ep.file_id
+        FROM edges_v e JOIN symbols ep ON ep.id = e.src_id LEFT JOIN files epf ON epf.id = ep.file_id
        WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.dst_id = ${+entry.id} LIMIT 1`);
     if (r.rows.length) route = { ...asNode(r.rows[0]), kind: 'endpoint' };
   }
@@ -1073,6 +1165,7 @@ async function load() {
     drawStatus();
     setStatus(scene.empty || '', scene.empty ? 'empty' : '');
     if (S.tab === 'agent') drawInspector();
+    if (S.tour && S.view === 'map') tourArrive();
   } catch (err) {
     if (seq !== loadSeq) return;
     S.ui.canvas.classList.remove('loading');
@@ -1166,13 +1259,15 @@ async function loadFile(path) {
   const fid = `(SELECT id FROM files WHERE index_run_id = ${RUN} AND path = ${q(path)})`;
   const [Sy, Ex, In, Ou] = await Promise.all([
     sql(`definitions in ${path}`, `SELECT s.id AS id, s.name AS name, s.kind AS kind, s.start_line AS line, s.end_line AS end FROM symbols s WHERE s.file_id = ${fid} AND s.kind IN ('function','method','class','interface','type_alias','table','endpoint','event') ORDER BY s.start_line`),
-    sql(`relationships inside ${path}`, `SELECT e.src_id AS a, e.dst_id AS b, e.confidence AS c, e.kind AS k, e.evidence_line AS l FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id WHERE e.index_run_id = ${RUN} AND s.file_id = ${fid} AND d.file_id = ${fid} AND e.src_id <> e.dst_id AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}`),
-    sql(`callers from other files, counted per definition in ${path}`, `SELECT e.dst_id AS id, count(DISTINCT e.src_id) AS n FROM symbols d CROSS JOIN edges e ON e.index_run_id = ${RUN} AND e.dst_id = d.id JOIN symbols s ON s.id = e.src_id WHERE d.file_id = ${fid} AND s.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} GROUP BY 1`),
-    sql(`callees in other files, counted per definition in ${path}`, `SELECT e.src_id AS id, count(DISTINCT e.dst_id) AS n FROM symbols s CROSS JOIN edges e ON e.index_run_id = ${RUN} AND e.src_id = s.id JOIN symbols d ON d.id = e.dst_id WHERE s.file_id = ${fid} AND d.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} GROUP BY 1`),
+    sql(`relationships inside ${path}`, `SELECT e.src_id AS a, e.dst_id AS b, e.confidence AS c, e.kind AS k, e.evidence_line AS l FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id WHERE e.index_run_id = ${RUN} AND s.file_id = ${fid} AND d.file_id = ${fid} AND e.src_id <> e.dst_id AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}`),
+    sql(`callers from other files, counted per definition in ${path}`, `SELECT e.dst_id AS id, count(DISTINCT e.src_id) AS n FROM symbols d CROSS JOIN edges_v e ON e.index_run_id = ${RUN} AND e.dst_id = d.id JOIN symbols s ON s.id = e.src_id WHERE d.file_id = ${fid} AND s.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} GROUP BY 1`),
+    sql(`callees in other files, counted per definition in ${path}`, `SELECT e.src_id AS id, count(DISTINCT e.dst_id) AS n FROM symbols s CROSS JOIN edges_v e ON e.index_run_id = ${RUN} AND e.src_id = s.id JOIN symbols d ON d.id = e.dst_id WHERE s.file_id = ${fid} AND d.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} GROUP BY 1`),
   ]);
   if (!Sy.rows.length) return { kind: 'map', level: 'file', nodes: [], edges: [], empty: `${path} has no functions, types or tables the index recognises. Its page lists what it holds.` };
+  if (!Sy.rows.some((r) => !hiddenByPersona(r.kind))) return { kind: 'map', level: 'file', nodes: [], edges: [], empty: `${path} holds only functions and methods, which the Architect persona hides. Switch to Everyone to see them.` };
   const inN = new Map(In.rows.map((r) => [r.id, +r.n])), outN = new Map(Ou.rows.map((r) => [r.id, +r.n]));
-  const syms = Sy.rows.slice(0, 60);
+  const shownRows = Sy.rows.filter((r) => !hiddenByPersona(r.kind));
+  const syms = shownRows.slice(0, 60);
   const nodes = syms.map((r) => node('y:' + r.id, { kind: 'sym', label: r.name, sub: `${r.kind} · line ${r.line}`, sym: { id: r.id, name: r.name, path, line: r.line, kind: r.kind }, depth: 0 }));
   const edges = [];
   const seen = new Set(nodes.map((n) => n.id));
@@ -1180,6 +1275,7 @@ async function loadFile(path) {
   // Neighbours the reader unfolded with the ◀ / ▶ pills.
   const unfolded = S.unfold.get(path) || new Map();
   for (const [id, u] of unfolded) {
+    if (hiddenByPersona(u.kind)) continue;
     if (!seen.has(id)) { nodes.push(node(id, { kind: u.kind === 'table' ? 'table' : 'sym', label: u.name, sub: `${u.path}:${u.line}`, sym: u, depth: u.depth, outside: true })); seen.add(id); }
     edges.push({ a: u.dir === 'in' ? id : u.from, b: u.dir === 'in' ? u.from : id, conf: u.conf, count: 1, kinds: [u.k], tiers: { [u.conf]: 1 } });
   }
@@ -1192,7 +1288,7 @@ async function loadFile(path) {
   const lay = layered(nodes, edges);
   return {
     kind: 'map', orient: lay.orient, hdrs: loneHdr(lay.lone, 'Not called from or calling anything here'), level: 'file', nodes, edges,
-    note: `${Sy.rows.length > 60 ? `The first 60 of ${Sy.rows.length} definitions are drawn. ` : ''}◀ n and n ▶ count callers and callees in other files; press one to draw them.`,
+    note: `${shownRows.length < Sy.rows.length ? `The Architect persona hides ${Sy.rows.length - shownRows.length} functions and methods. ` : ''}${shownRows.length > 60 ? `The first 60 of ${shownRows.length} definitions are drawn. ` : ''}◀ n and n ▶ count callers and callees in other files; press one to draw them.`,
   };
 }
 
@@ -1204,7 +1300,7 @@ async function unfold(n, dir) {
   const far = dir === 'in' ? 's' : 'd', near = dir === 'in' ? 'd' : 's';
   const r = await sql(`${dir === 'in' ? 'callers' : 'callees'} of ${sym.name} in other files`, `
     SELECT ${far}.id AS id, ${far}.name AS name, ${far}.kind AS kind, ff.path AS path, ${far}.start_line AS line, e.confidence AS c, e.kind AS k, e.evidence_file AS ef, e.evidence_line AS el
-    FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id JOIN files ff ON ff.id = ${far}.file_id
+    FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id JOIN files ff ON ff.id = ${far}.file_id
     WHERE e.index_run_id = ${RUN} AND ${near}.id = ${+sym.id} AND ${far}.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}
     ORDER BY CASE e.confidence WHEN 'exact' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END LIMIT 24`);
   const m = S.unfold.get(path) || new Map();
@@ -1353,8 +1449,8 @@ async function loadFlow() {
   const id = +ent.rows[0].id;
   const r = await sql(`what ${t.name} calls, up to ${S.depth} hops`, `
     WITH RECURSIVE w(src, dst, c, k, d) AS (
-      SELECT e.src_id, e.dst_id, e.confidence, e.kind, 1 FROM edges e WHERE e.index_run_id = ${RUN} AND e.src_id = ${id} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}
-      UNION SELECT e.src_id, e.dst_id, e.confidence, e.kind, w.d + 1 FROM edges e JOIN w ON e.src_id = w.dst
+      SELECT e.src_id, e.dst_id, e.confidence, e.kind, 1 FROM edges_v e WHERE e.index_run_id = ${RUN} AND e.src_id = ${id} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}
+      UNION SELECT e.src_id, e.dst_id, e.confidence, e.kind, w.d + 1 FROM edges_v e JOIN w ON e.src_id = w.dst
       WHERE e.index_run_id = ${RUN} AND w.d < ${S.depth} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()})
     SELECT w.src AS a, w.dst AS b, w.c AS c, w.k AS k, min(w.d) AS d, x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
     FROM w JOIN symbols x ON x.id = w.dst JOIN files xf ON xf.id = x.file_id GROUP BY w.src, w.dst ORDER BY d, a LIMIT 200`);
@@ -1950,7 +2046,7 @@ function bindCanvas() {
       else if (ev.key === 'f' || ev.key === 'F') fit(true);
       else if (ev.key === 'e' || ev.key === 'E') toggleTree();
       else if (ev.key === 'Backspace' && S.at) { ev.preventDefault(); const up = S.at.replace(/[^/]+\/?$/, ''); go({ at: up }); }
-      else if (ev.key === 'Escape') { hideMenu(); S.sel = null; if (S.scene) S.scene.dirty = true; drawInspector(); }
+      else if (ev.key === 'Escape') { hideMenu(); if (S.pathMode) { cancelPath(); return; } S.sel = null; if (S.scene) S.scene.dirty = true; drawInspector(); }
     });
   }
 }
@@ -2035,6 +2131,7 @@ function copyCall(c) { const args = JSON.parse(JSON.stringify(c.args)); navigato
 // ---------------------------------------------------------------- selection & inspector
 
 function selectNode(n) {
+  if (S.pathMode && n.sym && n.sym.name) { pathPick(n); return; }
   if (n.shape === 'cell') { S.sel = { type: 'edge', a: n.pair[0], b: n.pair[1], node: n.id, label: n.label, cell: true }; }
   else if (n.sym && n.sym.name) S.sel = { type: 'sym', ...n.sym, node: n.id };
   else S.sel = { type: 'part', key: n.key || n.id, kind: n.kind, label: n.label, node: n.id, why: n.why, sub: n.sub };
@@ -2135,7 +2232,7 @@ function tabEvidence(body) {
     let query;
     if (s.a.startsWith('y:') && s.b.startsWith('y:')) {
       query = `SELECT ${cols}
-      FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id JOIN files sf ON sf.id = s.file_id JOIN files df ON df.id = d.file_id
+      FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id JOIN files sf ON sf.id = s.file_id JOIN files df ON df.id = d.file_id
       WHERE e.index_run_id = ${RUN} AND ${filters} AND e.src_id = ${+s.a.slice(2)} AND e.dst_id = ${+s.b.slice(2)} ${order}`;
     } else {
       // The pair's files come from the rollup, and only their edges are read:
@@ -2146,7 +2243,7 @@ function tabEvidence(body) {
         : `${keyExpr('sf.path', base)} = ${q(s.a)} AND ${keyExpr('df.path', base)} = ${q(s.b)}`;
       query = `WITH p AS (SELECT DISTINCT r.src_file_id AS a, r.dst_file_id AS b FROM ${rollupFrom('', 'either')} AND ${where})
       SELECT ${cols}
-      FROM p CROSS JOIN symbols s ON s.file_id = p.a CROSS JOIN edges e ON e.index_run_id = ${RUN} AND e.src_id = s.id
+      FROM p CROSS JOIN symbols s ON s.file_id = p.a CROSS JOIN edges_v e ON e.index_run_id = ${RUN} AND e.src_id = s.id
       CROSS JOIN symbols d ON d.id = e.dst_id AND d.file_id = p.b JOIN files sf ON sf.id = p.a JOIN files df ON df.id = p.b
       WHERE ${filters} ${order}`;
     }
@@ -2394,7 +2491,8 @@ function tabTrace(body) {
   body.replaceChildren(h('p', { class: 'sub', text: 'The shortest routes from one symbol to another, hop by hop, each with its file, line and how sure it is. No route found is not proof of independence.' }),
     a, b, pinned, h('div', { class: 'mp-actions' }, h('button', { type: 'button', class: 'btn', onclick: () => run() }, 'Trace'),
       h('button', { type: 'button', class: 'btn quiet', onclick: () => { const t = a.value; a.value = b.value; b.value = t; [d.fromPath, d.toPath] = [d.toPath, d.fromPath]; [d.fromLine, d.toLine] = [d.toLine, d.fromLine]; } }, 'Swap')), out);
-  if (S.trace && S.trace.answer && d.from === S.trace.from && d.to === S.trace.to) run(true);
+  if (d.auto) { d.auto = false; run(); }
+  else if (S.trace && S.trace.answer && d.from === S.trace.from && d.to === S.trace.to) run(true);
 }
 
 // ---------------------------------------------------------------- legend
