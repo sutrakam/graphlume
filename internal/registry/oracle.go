@@ -290,7 +290,10 @@ var oracleIgnoredColumns = map[string][]string{
 	"run_stats":        {"computed_unix", "unreferenced", "per_file"},
 	"coverage_imports": {"imported_unix"},
 	"edge_withdrawals": {"withdrawn_unix"},
-	"symbols":          {"stable_key", "name_fold"}, // bookkeeping, pure functions of the name and file the digest already holds
+	// Bookkeeping: stable_key and name_fold are pure functions of the name and
+	// file, sig_hash and body_hash of the file's bytes, all of which the digest
+	// already holds.
+	"symbols": {"stable_key", "name_fold", "sig_hash", "body_hash"},
 }
 
 // build returns the section's query and the index of the owner path among

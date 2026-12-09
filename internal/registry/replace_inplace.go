@@ -37,6 +37,10 @@ func WithReport(r *ReplaceReport) ReplaceOption {
 // ReplaceReport says what one ReplaceFile did to a file's symbols.
 type ReplaceReport struct {
 	Kept, Removed, Added int
+	// BodyOnly is how many kept definitions changed their body and not
+	// their signature (symbols.body_hash moved, sig_hash did not): the edits
+	// that keep every edge into them and send no other file to resolution.
+	BodyOnly int
 	// Touching is the other files that evidenced an edge into a removed
 	// symbol or into a kept one whose signature changed. Those edges are
 	// gone, and those files must be resolved again. Set by the in-place path
@@ -159,9 +163,16 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		gone = append(gone, oldIDs[i])
 	}
 	var changed, keepVec []int64
+	bodyOnly := 0
 	for _, p := range m.Pairs {
-		if SignatureOf(old[p[0]]) != SignatureOf(symbols[p[1]]) {
+		o, n := old[p[0]], symbols[p[1]]
+		switch {
+		case SignatureOf(o) != SignatureOf(n):
+			// A hash not computed on either side (a row written before
+			// symbols.sig_hash) compares as a change: unknown is not equal.
 			changed = append(changed, oldIDs[p[0]])
+		case o.SigHash != 0 && o.BodyHash != 0 && n.BodyHash != 0 && o.BodyHash != n.BodyHash:
+			bodyOnly++
 		}
 		if Embeddable(symbols[p[1]].Kind) && sameEmbeddedText(old[p[0]], symbols[p[1]]) {
 			keepVec = append(keepVec, oldIDs[p[0]])
@@ -292,7 +303,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		if update, err = tx.PrepareContext(ctx, `
 			UPDATE symbols SET kind = ?, name = ?, fqn = ?, start_line = ?, start_col = ?, end_line = ?, end_col = ?,
 			       signature = ?, doc = ?, exported = ?, confidence = ?, source = ?, param_count = ?,
-			       return_type = ?, flags = ?, stable_key = ?
+			       return_type = ?, flags = ?, stable_key = ?, sig_hash = ?, body_hash = ?
 			 WHERE id = ?`); err != nil {
 			return fmt.Errorf("prepare update symbol: %w", err)
 		}
@@ -311,7 +322,8 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 			string(s.Kind), s.Name, s.FQN, s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source),
-			int(s.ParamCount), s.ReturnType, s.Flags(), nullString(keys[p[1]]), id); err != nil {
+			int(s.ParamCount), s.ReturnType, s.Flags(), nullString(keys[p[1]]),
+			nullHash(s.SigHash), nullHash(s.BodyHash), id); err != nil {
 			return fmt.Errorf("update symbol %q: %w", s.FQN, err)
 		}
 		if s.ID < 0 {
@@ -331,7 +343,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-			nullString(keys[i]), namefold.Fold(s.Name))
+			nullString(keys[i]), namefold.Fold(s.Name), nullHash(s.SigHash), nullHash(s.BodyHash))
 		if err != nil {
 			return fmt.Errorf("insert symbol %q: %w", s.FQN, err)
 		}
@@ -355,7 +367,8 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		runID, fileID, runID); err != nil {
 		return fmt.Errorf("mark rollup dirty: %w", err)
 	}
-	*rep = ReplaceReport{Kept: len(m.Pairs), Removed: len(m.Removed), Added: len(m.Added), Touching: touching, KeptCompilerEdges: kept}
+	*rep = ReplaceReport{Kept: len(m.Pairs), Removed: len(m.Removed), Added: len(m.Added), BodyOnly: bodyOnly,
+		Touching: touching, KeptCompilerEdges: kept}
 	out.removedVectors, out.realID, out.keptVectors = removedVectors, realID, keptVec
 	return nil
 }

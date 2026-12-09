@@ -105,6 +105,7 @@ func (s *IncrementalStats) add(o IncrementalStats) {
 	s.CompilerProofProjects += o.CompilerProofProjects
 	s.ReResolved += o.ReResolved
 	s.IdentityFallbacks += o.IdentityFallbacks
+	s.BodyOnlyDefinitions += o.BodyOnlyDefinitions
 	s.SummaryCutoffs += o.SummaryCutoffs
 	s.DefinitionsBackfilled += o.DefinitionsBackfilled
 	s.ScopedBinders += o.ScopedBinders

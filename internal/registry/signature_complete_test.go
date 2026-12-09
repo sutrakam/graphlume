@@ -54,7 +54,7 @@ func TestSymbolSignatureKeyReadsEveryField(t *testing.T) {
 			f.SetString(f.String() + "x")
 		case reflect.Bool:
 			f.SetBool(!f.Bool())
-		case reflect.Int:
+		case reflect.Int, reflect.Int64:
 			f.SetInt(f.Int() + 1)
 		default:
 			t.Fatalf("SymbolSignature.%s has kind %s; teach this test to change it", typ.Field(i).Name, f.Kind())

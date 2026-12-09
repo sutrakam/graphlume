@@ -327,7 +327,7 @@ func replaceByDelete(ctx context.Context, tx *sql.Tx, st *writerStmts, runID int
 			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-			nullString(keys[i]), namefold.Fold(s.Name))
+			nullString(keys[i]), namefold.Fold(s.Name), nullHash(s.SigHash), nullHash(s.BodyHash))
 		if err != nil {
 			return fmt.Errorf("registry: ReplaceFile %q: insert symbol %q: %w", file.Path, s.FQN, err)
 		}

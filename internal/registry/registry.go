@@ -692,6 +692,14 @@ func nullString(s string) any {
 	return s
 }
 
+// nullHash stores a symbol hash, 0 (not computed) as NULL.
+func nullHash(h int64) any {
+	if h == 0 {
+		return nil
+	}
+	return h
+}
+
 // StampProducer records that runID has been brought up to date by this build.
 //
 // The full-index path stamps at BeginRun because it creates the run. The

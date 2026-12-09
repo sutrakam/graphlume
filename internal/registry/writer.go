@@ -192,7 +192,7 @@ func (w *Writer) AddSymbolKeyed(ctx context.Context, s *model.Symbol, stableKey 
 		s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 		nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 		string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-		nullString(stableKey), namefold.Fold(s.Name))
+		nullString(stableKey), namefold.Fold(s.Name), nullHash(s.SigHash), nullHash(s.BodyHash))
 	if err != nil {
 		return 0, w.fail(fmt.Errorf("registry: insert symbol %q: %w", s.FQN, err))
 	}
@@ -529,8 +529,8 @@ func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 		INSERT INTO symbols (index_run_id, file_id, kind, name, fqn,
 		                     start_line, start_col, end_line, end_col,
 		                     signature, doc, exported, confidence, source, param_count, return_type, flags,
-		                     stable_key, name_fold)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`); err != nil {
+		                     stable_key, name_fold, sig_hash, body_hash)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`); err != nil {
 		return nil, err
 	}
 	if err := prep(&st.edge, `

@@ -83,6 +83,11 @@ type IncrementalStats struct {
 	// IdentityFallbacks counts files the v2 engine could not update in place
 	// (a UNIQUE conflict) and deleted and re-inserted instead. Each is logged.
 	IdentityFallbacks int
+	// BodyOnlyDefinitions counts definitions the v2 engine kept whose body
+	// changed and whose signature did not (symbols.body_hash moved, sig_hash
+	// did not): edges into them stay and their callers are not resolved
+	// again (gap K7).
+	BodyOnlyDefinitions int
 	// ScopedBinders counts the table and configuration binders that ran over
 	// the changed files only (engine v2, no declaration of their family
 	// changed).
@@ -691,6 +696,7 @@ func Incremental(
 				return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
 			}
 			keptCompiler = append(keptCompiler, placed.KeptCompilerEdges...)
+			stats.BodyOnlyDefinitions += placed.BodyOnly
 			if placed.Fallback || placed.Removed > 0 || placed.Added > 0 || len(placed.Touching) > 0 {
 				lostProof[ch.Path] = true
 			}
