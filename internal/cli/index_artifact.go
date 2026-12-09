@@ -24,6 +24,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
@@ -727,6 +728,11 @@ func newGHClient(ctx context.Context) (*ghClient, error) {
 }
 
 func (c *ghClient) run(ctx context.Context, outFile string, args ...string) (stdout, stderr string, err error) {
+	// gh reaches GitHub itself, not through GraphLume's dialer, so the
+	// network ledger gets its line here, before gh starts.
+	if err := download.RecordSubprocess("gh", c.fetchHost(), ghPurpose(args)); err != nil {
+		return "", "", err
+	}
 	cmd := exec.CommandContext(ctx, c.path, args...) //nolint:gosec // gh is the user's own CLI; args are fixed API paths
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	if c.host != "" && c.host != "github.com" {
@@ -748,6 +754,27 @@ func (c *ghClient) run(ctx context.Context, outFile string, args ...string) (std
 	}
 	err = cmd.Run()
 	return so.String(), se.String(), err
+}
+
+// fetchHost is the GitHub host gh talks to.
+func (c *ghClient) fetchHost() string {
+	if c.host != "" {
+		return c.host
+	}
+	return "github.com"
+}
+
+// ghPurpose names a gh command for the ledger by its subcommand, e.g.
+// "gh api" or "gh auth status", without the paths or flags after it.
+func ghPurpose(args []string) string {
+	words := []string{"gh"}
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") || strings.Contains(a, "/") || len(words) == 3 {
+			break
+		}
+		words = append(words, a)
+	}
+	return strings.Join(words, " ")
 }
 
 type capWriter struct {

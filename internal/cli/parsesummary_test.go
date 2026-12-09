@@ -58,6 +58,7 @@ func seedMixedRepo(t *testing.T) string {
 // the largest, say how many parsed with syntax errors, and do not call a file
 // that declares nothing a problem.
 func TestIndexAndStatusNameWhatWasLeftOut(t *testing.T) {
+	parallelTest(t)
 	root := seedMixedRepo(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -177,6 +178,7 @@ func TestIndexAndStatusNameWhatWasLeftOut(t *testing.T) {
 // TestRaisingTheSizeLimitIndexesTheFiles: the limit is the repository's to
 // set, and raising it brings the named files into the index.
 func TestRaisingTheSizeLimitIndexesTheFiles(t *testing.T) {
+	parallelTest(t)
 	root := seedMixedRepo(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -210,6 +212,7 @@ func TestRaisingTheSizeLimitIndexesTheFiles(t *testing.T) {
 // TestAnOutOfRangeSizeLimitIsRefused: a repository cannot ask for an unbounded
 // limit, and the refusal names the setting.
 func TestAnOutOfRangeSizeLimitIsRefused(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, ".graphlume.yml"), []byte("index:\n  max_file_bytes: 1099511627776\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -227,6 +230,7 @@ func TestAnOutOfRangeSizeLimitIsRefused(t *testing.T) {
 // definitions, and for the grammars with no definition query that is false.
 // The command must list those apart from the parsed tier and name them.
 func TestLanguagesSaysWhichAreTextOnly(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "languages", "--json")
 	if err != nil {

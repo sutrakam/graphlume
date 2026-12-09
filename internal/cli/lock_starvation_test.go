@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,9 +50,13 @@ func retaker(t *testing.T, lockPath string, prio int, wait time.Duration, fair b
 // command lost every race to the holder's next pass and failed after its
 // 30 s with "another index is running (pid N, graphlume watch, running for
 // 3s)"; with fair_lock the edit check's higher priority still beat it.
+//
+// The wait is generous so a loaded machine (the race detector, a parallel
+// suite) does not read as starvation: a starved command never gets the lock
+// at all, while one taking turns gets it within a few holders' passes.
 func TestAnExplicitCommandIsNotStarvedByShortHolders(t *testing.T) {
 	old := indexLockWait
-	indexLockWait = 400 * time.Millisecond
+	indexLockWait = 3 * time.Second
 	t.Cleanup(func() { indexLockWait = old })
 
 	for _, tc := range []struct {
@@ -72,7 +78,7 @@ func TestAnExplicitCommandIsNotStarvedByShortHolders(t *testing.T) {
 				lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
 				stop, passes := retaker(t, lockPath, tc.prio, tc.wait, fair)
 				defer stop()
-				deadline := time.Now().Add(2 * time.Second)
+				deadline := time.Now().Add(30 * time.Second)
 				for passes.Load() < 3 && time.Now().Before(deadline) {
 					time.Sleep(5 * time.Millisecond)
 				}
@@ -98,18 +104,24 @@ func TestAnExplicitCommandIsNotStarvedByShortHolders(t *testing.T) {
 // the lock: each gets it in turn, none fails.
 func TestWaitingCommandsAllGetTheLockPastAWatcher(t *testing.T) {
 	old := indexLockWait
-	indexLockWait = 400 * time.Millisecond
+	indexLockWait = 3 * time.Second
 	t.Cleanup(func() { indexLockWait = old })
 	for _, fair := range []bool{false, true} {
 		dbPath := filepath.Join(t.TempDir(), "index.db")
 		lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
 		stop, _ := retaker(t, lockPath, prioBackground, watchLockWait, fair)
 		errs := make(chan error, 4)
+		var holding atomic.Int32
 		for i := 0; i < 4; i++ {
 			go func() {
 				unlock, err := lockIndexFair(context.Background(), dbPath, fair)
 				if err == nil {
-					time.Sleep(20 * time.Millisecond)
+					// Each holds it in turn: no two commands at once.
+					if n := holding.Add(1); n != 1 {
+						err = fmt.Errorf("%d commands held the lock at once", n)
+					}
+					runtime.Gosched()
+					holding.Add(-1)
 					unlock()
 				}
 				errs <- err
@@ -156,6 +168,7 @@ func TestAStuckHolderStillFailsTheWait(t *testing.T) {
 // ahead of a waiting command. It waits up to its own bound, then reports the
 // lock busy, as it does behind any holder; once nobody waits it takes it.
 func TestWritersStepAsideForAWaitingCommand(t *testing.T) {
+	parallelTest(t)
 	for _, prio := range []int{prioAgent, prioBackground, prioIdle} {
 		for _, fair := range []bool{false, true} {
 			lockPath := filepath.Join(t.TempDir(), "reindex.lock")

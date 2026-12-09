@@ -104,6 +104,7 @@ func TestSetupBundleAsksThePackForOnlyThePickedIndexers(t *testing.T) {
 // Node comes from the pack only when its offer was picked and a picked
 // indexer runs on it.
 func TestPackSelectionTakesNodeOnlyForAnIndexerThatNeedsIt(t *testing.T) {
+	parallelTest(t)
 	ix := func(i indexer.Indexer) indexer.SetupItem {
 		return indexer.SetupItem{Key: "indexer:" + string(i), Kind: indexer.SetupIndexer, Install: &indexer.Install{Indexer: i}}
 	}

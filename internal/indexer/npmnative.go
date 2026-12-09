@@ -238,6 +238,9 @@ func (p *Provisioner) npmCIInstall(ctx context.Context, pin Pin, m NPMManifest) 
 	if err := os.WriteFile(filepath.Join(stage, "package-lock.json"), lock, 0o600); err != nil {
 		return Installed{}, errs.Wrap(errs.KindInternal, op, err)
 	}
+	if err := recordFetch(op, ToolNPM, npmFetchHost(os.Environ()), pin.Ref()); err != nil {
+		return Installed{}, err
+	}
 	res, runErr := p.Runner.Run(ctx, Command{
 		Path: npmBin,
 		Args: []string{"ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel", "error"},

@@ -10,6 +10,7 @@ import (
 // "none" in pr-impact's Markdown and in ci check's JSON, not an empty level
 // rendered as "**** risk".
 func TestNoChangeRiskLevelIsNone(t *testing.T) {
+	parallelTest(t)
 	r := newImpactRepo(t)
 	r.write(t, "svc/user.go", "package svc\nfunc Name() string { return \"a\" }\n")
 	r.commit(t, "initial commit")

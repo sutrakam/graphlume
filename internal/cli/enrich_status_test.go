@@ -8,6 +8,7 @@ import (
 )
 
 func TestGroupSkippedFoldsIdenticalSkips(t *testing.T) {
+	parallelTest(t)
 	var steps []enrich.Step
 	for _, p := range []string{"a", "b", "c", "d"} {
 		steps = append(steps, enrich.Step{Project: p, Indexer: "scip-python", Status: "skipped", Code: "toolchain_missing", Detail: "node is not installed"})
@@ -23,6 +24,7 @@ func TestGroupSkippedFoldsIdenticalSkips(t *testing.T) {
 }
 
 func TestAndroidSkipIsInformationNotAWarning(t *testing.T) {
+	parallelTest(t)
 	if got := enrichStatusMark("skipped", "android"); !strings.Contains(got, "ℹ") {
 		t.Errorf("android skip mark = %q, want ℹ", got)
 	}

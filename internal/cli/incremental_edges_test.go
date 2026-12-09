@@ -65,6 +65,7 @@ func writeCallerCallee(t *testing.T, root string) (callee string) {
 // there — a false clean bill of health, which is the one governance failure
 // nobody investigates.
 func TestEditingADefinitionKeepsItsCallerEdges(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	callee := writeCallerCallee(t, root)
 
@@ -120,6 +121,7 @@ func TestEditingADefinitionKeepsItsCallerEdges(t *testing.T) {
 // work. This injects the exact damaged state rather than trusting that the
 // repair path is reachable.
 func TestResolveRepairsOrphanedReferences(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeCallerCallee(t, root)
 

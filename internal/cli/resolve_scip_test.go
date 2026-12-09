@@ -27,6 +27,7 @@ func indexedProject(t *testing.T) string {
 // in the output. Before, the failure was discarded and the user could not tell
 // "upgrade skipped" from "no SCIP index present".
 func TestResolveReportsAFailedSCIPAutoImport(t *testing.T) {
+	parallelTest(t)
 	root := indexedProject(t)
 	if err := os.WriteFile(filepath.Join(root, "index.scip"), []byte("not a scip index"), 0o600); err != nil {
 		t.Fatal(err)
@@ -50,6 +51,7 @@ func TestResolveReportsAFailedSCIPAutoImport(t *testing.T) {
 }
 
 func TestResolveNoSCIPSkipsAutoImport(t *testing.T) {
+	parallelTest(t)
 	root := indexedProject(t)
 	if err := os.WriteFile(filepath.Join(root, "index.scip"), []byte("not a scip index"), 0o600); err != nil {
 		t.Fatal(err)
@@ -65,6 +67,7 @@ func TestResolveNoSCIPSkipsAutoImport(t *testing.T) {
 }
 
 func TestResolveWithoutSCIPIndexSaysNothing(t *testing.T) {
+	parallelTest(t)
 	root := indexedProject(t)
 	out, err := run(t, root, "resolve")
 	if err != nil {

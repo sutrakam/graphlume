@@ -8,6 +8,7 @@ import (
 // TestHooksStatusOutsideGitSaysSo: in a folder that is not a Git repository,
 // hooks status says so instead of suggesting hooks install, which would fail.
 func TestHooksStatusOutsideGitSaysSo(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "hooks", "status")
 	if err != nil {
@@ -21,6 +22,7 @@ func TestHooksStatusOutsideGitSaysSo(t *testing.T) {
 // TestCompletionRejectsUnknownShell: an unknown shell is an error, not the
 // help text with exit 0.
 func TestCompletionRejectsUnknownShell(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "completion", "bogus")
 	if err == nil {

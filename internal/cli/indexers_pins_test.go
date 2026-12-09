@@ -69,6 +69,7 @@ func TestIndexersPinsIsAStableCacheKey(t *testing.T) {
 }
 
 func TestPrepareIndexerOutDir(t *testing.T) {
+	parallelTest(t)
 	base := t.TempDir()
 	nonEmpty := filepath.Join(base, "full")
 	if err := os.MkdirAll(nonEmpty, 0o700); err != nil {

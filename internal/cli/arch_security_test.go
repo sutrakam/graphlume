@@ -24,6 +24,7 @@ import (
 // which is the only reason this was reachable — the same shape as the whole
 // internal/security package once being imported by nothing.
 func TestADRRefusesToReadOutsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation needs elevation on Windows")
 	}
@@ -69,6 +70,7 @@ func TestADRRefusesToReadOutsideTheRepository(t *testing.T) {
 // TestADRStillReadsRealRecords guards the other direction: a containment check
 // that rejects everything would pass the test above while breaking the feature.
 func TestADRStillReadsRealRecords(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	adrDir := filepath.Join(root, "docs", "adr")
 	if err := os.MkdirAll(adrDir, 0o755); err != nil {

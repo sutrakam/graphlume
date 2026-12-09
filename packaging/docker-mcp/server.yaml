@@ -18,8 +18,9 @@ about:
 source:
   project: https://github.com/sutrakam/graphlume
   commit: main
+user: '{{graphlume.user}}'
 config:
-  description: Mount the repository to index at /workspace.
+  description: Mount the repository to index at /workspace, and run as the host user so the container can write .graphlume there.
   volumes:
     - '{{graphlume.workspace}}:/workspace'
   parameters:
@@ -28,5 +29,9 @@ config:
       workspace:
         type: string
         description: Absolute path of the repository to index and serve.
+      user:
+        type: string
+        description: 'The host user as uid:gid (the output of id -u and id -g, for example 1000:1000).'
     required:
       - workspace
+      - user

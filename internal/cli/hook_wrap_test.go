@@ -148,14 +148,12 @@ func TestWrapArguments(t *testing.T) {
 // The rewritten command and the wrapper agree, end to end through a shell,
 // with the real binary.
 func TestRewrittenCommandRunsTheOriginal(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" || testing.Short() {
 		t.Skip("builds the binary")
 	}
 	root := hookProject(t)
-	bin := filepath.Join(t.TempDir(), "graphlume")
-	if b, err := exec.Command("go", "build", "-o", bin, "../../cmd/graphlume").CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, b)
-	}
+	bin := graphlumeBinary(t)
 	writeFiles(t, root, map[string]string{".graphlume/pipeline.toml": "wrap_commands = [\"printf\", \"./check\"]\n", "check": "#!/bin/sh\nprintf '%s' \"$V\"\nexit 7\n"})
 	if err := os.Chmod(filepath.Join(root, "check"), 0o700); err != nil { //nolint:gosec // G302: a script the test runs
 		t.Fatal(err)

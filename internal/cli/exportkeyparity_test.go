@@ -61,6 +61,7 @@ func loadKeyParityFixture(t *testing.T) keyParityFile {
 // Export is the source of truth for these keys; this test is what makes that
 // claim checkable rather than a doc comment.
 func TestExportKeysMatchTheSharedParityFixture(t *testing.T) {
+	parallelTest(t)
 	fx := loadKeyParityFixture(t)
 	paths := map[int64]string{}
 	symbols := make([]model.Symbol, 0, len(fx.Symbols))

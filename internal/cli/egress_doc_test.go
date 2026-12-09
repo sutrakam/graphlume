@@ -10,6 +10,7 @@ import (
 // only if someone adds it to this list; the zero-egress gate (scripts/
 // verify-zero-egress.sh) is what catches a path nobody listed.
 func TestEgressInventoryNamesEveryNetworkPath(t *testing.T) {
+	parallelTest(t)
 	doc := repoFile(t, "docs/operations/egress.md")
 	for _, want := range []string{
 		"graphlume indexers install", "graphlume semantic enable", "graphlume index pull", "graphlume scip pull",

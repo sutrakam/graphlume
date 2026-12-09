@@ -59,6 +59,7 @@ func TestStatusDoesNotWaitPastTheWalkBudget(t *testing.T) {
 // Regression guard for the concurrent path: an edit is still counted.
 // Passes before and after the change.
 func TestStatusStillCountsAnEditedFile(t *testing.T) {
+	parallelTest(t)
 	root := statusRepo(t)
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nfunc main() { println(1) }\n"), 0o600); err != nil {
 		t.Fatal(err)

@@ -50,6 +50,7 @@ func TestToolCallAuditLogRotatesAtUserMaxMB(t *testing.T) {
 }
 
 func TestAuditOptionsFromUserConfig(t *testing.T) {
+	parallelTest(t)
 	cfg := config.Defaults()
 	cfg.AuditMaxMB, cfg.AuditMaxBackups, cfg.AuditRetentionDays = 20, 7, 90
 	got := auditOptions(cfg)

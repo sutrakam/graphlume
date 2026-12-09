@@ -139,11 +139,11 @@ GraphLume keeps its index inside the repository, in `.graphlume/`. Mount the rep
 
 ```bash
 # Create and build the index, then serve it over stdio to an MCP client
-docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
-docker run --rm -i -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume serve
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
+docker run --rm -i --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume serve
 
 # Later, bring the index up to date
-docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume index
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume index
 ```
 
 On Linux the container user must be able to write `.graphlume/` in your checkout, so run it as yourself by adding `--user "$(id -u):$(id -g)"` to each command. Docker Desktop on macOS and Windows maps ownership for you.
@@ -152,7 +152,7 @@ To keep the source tree read-only and the index out of it, mount the repository 
 
 ```bash
 mkdir -p .graphlume
-docker run --rm -v "$PWD:/workspace:ro" -v graphlume-index:/workspace/.graphlume \
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace:ro" -v graphlume-index:/workspace/.graphlume \
   ghcr.io/sutrakam/graphlume init --index
 ```
 

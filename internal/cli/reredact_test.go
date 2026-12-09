@@ -70,6 +70,7 @@ func committedRedactorVersion(t *testing.T, db *store.DB) int {
 }
 
 func TestReRedactRewritesOldIndexOnce(t *testing.T) {
+	parallelTest(t)
 	_, db := staleRedactionIndex(t)
 	ctx := context.Background()
 	n, err := reRedactIfStale(ctx, db)
@@ -91,6 +92,7 @@ func TestReRedactRewritesOldIndexOnce(t *testing.T) {
 // TestIndexReRedactsAStaleIndex: the writable open of `index` runs the
 // rewrite, even when no file changed on disk.
 func TestIndexReRedactsAStaleIndex(t *testing.T) {
+	parallelTest(t)
 	root, db := staleRedactionIndex(t)
 	_ = db.Close()
 	if out, err := run(t, root, "index"); err != nil {
@@ -113,6 +115,7 @@ func TestIndexReRedactsAStaleIndex(t *testing.T) {
 // TestFreshIndexRecordsTheCurrentRedactor: an index built now is not
 // rewritten on its next open.
 func TestFreshIndexRecordsTheCurrentRedactor(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n"), 0o600); err != nil {
 		t.Fatal(err)

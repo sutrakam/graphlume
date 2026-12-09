@@ -35,6 +35,7 @@ func repoEstateFixture(t *testing.T, libIndex func(ws string) string) (project, 
 }
 
 func TestRepoEstateRefusesMembersOutsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]func(ws string) string{
 		"absolute":        func(ws string) string { return filepath.Join(ws, "lib") },
 		"absolute index":  func(ws string) string { return filepath.Join(ws, "lib", IndexDir, IndexFile) },
@@ -58,6 +59,7 @@ func TestRepoEstateRefusesMembersOutsideTheRepository(t *testing.T) {
 }
 
 func TestRepoEstateRefusesAMemberBehindASymlink(t *testing.T) {
+	parallelTest(t)
 	project, _ := repoEstateFixture(t, func(string) string { return "vendored/lib" })
 	if err := os.MkdirAll(filepath.Join(project, "vendored"), 0o755); err != nil {
 		t.Fatal(err)
@@ -73,6 +75,7 @@ func TestRepoEstateRefusesAMemberBehindASymlink(t *testing.T) {
 }
 
 func TestRepoEstateServesMembersInsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	project, _ := repoEstateFixture(t, func(string) string { return "missing/.graphlume/index.db" })
 	srv, _ := estateInvoker(t, configuredGlobal(t, project), agentServerOptions{Profile: config.MCPFull})
 	if !toolListed(srv, "estate") {

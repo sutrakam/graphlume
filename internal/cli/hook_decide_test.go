@@ -13,6 +13,7 @@ import (
 // TestDecideMatchesTheCommandHook: the resident decision and the command
 // hook's give the same answer for the same input.
 func TestDecideMatchesTheCommandHook(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{"a.go": "package p\n\nfunc A() {}\n"})
 	if out, err := run(t, root, "init"); err != nil {
@@ -34,6 +35,7 @@ func TestDecideMatchesTheCommandHook(t *testing.T) {
 // served decision answers only inside the served repository and never walks
 // up from a caller's directory into another project.
 func TestServedDecisionStaysInTheServedRepo(t *testing.T) {
+	parallelTest(t)
 	served := isolate(t)
 	other := t.TempDir()
 	for _, root := range []string{served, other} {
@@ -67,6 +69,7 @@ func TestServedDecisionStaysInTheServedRepo(t *testing.T) {
 }
 
 func TestDirWithin(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	for dir, want := range map[string]bool{
 		root:                                   true,
@@ -85,6 +88,7 @@ func TestDirWithin(t *testing.T) {
 // A link inside root that leads out of it is outside, even for a folder below
 // the link that does not exist yet.
 func TestDirWithinRefusesALinkOut(t *testing.T) {
+	parallelTest(t)
 	root, outside := t.TempDir(), t.TempDir()
 	link := filepath.Join(root, "out")
 	if err := os.Symlink(outside, link); err != nil {

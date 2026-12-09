@@ -50,6 +50,7 @@ func TestInitForceWaitsForTheLockBeforeRemovingTheIndex(t *testing.T) {
 // leaves index.db.bak and no index.db. The next command puts the backup back,
 // unless reindex.lock is held, as it is while an install is under way.
 func TestAnInterruptedInstallIsPutBack(t *testing.T) {
+	parallelTest(t)
 	root, dbPath := builtProject(t)
 	for _, ext := range []string{"", "-wal", "-shm"} {
 		_ = os.Remove(dbPath + ".bak" + ext)
@@ -163,6 +164,7 @@ func TestIndexAndResolveRefuseWhileAnotherWriterHoldsTheLock(t *testing.T) {
 // Two indexes started together run one after the other; neither corrupts the
 // index and both report success.
 func TestConcurrentIndexesAreSerialised(t *testing.T) {
+	parallelTest(t)
 	root, _ := builtProject(t)
 
 	var wg sync.WaitGroup
@@ -189,6 +191,7 @@ func TestConcurrentIndexesAreSerialised(t *testing.T) {
 }
 
 func TestNewerSchemaIsRefusedByEveryCommand(t *testing.T) {
+	parallelTest(t)
 	root, dbPath := builtProject(t)
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -243,6 +246,7 @@ func TestNewerSchemaIsRefusedByEveryCommand(t *testing.T) {
 }
 
 func TestCorruptIndexIsNamedAndDoctorFails(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]func(t *testing.T, dbPath string){
 		"garbage": func(t *testing.T, p string) {
 			if err := os.WriteFile(p, []byte(strings.Repeat("this is not sqlite ", 500)), 0o600); err != nil {
@@ -305,6 +309,7 @@ func TestCorruptIndexIsNamedAndDoctorFails(t *testing.T) {
 }
 
 func TestReadOnlyIndexCanBeQueried(t *testing.T) {
+	parallelTest(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file modes")
 	}
@@ -343,6 +348,7 @@ var (
 // doctor and index describe the same run, so their totals must agree. doctor
 // must not print every discovered file as the total, skipped ones included.
 func TestDoctorParseTotalsAgreeWithIndex(t *testing.T) {
+	parallelTest(t)
 	root := seedMixedRepo(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)

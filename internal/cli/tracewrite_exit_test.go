@@ -12,6 +12,7 @@ import (
 // that cannot be written fails the run, so a script that asked for the file
 // does not go on as if it had one.
 func TestTraceAndProfileWriteFailureExitsNonZero(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	missing := filepath.Join(t.TempDir(), "no-such-dir", "out")
 	for name, args := range map[string][]string{

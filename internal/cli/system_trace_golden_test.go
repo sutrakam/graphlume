@@ -18,6 +18,7 @@ import (
 //
 // GRAPHLUME_UPDATE_GOLDEN=1 rewrites the file.
 func TestSystemTraceOutputIsByteIdentical(t *testing.T) {
+	parallelTest(t)
 	ws, estate := goEstateFixture(t)
 
 	cases := []struct {

@@ -155,6 +155,7 @@ func TestPromptHookRefusesADeviceAtOnce(t *testing.T) {
 
 // Input over the cap is refused rather than read without bound.
 func TestPromptHookCapsItsInput(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	big := `{"hook_event_name":"UserPromptSubmit","prompt":"` + strings.Repeat("a", hookInputLimit) + `"}`
 	_, _, err := runHook(t, root, strings.NewReader(big), "prompt", "--hook")
@@ -165,6 +166,7 @@ func TestPromptHookCapsItsInput(t *testing.T) {
 
 // Without --hook the task is a required argument, as before.
 func TestPromptNeedsATaskWithoutHook(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "prompt"); err == nil {
 		t.Fatalf("prompt with no task and no --hook succeeded:\n%s", out)

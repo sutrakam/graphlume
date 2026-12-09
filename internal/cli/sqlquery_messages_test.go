@@ -6,6 +6,7 @@ import (
 )
 
 func TestCheckSelectMessages(t *testing.T) {
+	parallelTest(t)
 	_, err := checkSelect("/*x*/ delete from files")
 	if err == nil || !strings.Contains(err.Error(), "not DELETE") || strings.Contains(err.Error(), "/*X*/") {
 		t.Errorf("a comment must not be named as the statement: %v", err)

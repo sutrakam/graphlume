@@ -30,6 +30,7 @@ func decodeJSONObject(t *testing.T, out string) map[string]any {
 // different fields, and the mode field says which one a document is. A
 // count that is zero is printed as 0, not left out.
 func TestIndexJSONNamesItsMode(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{"go.mod": "module example.com/x\n", "a.go": "package a\n\nconst A = 1\n"})
 	if out, err := run(t, root, "init"); err != nil {
@@ -64,6 +65,7 @@ func TestIndexJSONNamesItsMode(t *testing.T) {
 // HEAD itself, and absent only when it is unknown (--from names a directory,
 // not a commit).
 func TestSCIPPullReportCommitsBehind(t *testing.T) {
+	parallelTest(t)
 	rep := &scipPullReport{}
 	rep.matched("abc", 0, 7)
 	b, err := json.Marshal(rep)
@@ -83,6 +85,7 @@ func TestSCIPPullReportCommitsBehind(t *testing.T) {
 // written as [] or {}; a nil pointer (an unknown value) stays null, and the
 // caller's value is not changed.
 func TestEmitJSONWritesEmptyCollections(t *testing.T) {
+	parallelTest(t)
 	type inner struct {
 		Items []string `json:"items"`
 	}
@@ -200,6 +203,7 @@ func TestJSONCommandsWriteNoNullLists(t *testing.T) {
 // line and its JSON target name the constructor too, and the JSON lists both
 // definitions.
 func TestCallersPicksTheCallableLikeTheTool(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopyHeuristic(t, "payment-platform")
 	const file = "src/main/java/com/pay/service/TransactionService.java"
 
@@ -250,6 +254,7 @@ func TestCallersPicksTheCallableLikeTheTool(t *testing.T) {
 // --json with a JSON document listing them, and the same exit status 1 as the
 // text answer.
 func TestOwnersAmbiguousJSON(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopyHeuristic(t, "payment-platform")
 	out, _, err := runSplit(t, root, "--json", "owners", "TransactionService")
 	var ec *ExitCodeError
@@ -284,6 +289,7 @@ func TestOwnersAmbiguousJSON(t *testing.T) {
 // command or flag that stops cobra before --json itself is parsed, and its
 // code names the class of failure.
 func TestJSONErrorsForEveryFailure(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	empty := isolate(t)
 	for _, c := range []struct {
@@ -322,6 +328,7 @@ func TestJSONErrorsForEveryFailure(t *testing.T) {
 // TestJSONErrorCodeClasses: each class of failure has its own code, through
 // any amount of wrapping, and the message is the error's own.
 func TestJSONErrorCodeClasses(t *testing.T) {
+	parallelTest(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Skip(err)
@@ -355,6 +362,7 @@ func TestJSONErrorCodeClasses(t *testing.T) {
 // TestHooksStatusJSON: hooks status answers --json, with the exit status the
 // text form has.
 func TestHooksStatusJSON(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	gitRepo(t, root, map[string]string{"a.txt": "x\n"})
 	out, _, err := runSplit(t, root, "--json", "hooks", "status")
@@ -431,6 +439,7 @@ func TestEveryJSONAnswerIsOneDocument(t *testing.T) {
 // TestDoctorFailureIsOneJSONDocument: a failing check under --json is the
 // check report alone, with exit status 2; no error document follows it.
 func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -478,6 +487,7 @@ func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
 // says so on stderr, never on stdout. A handoff budget of 0 and of -5 are
 // refused the same way.
 func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	gitRepo(t, root, nil)
 	for _, args := range [][]string{
@@ -516,6 +526,7 @@ func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
 // TestResolveReResolveJSONIsOneDocument: resolve --re-resolve --json prints
 // one document, with the reset counts in it rather than a line before it.
 func TestResolveReResolveJSONIsOneDocument(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	out, _, err := runSplit(t, root, "--json", "resolve", "--re-resolve")
 	if err != nil {
@@ -532,6 +543,7 @@ func TestResolveReResolveJSONIsOneDocument(t *testing.T) {
 // TestSystemIndexJSONIsOneDocument: system index --json prints one document
 // with a result per member; progress goes to stderr.
 func TestSystemIndexJSONIsOneDocument(t *testing.T) {
+	parallelTest(t)
 	a, b := surfaceProject(t), surfaceProject(t)
 	out, _, err := runSplit(t, a, "--json", "system", "index", "--member", "a="+a, "--member", "b="+b)
 	if err != nil {
@@ -558,6 +570,7 @@ func TestSystemIndexJSONIsOneDocument(t *testing.T) {
 // its JSON summary says which, as the text does, rather than the tool's
 // "answered for none".
 func TestAmbiguousJSONSummaryMatchesTheAnswer(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopyHeuristic(t, "langs/go")
 	for _, cmdName := range []string{"callers", "callees"} {
 		out, _, err := runSplit(t, root, "--json", cmdName, "Area")

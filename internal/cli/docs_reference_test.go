@@ -149,6 +149,7 @@ func (d cliDoc) docSection(path string) string {
 // looks at top-level commands only, so a subcommand (system index, workspace
 // list) could be added and never documented.
 func TestEveryCommandAndSubcommandHasASection(t *testing.T) {
+	parallelTest(t)
 	doc := readCLIDoc(t)
 	cmds := visibleCommands(NewRoot())
 	for _, path := range sortedKeys(cmds) {
@@ -187,6 +188,7 @@ func lookupInTree(c *cobra.Command, name string) bool {
 // command that does not have it is worse (setup --workspace, setup
 // --keep-nested).
 func TestEveryFlagIsInItsCommandsSection(t *testing.T) {
+	parallelTest(t)
 	doc := readCLIDoc(t)
 	cmds := visibleCommands(NewRoot())
 	for _, path := range sortedKeys(cmds) {
@@ -286,6 +288,7 @@ func sameDefault(doc, def string) bool {
 // and "standard (default)" against minimal. A default a flag-table row states
 // must be the one --help prints, unless defaultAllowed explains why not.
 func TestFlagTableDefaultsMatchTheCode(t *testing.T) {
+	parallelTest(t)
 	doc := readCLIDoc(t)
 	cmds := visibleCommands(NewRoot())
 	for _, h := range doc.headings {
@@ -368,6 +371,7 @@ func syncCLIReference(src string) string {
 // failing. The copy is not in every checkout; where it is absent there is
 // nothing to compare.
 func TestTheCLIReferenceCopyMatches(t *testing.T) {
+	parallelTest(t)
 	src, err := os.ReadFile(filepath.Join("..", "..", "docs", "CLI.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -397,6 +401,7 @@ func TestTheCLIReferenceCopyMatches(t *testing.T) {
 // allowed only as a deliberate placeholder: one upper-case word, such as
 // `FILE`.
 func TestFlagUsageHasNoAccidentalPlaceholder(t *testing.T) {
+	parallelTest(t)
 	placeholder := regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 	var walk func(path string, c *cobra.Command)
 	walk = func(path string, c *cobra.Command) {
@@ -479,6 +484,7 @@ func tableFlags(text string) []string {
 // that table names a real global flag. --allow-root, which decides whether a
 // command runs as root at all, would otherwise go unnamed.
 func TestDocsSyncGlobalFlags(t *testing.T) {
+	parallelTest(t)
 	doc := readCLIDoc(t)
 	rows := map[string]bool{}
 	var elsewhere strings.Builder

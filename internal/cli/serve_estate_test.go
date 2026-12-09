@@ -115,6 +115,7 @@ func toolListed(srv *devmcp.Server, name string) bool {
 }
 
 func TestEstateToolAnswersOverRealIndexes(t *testing.T) {
+	parallelTest(t)
 	project, estate := estateServeFixture(t)
 	g := configuredGlobal(t, project)
 	srv, inv := estateInvoker(t, g, agentServerOptions{Profile: config.MCPFull, Estate: estate})
@@ -201,6 +202,7 @@ func TestEstateToolAnswersOverRealIndexes(t *testing.T) {
 }
 
 func TestEstateToolIsAbsentWithoutAnEstateOrOffTheFullProfile(t *testing.T) {
+	parallelTest(t)
 	project, estate := estateServeFixture(t)
 	g := configuredGlobal(t, project)
 	if srv, _ := estateInvoker(t, g, agentServerOptions{Profile: config.MCPFull}); toolListed(srv, "estate") {
@@ -278,6 +280,7 @@ func TestEstateFromRepoConfigMustResolveInsideTheRepository(t *testing.T) {
 
 // A shared server's token may be scoped to the estate tool alone.
 func TestEstateCanBeATokensOnlyTool(t *testing.T) {
+	parallelTest(t)
 	project, estate := estateServeFixture(t)
 	g := configuredGlobal(t, project)
 

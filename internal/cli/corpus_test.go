@@ -80,6 +80,7 @@ func scalar(t *testing.T, db *sql.DB, query string) int {
 //     are the only part that can catch a bug nobody has seen, which is the
 //     class every one of today's defects belonged to.
 func TestCorpusGate(t *testing.T) {
+	parallelTest(t)
 	root := corpusRoot(t)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve"}} {
 		if out, err := run(t, root, args...); err != nil {
@@ -202,6 +203,7 @@ func indexDigest(t *testing.T, root string) string {
 // matters, because most people will not report it. They will just stop
 // trusting the tool.
 func TestCorpusInvariantsHold(t *testing.T) {
+	parallelTest(t)
 	root := corpusRoot(t)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve"}} {
 		if out, err := run(t, root, args...); err != nil {

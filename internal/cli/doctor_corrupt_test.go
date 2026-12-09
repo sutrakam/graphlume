@@ -11,6 +11,7 @@ import (
 // of the file leave the header and schema readable, which is all the index
 // check used to read. Plain doctor fails on them as status does.
 func TestDoctorDetectsCorruptPagesInsideIndex(t *testing.T) {
+	parallelTest(t)
 	root, dbPath := builtProject(t)
 	_ = os.Remove(dbPath + "-wal")
 	_ = os.Remove(dbPath + "-shm")

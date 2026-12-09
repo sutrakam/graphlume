@@ -69,6 +69,14 @@ test('the manifest names the publisher, the licence and a compiled entry point',
   assert.equal(types, engine);
 });
 
+test('the extension targets VS Code 1.90, so forks on that release can install it', () => {
+  // I22: 1.90 is the oldest editor the extension is built and checked against.
+  // The typings are pinned to the same release, so `npm run compile` rejects
+  // any API that is newer than the engine it claims to support.
+  assert.equal(manifest.engines.vscode, '^1.90.0');
+  assert.equal(manifest.devDependencies['@types/vscode'], '~1.90.0');
+});
+
 test('the licence text shipped with the extension is the repository licence', () => {
   const repoLicence = path.resolve(EXTENSION_DIR, '..', '..', 'LICENSE');
   const own = fs.readFileSync(path.join(EXTENSION_DIR, 'LICENSE'), 'utf8');

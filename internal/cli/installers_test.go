@@ -83,6 +83,7 @@ func workflowArchives(t *testing.T) []releaseArchive {
 // one the workflow builds, and the path each installer takes the binary from
 // is where the workflow puts it.
 func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
+	parallelTest(t)
 	archives := workflowArchives(t)
 	byName := map[string]releaseArchive{}
 	for _, a := range archives {
@@ -153,6 +154,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 // defect: in install.sh, `ln -sf X X` replaces the installed binary with a
 // symlink to itself.
 func TestInstallersDoNotOperateOnOneFileTwice(t *testing.T) {
+	parallelTest(t)
 	sh := repoFile(t, "install.sh")
 	for _, line := range strings.Split(sh, "\n") {
 		f := strings.Fields(strings.TrimSpace(line))
@@ -186,6 +188,7 @@ func TestInstallersDoNotOperateOnOneFileTwice(t *testing.T) {
 // string delimiter: a dash inside a string ends the string and the script does
 // not parse. The file is kept ASCII so it means the same in every encoding.
 func TestInstallPS1IsASCII(t *testing.T) {
+	parallelTest(t)
 	for i, line := range strings.Split(repoFile(t, "install.ps1"), "\n") {
 		for _, r := range line {
 			if r > 127 {
@@ -200,6 +203,7 @@ func TestInstallPS1IsASCII(t *testing.T) {
 // Windows CI runner and few other places. Skipped elsewhere: the structural
 // tests above do not need it.
 func TestInstallPS1Parses(t *testing.T) {
+	parallelTest(t)
 	shell := ""
 	for _, name := range []string{"pwsh", "powershell"} {
 		if p, err := exec.LookPath(name); err == nil {
@@ -413,6 +417,7 @@ func runInstallSh(t *testing.T, bin string, env []string, args ...string) (strin
 // This is the test that would have caught `ln -sf X X`: the installer ran to
 // the end only on paper.
 func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -466,6 +471,7 @@ func TestInstallShInstallsFromAReleaseArchive(t *testing.T) {
 // A release made before v1.1.0 published .tar.gz archives: install.sh takes
 // the name SHA256SUMS lists, so --version v1.0.0 still installs.
 func TestInstallShInstallsAGzipReleaseBeforeXz(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -489,6 +495,7 @@ func TestInstallShInstallsAGzipReleaseBeforeXz(t *testing.T) {
 // A tar that cannot read xz (GNU tar without the xz program) fails with a
 // message that says so and what to install, not with tar's own error alone.
 func TestInstallShSaysWhenTarCannotReadXz(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -511,6 +518,7 @@ func TestInstallShSaysWhenTarCannotReadXz(t *testing.T) {
 // platform, checks it against SHA256SUMS like the archive, and has the
 // installed binary install it with `indexers install --from <pack> --yes`.
 func TestInstallShFullInstallsTheToolchainPack(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -585,6 +593,7 @@ func TestInstallShFullInstallsTheToolchainPack(t *testing.T) {
 // is refused before anything is downloaded. uname and ldd are stand-ins that
 // describe an Alpine machine.
 func TestInstallShFullOnMuslUsesTheMuslPack(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -705,6 +714,7 @@ func TestInstallShDetectsArmv7(t *testing.T) {
 // writes half the archive and exits 18 (a partial transfer) the first time,
 // and on a resumed call appends the rest.
 func TestInstallShResumesAnInterruptedDownload(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -822,6 +832,7 @@ func writeStub(t *testing.T, dir, name, body string) {
 // verification that fails always aborts; --require-provenance (or
 // GRAPHLUME_REQUIRE_PROVENANCE=1) turns "not checked" into an error.
 func TestInstallShVerifiesProvenanceWhenItCan(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -917,6 +928,7 @@ func TestInstallShVerifiesProvenanceWhenItCan(t *testing.T) {
 // then gh 2.67+, else a warning, and -RequireProvenance or
 // GRAPHLUME_REQUIRE_PROVENANCE=1 makes "not checked" an error.
 func TestInstallPS1VerifiesProvenanceLikeInstallSh(t *testing.T) {
+	parallelTest(t)
 	ps := repoFile(t, "install.ps1")
 	for _, want := range []string{
 		"[switch]$RequireProvenance",

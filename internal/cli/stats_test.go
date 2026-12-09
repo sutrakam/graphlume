@@ -39,6 +39,7 @@ func recordedCalls(t *testing.T) (root, logPath string) {
 }
 
 func TestStatsSummarisesARecordedLog(t *testing.T) {
+	parallelTest(t)
 	root, logPath := recordedCalls(t)
 
 	out, err := run(t, root, "stats", logPath)
@@ -91,6 +92,7 @@ func TestStatsSummarisesARecordedLog(t *testing.T) {
 }
 
 func TestStatsJSONMatchesTheLog(t *testing.T) {
+	parallelTest(t)
 	root, logPath := recordedCalls(t)
 
 	// What the log itself adds up to, computed here from its lines.
@@ -177,6 +179,7 @@ func TestStatsWithNoLogSaysHowToRecordOne(t *testing.T) {
 }
 
 func TestStatsReadsStandardInput(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	log := `{"time":"2026-11-12T09:00:00Z","transport":"mcp","tool":"callers","duration_ms":4,"outcome":"ok","result_bytes":1000}` + "\n" +
 		"a line that is not an event\n"
@@ -211,6 +214,7 @@ func TestStatsReadsStandardInput(t *testing.T) {
 // A log of MCP sessions counts each file once per session, so the caveat about
 // shell calls would be noise there; the bound itself is still stated.
 func TestStatsCitedFilesNoteFitsTheTransport(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	line := `{"time":"2026-11-12T09:00:00Z","transport":"mcp","tool":"callers","duration_ms":4,"outcome":"ok","result_bytes":1000,"cited_files":2,"cited_file_bytes":9000}` + "\n"
@@ -232,6 +236,7 @@ func TestStatsCitedFilesNoteFitsTheTransport(t *testing.T) {
 }
 
 func TestStatsFiltersByDate(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	var log strings.Builder
@@ -264,6 +269,7 @@ func TestStatsFiltersByDate(t *testing.T) {
 }
 
 func TestStatsOnAnEmptyLog(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "empty.jsonl")
 	if err := os.WriteFile(logPath, nil, 0o600); err != nil {
@@ -281,6 +287,7 @@ func TestStatsOnAnEmptyLog(t *testing.T) {
 // The agent tool is reachable from the shell like every other, and says why a
 // shell session has nothing in it.
 func TestToolCallGetSessionStats(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "tool", "call", "stats")
@@ -326,6 +333,7 @@ func TestToolCallGetSessionStats(t *testing.T) {
 
 // The schema cost stats reports is the one `tool list` prints.
 func TestSessionStatsDefinitionCostMatchesToolList(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	listed, err := run(t, root, "--json", "tool", "list")
@@ -360,6 +368,7 @@ func TestSessionStatsDefinitionCostMatchesToolList(t *testing.T) {
 // format, CSV is written by encoding/csv, and the text prints the
 // percentiles, an overflow as >60s, and the session filter's count.
 func TestStatsDurationsExportAndText(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	now := time.Now().UTC()
@@ -429,6 +438,7 @@ func TestStatsDurationsExportAndText(t *testing.T) {
 // TestStatsSaysWhichSessionsArePerClient: a stateless client group is not a
 // conversation, and the summary must not let it read as one.
 func TestStatsSaysWhichSessionsArePerClient(t *testing.T) {
+	parallelTest(t)
 	var out strings.Builder
 	renderAuditSummary(&out, "audit.jsonl", devmcp.AuditSummary{Calls: 9, SessionCount: 4, ClientGroups: 2})
 	if !strings.Contains(out.String(), "2 are per client, not per conversation") {

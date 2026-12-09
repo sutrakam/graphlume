@@ -18,6 +18,7 @@ import (
 // and a background pass holding the same reindex.lock finishes the rest while
 // later calls report progress.
 func TestALargeEditIsFinishedInTheBackground(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/edit\n\ngo 1.22\n",

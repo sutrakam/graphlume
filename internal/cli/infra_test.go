@@ -153,6 +153,7 @@ variable "db_password" {}
 // structural — the extractor has no field a value fits in — and this asserts it
 // at the only place a user would ever see one.
 func TestInfraNeverPrintsAValue(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 
 	// Both report paths, because they are two code paths to one guarantee.
@@ -218,6 +219,7 @@ func infraIndexedFixture(t *testing.T) string {
 }
 
 func TestInfraReportsEveryFormat(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 	out, err := runInfra(t, root, "--disk")
 	if err != nil {
@@ -247,6 +249,7 @@ func TestInfraReportsEveryFormat(t *testing.T) {
 // TestInfraReportsWhatItCouldNotRead is the honesty test. "No manifests found"
 // and "your manifests could not be parsed" have opposite consequences.
 func TestInfraReportsWhatItCouldNotRead(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 	out, err := runInfra(t, root, "--disk")
 	if err != nil {
@@ -268,6 +271,7 @@ func TestInfraReportsWhatItCouldNotRead(t *testing.T) {
 // TestInfraReportsConsumedButUndeclared covers the cross-file finding: a whole
 // Secret injected into a container that no manifest here declares.
 func TestInfraReportsConsumedButUndeclared(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 	out, err := runInfra(t, root, "--disk")
 	if err != nil {
@@ -291,6 +295,7 @@ func TestInfraReportsConsumedButUndeclared(t *testing.T) {
 // reader who cannot tell them apart cannot tell a stale answer from a current
 // one, which is the failure a NOT INDEXED caveat would exist to prevent.
 func TestInfraNamesWhichSourceAnsweredIt(t *testing.T) {
+	parallelTest(t)
 	root := infraIndexedFixture(t)
 
 	out, err := runInfra(t, root)
@@ -355,6 +360,7 @@ func TestInfraNamesWhichSourceAnsweredIt(t *testing.T) {
 // build context does, and only once both are nodes in one graph can the two be
 // put together.
 func TestInfraAnswersWhichServiceCodeRunsIn(t *testing.T) {
+	parallelTest(t)
 	root := infraIndexedFixture(t)
 
 	out, err := runInfra(t, root, "--for", "services/api/main.go")
@@ -380,6 +386,7 @@ func TestInfraAnswersWhichServiceCodeRunsIn(t *testing.T) {
 // needs a key name to be the SAME node whether a manifest declared it or code
 // read it.
 func TestInfraAnswersWhatAConfigKeyRestarts(t *testing.T) {
+	parallelTest(t)
 	root := infraIndexedFixture(t)
 
 	out, err := runInfra(t, root, "--key", "DB_PASSWORD")
@@ -411,6 +418,7 @@ func TestInfraAnswersWhatAConfigKeyRestarts(t *testing.T) {
 // TestInfraWithoutManifests: a repository that deploys nothing must be told so
 // in a way that does not read as a failure, and must say what was looked for.
 func TestInfraWithoutManifests(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -437,6 +445,7 @@ func TestInfraWithoutManifests(t *testing.T) {
 // read a second ago and stored nowhere" produce identical output — and the
 // error has to name the flag, or the advice is useless.
 func TestInfraDiskNeedsNoIndex(t *testing.T) {
+	parallelTest(t)
 	root := infraFixture(t)
 	if _, err := os.Stat(filepath.Join(root, IndexDir, IndexFile)); err == nil {
 		t.Fatal("fixture unexpectedly has an index; this test is meaningless")

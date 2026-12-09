@@ -62,6 +62,7 @@ func cardOut(t *testing.T, root string, args ...string) string {
 // and nothing about what the agent sends to its model provider. The estimate
 // and the upper bound say what they are.
 func TestStatsCardNeverClaimsTokensSaved(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := cardLog(t)
 	svgPath := filepath.Join(t.TempDir(), "card.svg")
@@ -207,6 +208,7 @@ func writeTemp(t *testing.T, data []byte) string {
 // and the same JSON every time, wherever the log lives, and the SVG is one
 // self-contained, well-formed file.
 func TestStatsCardDeterministic(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := cardLog(t)
 	data, err := os.ReadFile(logPath) //nolint:gosec // G304: a path under t.TempDir
@@ -277,6 +279,7 @@ func TestStatsCardDeterministic(t *testing.T) {
 // TestStatsCardFlagsAreChecked: the card's own flags are refused where they
 // mean nothing or contradict another flag.
 func TestStatsCardFlagsAreChecked(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := cardLog(t)
 	for _, bad := range [][]string{

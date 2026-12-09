@@ -42,6 +42,7 @@ func hit(id int64, name, conf string) registry.EdgeHit {
 }
 
 func TestTourOrdersEntriesByReachAndStopsAtDepth(t *testing.T) {
+	parallelTest(t)
 	f := fakeTour{
 		endpoints: []registry.Endpoint{
 			{Signature: "GET /small", HandlerID: 1},
@@ -87,6 +88,7 @@ func TestTourOrdersEntriesByReachAndStopsAtDepth(t *testing.T) {
 }
 
 func TestTourWithNoEntryPointsSaysSo(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	stops, _ := buildTour(context.Background(), fakeTour{}, 1, tourOptions{Stops: 3, Depth: 2, Width: 3, MinConfidence: model.ConfidenceHigh})
 	writeTour(&b, stops)

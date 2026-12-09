@@ -29,6 +29,7 @@ func linkedRepo(t *testing.T) (root, outside, victim string) {
 // of the user's (../../.zshrc). writeFileAtomicMode resolved the link and
 // rewrote its target.
 func TestWriteFileAtomicRefusesALinkOutOfTheRepository(t *testing.T) {
+	parallelTest(t)
 	root, _, victim := linkedRepo(t)
 	link := filepath.Join(root, ".mcp.json")
 	if err := os.Symlink(victim, link); err != nil {
@@ -46,6 +47,7 @@ func TestWriteFileAtomicRefusesALinkOutOfTheRepository(t *testing.T) {
 // TestWriteFileAtomicRefusesALinkedDirectory: the same through a linked
 // directory (.cursor -> elsewhere), where the file itself is no link.
 func TestWriteFileAtomicRefusesALinkedDirectory(t *testing.T) {
+	parallelTest(t)
 	root, outside, _ := linkedRepo(t)
 	if err := os.Symlink(outside, filepath.Join(root, ".cursor")); err != nil {
 		t.Fatal(err)
@@ -63,6 +65,7 @@ func TestWriteFileAtomicRefusesALinkedDirectory(t *testing.T) {
 // repository is followed, and so is a link in a directory that is in no
 // repository (a user's dotfiles: ~/.claude/settings.json -> ~/dotfiles/...).
 func TestWriteFileAtomicFollowsLinksItMay(t *testing.T) {
+	parallelTest(t)
 	root, _, _ := linkedRepo(t)
 	if err := os.WriteFile(filepath.Join(root, "real.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
@@ -96,6 +99,7 @@ func TestWriteFileAtomicFollowsLinksItMay(t *testing.T) {
 // TestInstallRefusesALinkedProjectConfig: the project-scoped MCP configs
 // install writes (.mcp.json and the like) are files of the repository.
 func TestInstallRefusesALinkedProjectConfig(t *testing.T) {
+	parallelTest(t)
 	root, _, victim := linkedRepo(t)
 	if err := os.Symlink(victim, filepath.Join(root, ".mcp.json")); err != nil {
 		t.Fatal(err)
@@ -126,6 +130,7 @@ func TestInstallRefusesALinkedProjectConfig(t *testing.T) {
 // committed .claudeignore -> ../../.zshrc is refused before anything is
 // written (setupClaudeHookMode checks every file with insideProject).
 func TestClaudeHookSetupRefusesALinkedIgnoreFile(t *testing.T) {
+	parallelTest(t)
 	root, _, victim := linkedRepo(t)
 	if err := os.Symlink(victim, filepath.Join(root, ".claudeignore")); err != nil {
 		t.Fatal(err)

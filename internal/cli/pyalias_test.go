@@ -12,6 +12,7 @@ import (
 // import was dropped, and the call bound by name alone to a same-named
 // function in the other service, at medium confidence.
 func TestAliasedModuleImportBindsInTheCallersService(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	files := map[string]string{
 		"inventory/app/__init__.py":                "",

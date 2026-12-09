@@ -99,6 +99,7 @@ func newProtocolCall(tool string) string {
 }
 
 func TestServeHTTPStatelessNegotiates20260728(t *testing.T) {
+	parallelTest(t)
 	ts, _ := httpTestServerWith(t, httpServeOptions{Stateless: true})
 	cs := connectAt(t, ts.URL+mcpPath, "")
 	if got := negotiated(cs); got != protocolStateless {
@@ -119,6 +120,7 @@ func TestServeHTTPStatelessNegotiates20260728(t *testing.T) {
 }
 
 func TestServeHTTPStatefulStillNegotiates20251125(t *testing.T) {
+	parallelTest(t)
 	ts, _ := httpTestServerWith(t, httpServeOptions{})
 	cs := connectAt(t, ts.URL+mcpPath, "")
 	if got := negotiated(cs); got != protocolStateful {
@@ -145,6 +147,7 @@ func TestServeHTTPStatefulStillNegotiates20251125(t *testing.T) {
 // (validateMcpHeaders in streamable_headers.go), so this checks it rather
 // than assumes it.
 func TestServeHTTPDualProtocol(t *testing.T) {
+	parallelTest(t)
 	ts, _ := httpTestServerWith(t, httpServeOptions{Stateless: true})
 	endpoint := ts.URL + mcpPath
 
@@ -185,6 +188,7 @@ func TestServeHTTPDualProtocol(t *testing.T) {
 // TestServeStatelessNeedsHTTP: --stateless describes the HTTP transport; on
 // stdio it would be a flag that silently does nothing.
 func TestServeStatelessNeedsHTTP(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	_, err := run(t, root, "serve", "--stateless")
 	if err == nil || !strings.Contains(err.Error(), "--stateless applies only with --http") {
@@ -193,6 +197,7 @@ func TestServeStatelessNeedsHTTP(t *testing.T) {
 }
 
 func TestServeSessionMode(t *testing.T) {
+	parallelTest(t)
 	for _, c := range []struct {
 		addr      string
 		stateless bool

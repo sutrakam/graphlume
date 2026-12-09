@@ -20,6 +20,25 @@
       "runtimeArguments": [
         {
           "type": "named",
+          "name": "--user",
+          "description": "Runs the container as the host user, so it can write .graphlume in the mounted repository on Linux. Pass the output of id -u and id -g.",
+          "value": "{uid}:{gid}",
+          "isRequired": true,
+          "variables": {
+            "uid": {
+              "description": "Numeric user id of the host user (id -u)",
+              "format": "number",
+              "isRequired": true
+            },
+            "gid": {
+              "description": "Numeric group id of the host user (id -g)",
+              "format": "number",
+              "isRequired": true
+            }
+          }
+        },
+        {
+          "type": "named",
           "name": "--mount",
           "description": "Mounts the repository to serve at /workspace. With no index yet (.graphlume/index.db), the server still starts and every tool answers with the commands that build one.",
           "value": "type=bind,src={repository},dst=/workspace",

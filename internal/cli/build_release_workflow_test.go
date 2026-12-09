@@ -15,6 +15,7 @@ const buildWorkflow = ".github/workflows/build-release.yml"
 // The build is a reusable workflow: no triggers of its own, no cache, only the
 // permissions to read the code and attest, and the Go version release.yml uses.
 func TestBuildReleaseIsAReusableWorkflowWithoutCache(t *testing.T) {
+	parallelTest(t)
 	b := repoFile(t, buildWorkflow)
 	for _, want := range []string{
 		"workflow_call:",
@@ -53,6 +54,7 @@ func TestBuildReleaseIsAReusableWorkflowWithoutCache(t *testing.T) {
 // to it: it builds nothing, attests no archive, and every channel job waits
 // for the publish job.
 func TestReleaseWorkflowCallsTheReusableBuild(t *testing.T) {
+	parallelTest(t)
 	wf := repoFile(t, ".github/workflows/release.yml")
 	build := workflowJob(t, wf, "build")
 	for _, want := range []string{"uses: ./.github/workflows/build-release.yml", "version: ${{ needs.vars.outputs.version }}", "needs: [verify, vars]"} {
@@ -96,6 +98,7 @@ func TestReleaseWorkflowCallsTheReusableBuild(t *testing.T) {
 // digests into every binary. The packs are the offline pack (install.sh
 // --full); there is no separate full-edition archive.
 func TestBuildReleaseShipsPacksAndNoFullEdition(t *testing.T) {
+	parallelTest(t)
 	b := repoFile(t, buildWorkflow)
 	if got := indexer.PackFileName("${VERSION}", "linux/amd64"); got != "graphlume-toolchains_${VERSION}_linux_amd64.tar.gz" {
 		t.Fatalf("PackFileName = %s", got)
@@ -127,6 +130,7 @@ func TestBuildReleaseShipsPacksAndNoFullEdition(t *testing.T) {
 // the cross-compile step, and every go build there has the embedmodel tag.
 // The archives and the packs are attested, uploaded and published.
 func TestBuildReleaseEmbedsTheModelAndShipsXz(t *testing.T) {
+	parallelTest(t)
 	b := repoFile(t, buildWorkflow)
 	model := strings.Index(b, "run: scripts/release/build-model.sh\n")
 	cross := strings.Index(b, "- name: Cross-compile Multi-arch Targets")
@@ -161,6 +165,7 @@ func TestBuildReleaseEmbedsTheModelAndShipsXz(t *testing.T) {
 // needs it; no workflow downloads it from a models-v1 release, which is never
 // published. The images build with GO_TAGS=embedmodel after build-model.sh.
 func TestWorkflowsBuildTheModelInsteadOfDownloadingIt(t *testing.T) {
+	parallelTest(t)
 	for _, wf := range []string{"ci.yml", "release.yml", "build-release.yml", "weekly.yml", "graphlume-gate.yml"} {
 		if y := repoFile(t, ".github/workflows/"+wf); strings.Contains(y, "models-v1") {
 			t.Errorf("%s still names the models-v1 release", wf)

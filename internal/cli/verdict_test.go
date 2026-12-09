@@ -12,6 +12,7 @@ import (
 // not read as proof where nothing was proven, and must name the sizeable
 // languages no compiler checked.
 func TestQualityVerdict(t *testing.T) {
+	parallelTest(t)
 	if got := qualityVerdict(statusReport{}); got != "" {
 		t.Errorf("an empty index got a verdict: %q", got)
 	}
@@ -50,6 +51,7 @@ func TestQualityVerdict(t *testing.T) {
 // A parsed-only language whose indexer ran and failed is raised by reading
 // why it failed, not by installing it.
 func TestQualityVerdictPointsAtAFailedRun(t *testing.T) {
+	parallelTest(t)
 	st := statusReport{Edges: 100, Compiler: []registry.CheckedLanguage{{Language: "java", Files: 285}}}
 	es := enrich.State{Steps: []enrich.Step{{Project: ".", Indexer: "scip-java", Status: "failed", Code: "compile_error"}}}
 	v := qualityVerdictWith(st, es)
@@ -63,6 +65,7 @@ func TestQualityVerdictPointsAtAFailedRun(t *testing.T) {
 
 // C-14: a Go file with nothing to prove, or only SQL edges, is not unproven.
 func TestQualityVerdictCountsOnlyGoFilesWithGradedCode(t *testing.T) {
+	parallelTest(t)
 	all := qualityVerdict(statusReport{Edges: 1000,
 		GoTypes: &goTypesStatus{GoFiles: 100, FilesWithProof: 60, ExactEdges: 500}})
 	if strings.Contains(all, "Go (") {

@@ -9,6 +9,7 @@ import (
 // scripts/release/verify-published.sh. F7 (a broken --repo form in
 // SECURITY.md) would have failed this.
 func TestVerifyPublishedRunsTheDocumentedCommands(t *testing.T) {
+	parallelTest(t)
 	s := repoFile(t, "scripts/release/verify-published.sh")
 	for _, want := range []string{
 		"cosign verify-blob",

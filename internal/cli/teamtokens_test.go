@@ -45,6 +45,7 @@ func writeTokensFile(t *testing.T, mode os.FileMode, lines ...string) string {
 }
 
 func TestTokensFileAcceptsWhatCreateTokenWrites(t *testing.T) {
+	parallelTest(t)
 	ci, reviewer := mustToken(t), mustToken(t)
 	path := writeTokensFile(t, 0o600,
 		"# who may read the index",
@@ -80,6 +81,7 @@ func TestTokensFileAcceptsWhatCreateTokenWrites(t *testing.T) {
 }
 
 func TestTokensFileWithABOMIsRead(t *testing.T) {
+	parallelTest(t)
 	tok := mustToken(t)
 	entries, err := parseTokens([]byte("\xef\xbb\xbf" + entryLine(t, "ci", tok, "minimal", "") + "\r\n"))
 	if err != nil || len(entries) != 1 {
@@ -91,6 +93,7 @@ func TestTokensFileWithABOMIsRead(t *testing.T) {
 // way a tokens file goes wrong in practice, and each must be an error and not
 // a line quietly skipped.
 func TestMalformedTokensFilesAreRefused(t *testing.T) {
+	parallelTest(t)
 	tok := mustToken(t)
 	good := entryLine(t, "ci", tok, "minimal", "")
 	hash := hashToken(tok)
@@ -139,6 +142,7 @@ func TestMalformedTokensFilesAreRefused(t *testing.T) {
 }
 
 func TestMissingOrOddTokensFilesAreRefused(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	if _, _, err := loadTokensFile(filepath.Join(dir, "absent.jsonl")); err == nil {
 		t.Error("a missing tokens file was accepted")
@@ -156,6 +160,7 @@ func TestMissingOrOddTokensFilesAreRefused(t *testing.T) {
 }
 
 func TestLookupRefusesExpiredUnknownAndOddTokens(t *testing.T) {
+	parallelTest(t)
 	live, expiring := mustToken(t), mustToken(t)
 	entries, err := parseTokens([]byte(
 		entryLine(t, "live", live, "minimal", "") + "\n" +
@@ -202,6 +207,7 @@ func TestLookupRefusesExpiredUnknownAndOddTokens(t *testing.T) {
 }
 
 func TestTokensFileWarnsWhenOthersCanReadOrWriteIt(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no permission bits to check")
 	}
@@ -232,6 +238,7 @@ func TestTokensFileWarnsWhenOthersCanReadOrWriteIt(t *testing.T) {
 }
 
 func TestTokensFileWarnsAboutEntriesAlreadyExpired(t *testing.T) {
+	parallelTest(t)
 	path := writeTokensFile(t, 0o600,
 		entryLine(t, "old", mustToken(t), "minimal", "2001-01-01"),
 		entryLine(t, "current", mustToken(t), "minimal", "2099-01-01"))
@@ -248,6 +255,7 @@ func TestTokensFileWarnsAboutEntriesAlreadyExpired(t *testing.T) {
 // create-token is the only code that ever writes a token out. It must show it
 // once, store only the hash, and write a line the server accepts.
 func TestCreateTokenPrintsTheSecretOnceAndStoresOnlyItsHash(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	path := filepath.Join(t.TempDir(), "team-tokens.jsonl")
 
@@ -315,6 +323,7 @@ func TestCreateTokenPrintsTheSecretOnceAndStoresOnlyItsHash(t *testing.T) {
 }
 
 func TestCreateTokenWithoutAFilePrintsTheEntry(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "serve", "create-token", "--name", "bot")
 	if err != nil {
@@ -343,6 +352,7 @@ func TestCreateTokenWithoutAFilePrintsTheEntry(t *testing.T) {
 }
 
 func TestCreateTokenRefusesWhatTheServerWouldRefuse(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	path := filepath.Join(t.TempDir(), "team-tokens.jsonl")
 	if out, err := run(t, root, "serve", "create-token", "--name", "ci", "--tokens-file", path); err != nil {
@@ -397,6 +407,7 @@ func TestCreateTokenRefusesWhatTheServerWouldRefuse(t *testing.T) {
 // create-token gives the same warning the server does, while the operator is
 // still looking at the file.
 func TestCreateTokenWarnsAboutAnExposedTokensFile(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no permission bits to check")
 	}
@@ -418,6 +429,7 @@ func TestCreateTokenWarnsAboutAnExposedTokensFile(t *testing.T) {
 // A line without a role is a viewer: a token written before roles existed, or
 // without thought, must not gain write access. An unknown role is refused.
 func TestTokenRoles(t *testing.T) {
+	parallelTest(t)
 	tok := mustToken(t)
 	for _, tc := range []struct{ role, want string }{{"", roleViewer}, {"viewer", roleViewer}, {"editor", roleEditor}, {"admin", roleAdmin}} {
 		e, err := checkTokenLine(tokenLine{Name: "ci", SHA256: hashToken(tok), Profile: "minimal", Role: tc.role})

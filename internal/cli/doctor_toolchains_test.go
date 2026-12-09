@@ -12,6 +12,7 @@ import (
 )
 
 func TestShippedToolchainsCheck(t *testing.T) {
+	parallelTest(t)
 	if c := shippedToolchainsCheck(t.TempDir()); c.Status != "warn" || !strings.Contains(c.Detail, "no full-edition toolchains") {
 		t.Fatalf("no marker: %+v", c)
 	}
@@ -48,6 +49,7 @@ func TestIndexersStageRefusesSomethingThatIsNotAPack(t *testing.T) {
 }
 
 func TestOfflineCheck(t *testing.T) {
+	parallelTest(t)
 	c := offlineCheck(nil, "linux/amd64", "/opt/share/graphlume/toolchains")
 	if c.Name != "offline proof" || c.Status != "ok" || !strings.HasPrefix(c.Detail, "yes") || !strings.Contains(c.Detail, "/opt/share/graphlume/toolchains") {
 		t.Fatalf("ready: %+v", c)
@@ -63,6 +65,7 @@ func TestOfflineCheck(t *testing.T) {
 }
 
 func TestDoctorOfflineOnARepositoryWithNothingToProve(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "doctor", "--offline")
 	if err != nil || !strings.Contains(out, "offline proof") || !strings.Contains(out, "yes") {
@@ -91,6 +94,7 @@ func TestOfflineCheckSendsOnlyWhatAPackFillsToAPack(t *testing.T) {
 // M4: a configuration that cannot be read is said, not hidden behind an
 // answer computed for the defaults.
 func TestDoctorOfflineReportsAnUnreadableConfiguration(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{".graphlume.yml": "accuracy: [unclosed\n"})
 	out, _ := run(t, root, "--json", "doctor", "--offline")
@@ -102,6 +106,7 @@ func TestDoctorOfflineReportsAnUnreadableConfiguration(t *testing.T) {
 // M5: a marker that cannot be trusted fails; only a missing one is the lean
 // edition's warning.
 func TestShippedToolchainsCheckFailsABadMarker(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{indexer.ShippedMarker: "{not json"})
 	if c := shippedToolchainsCheck(root); c.Status != "fail" {

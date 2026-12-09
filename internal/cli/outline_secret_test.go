@@ -6,6 +6,7 @@ import (
 )
 
 func TestOutlineNeverPrintsASecretBearingFile(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"secrets/vault.py":      "API_KEY = \"synthetic_live_0001\"\n\ndef get():\n    return API_KEY\n",

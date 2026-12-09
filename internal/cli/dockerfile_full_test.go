@@ -10,6 +10,7 @@ import (
 // may not promise Ruby without saying where. The target platform arguments
 // have defaults for a builder that does not set them.
 func TestFullImageSaysWhereRubyIsProven(t *testing.T) {
+	parallelTest(t)
 	full := repoFile(t, "Dockerfile.full")
 	for _, want := range []string{"ARG TARGETOS=linux\n", "ARG TARGETARCH=amd64\n"} {
 		if !strings.Contains(full, want) {

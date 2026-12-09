@@ -11,6 +11,7 @@ import (
 )
 
 func TestSystemIndexIndexesMultipleMembersFromEstate(t *testing.T) {
+	parallelTest(t)
 	tmp := t.TempDir()
 
 	app1 := filepath.Join(tmp, "app1")
@@ -95,6 +96,7 @@ func TestSystemIndexIndexesMultipleMembersFromEstate(t *testing.T) {
 // refused: the indexer would write the repository's own index file and the
 // system graph would keep reading the named one.
 func TestMemberIndexFileRefusesForeignDatabase(t *testing.T) {
+	parallelTest(t)
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "orders")
 	if err := os.MkdirAll(filepath.Join(repo, IndexDir), 0o755); err != nil {

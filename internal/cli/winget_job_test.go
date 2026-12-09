@@ -29,6 +29,7 @@ func workflowJob(t *testing.T, wf, name string) string {
 }
 
 func TestReleaseSubmitsWingetWithAPinnedKomac(t *testing.T) {
+	parallelTest(t)
 	job := workflowJob(t, repoFile(t, ".github/workflows/release.yml"), "winget")
 	for _, want := range []string{
 		`KOMAC_VERSION: "2.17.2"`,
@@ -61,6 +62,7 @@ func TestReleaseSubmitsWingetWithAPinnedKomac(t *testing.T) {
 }
 
 func TestWingetDocsNameTheManualSteps(t *testing.T) {
+	parallelTest(t)
 	dist := repoFile(t, "docs/operations/distribution.md")
 	for _, want := range []string{"## Winget", "WINGET_TOKEN", "public_repo", "classic", "wingetcreate", "komac new", "update-manifests.sh"} {
 		if !strings.Contains(dist, want) {
@@ -76,6 +78,7 @@ func TestWingetDocsNameTheManualSteps(t *testing.T) {
 // Every workflow file passes actionlint, where it is installed (CI installs
 // it; a laptop without it skips).
 func TestWorkflowsPassActionlint(t *testing.T) {
+	parallelTest(t)
 	bin, err := exec.LookPath("actionlint")
 	if err != nil {
 		t.Skip("actionlint is not installed")

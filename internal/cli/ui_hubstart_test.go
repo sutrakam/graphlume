@@ -184,6 +184,7 @@ func TestFindHubTellsAHubFromAForeignServerAndAFreePort(t *testing.T) {
 }
 
 func TestPrintProjectsListsEveryProjectAndTheFixForEachProblem(t *testing.T) {
+	parallelTest(t)
 	var out bytes.Buffer
 	now := time.Now().UTC()
 	if err := printProjects(&out, "/home/dev", []uihub.Project{
@@ -212,6 +213,7 @@ func TestPrintProjectsListsEveryProjectAndTheFixForEachProblem(t *testing.T) {
 }
 
 func TestHumanAgeReadsLikeAPerson(t *testing.T) {
+	parallelTest(t)
 	now := time.Now()
 	for ts, want := range map[string]string{
 		now.Add(-20 * time.Second).Format(time.RFC3339):               "just now",

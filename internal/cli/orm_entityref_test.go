@@ -11,6 +11,7 @@ import (
 // names the table it was bound to, or says the model's table is not declared
 // here; doctor does not take the reference for text misread as SQL.
 func TestORMModelInAnotherFileIsNamedByItsTable(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"app/domain/models.py": "from sqlalchemy.orm import declarative_base\nBase = declarative_base()\n\n" +

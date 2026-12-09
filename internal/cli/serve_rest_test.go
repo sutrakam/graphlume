@@ -83,6 +83,7 @@ var bearer = map[string]string{"Authorization": "Bearer " + testToken}
 // the token in the path: a caller that can make a REST request can set a
 // header, and a token in a path is a token in every access log.
 func TestRESTRequiresTheBearerToken(t *testing.T) {
+	parallelTest(t)
 	ts := restTestServer(t)
 
 	if status, _ := restDo(t, http.MethodGet, ts.URL+restapi.BasePath+"/tools", "", nil); status != http.StatusUnauthorized {
@@ -102,6 +103,7 @@ func TestRESTRequiresTheBearerToken(t *testing.T) {
 
 // The liveness probe needs no credential and reveals nothing.
 func TestHealthzIsOpenAndSaysNothing(t *testing.T) {
+	parallelTest(t)
 	ts := restTestServer(t)
 	status, body := restDo(t, http.MethodGet, ts.URL+healthPath, "", nil)
 	if status != http.StatusOK || strings.TrimSpace(body) != `{"status":"ok"}` {
@@ -114,6 +116,7 @@ func TestHealthzIsOpenAndSaysNothing(t *testing.T) {
 
 // The same Host and Origin checks guard both front ends.
 func TestRESTSharesTheHostAndOriginGuard(t *testing.T) {
+	parallelTest(t)
 	ts := restTestServer(t)
 	url := ts.URL + restapi.BasePath + "/tools"
 
@@ -141,6 +144,7 @@ func TestRESTSharesTheHostAndOriginGuard(t *testing.T) {
 // One tool surface, three protocols: an MCP client over HTTP and a REST client
 // must receive the same text for the same call, tool for tool.
 func TestRESTAndMCPReturnTheSameAnswer(t *testing.T) {
+	parallelTest(t)
 	ts := restTestServer(t)
 
 	for _, tc := range []struct {
@@ -197,6 +201,7 @@ func TestRESTAndMCPReturnTheSameAnswer(t *testing.T) {
 
 // And the third protocol: the shell prints the same text again.
 func TestCLIToolCallMatchesREST(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	viaCLI, err := run(t, root, "tool", "call", "callers", "name=Save")
 	if err != nil {
@@ -214,6 +219,7 @@ func TestCLIToolCallMatchesREST(t *testing.T) {
 // The OpenAPI document is generated from the tools actually served, so it
 // must list exactly them.
 func TestOpenAPIListsExactlyTheServedTools(t *testing.T) {
+	parallelTest(t)
 	ts := restTestServer(t)
 
 	status, body := restDo(t, http.MethodGet, ts.URL+restapi.BasePath+"/tools", "", bearer)

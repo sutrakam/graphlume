@@ -144,6 +144,7 @@ func TestUIStopRemovesTheRunEntryAndTheToken(t *testing.T) {
 // ui stop asks the hub to stop (SIGTERM, which runs its graceful shutdown and
 // removes its run entry) and kills it only when it does not.
 func TestStopGracefullyAsksFirstThenKills(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("no SIGTERM for another process on Windows")
 	}
@@ -177,6 +178,7 @@ func TestStopGracefullyAsksFirstThenKills(t *testing.T) {
 }
 
 func TestHubTokenFileIsPrivate(t *testing.T) {
+	parallelTest(t)
 	if err := writeHubToken(31337, "tok"); err != nil {
 		t.Fatal(err)
 	}
@@ -286,6 +288,7 @@ func TestStopProjectProcessesMatchesCanonicalRoots(t *testing.T) {
 // The hub's builder marks an index SQLite cannot read, so the hub answers
 // 409 index_corrupt with the fix instead of a 502.
 func TestPortalRuntimeOnCorruptIndexReturnsIndexCorrupt(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -315,6 +318,7 @@ func TestPortalRuntimeOnCorruptIndexReturnsIndexCorrupt(t *testing.T) {
 
 // The fixes printed for each project can be pasted into a shell as they are.
 func TestPrintProjectsQuotesIDsInItsCommands(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	if err := printProjects(&buf, "/home/x", []uihub.Project{
 		{ID: "my proj", Name: "my proj", Path: "/gone/my proj", Status: uihub.StatusPathMissing, Attached: true},

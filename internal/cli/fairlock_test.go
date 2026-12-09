@@ -8,6 +8,7 @@ import (
 )
 
 func TestFairLockOffIsPlainLock(t *testing.T) {
+	parallelTest(t)
 	p := filepath.Join(t.TempDir(), "reindex.lock")
 	l, err := acquireIndexLock(context.Background(), p, prioAgent, 0, false)
 	if err != nil {
@@ -20,6 +21,7 @@ func TestFairLockOffIsPlainLock(t *testing.T) {
 }
 
 func TestFairLockOnQueuesAndYields(t *testing.T) {
+	parallelTest(t)
 	p := filepath.Join(t.TempDir(), "reindex.lock")
 	holder, err := acquireIndexLock(context.Background(), p, prioBackground, time.Second, true)
 	if err != nil {

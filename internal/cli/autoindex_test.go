@@ -18,6 +18,7 @@ import (
 // store opened a database with a nil context and panicked (2 of 4 concurrent
 // hook runs on a real repository).
 func TestAutoIndexRunsIndexAndResolve(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/ai\n\ngo 1.22\n",
@@ -42,6 +43,7 @@ func TestAutoIndexRunsIndexAndResolve(t *testing.T) {
 // pass must not be visible only in a log file nobody reads, while the index
 // quietly stops following the code.
 func TestStatusReportsTheLastAutoIndexPass(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/ai\n\ngo 1.22\n",
@@ -83,6 +85,7 @@ func TestStatusReportsTheLastAutoIndexPass(t *testing.T) {
 }
 
 func TestAutoIndexIncrementalSkipsRedundantFullResolve(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/ai\n\ngo 1.22\n",
@@ -116,6 +119,7 @@ func TestAutoIndexIncrementalSkipsRedundantFullResolve(t *testing.T) {
 
 // A completed pass leaves the refresh stamp a waiting follower reads.
 func TestAutoIndexWritesTheRefreshStamp(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/ai\n\ngo 1.22\n",

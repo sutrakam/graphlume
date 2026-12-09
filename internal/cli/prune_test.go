@@ -10,6 +10,7 @@ import (
 // TestOutlineJSONOfAnEmptyFile: an empty file saves nothing, reported as
 // 0.0%, not the NaN% dividing by its length gave.
 func TestOutlineJSONOfAnEmptyFile(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "empty.go"), nil, 0o600); err != nil {
 		t.Fatal(err)

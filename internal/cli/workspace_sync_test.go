@@ -307,6 +307,7 @@ func TestWorkspaceSyncFromDetectedManifestServices(t *testing.T) {
 }
 
 func TestCallKeyReducesAURLToMethodAndPath(t *testing.T) {
+	parallelTest(t)
 	for _, c := range []struct{ method, path, want string }{
 		{"get", "/api/orders", "GET /api/orders"},
 		{"", "/api/orders", "/api/orders"},

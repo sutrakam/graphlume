@@ -30,6 +30,7 @@ func newTestRefresher(t *testing.T) (*editRefresher, string) {
 // TestOpenFailureBacksOffAndRetries: a failed open is retried after a delay
 // that doubles, up to a ceiling, and a success clears it.
 func TestOpenFailureBacksOffAndRetries(t *testing.T) {
+	parallelTest(t)
 	r, _ := newTestRefresher(t)
 	now := time.Unix(1_000_000, 0)
 	r.now = func() time.Time { return now }
@@ -70,6 +71,7 @@ func TestOpenFailureBacksOffAndRetries(t *testing.T) {
 // TestPendingSurvivesAFailedCheck: the trigger in reindex.pending is removed
 // only after a check that succeeded, and only if no newer trigger arrived.
 func TestPendingSurvivesAFailedCheck(t *testing.T) {
+	parallelTest(t)
 	r, root := newTestRefresher(t)
 	pending := filepath.Join(root, ".graphlume", "reindex.pending")
 	if err := os.WriteFile(pending, []byte("1\n"), 0o600); err != nil {

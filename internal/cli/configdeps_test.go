@@ -56,6 +56,7 @@ func main() {
 // structural — nothing upstream reads a value — and this asserts it at the only
 // place a user would ever see one.
 func TestConfigNeverPrintsAValue(t *testing.T) {
+	parallelTest(t)
 	root := m9Fixture(t)
 
 	for _, args := range [][]string{
@@ -75,6 +76,7 @@ func TestConfigNeverPrintsAValue(t *testing.T) {
 }
 
 func TestConfigReportsBothMismatches(t *testing.T) {
+	parallelTest(t)
 	root := m9Fixture(t)
 
 	out, err := run(t, root, "config", "--all")
@@ -99,6 +101,7 @@ func TestConfigReportsBothMismatches(t *testing.T) {
 // end-to-end run would report zero declared keys: the indexer returns early for a
 // file no tree-sitter grammar claims, and .env is exactly such a file.
 func TestConfigFilesAreAnalysedWithoutAGrammar(t *testing.T) {
+	parallelTest(t)
 	root := m9Fixture(t)
 
 	out, err := run(t, root, "config", "--all")
@@ -114,6 +117,7 @@ func TestConfigFilesAreAnalysedWithoutAGrammar(t *testing.T) {
 }
 
 func TestDepsFlagsTheUnimported(t *testing.T) {
+	parallelTest(t)
 	root := m9Fixture(t)
 
 	out, err := run(t, root, "deps")
@@ -141,6 +145,7 @@ func TestDepsFlagsTheUnimported(t *testing.T) {
 // TestDepsReportsNoVulnerabilityData. Spec §27 forbids inventing it, and an
 // embedded advisory list is exactly that.
 func TestDepsReportsNoVulnerabilityData(t *testing.T) {
+	parallelTest(t)
 	root := m9Fixture(t)
 	out, err := run(t, root, "deps", "--all")
 	if err != nil {
@@ -157,6 +162,7 @@ func TestDepsReportsNoVulnerabilityData(t *testing.T) {
 }
 
 func TestConfigAndDepsJSON(t *testing.T) {
+	parallelTest(t)
 	root := m9Fixture(t)
 	for _, tc := range []struct {
 		args []string
@@ -180,6 +186,7 @@ func TestConfigAndDepsJSON(t *testing.T) {
 }
 
 func TestConfigAndDepsExplainEmptyResults(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "a.go"),
 		[]byte("package main\nfunc main() {}\n"), 0o600); err != nil {
@@ -232,6 +239,7 @@ func writeFixture(t *testing.T, files map[string]string) string {
 // The first file is this tool's own configuration and the second is read by
 // Docker; no application code is ever going to read either.
 func TestConfigDoesNotCallToolAndComposeKeysUnread(t *testing.T) {
+	parallelTest(t)
 	root := writeFixture(t, map[string]string{
 		".graphlume.yml":        "project:\n  name: demo\nindex:\n  exclude:\n    - vendor\n",
 		"docker-compose.yml":    "services:\n  web:\n    image: nginx\n    restart: always\n",
@@ -268,6 +276,7 @@ func TestConfigDoesNotCallToolAndComposeKeysUnread(t *testing.T) {
 // when it matches no import the report must say "cannot tell", not
 // "not imported".
 func TestDepsMavenCoordinatesAreMatchedByGroupPrefix(t *testing.T) {
+	parallelTest(t)
 	root := writeFixture(t, map[string]string{
 		"pom.xml": `<project><dependencies>
 <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId><version>3.2.0</version></dependency>
