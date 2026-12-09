@@ -329,7 +329,9 @@ someone other than you.`,
 				Reader: io.NopCloser(newSessionFilter(os.Stdin, sess, g.Log())),
 				Writer: nopWriteCloser{sess.Writer()},
 			}
-			if err := srv.Run(ctx, transport); err != nil {
+			runCtx, stopWatch := exitWhenParentDies(ctx, parentPollInterval)
+			defer stopWatch()
+			if err := srv.Run(runCtx, transport); err != nil {
 				if errors.Is(err, context.Canceled) {
 					return nil
 				}
