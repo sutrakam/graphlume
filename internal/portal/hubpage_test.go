@@ -21,9 +21,9 @@ func TestPageForgetsKeptAnswersWhenTheServersRevisionMoves(t *testing.T) {
 	if note == "" || !strings.Contains(note, "kept.clear()") {
 		t.Fatalf("noteRevision does not empty kept:\n%s", note)
 	}
-	call := regexp.MustCompile(`(?s)async function call\(tool.*?\n\}`).FindString(js)
+	call := regexp.MustCompile(`(?s)async function callOnce\(tool.*?\n\}`).FindString(js)
 	if !strings.Contains(call, "noteRevision(res)") {
-		t.Fatal("call() does not pass its responses to noteRevision")
+		t.Fatal("callOnce() does not pass its responses to noteRevision")
 	}
 }
 

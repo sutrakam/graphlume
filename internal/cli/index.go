@@ -951,7 +951,27 @@ func updateProjectRegistry(ctx context.Context, repoRoot, projectName, dbPath, g
 	if err != nil {
 		return
 	}
+	// The root commit walks the whole history: read it once, at the first
+	// index, and reuse the recorded one after. The origin key is one config
+	// read and follows a changed remote.
+	origin, rootCommit := repoOriginKey(ctx, repoRoot), ""
+	if reg, err := multirepo.LoadGlobalRegistry(home); err == nil {
+		// The entry for this root exactly: one for an enclosing directory is
+		// another repository.
+		want := multirepo.CanonicalPath(repoRoot)
+		for _, p := range reg.Projects {
+			if multirepo.CanonicalPath(p.RootPath) == want {
+				rootCommit = p.RootCommit
+				break
+			}
+		}
+	}
+	if rootCommit == "" {
+		rootCommit = repoRootCommit(ctx, repoRoot)
+	}
 	_ = multirepo.RecordIndexed(ctx, home, multirepo.ProjectEntry{
+		Origin:        origin,
+		RootCommit:    rootCommit,
 		Name:          projectName,
 		RootPath:      repoRoot,
 		DBPath:        dbPath,

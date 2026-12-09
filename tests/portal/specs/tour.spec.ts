@@ -27,3 +27,27 @@ test.describe('tour: states', () => {
     await expect(sec.locator('ol.tour > li').first()).toBeVisible();
   });
 });
+
+// UA6: the guided tour on the Map moves the camera from one entry point to the next.
+test('UA6: the Map tour steps through the entry points and moves the camera to each', async ({ page }) => {
+  await open(page, 'map');
+  await page.getByRole('button', { name: 'Tour', exact: true }).click();
+  const guide = page.locator('.mp-guide');
+  await expect(guide).toContainText('Stop 1 of');
+  const canvas = page.locator('canvas.mp-canvas');
+  const live = page.locator('.mp-announce');
+  await expect(canvas).toHaveAttribute('data-tour-camera', /.+/);
+  const first = await canvas.getAttribute('data-tour-camera');
+  const firstTitle = (await guide.locator('.mp-guide-title').textContent()) || '';
+  const entry = firstTitle.replace(/^Stop \d+ of \d+: /, '').split(' · ')[0];
+  await expect(live).toContainText(entry);
+
+  await guide.getByRole('button', { name: 'Next' }).click();
+  await expect(guide).toContainText('Stop 2 of');
+  await expect(canvas).not.toHaveAttribute('data-tour-camera', first!);
+
+  await guide.getByRole('button', { name: 'Previous' }).click();
+  await expect(guide).toContainText('Stop 1 of');
+  await guide.getByRole('button', { name: 'Stop tour' }).click();
+  await expect(guide).toBeHidden();
+});

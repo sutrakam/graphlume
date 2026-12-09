@@ -38,6 +38,7 @@ var listenHostAllow = allowList{
 	"internal/cli.runHub":    "host is the --host flag, defaulted to 127.0.0.1 and refused unless isLoopbackAddr holds (ui.go RunE)",
 	"internal/cli.serveHTTP": "opts.Addr passed checkListenAddr just above: loopback, or --allow-remote said beyond this machine is intended",
 	"internal/cli.probeHub":  "binds the hub address only to see whether it is free and closes it at once; the address is the loopback host ui resolved",
+	"internal/cli.runView":   "the host is the constant 127.0.0.1; only the port (a validated 0..65535 flag) varies",
 }
 
 // listenAddrArg maps a binding function to the index of its address argument.

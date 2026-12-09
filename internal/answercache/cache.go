@@ -141,9 +141,27 @@ type answerCache struct {
 	flights  map[string]*flight
 	brief    map[string]briefAnswer // answers kept for a few seconds, by tool and arguments
 	recent   []warmCall             // most recent first, distinct
+	askedAt  map[warmCall]time.Time // when a person last asked each remembered call
 	rewarm   bool
 	warmBusy bool
+
+	// quiet is how long the revision must stay unchanged before the cache is
+	// warmed again; recentWindow is how recently a call must have been asked
+	// to be asked again; idleAfter is how long without any tool call makes the
+	// runtime idle, which is not warmed at all.
+	quiet, recentWindow, idleAfter time.Duration
+	changedAt, lastActive          time.Time
 }
+
+const (
+	// rewarmQuiet keeps an agent's burst of edits from re-asking everything
+	// after each one: the warm-up waits for the revision to settle.
+	rewarmQuiet = 30 * time.Second
+	// rewarmRecent limits the re-asked calls to those a person made lately.
+	rewarmRecent = 10 * time.Minute
+	// rewarmIdle leaves a runtime nobody is looking at alone.
+	rewarmIdle = 5 * time.Minute
+)
 
 // warmCall is one tool call the warm-up asks.
 type warmCall struct {
@@ -155,6 +173,9 @@ func newAnswerCache(api http.Handler, revision func(context.Context) string) *an
 	return &answerCache{
 		api: api, revision: revision, base: context.Background(),
 		entries: map[string]*cachedAnswer{}, flights: map[string]*flight{},
+		askedAt: map[warmCall]time.Time{},
+		quiet:   rewarmQuiet, recentWindow: rewarmRecent, idleAfter: rewarmIdle,
+		lastActive: time.Now(),
 	}
 }
 
@@ -219,6 +240,7 @@ func (c *answerCache) currentRevision(ctx context.Context) string {
 		c.flights = map[string]*flight{}
 		if changed {
 			c.rewarm = true
+			c.changedAt = time.Now()
 		}
 	}
 	c.mu.Unlock()
@@ -228,6 +250,11 @@ func (c *answerCache) currentRevision(ctx context.Context) string {
 // ServeHTTP answers a tool call from the cache when it can.
 func (c *answerCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name, isCall := strings.CutPrefix(r.URL.Path, APIPrefix+"/tools/")
+	if isCall {
+		c.mu.Lock()
+		c.lastActive = time.Now()
+		c.mu.Unlock()
+	}
 	if isCall && r.Method == http.MethodPost && briefTools[name] && !hasCredential(r) {
 		c.serveBrief(w, r, name)
 		return
@@ -424,6 +451,10 @@ func (c *answerCache) evictLocked() {
 func (c *answerCache) remember(call warmCall) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.askedAt == nil {
+		c.askedAt = map[warmCall]time.Time{}
+	}
+	c.askedAt[call] = time.Now()
 	for i, k := range c.recent {
 		if k == call {
 			if i == 0 {
@@ -438,8 +469,32 @@ func (c *answerCache) remember(call warmCall) {
 	copy(c.recent[1:], c.recent)
 	c.recent[0] = call
 	if len(c.recent) > maxRemembered {
+		delete(c.askedAt, c.recent[maxRemembered])
 		c.recent = c.recent[:maxRemembered]
 	}
+}
+
+// rewarmCallsLocked is what to ask after a revision change: the seed calls and
+// the calls a person made within recentWindow, without repeats.
+func (c *answerCache) rewarmCallsLocked(now time.Time) []warmCall {
+	seen := map[warmCall]bool{}
+	var calls []warmCall
+	for _, s := range c.seeds {
+		if args, ok := canonicalArgs([]byte(s.Args)); ok && cacheableTools[s.Tool] {
+			k := warmCall{Tool: s.Tool, Args: args}
+			if !seen[k] {
+				seen[k] = true
+				calls = append(calls, k)
+			}
+		}
+	}
+	for _, k := range c.recent {
+		if !seen[k] && now.Sub(c.askedAt[k]) <= c.recentWindow {
+			seen[k] = true
+			calls = append(calls, k)
+		}
+	}
+	return calls
 }
 
 // warm asks calls in the background, a few at a time, so that the first visit
@@ -489,12 +544,21 @@ func (c *answerCache) watch(ctx context.Context, interval time.Duration) {
 		}
 		c.currentRevision(ctx)
 		c.mu.Lock()
+		now := time.Now()
 		again := c.rewarm && !c.warmBusy
 		var calls []warmCall
+		if again && now.Sub(c.lastActive) > c.idleAfter {
+			// Nobody is using this runtime: leave it cold; the next visit
+			// computes what it needs.
+			c.rewarm, again = false, false
+		}
+		if again && now.Sub(c.changedAt) < c.quiet {
+			again = false // still changing; wait for it to settle
+		}
 		if again {
 			c.rewarm = false
 			c.warmBusy = true
-			calls = append(calls, c.recent...)
+			calls = c.rewarmCallsLocked(now)
 		}
 		c.mu.Unlock()
 		if again {

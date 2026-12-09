@@ -285,6 +285,7 @@ QUICK START:
 		newSystemCmd(g),
 		newWorkspaceCmd(g),
 		newUICmd(g),
+		newViewCmd(g),
 		newEnrichCmd(g),
 		newWhyCmd(g),
 		newLogsCmd(g),

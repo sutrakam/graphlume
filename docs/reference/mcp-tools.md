@@ -40,37 +40,37 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 
 | Tool | Profile | Parameters | What it does |
 |---|---|---|---|
-| `context` | minimal (default) | `task` (required), `cursor`, `expand`, `fresh`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand. |
+| `context` | minimal (default) | `task`, `count_only`, `cursor`, `expand`, `fresh`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand. |
 | `overview` | minimal (default) | none | Call this FIRST, before any other GraphLume tool. |
 | `search` | minimal (default) | `query` (required), `expand`, `limit`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
-| `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence`, `offset`, `within` | Locate a symbol's definition by name. |
+| `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence`, `offset`, `match`, `within` | Locate a symbol's definition by name. |
 | `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
-| `references` | minimal (default) | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
-| `callers` | minimal (default) | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
-| `tests` | standard | `symbol` (required), `cursor`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
-| `impact` | standard | `symbol`, `cursor`, `enumerate`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
+| `references` | minimal (default) | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
+| `callers` | minimal (default) | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
+| `tests` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
+| `impact` | standard | `symbol`, `count_only`, `cursor`, `enumerate`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
-| `rename` | standard | `name` (required), `new_name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | Plan a symbol rename. |
-| `endpoints` | standard | `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
-| `tables` | standard | `cursor`, `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
-| `config` | standard | `cursor`, `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
+| `rename` | standard | `name` (required), `new_name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | Plan a symbol rename. |
+| `endpoints` | standard | `count_only`, `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
+| `tables` | standard | `count_only`, `cursor`, `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
+| `config` | standard | `count_only`, `cursor`, `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
 | `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. |
 | `diff` | standard | `diff` (required) | Compress unified git diffs into structured, token-efficient representations. |
-| `plan` | standard | `symbol` (required), `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
-| `blindspots` | standard | `cursor`, `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
+| `plan` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
+| `blindspots` | standard | `count_only`, `cursor`, `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
 | `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
-| `changes` | full | `base` (required), `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
+| `changes` | full | `base` (required), `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
 | `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
-| `callees` | full | `name` (required), `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
-| `implementations` | full | `name` (required), `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
+| `callees` | full | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
+| `implementations` | full | `name` (required), `count_only`, `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
 | `trace` | full | `from` (required), `to` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `min_confidence`, `through`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
 | `deadcode` | full | `include_exported`, `include_test_only`, `limit`, `min_certainty`, `path` | List definitions that nothing in the index calls or references, graded by how far that can be trusted. |
 | `hotspots` | full | `commits`, `include_tests`, `limit`, `path` | Rank files by how often they change against how much code they hold, from recent git history, and list for each the files that are usually committed with it. |
 | `busfactor` | full | `commits`, `depth`, `files`, `limit`, `min_commits`, `months`, `offset`, `path` | Rank directories by how few people made their recent commits: bus factor, the largest contributor's share and how long ago they last changed it. |
 | `communities` | full | `limit`, `members`, `min_confidence`, `path` | Group files by how they refer to each other: one row per community, then its most-referenced files. |
 | `graph` | full | `query` (required), `limit` | Execute a guarded, read-only SQL query against the repository's code graph (tables: symbols, edges_v (edges with kind, confidence, source and evidence_file by name), files, file_edges, file_symbols, references, http_routes, data_access). |
-| `structure` | full | `depth`, `include_subfolders`, `limit`, `min_confidence`, `offset`, `owners`, `path` | Folder-level map of the repository: one row per folder with its files, definitions, how many relationships leave it and reach it from other folders, how much of its code a test reaches, who has recently changed it, and a relative risk grade, plus the relationships between folders by confidence tier. |
+| `structure` | full | `depth`, `include_subfolders`, `limit`, `min_confidence`, `offset`, `owners`, `path`, `top` | Folder-level map of the repository: one row per folder with its files, definitions, how many relationships leave it and reach it from other folders, how much of its code a test reaches, who has recently changed it, and a relative risk grade, plus the relationships between folders by confidence tier. |
 | `policy` | full | `base`, `head` | Check the repository's own policy rules against the change between two git revisions and the index: symbols a change puts at risk, new dependency cycles, architecture violations and API contract findings. |
 | `arch` | full | `crossings`, `min_confidence` | Check the code against the architecture the repository declares in .graphlume.yml: components, allowed dependencies, and every crossing and violation with the file and line that proves it. |
 | `deps` | full | `all` | List the dependencies the project declares in its manifests and how many indexed files import each. |
@@ -92,17 +92,18 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
 | `dependency` | full | `package` (required), `symbol` (required), `detail` | Look up a third-party dependency symbol's signature and documentation. |
 | `stacktrace` | full | `trace` (required) | Resolve a pasted stack trace: each frame owned (definition, declaration, tests), ambiguous (candidates), external or unmatched; the innermost owned frame of the root cause is the primary suspect. |
-| `estate` | full | `action` (required), `cursor`, `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
+| `estate` | full | `action` (required), `count_only`, `cursor`, `depth`, `limit`, `min_confidence`, `offset`, `path`, `symbol` | Ask across the repositories of a multi-repository estate: HTTP route links, shared tables and Go module links between members, and callers and impact of `member:symbol` across them. |
 
 ## Parameters
 
 ### `context`
 
-Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand (overview orients you in a repository; this plans a change). Give it the task in plain English and it returns the minimum set of files, symbols, tests and database tables the change actually touches, found by walking the call graph rather than by keyword matching. Every included item states why it is there, and notable near-misses are listed with the reason they were excluded. Using this instead of grepping the repository is the point of this server; prefer it over search and symbol when you are starting a change rather than looking up one known symbol. For a vague or plain-English task, pass 3-8 identifier names the code likely uses in expand.
+Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand (overview orients you in a repository; this plans a change). Give it the task in plain English and it returns the minimum set of files, symbols, tests and database tables the change actually touches, found by walking the call graph rather than by keyword matching. Every included item states why it is there, and notable near-misses are listed with the reason they were excluded. Using this instead of grepping the repository is the point of this server; prefer it over search and symbol when you are starting a change rather than looking up one known symbol. For a vague or plain-English task, pass 3-8 identifier names the code likely uses in expand. With no task it suggests up to 8 questions to start from, drawn from ambiguous references, central files, isolated symbols and loosely held communities.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `task` | string | yes | Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. |
+| `task` | string | no | Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. Omit it to get up to 8 suggested questions to start from. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `expand` | array | no | Up to 12 identifier names the code may use, e.g. ['capturePayment','settle']; weighted below the query's own words. |
 | `fresh` | boolean | no | Serve all source in full, even lines already sent this session (e.g. after compaction). |
@@ -213,6 +214,7 @@ Locate a symbol's definition by name. Faster and more precise than searching whe
 | `kind` | string | no | Optional filter: class, interface, function, method, field, constant, type_alias. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `match` | string | no | How the name is matched: exact (default), prefix (names that start with it) or fuzzy (prefix, substring and near-miss spellings, best first). |
 | `within` | string | no | Keep only definitions in this file or under this directory (e.g. 'src/'). |
 
 ### `definition`
@@ -236,6 +238,7 @@ Find where a symbol is used. Every result carries a confidence tier: 'exact' mea
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
@@ -251,6 +254,7 @@ Find the functions and methods that call a symbol — the callers, not merely th
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
@@ -266,6 +270,7 @@ Find the tests covering a symbol, and which signal found each one — a proven c
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `symbol` | string | yes | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
@@ -282,6 +287,7 @@ Before changing a symbol, find out what depends on it. Separates DIRECT callers 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `symbol` | string | no | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. Required unless mode is dry_run. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `enumerate` | boolean | no | List every direct site of the symbol at every confidence, in three buckets: compiler_proven (exact), review_required (high, medium) and low_confidence (low, never dropped), with a count per bucket. Paged by limit and offset. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
@@ -308,6 +314,7 @@ Plan a symbol rename. Returns the edit SITES — a file and a line each, with no
 |---|---|---|---|
 | `name` | string | yes | Symbol to rename. |
 | `new_name` | string | yes | The replacement identifier. Used only to render the plan; nothing is written. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
@@ -321,6 +328,7 @@ List the HTTP endpoints this service exposes, with the handler that serves each 
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `method` | string | no | Filter to one HTTP method, e.g. GET. Case-insensitive. |
 | `query` | string | no | Keep only endpoints whose method and path, or handler name, contain this text, e.g. '/orders'. Case-insensitive. |
@@ -336,6 +344,7 @@ Report which code reads and which code writes each database table, with per-tabl
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `table` | string | no | Filter to one table name. Case-insensitive. |
 | `query` | string | no | Keep only tables whose name contains this text, e.g. 'order'. Case-insensitive. |
@@ -349,6 +358,7 @@ Look up one configuration key by name: where it is declared and how many places 
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `key` | string | no | The configuration key to look up, e.g. DATABASE_URL. Omit it to list every key, a page at a time. |
 | `query` | string | no | Listing only: keep keys whose name contains this text. Case-insensitive. |
@@ -381,6 +391,7 @@ Generate an ordered change plan for a symbol: the direct callers the index bound
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `symbol` | string | yes | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
@@ -395,6 +406,7 @@ Audit the repository for code intelligence blindspots and hidden risks. Detects 
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `kind` | string | no | Keep one category, a page at a time: unresolved_call, untested_critical, unmapped_endpoint, orphan_table, missing_config or unparsed_file. Omit it for every category. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
@@ -422,6 +434,7 @@ Find out what a range of commits puts at risk: the symbols the change touched, e
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `base` | string | yes | The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `head` | string | no | The revision the change ends at. Default 'HEAD'. |
 | `kind` | string | no | Return only one list, to page through it with limit and offset: changed (the changed symbols), file (every changed file), reached (code that depends on the changes, tests excluded) or test (tests that reach them). Default: all lists together. |
@@ -458,6 +471,7 @@ List what a symbol calls: the definitions inside this repository that its body i
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
@@ -472,6 +486,7 @@ List a type's hierarchy in both directions: what implements or extends it, direc
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `direct_only` | boolean | no | Only direct subtypes. Default false: also those reached through other subtypes, direct ones first. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
@@ -632,6 +647,7 @@ Folder-level map of the repository, read from the index's per-file relationship 
 | `limit` | integer | no | Most folders to list. Default 200. |
 | `offset` | integer | no | Folders to skip, for the next page. Use next_offset from the previous answer. |
 | `owners` | boolean | no | Name who has recently changed each folder, from git history. Default true. False skips reading history. |
+| `top` | integer | no | Rollup: list the folders and files directly inside path, the heaviest N by definitions, and count the rest in one others row. Default 0: the folder view. A map level uses 36. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 
 Unlike the other tools, the structured answer is not the usual envelope. `text` is a table; `result` is:
@@ -1196,6 +1212,7 @@ Ask across the repositories of a multi-repository estate, the members named in i
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | string | yes | `links`: HTTP route links between members (an outbound call in one, the route it reaches in another), tables more than one member touches, and Go function and method calls into a module another member defines, with the version warnings for each importer and provider. `callers`: who calls `symbol`, in its own member and in the others. `impact`: what depends on `symbol` across members. |
+| `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `symbol` | string | no | For `callers` and `impact`: `member:name`, e.g. `lib:Do`, or `lib:Client.Send` for a method. |
 | `path` | string | no | For `callers` and `impact`: a file or directory in that member, to choose between definitions that share the name. |

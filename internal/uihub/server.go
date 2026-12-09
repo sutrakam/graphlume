@@ -1,6 +1,7 @@
 package uihub
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/portal"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
@@ -46,6 +48,12 @@ type Options struct {
 	// Enricher starts compiler enrichment from the page's Raise accuracy
 	// button; nil leaves that route answering 404.
 	Enricher Enricher
+	// Revision is the state token of one project's answers, read without
+	// opening a runtime (the page's freshness poll); nil falls back to the
+	// index file's size and modification time.
+	Revision func(ctx context.Context, p Project) string
+	// Stop ends the hub process; nil leaves POST /api/v1/hub/stop answering 404.
+	Stop func()
 }
 
 type server struct {
@@ -74,8 +82,10 @@ func Handler(o Options) http.Handler {
 	assets := portal.Assets()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/hub", s.health)
+	mux.HandleFunc("POST /api/v1/hub/stop", s.stop)
 	mux.HandleFunc("GET /login", s.login)
 	mux.HandleFunc("GET /api/v1/hub/projects", s.read(s.list))
+	mux.HandleFunc("GET /api/v1/hub/search", s.read(s.search))
 	mux.HandleFunc("POST /api/v1/hub/projects/{id}", s.attach)
 	mux.HandleFunc("DELETE /api/v1/hub/projects/{id}", s.detach)
 	mux.HandleFunc("GET /api/v1/hub/clean", s.read(s.cleanInventory))
@@ -90,7 +100,7 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("/p/{id}/", s.project(assets))
 	mux.HandleFunc("/{$}", s.root(assets))
 	mux.Handle("GET /{file}", assets)
-	return portal.Guard(s.withLogin(mux))
+	return portal.Guard(httpx.Gzip(s.withLogin(mux)))
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +113,7 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		"hub":          true,
 		"version":      s.Version,
 		"pid":          os.Getpid(),
+		"owner":        OwnerID(),
 		"address":      addr,
 		"home_project": s.HomeProject,
 		// Whether this request carries the hub token. The token itself is
@@ -110,7 +121,22 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		// token is what the writing routes check (see tokenOK).
 		"authorised": s.tokenOK(r),
 		"enrich":     s.Enricher != nil,
+		"can_stop":   s.Stop != nil,
 	})
+}
+
+// stop ends the hub on the page's request. It needs the hub token like every
+// write, answers first, and stops after the answer has been sent.
+func (s *server) stop(w http.ResponseWriter, r *http.Request) {
+	if !s.authorised(w, r) {
+		return
+	}
+	if s.Stop == nil {
+		writeErr(w, http.StatusNotFound, "this hub cannot be stopped from the page", nil)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"stopping": true, "version": s.Version})
+	go s.Stop()
 }
 
 func (s *server) list(w http.ResponseWriter, _ *http.Request) {
@@ -205,9 +231,40 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 				writeLoginNeeded(w)
 				return
 			}
+			if rest == "/api/v1/revision" && r.Method == http.MethodGet {
+				s.revision(w, r, id)
+				return
+			}
+			if rest == "/api/v1/events" && r.Method == http.MethodGet {
+				s.events(w, r, id)
+				return
+			}
+			if rest == "/api/v1/config" && r.Method == http.MethodGet {
+				s.settings(w, r, id)
+				return
+			}
+			if rest == "/api/v1/source" && r.Method == http.MethodGet {
+				s.source(w, r, id)
+				return
+			}
 			// The project's API answers with links under its own prefix, not
 			// the home project's /api/v1.
 			s.serveAPI(w, restapi.WithPrefix(r, "/p/"+url.PathEscape(id)), id, rest)
+			return
+		}
+		// Studio, under the project's own address. It is the project's runtime
+		// that answers (see the cli's runtime builder), so the session, the 409
+		// answers and the runtime pool are the API's own.
+		if rest == "/studio" {
+			http.Redirect(w, r, "/p/"+url.PathEscape(id)+"/studio/", http.StatusMovedPermanently)
+			return
+		}
+		if strings.HasPrefix(rest, "/studio/") {
+			if !s.authorisedRead(r) {
+				writeLoginNeeded(w)
+				return
+			}
+			s.serveAPI(w, restapi.WithPrefix(r, "/p/"+url.PathEscape(id)+"/studio"), id, rest)
 			return
 		}
 		// The page itself holds no data, so it is served for any ID: a
@@ -269,6 +326,12 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 	}
 	// The catalog's status is cached until the registry changes, so the
 	// directory is looked at again: a moved project is not "not indexed".
+	if p.Status == StatusUnreachable {
+		writeErr(w, http.StatusServiceUnavailable,
+			fmt.Sprintf("%s did not answer within %v (%s); is its disk or network mount reachable?", id, DefaultStatTimeout, p.Path),
+			map[string]any{"code": "unreachable", "project": id})
+		return
+	}
 	if p.Status == StatusPathMissing || !isDir(p.Path) {
 		writePathMissing(w, id, p.Path)
 		return

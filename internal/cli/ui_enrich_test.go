@@ -20,7 +20,7 @@ func TestHubEnricherStartsEnrichInTheProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := detachedCount()
-	already, err := hubEnricher{}.Start(root, filepath.Join(indexDir, "index.db"))
+	already, err := newHubEnricher(1, time.Hour).Start(root, filepath.Join(indexDir, "index.db"))
 	if err != nil || already {
 		t.Fatalf("Start = %v, %v; want a fresh start", already, err)
 	}
@@ -45,7 +45,7 @@ func TestHubEnricherAsksARunningEnricherAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := detachedCount()
-	already, err := hubEnricher{}.Start(root, filepath.Join(indexDir, "index.db"))
+	already, err := newHubEnricher(1, time.Hour).Start(root, filepath.Join(indexDir, "index.db"))
 	if err != nil || !already {
 		t.Fatalf("Start = %v, %v; want already running", already, err)
 	}
@@ -54,5 +54,42 @@ func TestHubEnricherAsksARunningEnricherAgain(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(enrich.Dir(indexDir), enrichRerun)); err != nil {
 		t.Errorf("the running enricher was not asked to run again: %v", err)
+	}
+}
+
+// TestEnrichQueuedAcrossProjects: the hub enriches one project at a time; a
+// second project waits, is reported queued, and starts once the first is done.
+func TestEnrichQueuedAcrossProjects(t *testing.T) {
+	mk := func() (string, string) {
+		root := t.TempDir()
+		dir := filepath.Join(root, IndexDir)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return root, dir
+	}
+	rootA, dirA := mk()
+	rootB, _ := mk()
+	e := newHubEnricher(1, time.Hour)
+	n := detachedCount()
+	if _, err := e.Start(rootA, filepath.Join(dirA, "index.db")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Start(rootB, filepath.Join(rootB, IndexDir, "index.db")); err != nil {
+		t.Fatal(err)
+	}
+	if got := detachedSince(n); len(got) != 1 {
+		t.Fatalf("starts = %v, want only the first project", got)
+	}
+	if !e.Queued(rootB) || e.Queued(rootA) {
+		t.Fatalf("queued: B=%v A=%v", e.Queued(rootB), e.Queued(rootA))
+	}
+	// A finishes; the next drain starts B.
+	if err := enrich.Save(dirA, enrich.State{PID: os.Getpid(), Phase: enrich.PhaseDone, Started: time.Now().Unix() + 1}); err != nil {
+		t.Fatal(err)
+	}
+	e.drain()
+	if got := detachedSince(n); len(got) != 2 || e.Queued(rootB) {
+		t.Fatalf("after A finished: starts %v, queued B=%v", got, e.Queued(rootB))
 	}
 }

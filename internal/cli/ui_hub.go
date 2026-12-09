@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -48,7 +49,7 @@ func hubHome() (string, error) {
 }
 
 func hubCatalog(home string) uihub.Catalog {
-	return uihub.Catalog{Home: home, IndexPath: projectIndexPath}
+	return uihub.Catalog{Home: home, IndexPath: projectIndexPath, Cache: uihub.NewStatCache(uihub.DefaultStatCacheTTL)}
 }
 
 // findByRoot is the registered project whose root is root.
@@ -243,12 +244,31 @@ func ensureAttached(ctx stdctx.Context, g *Global, home string) (uihub.Project, 
 	}
 	p, ok := findByRoot(ps, root)
 	if !ok {
+		// The same repository, moved: offer to keep its ID and attachment
+		// rather than register a second project.
+		if c := rebindCandidate(ctx, home, root); c != nil {
+			if stdinIsTerminal() {
+				_ = offerRebind(ctx, home, root, c, os.Stdin, os.Stderr)
+			} else {
+				_, _ = fmt.Fprintf(os.Stderr, "This repository looks like project %s, whose directory %s is gone: 'graphlume ui relocate %s %s' keeps its ID.\n",
+					c.ID, c.RootPath, uihub.ShellQuote(c.ID), uihub.ShellQuote(root))
+			}
+			if ps, err = cat.Load(); err != nil {
+				return uihub.Project{}, err
+			}
+			p, ok = findByRoot(ps, root)
+		}
+	}
+	if !ok {
+		origin, rc := repoIdentity(ctx, root)
 		if err := multirepo.RegisterProject(ctx, home, multirepo.ProjectEntry{
-			Name:     g.Config().ProjectName,
-			RootPath: root,
-			DBPath:   dbPath,
-			LockPath: filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
-			Mode:     "single_repo",
+			Name:       g.Config().ProjectName,
+			RootPath:   root,
+			DBPath:     dbPath,
+			LockPath:   filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
+			Mode:       "single_repo",
+			Origin:     origin,
+			RootCommit: rc,
 		}); err != nil {
 			return uihub.Project{}, fmt.Errorf("register %s: %w", root, err)
 		}
@@ -332,7 +352,7 @@ func portalRuntime(parent *Global) uihub.Builder {
 		cached := answercache.Cached(life, api, portalRevision(pg.DBPath(), pg.Config().RepoRoot), func(c stdctx.Context) {
 			srv.PrewarmIndex(c)
 		}, portalOpening)
-		return cached, func() {
+		return withStudio(cached, Version), func() {
 			stop()
 			_ = inv.Close()
 			closeServer()
@@ -366,14 +386,18 @@ type hubInfo struct {
 	PID         int    `json:"pid"`
 	Address     string `json:"address"`
 	HomeProject string `json:"home_project"`
+	// Owner is a hash of the uid the hub runs as. A hub that names another
+	// owner is not joined; one that names none is an older build, and is.
+	Owner string `json:"owner"`
 }
 
 type probeResult int
 
 const (
-	probeFree    probeResult = iota // nothing listens there
-	probeIsHub                      // a GraphLume hub answers
-	probeForeign                    // something else holds the port
+	probeFree       probeResult = iota // nothing listens there
+	probeIsHub                         // a GraphLume hub answers
+	probeForeign                       // something else holds the port
+	probeOtherOwner                    // a GraphLume hub of another user answers
 )
 
 var hubClient = &http.Client{
@@ -396,6 +420,9 @@ func probeHub(addr string) (hubInfo, probeResult) {
 			// it. The URL printed, and the token appended to it, go to the
 			// address that was asked, never to one the answer names.
 			info.Address = addr
+			if info.Owner != "" && info.Owner != uihub.OwnerID() {
+				return info, probeOtherOwner
+			}
 			return info, probeIsHub
 		}
 		return hubInfo{}, probeForeign
@@ -407,6 +434,10 @@ func probeHub(addr string) (hubInfo, probeResult) {
 	_ = ln.Close()
 	return hubInfo{}, probeFree
 }
+
+// hubPortAfterOtherOwner is the port a `ui` starts its own hub on when the
+// requested one is held by another user's hub: any free port.
+func hubPortAfterOtherOwner(uiOptions) int { return 0 }
 
 // findHub finds the hub `ui` should join. With a port, it is whatever answers
 // there. With port 0 (any port), it is the newest recorded portal that
@@ -763,4 +794,50 @@ func portalRevision(dbPath, repoRoot string) func(stdctx.Context) string {
 		}
 		return b.String()
 	}
+}
+
+// hubRevisions reads the freshness poll's token for hub projects: the same
+// one that keys a project's answer cache (portalRevision), read without
+// opening its runtime. A reader holds the repository open, so one is kept per
+// project ID: a relocated project's reader is replaced, and a detached one's
+// dropped (Forget), so readers never pile up for paths the hub no longer
+// serves.
+type hubRevisions struct {
+	cat     uihub.Catalog
+	mu      sync.Mutex
+	readers map[string]hubRevisionReader
+}
+
+type hubRevisionReader struct {
+	path string
+	read func(stdctx.Context) string
+}
+
+func newHubRevisions(cat uihub.Catalog) *hubRevisions {
+	return &hubRevisions{cat: cat, readers: map[string]hubRevisionReader{}}
+}
+
+// Read is p's revision token.
+func (h *hubRevisions) Read(ctx stdctx.Context, p uihub.Project) string {
+	h.mu.Lock()
+	rd, ok := h.readers[p.ID]
+	if !ok || rd.path != p.Path {
+		rd = hubRevisionReader{path: p.Path, read: portalRevision(h.cat.IndexPath(p.Path), p.Path)}
+		h.readers[p.ID] = rd
+	}
+	h.mu.Unlock()
+	return rd.read(ctx)
+}
+
+// Forget drops id's reader: the hub calls it when id is detached.
+func (h *hubRevisions) Forget(id string) {
+	h.mu.Lock()
+	delete(h.readers, id)
+	h.mu.Unlock()
+}
+
+func (h *hubRevisions) len() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.readers)
 }

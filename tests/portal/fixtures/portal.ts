@@ -9,7 +9,7 @@ export const test = base.extend({
   // Every page holds the hub's session cookie, as one opened from `graphlume
   // ui`'s link does: the hub trades the token in that link for the cookie.
   page: async ({ page }, use) => {
-    await page.context().addCookies([{ name: 'graphlume_hub', value: process.env.PORTAL_HUB_COOKIE ?? '', url: process.env.PORTAL_URL!, httpOnly: true, sameSite: 'Strict' }]);
+    await page.context().addCookies([{ name: 'graphlume_hub', value: process.env.PORTAL_HUB_COOKIE ?? '', domain: new URL(process.env.PORTAL_URL!).hostname, path: '/', httpOnly: true, sameSite: 'Strict' }]);
     await use(page);
   },
   // A script reads the hub with its token in the header, as the CLI does.

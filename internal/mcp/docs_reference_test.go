@@ -38,7 +38,7 @@ func TestToolReferenceMatchesTheServer(t *testing.T) {
 	type profile struct {
 		id    config.MCPProfile
 		label string
-		tools map[string]map[string]bool // tool -> argument names
+		tools map[string]map[string]bool // tool -> argument name -> required
 	}
 	profiles := []*profile{
 		{id: config.MCPMinimal, label: "minimal"},
@@ -62,12 +62,16 @@ func TestToolReferenceMatchesTheServer(t *testing.T) {
 			}
 			var schema struct {
 				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
 			}
 			if err := json.Unmarshal(raw, &schema); err != nil {
 				t.Fatal(err)
 			}
 			args := map[string]bool{}
 			for name := range schema.Properties {
+				args[name] = false
+			}
+			for _, name := range schema.Required {
 				args[name] = true
 			}
 			p.tools[tool.Name] = args
@@ -120,20 +124,23 @@ func TestToolReferenceMatchesTheServer(t *testing.T) {
 		if end := strings.Index(section, "\n## "); end >= 0 {
 			section = section[:end]
 		}
-		documented := map[string]bool{}
-		for _, m := range regexp.MustCompile("(?m)^\\| `([a-z_]+)` \\| [a-z/]+ \\| (?:yes|no) \\|").FindAllStringSubmatch(section, -1) {
-			documented[m[1]] = true
+		documented := map[string]bool{} // argument -> documented as required
+		for _, m := range regexp.MustCompile("(?m)^\\| `([a-z_]+)` \\| [a-z/]+ \\| (yes|no) \\|").FindAllStringSubmatch(section, -1) {
+			documented[m[1]] = m[2] == "yes"
 		}
-		for arg := range args {
-			if !documented[arg] {
+		for arg, required := range args {
+			req, ok := documented[arg]
+			if !ok {
 				t.Errorf("%s takes %q, which its section does not document", tool, arg)
+			} else if req != required {
+				t.Errorf("the page says %s argument %q is required=%v; the schema says required=%v", tool, arg, req, required)
 			}
 			if !strings.Contains(row[2], "`"+arg+"`") {
 				t.Errorf("%s takes %q, which its row in the tools table does not list", tool, arg)
 			}
 		}
 		for arg := range documented {
-			if !args[arg] {
+			if _, ok := args[arg]; !ok {
 				t.Errorf("the page documents %s argument %q, which the tool does not take", tool, arg)
 			}
 		}

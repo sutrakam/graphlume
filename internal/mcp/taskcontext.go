@@ -19,7 +19,7 @@ import (
 // gets the most care: this description is what decides whether an agent calls
 // it FIRST or falls back to grepping the repository.
 type taskContextArgs struct {
-	Task string `json:"task" jsonschema:"Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally."`
+	Task string `json:"task,omitempty" jsonschema:"Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. Omit it to get up to 8 suggested questions to start from."`
 
 	MaxFiles int `json:"max_files,omitempty" jsonschema:"Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow."`
 
@@ -67,9 +67,7 @@ func (s *Server) registerTaskContext(allowed map[string]bool) {
 
 func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, args taskContextArgs) (*sdk.CallToolResult, *Response, error) {
 	if strings.TrimSpace(args.Task) == "" {
-		return failWith("invalid_argument",
-			"Pass a non-empty task describing the change you intend to make, then call context again.",
-			"task must not be empty — describe the change you intend to make")
+		return s.suggestedQuestions(ctx, call)
 	}
 	minConf, err := parseTaskContextMinConfidence(args.MinConfidence)
 	if err != nil {

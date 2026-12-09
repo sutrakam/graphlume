@@ -228,3 +228,100 @@ func TestHumanAgeReadsLikeAPerson(t *testing.T) {
 		}
 	}
 }
+
+// A hub left running from before an upgrade serves the old build's pages and
+// answers: `ui` stops it and starts one of this build, naming both versions,
+// instead of printing a command for the person to run.
+func TestUIRestartsOlderHub(t *testing.T) {
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	was := Version
+	Version = "v1.2.0"
+	t.Cleanup(func() { Version = was })
+	proj := hubRepo(t, "hub-older")
+	addr := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "version": "v1.1.0", "pid": 4242})
+	signalled := stubHubProcesses(t, []procreg.Entry{{PID: 4242, Command: "ui", Addr: addr, Version: "v1.1.0"}}, nil,
+		func(int) error { return nil })
+	before := detachedCount()
+
+	out, err := runUICommand(t, proj, "--port", strconv.Itoa(portOf(t, addr)))
+	if err != nil {
+		t.Fatalf("ui: %v\n%s", err, out)
+	}
+	if !slices.Equal(*signalled, []int{4242}) {
+		t.Errorf("signalled %v; want the older hub 4242", *signalled)
+	}
+	if got := detachedCount() - before; got != 1 {
+		t.Errorf("%d hubs started; want one of this build", got)
+	}
+	if !strings.Contains(out, "v1.1.0") || !strings.Contains(out, "v1.2.0") || strings.Contains(out, "ui stop &&") {
+		t.Errorf("the restart is not reported by version:\n%s", out)
+	}
+
+	// The same version, a newer hub and a version that is not a release are left alone.
+	for _, v := range []string{"v1.2.0", "v1.3.0", "dev", ""} {
+		a := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "version": v, "pid": 4243})
+		*signalled = nil
+		if _, err := runUICommand(t, proj, "--port", strconv.Itoa(portOf(t, a))); err != nil {
+			t.Fatal(err)
+		}
+		if len(*signalled) != 0 {
+			t.Errorf("a hub at %q was stopped", v)
+		}
+	}
+
+	// An older hub the registry does not vouch for (another pid, or another
+	// address) is left running and joined.
+	for name, e := range map[string]procreg.Entry{
+		"pid not listed":  {PID: 9999, Command: "ui", Version: "v1.1.0"},
+		"address differs": {PID: 4244, Command: "ui", Addr: "127.0.0.1:1", Version: "v1.1.0"},
+		"not a portal":    {PID: 4244, Command: "serve", Version: "v1.1.0"},
+	} {
+		a := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "version": "v1.1.0", "pid": 4244})
+		if e.Addr == "" {
+			e.Addr = a
+		}
+		signalled := stubHubProcesses(t, []procreg.Entry{e}, nil, func(int) error { return nil })
+		before := detachedCount()
+		if _, err := runUICommand(t, proj, "--port", strconv.Itoa(portOf(t, a))); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(*signalled) != 0 || detachedCount() != before {
+			t.Errorf("%s: the hub was stopped or replaced (signalled %v)", name, *signalled)
+		}
+	}
+}
+
+func TestUIDoesNotJoinOtherUsersHub(t *testing.T) {
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	other := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "pid": 4300, "owner": "not-this-user"})
+	mine := hubAnswering(t, map[string]any{"name": "GraphLume", "hub": true, "pid": 4301, "owner": uihub.OwnerID()})
+
+	if _, res := probeHub(other); res != probeOtherOwner {
+		t.Errorf("a hub of another user: probe = %v, want probeOtherOwner", res)
+	}
+	if _, res := probeHub(mine); res != probeIsHub {
+		t.Errorf("this user's hub: probe = %v, want probeIsHub", res)
+	}
+
+	// Port 0 skips a recorded hub of another user.
+	done, err := procreg.Register(procreg.Entry{Command: "ui", Addr: other, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if _, res, _ := findHub("127.0.0.1", 0); res == probeIsHub {
+		t.Error("findHub on any port joined another user's hub")
+	}
+
+	// A named port held by another user's hub: ui starts its own hub on a free port.
+	was := hubStartWait
+	hubStartWait = 300 * time.Millisecond
+	t.Cleanup(func() { hubStartWait = was })
+	g := testGlobal(t, t.TempDir())
+	if _, err := spawnHub(g, t.TempDir(), uiOptions{Host: "127.0.0.1", Port: 0}); err == nil {
+		t.Error("spawnHub on any port joined another user's hub")
+	}
+	if got := hubPortAfterOtherOwner(uiOptions{Host: "127.0.0.1", Port: portOf(t, other)}); got != 0 {
+		t.Errorf("port after another user's hub = %d, want 0 (next free port)", got)
+	}
+}

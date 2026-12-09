@@ -33,11 +33,18 @@ that holds every attached index and serves each under `/p/<id>/`.
 
 ```
 GET  /p/<id>/…              the embedded page (portal.Assets), for any id
+GET  /p/<id>/api/v1/revision   answer-state token from stats and HEAD, opens no runtime; the page's freshness poll (session)
+GET  /p/<id>/api/v1/source?path&from&to   numbered lines of one file from the index's stored (redacted) text, never the working copy; opens no runtime (session)
 *    /p/<id>/api/v1/…       that project's runtime: the REST handler above (session)
 GET  /api/v1/hub            health: name, hub: true, version, pid, authorised (never the token)
 GET  /login?code=…          trades a one-time code for the session cookie
 GET  /api/v1/hub/projects   registry joined with hub.json, fresh each time (session)
+GET  /api/v1/hub/search?q&limit   the search tool asked of the attached projects, at most six at a time through the runtime pool and no more than the pool keeps open (open ones first; the rest are named with code not_searched), merged by reciprocal rank fusion (k=60); each project's count, truncated, index_status and notes, or its refusal code, under projects; truncated when any project's answer was or any project was not searched (session)
 POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
+POST /api/v1/hub/clean/plan             preview what a cleanup would remove (token required; 404 when cleanup is off)
+POST /api/v1/hub/clean/apply            remove what the preview listed (token required; 404 when cleanup is off)
+POST /api/v1/hub/projects/{id}/enrich   start that project's own `graphlume enrich` (token required; 404 when enrich is off)
+POST /api/v1/hub/stop                   answer 202, then end the hub process (token required; 404 when the hub cannot stop)
 *    /api/v1/…              the project the hub was started for (pre-hub URLs; session)
 ```
 
@@ -51,7 +58,7 @@ POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
   recently used closed first), close one idle for 15 minutes, never close
   one serving a request, and rebuild when the index file is replaced. The
   semantic model is shared between projects with the same consent.
-- **Writes** are only attach and detach, through
+- **Writes** are attach and detach, the cleanup plan and apply routes, and the enrich start; every one needs the hub token (a missing or wrong token answers `403`) and passes the same `portal.Guard` checks as a read. Attach and detach go through
   `multirepo.MutateHubState` under `hub.lock`, the same lock-and-rename the
   registry uses. The CLI's `ui attach` and `ui detach` use it too; the hub
   re-checks `hub.json` every two seconds and closes a detached project's
@@ -171,3 +178,7 @@ Content-Type: application/json
 - A handler that panics after its answer started has the response aborted rather than an error appended to a partial body.
 - The page keys the answers it keeps across pages on the `X-Graphlume-Revision` header of the server's answer cache (the index file, its write-ahead log, the project configuration and HEAD), so an incremental `graphlume index`, which keeps the index revision, still refreshes them.
 - Every other hub error keeps its current shape.
+
+## Studio under the hub
+
+The hub also serves Studio, read-only, at `/p/<id>/studio/`. It is the project's own runtime that answers (a second route inside the runtime handler), so Studio uses the hub's token and session cookie, the same 409 answers and the same runtime pool. Studio stays an unexported in-tree package; it is not part of the public export.
