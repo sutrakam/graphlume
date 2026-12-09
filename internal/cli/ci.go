@@ -189,7 +189,7 @@ output.`,
 	cmd.Flags().StringVar(&base, "base", "", "base git revision (default: origin/main, main, or master)")
 	cmd.Flags().StringVar(&head, "head", "HEAD", "head git revision of the PR")
 	cmd.Flags().StringVar(&format, "format", "markdown", "output format: 'markdown', 'sarif', or 'json'")
-	cmd.Flags().StringVar(&outPath, "out", "", "write report to file instead of stdout")
+	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write report to file instead of stdout")
 	cmd.Flags().BoolVar(&failOnViolations, "fail-on-violations", false, "fail with exit code 2 if architectural or error-severity policy violations are found")
 
 	return cmd

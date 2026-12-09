@@ -140,7 +140,7 @@ than no artifact. --allow-dirty overrides both and records "dirty": true.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&out, "out", "", "directory to write index.db and manifest.json into (required)")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "directory to write index.db and manifest.json into (required)")
 	cmd.Flags().BoolVar(&allowDirty, "allow-dirty", false,
 		"export even when the working tree has uncommitted changes or the index was built at another commit (recorded as dirty)")
 	return cmd

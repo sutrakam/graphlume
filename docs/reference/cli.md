@@ -1267,7 +1267,7 @@ version re-parses every file and rewrites them.
 | `--locks` | who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck |
 | `--engine` | run the v1 and v2 incremental engines (`index.incremental_engine`) on copies of the index and compare them |
 | `--enrich-log FILE` | with `--baseline`, the enrichment log to count lock waits in (default: `.graphlume/logs/enrich.log` when present) |
-| `-b`, `--bundle` | write the sanitized diagnostic bundle [`bundle`](#bundle) writes; `--bundle-out FILE` names the file |
+| `-b`, `--bundle` | write the sanitized diagnostic bundle [`bundle`](#bundle) writes; `--out FILE` (`-o`) names the file |
 | `--offline` | can this machine index this repository with full compiler proof and no network? `yes`, or `no` with each missing indexer, toolchain or dependency set and how to bring it (a pack from `indexers bundle --platform`, or the full edition). A forbidden download does not make the answer yes. Reads files, sends nothing |
 
 `--resolution-precision` needs a run holding both heuristic and compiler edges,
@@ -1360,9 +1360,16 @@ MCP equivalent: `blindspots`. There is no `graphlume missed` command; this is it
 
 ### `bundle`
 
-**Answers:** what do I attach to a bug report? It writes environment
-diagnostics, index health checks and parse statistics to one sanitized JSON
-file, with no source code, secrets or tokens.
+**Answers:** what do I attach to a bug report? It writes one sanitized JSON
+file holding every check `doctor` runs (with the graph's invariants verified),
+the index's state, the last 200 lines of each `.graphlume/logs/*.log` and of
+`~/.graphlume/hub.log`, the GraphLume processes running on this project (`ps`),
+the indexer plan (`indexers list`), the Git hooks (`hooks status`), the
+effective configuration, the open-file limit, free disk and the file system
+type. It holds no source code, secrets or tokens: credential-named settings
+are removed and every log line and setting is redacted. It names no path on
+this machine either: the home folder reads `~`, the repository `<repo>`, the
+user configuration folder `<config>`, and the project name is a hash.
 
 | Flag | Effect |
 |---|---|
@@ -1403,6 +1410,58 @@ graphlume dev (commit none, built unknown, darwin/amd64)
 
 `--json` (also `graphlume --version --json`) prints `version`, `commit`,
 `build_time`, `go_os` and `go_arch`.
+
+`--check` also looks up the latest release (one request, recorded in the
+network ledger) and says whether `graphlume upgrade`, or the package manager
+that installed this binary, has a newer one. `GRAPHLUME_OFFLINE=1` or a
+restriction that forbids downloads skips the lookup, says what skipped it, and
+exits 0. Under `--json` the answer gains an `update` object (`current`,
+`latest`, `skipped`, `package_manager`, `command`, `up_to_date`).
+
+```
+$ graphlume version --check
+graphlume v1.1.0 (commit 1a2b3c4, built 2026-12-07T10:00:00Z, darwin/arm64)
+latest release v1.2.0; run 'graphlume upgrade'
+```
+
+---
+
+### `upgrade`
+
+**Answers:** replace this binary with the latest release, checked the way
+`install.sh` checks it.
+
+The latest release is read from the redirect the release page answers for
+`releases/latest` (no API call, so no API rate limit). The archive for this OS
+and CPU (`.tar.xz`, a `.tar.gz` for releases before 1.1.0, `.zip` on Windows)
+must match its line in the release's `SHA256SUMS`. When `cosign` is on `PATH`
+the signature on `SHA256SUMS` is verified against the release workflow's
+identity for the tag, and one that does not verify stops the upgrade. The new
+binary is written beside the old one and renamed over it, so an interrupted
+upgrade leaves the old one working; on Windows the running binary is renamed to
+`graphlume.exe.old` first (removed by the next upgrade).
+
+A binary a package manager installed is not replaced: `upgrade` prints the
+manager's command (`brew upgrade graphlume`, `scoop update graphlume`,
+`winget upgrade graphlume`) and sends no request. `GRAPHLUME_OFFLINE=1` or a
+restriction that forbids downloads refuses the upgrade before any request
+(`refused`). Every request is recorded in `~/.graphlume/network.jsonl`.
+
+| Flag | Effect |
+|---|---|
+| `--version TAG` | install this release (such as `v1.1.0`) instead of the latest, including an older one |
+| `--require-signature` | refuse unless the signature on `SHA256SUMS` was verified (needs `cosign`) |
+
+```
+$ graphlume upgrade
+graphlume v1.1.0 → v1.2.0 at /usr/local/bin/graphlume
+  graphlume_v1.2.0_darwin_arm64.tar.xz: sha256 9f2c… matches SHA256SUMS
+  signature on SHA256SUMS: verified with cosign (…/release.yml@refs/tags/v1.2.0)
+```
+
+`--json` prints the report: `current`, `latest`, `binary`, `archive`,
+`sha256`, `signature`, `up_to_date`, `upgraded`, and `package_manager` and
+`command` for a package manager's install.
 
 ---
 
@@ -1529,9 +1588,12 @@ named `<to>`: its kind, its confidence, its source (compiler or heuristic, with
 the rule) and the `file:line` that justifies it. No edge means unresolved, not
 proof of no call.
 
-`graphlume logs [enrich|auto-index] [-n N] [--follow]` prints the end of a log
-under `.graphlume/logs`: `-n`, `--lines` is how many lines from the end
-(default 50), and `-f`, `--follow` keeps printing new lines until Ctrl-C.
+`graphlume logs [enrich|auto-index|hub|network] [-n N] [--follow]` prints the end
+of a log under `.graphlume/logs`; `hub` is the portal's `~/.graphlume/hub.log`
+and `network` the network ledger `~/.graphlume/network.jsonl`. `-n`, `--limit`
+is how many lines from the end (default 50), and `-f`, `--follow` keeps printing
+new lines until Ctrl-C; when the log does not exist yet, it waits for it to
+appear.
 
 ### `--trace-file`
 
@@ -1568,6 +1630,13 @@ are touched, and the command never stops itself.
 `graphlume reload [pid]` makes a running `serve --tokens-file` server read its
 tokens file again without dropping a connection (SIGHUP on Unix; a Windows server reads the file again within 5 seconds of a change).
 Nothing else needs a reload: a server reads the index afresh for each answer.
+
+`graphlume ps profile <pid> --kind heap|goroutine|cpu [--seconds N]` takes a Go
+profile of one of those processes (`cpu` samples for `--seconds`, default 30).
+The request goes through a control file beside the registry entry, which only
+this user can write, so no network listener is opened and another user's
+process is refused. The target writes the profile to its project's
+`.graphlume/profiles/`; read it with `go tool pprof`.
 
 ### `indexers`
 
@@ -1807,7 +1876,7 @@ the same index twice is a no-op.
 | Flag | Effect |
 |---|---|
 | `--path-prefix <dir>` | repo-relative directory the index's documents hang off, when the index records absolute build-container paths |
-| `--max-bytes N` | cap the index size in bytes (0 = default, negative = no cap) |
+| `--max-bytes N` | cap the index size in bytes (default 8 GiB; `0` or `off` = no cap; a negative number is refused) |
 
 Order matters: index, resolve, then import.
 
@@ -2897,7 +2966,7 @@ was indexed before the edit. Run `graphlume index` afterwards to refresh it.
 | `--path <substr>` | substring of the defining file's path, when several definitions share the name |
 | `--max-sites N` | refuse renames with more references than this (default 2000) |
 | `--no-build` | with `--apply`, do not build the changed Go packages after writing; the rename is then checked by parsing only |
-| `--contract-out FILE` | where to write the rename's task contract (default `.graphlume/rename-contract.json`) |
+| `-o`, `--out FILE` | where to write the rename's task contract (default `.graphlume/rename-contract.json`) |
 | global `--json` | machine-readable report, including `leftovers` |
 
 | Exit | Meaning |
@@ -4025,18 +4094,37 @@ graphlume workspace links orders --upstream
 | `--limit N` (`links`) | most links printed (default 50) |
 
 `graphlume workspace list` prints every project registered on this machine
-(the registry `init` writes to), with its mode, whether it is indexed and its
-root; it takes no flags beyond the global ones. `graphlume workspace detect`
-says what shape the project root has: one repository, an explicit
-`.graphlume/workspace.yaml`, a directory of independent repositories, or a
-monorepo of services.
+(the registry `init` writes to); it takes no flags beyond the global ones. Each
+row shows:
+
+- `MODE`: the project's mode.
+- `STATUS`: `indexed`, `not indexed`, or `missing` when the project folder no
+  longer exists on disk.
+- `SIZE`: the size of the project's `.graphlume` directory (`-` when the
+  folder is missing).
+- `LAST INDEXED`: the date of the last index run (`-` if never).
+- `RUNNING`: GraphLume commands currently running in that project, comma
+  separated, or `-` for none. `serve` and `ui` show as `serving`, `watch` shows
+  as `watched`, and any other command (for example `enrich`) shows under its
+  own name.
+- `ROOT PATH`: the project root.
+
+`graphlume workspace prune` drops every registry entry whose project folder no
+longer exists (the `missing` rows above); a folder that cannot be read for
+another reason is kept, and nothing on disk is deleted. `--dry-run` lists what
+would be dropped and changes nothing; `--json` reports `dry_run` and `pruned`.
+
+`graphlume workspace detect` says what shape the project root has: one
+repository, an explicit `.graphlume/workspace.yaml`, a directory of
+independent repositories, or a monorepo of services.
 
 ```
 $ graphlume workspace list
-Registered Projects (1):
+Registered Projects (2):
 
-  ID  MODE         STATUS   ROOT PATH
-  fx  single_repo  indexed  /home/me/src/fx
+  ID   MODE         STATUS   SIZE     LAST INDEXED  RUNNING          ROOT PATH
+  fx   single_repo  indexed  12.4 MiB 2026-11-21    serving,watched  /home/me/src/fx
+  old  single_repo  missing  -        2026-11-20    -                /home/me/src/old
 ```
 
 Every contract is a heuristic (confidence `medium`, never `exact`). A link is
@@ -4806,6 +4894,28 @@ ignored, and the file is read at start and again on `graphlume reload` (SIGHUP o
 file stops the server at start; on a reload it leaves the tokens as they were. Running it behind a reverse proxy, and what
 shared mode does not do (no SSO, no per-repository permissions, no user
 directory): [sharing one index with a team](../guides/protocols.md#sharing-one-index-with-a-team).
+
+### `serve list-tokens` and `serve revoke-token`
+
+**Answers:** which named tokens a tokens file holds, and removes one.
+`list-tokens` shows each token's name, role, profile, tool allow-list and
+expiry (and whether it has expired); never a token or a hash.
+`revoke-token NAME` deletes that entry and leaves every other line and comment
+as it was; an unknown name is an error and changes nothing.
+
+| Flag | Effect |
+|---|---|
+| `--tokens-file FILE` | required. The tokens file to read or change |
+
+```bash
+graphlume serve list-tokens --tokens-file team-tokens.jsonl
+graphlume serve revoke-token ci --tokens-file team-tokens.jsonl
+```
+
+`--json` prints `{tokens_file, tokens}` for `list-tokens` and
+`{name, tokens_file, revoked, remaining}` for `revoke-token`. A running server
+keeps accepting a revoked token until it restarts or reloads
+(`graphlume reload`).
 
 ### `ui`
 

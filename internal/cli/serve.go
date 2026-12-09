@@ -368,6 +368,7 @@ someone other than you.`,
 	cmd.Flags().StringVar(&estateFile, "estate", "",
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
 	cmd.AddCommand(newServeCreateTokenCmd(g))
+	cmd.AddCommand(newServeListTokensCmd(g), newServeRevokeTokenCmd(g))
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }

@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +27,7 @@ contracts that link services to each other ('sync' and 'links').`,
 
 	cmd.AddCommand(newWorkspaceDetectCmd(g))
 	cmd.AddCommand(newWorkspaceListCmd(g))
+	cmd.AddCommand(newWorkspacePruneCmd(g))
 	cmd.AddCommand(newWorkspaceSyncCmd(g))
 	cmd.AddCommand(newWorkspaceLinksCmd(g))
 	// Persistent so `sync` and `links` cannot disagree about which database a
@@ -106,20 +109,134 @@ func newWorkspaceListCmd(g *Global) *cobra.Command {
 			}
 
 			_, _ = fmt.Fprintf(out, "Registered Projects (%d):\n\n", len(reg.Projects))
+			running := runningCommandsByRoot()
 			w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(w, "  ID\tMODE\tSTATUS\tROOT PATH")
+			_, _ = fmt.Fprintln(w, "  ID\tMODE\tSTATUS\tSIZE\tLAST INDEXED\tRUNNING\tROOT PATH")
 			for _, p := range reg.Projects {
-				status := "indexed"
+				status, size := "indexed", "-"
 				if p.LastIndexedAt == "" {
 					status = "not indexed"
+				}
+				if _, err := os.Stat(p.RootPath); err != nil && errors.Is(err, fs.ErrNotExist) {
+					status = "missing"
+				} else {
+					size = humanBytes(dirSize(filepath.Join(p.RootPath, IndexDir)))
+				}
+				last := "-"
+				if len(p.LastIndexedAt) >= 10 {
+					last = p.LastIndexedAt[:10]
+				}
+				active := "-"
+				if cmds := running[multirepo.CanonicalPath(p.RootPath)]; len(cmds) > 0 {
+					for i, c := range cmds {
+						if c == "serve" || c == "ui" {
+							cmds[i] = "serving"
+						} else if c == "watch" {
+							cmds[i] = "watched"
+						}
+					}
+					active = strings.Join(cmds, ",")
 				}
 				cleanPath := p.RootPath
 				if rel, err := filepath.Rel(home, p.RootPath); err == nil && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, "..") {
 					cleanPath = "~/" + rel
 				}
-				_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", p.ID, p.Mode, status, cleanPath)
+				_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.ID, p.Mode, status, size, last, active, cleanPath)
 			}
 			return w.Flush()
 		},
 	}
+}
+
+func newWorkspacePruneCmd(g *Global) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "prune",
+		Short: "Drop registry entries whose project folder no longer exists",
+		Long: `Removes every project from ~/.graphlume/registry.json whose folder is gone
+(the ones 'workspace list' shows as missing). A folder that cannot be read for
+another reason, such as a permission error, is kept. Nothing on disk is deleted.
+With --dry-run it only lists what would be dropped.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("resolve user home: %w", err)
+			}
+			dry, _ := cmd.Flags().GetBool("dry-run")
+			var dropped []multirepo.ProjectEntry
+			isGone := func(p multirepo.ProjectEntry) bool {
+				_, err := os.Stat(p.RootPath)
+				return err != nil && errors.Is(err, fs.ErrNotExist)
+			}
+			if dry {
+				reg, err := multirepo.LoadGlobalRegistry(home)
+				if err != nil {
+					return err
+				}
+				for _, p := range reg.Projects {
+					if isGone(p) {
+						dropped = append(dropped, p)
+					}
+				}
+			} else {
+				err := multirepo.MutateGlobalRegistry(cmd.Context(), home, func(reg *multirepo.GlobalRegistry) error {
+					kept := make([]multirepo.ProjectEntry, 0, len(reg.Projects))
+					for _, p := range reg.Projects {
+						if isGone(p) {
+							dropped = append(dropped, p)
+						} else {
+							kept = append(kept, p)
+						}
+					}
+					reg.Projects = kept
+					return nil
+				})
+				if err != nil {
+					return err
+				}
+			}
+
+			out := cmd.OutOrStdout()
+			if g.JSON {
+				if dropped == nil {
+					dropped = []multirepo.ProjectEntry{}
+				}
+				return emitJSON(out, map[string]any{"dry_run": dry, "pruned": dropped})
+			}
+			if len(dropped) == 0 {
+				_, _ = fmt.Fprintln(out, "Nothing to prune: every registered project folder exists.")
+				return nil
+			}
+			verb := "Pruned"
+			if dry {
+				verb = "Would prune"
+			}
+			_, _ = fmt.Fprintf(out, "%s %d project(s) whose folder is gone:\n", verb, len(dropped))
+			for _, p := range dropped {
+				_, _ = fmt.Fprintf(out, "  %s\t%s\n", p.ID, p.RootPath)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().Bool("dry-run", false, "list the entries that would be dropped without changing the registry")
+	return cmd
+}
+
+// runningCommandsByRoot maps each canonical project root to the GraphLume
+// commands (serve, watch, ui, enrich) running in it.
+func runningCommandsByRoot() map[string][]string {
+	out := map[string][]string{}
+	entries, err := projectProcesses()
+	if err != nil {
+		return out
+	}
+	self := os.Getpid()
+	for _, e := range entries {
+		if e.Project == "" || e.PID <= 0 || e.PID == self {
+			continue
+		}
+		root := multirepo.CanonicalPath(e.Project)
+		out[root] = append(out[root], e.Command)
+	}
+	return out
 }

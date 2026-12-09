@@ -59,7 +59,7 @@ service's side (for example --key 'GET /api/orders').`,
 	}
 	cmd.Flags().Bool("upstream", false, "show the members that depend on this service instead of what it depends on")
 	cmd.Flags().String("key", "", "only links whose contract key on this service's side equals this")
-	cmd.Flags().Int("limit", 50, "most links to print")
+	cmd.Flags().IntP("limit", "n", 50, "most links to print")
 	return cmd
 }
 

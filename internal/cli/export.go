@@ -89,7 +89,7 @@ a good artifact with a truncated one.`,
 
 	f := cmd.Flags()
 	f.StringVar(&opts.Format, "format", "", fmt.Sprintf("output format (%s)", formatList()))
-	f.StringVar(&opts.Out, "out", "", "write to this file instead of stdout")
+	f.StringVarP(&opts.Out, "out", "o", "", "write to this file instead of stdout")
 	f.StringVar(&opts.MinConfidence, "min-confidence", string(model.ConfidenceLow),
 		"confidence floor for exported facts (exact|high|medium|low)")
 	f.BoolVar(&opts.IncludeSecretPaths, "include-secret-paths", false,

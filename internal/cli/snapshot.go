@@ -86,7 +86,7 @@ an index built at another commit; --allow-dirty overrides both and records
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&out, "out", "", "file to write (default .graphlume/"+defaultSnapshotName+")")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "file to write (default .graphlume/"+defaultSnapshotName+")")
 	cmd.Flags().BoolVar(&allowDirty, "allow-dirty", false,
 		"pack even when the working tree has uncommitted changes or the index was built at another commit (recorded as dirty)")
 	return cmd

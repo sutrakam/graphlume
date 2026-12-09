@@ -33,7 +33,7 @@ func addListPageFlags(cmd *cobra.Command) {
 		cmd.Annotations = map[string]string{}
 	}
 	cmd.Annotations[limitZeroMeansAll] = "true"
-	cmd.Flags().Int("limit", defaultListLimit, "rows to return; 0 returns every row")
+	cmd.Flags().IntP("limit", "n", defaultListLimit, "rows to return; 0 returns every row")
 	cmd.Flags().Int("offset", 0, "rows to skip; the output names the next page's offset")
 }
 

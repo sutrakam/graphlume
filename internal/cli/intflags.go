@@ -10,7 +10,7 @@ import (
 
 // intFlagOwnRange marks an integer flag whose command checks the value
 // itself (a range such as 1 to 50, a port) or for which a negative number
-// means something (scip import --max-bytes: negative is no cap).
+// means something (a negative number is a valid value).
 const intFlagOwnRange = -1 << 31
 
 // intFlagMinimum is the smallest value each integer count, size, depth or
@@ -61,7 +61,6 @@ var intFlagMinimum = map[string]int{
 	"graphlume prompt --timeout-ms":        intFlagOwnRange,
 	"graphlume rename --max-sites":         0,
 	"graphlume report pr --max-rows":       0,
-	"graphlume scip import --max-bytes":    intFlagOwnRange,
 	"graphlume scip pull --lookback":       0,
 	"graphlume scope --max-files":          intFlagOwnRange,
 	"graphlume stats --days":               0,

@@ -150,7 +150,8 @@ build and test.`,
 	cmd.Flags().StringVar(&o.Path, "path", "", "substring of the defining file's path, when several definitions share the name")
 	cmd.Flags().BoolVar(&o.Apply, "apply", false, "write the edits (default is a dry run)")
 	cmd.Flags().BoolVar(&o.NoBuild, "no-build", false, "with --apply, do not build the changed Go packages after writing (the rename is then checked by parsing only)")
-	cmd.Flags().StringVar(&o.ContractOut, "contract-out", "", "where to write the rename's task contract (default .graphlume/rename-contract.json)")
+	cmd.Flags().StringVarP(&o.ContractOut, "out", "o", "", "where to write the rename's task contract (default .graphlume/rename-contract.json)")
+	addDeprecatedFlagAlias(cmd, "contract-out", "out")
 	cmd.Flags().IntVar(&o.MaxSites, "max-sites", 0, "refuse renames with more references than this (0 = default 2000)")
 	return cmd
 }

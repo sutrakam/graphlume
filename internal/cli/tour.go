@@ -416,7 +416,7 @@ same every run. Every line is a relationship the index holds at or above
 			return nil
 		},
 	}
-	cmd.Flags().IntVar(&opts.Stops, "limit", 8, "maximum entry points to show")
+	cmd.Flags().IntVarP(&opts.Stops, "limit", "n", 8, "maximum entry points to show")
 	cmd.Flags().IntVar(&opts.Depth, "depth", 2, "how many calls deep to follow from each entry point")
 	cmd.Flags().IntVar(&opts.Width, "width", 5, "most callees to follow from each symbol")
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "high", "lowest confidence to follow: exact, high, medium, low")

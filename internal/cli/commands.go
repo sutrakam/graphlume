@@ -1271,136 +1271,10 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 				writeIndexSize(cmd.OutOrStdout(), s)
 				return nil
 			}
-			ctx := cmd.Context()
-			cfg := g.Config()
-			var checks []check
-
-			checks = append(checks, check{
-				Name: "go runtime", Status: "ok",
-				Detail: fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
-			})
-			checks = append(checks, networkTrustCheck())
-			if root := cfg.RepoRoot; root != "" {
-				checks = append(checks, stagedFilesCheck(root))
-			}
-			if g.configErr != nil {
-				checks = append(checks, check{Name: "configuration", Status: "fail", Detail: g.configErr.Error(),
-					Remedy: "fix the file named above; every command but status, doctor and policy explain refuses to run until it reads"})
-			}
-
-			// SQLite + FTS5. Search is unusable without FTS5, and modernc does
-			// not document that it ships it, so this is a real check.
-			mem, err := store.Open(ctx, store.Options{})
+			checks, prec, err := doctorChecks(cmd, g, doctorOptions{verifyIndex: verifyIndex, precision: precision, vacuum: vacuum})
 			if err != nil {
-				checks = append(checks, check{Name: "sqlite", Status: "fail", Detail: err.Error()})
-			} else {
-				var ver string
-				_ = mem.QueryRowContext(ctx, "SELECT sqlite_version()").Scan(&ver)
-				checks = append(checks, check{Name: "sqlite", Status: "ok", Detail: ver})
-				if err := store.VerifyFTS5(ctx, mem.DB); err != nil {
-					checks = append(checks, check{Name: "fts5", Status: "fail", Detail: err.Error()})
-				} else {
-					checks = append(checks, check{Name: "fts5", Status: "ok", Detail: "ENABLE_FTS5 present"})
-				}
-				_ = mem.Close()
+				return err
 			}
-
-			// Where the index lives. SQLite's WAL is unsafe on a network file
-			// system (see store.NetworkFileSystem).
-			if fsName, network := store.NetworkFileSystem(filepath.Dir(g.DBPath())); network {
-				checks = append(checks, check{Name: "index location", Status: "warn",
-					Detail: "on a network file system (" + fsName + "): two machines, or a container and its host, using this index can corrupt it; keep the project on a local disk"})
-			}
-
-			// Config provenance. Worth surfacing: it tells the user which
-			// settings could have come from the repository.
-			userPath, _ := config.UserConfigPath()
-			ucStatus, ucDetail := "ok", "using defaults (no user config)"
-			if cfg.UserConfigPresent {
-				ucDetail = userPath
-			} else if userPath != "" {
-				ucDetail = fmt.Sprintf("absent (%s) — using defaults", userPath)
-			}
-			checks = append(checks, check{Name: "user config", Status: ucStatus, Detail: ucDetail})
-
-			repoCfg := cfg.RepoConfigFile
-			if repoCfg == "" {
-				repoCfg = filepath.Join(cfg.RepoRoot, config.RepoConfigName)
-			}
-			rcDetail := "none"
-			if _, err := os.Stat(repoCfg); err == nil {
-				rcDetail = repoCfg + " (indexing settings only; cannot grant execution)"
-			}
-			checks = append(checks, check{Name: "repo config", Status: "ok", Detail: rcDetail})
-			checks = append(checks, policyChecks(cfg)...)
-			if c, ok := repoBuildConsentCheck(cfg); ok {
-				checks = append(checks, c)
-			}
-			checks = append(checks, semanticModelCheck(cfg))
-			if c, ok := auditRedactionCheck(cfg); ok {
-				checks = append(checks, c)
-			}
-			checks = append(checks, depsDoctorCheck(ctx, cfg))
-			if home, err := os.UserHomeDir(); err == nil {
-				checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)
-			}
-			checks = append(checks, gitHooksDoctorChecks(cfg.RepoRoot)...)
-
-			// Index presence.
-			var prec *precisionReport
-			dbPath := g.DBPath()
-			if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-				checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent",
-					Remedy: "run 'graphlume init'"})
-			} else {
-				if bad := indexHealthCheck(cmd, dbPath); bad != nil {
-					// A file that cannot be read, or was made by a newer
-					// build, has nothing further to examine.
-					checks = append(checks, *bad)
-					return renderDoctor(cmd, g, checks, nil, strict)
-				}
-				checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
-				checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
-				checks = append(checks, parserPanicCheck(cmd, dbPath))
-				checks = append(checks, parseChecks(cmd, dbPath)...)
-				if verifyIndex {
-					stop := busy(cmd.OutOrStdout(), g, "Verifying the graph's invariants")
-					checks = append(checks, verifyGraph(cmd, dbPath)...)
-					stop()
-				}
-				if precision {
-					stop := busy(cmd.OutOrStdout(), g, "Measuring precision")
-					prec, err = collectPrecision(cmd, dbPath)
-					stop()
-					if err != nil {
-						return err
-					}
-				}
-				if vacuum {
-					checks = append(checks, compactIndex(ctx, cmd, g, dbPath)...)
-				} else {
-					dbRO, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
-					if err == nil {
-						free, ferr := store.ReadFreeSpace(ctx, dbRO)
-						_ = dbRO.Close()
-						// An index whose writes reclaim free space by themselves
-						// needs no advice: below the thresholds the pages are
-						// left for the next write to reuse.
-						automatic := g.Config().AutoCompact && free.Reclaimable()
-						if freelist := free.FreePages; ferr == nil && !automatic && freelist > 0 {
-							fragBytes := free.FreeBytes()
-							if fragBytes > 2<<20 {
-								checks = append(checks, check{
-									Name:   "storage",
-									Status: "warn",
-									Detail: fmt.Sprintf("%s in %d freelist pages — run 'graphlume index compact' to reclaim", humanBytes(fragBytes), freelist),
-								})
-							}
-						}
-					}
-				}
-			}
-
 			return renderDoctor(cmd, g, checks, prec, strict)
 		},
 	}
@@ -1416,9 +1290,153 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&verifyToolchains, "verify-toolchains", false, "re-hash every file of the full edition's shipped toolchains against the digests recorded when it was built; reads files, sends nothing")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
-	cmd.Flags().StringVar(&bundleOut, "bundle-out", "", "output file path for --bundle")
+	cmd.Flags().StringVarP(&bundleOut, "out", "o", "", "output file path for --bundle")
+	addDeprecatedFlagAlias(cmd, "bundle-out", "out")
 	bf.register(cmd)
 	return cmd
+}
+
+// doctorOptions are the doctor flags that add work to the standard checks.
+type doctorOptions struct {
+	verifyIndex bool
+	precision   bool
+	vacuum      bool
+}
+
+// doctorChecks runs doctor's standard check list: the one plain doctor
+// prints and the issue bundle carries, so the two cannot drift apart.
+func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *precisionReport, error) {
+	ctx := cmd.Context()
+	cfg := g.Config()
+	var checks []check
+
+	checks = append(checks, check{
+		Name: "go runtime", Status: "ok",
+		Detail: fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
+	})
+	checks = append(checks, networkTrustCheck())
+	if root := cfg.RepoRoot; root != "" {
+		checks = append(checks, stagedFilesCheck(root))
+	}
+	if g.configErr != nil {
+		checks = append(checks, check{Name: "configuration", Status: "fail", Detail: g.configErr.Error(),
+			Remedy: "fix the file named above; every command but status, doctor and policy explain refuses to run until it reads"})
+	}
+
+	// SQLite + FTS5. Search is unusable without FTS5, and modernc does
+	// not document that it ships it, so this is a real check.
+	mem, err := openScratchMemory(ctx)
+	if err != nil {
+		checks = append(checks, check{Name: "sqlite", Status: "fail", Detail: err.Error()})
+	} else {
+		var ver string
+		_ = mem.QueryRowContext(ctx, "SELECT sqlite_version()").Scan(&ver)
+		checks = append(checks, check{Name: "sqlite", Status: "ok", Detail: ver})
+		if err := store.VerifyFTS5(ctx, mem.DB); err != nil {
+			checks = append(checks, check{Name: "fts5", Status: "fail", Detail: err.Error()})
+		} else {
+			checks = append(checks, check{Name: "fts5", Status: "ok", Detail: "ENABLE_FTS5 present"})
+		}
+		_ = mem.Close()
+	}
+
+	// Where the index lives. SQLite's WAL is unsafe on a network file
+	// system (see store.NetworkFileSystem).
+	if fsName, network := store.NetworkFileSystem(filepath.Dir(g.DBPath())); network {
+		checks = append(checks, check{Name: "index location", Status: "warn",
+			Detail: "on a network file system (" + fsName + "): two machines, or a container and its host, using this index can corrupt it; keep the project on a local disk"})
+	}
+
+	// Config provenance. Worth surfacing: it tells the user which
+	// settings could have come from the repository.
+	userPath, _ := config.UserConfigPath()
+	ucStatus, ucDetail := "ok", "using defaults (no user config)"
+	if cfg.UserConfigPresent {
+		ucDetail = userPath
+	} else if userPath != "" {
+		ucDetail = fmt.Sprintf("absent (%s) — using defaults", userPath)
+	}
+	checks = append(checks, check{Name: "user config", Status: ucStatus, Detail: ucDetail})
+
+	repoCfg := cfg.RepoConfigFile
+	if repoCfg == "" {
+		repoCfg = filepath.Join(cfg.RepoRoot, config.RepoConfigName)
+	}
+	rcDetail := "none"
+	if _, err := os.Stat(repoCfg); err == nil {
+		rcDetail = repoCfg + " (indexing settings only; cannot grant execution)"
+	}
+	checks = append(checks, check{Name: "repo config", Status: "ok", Detail: rcDetail})
+	checks = append(checks, policyChecks(cfg)...)
+	if c, ok := repoBuildConsentCheck(cfg); ok {
+		checks = append(checks, c)
+	}
+	checks = append(checks, semanticModelCheck(cfg))
+	if c, ok := auditRedactionCheck(cfg); ok {
+		checks = append(checks, c)
+	}
+	checks = append(checks, depsDoctorCheck(ctx, cfg))
+	if home, err := os.UserHomeDir(); err == nil {
+		checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)
+	}
+	checks = append(checks, gitHooksDoctorChecks(cfg.RepoRoot)...)
+
+	// Index presence.
+	var prec *precisionReport
+	dbPath := g.DBPath()
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent",
+			Remedy: "run 'graphlume init'"})
+	} else {
+		if bad := indexHealthCheck(cmd, dbPath); bad != nil {
+			// A file that cannot be read, or was made by a newer
+			// build, has nothing further to examine.
+			checks = append(checks, *bad)
+			return checks, nil, nil
+		}
+		checks = append(checks, check{Name: "index", Status: "ok", Detail: dbPath})
+		checks = append(checks, deferredSchemaChecks(cmd, dbPath)...)
+		checks = append(checks, parserPanicCheck(cmd, dbPath))
+		checks = append(checks, parseChecks(cmd, dbPath)...)
+		if opts.verifyIndex {
+			stop := busy(cmd.OutOrStdout(), g, "Verifying the graph's invariants")
+			checks = append(checks, verifyGraph(cmd, dbPath)...)
+			stop()
+		}
+		if opts.precision {
+			stop := busy(cmd.OutOrStdout(), g, "Measuring precision")
+			prec, err = collectPrecision(cmd, dbPath)
+			stop()
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		if opts.vacuum {
+			checks = append(checks, compactIndex(ctx, cmd, g, dbPath)...)
+		} else {
+			dbRO, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+			if err == nil {
+				free, ferr := store.ReadFreeSpace(ctx, dbRO)
+				_ = dbRO.Close()
+				// An index whose writes reclaim free space by themselves
+				// needs no advice: below the thresholds the pages are
+				// left for the next write to reuse.
+				automatic := g.Config().AutoCompact && free.Reclaimable()
+				if freelist := free.FreePages; ferr == nil && !automatic && freelist > 0 {
+					fragBytes := free.FreeBytes()
+					if fragBytes > 2<<20 {
+						checks = append(checks, check{
+							Name:   "storage",
+							Status: "warn",
+							Detail: fmt.Sprintf("%s in %d freelist pages — run 'graphlume index compact' to reclaim", humanBytes(fragBytes), freelist),
+						})
+					}
+				}
+			}
+		}
+	}
+
+	return checks, prec, nil
 }
 
 // indexHealthCheck opens the index read-only and returns a failing check when

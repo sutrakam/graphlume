@@ -132,7 +132,7 @@ file, because code scanning drops results that have no location.`,
 	cmd.Flags().StringVar(&base, "base", "", "base git revision (default: origin/main, main, or master)")
 	cmd.Flags().StringVar(&head, "head", "HEAD", "head git revision")
 	cmd.Flags().StringVar(&format, "format", "text", "output format: 'text', 'json' or 'sarif'")
-	cmd.Flags().StringVar(&outPath, "out", "", "write the report to this file instead of stdout")
+	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write the report to this file instead of stdout")
 	return cmd
 }
 

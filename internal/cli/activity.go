@@ -23,6 +23,7 @@ var noActivity = map[string]bool{
 	"prompt": true, "tool": true, "logs": true, "ps": true,
 	"minimize-diff": true, "trace-lookup": true, "stats": true,
 	"version": true, "help": true, "completion": true, "agent": true,
+	"upgrade": true,
 }
 
 // activityMessages is what a waiting command says, in the words of its own
