@@ -21,3 +21,6 @@ func fsTypeName(dir string) string {
 	}
 	return strings.TrimSpace(string(b))
 }
+
+// fsTypeLabel is fsTypeName: macOS reports every file system by name.
+func fsTypeLabel(dir string) string { return fsTypeName(dir) }

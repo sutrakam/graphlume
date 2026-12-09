@@ -38,7 +38,7 @@ func TestDoctorReportsRecoveredPanicsOnce(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetContext(ctx)
 	n := 0
-	for _, c := range collectDoctorChecks(ctx, testGlobal(t, root), cmd, false) {
+	for _, c := range collectDoctorChecks(testGlobal(t, root), cmd, false) {
 		if c.Name == "parser resilience" {
 			n++
 			if c.Status != "warn" {

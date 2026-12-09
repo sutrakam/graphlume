@@ -1271,9 +1271,16 @@ MCP equivalent: `blindspots`. There is no `graphlume missed` command; this is it
 
 ### `bundle`
 
-**Answers:** what do I attach to a bug report? It writes environment
-diagnostics, index health checks and parse statistics to one sanitized JSON
-file, with no source code, secrets or tokens.
+**Answers:** what do I attach to a bug report? It writes one sanitized JSON
+file holding every check `doctor` runs (with the graph's invariants verified),
+the index's state, the last 200 lines of each `.graphlume/logs/*.log` and of
+`~/.graphlume/hub.log`, the GraphLume processes running on this project (`ps`),
+the indexer plan (`indexers list`), the Git hooks (`hooks status`), the
+effective configuration, the open-file limit, free disk and the file system
+type. It holds no source code, secrets or tokens: credential-named settings
+are removed and every log line and setting is redacted. It names no path on
+this machine either: the home folder reads `~`, the repository `<repo>`, the
+user configuration folder `<config>`, and the project name is a hash.
 
 | Flag | Effect |
 |---|---|
