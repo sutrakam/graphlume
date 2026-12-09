@@ -1,0 +1,10 @@
+{
+  "language": "go",
+  "provenance": "hand",
+  "edges": [
+    {"kind": "CALLS", "from": "src/app/main.go:Run", "to": "src/calc/calc.go:Area"},
+    {"kind": "CALLS", "from": "src/app/main.go:Run", "to": "src/calc/calc.go:Double"},
+    {"kind": "CALLS", "from": "src/app/main.go:Name", "to": "src/calc/calc.go:Name"},
+    {"kind": "INHERITS", "from": "src/calc/calc.go:Square", "to": "src/calc/calc.go:Base"}
+  ]
+}
