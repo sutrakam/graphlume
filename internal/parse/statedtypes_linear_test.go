@@ -125,6 +125,9 @@ func TestStatedTypesLinear(t *testing.T) {
 	if testing.Short() {
 		t.Skip("parses a 2 MiB file")
 	}
+	if raceEnabled {
+		t.Skip("wall-clock sensitive: under the race detector the 2 MiB parse runs past the parse allowance and the 1s bound means nothing; CI runs this test without -race")
+	}
 	var b strings.Builder
 	b.WriteString("def big(seed : Money)\n")
 	for i := 0; b.Len() < 2<<20 && i < 200_000; i++ {
@@ -143,6 +146,9 @@ func TestStatedTypesLinear(t *testing.T) {
 		t.Fatalf("tags: %v", err)
 	}
 	shapes := by.analyzeShapes(tree, src, tags)
+	if shapes == nil {
+		t.Fatalf("no shapes for the fixture (%d tags)", len(tags))
+	}
 	receivers := 0
 	for _, s := range shapes.calls {
 		if s.receiver != "" {
