@@ -158,7 +158,7 @@ func checkNamed(t *testing.T, checks []check, name string) check {
 	return check{}
 }
 
-// The SessionStart hook `setup --hooks` writes is checked by doctor and
+// The SessionStart hook `setup --session-hook` writes is checked by doctor and
 // removed with GraphLume's other hooks; it was neither.
 func TestSessionHookIsCheckedAndRemoved(t *testing.T) {
 	home, root := isolateHome(t), isolate(t)

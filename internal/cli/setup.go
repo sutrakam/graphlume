@@ -46,8 +46,13 @@ func newSetupCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolP("yes", "y", false, "accepted for uniformity with the other commands: setup never prompts")
 	cmd.Flags().BoolVar(&opts.noIndex, "no-index", false, "skip initial indexing and resolution")
 	cmd.Flags().BoolVar(&opts.noRules, "no-rules", false, "skip injecting AGENTS.md / CLAUDE.md guidance")
-	cmd.Flags().BoolVar(&opts.hooks, "hooks", false,
+	cmd.Flags().BoolVar(&opts.hooks, "session-hook", false,
 		"also add a Claude Code SessionStart hook (.claude/settings.json) that puts the GraphLume guidance in front of the agent at every session start and after compaction")
+	// --hooks meant git hooks in init and clean; the old spelling stays one
+	// release as a hidden alias. Both names set the same value, so the new
+	// name can never lose to the old one.
+	cmd.Flags().BoolVar(&opts.hooks, "hooks", false, "deprecated alias for --session-hook")
+	_ = cmd.Flags().MarkDeprecated("hooks", "use --session-hook")
 	cmd.Flags().BoolVar(&opts.local, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&opts.local, "project-scope", false, "alias for --local")
 	cmd.Flags().StringVar(&opts.profile, "profile", string(config.DefaultProfile), "MCP tool surface profile: minimal, standard, compact, frontdoor, full")

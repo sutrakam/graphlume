@@ -235,7 +235,7 @@ graphlume install               # write it
 | `--profile <name>` | The MCP profile to register |
 | `--no-rules` | Do not touch `AGENTS.md` or instruction files |
 
-`graphlume setup` does the setup and the registration in one pass, with the `minimal` profile by default. Add `--hooks` to also install a Claude Code SessionStart hook that shows the agent the guidance at every session start and after compaction.
+`graphlume setup` does the setup and the registration in one pass, with the `minimal` profile by default. Add `--session-hook` to also install a Claude Code SessionStart hook that shows the agent the guidance at every session start and after compaction.
 
 ### Several projects on one machine
 
