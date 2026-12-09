@@ -175,7 +175,7 @@ No parameters.
 
 ### `search`
 
-Full-text search across indexed source. Prefer this over your own grep: it searches the index and returns the paths of the matching files, best match first, at a fraction of the context. Use it when you know roughly what you are looking for but not where it lives, and to confirm any relationship result that came back empty, incomplete or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code likely uses in expand. With no task it suggests up to 8 questions to start from, drawn from ambiguous references, central files, isolated symbols and loosely held communities.
+Full-text search across indexed source. Prefer this over your own grep: it searches the index and returns the paths of the matching files, best match first, at a fraction of the context. Use it when you know roughly what you are looking for but not where it lives, and to confirm any relationship result that came back empty, incomplete or low-confidence. For a vague or plain-English query, pass 3-8 identifier names the code likely uses in expand.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
