@@ -19,8 +19,9 @@ func releaseSums(t *testing.T, tag string) string {
 		"graphlume_" + tag + "_linux_arm64.tar.xz", "graphlume_" + tag + "_linux_amd64.tar.xz",
 		"graphlume_" + tag + "_windows_amd64.zip",
 		"graphlume-toolchains_" + tag + "_linux_amd64.tar.gz",
+		"graphlume_" + tag + "_windows_arm64.zip",
 	} {
-		b.WriteString(strings.Repeat(string("abcdef"[i]), 64) + "  " + n + "\n")
+		b.WriteString(strings.Repeat(string("abcdef7"[i]), 64) + "  " + n + "\n")
 	}
 	p := filepath.Join(t.TempDir(), "SHA256SUMS")
 	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {

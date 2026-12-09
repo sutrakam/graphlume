@@ -67,8 +67,9 @@ func TestServerJSONIsTheReleaseTemplate(t *testing.T) {
 			}
 		}
 	}
-	if kinds["oci"] != 1 || kinds["mcpb"] != 4 || kinds["npm"] != 1 {
-		t.Errorf("package kinds %v, want 1 oci, 4 mcpb, 1 npm", kinds)
+	// Five bundles: macOS universal, Windows amd64 and arm64, Linux amd64 and arm64.
+	if kinds["oci"] != 1 || kinds["mcpb"] != 5 || kinds["npm"] != 1 {
+		t.Errorf("package kinds %v, want 1 oci, 5 mcpb, 1 npm", kinds)
 	}
 	wf := repoFile(t, ".github/workflows/release.yml")
 	if !strings.Contains(wf, "server.json says") || !strings.Contains(wf, "npm view") {

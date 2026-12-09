@@ -72,6 +72,14 @@
     },
     {
       "registryType": "mcpb",
+      "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_windows_arm64.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": {
+        "type": "stdio"
+      }
+    },
+    {
+      "registryType": "mcpb",
       "identifier": "https://github.com/sutrakam/graphlume/releases/download/v1.1.0/graphlume_v1.1.0_linux_amd64.mcpb",
       "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "transport": {
