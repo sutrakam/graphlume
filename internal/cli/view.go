@@ -93,7 +93,9 @@ func runView(cmd *cobra.Command, g *Global, arg string, port int, open bool) err
 	if err != nil {
 		return err
 	}
-	api, closeAPI, err := portalRuntime(g)(ctx, uihub.Project{Path: pg.Config().RepoRoot})
+	// The viewer never writes, whatever the user's own config allows.
+	pg.cfg.AllowEdits = false
+	api, closeAPI, err := portalRuntime(pg)(ctx, uihub.Project{Path: pg.Config().RepoRoot})
 	if err != nil {
 		return err
 	}
@@ -262,7 +264,13 @@ func (a *viewAllowlist) allows(p string) bool {
 }
 
 // viewPathKeys are the argument names the tools take a file or folder in.
+// from_path, to_path, via_path and scope_dir are not listed: they only narrow
+// which indexed symbols a question considers and never open a file.
 var viewPathKeys = map[string]bool{"path": true, "file": true, "file_path": true, "paths": true, "files": true}
+
+// viewEditTools are the tools that write to the repository; the viewer refuses
+// them by name, besides running with edits switched off.
+var viewEditTools = map[string]bool{"replace_symbol_body": true, "insert_after_symbol": true, "delete_symbol": true}
 
 // viewGate admits requests with the session the one-time token was traded
 // for, serves only reads, and checks every path a tool call names.
@@ -290,6 +298,10 @@ func (v *viewGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
 	case r.Method == http.MethodPost && isTool:
+		if viewEditTools[strings.TrimPrefix(r.URL.Path, portal.APIPrefix+"/tools/")] {
+			http.Error(w, "the viewer is read-only", http.StatusForbidden)
+			return
+		}
 		if !v.checkPaths(w, r) {
 			return
 		}

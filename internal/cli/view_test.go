@@ -83,6 +83,12 @@ func TestViewReadOnly(t *testing.T) {
 	if w := viewDo(h, http.MethodPost, "/api/v1/tools/search", `{"query":"x"}`, c); w.Code != http.StatusOK {
 		t.Errorf("tool call: %d, want 200", w.Code)
 	}
+	// The editing tools write; they are refused by name, path or no path.
+	for _, tool := range []string{"replace_symbol_body", "insert_after_symbol", "delete_symbol"} {
+		if w := viewDo(h, http.MethodPost, "/api/v1/tools/"+tool, `{"name":"Save"}`, c); w.Code != http.StatusForbidden {
+			t.Errorf("%s: %d, want 403", tool, w.Code)
+		}
+	}
 }
 
 func TestViewAllowlist(t *testing.T) {
