@@ -510,3 +510,65 @@ func TestProfileOverLimitWarns(t *testing.T) {
 		t.Fatalf("doctor check = %+v", got)
 	}
 }
+
+// Clients whose documented hook input and output are Claude Code's get the
+// read and search interception, written into their own settings file beside
+// what is already there.
+func TestHookInstalledForSupportedClients(t *testing.T) {
+	fixtures := map[string]struct {
+		client, file, existing string
+	}{
+		"Factory Droid": {"droid", ".factory/settings.json", `{"model": "x", "hooks": {"PostToolUse": []}, "big": 12345678901234567890}`},
+	}
+	for name, fx := range fixtures {
+		t.Run(name, func(t *testing.T) {
+			home := isolateHome(t)
+			writeFiles(t, home, map[string]string{fx.file: fx.existing})
+			results, err := installClients(home, t.TempDir(), testSpec, true, false, false, []string{fx.client})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := os.ReadFile(filepath.Join(home, fx.file))
+			s := string(b)
+			if !strings.Contains(s, "graphlume hook pre-tool") || !strings.Contains(s, "Read|Grep") || !strings.Contains(s, "12345678901234567890") || !strings.Contains(s, `"model": "x"`) {
+				t.Fatalf("hook not registered, or the file was reformatted:\n%s", s)
+			}
+			hooked := false
+			for _, r := range results {
+				hooked = hooked || (r.Client == name && r.Hook != "")
+			}
+			if !hooked {
+				t.Fatalf("result does not report the hook: %+v", results)
+			}
+			// Again: nothing is added twice.
+			if _, err := installClients(home, t.TempDir(), testSpec, true, false, false, []string{fx.client}); err != nil {
+				t.Fatal(err)
+			}
+			b2, _ := os.ReadFile(filepath.Join(home, fx.file))
+			if string(b2) != s {
+				t.Fatalf("second install changed the file:\n%s", b2)
+			}
+			// clean takes it out.
+			if _, err := cleanAgentConfigs(home, t.TempDir(), false); err != nil {
+				t.Fatal(err)
+			}
+			b3, _ := os.ReadFile(filepath.Join(home, fx.file))
+			if strings.Contains(string(b3), "graphlume") {
+				t.Fatalf("clean left the hook:\n%s", b3)
+			}
+		})
+	}
+}
+
+func TestInstallListShowsHookSupport(t *testing.T) {
+	home := isolateHome(t)
+	var sb strings.Builder
+	printClientList(&sb, home, t.TempDir(), testSpec)
+	out := sb.String()
+	if !strings.Contains(out, "hooks: none (client has no hook API)") {
+		t.Fatalf("no client reported without hooks:\n%s", out)
+	}
+	if !strings.Contains(out, "hooks: pre-tool on Read|Grep") {
+		t.Fatalf("Factory Droid's hook is not listed:\n%s", out)
+	}
+}

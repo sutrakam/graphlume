@@ -69,7 +69,10 @@ type mcpClient struct {
 	// known). Over it the client drops tools or refuses the server, so a
 	// profile with more is warned about. DefaultProfile is the profile its
 	// entry names when `install` is not given one.
-	ToolLimit      int
+	ToolLimit int
+	// Hook registers the read and search interception in the client's own
+	// settings file; nil when GraphLume has none for the client.
+	Hook           *clientHook
 	DefaultProfile config.MCPProfile
 	Docs           string
 }
@@ -207,7 +210,8 @@ func mcpClients(home, root string) []mcpClient {
 		{Name: "Devin Desktop", Path: filepath.Join(devinDir, "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"devin"}, Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
 		{Name: "Factory Droid", Path: filepath.Join(home, ".factory", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			DetectDirs: []string{filepath.Join(home, ".factory")}, DetectBins: []string{"droid"}, Docs: "https://docs.factory.com/cli/configuration/mcp"},
+			DetectDirs: []string{filepath.Join(home, ".factory")}, DetectBins: []string{"droid"},
+			Hook: &clientHook{Path: filepath.Join(home, ".factory", "settings.json"), Matcher: "Read|Grep"}, Docs: "https://docs.factory.com/cli/configuration/mcp"},
 		{Name: "Gemini CLI", Path: filepath.Join(home, ".gemini", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"gemini"}, Docs: "https://geminicli.com/docs/tools/mcp-server/"},
 		{Name: "Goose", GUI: true, Path: gooseFile, Format: fmtGooseYAML,
@@ -721,4 +725,60 @@ func unmergeGooseYAML(existing []byte, name string) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("encode YAML: %w", err)
 	}
 	return buf.Bytes(), true, nil
+}
+
+// clientHook is where and for which tools a client's PreToolUse hook goes.
+// Only a client whose documented hook input and output are Claude Code's has
+// one: the router answers in that shape.
+type clientHook struct {
+	Path    string
+	Matcher string
+}
+
+// hookSupport is the one line `install --list` shows for a client's hooks.
+func hookSupport(c mcpClient) string {
+	switch {
+	case c.Hook != nil:
+		return "hooks: pre-tool on " + c.Hook.Matcher + " (" + c.Hook.Path + ")"
+	case c.Name == "Claude Code":
+		return "hooks: pre-tool, post-tool and session (graphlume hooks install)"
+	case hookPayloadDiffers[c.Name]:
+		return "hooks: none (the client has hooks, but a payload GraphLume does not read yet)"
+	}
+	return "hooks: none (client has no hook API)"
+}
+
+// hookPayloadDiffers names clients that have a hook mechanism whose input or
+// output is not Claude Code's, or is not documented in full: not wired, so
+// that a hook is never registered that cannot answer.
+var hookPayloadDiffers = map[string]bool{"Cursor": true, "Gemini CLI": true, "Windsurf": true, "Windsurf Next": true}
+
+// installClientHook adds the client's hook. It returns what was done, "" for
+// a client with no hook or one already in place. Dry-run writes nothing.
+func installClientHook(c mcpClient, dryRun bool) (string, error) {
+	if c.Hook == nil {
+		return "", nil
+	}
+	var write func([]byte) error
+	if !dryRun {
+		write = func(b []byte) error {
+			if err := os.MkdirAll(filepath.Dir(c.Hook.Path), 0o750); err != nil {
+				return err
+			}
+			return writeFileAtomic(c.Hook.Path, b)
+		}
+	}
+	before, after, err := claudeconfig.Apply(c.Hook.Path,
+		func() ([]byte, error) { return os.ReadFile(c.Hook.Path) }, // #nosec G304 -- fixed client path
+		claudeconfig.SetHookFor(c.Hook.Matcher), write)
+	if err != nil {
+		return "", fmt.Errorf("hook for %s: %w", c.Name, err)
+	}
+	if before != nil && string(before) == string(after) {
+		return "", nil
+	}
+	if dryRun {
+		return "would add the pre-tool hook (" + c.Hook.Matcher + ") to " + c.Hook.Path, nil
+	}
+	return "added the pre-tool hook (" + c.Hook.Matcher + ") to " + c.Hook.Path, nil
 }

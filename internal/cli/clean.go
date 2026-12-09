@@ -674,6 +674,30 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 		}
 		actions = append(actions, fmt.Sprintf("%s (%s)", c.Name, c.Path))
 	}
+	for _, c := range clients {
+		if c.Hook == nil {
+			continue
+		}
+		if _, err := os.Stat(c.Hook.Path); err != nil {
+			continue
+		}
+		var changed bool
+		_, _, err := claudeconfig.Apply(c.Hook.Path,
+			func() ([]byte, error) { return os.ReadFile(c.Hook.Path) }, // #nosec G304 -- fixed client path
+			func(b []byte) ([]byte, error) {
+				out, err := claudeconfig.RemoveHook(b)
+				changed = err == nil && string(out) != string(b)
+				return out, err
+			}, func(b []byte) error {
+				if dryRun {
+					return nil
+				}
+				return writeFileAtomic(c.Hook.Path, b)
+			})
+		if err == nil && changed {
+			actions = append(actions, fmt.Sprintf("%s hook (%s)", c.Name, c.Hook.Path))
+		}
+	}
 	actions = append(actions, cleanStatusLines(home, root, dryRun)...)
 	return append(actions, cleanClaudeHooks(home, root, dryRun)...), nil
 }

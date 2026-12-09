@@ -265,6 +265,7 @@ type installResult struct {
 	Path   string `json:"path"`
 	Action string `json:"action"` // created, updated, unchanged, skipped, manual
 	Note   string `json:"note,omitempty"`
+	Hook   string `json:"hook,omitempty"`
 }
 
 // matchClient checks if client name matches any of the filter strings in only.
@@ -386,7 +387,11 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 		case string(existing) == string(merged):
 			action = "unchanged"
 		}
-		results = append(results, installResult{Client: c.Name, Path: c.Path, Action: action, Note: warning})
+		hook, err := installClientHook(c, dryRun)
+		if err != nil {
+			return results, err
+		}
+		results = append(results, installResult{Client: c.Name, Path: c.Path, Action: action, Note: warning, Hook: hook})
 	}
 	return results, nil
 }
@@ -431,6 +436,9 @@ func printInstallResults(w io.Writer, results []installResult, dryRun bool) (wri
 		if r.Note != "" {
 			_, _ = fmt.Fprintf(w, "              warning: %s\n", r.Note)
 		}
+		if r.Hook != "" {
+			_, _ = fmt.Fprintf(w, "              hook: %s\n", r.Hook)
+		}
 		written++
 	}
 	return written
@@ -450,7 +458,7 @@ func printClientList(w io.Writer, home, root string, spec agentServerSpec) {
 		if clientInstalled(c) {
 			state = "detected"
 		}
-		_, _ = fmt.Fprintf(w, "  %-44s %-13s %s\n", c.Name, state, c.Path)
+		_, _ = fmt.Fprintf(w, "  %-44s %-13s %s\n      %s\n", c.Name, state, c.Path, hookSupport(c))
 	}
 	_, _ = fmt.Fprintln(w, "\nSet up by hand (their own command or settings screen):")
 	for _, m := range manualClients() {
