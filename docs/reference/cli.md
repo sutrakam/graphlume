@@ -766,6 +766,17 @@ Each decision adds a row to `.graphlume/hooks.db`: a SHA-256, a label and byte
 counts, never the command, the prompt or file contents. A row that cannot be
 written in a few milliseconds is dropped. Nothing is sent anywhere.
 
+### `hook freshness`
+
+What Claude Code's SessionStart hook runs, and its PostToolUse hook for `Bash`.
+It reads the event as JSON on standard input. At the start of a session, and
+after a `Bash` command with a `git commit`, `git merge` or `git rebase` in it, it
+prints one line when the index was built at a commit that is behind HEAD, or is
+not in HEAD's history (diverged), and nothing otherwise. It only reads the
+commit the index recorded and asks Git about it: it never starts an index,
+resolve or watch and writes nothing. It always exits 0. `init --claude` registers
+it; `init --claude --remove` takes it out.
+
 ### `hook post-tool`
 
 What Claude Code's PostToolUse hook runs, for `mcp__graphlume__*` tools and

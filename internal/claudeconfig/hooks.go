@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -22,6 +23,12 @@ const (
 	// PostHookMatcher is a regular expression, anchored because Claude Code
 	// runs matchers unanchored: "Read" alone would also match mcp__x__ReadFile.
 	PostHookMatcher = "^(Read|mcp__graphlume__.*)$"
+	// FreshnessHookCommand is the SessionStart hook, and the PostToolUse hook
+	// after a Bash git commit, merge or rebase, that add a line when the index
+	// is behind HEAD or has diverged from it. They never index.
+	FreshnessHookCommand = "graphlume hook freshness"
+	// FreshnessHookMatcher is anchored for the reason PostHookMatcher is.
+	FreshnessHookMatcher = "^Bash$"
 	// HookMCPServer and HookMCPTool are what the mcp_tool form of the hook
 	// calls: the server init registers, and the tool serve adds for it.
 	HookMCPServer = "graphlume"
@@ -60,6 +67,10 @@ func (h Hook) OursSession() bool {
 	first := strings.Trim(f[0], `"'`)
 	return strings.TrimSuffix(filepath.Base(filepath.ToSlash(first)), ".exe") == "graphlume"
 }
+
+// OursFreshness reports whether h runs GraphLume's freshness hook, as a
+// SessionStart or PostToolUse entry.
+func (h Hook) OursFreshness() bool { return h.runs("freshness") }
 
 func (h Hook) runs(sub string) bool {
 	f := strings.Fields(h.Command)
@@ -224,7 +235,10 @@ func SetHooksMCP(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return SetPostHook(data)
+	if data, err = SetPostHook(data); err != nil {
+		return nil, err
+	}
+	return SetFreshnessHook(data)
 }
 
 // SetPostHook returns data with GraphLume's PostToolUse recorder added after
@@ -242,13 +256,40 @@ func SetPostHook(data []byte) ([]byte, error) {
 	return addEntry(data, postTool, hookEntry(PostHookMatcher, PostHookCommand))
 }
 
-// SetHooks is SetHook then SetPostHook: what `init --claude` writes.
+// SetFreshnessHook returns data with the freshness hook added to SessionStart
+// and, for Bash, to PostToolUse; an event that already has it is left as it is.
+func SetFreshnessHook(data []byte) ([]byte, error) {
+	starts, err := SessionStartHooks(data)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(starts, Hook.OursFreshness) {
+		entry := fmt.Sprintf(`{"hooks": [{"type": "command", "command": %q, "timeout": %d}]}`, FreshnessHookCommand, HookTimeout)
+		if data, err = addEntry(data, sessionStart, entry); err != nil {
+			return nil, err
+		}
+	}
+	posts, err := PostToolHooks(data)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(posts, Hook.OursFreshness) {
+		return data, nil
+	}
+	return addEntry(data, postTool, hookEntry(FreshnessHookMatcher, FreshnessHookCommand))
+}
+
+// SetHooks is SetHook, SetPostHook and SetFreshnessHook: what `init --claude`
+// writes.
 func SetHooks(data []byte) ([]byte, error) {
 	data, err := SetHook(data)
 	if err != nil {
 		return nil, err
 	}
-	return SetPostHook(data)
+	if data, err = SetPostHook(data); err != nil {
+		return nil, err
+	}
+	return SetFreshnessHook(data)
 }
 
 // addEntry appends entry to hooks.<event>, creating what is missing.
@@ -295,6 +336,12 @@ func RemoveHook(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	if data, err = removeOurs(data, postTool, PostToolHooks, Hook.OursPost); err != nil {
+		return nil, err
+	}
+	if data, err = removeOurs(data, postTool, PostToolHooks, Hook.OursFreshness); err != nil {
+		return nil, err
+	}
+	if data, err = removeOurs(data, sessionStart, SessionStartHooks, Hook.OursFreshness); err != nil {
 		return nil, err
 	}
 	return removeOurs(data, sessionStart, SessionStartHooks, Hook.OursSession)

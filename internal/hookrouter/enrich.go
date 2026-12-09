@@ -236,3 +236,32 @@ type PostSpecific struct {
 
 // Encode is o as one line of JSON.
 func (o *PostOutput) Encode() ([]byte, error) { return encodeLine(o) }
+
+// MovesHead reports a Bash command with a git commit, merge or rebase in it:
+// what can leave the index behind the commit HEAD names. A name later in an
+// argument ("echo git commit") does not count.
+func MovesHead(cmd string) bool {
+	if len(cmd) > maxCommand {
+		return false
+	}
+	for _, seg := range segmentSplit.Split(cmd, -1) {
+		f := strings.Fields(seg)
+		for len(f) > 0 && assignment(f[0]) {
+			f = f[1:]
+		}
+		if len(f) == 0 || filepath.Base(f[0]) != "git" {
+			continue
+		}
+		f = f[1:]
+		for len(f) > 0 && strings.HasPrefix(f[0], "-") {
+			if (f[0] == "-C" || f[0] == "-c") && len(f) > 1 {
+				f = f[1:] // its value
+			}
+			f = f[1:]
+		}
+		if len(f) > 0 && (f[0] == "commit" || f[0] == "merge" || f[0] == "rebase") {
+			return true
+		}
+	}
+	return false
+}

@@ -56,6 +56,7 @@ type Index struct {
 	run    int64
 	root   string
 	Hashes *hashcache.Cache
+	rev    string
 }
 
 // New reads db's committed run. root is the repository's real path. It is nil
@@ -72,7 +73,7 @@ func New(ctx context.Context, db *store.DB, root string) (*Index, error) {
 	if run == nil {
 		return nil, nil
 	}
-	return &Index{db: db, reg: reg, run: run.ID, root: root}, nil
+	return &Index{db: db, reg: reg, run: run.ID, root: root, rev: run.GitRevision}, nil
 }
 
 // code reports a definition of code, not a heading, a table or a config key.
@@ -392,3 +393,6 @@ func (x *Index) ParseStatus(ctx context.Context, p string) (string, error) {
 	}
 	return f.ParseStatus, nil
 }
+
+// Revision is the Git commit the committed run was built at, "" when unknown.
+func (x *Index) Revision() string { return x.rev }

@@ -13,7 +13,7 @@ func TestSetHooksAddsBoth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !json.Valid(got) || !strings.Contains(string(got), `"PreToolUse"`) || !strings.Contains(string(got), `"PostToolUse": [`+postEntry+`]`) {
+	if !json.Valid(got) || !strings.Contains(string(got), `"PreToolUse"`) || !strings.Contains(string(got), `"PostToolUse": [`+postEntry+`, `) {
 		t.Fatalf("got %s", got)
 	}
 	again, err := SetHooks(got)
@@ -85,5 +85,28 @@ func TestOursPost(t *testing.T) {
 	}
 	if !(Hook{Matcher: PostHookMatcher}).Covers("mcp__graphlume__explore") || (Hook{Matcher: PostHookMatcher}).Covers("mcp__x__ReadFile") {
 		t.Fatal("the post matcher must be anchored")
+	}
+}
+
+// The freshness hook is added once to SessionStart and to PostToolUse for
+// Bash, and RemoveHook takes both out and nothing else.
+func TestSetFreshnessHookIsIdempotentAndRemovable(t *testing.T) {
+	theirs := `{"hooks": [{"type": "command", "command": "welcome.sh"}]}`
+	got, err := SetFreshnessHook([]byte(`{"hooks": {"SessionStart": [` + theirs + `]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := SetFreshnessHook(got)
+	if err != nil || string(again) != string(got) {
+		t.Fatalf("not idempotent:\n%s\n%s", got, again)
+	}
+	starts, _ := SessionStartHooks(got)
+	posts, _ := PostToolHooks(got)
+	if len(starts) != 2 || !starts[1].OursFreshness() || len(posts) != 1 || posts[0].Matcher != FreshnessHookMatcher || !posts[0].OursFreshness() {
+		t.Fatalf("starts %+v posts %+v", starts, posts)
+	}
+	gone, err := RemoveHook(got)
+	if err != nil || !json.Valid(gone) || strings.Contains(string(gone), "freshness") || !strings.Contains(string(gone), "welcome.sh") {
+		t.Fatalf("%s %v", gone, err)
 	}
 }
