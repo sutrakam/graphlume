@@ -446,3 +446,67 @@ func TestGUIClientEntryUsesAbsolutePath(t *testing.T) {
 		t.Errorf("checked %d GUI clients, want %d", seen, len(gui))
 	}
 }
+
+// Cursor takes at most 40 tools from all its servers, so its entry names the
+// standard profile when install was not given one; a profile the user chose
+// is kept.
+func TestCursorDefaultsToStandard(t *testing.T) {
+	home := isolateHome(t)
+	root := t.TempDir()
+	if _, err := installClients(home, root, testSpec, true, false, false, []string{"cursor"}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".cursor", "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"--profile"`) || !strings.Contains(string(b), `"standard"`) {
+		t.Fatalf("Cursor's entry does not name the standard profile:\n%s", b)
+	}
+
+	home2 := isolateHome(t)
+	spec := testSpec
+	spec.Args = append(append([]string{}, testSpec.Args...), "--profile", "minimal")
+	if _, err := installClients(home2, root, spec, true, false, false, []string{"cursor"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(filepath.Join(home2, ".cursor", "mcp.json"))
+	if strings.Contains(string(b), "standard") || !strings.Contains(string(b), "minimal") {
+		t.Fatalf("an explicit profile must win:\n%s", b)
+	}
+}
+
+func TestProfileOverLimitWarns(t *testing.T) {
+	home := isolateHome(t)
+	root := t.TempDir()
+	spec := testSpec
+	spec.Args = append(append([]string{}, testSpec.Args...), "--profile", "full")
+	results, err := installClients(home, root, spec, true, false, false, []string{"cursor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var note string
+	for _, r := range results {
+		if r.Client == "Cursor" {
+			note = r.Note
+		}
+	}
+	if !strings.Contains(note, "limit of 40") {
+		t.Fatalf("no tool-limit warning for the full profile on Cursor: %q", note)
+	}
+	var sb strings.Builder
+	printInstallResults(&sb, results, false)
+	if !strings.Contains(sb.String(), "warning: ") {
+		t.Fatalf("the warning is not printed:\n%s", sb.String())
+	}
+	if w := toolLimitWarning(mcpClient{ToolLimit: 40}, "standard"); w != "" {
+		t.Fatalf("standard fits in 40: %q", w)
+	}
+	if got := clientToolLimitChecks(root, 60, "full"); len(got) == 0 {
+		t.Log("no Cursor detected in the temp home: nothing to warn about")
+	}
+	writeFiles(t, home, map[string]string{".cursor/mcp.json": `{}`})
+	if got := clientToolLimitChecks(root, 60, "full"); len(got) != 1 || got[0].Status != "warn" {
+		t.Fatalf("doctor check = %+v", got)
+	}
+}

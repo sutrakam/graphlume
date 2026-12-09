@@ -26,6 +26,8 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"gopkg.in/yaml.v3"
 )
 
@@ -62,8 +64,14 @@ type mcpClient struct {
 	// GUI: a desktop app, started by the system with its own PATH, which
 	// rarely holds the folder `graphlume` lives in. Its user-level entry
 	// names the executable by absolute path.
-	GUI  bool
-	Docs string
+	GUI bool
+	// ToolLimit is the most tools the client accepts from servers (0: none
+	// known). Over it the client drops tools or refuses the server, so a
+	// profile with more is warned about. DefaultProfile is the profile its
+	// entry names when `install` is not given one.
+	ToolLimit      int
+	DefaultProfile config.MCPProfile
+	Docs           string
 }
 
 // manualClient is an agent whose MCP config is set through its own CLI or UI,
@@ -193,9 +201,9 @@ func mcpClients(home, root string) []mcpClient {
 		{Name: "Copilot CLI", Path: filepath.Join(home, ".copilot", "mcp-config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: copilotCLIEntry,
 			DetectDirs: []string{filepath.Join(home, ".copilot")}, DetectBins: []string{"copilot"}, Docs: "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers"},
 		{Name: "Cursor", Path: filepath.Join(home, ".cursor", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			Docs: "https://cursor.com/docs/context/mcp"},
+			ToolLimit: cursorToolLimit, DefaultProfile: config.MCPStandard, Docs: "https://cursor.com/docs/context/mcp"},
 		{Name: "Cursor (this project)", Path: filepath.Join(root, ".cursor", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			DetectDirs: []string{filepath.Join(root, ".cursor")}, Docs: "https://cursor.com/docs/context/mcp"},
+			DetectDirs: []string{filepath.Join(root, ".cursor")}, ToolLimit: cursorToolLimit, DefaultProfile: config.MCPStandard, Docs: "https://cursor.com/docs/context/mcp"},
 		{Name: "Devin Desktop", Path: filepath.Join(devinDir, "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"devin"}, Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
 		{Name: "Factory Droid", Path: filepath.Join(home, ".factory", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
@@ -397,6 +405,58 @@ func readClientConfig(c mcpClient, root string) ([]byte, error) {
 		return claudeconfig.ReadFile(c.Path)
 	}
 	return os.ReadFile(c.Path) // #nosec G304 -- path comes from the fixed client list
+}
+
+// cursorToolLimit is the number of MCP tools Cursor uses across all servers.
+const cursorToolLimit = 40
+
+// specProfile is the profile the spec's serve arguments name, or "".
+func specProfile(spec agentServerSpec) string {
+	for i, a := range spec.Args {
+		if a == "--profile" && i+1 < len(spec.Args) {
+			return spec.Args[i+1]
+		}
+		if v, ok := strings.CutPrefix(a, "--profile="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// withProfile returns spec naming profile, after `serve`.
+func withProfile(spec agentServerSpec, profile config.MCPProfile) agentServerSpec {
+	args := make([]string, 0, len(spec.Args)+2)
+	done := false
+	for _, a := range spec.Args {
+		args = append(args, a)
+		if a == "serve" && !done {
+			args = append(args, "--profile", string(profile))
+			done = true
+		}
+	}
+	if !done {
+		return spec
+	}
+	spec.Args = args
+	return spec
+}
+
+// toolLimitWarning says so when profile exposes more tools than the client
+// takes, or "" when it fits or the client has no known limit. An empty profile
+// is the default one.
+func toolLimitWarning(c mcpClient, profile string) string {
+	if c.ToolLimit == 0 {
+		return ""
+	}
+	p := config.MCPProfile(profile)
+	if p == "" {
+		p = config.DefaultProfile
+	}
+	n := devmcp.ProfileToolCount(p)
+	if n <= c.ToolLimit {
+		return ""
+	}
+	return fmt.Sprintf("profile %q exposes up to %d tools, over this client's limit of %d: use --profile standard", p, n, c.ToolLimit)
 }
 
 // projectScopedSuffix marks the clients whose config file lives in the

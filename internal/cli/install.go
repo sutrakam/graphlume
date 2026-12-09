@@ -337,6 +337,10 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 		// The client may rewrite its own file while it is edited here
 		// (Claude Code does, while it runs): claudeconfig.Apply checks the
 		// file did not move under the edit, redoes it once, then gives up.
+		if c.DefaultProfile != "" && specProfile(entry) == "" {
+			entry = withProfile(entry, c.DefaultProfile)
+		}
+		warning := toolLimitWarning(c, specProfile(entry))
 		var readErr, mergeErr error
 		var write func([]byte) error
 		if !dryRun {
@@ -382,7 +386,7 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 		case string(existing) == string(merged):
 			action = "unchanged"
 		}
-		results = append(results, installResult{Client: c.Name, Path: c.Path, Action: action})
+		results = append(results, installResult{Client: c.Name, Path: c.Path, Action: action, Note: warning})
 	}
 	return results, nil
 }
@@ -423,6 +427,9 @@ func printInstallResults(w io.Writer, results []installResult, dryRun bool) (wri
 			_, _ = fmt.Fprintf(w, "%s %s%s%s\n", mark, alignText(verb, 13), alignText(ansiBold+r.Client+ansiReset, 29), dimText(r.Path))
 		} else {
 			_, _ = fmt.Fprintf(w, "%-13s %-28s %s\n", verb, r.Client, r.Path)
+		}
+		if r.Note != "" {
+			_, _ = fmt.Fprintf(w, "              warning: %s\n", r.Note)
 		}
 		written++
 	}

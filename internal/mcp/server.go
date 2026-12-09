@@ -530,6 +530,24 @@ func ProfileTools() (minimal, standard []string) {
 	return append([]string(nil), m...), append([]string(nil), st...)
 }
 
+// ProfileToolCount is how many tools the profile exposes: the figure a client
+// with a tool limit is compared against. `full` counts every tool that can be
+// registered, the conditional ones included, so it is the most the client will
+// be offered.
+func ProfileToolCount(p config.MCPProfile) int {
+	minimal, standard := profileLists()
+	switch p {
+	case config.MCPCompact, config.MCPFrontdoor:
+		return 1
+	case config.MCPStandard:
+		return len(standard)
+	case config.MCPFull:
+		return len(standard) + len(fullOnlyTools()) + len(conditionalTools())
+	default:
+		return len(minimal)
+	}
+}
+
 // fullOnlyTools are exposed by the `full` profile alone.
 //
 // These are whole-repository and navigation questions an agent asks rarely
