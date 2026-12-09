@@ -1102,7 +1102,12 @@ removes it.
 ### `status`
 
 **Answers:** what state is the index in, and how much is in it? All figures are
-read from the registry; nothing is estimated. No flags beyond the global ones.
+read from the registry; nothing is estimated.
+
+`--fail-if-stale[=DURATION]` makes `status` a gate: after printing the report it
+exits 1 when the index is behind `HEAD`, is absent, empty or on another schema,
+or, when a DURATION such as `24h` is given, was last indexed longer ago than
+that. A DURATION that does not parse exits 2.
 
 ```
 $ graphlume status
