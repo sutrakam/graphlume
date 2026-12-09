@@ -73,6 +73,10 @@ type IncrementalStats struct {
 	// CompilerProofRestored is how many exact edges from a cached SCIP index
 	// were put back after files were replaced; see RestoreCompilerProof.
 	CompilerProofRestored int64
+	// CompilerProofProjects is how many cached compiler indexes that repair
+	// read. Engine v2 keeps a changed file's definitions on their rows, so it
+	// is 0 unless a definition was deleted, inserted or re-signed.
+	CompilerProofProjects int64
 	// ReResolved is how many files had their references resolved again,
 	// changed files included; see reresolve.go for how they are chosen.
 	ReResolved int64
@@ -472,6 +476,10 @@ func Incremental(
 	// before that, they are turned back into what a full index without the
 	// check holds.
 	var keptCompiler []int64
+	// Files whose in-place replacement (engine v2) lost a definition's row or
+	// an edge into one, or created one; only these can owe the compiler's
+	// proof back. See RestoreCompilerProof.
+	lostProof := map[string]bool{}
 	defer func() {
 		if len(keptCompiler) == 0 {
 			return
@@ -683,6 +691,9 @@ func Incremental(
 				return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
 			}
 			keptCompiler = append(keptCompiler, placed.KeptCompilerEdges...)
+			if placed.Fallback || placed.Removed > 0 || placed.Added > 0 || len(placed.Touching) > 0 {
+				lostProof[ch.Path] = true
+			}
 			if placed.Fallback {
 				// Fresh ids: a binding that pointed at one of this file's
 				// declarations is gone, whatever its hash says.
@@ -803,12 +814,25 @@ func Incremental(
 			}
 		}
 		// The other languages' proof comes from SCIP indexes `resolve` cached.
-		// Replacing a file deleted every proven edge into it from files that
-		// did not change; read those indexes again for exactly those edges.
+		// Engine v1 replaced a file by deleting its rows, and with them every
+		// proven edge into it from files that did not change; read those
+		// indexes again for exactly those edges. Engine v2 keeps the rows and
+		// their edges, so only a file that lost or created a definition, or
+		// an edge into one, is handed over, and a body edit reads no index.
 		// Best effort, like the type check above: the heuristic edges stand.
 		if opts.Root != "" {
-			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, changes)
+			owed := changes
+			if opts.Engine.V2() {
+				owed = nil
+				for _, ch := range changes {
+					if lostProof[ch.Path] {
+						owed = append(owed, ch)
+					}
+				}
+			}
+			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, owed)
 			stats.CompilerProofRestored = int64(r.Restored)
+			stats.CompilerProofProjects = int64(r.Projects)
 		}
 		var changedIDs []int64
 		if opts.Engine.V2() && (!declTables || !declConfig) {
