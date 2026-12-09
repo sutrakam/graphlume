@@ -14,6 +14,7 @@ import (
 // leaves neither.
 var dataSteps = map[string]func(ctx context.Context, tx *sql.Tx) error{
 	"redact_symbol_text": redactStoredSymbolText,
+	"code_tokenizer":     rebuildFilesFTSAsCode,
 }
 
 // redactStoredSymbolText rewrites every stored signature and doc through

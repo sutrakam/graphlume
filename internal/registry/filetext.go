@@ -83,7 +83,7 @@ func (r *Registry) CompressFileText(ctx context.Context) (int, error) {
 	if _, err := tx.ExecContext(ctx, `
 		CREATE VIRTUAL TABLE files_fts_new USING fts5(
 		    path, content, expanded,
-		    tokenize = 'porter unicode61',
+		    tokenize = 'unicode61',
 		    content = '', contentless_delete = 1)`); err != nil {
 		return 0, fmt.Errorf("registry: compress file text: create: %w", err)
 	}
