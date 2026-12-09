@@ -232,6 +232,9 @@ var statedTypeGolden = map[string][]string{
 // '@', '!', or no newline for a field). A refused match must skip the whole run,
 // not one byte, or each retry re-reads the rest of the word.
 func TestStatedTypesAdversarialScope(t *testing.T) {
+	if raceEnabled {
+		t.Skip("wall-clock sensitive: the race detector slows the 1 MiB scans 10-20x past the 1s bound; CI runs this test without -race")
+	}
 	word := strings.Repeat("a", 1<<20)
 
 	t.Run("crystal method_def", func(t *testing.T) {
