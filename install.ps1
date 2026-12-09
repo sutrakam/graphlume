@@ -247,6 +247,11 @@ try {
         # does not parse.
         Write-Host "added $Dir to your user PATH. Open a new terminal to pick it up."
     }
+    # This session keeps its own copy of PATH, which the user PATH write does not
+    # change, so add the directory here too: graphlume works in this window now.
+    if (($env:Path -split ';') -notcontains $Dir) {
+        $env:Path = "$env:Path;$Dir"
+    }
 
     Write-Host ""
     Write-Host "Next: cd into a project and run"

@@ -1122,3 +1122,26 @@ func TestInstallPS1UpgradesAroundARunningExe(t *testing.T) {
 		t.Error("install.ps1 must restore the old exe when the copy fails")
 	}
 }
+
+// install.ps1 adds the install directory to the user PATH for later sessions.
+// The current PowerShell session keeps its own copy of PATH, so the script must
+// also add the directory there; otherwise `graphlume` is not found in the same
+// window until it is reopened. The pwsh run is in 12.32; this checks the script.
+func TestInstallPS1PathSetForSession(t *testing.T) {
+	parallelTest(t)
+	src := repoFile(t, "install.ps1")
+	userSet := strings.Index(src, `SetEnvironmentVariable("Path", $newPath, "User")`)
+	if userSet < 0 {
+		t.Fatal("install.ps1 no longer writes the user PATH")
+	}
+	sessionSet := strings.Index(src, `$env:Path = "$env:Path;$Dir"`)
+	if sessionSet < 0 {
+		t.Fatal("install.ps1 does not add the install dir to $env:Path for the current session")
+	}
+	if sessionSet < userSet {
+		t.Error("install.ps1 sets the session PATH before the user PATH; it should follow it")
+	}
+	if !strings.Contains(src[:sessionSet], `($env:Path -split ';') -notcontains $Dir`) {
+		t.Error("install.ps1 must add the install dir to the session PATH only when it is missing")
+	}
+}
