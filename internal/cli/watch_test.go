@@ -3,12 +3,16 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
 // lockedBuffer is a bytes.Buffer a command can write while a test reads it.
@@ -135,5 +139,85 @@ func TestWatchInterruptedDuringStartUp(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "Watching ") {
 		t.Errorf("a cancelled start printed the watching banner:\n%s", out.String())
+	}
+}
+
+// A repository that sees no change for the idle period lets go of its writer
+// connection and caches, and the next edit opens them again and is indexed.
+func TestIdleRepoReleasesWriter(t *testing.T) {
+	root := queryFixture(t)
+	events := make(chan string, 8)
+	var closedErr error
+	var ignoreHeld, memFired atomic.Bool
+	released := make(chan struct{}, 1)
+	opts := watchOpts{
+		idle:    1500 * time.Millisecond,
+		onHold:  func(e string) { events <- e },
+		memLine: func(_, _ uint64) { memFired.Store(true) },
+		onReleased: func(closed *sql.DB, held bool) {
+			closedErr = closed.Ping()
+			ignoreHeld.Store(held)
+			released <- struct{}{}
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g, err := projectGlobal(&Global{cfg: config.Config{RepoRoot: t.TempDir()}}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Quiet = true
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- watchLoopOpts(ctx, g, 20*time.Millisecond, out, out, opts) }()
+
+	wait := func(want string) {
+		t.Helper()
+		select {
+		case got := <-events:
+			if got != want {
+				t.Fatalf("event %q, want %q", got, want)
+			}
+		case <-time.After(60 * time.Second):
+			t.Fatalf("no %q event; output:\n%s", want, out.String())
+		}
+	}
+	wait("released")
+	<-released
+	if closedErr == nil {
+		t.Error("the writer connection still answers after release")
+	}
+	if ignoreHeld.Load() {
+		t.Error("the ignore rules are still held after release")
+	}
+	if !memFired.Load() {
+		t.Error("release did not report memory")
+	}
+
+	f, err := os.OpenFile(filepath.Join(root, "svc", "unrelated.go"), os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // fixture in t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("\nfunc SavedAfterIdle() {}\n")
+	_ = f.Close()
+	wait("reopened")
+
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		got, err := run(t, root, "symbol", "SavedAfterIdle")
+		if err == nil && strings.Contains(got, "SavedAfterIdle") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("edit after the idle release was not indexed: %v\n%s", err, got)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("watch did not stop")
 	}
 }
