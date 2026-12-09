@@ -44,9 +44,19 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-for tool in curl tar awk; do
+for tool in tar awk; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool is required" >&2; exit 1; }
 done
+# curl is preferred; wget is the fallback. With neither there is no way to
+# download anything, which is exit 3 rather than the generic 1.
+if command -v curl >/dev/null 2>&1; then
+  HTTP=curl
+elif command -v wget >/dev/null 2>&1; then
+  HTTP=wget
+else
+  echo "error: curl or wget is required to download the release; install one and run this again" >&2
+  exit 3
+fi
 
 os="$(uname -s)"
 case "$os" in
@@ -109,11 +119,20 @@ fi
 # /releases/latest, which needs no API call: the API allows 60 unauthenticated
 # requests an hour per address, and a shared CI runner or office NAT spends
 # them. The API is the fallback.
+# http_get_stdout <url>: the body on standard output, with whichever of curl
+# and wget this machine has.
+http_get_stdout() {
+  if [ "$HTTP" = curl ]; then curl -fsSL "$1"; else wget -qO- "$1"; fi
+}
+
 if [ "$VERSION" = "latest" ]; then
-  VERSION="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null | sed -n 's#.*/releases/tag/##p')"
+  VERSION=""
+  if [ "$HTTP" = curl ]; then
+    VERSION="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null | sed -n 's#.*/releases/tag/##p')"
+  fi
   case "$VERSION" in
     v[0-9]*) ;;
-    *) VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+    *) VERSION="$(http_get_stdout "https://api.github.com/repos/${REPO}/releases/latest" \
          | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)" ;;
   esac
   [ -n "$VERSION" ] || { echo "error: could not resolve the latest release tag" >&2; exit 1; }
@@ -138,18 +157,22 @@ fetch() {
   attempt=1
   while :; do
     rc=0
-    curl -fsSL -C - "$1" -o "$2" || rc=$?
+    if [ "$HTTP" = curl ]; then
+      curl -fsSL -C - "$1" -o "$2" || rc=$?
+    else
+      wget -q -c -O "$2" "$1" || rc=$?
+    fi
     case "$rc" in
       0) return 0 ;;
-      22) echo "error: could not download $1" >&2; return 1 ;;
+      22|8) echo "error: could not download $1" >&2; return 1 ;;
       33) rm -f "$2" ;;
     esac
     if [ "$attempt" -ge 4 ]; then
-      echo "error: could not download $1 after ${attempt} attempts (curl exit ${rc})" >&2
+      echo "error: could not download $1 after ${attempt} attempts (${HTTP} exit ${rc})" >&2
       return 1
     fi
     attempt=$((attempt + 1))
-    echo "download of ${1##*/} interrupted (curl exit ${rc}); resuming, attempt ${attempt} of 4" >&2
+    echo "download of ${1##*/} interrupted (${HTTP} exit ${rc}); resuming, attempt ${attempt} of 4" >&2
     sleep "$attempt"
   done
 }

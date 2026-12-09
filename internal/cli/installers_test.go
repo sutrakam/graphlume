@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -897,5 +898,49 @@ func TestInstallPS1MissingBundleWarns(t *testing.T) {
 	iGh := strings.Index(ps, "$gh.Source auth status")
 	if iWarn < 0 || iGh < 0 || iWarn >= iGh {
 		t.Error("install.ps1 must warn about the missing bundle before the gh provenance check")
+	}
+}
+
+// serveWget is a stand-in for wget -q [-c] -O <file> <url>: it serves the
+// URL's last path element from release, and exits 8 (a server error response)
+// for a file the release does not have.
+func serveWget(release string) string {
+	return "url=\"\"; out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -O) out=\"$2\"; shift 2 ;;\n" +
+		"    -*) shift ;;\n    *) url=\"$1\"; shift ;;\n  esac\ndone\n" +
+		"[ -f \"" + release + "/${url##*/}\" ] || exit 8\ncp \"" + release + "/${url##*/}\" \"$out\"\n"
+}
+
+// With no curl on PATH install.sh downloads with wget; with neither it exits
+// 3 and says what to install.
+func TestInstallShWgetFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	for _, tool := range []string{"sh", "tar", "awk", "uname"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	const version = "v9.9.9"
+	release, _, _, _ := installShRelease(t, version)
+
+	bin := t.TempDir()
+	writeStub(t, bin, "wget", serveWget(release))
+	dest := filepath.Join(t.TempDir(), "bin")
+	out, err := runInstallSh(t, bin, nil, "--dir", dest, "--version", version)
+	if err != nil {
+		t.Fatalf("install.sh failed with only wget: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, "graphlume")); err != nil {
+		t.Errorf("nothing was installed with wget: %v\n%s", err, out)
+	}
+
+	out, err = runInstallSh(t, t.TempDir(), nil, "--dir", dest, "--version", version)
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 3 {
+		t.Errorf("with neither curl nor wget want exit 3, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "curl or wget") {
+		t.Errorf("the message does not name curl or wget:\n%s", out)
 	}
 }
