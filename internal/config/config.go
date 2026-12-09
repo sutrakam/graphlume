@@ -909,10 +909,15 @@ const (
 // DefaultBuildOutputExcludes returns the default any-depth build-output
 // exclude globs. Callers apply them only to directories that hold no tracked
 // source files (unless .gitignore lists them).
+//
+// bin/ is not one of them: Perl, OCaml (dune), shell and Node projects keep
+// the programs they ship there as source, and a repository that is not under
+// git has no tracked files to keep them by. The compiled files a .NET or
+// Java bin/ holds are binary and skipped as such.
 func DefaultBuildOutputExcludes() []string {
 	return []string{
 		"**/node_modules/**", "**/target/**", "**/build/**", "**/dist/**",
-		"**/bin/**", "**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
+		"**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
 		"**/__pycache__/**", "**/Pods/**", "**/DerivedData/**",
 	}
 }

@@ -838,3 +838,24 @@ func TestNestedBuildExcludeKeepsTrackedSourceWhenGitignoreSaysSo(t *testing.T) {
 		t.Errorf("indexed = %v, want %v", got, want)
 	}
 }
+
+// TestBinScriptsAreSourceByDefault: bin/ is where Perl, OCaml (dune), shell
+// and Node projects keep the programs they ship, as source. A default
+// any-depth bin/** exclude dropped them in every repository not under git.
+func TestBinScriptsAreSourceByDefault(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"bin/run.pl":      "use strict;\nsub main { 1 }\n",
+		"bin/main.ml":     "let () = print_endline \"hi\"\n",
+		"bin/deploy":      "#!/usr/bin/env bash\necho deploy\n",
+		"sub/target/a.go": "package a\n",
+	})
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{"bin/deploy", "bin/main.ml", "bin/run.pl"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
