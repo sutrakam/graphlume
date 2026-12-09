@@ -370,7 +370,7 @@ func deleteFileRows(ctx context.Context, tx *sql.Tx, runID int64, path string) (
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM edges WHERE `+store.EdgeAtFile("", "?", "?"), runID, path); err != nil {
+		`DELETE FROM edges WHERE `+store.EdgeAtFile("", "?1", "?2"), runID, path); err != nil {
 		return 0, fmt.Errorf("delete edges evidenced by file: %w", err)
 	}
 	// Un-resolve references that were bound to a symbol in this file, BEFORE

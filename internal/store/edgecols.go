@@ -61,10 +61,14 @@ func EvidencePath(run, path string) string {
 }
 
 // EdgeAtFile is a condition on the edge row aliased a: its evidence is the
-// file of path (a SQL expression) in run (a SQL expression). An edge whose
-// evidence names no file of its run (evidence_path) has none to be found by.
+// file of path (a SQL expression) in run (a SQL expression), by id, or by
+// path for an edge written while the run held no file of that path
+// (evidence_path). Re-indexing a file that was added after such an edge must
+// still delete it, as the match on the old text column did. Each side has an
+// index: idx_edges_evidence and idx_edges_evidence_path.
 func EdgeAtFile(a, run, path string) string {
-	return col(a, "evidence_file_id") + " = " + EvidenceFileID(run, path)
+	return "(" + col(a, "evidence_file_id") + " = " + EvidenceFileID(run, path) +
+		" OR (" + col(a, "evidence_path") + " = " + path + " AND " + col(a, "index_run_id") + " = " + run + "))"
 }
 
 // EnsureEdgeKindSQL and EnsureEdgeSourceSQL add one name (one parameter)

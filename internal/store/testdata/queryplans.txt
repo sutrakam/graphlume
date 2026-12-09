@@ -3190,6 +3190,18 @@ SELECT count(*) as total_symbols FROM symbols
   SCAN symbols USING COVERING INDEX idx_symbols_file
 
 ### registry.(*Registry).runReadOnlyQuery
+SELECT e.kind, e.source, e.evidence_file FROM edges_v e WHERE e.kind = 'CALLS'
+  SCAN e
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).runReadOnlyQuery
 SELECT length(printf('%.*c', 900000000, 'x'))
   SCAN CONSTANT ROW
 
@@ -3546,10 +3558,14 @@ DELETE FROM defs_fts WHERE rowid IN (SELECT s.id FROM symbols s WHERE s.index_ru
   SEARCH s USING COVERING INDEX idx_symbols_fqn (index_run_id=?)
 
 ### registry.deleteFileRows
-DELETE FROM edges WHERE evidence_file_id = (SELECT id FROM files WHERE index_run_id = ? AND path = ?)
-  SEARCH edges USING COVERING INDEX idx_edges_evidence (evidence_file_id=?)
+DELETE FROM edges WHERE (evidence_file_id = (SELECT id FROM files WHERE index_run_id = ?1 AND path = ?2) OR (evidence_path = ?2 AND index_run_id = ?1))
+  MULTI-INDEX OR
+  INDEX 1
   SCALAR SUBQUERY 1
   SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+  SEARCH edges USING INDEX idx_edges_evidence (evidence_file_id=?)
+  INDEX 2
+  SEARCH edges USING INDEX idx_edges_evidence_path (evidence_path=? AND index_run_id=?)
 
 ### registry.deleteFileRows
 DELETE FROM files WHERE index_run_id = ? AND path = ?
@@ -3885,10 +3901,14 @@ DELETE FROM edge_withdrawals WHERE index_run_id = ? AND evidence_file = ?
   SEARCH edge_withdrawals USING PRIMARY KEY (index_run_id=? AND evidence_file=?)
 
 ### registry.inPlaceRows
-DELETE FROM edges WHERE evidence_file_id = (SELECT id FROM files WHERE index_run_id = ?1 AND path = ?2) AND id NOT IN (SELECT value FROM json_each(?3))
-  SEARCH edges USING COVERING INDEX idx_edges_evidence (evidence_file_id=?)
+DELETE FROM edges WHERE (evidence_file_id = (SELECT id FROM files WHERE index_run_id = ?1 AND path = ?2) OR (evidence_path = ?2 AND index_run_id = ?1)) AND id NOT IN (SELECT value FROM json_each(?3))
+  MULTI-INDEX OR
+  INDEX 1
   SCALAR SUBQUERY 1
   SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=? AND path=?)
+  SEARCH edges USING INDEX idx_edges_evidence (evidence_file_id=?)
+  INDEX 2
+  SEARCH edges USING INDEX idx_edges_evidence_path (evidence_path=? AND index_run_id=?)
   LIST SUBQUERY 2
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER

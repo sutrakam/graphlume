@@ -7,9 +7,11 @@
 --   kind_id           -> edge_kinds(id)
 --   source_id         -> edge_sources(id)
 --   evidence_file_id  -> files(id); NULL when the edge names no file
---   evidence_path     the path, only when the run holds no file of that path
---                     (evidence in a file the index does not cover); NULL
---                     otherwise
+--   evidence_path     the path, when the run held no file of that path as
+--                     the edge was written (evidence in a file the index
+--                     does not cover, or not yet); NULL otherwise. A file
+--                     added later does not move it: re-indexing that file
+--                     deletes its edges by id or by this path
 --
 -- confidence stays TEXT. Four values, one or two bytes apart from an integer,
 -- and the confidence promise below stays readable as the words it promises.
@@ -99,6 +101,10 @@ CREATE INDEX idx_edges_dst ON edges (dst_id, kind_id, index_run_id);
 -- Edge by location (`graphlume accuracy`), and the foreign-key index the
 -- cascade from files looks rows up through.
 CREATE INDEX idx_edges_evidence ON edges (evidence_file_id, evidence_line);
+-- Edges stored by path: re-indexing a file the run gained after them deletes
+-- them by that path (store.EdgeAtFile). Partial, so it holds only those rows.
+CREATE INDEX idx_edges_evidence_path ON edges (evidence_path, index_run_id)
+    WHERE evidence_path IS NOT NULL;
 
 -- The triggers of 0001 and 0029, on the new columns. A bulk load may have
 -- set some aside; they are created here, so their deferred rows go.
