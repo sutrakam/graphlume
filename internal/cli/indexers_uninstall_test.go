@@ -11,9 +11,24 @@ import (
 
 // TestIndexersUninstall: uninstall NAME removes every installed version of
 // that one indexer or toolchain and nothing else, and refuses a name that is
-// neither installed nor pinned.
+// neither installed nor pinned. A 1.0 install of the same name under
+// ~/.graphlume/bin goes too; HOME is isolated so the developer's own copy is
+// never touched.
 func TestIndexersUninstall(t *testing.T) {
+	home := isolateHome(t)
 	root := isolate(t)
+	legacyDir := filepath.Join(home, ".graphlume", "bin")
+	if err := os.MkdirAll(legacyDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(legacyDir, "scip-go")
+	if err := os.WriteFile(legacy, []byte("legacy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keptLegacy := filepath.Join(legacyDir, "scip-python")
+	if err := os.WriteFile(keptLegacy, []byte("legacy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	tc := t.TempDir()
 	t.Setenv(indexer.ToolchainDirEnv, tc)
 	for _, d := range []string{"scip-go@v1.0.0/bin", "scip-go@v0.9.0/bin", "node@20.0.0/bin", "scip-python@1.0.0/bin"} {
@@ -28,6 +43,15 @@ func TestIndexersUninstall(t *testing.T) {
 	}
 	if !strings.Contains(out, "scip-go@v1.0.0") || !strings.Contains(out, "scip-go@v0.9.0") {
 		t.Errorf("output does not name the removed versions:\n%s", out)
+	}
+	if !strings.Contains(out, legacy) {
+		t.Errorf("output does not name the removed 1.0 binary %s:\n%s", legacy, out)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Errorf("1.0 binary %s still there (err=%v)", legacy, err)
+	}
+	if _, err := os.Stat(keptLegacy); err != nil {
+		t.Errorf("1.0 binary of another indexer was removed: %v", err)
 	}
 	for _, gone := range []string{"scip-go@v1.0.0", "scip-go@v0.9.0"} {
 		if _, err := os.Stat(filepath.Join(tc, gone)); !os.IsNotExist(err) {
