@@ -18,6 +18,7 @@ import (
 // The `install` stand-in fails, as on a machine without it, so the result
 // does not depend on how this machine's install(1) replaces a file.
 func TestInstallShUpgradeWhileRunning(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}

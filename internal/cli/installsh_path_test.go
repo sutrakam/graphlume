@@ -60,6 +60,7 @@ sys.stdout.write(out.decode(errors="replace"))
 }
 
 func TestInstallShPathOffer(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -80,6 +81,7 @@ func TestInstallShPathOffer(t *testing.T) {
 }
 
 func TestInstallShNoModifyPath(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}

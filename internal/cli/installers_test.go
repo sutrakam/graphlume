@@ -683,6 +683,7 @@ func TestInstallShFullOnMuslUsesTheMuslPack(t *testing.T) {
 // install.sh names the archive for 32-bit ARM, 32-bit x86 and FreeBSD from
 // uname, and refuses a combination the release does not build.
 func TestInstallShDetectsArmv7(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -1018,6 +1019,7 @@ func serveWget(release string) string {
 // With no curl on PATH install.sh downloads with wget; with neither it exits
 // 3 and says what to install.
 func TestInstallShWgetFallback(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -1054,6 +1056,7 @@ func TestInstallShWgetFallback(t *testing.T) {
 // takes out the PATH lines the installer added; ~/.graphlume stays unless
 // --purge is given. A line the user wrote themselves is never touched.
 func TestInstallShUninstall(t *testing.T) {
+	skipUnlessSlow(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is the macOS and Linux installer")
 	}
@@ -1214,7 +1217,7 @@ func TestInstallPS1PesterCoversTheInstaller(t *testing.T) {
 	pester := repoFile(t, installPS1Pester)
 	for _, want := range []string{
 		"latest via redirect", "missing bundle warns", "upgrade while serve runs",
-		"full installs pack", "uninstall", "path set for session",
+		"full installs pack", "uninstall removes binary and hooks", "path set for session",
 	} {
 		if !strings.Contains(pester, want) {
 			t.Errorf("%s has no case %q", installPS1Pester, want)

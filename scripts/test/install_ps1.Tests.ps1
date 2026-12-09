@@ -129,7 +129,7 @@ Describe "install.ps1" -Skip:(-not $script:onWindows) {
         }
     }
 
-    It "uninstall" {
+    It "uninstall removes binary and hooks" {
         $d = New-Dir 'uninstall'
         $null = Install-Graphlume $d @('-Version', $script:tag)
         $data = Join-Path $env:USERPROFILE '.graphlume'
