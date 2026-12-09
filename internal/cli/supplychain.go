@@ -78,10 +78,17 @@ func declaredComponents(ctx stdctx.Context, s *session, g *Global) ([]supplychai
 
 // ---------------------------------------------------------------- sbom
 
+// The SBOM formats `sbom --format` writes.
+const (
+	sbomFormatCycloneDX = "cyclonedx-json"
+	sbomFormatSPDX      = "spdx-json"
+)
+
 func newSBOMCmd(g *Global) *cobra.Command {
 	var (
 		timestamp string
 		name      string
+		format    string
 	)
 	cmd := &cobra.Command{
 		Use:   "sbom",
@@ -90,6 +97,12 @@ func newSBOMCmd(g *Global) *cobra.Command {
 DECLARES, and nothing else, on standard output.
 
   graphlume sbom > sbom.cdx.json
+  graphlume sbom --format spdx-json > sbom.spdx.json
+
+--format spdx-json writes the same components as an SPDX 2.3 document: the
+version each states, its package URL and the licence found (NOASSERTION when
+none was). Without --timestamp its creation time is the Unix epoch, so the
+output stays reproducible.
 
 Every component carries a package URL for its ecosystem and the version exactly
 as the manifest or a lockfile states it. Where no single version is known, the
@@ -124,6 +137,9 @@ versions: package-lock.json, npm-shrinkwrap.json, yarn.lock, Cargo.lock,
 poetry.lock, uv.lock, gradle.lockfile. pnpm-lock.yaml is not read.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if format != sbomFormatCycloneDX && format != sbomFormatSPDX {
+				return fmt.Errorf("%w: --format %q: want %s or %s", errInvalidArgument, format, sbomFormatCycloneDX, sbomFormatSPDX)
+			}
 			if timestamp != "" {
 				if _, err := time.Parse(time.RFC3339, timestamp); err != nil {
 					return fmt.Errorf("--timestamp %q: want RFC 3339, for example 2026-01-02T15:04:05Z", timestamp)
@@ -144,10 +160,14 @@ poetry.lock, uv.lock, gradle.lockfile. pnpm-lock.yaml is not read.`,
 				name = projectName(components, resolver)
 			}
 			attachLicenses(ctx, g.Config().RepoRoot, components)
-			bom, summary := supplychain.BuildSBOM(components, supplychain.SBOMOptions{
-				Name: name, Timestamp: timestamp, Lockfiles: resolver.LockfilesRead(),
-			})
-			if err := bom.Encode(cmd.OutOrStdout()); err != nil {
+			opts := supplychain.SBOMOptions{Name: name, Timestamp: timestamp, Lockfiles: resolver.LockfilesRead()}
+			bom, summary := supplychain.BuildSBOM(components, opts)
+			if format == sbomFormatSPDX {
+				err = supplychain.BuildSPDX(components, opts).Encode(cmd.OutOrStdout())
+			} else {
+				err = bom.Encode(cmd.OutOrStdout())
+			}
+			if err != nil {
 				return err
 			}
 
@@ -173,6 +193,7 @@ poetry.lock, uv.lock, gradle.lockfile. pnpm-lock.yaml is not read.`,
 	}
 	cmd.Flags().StringVar(&timestamp, "timestamp", "",
 		"write this RFC 3339 time as metadata.timestamp (default: none, so the output is reproducible)")
+	cmd.Flags().StringVar(&format, "format", sbomFormatCycloneDX, "document format: cyclonedx-json or spdx-json (SPDX 2.3)")
 	cmd.Flags().StringVar(&name, "name", "",
 		"name of the project the SBOM describes (default: the root manifest's own module or package name)")
 	return cmd

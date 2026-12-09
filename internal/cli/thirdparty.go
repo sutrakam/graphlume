@@ -363,7 +363,8 @@ func isGraphLumeSourceTree(root string) bool {
 }
 
 func newLicensesCmd(g *Global) *cobra.Command {
-	var check, gate bool
+	var check, gate, notice bool
+	var policy string
 	var binaries []string
 	cmd := &cobra.Command{
 		Use:   "licenses",
@@ -381,6 +382,12 @@ With --check, verifies the committed file lists what the release targets link an
 exits non-zero if it does not. That is the form CI runs. The licence column is
 not compared: it depends on what this machine's module cache holds.
 
+With --gate --policy <file>, in any project, checks every declared dependency
+against a policy (conventionally .graphlume/licenses.yml): allow, deny and
+review lists of SPDX ids, and exceptions that each need a package and a reason.
+It exits non-zero when a licence is denied or needs review (an unknown licence
+always does). With --notice, writes THIRD_PARTY_NOTICES.md for the project.
+
 With --json, writes nothing and runs no toolchain: it prints the licence of
 every dependency the index declares (go.mod, package.json, requirements.txt,
 pyproject.toml, Cargo.toml, pom.xml, build.gradle) as JSON.
@@ -395,6 +402,18 @@ downloaded and no package manager is run. A licence not found locally is
 "unknown", with the reason.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root := g.Config().RepoRoot
+			if policy != "" && !gate {
+				return fmt.Errorf("%w: --policy needs --gate", errInvalidArgument)
+			}
+			if notice && (gate || check) {
+				return fmt.Errorf("%w: --notice cannot be combined with --gate or --check", errInvalidArgument)
+			}
+			if gate && policy != "" {
+				return licenseGate(cmd, g, policy)
+			}
+			if notice {
+				return licenseNotice(cmd, g)
+			}
 			if g.JSON && !check {
 				return licenseReport(cmd, g)
 			}
@@ -465,7 +484,9 @@ downloaded and no package manager is run. A licence not found locally is
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "verify the committed file is current instead of writing it")
-	cmd.Flags().BoolVar(&gate, "gate", false, "fail on an unknown licence or one outside the allowlist (run 'go mod download' first); implies --check")
+	cmd.Flags().BoolVar(&gate, "gate", false, "fail on an unknown licence or one outside the allowlist (run 'go mod download' first); implies --check; with --policy, gate any project against its policy file")
+	cmd.Flags().StringVar(&policy, "policy", "", "with --gate: check this project's dependencies against a licence policy file (allow, deny, review, exceptions), for any project")
+	cmd.Flags().BoolVar(&notice, "notice", false, "write THIRD_PARTY_NOTICES.md: this project's declared dependencies and the licence found for each")
 	cmd.Flags().StringArrayVar(&binaries, "binary", nil, "with --gate: also check this built binary's linked modules against the file (repeatable)")
 	return cmd
 }

@@ -2,7 +2,9 @@ name: CI
 
 # Manual only (Actions -> CI -> Run workflow), and only for the repository
 # owner: runs started by anyone else are skipped before any job starts. Jobs
-# form one chain, so the first failure stops everything after it.
+# form one chain, so the first failure stops everything after it. macOS runs
+# in the default chain (short unit and integration tests); Windows is part of
+# the chain but only starts when the windows input is set.
 on:
   workflow_dispatch:
     inputs:
@@ -206,6 +208,27 @@ jobs:
           [ "$rc" -eq 1 ] || { echo "::error::the zero-egress gate did not catch the negative control (exit $rc)"; exit 1; }
       - name: no network used
         run: scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace
+
+  macos:
+    name: macos (unit and integration, short)
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: unit tests (short)
+        # internal/cli runs in test-cli on Linux; the scale and soak packages
+        # belong to the deep gates.
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t pkgs < <(go list ./... | grep -v -e '/internal/cli$' -e '/tests/scale$' -e '/tests/soak$' -e '/tests/integration$')
+          go test -short -count=1 -timeout 30m "${pkgs[@]}"
+      - name: integration tests (short)
+        run: go test -short -count=1 -timeout 30m ./tests/integration/
 
   windows:
     name: windows

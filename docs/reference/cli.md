@@ -2241,6 +2241,7 @@ tool reads? Writes a CycloneDX 1.5 JSON document, and nothing else, on stdout.
 |---|---|
 | `--timestamp <RFC 3339>` | write this time as `metadata.timestamp` (default: none) |
 | `--name <name>` | name of the project described (default: the root manifest's own module or package name) |
+| `--format <format>` | `cyclonedx-json` (default) or `spdx-json`: the same components as an SPDX 2.3 document, with `NOASSERTION` where no licence was found and the Unix epoch as creation time unless `--timestamp` is given |
 
 ```
 $ graphlume sbom > sbom.cdx.json
@@ -3954,12 +3955,25 @@ which works for every project.
 |---|---|
 | `--check` | verify the committed file lists the current module graph; non-zero exit if not — the form CI runs. The licence column is not compared, because it depends on what this machine's module cache holds |
 | `--gate` | fail on an unknown licence or one outside the allowlist; implies `--check`. Run `go mod download` first, so the module cache holds the licence files |
+| `--gate --policy FILE` | in any project: check every declared dependency against a policy file, conventionally `.graphlume/licenses.yml`. Fails when a licence is denied or needs review; an unknown licence always needs review |
+| `--notice` | write `THIRD_PARTY_NOTICES.md`: the project's declared dependencies, the licence found for each and where it was read |
 | `--binary FILE` | with `--gate`, also check this built binary's linked modules against the file (repeatable) |
 | `--json` | write nothing and run no toolchain: print each dependency the index declares with `license` (SPDX expression or `unknown`), `source` (`declared-metadata`, `license-file` or `unknown`), `path` of the evidence, `confidence` (exact, high, medium, low), `category` and, when unknown, `reason`; plus `summary` counts by category, source and confidence |
 
 ```
 $ graphlume licenses --check
 THIRD_PARTY.md is current (147 modules)
+```
+
+The policy file lists SPDX ids and the exceptions that accept one package. An exception without a `reason`, an unknown key and an id GraphLume cannot read are errors, so a typo never becomes an empty policy. `deny` wins over `review`, and `review` over `allow`. When `allow` is not empty, any other id is denied. For an `OR` expression the project may pick the branch it can accept; for `AND` it must accept both.
+
+```yaml
+allow: [MIT, Apache-2.0, BSD-3-Clause]
+deny: [AGPL-3.0-only]
+review: [MPL-2.0]
+exceptions:
+  - package: example.com/internal-fork
+    reason: owner confirmed the terms
 ```
 
 `THIRD_PARTY.md` gains a Licence column, read from the local Go module cache.

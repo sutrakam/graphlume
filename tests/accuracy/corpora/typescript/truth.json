@@ -1,0 +1,9 @@
+{
+  "language": "typescript",
+  "provenance": "hand",
+  "edges": [
+    {"kind": "CALLS", "from": "main.ts:run", "to": "shapes.ts:area"},
+    {"kind": "CALLS", "from": "main.ts:run", "to": "shapes.ts:double"},
+    {"kind": "INHERITS", "from": "shapes.ts:Square", "to": "shapes.ts:Shape"}
+  ]
+}

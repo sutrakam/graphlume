@@ -18,6 +18,9 @@ Run the workflow in the public repository: GitHub-hosted runners cost nothing th
 | VS Code Marketplace | Extensions view | `vscode` | `VSCE_PAT` | a Marketplace publisher matching `publisher` in `editors/vscode/package.json` |
 | Open VSX (Cursor, Windsurf, VSCodium) | Extensions view | `vscode` | `OVSX_PAT` | an Open VSX account and the namespace (`npx ovsx create-namespace <publisher>`) |
 | `.deb`, `.rpm` | `apt install ./…deb`, `rpm -i …rpm` | `linux-packages` | `RPM_GPG_PRIVATE_KEY`, `RPM_GPG_PASSPHRASE` (optional: signs the `.rpm`) | none |
+| apt and yum repositories | `apt install graphlume`, `dnf install graphlume` | none (owner, by hand) | a signing GPG key; `scripts/release/build-apt-repo.sh` and `build-yum-repo.sh` write the signed metadata (see `packaging/apt/README.md`), and the owner uploads the output | a web host for the repository |
+| Chocolatey | `choco install graphlume` | none (owner, by hand) | a Chocolatey API key; `scripts/release/render-choco.sh` writes the nuspec and install script, the owner runs `choco pack` and `choco push` | a Chocolatey community account |
+| Package check | `scripts/release/test-packages.sh <dir>` | none | none | docker or podman; installs the `.deb` and `.rpm` in Debian and Fedora containers and runs `graphlume version` |
 | AUR (`graphlume-bin`) | `yay -S graphlume-bin` | `aur-nix` | `AUR_SSH_KEY` | an AUR account with that key; create the package once by pushing to `ssh://aur@aur.archlinux.org/graphlume-bin.git` |
 | Nix flake | `nix run github:…/graphlume` | `aur-nix` | (the workflow token) | none: the job opens a pull request updating `packaging/nix/sources.json` |
 | aqua, mise | `aqua g -i …`, `mise use -g aqua:…` | none | none | one pull request adding `packaging/aqua/registry.yaml` to [aquaproj/aqua-registry](https://github.com/aquaproj/aqua-registry) as `pkgs/<owner>/graphlume/registry.yaml`; it needs no change per release |
