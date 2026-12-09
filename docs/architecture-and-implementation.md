@@ -1615,7 +1615,7 @@ Limits:
 - Anything beyond goes to a `drain` goroutine that owns the lock and works in 100-file steps with no time budget (`:285-294,324-376`).
 
 **enrich**
-- `spawnEnricher` re-executes the binary as `enrich --detached --project <root>` (plus `--allow-repo-build`), with `Setsid`, lowered priority (nice 10), and output to `.graphlume/logs/enrich.log`, which is reset past 4 MiB and refuses symlinks (`enrich.go:389-455`, `enrich_unix.go:14-17`).
+- `spawnEnricher` re-executes the binary as `enrich --detached --project <root>` (plus `--allow-repo-build`), with `Setsid`, lowered priority (`governor.LowerPriority`: nice 10, plus the background band on macOS and the idle I/O class on Linux; the same call lowers `auto-index` and `watch`, never `serve`, and `watch` also takes a soft memory limit the size of the admitted budget, `internal/cli/background.go`), and output to `.graphlume/logs/enrich.log`, which is reset past 4 MiB and refuses symlinks (`enrich.go:389-455`, `enrich_unix.go`).
 - Runs indexers with no index lock. It takes the lock only for import (`BeforeImport`) and figure refresh.
 - Writes a 5 s heartbeat to its state file. Re-runs projects whose files changed or when the `rerun` marker is set, up to 3 passes with a 5 s settle between them (`:194-210,231-348`).
 - `enrich status|wait|stop` subcommands (`enrich_status.go:71,149,186`).

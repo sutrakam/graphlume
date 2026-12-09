@@ -65,6 +65,9 @@ slots, so a pull in ten repositories is applied a few at a time. The rest stay
 current through their git hooks and an agent's edit check.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			defer registerProcess(g, "watch", "", "")()
+			// Only the watch command: `serve --watch` runs the same loop
+			// inside the server, which stays at normal priority.
+			backgroundWatch(g.Log())
 			if all {
 				return watchAll(cmd.Context(), g, debounce, maxRepos, debugMem, cmd.OutOrStdout())
 			}

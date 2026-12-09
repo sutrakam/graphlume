@@ -119,6 +119,8 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				autoIndexRegistered(procreg.Entry{Command: "auto-index", Project: root})
 			}
 			defer registerProcess(g, "auto-index", "", "")()
+			// A git hook's background pass gives way to the user's work.
+			lowerPriority()
 
 			// safefile.NoFollow is 0 on Windows, so the Lstat is what keeps a linked
 			// log from being followed there; an unusable log only means the
