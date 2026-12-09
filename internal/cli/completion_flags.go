@@ -51,7 +51,6 @@ func registerCompletions(root *cobra.Command) {
 			fixed("only", func() []string { return partNameList() })
 			fixed("keep", func() []string { return partNameList() })
 			fixed("target", registryIDs)
-			fixed("project", registryIDs)
 		default:
 			if v, ok := formatsByCommand[c.CommandPath()]; ok {
 				fixed("format", func() []string { return v })

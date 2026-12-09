@@ -90,7 +90,7 @@ func TestCompletionProfile(t *testing.T) {
 	}
 }
 
-// TestCompletionRegistryIDs: ui attach and clean's project flag complete the
+// TestCompletionRegistryIDs: ui attach and clean's --target flag complete the
 // registered projects' ids; logs completes the log names.
 func TestCompletionRegistryIDs(t *testing.T) {
 	home := t.TempDir()
@@ -108,7 +108,7 @@ func TestCompletionRegistryIDs(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"ui", "attach", ""},
-		{"clean", "--project", ""},
+		{"clean", "--target", ""},
 	} {
 		if got := completeLines(t, args...); !hasAll(got, "alpha-1111", "beta-2222") {
 			t.Errorf("%v completed %q, want both registry ids", args, got)
