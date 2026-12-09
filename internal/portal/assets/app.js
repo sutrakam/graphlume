@@ -310,8 +310,8 @@ function nameCell(item, path) {
    headings; either can be turned off where it would repeat itself down the
    whole column. On a file's own page every row is in that file, so lineOnly
    shows the line and not the path again. */
-function itemsTable(items, { showWhy = true, relationship = 'Relationship', why = 'How it was found', pathOnName = false, lineOnly = false, whyLink = null } = {}) {
-  const graded = items.some((i) => i.confidence);
+function itemsTable(items, { showWhy = true, relationship = 'Relationship', why = 'How it was found', pathOnName = false, lineOnly = false, whyLink = null, graded: gradedOverride } = {}) {
+  const graded = gradedOverride === undefined ? items.some((i) => i.confidence) : gradedOverride;
   return h('div', { class: 'table-wrap' }, h('table', null,
     h('thead', null, h('tr', null,
       h('th', { text: 'Name' }), relationship && h('th', { text: relationship }),
@@ -471,7 +471,36 @@ function answerBlock(answer, opts = {}) {
   const main = items.length
     ? h('div', null, h('p', { class: 'sub', text: foundLine(answer) }), itemsTable(items, opts))
     : h('div', null, emptyState(answer));
+  if (items.length && answer.next_cursor && answer.tool) main.append(loadMore(answer, items, opts, main));
   return h('div', { class: 'with-aside' }, main, h('aside', null, limitsNote(answer), askNote(answer), opts.aside));
+}
+
+/* loadMore is the button under an answer the tool paged: it asks the same
+   question again with the answer's next_cursor and adds the rows to the table
+   above it. The cursor is the tool's own, so the page never works out an
+   offset; when an answer carries no further cursor the button goes away. */
+function loadMore(answer, items, opts, main) {
+  const graded = items.some((i) => i.confidence);
+  let cursor = answer.next_cursor;
+  const button = h('button', { class: 'btn quiet page-more', type: 'button' }, 'Load more');
+  const status = h('p', { class: 'sub', role: 'status', 'aria-live': 'polite' });
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = '';
+    try {
+      const next = await call(answer.tool, { ...answer.args, cursor });
+      if (next.failed) throw new Error(next.summary || 'The next rows could not be read.');
+      const rows = itemsTable(next.items || [], { ...opts, graded }).querySelectorAll('tbody tr');
+      main.querySelector('tbody').append(...rows);
+      cursor = next.next_cursor;
+      if (!cursor) { button.remove(); return; }
+      button.disabled = false;
+    } catch (err) {
+      status.textContent = `The next rows could not be loaded: ${err.message}`;
+      button.disabled = false;
+    }
+  });
+  return h('div', null, button, status);
 }
 
 /* section loads a tool and replaces its own placeholder with the answer. */
