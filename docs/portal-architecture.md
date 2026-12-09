@@ -38,6 +38,9 @@ GET  /api/v1/hub            health: name, hub: true, version, pid, authorised (n
 GET  /login?code=…          trades a one-time code for the session cookie
 GET  /api/v1/hub/projects   registry joined with hub.json, fresh each time (session)
 POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
+POST /api/v1/hub/clean/plan             preview what a cleanup would remove (token required; 404 when cleanup is off)
+POST /api/v1/hub/clean/apply            remove what the preview listed (token required; 404 when cleanup is off)
+POST /api/v1/hub/projects/{id}/enrich   start that project's own `graphlume enrich` (token required; 404 when enrich is off)
 *    /api/v1/…              the project the hub was started for (pre-hub URLs; session)
 ```
 
@@ -51,7 +54,7 @@ POST|DELETE /api/v1/hub/projects/{id}   attach / detach (token required)
   recently used closed first), close one idle for 15 minutes, never close
   one serving a request, and rebuild when the index file is replaced. The
   semantic model is shared between projects with the same consent.
-- **Writes** are only attach and detach, through
+- **Writes** are attach and detach, the cleanup plan and apply routes, and the enrich start; every one needs the hub token (a missing or wrong token answers `403`) and passes the same `portal.Guard` checks as a read. Attach and detach go through
   `multirepo.MutateHubState` under `hub.lock`, the same lock-and-rename the
   registry uses. The CLI's `ui attach` and `ui detach` use it too; the hub
   re-checks `hub.json` every two seconds and closes a detached project's

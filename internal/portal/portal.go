@@ -28,8 +28,10 @@
 //     this origin only, so the page cannot be made to load or send anything
 //     elsewhere.
 //
-// Nothing here writes. The tools are read-only, and the index is opened
-// read-only by the caller.
+// The tool endpoint writes nothing: the tools are read-only, and the index is
+// opened read-only by the caller. The hub's own write routes (attach, detach,
+// cleanup, enrich) are listed in docs/portal-architecture.md and each needs the
+// hub token.
 package portal
 
 import (
