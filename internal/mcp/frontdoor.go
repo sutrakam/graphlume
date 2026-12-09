@@ -13,7 +13,7 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'replace_body', 'insert_after', 'safe_delete', 'paths', 'mentions', 'projects', or 'estate' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'projects', or 'estate' (put links, callers or impact in kind and member:symbol in name)."`
 
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
@@ -48,7 +48,7 @@ type frontdoorArgs struct {
 var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "impact", "tests",
 	"diff", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "tables", "blindspots",
-	"plan", "rename", "config", "patch", "replace_body", "insert_after", "safe_delete", "paths",
+	"plan", "rename", "config", "patch", "paths",
 	"mentions", "projects", "estate",
 }
 
@@ -72,6 +72,16 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 		Name:        "graphlume",
 		Description: descs["graphlume"],
 	}, s.graphlumeFrontdoor)
+	// The write actions are a tool of their own, listed only when the server
+	// may write: a read-only session never sees them in its tool list.
+	if s.deps.Config.AllowEdits {
+		addTool(s, allowed, &sdk.Tool{
+			Name: "graphlume_edit",
+			Description: "Change code by symbol: replace_body (swap a symbol's body), insert_after (add code after a symbol) " +
+				"or safe_delete (remove a symbol nothing depends on). Writes to disk unless dry_run is true; the index " +
+				"catches up with the edit before the next answer.",
+		}, s.graphlumeEdit)
+	}
 }
 
 // frontdoorNeeds refuses a front-door call that lacks an argument its action
@@ -79,7 +89,7 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 // delegates to names its own argument (symbol, task, from, new_body), which a
 // caller of the front door cannot pass.
 func frontdoorNeeds(action, msg, hint string) (*sdk.CallToolResult, *Response, error) {
-	return failWith("invalid_argument", fmt.Sprintf("%s, then call graphlume again with action='%s'.", hint, action), "%s", msg)
+	return failWith("invalid_argument", fmt.Sprintf("%s, then call again with action='%s'.", hint, action), "%s", msg)
 }
 
 // frontDoorMeta is the front door's _meta. Empty unless
@@ -428,54 +438,6 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Content: content,
 		})
 
-	// The edit actions pass dry_run through as the caller gave it: the tool
-	// they delegate to refuses a write when edits are off, and that refusal
-	// must reach the caller. Turning the write into a preview here reported
-	// "Replaced" with no error for a write that never happened.
-	case "replace_body", "replace_symbol_body":
-		name := args.Name
-		if name == "" {
-			name = args.Query
-		}
-		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
-			return frontdoorNeeds(action, "content must not be empty", "Pass content: the symbol's new body")
-		}
-		return s.replaceSymbolBody(ctx, req, replaceSymbolBodyArgs{
-			Name:    name,
-			Path:    args.Path,
-			Line:    args.Line,
-			NewBody: args.Content,
-			DryRun:  args.DryRun,
-		})
-
-	case "insert_after", "insert_after_symbol":
-		name := args.Name
-		if name == "" {
-			name = args.Query
-		}
-		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
-			return frontdoorNeeds(action, "content must not be empty", "Pass content: the code to insert")
-		}
-		return s.insertAfterSymbol(ctx, req, insertAfterSymbolArgs{
-			Name:   name,
-			Path:   args.Path,
-			Line:   args.Line,
-			Code:   args.Content,
-			DryRun: args.DryRun,
-		})
-
-	case "safe_delete", "safe_delete_symbol":
-		name := args.Name
-		if name == "" {
-			name = args.Query
-		}
-		return s.safeDeleteSymbol(ctx, req, safeDeleteSymbolArgs{
-			Name:   name,
-			Path:   args.Path,
-			Line:   args.Line,
-			DryRun: args.DryRun,
-		})
-
 	case "paths", "find_paths", "trace", "find_paths_matching":
 		from := args.Name
 		to := args.Query
@@ -516,6 +478,12 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		})
 
 	default:
+		if editActionName(action) != "" {
+			return failWith("unsupported",
+				"'"+action+"' writes to the repository, so it is not a front-door action. The graphlume_edit tool "+
+					"has it and is listed only when the server runs with --allow-edits (or allow_edits: true in user config).",
+				"action %q is not routed by the read-only front door", action)
+		}
 		// The front door routes a chosen subset of the tools; the rest are
 		// left out to keep its schema small. An action naming one of them is
 		// told which profile has the tool, not that no such thing exists.
@@ -567,4 +535,53 @@ func diffFilePaths(diff string) []string {
 		}
 	}
 	return out
+}
+
+type editArgs struct {
+	Action  string `json:"action" jsonschema:"'replace_body', 'insert_after' or 'safe_delete'."`
+	Name    string `json:"name,omitempty" jsonschema:"The symbol to edit."`
+	Query   string `json:"query,omitempty" jsonschema:"Alias of name."`
+	Path    string `json:"path,omitempty" jsonschema:"File path to disambiguate the symbol."`
+	Line    int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
+	Content string `json:"content,omitempty" jsonschema:"The new body for 'replace_body', or the code to insert for 'insert_after'."`
+	DryRun  bool   `json:"dry_run,omitempty" jsonschema:"If true, returns the diff without modifying files on disk."`
+}
+
+// editActionName returns the primary name of a write action, or "".
+func editActionName(action string) string {
+	switch action {
+	case "replace_body", "replace_symbol_body":
+		return "replace_body"
+	case "insert_after", "insert_after_symbol":
+		return "insert_after"
+	case "safe_delete", "safe_delete_symbol":
+		return "safe_delete"
+	}
+	return ""
+}
+
+// graphlumeEdit routes the write actions. dry_run passes through as the
+// caller gave it: the tool an action delegates to refuses a write when edits
+// are off, and that refusal must reach the caller.
+func (s *Server) graphlumeEdit(ctx context.Context, req *sdk.CallToolRequest, args editArgs) (*sdk.CallToolResult, *Response, error) {
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	name := args.Name
+	if name == "" {
+		name = args.Query
+	}
+	switch editActionName(action) {
+	case "replace_body":
+		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
+			return frontdoorNeeds(action, "content must not be empty", "Pass content: the symbol's new body")
+		}
+		return s.replaceSymbolBody(ctx, req, replaceSymbolBodyArgs{Name: name, Path: args.Path, Line: args.Line, NewBody: args.Content, DryRun: args.DryRun})
+	case "insert_after":
+		if strings.TrimSpace(name) != "" && strings.TrimSpace(args.Content) == "" {
+			return frontdoorNeeds(action, "content must not be empty", "Pass content: the code to insert")
+		}
+		return s.insertAfterSymbol(ctx, req, insertAfterSymbolArgs{Name: name, Path: args.Path, Line: args.Line, Code: args.Content, DryRun: args.DryRun})
+	case "safe_delete":
+		return s.safeDeleteSymbol(ctx, req, safeDeleteSymbolArgs{Name: name, Path: args.Path, Line: args.Line, DryRun: args.DryRun})
+	}
+	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after' or 'safe_delete'.", "unknown action: %s", action)
 }

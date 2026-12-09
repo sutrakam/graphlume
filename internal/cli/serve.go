@@ -180,6 +180,12 @@ someone other than you.`,
 				profile = serverOpts.Profile
 			}
 			open := openAgentServer
+			// A stdio server a client launched follows the client's roots
+			// (serve_roots.go) unless --project named one.
+			followRoots := !listTools && g.Project == "" && serveWithoutIndex(httpAddr != "", stdinIsTerminal())
+			if followRoots {
+				serverOpts.RootsView = &rootsView{}
+			}
 			// A client that launched this over a pipe cannot show the user an
 			// exit message, so on a project with no index it gets a running
 			// server whose every answer says what to run. A person at a
@@ -198,6 +204,13 @@ someone other than you.`,
 			srv, closeServer, err := open(ctx, g, serverOpts)
 			if err != nil {
 				return err
+			}
+			if followRoots {
+				// An index found from the working directory is a guess: the
+				// client's roots, when it has them, decide.
+				if _, statErr := os.Stat(dbPath); statErr == nil {
+					closeServer = attachRootRouting(ctx, g, srv, serverOpts, closeServer)
+				}
 			}
 			defer closeServer()
 
@@ -364,7 +377,7 @@ someone other than you.`,
 	cmd.Flags().StringVar(&tokensFile, "tokens-file", "", "with --http, accept the named, scoped tokens in this file instead of one token (see 'serve create-token')")
 	addProfileFlag(cmd, &profileFlag, "")
 	cmd.Flags().BoolVar(&allowEdits, "allow-edits", false,
-		"allow editing actions (replace_body, insert_after, safe_delete) to write changes to disk (otherwise dry-run only)")
+		"list the graphlume_edit tool (replace_body, insert_after, safe_delete) so edits can write to disk (otherwise it is not offered)")
 	cmd.Flags().StringVar(&estateFile, "estate", "",
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
 	cmd.AddCommand(newServeCreateTokenCmd(g))

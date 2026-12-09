@@ -519,6 +519,29 @@ func agentIndexChecks(ctx stdctx.Context, g *Global) []check {
 			c.Remedy = "set mcp.profile: standard in .graphlume.yml to add them"
 		}
 		out = append(out, c)
+		out = append(out, clientToolLimitChecks(g.Config().RepoRoot, len(tools), string(g.Config().MCPProfile))...)
+	}
+	return out
+}
+
+// clientToolLimitChecks warns for each detected client that takes fewer tools
+// than the profile exposes.
+func clientToolLimitChecks(root string, tools int, profile string) []check {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var out []check
+	for _, c := range mcpClients(home, root) {
+		if c.ToolLimit == 0 || tools <= c.ToolLimit || !clientInstalled(c) || strings.HasSuffix(c.Name, projectScopedSuffix) {
+			continue
+		}
+		out = append(out, check{
+			Name: "tool limit", Status: "warn",
+			Detail: fmt.Sprintf("profile %q exposes %d tools; %s accepts %d", profile, tools, c.Name, c.ToolLimit),
+			Impact: "the client drops tools or refuses the server, so some answers are never asked for",
+			Remedy: "set mcp.profile: standard in .graphlume.yml, or run graphlume install --profile standard",
+		})
 	}
 	return out
 }

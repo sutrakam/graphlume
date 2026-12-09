@@ -172,6 +172,7 @@ var jsonKeySkipped = map[string]string{
 	"events topic":          "the fixture has no event topic to name",
 	"setup":                 "writes agent configuration in the user's home directory",
 	"clean":                 "a --json refusal unless --list or --dry-run; both documents are checked by TestCleanListJSON and TestCleanDryRunJSON",
+	"install":               "a --json refusal unless --list; the list is checked by TestInstallListShowsShortNames",
 	"upgrade":               "downloads a release and replaces this binary; its report's keys are upgradeReport's json tags",
 }
 

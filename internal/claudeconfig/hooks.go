@@ -187,6 +187,24 @@ func SetHook(data []byte) ([]byte, error) {
 	return addEntry(data, preTool, hookEntry(HookMatcher, HookCommand))
 }
 
+// SetHookFor returns data with GraphLume's PreToolUse command hook for the
+// tools matcher names, for a client whose hook payload is Claude Code's (Factory
+// Droid). A file that already has one comes back as it is.
+func SetHookFor(matcher string) func([]byte) ([]byte, error) {
+	return func(data []byte) ([]byte, error) {
+		have, err := PreToolHooks(data)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range have {
+			if h.Ours() {
+				return data, nil
+			}
+		}
+		return addEntry(data, preTool, hookEntry(matcher, HookCommand))
+	}
+}
+
 // hookMCPEntry is the mcp_tool form: each field the router reads, by ${path}
 // substitution from the hook input.
 func hookMCPEntry() string {
