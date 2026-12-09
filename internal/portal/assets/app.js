@@ -1433,6 +1433,59 @@ function fileRoutesPanel(a, rows, next) {
 const SOURCE_WINDOW = 400;
 const sourceHref = (path, line) => withQuery(fileHref(path), { tab: 'source', line: line ? String(line) : '' });
 
+/* Open in an editor. The page may build a link for a fixed set of editor
+   schemes and for a path under the repository root, nothing else: a scheme
+   outside the set, an absolute path or one that climbs out with `..` yields no
+   link. The choice is the reader's, kept in this browser. */
+const EDITOR_KEY = 'graphlume.editor';
+const EDITORS = { vscode: 'VS Code', cursor: 'Cursor', idea: 'IntelliJ IDEA' };
+
+function editorLink(scheme, root, path, line) {
+  if (!Object.prototype.hasOwnProperty.call(EDITORS, scheme)) return '';
+  if (typeof root !== 'string' || typeof path !== 'string' || !path) return '';
+  if (!(root.startsWith('/') || /^[A-Za-z]:[\\/]/.test(root))) return '';
+  if (path.startsWith('/') || /[\\\u0000]/.test(path) || path.split('/').some((seg) => seg === '..' || seg === '')) return '';
+  const base = root.replace(/[\\/]+$/, '');
+  const abs = `${base}/${path}`;
+  const n = Number(line) > 0 ? Math.floor(Number(line)) : 0;
+  if (scheme === 'idea') return `idea://open?file=${encodeURIComponent(abs)}${n ? `&line=${n}` : ''}`;
+  return `${scheme}://file/${abs.split('/').map(encodeURIComponent).join('/')}${n ? `:${n}` : ''}`;
+}
+
+function editorScheme() {
+  let v = '';
+  try { v = localStorage.getItem(EDITOR_KEY) || ''; } catch { /* nothing remembered */ }
+  return Object.prototype.hasOwnProperty.call(EDITORS, v) ? v : '';
+}
+
+function setEditorScheme(v) {
+  const next = Object.prototype.hasOwnProperty.call(EDITORS, v) ? v : '';
+  try { if (next) localStorage.setItem(EDITOR_KEY, next); else localStorage.removeItem(EDITOR_KEY); } catch { /* applied, not remembered */ }
+}
+window.editorLink = editorLink; // the editor-link spec drives these directly
+window.editorScheme = editorScheme;
+window.setEditorScheme = setEditorScheme;
+
+/* The bar over a source view: which editor, and a link that opens the file at
+   the marked line. It shows only when the hub knows where the project is. */
+function editorBar(path, line) {
+  const here = (hub.projects || []).find((p) => p.id === hub.current);
+  const root = here && here.path;
+  if (!root) return null;
+  const open = h('a', { class: 'src-open' });
+  const refresh = () => {
+    const href = editorLink(editorScheme(), root, path, line);
+    if (href) { open.href = href; open.textContent = 'Open in editor'; open.hidden = false; } else { open.removeAttribute('href'); open.hidden = true; }
+  };
+  const pick = h('select', { id: 'editor-pick', 'aria-label': 'Editor to open files in',
+    onchange: () => { setEditorScheme(pick.value); refresh(); } },
+    h('option', { value: '', text: 'No editor' }),
+    ...Object.entries(EDITORS).map(([k, label]) => h('option', { value: k, text: label })));
+  pick.value = editorScheme();
+  refresh();
+  return h('div', { class: 'src-foot' }, h('label', { for: 'editor-pick', text: 'Open in ' }), pick, ' ', open);
+}
+
 async function fetchSource(path, from, to) {
   const res = await fetch(`${API}/source?${new URLSearchParams({ path, from: String(from), to: String(to) })}`, { headers: { Accept: 'application/json' } });
   noteRevision(res);
@@ -1450,7 +1503,8 @@ function sourcePanel(path, line) {
   const target = Number(line) > 0 ? Number(line) : 0;
   const rows = h('div', { class: 'src', role: 'region', 'aria-label': `Source of ${path}`, tabindex: '0' });
   const foot = h('div', { class: 'src-foot' });
-  const box = h('div', null, rows, foot);
+  const bar = editorBar(path, target);
+  const box = h('div', null, bar, rows, foot);
   const draw = (answer) => {
     for (const l of answer.lines) {
       rows.append(h('div', { class: `src-line${l.n === target ? ' on' : ''}`, id: `L${l.n}` },
