@@ -20,6 +20,7 @@ Available on every command.
 | `-q`, `--quiet` | suppress all logging |
 | `-v`, `--verbose` | verbose logging |
 | `--exit-codes legacy` | restore the exit codes used before the convention in [Exit codes](#exit-codes), for one release |
+| `--color <mode>` | colour the output: `auto` (default: on for a terminal), `always` or `never`. In `auto`, `FORCE_COLOR` or `CLICOLOR_FORCE` (any value but `0` or `false`) turns colour on for a pipe or file, and `NO_COLOR` or `TERM=dumb` turns it off. The flag wins over all of them, and `always` still needs a terminal that accepts escape sequences |
 | `--allow-root` | run as root; without it every command but `version`, `help`, `completion` and bare `statusline` refuses, because it would make `~/.graphlume` and the index root-owned. Only the bare `statusline` is exempt, because it writes nothing; `statusline install` and `statusline remove` write Claude Code's settings file and refuse like any other command. The `hook` commands never fail a tool call, so as root they do not refuse: they record nothing and keep no log, and `hook wrap` still runs the command |
 
 Every query command takes `--json`. That is deliberate: a git hook or a CI check
@@ -59,6 +60,25 @@ value that is unknown (`proof_pct` with no index to read, `resolve` of a
 `system index` member under `--skip-resolve`), and a field that is unknown is
 sometimes left out instead; each such field says so where it is described.
 A count is written as `0` when it is zero.
+
+**Every document carries `schema_version`.** A `--json` document that is an
+object starts with `"schema_version": 1`. The documents a standard fixes (the
+SARIF log, the CycloneDX document) and the top-level lists do not. JSON Schemas
+for the main documents (`error`, `ci-check`, `guard-diff`, `vulns`) are in
+`docs/reference/schemas/`; they are generated from the Go structs by
+`go run ./scripts/schemas`, and `TestSchemasMatchStructs` fails when one is out
+of step.
+
+**The index database's version is `index_schema_version`.** Documents that
+report it (`status`, `init`, `setup`, the `index` and `snapshot` commands) name
+it `index_schema_version`, so `schema_version` is always the version of the
+document's own shape.
+
+**Change policy: additive only.** A new field may appear in any document
+without a version change, so a consumer must ignore keys it does not know. A
+field is never removed, renamed or given a different meaning within a
+`schema_version`; that change raises the version and is listed in the release
+notes.
 
 **Keys are snake_case.** Every key GraphLume names is lower case with
 underscores (`file_path`, `index_revision`). The exceptions are keys that are
@@ -518,7 +538,7 @@ recovered from or got nothing out of; a parse failure is a file with no symbols
 at all. The JSON form carries them as `symbols`, `partial_parses` and
 `parse_failures`.
 
-### `index export`, `index pull`
+### `index export`, `index pull`, `index import`
 
 **Answers:** can I skip indexing locally? CI builds the index once per commit
 and stores it as a GitHub Actions artifact named `graphlume-index-<full sha>`;
@@ -528,8 +548,16 @@ repository.
 
 ```
 graphlume index export --out DIR [--allow-dirty]
-graphlume index pull [--commit SHA] [--repo OWNER/NAME] [--force] [--update] [--lookback N] [--workflow FILE] [--attestation auto|required|off]
+graphlume index pull [--commit SHA] [--repo OWNER/NAME] [--force] [--update] [--lookback N] [--workflow FILE] [--attestation auto|required|off] [--from URL|gitlab:GROUP/PROJECT[@REF] --digest sha256:HEX [--job NAME]]
+graphlume index import DIR [--force] [--update]
 ```
+
+**`index import`** installs a directory written by `index export` without any
+network: it holds only `index.db` and `manifest.json`, `index.db` must match the
+manifest, and it passes the same schema, integrity and graph checks as `index
+pull` before it is swapped in under the index lock. Invariants already in this
+project are carried into the imported index. An existing index needs `--force`
+(kept as `index.db.bak`); `--update` then runs an incremental `graphlume index`.
 
 **`index export`** writes `DIR/index.db`, a consistent snapshot of the committed
 index, and `DIR/manifest.json`:
@@ -585,6 +613,13 @@ repository's Actions artifacts (default: the `origin` remote), downloads it with
   `.graphlume.yml`), also pins the workflow file. A refused artifact is named
   with the reason, and an older commit's artifact is tried next. The report's
   `run` field names the run that was used.
+- **Other sources.** `--from` takes the artifact zip from an `https://` URL (a
+  presigned S3 URL works; `s3://` itself is refused because no SDK is built in)
+  or from `gitlab:GROUP/PROJECT[@REF]` (a public project's job artifact, from
+  `--job`, default `graphlume-index`). Those sources record no digest, so
+  `--digest sha256:HEX` is required and a zip that differs is not installed.
+  The index passes the same checks as any pulled index, is recorded as not
+  attested, and every request is a line in the network ledger.
 - **Attestation.** `--attestation auto` (the default) also checks the
   artifact's build-provenance attestation when `gh` 2.67 or later and GitHub
   support it (public repositories, GitHub Enterprise Cloud): it must name this
@@ -803,7 +838,7 @@ and `manifest.json`) in one gzip-compressed tar, with its SHA-256 beside it in
 
 ```
 graphlume snapshot pack --out /tmp/index.tar.gz
-graphlume snapshot pull --from /tmp/index.tar.gz
+graphlume snapshot pull --from /tmp/index.tar.gz [--update]
 ```
 
 `pack` copies the database with SQLite's `VACUUM INTO` under the index lock, so
@@ -828,8 +863,9 @@ and swapped in under the index lock only when every check passes.
 | `--from <file>` | snapshot file to install (required) |
 | `--sha <hex>` | expected SHA-256 (default: read from `FILE.sha256`) |
 | `--force` | replace an existing index; its invariants are carried into the new one, and it is kept as `index.db.bak` until the next successful `index` |
+| `--update` | after installing, run an incremental `graphlume index` |
 
-Run `graphlume index` afterwards to catch up with later commits; only changed
+Run `graphlume index` afterwards (or pass `--update`) to catch up with later commits; only changed
 files are indexed again.
 
 ### `resolve`
@@ -1524,8 +1560,13 @@ every project): pid, address, uptime and version. Each process records itself
 in `run/` beside the user config while it runs; an entry whose process is gone,
 or is not a GraphLume process, is dropped.
 
+`graphlume ps stop <pid|repo>` asks a listed process (or every one running for
+that repository) to finish, and `graphlume watch stop [repo]` does the same for
+a repository's watcher. Only processes this user started and `ps` still lists
+are touched, and the command never stops itself.
+
 `graphlume reload [pid]` makes a running `serve --tokens-file` server read its
-tokens file again without dropping a connection (SIGHUP; restart on Windows).
+tokens file again without dropping a connection (SIGHUP on Unix; a Windows server reads the file again within 5 seconds of a change).
 Nothing else needs a reload: a server reads the index afresh for each answer.
 
 ### `indexers`
@@ -3681,8 +3722,9 @@ note: 675 symbol(s) share a fully-qualified name with another; their node ids ca
 note: csv export is lossy — edge list only: nodes with no edges are omitted, node kind is not carried, …
 ```
 
-The CSV writer prefixes a cell starting with `=`, `+`, `-` or `@` with a quote,
-so an exported symbol name cannot become a spreadsheet formula.
+The CSV writer prefixes a cell starting with `=`, `+`, `-`, `@`, a tab or a
+carriage return (or a full-width `=`, `+`, `-` or `@`) with a quote, so an
+exported symbol name cannot become a spreadsheet formula.
 
 ### `system`
 
@@ -4760,8 +4802,7 @@ that has already passed.
 
 With `--tokens-file`, `serve` takes a token only as `Authorization: Bearer`, a
 tool outside a token's scope does not exist for it, `GRAPHLUME_MCP_TOKEN` is
-ignored, and the file is read at start and again on `graphlume reload` (on
-Windows, restart): a revoked token is refused on its next request. A malformed
+ignored, and the file is read at start and again on `graphlume reload` (SIGHUP on Unix), or within 5 seconds of a change to the file on Windows: a revoked token is refused on its next request. A malformed
 file stops the server at start; on a reload it leaves the tokens as they were. Running it behind a reverse proxy, and what
 shared mode does not do (no SSO, no per-repository permissions, no user
 directory): [sharing one index with a team](../guides/protocols.md#sharing-one-index-with-a-team).

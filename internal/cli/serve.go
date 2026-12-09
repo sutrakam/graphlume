@@ -72,7 +72,8 @@ not exist for it, and --audit-log records the token's name with every call:
 
     graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl
 
-The file is read at start and again on 'graphlume reload' (SIGHUP): added
+The file is read at start, again on 'graphlume reload' (SIGHUP), and again
+when its modification time changes (checked every 5 seconds, on every OS): added
 tokens work at once, removed or expired ones are refused on their next request,
 and a file that no longer parses leaves the tokens as they were.
 

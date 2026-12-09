@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -290,8 +291,9 @@ func writePolicyResult(cmd *cobra.Command, res policycheck.Result, format, outPa
 	case "sarif":
 		out, err = policySARIF(res)
 	case "json":
-		out, err = json.MarshalIndent(newPolicyReport(res), "", "  ")
-		out = append(out, '\n')
+		var b bytes.Buffer
+		err = emitJSON(&b, newPolicyReport(res))
+		out = b.Bytes()
 	case "text", "":
 		var b strings.Builder
 		renderPolicyText(&b, res)

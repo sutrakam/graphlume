@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
@@ -1011,5 +1014,71 @@ func TestPullObeysTheDownloadRestriction(t *testing.T) {
 	}
 	if calls, _ := os.ReadFile(filepath.Join(gh.dir, "calls.log")); len(calls) != 0 {
 		t.Errorf("gh was run despite the restriction:\n%s", calls)
+	}
+}
+
+func TestIndexPullFromURL(t *testing.T) {
+	root := indexedRepo(t)
+	zipData := zipOfExport(t, exportTo(t, root))
+	sum := sha256.Sum256(zipData)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+
+	var gitlabPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v4/") {
+			gitlabPath = r.URL.EscapedPath() + "?" + r.URL.RawQuery
+		}
+		_, _ = w.Write(zipData)
+	}))
+	defer srv.Close()
+
+	// Every command points the ledger at ~/.graphlume/network.jsonl.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	ledger := download.LedgerPath()
+	t.Cleanup(func() { download.SetLedger("") })
+
+	other := cloneOf(t, root)
+	out, err := run(t, other, "index", "pull", "--from", srv.URL+"/index.zip", "--digest", digest)
+	if err != nil {
+		t.Fatalf("pull --from URL: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Installed") || !strings.Contains(out, "Not attested") {
+		t.Errorf("unexpected output:\n%s", out)
+	}
+	if callers, err := run(t, other, "callers", "Save"); err != nil || !strings.Contains(callers, "Create") {
+		t.Errorf("the pulled index does not answer callers of Save: %v\n%s", err, callers)
+	}
+	if b, _ := os.ReadFile(ledger); !strings.Contains(string(b), "127.0.0.1") {
+		t.Errorf("the network ledger has no line for the download: %q", b)
+	}
+
+	// A wrong digest installs nothing.
+	third := cloneOf(t, root)
+	bad := "sha256:" + strings.Repeat("0", 64)
+	if out, err := run(t, third, "index", "pull", "--from", srv.URL+"/index.zip", "--digest", bad); err == nil {
+		t.Errorf("a wrong digest must be refused:\n%s", out)
+	}
+	if fileExists(filepath.Join(third, IndexDir, IndexFile)) {
+		t.Error("an index was installed despite the digest mismatch")
+	}
+	// No digest, and s3:// itself, are refused with advice.
+	if _, err := run(t, third, "index", "pull", "--from", srv.URL+"/index.zip"); err == nil {
+		t.Error("a source without --digest must be refused")
+	}
+	if _, err := run(t, third, "index", "pull", "--from", "s3://bucket/key.zip", "--digest", digest); err == nil ||
+		!strings.Contains(err.Error(), "presign") {
+		t.Errorf("s3:// must point at a presigned URL: %v", err)
+	}
+
+	// GitLab: the job-artifact endpoint is built from the project, ref and job.
+	old := defaultGitLabURL
+	defaultGitLabURL = srv.URL
+	t.Cleanup(func() { defaultGitLabURL = old })
+	if out, err := run(t, third, "index", "pull", "--from", "gitlab:acme/shop@main", "--digest", digest); err != nil {
+		t.Fatalf("pull --from gitlab: %v\n%s", err, out)
+	}
+	if !strings.Contains(gitlabPath, "projects/acme%2Fshop/jobs/artifacts/main/download?job=graphlume-index") {
+		t.Errorf("gitlab endpoint = %q", gitlabPath)
 	}
 }

@@ -252,17 +252,48 @@ func serveTeam(ctx context.Context, cmd *cobra.Command, g *Global, base *devmcp.
 	return serveHTTP(ctx, base.SDK(), nil, opts, g.Log(), errOut, describeTokens(tokensFile, tokens))
 }
 
+// tokenPollInterval is how often the tokens file's modification time is
+// checked, on every OS: Windows has no SIGHUP, and an editor that rewrites
+// the file should not need a separate 'graphlume reload'.
+var tokenPollInterval = 5 * time.Second
+
+// tokenFileStamp identifies one version of the tokens file.
+type tokenFileStamp struct {
+	mod  time.Time
+	size int64
+	ok   bool
+}
+
+func stampTokenFile(path string) tokenFileStamp {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return tokenFileStamp{}
+	}
+	return tokenFileStamp{mod: fi.ModTime(), size: fi.Size(), ok: true}
+}
+
 // reloadTokensOn re-reads the tokens file on every reload request
-// (graphlume reload, or SIGHUP): added tokens work at once, removed and
-// expired ones are refused on their next request. A file that no longer
-// parses, or a token whose scope cannot be built, leaves the tokens as they
-// were and says why in the log.
+// (graphlume reload, or SIGHUP) and whenever its modification time or size
+// changes (checked every tokenPollInterval): added tokens work at once,
+// removed and expired ones are refused on their next request. A file that no
+// longer parses, or a token whose scope cannot be built, leaves the tokens as
+// they were and says why in the log.
 func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *teamAccess, base *devmcp.Server, path string, info restapi.Info) {
+	seen := stampTokenFile(path)
+	tick := time.NewTicker(tokenPollInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ch:
+			seen = stampTokenFile(path)
+		case <-tick.C:
+			cur := stampTokenFile(path)
+			if !cur.ok || cur == seen {
+				continue
+			}
+			seen = cur
 		}
 		tokens, warnings, err := loadTokensFile(path)
 		if err == nil {
@@ -296,7 +327,7 @@ func teamListenWarning(addr string) string {
 // a hash.
 func describeTokens(path string, tokens *tokenSet) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d named token(s) from %s, read at start and again on 'graphlume reload'", len(tokens.entries), path)
+	fmt.Fprintf(&b, "%d named token(s) from %s, read at start and again on 'graphlume reload' or when the file changes", len(tokens.entries), path)
 	for i := range tokens.entries {
 		e := &tokens.entries[i]
 		fmt.Fprintf(&b, "\n  %s: %s", e.Name, e.describeScope())

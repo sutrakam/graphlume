@@ -165,7 +165,7 @@ Exits 2 if any blocking finding is detected.`,
 						Confidence:      "high",
 					})
 				}
-				if err := emitJSON(out, report.BuildSARIF(Version, rf)); err != nil {
+				if err := emitStandardJSON(out, report.BuildSARIF(Version, rf)); err != nil {
 					return err
 				}
 			default:

@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/csvcell"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 
@@ -346,19 +347,20 @@ func createPurgeTemp(root *os.Root, name string) (string, *os.File, error) {
 
 // renderAuditCSV writes the per-tool table with encoding/csv, so a tool
 // name holding a comma or a quote (a log can hold any name a client typed)
-// is quoted rather than shifting every column after it.
+// is quoted rather than shifting every column after it, and through
+// csvcell.Row, so a name a client chose cannot become a spreadsheet formula.
 func renderAuditCSV(out io.Writer, sum devmcp.AuditSummary) error {
 	w := csv.NewWriter(out)
 	_ = w.Write([]string{"tool", "calls", "failures", "failure_rate", "empty_count", "result_bytes",
 		"estimated_tokens", "share_pct", "p50_ms", "p95_ms", "p99_ms"})
 	for _, t := range sum.Tools {
-		_ = w.Write([]string{
+		_ = w.Write(csvcell.Row(
 			t.Name, strconv.FormatInt(t.Calls, 10), strconv.FormatInt(t.ToolErrors+t.ProtocolErrors, 10),
 			strconv.FormatFloat(t.FailureRate, 'f', 4, 64), strconv.FormatInt(t.EmptyCount, 10),
 			strconv.FormatInt(t.ResultBytes, 10), strconv.FormatInt(t.EstimatedResultTokens, 10),
 			strconv.FormatFloat(t.SharePct, 'f', 2, 64),
 			strconv.FormatInt(t.P50MS, 10), strconv.FormatInt(t.P95MS, 10), strconv.FormatInt(t.P99MS, 10),
-		})
+		))
 	}
 	w.Flush()
 	return w.Error()

@@ -30,6 +30,7 @@
 //  14. gitexec_test.go: git runs only through internal/gitexec.
 //  15. childenv_test.go: no subprocess gets os.Environ(); children get
 //     internal/childenv's allow-listed environment.
+//  16. csvcell_test.go: every CSV cell is written through internal/csvcell.
 //
 // The package has no non-test code beyond this comment.
 package archtest
