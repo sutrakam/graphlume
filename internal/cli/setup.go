@@ -55,7 +55,7 @@ func newSetupCmd(g *Global) *cobra.Command {
 	_ = cmd.Flags().MarkDeprecated("hooks", "use --session-hook")
 	cmd.Flags().BoolVar(&opts.local, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&opts.local, "project-scope", false, "alias for --local")
-	cmd.Flags().StringVar(&opts.profile, "profile", string(config.DefaultProfile), "MCP tool surface profile: minimal, standard, compact, frontdoor, full")
+	addProfileFlag(cmd, &opts.profile, string(config.DefaultProfile))
 	cmd.Flags().StringSliceVar(&opts.onlyClients, "client", nil, "comma-separated client names to configure (e.g. 'Cursor,Claude Code')")
 	return cmd
 }

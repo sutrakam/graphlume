@@ -475,3 +475,34 @@ func TestUIOpenURLCarriesNoToken(t *testing.T) {
 		t.Fatal(url)
 	}
 }
+
+// The port default is printed by the flag machinery, so the usage text must not
+// repeat it; --background is a no-op kept only so old scripts keep working.
+func TestUIHelpSingleDefault(t *testing.T) {
+	t.Parallel()
+	cmd := newUICmd(&Global{})
+	port := cmd.Flags().Lookup("port")
+	if port == nil {
+		t.Fatal("ui has no --port flag")
+	}
+	help := cmd.Flags().FlagUsages()
+	var line string
+	for _, l := range strings.Split(help, "\n") {
+		if strings.Contains(l, "--port") {
+			line = l
+		}
+	}
+	if n := strings.Count(line, "7777"); n != 1 {
+		t.Fatalf("--port help mentions the default %d times, want once: %q", n, line)
+	}
+	if strings.Count(line, "default") != 1 {
+		t.Fatalf("--port help says default more than once: %q", line)
+	}
+	bg := cmd.Flags().Lookup("background")
+	if bg == nil || bg.Deprecated == "" {
+		t.Fatal("--background is not marked deprecated")
+	}
+	if !bg.Hidden {
+		t.Fatal("deprecated --background should be hidden from help")
+	}
+}

@@ -536,7 +536,7 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 	cmd.Flags().BoolVar(&noRules, "no-rules", false, "skip creating or updating AGENTS.md and instruction files")
 	cmd.Flags().BoolVar(&list, "list", false, "list every supported agent, whether it is detected, and manual steps for the rest")
 	cmd.Flags().BoolVar(&links, "links", false, "display 1-click install deep links for Cursor, VS Code, Windsurf and LM Studio")
-	cmd.Flags().StringVar(&profileFlag, "profile", "", "MCP profile to configure for agents (minimal, standard, full, compact/frontdoor)")
+	addProfileFlag(cmd, &profileFlag, "")
 	cmd.Flags().StringSliceVar(&clientFlag, "client", nil, "install only for specific clients (e.g. --client claude-code, --client cursor)")
 	cmd.Flags().StringSliceVar(&onlyClients, "only", nil, "deprecated alias for --client")
 	_ = cmd.Flags().MarkDeprecated("only", "use --client")

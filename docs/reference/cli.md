@@ -1115,10 +1115,26 @@ systems). `watch` refuses more than 8,192 directories with a named error before
 that is reached. Hidden tool directories (`.venv`, `.idea`, `.claude` and the
 like) are not watched; see [index](#index).
 
+### `service install`, `service uninstall`, `service status`
+
+**Answers:** how do I keep every repository current without leaving a terminal
+open? `service install` registers a per-user login service that runs
+`graphlume watch --all`: a launchd LaunchAgent on macOS, a `systemd --user`
+unit on Linux, a Task Scheduler logon task on Windows. It needs no
+administrator rights. The service runs this binary by its resolved path, so
+reinstall after moving or upgrading it to a new location. `service status`
+says whether it is installed and running; `service uninstall` stops and
+removes it.
+
 ### `status`
 
 **Answers:** what state is the index in, and how much is in it? All figures are
-read from the registry; nothing is estimated. No flags beyond the global ones.
+read from the registry; nothing is estimated.
+
+`--fail-if-stale[=DURATION]` makes `status` a gate: after printing the report it
+exits 1 when the index is behind `HEAD`, is absent, empty or on another schema,
+or, when a DURATION such as `24h` is given, was last indexed longer ago than
+that. A DURATION that does not parse exits 2.
 
 ```
 $ graphlume status
@@ -1280,6 +1296,16 @@ age`, when rows written by an older version are still in the index.
 applies any unapplied migrations, is idempotent, and neither rebuilds nor clears
 indexed data. Every command opens the index through the same door and migrates
 it too; this runs that step alone.
+
+When migrations are pending, `migrate` first checks that the disk has room for
+twice the index plus its write-ahead log and refuses, touching nothing, when it
+does not. It then keeps a copy of the index as it was, `index.db.pre-vN` (N is
+the schema version before the upgrade) beside the index. The copy stays until
+the next successful `migrate` run removes it.
+
+`migrate --check` changes nothing: it lists the pending migrations and exits 1
+when there are any (0 when the index is current), so a deploy script can gate
+on it.
 
 ### `blindspots`
 

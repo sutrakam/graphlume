@@ -261,6 +261,7 @@ QUICK START:
 		newSCIPCmd(g),
 		newServeCmd(g),
 		newWatchCmd(g),
+		newServiceCmd(g),
 		newAPICmd(g),
 		newArchCmd(g),
 		newDocsCmd(g),
@@ -352,6 +353,7 @@ QUICK START:
 		root.AddCommand(mk(g))
 	}
 	rejectUnknownCompletionShell(root)
+	registerCompletions(root)
 	applyCommandGroups(root)
 	addActivity(root, g)
 	origHelp := root.HelpFunc()

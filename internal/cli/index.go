@@ -150,7 +150,7 @@ revision in place.`,
 		},
 	}
 
-	cmd.AddCommand(newIndexExportCmd(g), newIndexPullCmd(g))
+	cmd.AddCommand(newIndexExportCmd(g), newIndexPullCmd(g), newIndexCompactCmd(g))
 
 	cmd.Flags().IntVar(&workers, "workers", 0,
 		"parse concurrency (default: half the CPUs, 4 to 8, fewer when the memory limit is low; peak memory scales with this)")

@@ -390,7 +390,7 @@ token or to revoke one by deleting its line.`,
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "who or what the token is for; recorded in the audit log (lower-case letters, digits, '.', '_', '-')")
-	cmd.Flags().StringVar(&profile, "profile", string(config.MCPMinimal), "tool profile the token may use: minimal, standard or full")
+	addProfileFlag(cmd, &profile, string(config.MCPMinimal))
 	cmd.Flags().StringSliceVar(&tools, "tool", nil, "narrow the profile to this tool (repeatable); default is the whole profile")
 	cmd.Flags().StringVar(&role, "role", roleViewer, "what the token may do: viewer (read only), editor (editing tools may write when the server allows edits) or admin (editor, plus listing every project on the server's machine)")
 	cmd.Flags().StringVar(&expires, "expires", "", "last day the token works, as 2027-01-31 (UTC), or an RFC 3339 time; default is no expiry")
