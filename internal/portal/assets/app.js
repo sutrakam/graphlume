@@ -2892,7 +2892,7 @@ function proofBox(first) {
         e.target.disabled = true; e.target.textContent = 'Starting…';
         try {
           const out = await enrichStart(hub.current);
-          toast(out.already_running ? 'Compiler proof is already running; it runs again for the latest changes.' : 'Compiler proof started.');
+          toast(out.queued ? 'Compiler proof is queued; it starts when the running one finishes.' : out.already_running ? 'Compiler proof is already running; it runs again for the latest changes.' : 'Compiler proof started.');
           since = Date.now(); seen = false; misses = 0; follow();
         } catch (err) { e.target.disabled = false; e.target.textContent = 'Raise accuracy'; toast(err.message); }
       } }),

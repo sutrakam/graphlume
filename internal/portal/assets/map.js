@@ -47,6 +47,12 @@ const MAX_CHILDREN = 36;
 const MAX_BOUNDARY = 12;
 const STRONGEST = 60;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+/* Under forced colours or a request for more contrast the tier colours are not
+   reliable, so each edge also carries a glyph and the table view names the tier. */
+const highContrast = { forced: matchMedia('(forced-colors: active)'), more: matchMedia('(prefers-contrast: more)') };
+const contrastOn = () => highContrast.forced.matches || highContrast.more.matches;
+const TIER_GLYPH = { exact: '●', high: '◆', medium: '▲', low: '○' };
+for (const q of Object.values(highContrast)) q.addEventListener('change', () => { if (S.scene) S.scene.dirty = true; });
 
 /* State that outlives one render of the page: the router redraws the whole
    view on every hash change, and the camera, the unfolded symbols and the
@@ -164,6 +170,14 @@ function childrenQuery(base, order) {
     WHERE f.index_run_id = ${RUN} ${base ? `AND f.path LIKE ${likePrefix(base)} ESCAPE '\\'` : ''}
     GROUP BY 1 ${order}`;
 }
+/* childRollup asks the structure tool for the children of base: the heaviest
+   MAX_CHILDREN folders and files directly inside it, and the count of the rest
+   as `others`. The rows carry the shape childrenQuery's did. */
+async function childRollup(base, why) {
+  const a = await tool('structure', { path: base, top: MAX_CHILDREN, owners: false, min_confidence: S.floor }, why);
+  const rows = (a.children || []).map((c) => ({ k: c.path, files: String(c.files), syms: String(c.symbols) }));
+  return { rows, others: a.others || null };
+}
 /* rollupFrom is the FROM and WHERE of a read of the file rollup (file_edges):
    rows of the current run, under the kind and confidence filters, with a file
    under base at 'either' end or at 'both'. The rollup holds no row between a
@@ -228,8 +242,10 @@ export function mapView(params, deps) {
   ui.bar = h('div', { class: 'mp-bar' });
   ui.crumbs = h('div', { class: 'mp-crumbs' });
   ui.stage = h('div', { class: 'mp-stage' });
-  ui.canvas = h('canvas', { class: 'mp-canvas', 'aria-label': 'Graph of the code. Use the panel on the right for the same facts as text.', role: 'img' });
+  ui.canvas = h('canvas', { class: 'mp-canvas', 'aria-label': 'Graph of the code. Use the panel on the right for the same facts as text.', role: 'application', tabindex: '0' });
+  ui.announce = h('div', { class: 'mp-announce', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
   ui.status = h('div', { class: 'mp-status', role: 'status' });
+  ui.table = h('div', { class: 'mp-table', hidden: true, 'aria-label': 'The map as a table' });
   ui.legend = h('div', { class: 'mp-legend' });
   ui.mini = h('canvas', { class: 'mp-mini', 'aria-hidden': 'true' });
   ui.zoom = h('div', { class: 'mp-zoom' },
@@ -244,7 +260,7 @@ export function mapView(params, deps) {
   ui.statusbar = h('div', { class: 'mp-statusbar', role: 'status', 'aria-live': 'polite' });
   ui.tree = h('nav', { class: 'mp-tree', 'aria-label': 'Repository explorer' });
   ui.svgWrap = h('div', { class: 'svg-canvas-wrap' });
-  ui.stage.append(ui.svgWrap, ui.canvas, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
+  ui.stage.append(ui.svgWrap, ui.canvas, ui.table, ui.announce, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
   ui.body = h('div', { class: `mp-body${S.treeOff ? ' no-tree' : ''}` }, ui.tree, ui.stage, ui.insp);
   ui.root.append(ui.bar, ui.crumbs, ui.body, ui.tip, ui.menu);
   S.ui = ui;
@@ -282,10 +298,34 @@ function drawBar() {
   const arch = h('label', { class: 'mp-check', title: 'Outline the boxes holding a call the declared architecture forbids (the arch tool).' },
     h('input', { type: 'checkbox', checked: !!S.archOn, onchange: (e) => { S.archOn = e.target.checked; reload(); } }), 'Architecture');
   const treeBtn = h('button', { type: 'button', class: 'quiet-btn mp-treebtn', 'aria-pressed': String(!S.treeOff), title: 'Show or hide the explorer (E)', onclick: toggleTree }, 'Explorer');
+  const tableBtn = h('button', { type: 'button', class: 'quiet-btn mp-tablebtn', 'aria-pressed': String(!!S.tableOn), title: 'Read the nodes and relationships as a table instead of the picture',
+    onclick: () => { S.tableOn = !S.tableOn; drawBar(); renderTable(); } }, 'View as table');
   ui.bar.replaceChildren(treeBtn, views, h('span', { class: 'mp-sep' }), h('span', { class: 'mp-lab', text: 'Show' }), floors, depth, refs, arch,
     h('span', { class: 'mp-grow' }),
+    tableBtn,
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => openTrace(), title: 'Shortest route from one symbol to another' }, 'Trace'),
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => { S.tab = 'context'; drawInspector(); }, title: 'What to read for a task' }, 'Context'));
+}
+/* renderTable shows the scene's nodes and relationships as plain tables, with
+   the tier named in words, and hides the picture while it is on. */
+function renderTable() {
+  const ui = S.ui; if (!ui || !ui.table) return;
+  const { h } = D; const on = !!S.tableOn;
+  ui.table.hidden = !on; ui.canvas.hidden = on; ui.svgWrap.hidden = on;
+  if (!on) { ui.table.replaceChildren(); return; }
+  const sc = S.scene;
+  if (!sc) { ui.table.replaceChildren(h('p', { text: 'Nothing is drawn yet.' })); return; }
+  const nodes = sc.nodes.filter((n) => n.label || n.id);
+  const edges = sc.allEdges || sc.edges || [];
+  const label = (id) => { const n = sc.byId && sc.byId.get(id); return n ? (n.label || n.id) : String(id); };
+  const tier = (c) => (D.TIERS && D.TIERS[c] ? `${TIER_GLYPH[c] || ''} ${D.TIERS[c].label}`.trim() : 'not graded');
+  ui.table.replaceChildren(
+    h('table', { class: 'mp-tbl' }, h('caption', { text: `Nodes (${nodes.length})` }),
+      h('thead', null, h('tr', null, ['Name', 'Kind', 'Detail'].map((x) => h('th', { scope: 'col', text: x })))),
+      h('tbody', null, nodes.map((n) => h('tr', null, h('th', { scope: 'row', text: String(n.label || n.id) }), h('td', { text: String(n.kind || n.shape || '') }), h('td', { text: String(n.sub || '') }))))),
+    h('table', { class: 'mp-tbl' }, h('caption', { text: `Relationships (${edges.length})` }),
+      h('thead', null, h('tr', null, ['From', 'To', 'Tier', 'Count'].map((x) => h('th', { scope: 'col', text: x })))),
+      h('tbody', null, edges.map((e) => h('tr', null, h('td', { text: label(e.a) }), h('td', { text: label(e.b) }), h('td', { text: tier(e.conf) }), h('td', { text: String(e.count || 1) }))))));
 }
 function reload() { S.calls = []; drawBar(); load(); }
 
@@ -1054,7 +1094,7 @@ async function markArchitecture(scene) {
 }
 
 async function loadDirs(base) {
-  const nodesQ = sql(`children of ${base || 'the repository'}`, childrenQuery(base, 'ORDER BY syms DESC, files DESC'));
+  const nodesQ = childRollup(base, `children of ${base || 'the repository'}`);
   const edgesQ = sql(`relationships between the children of ${base || 'the repository'}`, `
     SELECT ${keyExpr('sf.path', base)} AS a, ${keyExpr('df.path', base)} AS b, r.confidence AS c, sum(r.n) AS n
     FROM ${rollupFrom(base, 'either')}
@@ -1064,8 +1104,8 @@ async function loadDirs(base) {
   // wants to click through internal/ to reach internal/x/.
   if (N.rows.length === 1 && isDir(N.rows[0].k) && N.rows[0].k !== base) return { redirect: { at: N.rows[0].k } };
   if (!N.rows.length) return { kind: 'map', nodes: [], edges: [], empty: base ? `Nothing indexed under ${base}.` : 'The index holds no files yet. Run graphlume index.' };
-  const kids = N.rows.slice(0, MAX_CHILDREN);
-  const hidden = N.rows.length - kids.length;
+  const kids = N.rows;
+  const hidden = N.others ? N.others.children : 0;
   const inside = new Set(kids.map((r) => r.k));
   const nodes = kids.map((r) => node(r.k, {
     kind: isDir(r.k) ? 'dir' : 'file', label: lastSeg(r.k, base), sub: `${isDir(r.k) ? `${r.files} files · ` : ''}${r.syms} definitions`,
@@ -1099,7 +1139,7 @@ async function loadDirs(base) {
   // A level with hundreds of lines is unreadable. All of them place the
   // boxes; only the strongest are drawn until the reader asks for the rest.
   const edges = S.allLines ? all : all.slice(0, STRONGEST);
-  const capped = N.capped || E.capped;
+  const capped = E.capped;
   return {
     kind: 'map', orient: lay.orient, hdrs: loneHdr(lay.lone, 'No relationship at this level'), level: base ? 'dir' : 'root', nodes, edges, allEdges: all,
     note: [hidden > 0 ? `${hidden} smaller children are not drawn; the ${MAX_CHILDREN} with most definitions are.` : '',
@@ -1464,6 +1504,7 @@ function setScene(sc) {
   sc.byId = new Map(sc.nodes.map((n) => [n.id, n]));
   sc.dirty = true; sc.t0 = performance.now();
   S.scene = sc;
+  renderTable();
   const saved = S.cam.get(sc.key);
   if (anchor) fit(!reduced.matches);
   else if (saved) S.camera = { ...saved };
@@ -1588,6 +1629,10 @@ function draw(sc, active, now) {
       const m = bez(g, 0.5); const lbl = String(e.count); c.font = `600 10px ${MONO}`; const tw = c.measureText(lbl).width + 10;
       c.globalAlpha = Math.min(a.alpha, b.alpha); c.fillStyle = C.sheet; rr(c, m.x - tw / 2, m.y - 8, tw, 16, 8); c.fill(); c.strokeStyle = tierCol(e.conf); c.lineWidth = 1; c.stroke();
       c.fillStyle = C.ink; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lbl, m.x, m.y + 0.5);
+    }
+    if (contrastOn()) {
+      const m = bez(g, 0.35); c.globalAlpha = Math.min(a.alpha, b.alpha); c.font = `700 12px ${MONO}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = C.sheet; c.fillRect(m.x - 7, m.y - 7, 14, 14); c.fillStyle = C.ink; c.fillText(TIER_GLYPH[e.conf] || '?', m.x, m.y + 0.5);
     }
     c.globalAlpha = 1;
   });
@@ -1772,6 +1817,20 @@ function bindCanvas() {
   ui.mini.addEventListener('pointermove', (ev) => { if (mdown) mgo(ev); });
   ui.mini.addEventListener('pointerup', () => { mdown = false; saveCam(); });
   new ResizeObserver(() => { size(); if (S.scene) S.scene.dirty = true; }).observe(ui.stage);
+  cv.addEventListener('keydown', (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey || !S.scene) return;
+    if (ev.key === 'Enter') {
+      const n = S.focus && S.scene.byId.get(S.focus);
+      if (!n) return; ev.preventDefault();
+      if (S.sel && S.sel.node === n.id && (n.drill || n.key || n.sym)) openNode(n); else selectNode(n);
+      return;
+    }
+    const n = nextFocus(S.scene.nodes.filter((x) => x.shape !== 'cell' || x.pair), S.focus, ev.key, ev.shiftKey);
+    if (n === undefined) return;
+    ev.preventDefault();
+    if (n) focusNode(n);
+  });
+  cv.addEventListener('blur', () => { if (S.hover && S.hover.kbd) { S.hover = null; S.scene.dirty = true; } });
   if (!bindCanvas.keys) {
     bindCanvas.keys = true;
     document.addEventListener('keydown', (ev) => {
@@ -1783,6 +1842,41 @@ function bindCanvas() {
       else if (ev.key === 'Escape') { hideMenu(); S.sel = null; if (S.scene) S.scene.dirty = true; drawInspector(); }
     });
   }
+}
+
+// Keyboard order and direction over the drawn nodes. Returns the node to focus,
+// null to stay (an arrow with nothing that way), or undefined for a key that is
+// not ours (so Tab at either end leaves the canvas).
+function nextFocus(nodes, curId, key, back) {
+  if (!nodes.length) return undefined;
+  const ord = [...nodes].sort((a, b) => (a.ty - b.ty) || (a.tx - b.tx) || String(a.id).localeCompare(String(b.id)));
+  const at = ord.findIndex((n) => n.id === curId);
+  if (key === 'Tab') {
+    if (at < 0) return back ? undefined : ord[0];
+    const i = at + (back ? -1 : 1);
+    return i < 0 || i >= ord.length ? undefined : ord[i];
+  }
+  const dir = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[key];
+  if (!dir) return undefined;
+  if (at < 0) return ord[0];
+  const c = ord[at]; let best = null, bd = Infinity;
+  for (const n of ord) {
+    if (n === c) continue;
+    const dx = n.tx - c.tx, dy = n.ty - c.ty, along = dx * dir[0] + dy * dir[1], across = Math.abs(dx * dir[1] - dy * dir[0]);
+    if (along <= 0) continue;
+    const d = along + 2 * across;
+    if (d < bd) { bd = d; best = n; }
+  }
+  return best;
+}
+function focusNode(n) {
+  S.focus = n.id; S.hover = { n, kbd: true }; S.scene.dirty = true;
+  const cam = S.camera, cv = S.ui.canvas, w = cv.clientWidth, h = cv.clientHeight;
+  if (cam && w) {
+    const sx = n.x * cam.k + cam.x, sy = n.y * cam.k + cam.y;
+    if (sx < 40 || sy < 40 || sx > w - 40 || sy > h - 40) { S.camera = { ...cam, x: cam.x + w / 2 - sx, y: cam.y + h / 2 - sy }; }
+  }
+  S.ui.announce.textContent = `${n.label || n.id}${n.sub ? ', ' + n.sub : ''}. Press Enter for details.`;
 }
 
 function showTip(x, y, hh) {

@@ -72,6 +72,7 @@ type structureArgs struct {
 	IncludeSubfolders *bool  `json:"include_subfolders,omitempty" jsonschema:"Count everything below a listed folder in that folder's figures. Default true. False counts only the files directly in it."`
 	Limit             int    `json:"limit,omitempty" jsonschema:"Most folders to list. Default 200."`
 	Offset            int    `json:"offset,omitempty" jsonschema:"Folders to skip, for the next page. Use next_offset from the previous answer."`
+	Top               int    `json:"top,omitempty" jsonschema:"Rollup: list the folders and files directly inside path, the heaviest N by definitions, and count the rest in one others row. Default 0: the folder view. A map level uses 36."`
 	Owners            *bool  `json:"owners,omitempty" jsonschema:"Name who has recently changed each folder, from git history. Default true. False skips reading history."`
 	minConfidenceArg
 }
@@ -111,17 +112,22 @@ type folderEdge struct {
 
 // folderReport is the structured answer of structure.
 type folderReport struct {
-	Root          string       `json:"root"`
-	Folders       []folderRow  `json:"folders"`
-	Edges         []folderEdge `json:"edges"`
-	Truncated     bool         `json:"truncated"`
-	NextOffset    *int         `json:"next_offset,omitempty"`
-	Total         int          `json:"total_folders"`
-	MinConfidence string       `json:"min_confidence"`
-	IndexRevision int64        `json:"index_revision"`
-	IndexStatus   string       `json:"index_status,omitempty"`
-	Provenance    *Provenance  `json:"provenance,omitempty"`
-	Notes         []string     `json:"notes,omitempty"`
+	Root      string       `json:"root"`
+	Folders   []folderRow  `json:"folders"`
+	Edges     []folderEdge `json:"edges"`
+	Truncated bool         `json:"truncated"`
+	// Children, Others and TotalChildren are the rollup answer (top was
+	// passed); the folder view leaves them out.
+	Children      []rollupChild `json:"children,omitempty"`
+	Others        *rollupOthers `json:"others,omitempty"`
+	TotalChildren int           `json:"total_children,omitempty"`
+	NextOffset    *int          `json:"next_offset,omitempty"`
+	Total         int           `json:"total_folders"`
+	MinConfidence string        `json:"min_confidence"`
+	IndexRevision int64         `json:"index_revision"`
+	IndexStatus   string        `json:"index_status,omitempty"`
+	Provenance    *Provenance   `json:"provenance,omitempty"`
+	Notes         []string      `json:"notes,omitempty"`
 
 	// state is the index state Notes and Provenance were filled from; the
 	// text puts its notes in SYSTEM METADATA and its lead on the first line.
@@ -157,7 +163,7 @@ type folderAcc struct {
 }
 
 func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, args structureArgs) (*sdk.CallToolResult, *folderReport, error) {
-	if args.Depth < 0 || args.Limit < 0 || args.Offset < 0 {
+	if args.Depth < 0 || args.Limit < 0 || args.Offset < 0 || args.Top < 0 {
 		return failAs[folderReport](failWith("invalid_argument",
 			"Pass depth, limit and offset as positive numbers, or omit them.",
 			"depth, limit and offset must not be negative"))
@@ -197,6 +203,9 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 	sb, err := s.loadStructureBase(ctx, runID, floor)
 	if err != nil {
 		return failAs[folderReport](failFrom(err, "%v", err))
+	}
+	if args.Top > 0 {
+		return s.rollupAnswer(ctx, sb.files, base, args.Top, floor, runID, status)
 	}
 	files := sb.files
 

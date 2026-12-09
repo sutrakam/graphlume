@@ -316,7 +316,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		Addr:     func() string { return bound },
 		LoginDir: uihub.LoginDir(home),
 		Cleaner:  hubCleaner{home: cat.Home},
-		Enricher: hubEnricher{},
+		Enricher: newHubEnricher(defaultEnrichLimit, 2*time.Second),
 		Revision: hubRevision(cat),
 		Stop:     stopFromPage,
 	})
