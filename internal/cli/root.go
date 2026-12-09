@@ -564,7 +564,8 @@ func clampRepoBuildFlag(cmd *cobra.Command, r security.Restrictions) error {
 // setup, and policy explain prints documentation.
 func configTolerant(cmd *cobra.Command) bool {
 	switch cmd.CommandPath() {
-	case "graphlume status", "graphlume doctor", "graphlume policy explain", "graphlume version":
+	case "graphlume status", "graphlume doctor", "graphlume policy explain", "graphlume version",
+		"graphlume config validate":
 		return true
 	}
 	return false

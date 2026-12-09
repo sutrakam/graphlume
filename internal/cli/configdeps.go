@@ -143,6 +143,7 @@ Kubernetes, Helm, Terraform and CI definitions are NOT read.`,
 	}
 	cmd.Flags().BoolVar(&showAll, "all", false, "list every key, not only the mismatches")
 	addListPageFlags(cmd)
+	cmd.AddCommand(newConfigValidateCmd(g))
 	return cmd
 }
 

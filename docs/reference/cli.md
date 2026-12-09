@@ -2177,6 +2177,14 @@ READ BUT NOT DECLARED (16) — a service that needs these and finds nothing fail
 Pass --all for the full inventory.
 ```
 
+#### `config validate`
+
+Checks `.graphlume.yml` against the JSON Schema generated from the configuration
+structs ([`graphlume.schema.json`](../reference/graphlume.schema.json)) and reports every
+unknown key and wrong-typed value with its line. `graphlume init` adds a
+`yaml-language-server` comment naming the schema to an existing `.graphlume.yml`, so
+editors complete and check it too. A project with no `.graphlume.yml` is valid.
+
 ### `deps`
 
 **Answers:** what does this project declare it depends on, and does anything

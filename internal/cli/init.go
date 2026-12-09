@@ -561,6 +561,10 @@ func newInitCmd(g *Global) *cobra.Command {
 				spin.Stop()
 			}
 
+			if err := tagConfigSchema(cfg.RepoRoot); err != nil {
+				g.Log().Warn("add the schema comment to "+config.RepoConfigName, "error", err)
+			}
+
 			if !setupRan {
 				setupHints(ctx, g, out)
 			}
