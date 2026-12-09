@@ -20,7 +20,7 @@
 
 ## Verification & Testing
 <!-- Describe how you verified these changes. Include commands and test outputs. -->
-- [ ] Ran `go test -race ./...` and all tests pass.
+- [ ] Ran `go test -race ./...` and all tests pass (the default run skips the slow end-to-end tests; run `go test -tags slow ./internal/cli` when you touch `internal/cli`).
 - [ ] Ran `gofmt -l .` and no formatting diffs exist.
 - [ ] Ran `go vet ./...` with zero issues.
 - [ ] Verified backwards compatibility with existing `.graphlume` databases/indexes (or added schema migration).

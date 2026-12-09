@@ -9,6 +9,8 @@ Requires **Go 1.26+**. Nothing else — no C compiler, no CGO.
 ```bash
 git clone https://github.com/sutrakam/graphlume && cd graphlume
 go build ./... && go test -race ./...
+# the default run skips the slow end-to-end tests; the release gate runs them:
+# go test -tags slow ./internal/cli
 ```
 
 If that works, you have a complete development environment.

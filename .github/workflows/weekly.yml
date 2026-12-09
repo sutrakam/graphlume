@@ -47,7 +47,7 @@ jobs:
           GOMODCACHE="$(go env GOMODCACHE)"; GOCACHE="$(go env GOCACHE)"; GOPATH="$(go env GOPATH)"
           export GOMODCACHE GOCACHE GOPATH
           export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
-          go test -count=1 -timeout 50m -coverpkg=./... -coverprofile="$RUNNER_TEMP/cover.out" ./...
+          go test -tags slow -count=1 -timeout 50m -coverpkg=./... -coverprofile="$RUNNER_TEMP/cover.out" ./...
       - name: per-package floors
         env: { GRAPHLUME_COVER_PROFILE: "${{ runner.temp }}/cover.out" }
         run: go test -count=1 -v -run TestCoverageMeetsTheFloors ./tests/coverage/
