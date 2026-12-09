@@ -301,6 +301,7 @@ QUICK START:
 		newBundleCmd(g),
 		newAccuracyCmd(g),
 		newVersionCmd(g),
+		newUpgradeCmd(g),
 		newLicensesCmd(g),
 		newLanguagesCmd(g),
 		newExportCmd(g),
@@ -845,18 +846,45 @@ func executeRootJSON(ctx context.Context, root *cobra.Command, argsJSON bool, st
 }
 
 func newVersionCmd(g *Global) *cobra.Command {
-	return &cobra.Command{
+	var check bool
+	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "Print version and build metadata",
+		Long: `Print version and build metadata.
+
+--check also looks up the latest release (one request, recorded in the network
+ledger) and says whether 'graphlume upgrade' or the package manager that
+installed this binary has a newer one. GRAPHLUME_OFFLINE=1, or a restriction
+that forbids downloads, skips the lookup and says so.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			var rep *upgradeReport
+			if check {
+				var err error
+				if rep, err = runUpgrade(cmd.Context(), g, "", false, true); err != nil {
+					return err
+				}
+			}
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), versionDoc())
+				if rep == nil {
+					return emitJSON(cmd.OutOrStdout(), versionDoc())
+				}
+				doc := map[string]any{}
+				for k, v := range versionDoc() {
+					doc[k] = v
+				}
+				doc["update"] = rep
+				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "graphlume %s (commit %s, built %s, %s/%s)\n",
 				Version, Commit, BuildTime, osName(), archName())
+			if rep != nil {
+				printVersionCheck(cmd.OutOrStdout(), rep)
+			}
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&check, "check", false, "also look up the latest release and say whether an upgrade is available")
+	return cmd
 }
 
 // projectCommands are the commands that walk, index or register the project

@@ -163,6 +163,7 @@ var jsonKeySkipped = map[string]string{
 	"indexers install":      "downloads indexers; its document is checked by TestIndexersInstallJSONKeys",
 	"events topic":          "the fixture has no event topic to name",
 	"setup":                 "writes agent configuration in the user's home directory",
+	"upgrade":               "downloads a release and replaces this binary; its report's keys are upgradeReport's json tags",
 }
 
 // jsonDataKeys are keys that are data rather than field names: they are

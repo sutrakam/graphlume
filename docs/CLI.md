@@ -1322,6 +1322,58 @@ graphlume dev (commit none, built unknown, darwin/amd64)
 `--json` (also `graphlume --version --json`) prints `version`, `commit`,
 `build_time`, `go_os` and `go_arch`.
 
+`--check` also looks up the latest release (one request, recorded in the
+network ledger) and says whether `graphlume upgrade`, or the package manager
+that installed this binary, has a newer one. `GRAPHLUME_OFFLINE=1` or a
+restriction that forbids downloads skips the lookup, says what skipped it, and
+exits 0. Under `--json` the answer gains an `update` object (`current`,
+`latest`, `skipped`, `package_manager`, `command`, `up_to_date`).
+
+```
+$ graphlume version --check
+graphlume v1.1.0 (commit 1a2b3c4, built 2026-12-07T10:00:00Z, darwin/arm64)
+latest release v1.2.0; run 'graphlume upgrade'
+```
+
+---
+
+### `upgrade`
+
+**Answers:** replace this binary with the latest release, checked the way
+`install.sh` checks it.
+
+The latest release is read from the redirect the release page answers for
+`releases/latest` (no API call, so no API rate limit). The archive for this OS
+and CPU (`.tar.xz`, a `.tar.gz` for releases before 1.1.0, `.zip` on Windows)
+must match its line in the release's `SHA256SUMS`. When `cosign` is on `PATH`
+the signature on `SHA256SUMS` is verified against the release workflow's
+identity for the tag, and one that does not verify stops the upgrade. The new
+binary is written beside the old one and renamed over it, so an interrupted
+upgrade leaves the old one working; on Windows the running binary is renamed to
+`graphlume.exe.old` first (removed by the next upgrade).
+
+A binary a package manager installed is not replaced: `upgrade` prints the
+manager's command (`brew upgrade graphlume`, `scoop update graphlume`,
+`winget upgrade graphlume`) and sends no request. `GRAPHLUME_OFFLINE=1` or a
+restriction that forbids downloads refuses the upgrade before any request
+(`refused`). Every request is recorded in `~/.graphlume/network.jsonl`.
+
+| Flag | Effect |
+|---|---|
+| `--version TAG` | install this release (such as `v1.1.0`) instead of the latest, including an older one |
+| `--require-signature` | refuse unless the signature on `SHA256SUMS` was verified (needs `cosign`) |
+
+```
+$ graphlume upgrade
+graphlume v1.1.0 → v1.2.0 at /usr/local/bin/graphlume
+  graphlume_v1.2.0_darwin_arm64.tar.xz: sha256 9f2c… matches SHA256SUMS
+  signature on SHA256SUMS: verified with cosign (…/release.yml@refs/tags/v1.2.0)
+```
+
+`--json` prints the report: `current`, `latest`, `binary`, `archive`,
+`sha256`, `signature`, `up_to_date`, `upgraded`, and `package_manager` and
+`command` for a package manager's install.
+
 ---
 
 ### `languages`
