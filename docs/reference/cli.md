@@ -705,7 +705,7 @@ registers it.
 
 ### `hook wrap`
 
-`graphlume hook wrap [--always-tee] [--max-tokens N] -- <command> [args...]` runs
+`graphlume hook wrap [--always-tee] [--keep-raw] [--max-tokens N] -- <command> [args...]` runs
 a command with `sh`, prints its output shortened, and exits with its code
 (128 and the signal, when one ended it). One quoted argument is a whole command
 line: `graphlume hook wrap -- 'make check | tee log'`.
@@ -721,11 +721,15 @@ marks as one) or the index's own `[REDACTED:kind]`. Unbroken runs over 2 KB beco
 `[COLLAPSED_BLOB: NKB]`. A `git diff`, `show` or `log` keeps every line up to the
 budget.
 
-When the command fails, or with `--always-tee`, every byte it printed is saved to
-`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (mode 0600, **not** redacted), the
-code of the first failing definitions follows (3 at most, 35 lines together), and
-the last line names the log (by its full path when the command did not run in the
-project's root). Logs are kept 7 days, 50 at most. Output that cannot be saved is
+When the command fails, or with `--always-tee`, everything it printed is saved to
+`.graphlume/tee/<YYYYMMDD-HHMMSS>-<hash>.log` (mode 0600), with credentials
+redacted as it is written by the same redactor as the output shown; the code of
+the first failing definitions follows (3 at most, 35 lines together), and the
+last line names the log (by its full path when the command did not run in the
+project's root). `--keep-raw` also keeps an unredacted copy under
+`.graphlume/tee/raw/` for a person: the output never names it, and the Read
+guard denies an agent's Read of anything under `.graphlume/tee/` except a log
+with nothing left for the redactor to find. Logs are kept 7 days, 50 at most. Output that cannot be saved is
 shown whole, as is a failure's outside a project, where nothing is created. A
 command that succeeds leaves no file; when lines were left out, the last line says
 how to keep all of them.

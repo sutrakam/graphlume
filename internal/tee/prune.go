@@ -25,7 +25,13 @@ func (s *store) prune(now time.Time) {
 	if s.err != nil {
 		return
 	}
-	d, err := s.root.Open(filepath.FromSlash(Dir))
+	s.pruneDir(Dir, now)
+	s.pruneDir(RawDir, now)
+}
+
+// pruneDir applies the limits to one directory of logs.
+func (s *store) pruneDir(dir string, now time.Time) {
+	d, err := s.root.Open(filepath.FromSlash(dir))
 	if err != nil {
 		return
 	}
@@ -39,7 +45,7 @@ func (s *store) prune(now time.Time) {
 		at   time.Time
 	}
 	var logs []log
-	remove := func(name string) { _ = s.root.Remove(filepath.FromSlash(Dir + "/" + name)) }
+	remove := func(name string) { _ = s.root.Remove(filepath.FromSlash(dir + "/" + name)) }
 	for _, e := range entries {
 		fi, err := e.Info()
 		if err != nil || !fi.Mode().IsRegular() {

@@ -77,6 +77,10 @@ func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookl
 			return nil, row, false
 		}
 		row.Hash = hookledger.Hash(p)
+		// Not recorded: it is a guard, not a saving.
+		if denied := r.teeRead(in, p); denied != nil {
+			return denied, row, false
+		}
 		if out, row.Raw, row.Rewritten = r.read(ctx, in, p); out != nil {
 			row.Route = hookledger.RouteRead
 		}

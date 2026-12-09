@@ -2,8 +2,11 @@
 // and keeps the whole of it when the command fails.
 //
 // What is shown can be lossy because what is kept is not: the log of a failed
-// command under .graphlume/tee holds every byte it printed. When the log
-// cannot be written, the output is shown whole instead.
+// command under .graphlume/tee holds every line it printed, with credentials
+// redacted as it is written by the redactor the shown form goes through. A
+// raw copy is kept under .graphlume/tee/raw only when asked for (KeepRaw),
+// and nothing shown to an agent names it. When the log cannot be written,
+// the output is shown whole instead.
 package tee
 
 import (
@@ -29,6 +32,9 @@ import (
 
 // Dir is where logs are kept, relative to the project.
 const Dir = ".graphlume/tee"
+
+// RawDir is where the unredacted copies KeepRaw asks for are kept.
+const RawDir = Dir + "/raw"
 
 const (
 	// readLimit is how much of an output is read back to be shown; of a longer
@@ -56,6 +62,9 @@ type Options struct {
 
 	MaxTokens int
 	AlwaysTee bool
+	// KeepRaw also keeps an unredacted copy of a kept log under RawDir, for
+	// a person. Shown never names it.
+	KeepRaw bool
 
 	// Index opens the project's index; nil, or a nil result, shows no code.
 	Index func() *hookindex.Index
@@ -68,8 +77,12 @@ type Result struct {
 	Shown    string
 	ExitCode int
 	RawBytes int64
-	// Log is the saved log, relative to the project, or "".
+	// Log is the saved log, credentials redacted, relative to the project,
+	// or "".
 	Log string
+	// RawLog is the unredacted copy KeepRaw asked for, or "". It is for a
+	// person and never part of Shown.
+	RawLog string
 }
 
 // output is the file a command prints to. A file and not a pipe: what the
@@ -190,17 +203,20 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if res.ExitCode != 0 {
 		slice = code.slice(raw)
 	}
-	log, err := dir.save(out, o.Command, now())
+	log, rawLog, err := dir.save(out, o.Command, now(), o.KeepRaw)
 	if err != nil {
 		// Nothing kept the rest, so all of it is shown.
 		res.Shown = join(compress.ScrubSecrets(strings.TrimRight(raw, "\n")), slice, "[graphlume tee] raw output could not be saved: "+err.Error())
 		return res, nil
 	}
-	res.Log = log
+	res.Log, res.RawLog = log, rawLog
 	dir.prune(now())
-	res.Shown = join(res.Shown, slice, "[graphlume tee] full raw output saved: "+log)
+	res.Shown = join(res.Shown, slice, SavedNote+log)
 	return res, nil
 }
+
+// SavedNote is the line that names the kept log, followed by its path.
+const SavedNote = "[graphlume tee] full output saved, credentials redacted: "
 
 func join(parts ...string) string {
 	var keep []string
@@ -308,31 +324,59 @@ func (s *store) output() (*output, error) {
 	return &output{f: f, remove: func() { _ = os.Remove(name) }}, nil
 }
 
-// save writes the log and returns its path.
-func (s *store) save(o *output, command string, now time.Time) (string, error) {
+// save writes the log, credentials redacted, and when keepRaw is set an
+// unredacted copy under RawDir; it returns both paths.
+func (s *store) save(o *output, command string, now time.Time, keepRaw bool) (string, string, error) {
 	if err := s.ready(); err != nil {
-		return "", err
+		return "", "", err
 	}
 	// The hash names the run; a second one within the second gets another.
 	for try := range 100 {
 		sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d\x00%d", command, now.UnixNano(), os.Getpid(), try))
-		rel := Dir + "/" + now.Format("20060102-150405") + "-" + hex.EncodeToString(sum[:4]) + ".log"
+		name := now.Format("20060102-150405") + "-" + hex.EncodeToString(sum[:4]) + ".log"
+		rel := Dir + "/" + name
 		f, err := s.root.OpenFile(filepath.FromSlash(rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		n, err := io.Copy(f, io.NewSectionReader(o.f, 0, o.size))
-		if err == nil && n != o.size {
-			err = io.ErrUnexpectedEOF
-		}
+		err = redactingCopy(f, io.NewSectionReader(o.f, 0, o.size))
 		if err = errors.Join(err, f.Close()); err != nil {
 			_ = s.root.Remove(filepath.FromSlash(rel))
-			return "", err
+			return "", "", err
 		}
-		return rel, nil
+		rawRel := ""
+		if keepRaw {
+			// A raw copy that cannot be written leaves the redacted log.
+			rawRel, _ = s.saveRaw(o, name)
+		}
+		return rel, rawRel, nil
 	}
-	return "", errors.New("no free name for the log")
+	return "", "", errors.New("no free name for the log")
+}
+
+// saveRaw writes the unredacted copy of the output under RawDir.
+func (s *store) saveRaw(o *output, name string) (string, error) {
+	if err := s.root.Mkdir(filepath.FromSlash(RawDir), 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	if fi, err := s.root.Lstat(filepath.FromSlash(RawDir)); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", RawDir)
+	}
+	rel := RawDir + "/" + name
+	f, err := s.root.OpenFile(filepath.FromSlash(rel), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	n, err := io.Copy(f, io.NewSectionReader(o.f, 0, o.size))
+	if err == nil && n != o.size {
+		err = io.ErrUnexpectedEOF
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = s.root.Remove(filepath.FromSlash(rel))
+		return "", err
+	}
+	return rel, nil
 }
