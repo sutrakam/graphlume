@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -104,16 +105,79 @@ func (r *Registry) RetractStaleProtected(ctx context.Context, runID int64, detai
 	return r.retractStale(ctx, runID, detail, keep, files, touched, protect)
 }
 
-func (r *Registry) retractStale(ctx context.Context, runID int64, detail string, keep map[EdgeKey]struct{}, files map[string]struct{}, touched func(file string), protect Protector) (RetractStats, error) {
-	var st RetractStats
-	args := append([]any{runID}, detailArgs(detail)...)
-	rows, err := r.db.QueryContext(ctx, `
+// retractBatch is how many edge ids one DELETE names.
+const retractBatch = 500
+
+// retractCandidatesSQL lists the compiler edges of a run under one detail. A
+// scoped query keeps the edges whose evidence file is in the retract_scope temp
+// table, and those carrying a note (which a kept edge outside the scope still
+// has cleared); its extra placeholder is carriedMark.
+func retractCandidatesSQL(scoped bool) string {
+	q := `
 		SELECT e.id, e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line, e.prior_confidence,
 		       COALESCE(e.detail, ''), COALESCE(df.path, '')
 		  FROM edges e
 		  LEFT JOIN symbols ds ON ds.id = e.dst_id
 		  LEFT JOIN files df ON df.id = ds.file_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND `+detailIs("e.detail"), args...)
+		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND ` + detailIs("e.detail")
+	if scoped {
+		q += ` AND (e.evidence_file IN (SELECT path FROM temp.retract_scope) OR instr(COALESCE(e.detail, ''), ?) > 0)`
+	}
+	return q
+}
+
+// loadRetractScope puts files into the retract_scope temp table of tx's connection.
+func loadRetractScope(ctx context.Context, tx *sql.Tx, files map[string]struct{}) error {
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS retract_scope (path TEXT PRIMARY KEY) WITHOUT ROWID`); err != nil {
+		return fmt.Errorf("registry: retract: scope: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM temp.retract_scope`); err != nil {
+		return fmt.Errorf("registry: retract: scope: %w", err)
+	}
+	ins, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO temp.retract_scope (path) VALUES (?)`)
+	if err != nil {
+		return fmt.Errorf("registry: retract: scope: %w", err)
+	}
+	defer func() { _ = ins.Close() }()
+	for f := range files {
+		if _, err := ins.ExecContext(ctx, f); err != nil {
+			return fmt.Errorf("registry: retract: scope: %w", err)
+		}
+	}
+	return nil
+}
+
+// chunkIDs splits ids into slices of at most n.
+func chunkIDs(ids []int64, n int) [][]int64 {
+	var out [][]int64
+	for len(ids) > n {
+		out = append(out, ids[:n])
+		ids = ids[n:]
+	}
+	if len(ids) > 0 {
+		out = append(out, ids)
+	}
+	return out
+}
+
+func (r *Registry) retractStale(ctx context.Context, runID int64, detail string, keep map[EdgeKey]struct{}, files map[string]struct{}, touched func(file string), protect Protector) (RetractStats, error) {
+	var st RetractStats
+	// One write transaction holds the scope temp table (it belongs to one
+	// connection), the read and the writes.
+	tx, err := r.db.BeginWrite(ctx)
+	if err != nil {
+		return st, fmt.Errorf("registry: retract: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	args := append([]any{runID}, detailArgs(detail)...)
+	if files != nil {
+		if err := loadRetractScope(ctx, tx, files); err != nil {
+			return st, err
+		}
+		args = append(args, carriedMark)
+	}
+	rows, err := tx.QueryContext(ctx, retractCandidatesSQL(files != nil), args...)
 	if err != nil {
 		return st, fmt.Errorf("registry: list compiler edges: %w", err)
 	}
@@ -174,40 +238,56 @@ func (r *Registry) retractStale(ctx context.Context, runID int64, detail string,
 		return st, nil
 	}
 
-	tx, err := r.db.BeginWrite(ctx)
+	setDetail, err := tx.PrepareContext(ctx, `UPDATE edges SET detail = ? WHERE id = ?`)
 	if err != nil {
-		return st, fmt.Errorf("registry: retract: begin: %w", err)
+		return st, fmt.Errorf("registry: retract: prepare: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() { _ = setDetail.Close() }()
 	for _, id := range clear {
-		if _, err := tx.ExecContext(ctx, `UPDATE edges SET detail = ? WHERE id = ?`, detail, id); err != nil {
+		if _, err := setDetail.ExecContext(ctx, detail, id); err != nil {
 			return st, fmt.Errorf("registry: clear carried note of edge %d: %w", id, err)
 		}
 		st.Cleared++
 	}
 	for _, n := range note {
-		if _, err := tx.ExecContext(ctx, `UPDATE edges SET detail = ? WHERE id = ?`, n.detail, n.id); err != nil {
+		if _, err := setDetail.ExecContext(ctx, n.detail, n.id); err != nil {
 			return st, fmt.Errorf("registry: note carried proof of edge %d: %w", n.id, err)
 		}
 		st.Carried++
 	}
+	var restore *sql.Stmt
+	var del []int64
 	for _, d := range drop {
-		if d.upgraded {
-			if _, err := tx.ExecContext(ctx, `
+		if !d.upgraded {
+			del = append(del, d.id)
+			continue
+		}
+		if restore == nil {
+			if restore, err = tx.PrepareContext(ctx, `
 				UPDATE edges SET confidence = prior_confidence, source = prior_source,
 				       detail = CASE WHEN prior_detail <> '' THEN prior_detail
 				                     ELSE 'restored: the compiler pass no longer proves this edge' END,
 				       prior_confidence = '', prior_source = '', prior_detail = ''
-				 WHERE id = ?`, d.id); err != nil {
-				return st, fmt.Errorf("registry: restore edge %d: %w", d.id, err)
+				 WHERE id = ?`); err != nil {
+				return st, fmt.Errorf("registry: retract: prepare: %w", err)
 			}
-			st.Restored++
-			continue
+			defer func() { _ = restore.Close() }()
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE id = ?`, d.id); err != nil {
-			return st, fmt.Errorf("registry: delete edge %d: %w", d.id, err)
+		if _, err := restore.ExecContext(ctx, d.id); err != nil {
+			return st, fmt.Errorf("registry: restore edge %d: %w", d.id, err)
 		}
-		st.Deleted++
+		st.Restored++
+	}
+	for _, batch := range chunkIDs(del, retractBatch) {
+		ph := make([]string, len(batch))
+		ids := make([]any, len(batch))
+		for i, id := range batch {
+			ph[i], ids[i] = "?", id
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE id IN (`+strings.Join(ph, ",")+`)`, ids...); err != nil {
+			return st, fmt.Errorf("registry: delete %d edges: %w", len(batch), err)
+		}
+		st.Deleted += len(batch)
 	}
 	if err := tx.Commit(); err != nil {
 		return st, fmt.Errorf("registry: retract: commit: %w", err)
