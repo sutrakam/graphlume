@@ -144,8 +144,8 @@ func checkDocsDrift(cmd *cobra.Command, dir string, files map[string]string) err
 	for _, name := range drifted {
 		fmt.Fprintf(cmd.ErrOrStderr(), "drifted: %s\n", name)
 	}
-	return fmt.Errorf("%d generated document(s) differ from the index; run 'graphlume docs --out %s'",
-		len(drifted), dir)
+	return exitVerdict(fmt.Errorf("%d generated document(s) differ from the index; run 'graphlume docs --out %s'",
+		len(drifted), dir))
 }
 
 func writeDocs(_ stdctx.Context, cmd *cobra.Command, dir string, files map[string]string) error {

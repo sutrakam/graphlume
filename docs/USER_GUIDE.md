@@ -738,7 +738,7 @@ WHO HAS CONTEXT ON THIS CODE
 | Command | Finds | Useful flags |
 |---|---|---|
 | `arch` | Violations of the architecture declared in `.graphlume.yml` | `--crossings`, `--fail-on high` |
-| `policy check` | Violations of the `policy:` rules, for a branch | `--base`, `--out` (exits 2 on an error-severity violation) |
+| `policy check` | Violations of the `policy:` rules, for a branch | `--base`, `--out` (exits 1 on an error-severity violation) |
 | `blindspots` | Unresolved calls, untested critical code, unmapped endpoints, orphan tables, missing config, unparsed files | `--kind`, `--fail-on` |
 | `dead-code` | Definitions nothing calls or references, graded | `--all`, `--include-exported`, `--path` |
 | `hotspots` | Files that change often relative to their size | `--commits`, `--include-tests` |
@@ -968,7 +968,7 @@ graphlume init && graphlume index && graphlume resolve
 graphlume ci check --base origin/main --format sarif --out graphlume.sarif --fail-on-violations
 ```
 
-`ci check` writes `markdown`, `sarif` or `json`, and exits 2 on an architecture violation or an error-severity policy violation. See [CI/CD gates](operations/ci-cd-gates.md).
+`ci check` writes `markdown`, `sarif` or `json`, and exits 1 on an architecture violation or an error-severity policy violation. See [CI/CD gates](operations/ci-cd-gates.md).
 
 ---
 

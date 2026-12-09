@@ -234,7 +234,7 @@ func TestVerifyExitCodesUnchangedForCI(t *testing.T) {
 		code  int
 		state string
 	}{
-		{"clean tree is unverified", nil, nil, 2, "unverified"},
+		{"clean tree is unverified", nil, nil, 3, "unverified"},
 		{"covered body edit passes", map[string]string{
 			"store.go": "package m\n\nfunc Save(id string) error {\n\t_ = id\n\treturn nil\n}\n\nfunc Load(id string) string { return id }\n",
 		}, nil, 0, "pass"},
@@ -248,7 +248,7 @@ func TestVerifyExitCodesUnchangedForCI(t *testing.T) {
 			"store.go": "package m\n\nfunc Save(id string, n int) error { return nil }\n\nfunc Load(id string) string { return id }\n",
 		}, nil, 1, "fail"},
 		{"credential file fails", map[string]string{".env": "DB_PASSWORD=x\n"}, nil, 1, "fail"},
-		{"explicit empty change set is unverified", nil, []string{"--changed-from", empty}, 2, "unverified"},
+		{"explicit empty change set is unverified", nil, []string{"--changed-from", empty}, 3, "unverified"},
 	}
 	for _, tc := range cases {
 		reset()

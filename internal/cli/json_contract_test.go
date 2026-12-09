@@ -456,8 +456,8 @@ func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&errb)
 	code := executeRootArgs(ctx, cmd, []string{"--project", root, "--quiet", "--json", "doctor", "--verify-index"}, &out, &errb)
-	if code != 2 {
-		t.Errorf("exit %d, want 2", code)
+	if code != 3 {
+		t.Errorf("exit %d, want 3", code)
 	}
 	dec := json.NewDecoder(&out)
 	var doc map[string]any

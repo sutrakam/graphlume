@@ -21,7 +21,7 @@ import (
 const (
 	doctorHealthy  = 0
 	doctorDegraded = 1
-	doctorBlocking = 2
+	doctorBlocking = exitCodeOperational
 )
 
 // doctorExit is the exit status for checks. A warning says what to do and
@@ -60,9 +60,9 @@ func renderDoctor(cmd *cobra.Command, g *Global, checks []check, prec *precision
 			// The report is the one JSON document on stdout; the failure is
 			// said on stderr, not as a second document after it.
 			errorLine(cmd.ErrOrStderr(), err.Error())
-			return &ExitCodeError{Code: code, Silent: true, Err: err}
+			return &ExitCodeError{Code: code, Legacy: 2, Silent: true, Err: err}
 		}
-		return &ExitCodeError{Code: code, Err: err}
+		return &ExitCodeError{Code: code, Legacy: 2, Err: err}
 	case doctorDegraded:
 		// Each warning already says what to do; the status is for scripts.
 		return &ExitCodeError{Code: code, Silent: true,

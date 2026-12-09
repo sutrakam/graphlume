@@ -331,7 +331,7 @@ Fresh on your machine, shared across your team and CI.
 | `migrate` | Upgrade an existing index to this version's schema in place |
 | `export` | The symbol graph as DOT, GraphML, SVG, CSV or JSON for Graphviz, Gephi, yEd or Cytoscape |
 | `docs` | `ARCHITECTURE.md` and `CAPABILITIES.md` generated from the graph, with Mermaid diagrams |
-| `doctor`, `accuracy` | Verify the index's integrity, and measure precision and recall against a compiler index. `doctor` exits 2 on a blocking failure and 0 when checks only warn (`--strict` makes a warning exit 1, for CI); `--locks`, `--size` and `--claude` look at lock holders, disk use and Claude Code's setup, and `--baseline` with `--compare-to` gates an index's size and timings in CI |
+| `doctor`, `accuracy` | Verify the index's integrity, and measure precision and recall against a compiler index. `doctor` exits 3 on a blocking failure and 0 when checks only warn (`--strict` makes a warning exit 1, for CI); `--locks`, `--size` and `--claude` look at lock holders, disk use and Claude Code's setup, and `--baseline` with `--compare-to` gates an index's size and timings in CI |
 | `status` | Whether the index is ready, catching up, being built or stuck, and how much is left |
 | `ps`, `logs` | Which servers, watchers, portals, enrichers and auto-index runs are running, and what background work wrote |
 

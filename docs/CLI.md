@@ -19,6 +19,7 @@ Available on every command.
 | `--project <dir>` | project root (default: current directory) |
 | `-q`, `--quiet` | suppress all logging |
 | `-v`, `--verbose` | verbose logging |
+| `--exit-codes legacy` | restore the exit codes used before the convention in [Exit codes](#exit-codes), for one release |
 | `--allow-root` | run as root; without it every command but `version`, `help`, `completion` and bare `statusline` refuses, because it would make `~/.graphlume` and the index root-owned. Only the bare `statusline` is exempt, because it writes nothing; `statusline install` and `statusline remove` write Claude Code's settings file and refuse like any other command. The `hook` commands never fail a tool call, so as root they do not refuse: they record nothing and keep no log, and `hook wrap` still runs the command |
 
 Every query command takes `--json`. That is deliberate: a git hook or a CI check
@@ -143,17 +144,37 @@ error: index schema is v1 but this build of graphlume expects v2 — run 'graphl
 
 ## Exit codes
 
-Most commands are 0 on success and 1 on error. Four gate:
+Every command uses one convention:
+
+| Code | Meaning |
+|---|---|
+| 0 | OK, including "nothing found" in `tool call` |
+| 1 | Verdict: a gate failed, a violation was found, a symbol was not found |
+| 2 | Usage: a bad flag or argument |
+| 3 | Operational: no index, a corrupt index, I/O, a timeout, or a check that could not reach an answer |
+| 4 | Refused by policy: rename or move refused, OS policy, root |
+
+An error that is not otherwise classified is 3. The gates:
 
 | Command | Codes |
 |---|---|
-| [`verify`](#verify) | 0 `pass`, 0 `advisory`, 1 `fail`, 2 `unverified` |
+| [`verify`](#verify) | 0 `pass`, 0 `advisory`, 1 `fail`, 3 `unverified` |
 | [`arch --fail-on`](#arch) | 1 when a violation at or above that severity exists |
 | [`bench --fail-on-regression`](#bench) | 1 when any case fails |
 | [`docs --check`](#docs) | 1 when the committed documents have drifted |
-| [`vulns --fail-on`](#vulns) | 1 findings, 2 advisory data cannot support an answer (missing_db, stale_db, incomplete_db), 3 usage |
-| [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 2 refused (nothing written); 3 applied but not verified complete |
-| [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 2 refused (nothing written, or everything restored); 3 applied but no build checked it |
+| [`policy check`](#policy), [`ci check --fail-on-violations`](#ci-check), [`guard diff`](#guard) | 1 on a violation |
+| [`doctor`](#doctor) | 0 healthy, 1 a warning under `--strict`, 3 a check failed |
+| [`vulns --fail-on`](#vulns) | 1 findings, 2 usage, 3 advisory data cannot support an answer (missing_db, stale_db, incomplete_db) |
+| [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 4 refused (nothing written); 3 applied but not verified complete |
+| [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 4 refused (nothing written, or everything restored); 3 applied but no build checked it |
+| `system` reports | 3 when a member could not be read |
+
+Before this convention a failed gate such as `policy check`, `ci check` and
+`guard diff` exited 2, `verify` `unverified`, `vulns` data problems and
+`doctor` failures exited 2, `rename` and `move` refusals exited 2, `vulns`
+usage errors exited 3, and every other error exited 1. Pass
+`--exit-codes legacy` (on the command line) to get those codes back for one
+release.
 
 ---
 
@@ -1198,7 +1219,7 @@ affected by the measurement — add `--json` to gate on it yourself; the report
 lands under `resolution_precision`.
 
 **Exit status.** `0` when every check is ok or only warns (a `[warn]` line,
-which says what to do; the run ends by saying warnings do not fail it), `2`
+which says what to do; the run ends by saying warnings do not fail it), `3`
 when one is blocking (a `[FAIL]` line). With `--strict` a warning exits `1`,
 for a CI gate that should fail on a degraded environment too. A CI step that
 should fail only on a broken index runs plain `graphlume doctor --verify-index`.
@@ -1210,7 +1231,7 @@ said on stderr, not as an error document after it.
 
 | Check | What it says |
 |---|---|
-| `os policy` | the administrator's policy file (`/etc/graphlume/policy.json`, or `%ProgramData%\GraphLume\policy.json` on Windows) and whether it is active. A file anyone but an administrator can write, or one that does not parse, is refused as a whole and fails this check (exit 2) |
+| `os policy` | the administrator's policy file (`/etc/graphlume/policy.json`, or `%ProgramData%\GraphLume\policy.json` on Windows) and whether it is active. A file anyone but an administrator can write, or one that does not parse, is refused as a whole and fails this check (exit 3) |
 | `restrictions` | each restriction in force and the layer that set it: the policy, `GRAPHLUME_OFFLINE`, your user config or `.graphlume.yml` |
 | `rejected overrides` | settings a weaker layer wrote that tried to relax a restriction, and so had no effect (a warning) |
 | `semantic model` | the cached model checked offline against its pinned SHA-256 and the policy's `allowed_model_sha256`. A file that is not the pinned asset fails; one the policy does not allow, or a consented model missing from the cache, is a warning |
@@ -1408,7 +1429,7 @@ again. Agents' answers say, while it runs, which projects are not proven yet.
 
 ```
 graphlume enrich status            # progress, and how each indexer ended (with a code)
-graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 2 timed out, 3 replaced
+graphlume enrich wait --timeout 10m   # exit 0 finished, 1 failed or stopped, 3 timed out or replaced
 graphlume enrich stop              # what it already wrote stays
 graphlume enrich                   # run it now, in this terminal
 ```
@@ -2558,7 +2579,7 @@ SARIF 2.1.0.
 | `--base REF` / `--head REF` | the change to check |
 | `--format markdown\|sarif\|json` | output format |
 | `--out FILE` | write the report to a file |
-| `--fail-on-violations` | **exit 2** on an architecture violation or an error-severity `policy:` violation |
+| `--fail-on-violations` | **exit 1** on an architecture violation or an error-severity `policy:` violation |
 
 Policy results are added to the Markdown (a `Policy` row and section) and to the
 SARIF run; without a `policy:` block the output is unchanged. When the policy has
@@ -2770,7 +2791,7 @@ the rename could be applied. Nothing is written without `--apply`.
    file being edited.
 
 If any site fails, nothing is written, every failing site is listed, and the
-exit code is 2. Files are written atomically (write, then rename), contained to
+exit code is 4. Files are written atomically (write, then rename), contained to
 the project root, with the hash re-checked immediately before each replace. If
 a later write fails, the files already written are restored. Only one edit runs
 per project root at a time: a `.graphlume-edit.lock` file at the project root
@@ -2800,7 +2821,7 @@ was indexed before the edit. Run `graphlume index` afterwards to refresh it.
 |---|---|
 | 0 | dry run: would apply. Apply: written, and `verify` passed or advised, and no occurrence of the old name remains |
 | 1 | error, `verify` returned `fail`, or a rollback after a failed write was incomplete |
-| 2 | refused: nothing was written (a site below the floor, an unchanged-file or ambiguity failure, a locked project root, a read-only file) |
+| 4 | refused: nothing was written (a site below the floor, an unchanged-file or ambiguity failure, a locked project root, a read-only file) |
 | 3 | applied, but **not verified complete**: `verify` was `unverified`, or `LEFTOVER OCCURRENCES` of the old name remain in indexed files |
 
 **Limits.** GraphLume never compiles your code. A reference it could not bind,
@@ -2956,7 +2977,7 @@ compiled by nobody.
 |---|---|
 | 0 | dry run: would apply. Apply: written, and the package built from the files on disk |
 | 1 | error, or a rollback that could not restore a file |
-| 2 | refused: nothing was written, or everything written was restored |
+| 4 | refused: nothing was written, or everything written was restored |
 | 3 | applied, but **no build checked it**: `--no-build`, no `go` on PATH, or files this platform does not build |
 
 **Limits.** One declaration per run. A type's methods stay where they are;
@@ -3137,7 +3158,7 @@ C say they could not compare it.
 | 0 | `pass` | every question was asked, nothing was found |
 | 0 | `advisory` | findings exist, all of them leads (`--fail-on-leads` makes this 1) |
 | 1 | `fail` | at least one finding is a FACT |
-| 2 | `unverified` | there was nothing to check against: no change, or no check engaged it |
+| 3 | `unverified` | there was nothing to check against: no change, or no check engaged it |
 
 A finding is a FACT when the edge behind it is compiler-proven, and a LEAD when
 it rests on a heuristic edge — because the edge itself may be wrong. Presenting
@@ -3896,7 +3917,7 @@ unresolved references, method calls whose receiver's type the source does not
 show (chains, fields, reassigned locals, untyped declarations) and repositories
 outside the estate are absent.
 
-Both commands exit 2 when a member could not be read.
+Both commands exit 3 when a member could not be read.
 
 ### `workspace sync`, `workspace links <service>`
 
