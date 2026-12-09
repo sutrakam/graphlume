@@ -748,7 +748,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	var shapes *shapeFacts
 	if py == nil {
 		shapes = by.analyzeShapes(tree, src, tags)
-		by.applyStatedTypes(tree, src, tags, shapes)
+		by.applyStatedTypes(ctx, tree, src, tags, shapes)
 		// The names an import binds are written with the path the statement wrote,
 		// so a language that rewrites its paths (langreg.go) rewrites these too.
 		// No language that has bindings and a rewrite had both before Solidity.
