@@ -4784,6 +4784,28 @@ file stops the server at start; on a reload it leaves the tokens as they were. R
 shared mode does not do (no SSO, no per-repository permissions, no user
 directory): [sharing one index with a team](../guides/protocols.md#sharing-one-index-with-a-team).
 
+### `serve list-tokens` and `serve revoke-token`
+
+**Answers:** which named tokens a tokens file holds, and removes one.
+`list-tokens` shows each token's name, role, profile, tool allow-list and
+expiry (and whether it has expired); never a token or a hash.
+`revoke-token NAME` deletes that entry and leaves every other line and comment
+as it was; an unknown name is an error and changes nothing.
+
+| Flag | Effect |
+|---|---|
+| `--tokens-file FILE` | required. The tokens file to read or change |
+
+```bash
+graphlume serve list-tokens --tokens-file team-tokens.jsonl
+graphlume serve revoke-token ci --tokens-file team-tokens.jsonl
+```
+
+`--json` prints `{tokens_file, tokens}` for `list-tokens` and
+`{name, tokens_file, revoked, remaining}` for `revoke-token`. A running server
+keeps accepting a revoked token until it restarts or reloads
+(`graphlume reload`).
+
 ### `ui`
 
 **Answers:** a local, read-only web portal over the index. One page for every

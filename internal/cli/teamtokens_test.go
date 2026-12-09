@@ -438,3 +438,106 @@ func TestTokenRoles(t *testing.T) {
 		t.Fatal("two roles with one profile share a tool server")
 	}
 }
+
+// writeTokensFixture writes a tokens file of the named tokens, with a comment,
+// and returns its path and each token's secret by name.
+func writeTokensFixture(t *testing.T, root string, names ...string) (string, map[string]string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "team-tokens.jsonl")
+	if err := os.WriteFile(path, []byte("# team tokens\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secrets := map[string]string{}
+	for _, n := range names {
+		out, err := run(t, root, "--json", "serve", "create-token", "--name", n, "--tokens-file", path)
+		if err != nil {
+			t.Fatalf("create-token %s: %v\n%s", n, err, out)
+		}
+		var made struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal([]byte(out), &made); err != nil {
+			t.Fatal(err)
+		}
+		secrets[n] = made.Token
+	}
+	return path, secrets
+}
+
+func TestRevokeToken(t *testing.T) {
+	root := isolate(t)
+	path, secrets := writeTokensFixture(t, root, "ci", "reviewer")
+
+	out, err := run(t, root, "serve", "revoke-token", "ci", "--tokens-file", path)
+	if err != nil {
+		t.Fatalf("revoke-token: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "restart") {
+		t.Errorf("the output should say a running server needs a restart:\n%s", out)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(file), "# team tokens") {
+		t.Errorf("the comment line was lost:\n%s", file)
+	}
+	ts, _, err := loadTokensFile(path)
+	if err != nil {
+		t.Fatalf("the file no longer loads: %v", err)
+	}
+	if ts.lookup(secrets["ci"]) != nil {
+		t.Error("the revoked token is still accepted")
+	}
+	if ts.lookup(secrets["reviewer"]) == nil {
+		t.Error("revoking one token removed another")
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+			t.Errorf("mode after revoke = %04o, want 0600", fi.Mode().Perm())
+		}
+	}
+
+	// Revoking a name that is not there changes nothing and says so.
+	before, _ := os.ReadFile(path)
+	if out, err := run(t, root, "serve", "revoke-token", "nobody", "--tokens-file", path); err == nil || !strings.Contains(err.Error()+out, "nobody") {
+		t.Errorf("revoking an unknown name: err=%v out=%s", err, out)
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Error("a failed revoke changed the file")
+	}
+}
+
+func TestListTokensNamesScopesAndNeverHashes(t *testing.T) {
+	root := isolate(t)
+	path, secrets := writeTokensFixture(t, root, "ci", "reviewer")
+
+	out, err := run(t, root, "serve", "list-tokens", "--tokens-file", path)
+	if err != nil {
+		t.Fatalf("list-tokens: %v\n%s", err, out)
+	}
+	for _, want := range []string{"ci", "reviewer", "role viewer"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list-tokens output lacks %q:\n%s", want, out)
+		}
+	}
+	for n, s := range secrets {
+		if strings.Contains(out, s) || strings.Contains(out, hashToken(s)) {
+			t.Errorf("list-tokens printed the secret or hash of %s", n)
+		}
+	}
+	js, err := run(t, root, "--json", "serve", "list-tokens", "--tokens-file", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Tokens []map[string]any `json:"tokens"`
+	}
+	if err := json.Unmarshal([]byte(js), &doc); err != nil || len(doc.Tokens) != 2 {
+		t.Fatalf("json = %s (%v)", js, err)
+	}
+	if strings.Contains(js, "sha256") {
+		t.Errorf("JSON carries the hash:\n%s", js)
+	}
+}
