@@ -45,7 +45,7 @@ func promoteCorrectCalls(t *testing.T, root string) registry.UpgradeStats {
 	// adding one beside it, so the fixture's compiler rows at those lines move
 	// too. Mirrored here so the adjudication set is what a real import leaves.
 	if _, err := db.ExecContext(ctx, `
-		DELETE FROM edges
+		DELETE FROM edges_v
 		 WHERE index_run_id = 1 AND source = 'compiler' AND kind = 'REFERENCES'
 		   AND evidence_file = 'pkg/a.go'
 		   AND evidence_line IN (101,102,103,104,105,107)`); err != nil {

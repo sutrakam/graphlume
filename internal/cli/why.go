@@ -50,7 +50,7 @@ and where is it written?
 			rows, err := s.db.QueryContext(cmd.Context(), `
 				SELECT src.fqn, dst.fqn, e.kind, e.confidence, e.source, COALESCE(e.detail, ''),
 				       e.evidence_file, e.evidence_line
-				  FROM edges e
+				  FROM edges_v e
 				  JOIN symbols src ON src.id = e.src_id
 				  JOIN symbols dst ON dst.id = e.dst_id
 				 WHERE e.index_run_id = ? AND src.name = ? AND dst.name = ?

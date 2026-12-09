@@ -173,7 +173,7 @@ func TestFileCallerEdgesStayOutOfTheWholeGraphReaders(t *testing.T) {
 	}
 	// The caller query still sees both, which is what a caller list is made of.
 	var n int
-	if err := reg.db.QueryRowContext(ctx, `SELECT count(*) FROM edges WHERE dst_id = ?`, ids["target"]).Scan(&n); err != nil || n != 2 {
+	if err := reg.db.QueryRowContext(ctx, `SELECT count(*) FROM edges_v WHERE dst_id = ?`, ids["target"]).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("edges into target = %d (%v), want 2", n, err)
 	}
 	// TopLevelEdges is exactly what Edges left out, with the file it stands for.

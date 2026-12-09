@@ -23,7 +23,7 @@ func TestNarrowingSeesPastTheWindow(t *testing.T) {
 	}
 	var path string
 	if err := h.db.QueryRowContext(context.Background(), `
-		SELECT f.path FROM edges e
+		SELECT f.path FROM edges_v e
 		  JOIN symbols src ON src.id = e.src_id
 		  JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id
 		 WHERE e.index_run_id = ? AND src.name = 'test_a' AND d.name = 'helper'`, h.runID).Scan(&path); err != nil {

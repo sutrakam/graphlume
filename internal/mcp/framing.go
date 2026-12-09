@@ -216,6 +216,13 @@ type Response struct {
 	// has not applied yet; lead puts it in the first line. See pendingNote.
 	pendingClause string
 
+	// captureReads names the families (config.CaptureFields, CaptureIO) this
+	// answer is read from; captureClause, set by respond, names those the run
+	// left out (index.capture), which lead puts in the first line. See
+	// captureNote.
+	captureReads  []string
+	captureClause string
+
 	// Languages is the coverage tool's per-language table in numbers: the same
 	// rows as Items, with how many of each language's files a compiler read.
 	// Absent on every other tool. See LanguageCoverage.
@@ -456,6 +463,12 @@ func (r *Response) lead() string {
 			word = leadIncomplete
 		}
 		clauses = append(clauses, r.pendingClause)
+	}
+	if r.captureClause != "" {
+		if word == "" {
+			word = leadIncomplete
+		}
+		clauses = append(clauses, r.captureClause)
 	}
 	if word == "" {
 		return ""

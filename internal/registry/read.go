@@ -296,8 +296,8 @@ func (r *Registry) Edges(ctx context.Context, runID int64) ([]model.Edge, error)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, src_id, dst_id, kind, confidence,
 		       evidence_file, evidence_line, evidence_col, source, COALESCE(detail,'')
-		  FROM edges WHERE index_run_id = ?
-		   AND NOT EXISTS (SELECT 1 FROM symbols fc WHERE fc.id = edges.src_id AND fc.kind = 'file')
+		  FROM edges_v WHERE index_run_id = ?
+		   AND NOT EXISTS (SELECT 1 FROM symbols fc WHERE fc.id = edges_v.src_id AND fc.kind = 'file')
 		 ORDER BY src_id, dst_id, kind, evidence_file, evidence_line`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list edges: %w", err)
@@ -327,7 +327,7 @@ func (r *Registry) EdgesTo(ctx context.Context, runID, dstID int64) ([]model.Edg
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, src_id, dst_id, kind, confidence,
 		       evidence_file, evidence_line, evidence_col, source, COALESCE(detail,'')
-		  FROM edges WHERE index_run_id = ? AND dst_id = ?
+		  FROM edges_v WHERE index_run_id = ? AND dst_id = ?
 		 ORDER BY kind, evidence_file, evidence_line`, runID, dstID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list edges to %d: %w", dstID, err)
@@ -478,7 +478,7 @@ func supertypeSQLFor(n int, heuristicOnly bool) string {
 		         ROW_NUMBER() OVER (PARTITION BY src_name ORDER BY dst_name) AS rn
 		    FROM (SELECT DISTINCT src.name AS src_name, dst.name AS dst_name
 		            FROM symbols src
-		            CROSS JOIN edges   e   ON e.src_id = src.id AND e.index_run_id = ?
+		            CROSS JOIN edges_v   e   ON e.src_id = src.id AND e.index_run_id = ?
 		            CROSS JOIN symbols dst ON dst.id = e.dst_id AND dst.index_run_id = ?
 		           WHERE src.index_run_id = ?
 		             AND src.name IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `)

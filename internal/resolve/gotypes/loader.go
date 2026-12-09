@@ -65,6 +65,12 @@ type Options struct {
 	// leaves the run exactly as it would be without one.
 	CacheDir string
 
+	// Session, when set, keeps the dependency and standard-library packages
+	// this check loads for the next check of the same session, and answers
+	// from what an earlier one kept. Long-lived processes (watch, serve) hold
+	// one; nil checks as if no earlier check had run. See Session.
+	Session *Session
+
 	// noCache runs the uncached check, the reference the cache is proved
 	// against. Tests only.
 	noCache bool
@@ -137,6 +143,10 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 // that a concurrent phase strayed outside its module's build list.
 func runCheck(ctx context.Context, opts Options, root string, env func(string) string, limit uint64, timeout time.Duration, workers int) (res *Result, mixed bool) {
 	l := newLoader(ctx, opts, root, env, limit)
+	if opts.Session != nil {
+		l.session = opts.Session
+		l.fset, l.sessionGen = opts.Session.begin()
+	}
 	l.cache = newExportCache(l, opts.CacheDir)
 	if opts.noCache {
 		l.cache.dir = ""
@@ -227,7 +237,8 @@ func newLoader(ctx context.Context, opts Options, root string, env func(string) 
 	return l
 }
 
-// loader holds one run's state. Nothing here is shared between runs.
+// loader holds one run's state. Nothing here is shared between runs except
+// what a Session keeps: its file set and the dependency packages in it.
 type loader struct {
 	ctx      context.Context
 	root     string
@@ -272,9 +283,13 @@ type loader struct {
 	unjudged Unjudged
 
 	cache *exportCache
-	stats Stats
-	out   *builder
-	impl  []implCandidate
+	// session, when set, keeps dependency packages across the checks of one
+	// process; sessionGen is the generation this check began in (session.go).
+	session    *Session
+	sessionGen int
+	stats      Stats
+	out        *builder
+	impl       []implCandidate
 }
 
 type module struct {
@@ -1230,10 +1245,20 @@ func (l *loader) loadExtOwned(j *job, dir, p string, std bool, from *importer) *
 			}
 		})
 		key = l.cache.key(p, std, files, data, deps)
+		if key != "" && l.session != nil {
+			if pkg := l.session.get(l.sessionGen, key, p, deps); pkg != nil {
+				l.count(func(s *Stats) { s.Dependencies++; s.SessionHits++ })
+				l.cache.setKey(pkg, key)
+				return &extEntry{pkg: pkg}
+			}
+		}
 		if key != "" {
 			if pkg := l.cache.read(key, p, deps); pkg != nil {
 				l.count(func(s *Stats) { s.Dependencies++; s.CacheHits++ })
 				l.cache.setKey(pkg, key)
+				if l.session != nil {
+					l.session.put(l.sessionGen, key, pkg)
+				}
 				return &extEntry{pkg: pkg}
 			}
 		}
@@ -1262,6 +1287,9 @@ func (l *loader) loadExtOwned(j *job, dir, p string, std bool, from *importer) *
 	if l.cache.on() && key != "" && pkg != nil && parsed && errs == 0 && l.ctx.Err() == nil && !l.memoryStopped() && pkg.Complete() && cleanImports(l, pkg, deps) {
 		l.cache.setKey(pkg, key)
 		l.cache.write(key, pkg)
+		if l.session != nil {
+			l.session.put(l.sessionGen, key, pkg)
+		}
 	}
 	return &extEntry{pkg: pkg}
 }

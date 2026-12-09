@@ -203,7 +203,8 @@ func TestWriteFilesWritesWhatWriteFileWrites(t *testing.T) {
 			`SELECT id, path, parse_status, COALESCE(parse_error, '') FROM files ORDER BY id`,
 			`SELECT id, file_id, name, fqn FROM symbols ORDER BY id`,
 			`SELECT id, file_id, name, start_line FROM symbol_references ORDER BY id`,
-			`SELECT rowid, path, content, expanded FROM files_fts ORDER BY rowid`,
+			`SELECT m.fts_rowid, f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts_map m
+			   JOIN files f ON f.id = m.file_id JOIN file_blobs fb ON fb.file_id = m.file_id ORDER BY m.fts_rowid`,
 		} {
 			rows, err := db.QueryContext(ctx, q)
 			if err != nil {

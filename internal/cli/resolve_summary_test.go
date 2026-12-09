@@ -72,7 +72,7 @@ func TestResolveSummaryCountsReferencesAndEdgesSeparately(t *testing.T) {
 
 	// The edge rows themselves.
 	q, err := run(t, root, "--json", "query",
-		"SELECT confidence, count(*) AS n FROM edges WHERE index_run_id = :run AND kind = 'CALLS' GROUP BY confidence")
+		"SELECT confidence, count(*) AS n FROM edges_v WHERE index_run_id = :run AND kind = 'CALLS' GROUP BY confidence")
 	if err != nil {
 		t.Fatalf("query: %v\n%s", err, q)
 	}

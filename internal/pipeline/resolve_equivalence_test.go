@@ -127,7 +127,7 @@ func resolvedState(t *testing.T, dir string, runID int64) string {
 	var out string
 	for _, q := range []string{
 		`SELECT src_id, dst_id, kind, confidence, source, COALESCE(evidence_file,''), COALESCE(evidence_line,0)
-		   FROM edges WHERE index_run_id = ? ORDER BY src_id, dst_id, kind, confidence`,
+		   FROM edges_v WHERE index_run_id = ? ORDER BY src_id, dst_id, kind, confidence`,
 		`SELECT id, COALESCE(resolved_symbol_id,0), resolution
 		   FROM symbol_references WHERE index_run_id = ? ORDER BY id`,
 	} {
@@ -481,7 +481,7 @@ func TestOverSubscribedMethodResolvedByReceiverInStreaming(t *testing.T) {
 	// Verify the edge points to targetSymID.
 	var edgeDst int64
 	err = verifyDB(t, dir).QueryRow(`
-		SELECT dst_id FROM edges WHERE index_run_id = ? AND src_id = ?`,
+		SELECT dst_id FROM edges_v WHERE index_run_id = ? AND src_id = ?`,
 		run.ID, callerSymID).Scan(&edgeDst)
 	if err != nil {
 		t.Fatalf("query edge dst: %v", err)

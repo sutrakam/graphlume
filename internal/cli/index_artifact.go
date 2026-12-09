@@ -1473,23 +1473,25 @@ func checkpointRedactedCandidate(ctx context.Context, db *store.DB) error {
 // local indexer does before it stores it (pipeline newSearchText):
 // security.RedactFile on files.path and the text, which suppresses a
 // secret-bearing file such as .env whole and masks credentials line by line
-// elsewhere, with the expanded identifiers recomputed from the result. Both
-// storage layouts are covered (files_fts with its content; contentless
-// files_fts with file_text), and the definition rows of a rewritten file are
-// rebuilt from its new text. As for symbol text, the scan is read-only and the
-// candidate is opened for writing only when a file's text must change.
+// elsewhere, with the expanded identifiers recomputed from the result. The
+// text is read from file_blobs and checked against its recorded SHA-256.
+// files_fts and defs_fts are contentless, so a candidate's index could have
+// been built from text other than what file_blobs serves (a credential a
+// MATCH would still find); both are rebuilt from the redacted text of every
+// file (registry.RebuildStoredFileText), not only of the files whose text
+// changed.
 func redactCandidateFileText(ctx context.Context, path string) error {
-	var changes []registry.StoredFileText
+	var texts []registry.StoredFileText
 	err := func() error {
 		db, err := openReadOnly(ctx, path)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = db.Close() }()
-		changes, err = registry.New(db).StoredFileTextChanges(ctx, redactStoredFileText)
+		texts, err = registry.New(db).StoredFileTexts(ctx, redactStoredFileText)
 		return err
 	}()
-	if err != nil || len(changes) == 0 {
+	if err != nil {
 		return err
 	}
 
@@ -1498,7 +1500,7 @@ func redactCandidateFileText(ctx context.Context, path string) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if err := registry.New(db).RewriteStoredFileText(ctx, changes); err != nil {
+	if err := registry.New(db).RebuildStoredFileText(ctx, texts); err != nil {
 		return err
 	}
 	return checkpointRedactedCandidate(ctx, db)
@@ -1556,30 +1558,18 @@ func checkSchemaObjects(ctx context.Context, db *store.DB) error {
 	if err != nil {
 		return err
 	}
-	// storage.file_text: compressed rebuilds files_fts contentless
-	// (registry.CompressFileText); an index built that way is this build's
-	// too, so its definitions are accepted beside the default ones.
-	if _, err := registry.New(fresh).CompressFileText(ctx); err != nil {
-		return err
-	}
-	compressed, err := schemaObjects(ctx, fresh)
-	if err != nil {
-		return err
-	}
 	have, err := schemaObjects(ctx, db)
 	if err != nil {
 		return err
 	}
 	for key, sqlText := range have {
 		wantSQL, known := want[key]
-		altSQL, altKnown := compressed[key]
-		if !known && !altKnown {
+		if !known {
 			return fmt.Errorf("refusing the artifact: it contains %s, which this build does not create", key)
 		}
 		executable := strings.HasPrefix(key, "trigger ") || strings.HasPrefix(key, "view ") ||
 			strings.Contains(strings.ToUpper(sqlText), "VIRTUAL")
-		matches := (known && normSQL(sqlText) == normSQL(wantSQL)) || (altKnown && normSQL(sqlText) == normSQL(altSQL))
-		if executable && !matches {
+		if executable && normSQL(sqlText) != normSQL(wantSQL) {
 			return fmt.Errorf("refusing the artifact: %s differs from this build's definition", key)
 		}
 	}

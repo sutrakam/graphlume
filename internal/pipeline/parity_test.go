@@ -66,7 +66,7 @@ func graphFingerprint(t *testing.T, db *sql.DB) (hash string, lines []string) {
 
 	edgeRows, err := db.Query(`
 		SELECT fa.path, sa.name, fb.path, sb.name, e.kind, e.confidence
-		FROM edges e
+		FROM edges_v e
 		JOIN symbols sa ON sa.id = e.src_id
 		JOIN files   fa ON fa.id = sa.file_id
 		JOIN symbols sb ON sb.id = e.dst_id

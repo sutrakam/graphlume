@@ -371,7 +371,7 @@ echo "Building polyglot project..."
 	t.Run("no_impossible_cross_language_edges", func(t *testing.T) {
 		rows, err := db.QueryContext(ctx, `
 			SELECT sf.language, df.language, COUNT(*)
-			FROM edges e
+			FROM edges_v e
 			JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
 			JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
 			WHERE e.kind = 'CALLS' AND e.source = 'source_code' AND e.confidence = 'high'

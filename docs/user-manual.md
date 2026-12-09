@@ -1837,6 +1837,13 @@ index:
                                 #   giving the index file's free space back
   include_data_dumps: false     # bool. Default false. true indexes SQL that is
                                 #   only rows, and data files over the size limit
+  capture: [fields, io]         # []string. Default: every family. Listed families are
+                                #   kept, the rest are not indexed ([] keeps none).
+                                #   fields: field nodes. io: table reads and writes,
+                                #   event publish/consume, outbound HTTP calls.
+                                #   A change re-extracts every file on the next
+                                #   update; an answer that reads a left-out family
+                                #   leads INCOMPLETE
   incremental_engine: v1        # v1 | v2. v2: stable symbol ids and bounded
                                 #   re-resolution on an incremental pass; off for one release
 
@@ -2126,7 +2133,7 @@ storage:                        # process-wide SQLite settings; all off by defau
   fdatasync: false              # bool. Linux/FreeBSD/illumos/NetBSD: commit with fdatasync. Env GRAPHLUME_SQLITE_FDATASYNC wins
   publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
   batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
-  file_text: inline             # inline | compressed. compressed: files_fts keeps no text copy; one-way
+  file_text: inline             # accepted for older configs; changes nothing (text is always in file_blobs)
 freshness:                      # how processes share an index
   async_refresh: false          # bool. Answer a tool call without waiting for the edit check (may miss an edit just made)
   writer_lease: true            # bool. One serve per repository writes the index; the others read
@@ -2173,7 +2180,7 @@ index:
 | `storage.fdatasync` | `false` | Commits sync with `fdatasync(2)` instead of `fsync(2)` on Linux, FreeBSD, illumos and NetBSD: as durable, often faster. A seccomp profile that allows `fsync` but not `fdatasync` would fail every commit. |
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |
 | `storage.batch_max_age` | unset | A duration such as `250ms`. An index write batch (1,000 rows) also commits once it has been open that long, so a slow parse cannot hold the write lock, or let the WAL grow, for as long as it takes to fill a batch. Unset keeps commits at 1,000 rows only. |
-| `storage.file_text` | `inline` | `compressed`: the next `graphlume index` rebuilds `files_fts` without its text copy and keeps each file's text once, deflate-compressed, in `file_text`; the index shrinks by about a quarter on source code, and `search` reads the same text back. **The conversion is one-way:** the layout is a property of the index file, it stays when the key is set back to `inline`, and the only way back is to delete the index and rebuild it. |
+| `storage.file_text` | `inline` | Accepted for configs written for earlier releases, and changes nothing. Every index keeps each file's text once, zstd-compressed, in `file_blobs`; `files_fts` indexes it without keeping a copy, and `search` reads the text back from `file_blobs`. |
 | `accuracy.indexers.declined` | unset | The guided setup in `graphlume init` writes here each offer you answered no to (`toolchain:dotnet`, `indexer:scip-python`, `repo-build:<directory>`), so it is offered again only at a terminal, with no as the default (Enter keeps it skipped). `graphlume indexers install --ask-again` empties it |
 
 Every `storage.*` key is read from the user config's `storage:` block only; a

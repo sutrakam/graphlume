@@ -29,7 +29,7 @@ func (r *Registry) PruneImpossibleEdges(ctx context.Context, runID int64) (int, 
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO impossible_edge (id)
 		SELECT e.id
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		 WHERE e.index_run_id = ?
 		   AND e.source <> 'compiler'

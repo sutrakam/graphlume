@@ -160,7 +160,7 @@ func (r *Registry) EventTopologyReport(ctx context.Context, runID int64) ([]Even
 		SELECT e.kind, e.confidence, e.evidence_file, e.evidence_line, COALESCE(e.detail, ''),
 		       src.id, src.name, src.fqn,
 		       evt.id
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols evt ON evt.id = e.dst_id
 		  JOIN symbols src ON src.id = e.src_id
 		 WHERE e.index_run_id = ? AND evt.kind = ? AND e.kind IN (?, ?)

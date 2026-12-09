@@ -100,7 +100,7 @@ func buildBenchGraph(tb testing.TB) *Graph {
 
 	line := 0
 	bulk(tb, db, `
-		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
+		INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence,
 		                   evidence_file, evidence_line, evidence_col, source)
 		VALUES (?,?,?,?,?,'bench.go',?,0,'source_code')`,
 		func(emit func(...any)) {
@@ -135,7 +135,7 @@ func buildBenchGraph(tb testing.TB) *Graph {
 	createEdgeIndexes(tb, db)
 
 	var edges int64
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges`).Scan(&edges); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges_v`).Scan(&edges); err != nil {
 		tb.Fatalf("count edges: %v", err)
 	}
 	tb.Logf("bench fixture: %d symbols, %d edges, built in %s", benchSymbols, edges, time.Since(start).Round(time.Millisecond))
@@ -154,8 +154,8 @@ func dropEdgeIndexes(tb testing.TB, db *store.DB) {
 func createEdgeIndexes(tb testing.TB, db *store.DB) {
 	tb.Helper()
 	stmts := []string{
-		`CREATE INDEX idx_edges_src  ON edges (src_id, kind, index_run_id)`,
-		`CREATE INDEX idx_edges_dst  ON edges (dst_id, kind, index_run_id)`,
+		`CREATE INDEX idx_edges_src ON edges (src_id, kind_id, index_run_id)`,
+		`CREATE INDEX idx_edges_dst ON edges (dst_id, kind_id, index_run_id)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.ExecContext(context.Background(), s); err != nil {

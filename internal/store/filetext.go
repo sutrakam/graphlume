@@ -10,6 +10,10 @@ import (
 	"modernc.org/sqlite"
 )
 
+// file_text (0018) held a file's text under storage.file_text: compressed until
+// 0032_file_blobs moved every index's text to file_blobs and dropped it. Its
+// codecs are kept so the migrations that read it (0027, 0032) can.
+
 // Codecs of file_text.z.
 const (
 	FileTextRaw   = 0
@@ -51,11 +55,9 @@ func DecodeFileText(codec int, z []byte) (string, error) {
 	return "", fmt.Errorf("file text: unknown codec %d", codec)
 }
 
-// FileTextFunc is the SQL function that reads a file's text: the stored text
-// of file_text when the row exists, else files_fts's own content column. Every
-// reader of a file's text selects gl_file_text(files_fts.content, ft.codec,
-// ft.z) with a LEFT JOIN of file_text ft, so one query serves an index in
-// either layout.
+// FileTextFunc is the SQL function that read a file's text before 0032: the
+// stored text of file_text when the row exists, else files_fts's own content
+// column. Readers now select FileBlobFunc.
 const FileTextFunc = "gl_file_text"
 
 func init() {

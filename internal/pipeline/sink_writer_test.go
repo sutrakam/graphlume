@@ -60,7 +60,20 @@ func (x *sinkIndex) commit(t *testing.T, ctx context.Context) map[string]string 
 	if err := x.reg.CommitRun(ctx, x.run); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := x.db.QueryContext(ctx, `SELECT path, content || char(0) || expanded FROM files_fts`)
+	// files_fts is contentless: the text comes from file_blobs, and the
+	// expanded column's words, in order, from the index itself.
+	if _, err := x.db.ExecContext(ctx,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS temp.fts_terms USING fts5vocab('main', 'files_fts', 'instance')`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := x.db.QueryContext(ctx, `
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) || char(0) || COALESCE((
+		         SELECT group_concat(term, ' ') FROM (
+		           SELECT term FROM temp.fts_terms v
+		            WHERE v.doc = m.fts_rowid AND v.col = 'expanded' ORDER BY v.offset)), '')
+		  FROM files_fts_map m
+		  JOIN files f       ON f.id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id`)
 	if err != nil {
 		t.Fatal(err)
 	}

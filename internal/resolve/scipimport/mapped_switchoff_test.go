@@ -30,7 +30,7 @@ func TestReattributedRelationsAreHighWithTheSwitchOff(t *testing.T) {
 	}
 	var high int
 	if err := dbOf(reg).QueryRowContext(ctx,
-		`SELECT count(*) FROM edges WHERE source = ? AND confidence = ?`,
+		`SELECT count(*) FROM edges_v WHERE source = ? AND confidence = ?`,
 		string(model.SourceCompiler), string(model.ConfidenceHigh)).Scan(&high); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestReattributedRelationsAreHighWithTheSwitchOff(t *testing.T) {
 	// The direct compiler facts of the same import stay exact.
 	var exact int
 	if err := dbOf(reg).QueryRowContext(ctx,
-		`SELECT count(*) FROM edges WHERE source = ? AND confidence = ?`,
+		`SELECT count(*) FROM edges_v WHERE source = ? AND confidence = ?`,
 		string(model.SourceCompiler), string(model.ConfidenceExact)).Scan(&exact); err != nil {
 		t.Fatal(err)
 	}

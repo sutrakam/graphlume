@@ -456,7 +456,7 @@ func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 9999, 'CALLS', 'high', 'source_code')`); err != nil {
 		t.Fatal(err)
 	}

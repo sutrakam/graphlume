@@ -9,6 +9,7 @@ import (
 	"debug/buildinfo"
 	"fmt"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"unicode"
@@ -103,31 +104,42 @@ func mplSourceOffers(mods []moduleInfo) []string {
 // `go version -m` prints it) with the inventory, and lists every module or
 // version the inventory does not have.
 func binaryDrift(paths []string, mods []moduleInfo) ([]string, error) {
-	have := map[string]string{}
-	for _, m := range mods {
-		have[m.Path] = m.Version
-	}
 	var out []string
 	for _, p := range paths {
 		bi, err := buildinfo.ReadFile(p)
 		if err != nil {
 			return nil, fmt.Errorf("read the build info of %s: %w", p, err)
 		}
-		for _, d := range bi.Deps {
-			ver := d.Version
-			if d.Replace != nil {
-				ver = d.Replace.Version
-			}
-			v, ok := have[d.Path]
-			switch {
-			case !ok:
-				out = append(out, fmt.Sprintf("%s links %s %s, which %s does not list", filepath.Base(p), d.Path, ver, thirdPartyFile))
-			case v != ver:
-				out = append(out, fmt.Sprintf("%s links %s %s; %s lists %s", filepath.Base(p), d.Path, ver, thirdPartyFile, v))
-			}
+		for _, line := range binaryDriftOf(bi.Deps, mods) {
+			out = append(out, filepath.Base(p)+" "+line)
 		}
 	}
 	return out, nil
+}
+
+// binaryDriftOf is binaryDrift for one binary's dependencies. An in-tree fork
+// (inTreeReplacement) is recorded as "(devel)"; it is checked at the version
+// go.mod requires, under which the inventory lists it.
+func binaryDriftOf(deps []*debug.Module, mods []moduleInfo) []string {
+	have := map[string]string{}
+	for _, m := range mods {
+		have[m.Path] = m.Version
+	}
+	var out []string
+	for _, d := range deps {
+		ver := d.Version
+		if d.Replace != nil && !inTreeReplacement(d) {
+			ver = d.Replace.Version
+		}
+		v, ok := have[d.Path]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("links %s %s, which %s does not list", d.Path, ver, thirdPartyFile))
+		case v != ver:
+			out = append(out, fmt.Sprintf("links %s %s; %s lists %s", d.Path, ver, thirdPartyFile, v))
+		}
+	}
+	return out
 }
 
 // npmGateModules is every package of every pinned npm closure GraphLume
@@ -146,4 +158,15 @@ func npmGateModules() []moduleInfo {
 		}
 	}
 	return out
+}
+
+// inTreeReplacement reports whether a binary's dependency is one of
+// inTreeForks, replaced by its directory in this tree. Any other directory
+// replacement is not: its recorded version reads as drift.
+func inTreeReplacement(d *debug.Module) bool {
+	if d.Replace == nil {
+		return false
+	}
+	fork, ok := inTreeForks[d.Path]
+	return ok && filepath.ToSlash(d.Replace.Path) == fork.Dir
 }

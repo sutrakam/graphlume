@@ -292,6 +292,18 @@ type Symbol struct {
 	// and which one a call reaches depends on whether the receiver is borrowed.
 	RefImpl bool `json:"ref_impl,omitempty"`
 
+	// SigHash and BodyHash split a definition in two, where internal/parse
+	// could find its body: SigHash hashes what a caller can see (kind, name,
+	// the declaration from its decorators to the body opener, whitespace
+	// collapsed: parameters, results, receiver, type parameters, modifiers,
+	// plus the visibility flags), BodyHash the body's bytes. An edit that
+	// moves BodyHash alone changes nothing another file binds to, so an
+	// incremental update keeps the edges into the definition and resolves
+	// only the edited file (gap K7). 0 is "not computed" and compares as
+	// unknown. Columns symbols.sig_hash and symbols.body_hash, migration 0030.
+	SigHash  int64 `json:"sig_hash,omitempty"`
+	BodyHash int64 `json:"body_hash,omitempty"`
+
 	// Confidence describes how reliably this symbol was extracted. Symbols are
 	// usually high or exact; a Tier-1 generic extraction may be medium.
 	Confidence Confidence `json:"confidence"`

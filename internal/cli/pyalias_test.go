@@ -44,7 +44,7 @@ func TestAliasedModuleImportBindsInTheCallersService(t *testing.T) {
 	}
 	db := corpusDB(t, root)
 	var path, conf string
-	if err := db.QueryRow(`SELECT df.path, e.confidence FROM edges e
+	if err := db.QueryRow(`SELECT df.path, e.confidence FROM edges_v e
 		JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
 		WHERE e.kind = 'CALLS' AND s.name = 'pending' AND d.name = 'user_names'`).Scan(&path, &conf); err != nil {
 		t.Fatalf("no call edge from pending to user_names: %v", err)

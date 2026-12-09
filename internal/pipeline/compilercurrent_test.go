@@ -20,7 +20,7 @@ func proofState(t *testing.T, db *store.DB) []string {
 		`SELECT 'ref ' || f.path || ' ' || r.name || ' ' || r.start_line || ' ' || r.resolution || ' ' || r.resolution_source || ' ' || r.prior_resolution || ' ' || COALESCE(s.fqn, '')
 		   FROM symbol_references r JOIN files f ON f.id = r.file_id LEFT JOIN symbols s ON s.id = r.resolved_symbol_id`,
 		`SELECT 'edge ' || a.fqn || ' ' || b.fqn || ' ' || e.kind || ' ' || e.confidence || ' ' || e.source || ' ' || e.evidence_file || ':' || e.evidence_line
-		   FROM edges e JOIN symbols a ON a.id = e.src_id JOIN symbols b ON b.id = e.dst_id`,
+		   FROM edges_v e JOIN symbols a ON a.id = e.src_id JOIN symbols b ON b.id = e.dst_id`,
 		`SELECT 'sym ' || fqn || ' ' || confidence || ' ' || source FROM symbols`,
 	} {
 		rows, err := db.QueryContext(context.Background(), q)

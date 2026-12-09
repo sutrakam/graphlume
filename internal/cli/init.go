@@ -728,7 +728,7 @@ func printInitQualitySummary(ctx context.Context, g *Global, out io.Writer) {
 		return
 	}
 	var edges int64
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges WHERE index_run_id = ?`, run.ID).Scan(&edges); err != nil || edges == 0 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges_v WHERE index_run_id = ?`, run.ID).Scan(&edges); err != nil || edges == 0 {
 		return
 	}
 	st := statusReport{Edges: edges}

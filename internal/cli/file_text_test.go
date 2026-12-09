@@ -9,9 +9,10 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
-// storage.file_text: compressed moves an index's file text out of files_fts on
-// the next index, and a search answers the same before and after.
-func TestFileTextCompressedKeepsSearchAnswers(t *testing.T) {
+// Every index keeps its file text once, compressed, in file_blobs, and
+// files_fts keeps none. storage.file_text is still accepted and changes
+// nothing: a search answers the same with it set, and the layout is the same.
+func TestFileTextSettingChangesNothing(t *testing.T) {
 	root := crossFileRepo(t)
 	for _, args := range [][]string{{"init"}, {"index"}} {
 		if out, err := run(t, root, args...); err != nil {
@@ -44,10 +45,10 @@ func TestFileTextCompressedKeepsSearchAnswers(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	var shadow, texts int
 	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE name = 'files_fts_content'),
-		(SELECT count(*) FROM file_text)`).Scan(&shadow, &texts); err != nil {
+		(SELECT count(*) FROM file_blobs)`).Scan(&shadow, &texts); err != nil {
 		t.Fatal(err)
 	}
 	if shadow != 0 || texts != 3 {
-		t.Fatalf("files_fts_content tables %d (want 0), file_text rows %d (want 3)", shadow, texts)
+		t.Fatalf("files_fts_content tables %d (want 0), file_blobs rows %d (want 3)", shadow, texts)
 	}
 }

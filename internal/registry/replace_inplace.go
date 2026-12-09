@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -36,6 +38,10 @@ func WithReport(r *ReplaceReport) ReplaceOption {
 // ReplaceReport says what one ReplaceFile did to a file's symbols.
 type ReplaceReport struct {
 	Kept, Removed, Added int
+	// BodyOnly is how many kept definitions changed their body and not
+	// their signature (symbols.body_hash moved, sig_hash did not): the edits
+	// that keep every edge into them and send no other file to resolution.
+	BodyOnly int
 	// Touching is the other files that evidenced an edge into a removed
 	// symbol or into a kept one whose signature changed. Those edges are
 	// gone, and those files must be resolved again. Set by the in-place path
@@ -62,7 +68,7 @@ type ReplaceReport struct {
 var perFileTables = []string{
 	"symbol_references", "file_imports", "table_accesses", "config_usages", "client_calls",
 	"infra_units", "infra_keys", "infra_problems", "generated_from", "schema_columns",
-	"file_hashes", "file_import_targets",
+	"file_hashes", "file_import_targets", "external_sites",
 }
 
 // inPlaceFault, when set, is called after the matched rows are updated and its
@@ -158,9 +164,16 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		gone = append(gone, oldIDs[i])
 	}
 	var changed, keepVec []int64
+	bodyOnly := 0
 	for _, p := range m.Pairs {
-		if SignatureOf(old[p[0]]) != SignatureOf(symbols[p[1]]) {
+		o, n := old[p[0]], symbols[p[1]]
+		switch {
+		case SignatureOf(o) != SignatureOf(n):
+			// A hash not computed on either side (a row written before
+			// symbols.sig_hash) compares as a change: unknown is not equal.
 			changed = append(changed, oldIDs[p[0]])
+		case o.SigHash != 0 && o.BodyHash != 0 && n.BodyHash != 0 && o.BodyHash != n.BodyHash:
+			bodyOnly++
 		}
 		if Embeddable(symbols[p[1]].Kind) && sameEmbeddedText(old[p[0]], symbols[p[1]]) {
 			keepVec = append(keepVec, oldIDs[p[0]])
@@ -189,7 +202,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 	}
 	keptJSON := jsonIDs(kept)
 	affectedJSON, changedJSON, goneJSON := jsonIDs(affected), jsonIDs(changed), jsonIDs(gone)
-	// The file's stored text (files_fts, its map row, file_text) stays when the
+	// The file's stored text (files_fts, its map row, file_blobs) stays when the
 	// file's bytes are the ones it was stored from: a file read again only for
 	// its event edges (pipeline withEventRereads) is unchanged on disk, and
 	// deleting and re-tokenising its text bought nothing. Kept only when the
@@ -208,13 +221,13 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		steps = append(steps,
 			sqlStep{"delete fts rows", `DELETE FROM files_fts WHERE rowid IN (SELECT fts_rowid FROM files_fts_map WHERE file_id = ?)`, []any{fileID}},
 			sqlStep{"delete fts map", `DELETE FROM files_fts_map WHERE file_id = ?`, []any{fileID}},
-			sqlStep{"delete file text", `DELETE FROM file_text WHERE file_id = ?`, []any{fileID}},
+			sqlStep{"delete file text", `DELETE FROM file_blobs WHERE file_id = ?`, []any{fileID}},
 		)
 	}
 	steps = append(steps, []sqlStep{
 		{"delete edges evidenced by file", `
-			DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?
-			   AND id NOT IN (SELECT value FROM json_each(?))`, []any{runID, file.Path, keptJSON}},
+			DELETE FROM edges WHERE ` + store.EdgeAtFile("", "?1", "?2") + `
+			   AND id NOT IN (SELECT value FROM json_each(?3))`, []any{runID, file.Path, keptJSON}},
 		{"delete edges of changed signatures", `
 			DELETE FROM edges WHERE index_run_id = ?
 			   AND (src_id IN (SELECT value FROM json_each(?)) OR dst_id IN (SELECT value FROM json_each(?)))`,
@@ -291,7 +304,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		if update, err = tx.PrepareContext(ctx, `
 			UPDATE symbols SET kind = ?, name = ?, fqn = ?, start_line = ?, start_col = ?, end_line = ?, end_col = ?,
 			       signature = ?, doc = ?, exported = ?, confidence = ?, source = ?, param_count = ?,
-			       return_type = ?, flags = ?, stable_key = ?
+			       return_type = ?, flags = ?, stable_key = ?, sig_hash = ?, body_hash = ?
 			 WHERE id = ?`); err != nil {
 			return fmt.Errorf("prepare update symbol: %w", err)
 		}
@@ -310,7 +323,8 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 			string(s.Kind), s.Name, s.FQN, s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source),
-			int(s.ParamCount), s.ReturnType, s.Flags(), nullString(keys[p[1]]), id); err != nil {
+			int(s.ParamCount), s.ReturnType, s.Flags(), nullString(keys[p[1]]),
+			nullHash(s.SigHash), nullHash(s.BodyHash), id); err != nil {
 			return fmt.Errorf("update symbol %q: %w", s.FQN, err)
 		}
 		if s.ID < 0 {
@@ -330,7 +344,7 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-			nullString(keys[i]))
+			nullString(keys[i]), namefold.Fold(s.Name), nullHash(s.SigHash), nullHash(s.BodyHash))
 		if err != nil {
 			return fmt.Errorf("insert symbol %q: %w", s.FQN, err)
 		}
@@ -354,7 +368,8 @@ func inPlaceRows(ctx context.Context, tx *sql.Tx, st *writerStmts, runID, fileID
 		runID, fileID, runID); err != nil {
 		return fmt.Errorf("mark rollup dirty: %w", err)
 	}
-	*rep = ReplaceReport{Kept: len(m.Pairs), Removed: len(m.Removed), Added: len(m.Added), Touching: touching, KeptCompilerEdges: kept}
+	*rep = ReplaceReport{Kept: len(m.Pairs), Removed: len(m.Removed), Added: len(m.Added), BodyOnly: bodyOnly,
+		Touching: touching, KeptCompilerEdges: kept}
 	out.removedVectors, out.realID, out.keptVectors = removedVectors, realID, keptVec
 	return nil
 }
@@ -422,7 +437,7 @@ func evidenceFilesInto(ctx context.Context, tx *sql.Tx, runID int64, path string
 	}
 	js := jsonIDs(ids)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT evidence_file FROM edges
+		SELECT DISTINCT evidence_file FROM edges_v
 		 WHERE index_run_id = ? AND evidence_file <> ?
 		   AND (src_id IN (SELECT value FROM json_each(?)) OR dst_id IN (SELECT value FROM json_each(?)))`,
 		runID, path, js, js)
@@ -442,6 +457,19 @@ func evidenceFilesInto(ctx context.Context, tx *sql.Tx, runID int64, path string
 	return out, rows.Err()
 }
 
+// keptCompilerEdgesSQL lists one file's compiler edges whose endpoints are
+// not in the affected ids. Its arguments: run, file id, path, affected ids
+// twice (JSON arrays). The edges come from idx_edges_compiler by the file's
+// id: a file that is indexed has no edge evidenced by its path alone, since
+// indexing it deleted those.
+const keptCompilerEdgesSQL = `
+		SELECT id, evidence_line FROM edges_v
+		 WHERE id IN (SELECT id FROM edges
+		               WHERE index_run_id = ? AND evidence_file_id = ? AND source_id = 1)
+		   AND evidence_file = ?
+		   AND src_id NOT IN (SELECT value FROM json_each(?))
+		   AND dst_id NOT IN (SELECT value FROM json_each(?))`
+
 // keepGoCompilerEdges keeps the file's compiler edges whose line survived the
 // edit and whose endpoints are kept with an unchanged signature, moves them
 // to their new lines (in two phases, past the UNIQUE key), and clears their
@@ -451,8 +479,8 @@ func keepGoCompilerEdges(ctx context.Context, tx *sql.Tx, runID, fileID int64, p
 	affected []int64) ([]int64, error) {
 	var old string
 	err := tx.QueryRowContext(ctx, `
-		SELECT gl_file_text(files_fts.content, ft.codec, ft.z) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		 LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		SELECT gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
+		 JOIN file_blobs fb ON fb.file_id = m.file_id
 		 WHERE m.file_id = ?`, fileID).Scan(&old)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -462,11 +490,7 @@ func keepGoCompilerEdges(ctx context.Context, tx *sql.Tx, runID, fileID int64, p
 	}
 	lm := NewLineMap(old, content)
 	aff := jsonIDs(affected)
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, evidence_line FROM edges
-		 WHERE index_run_id = ? AND evidence_file = ? AND source = 'compiler'
-		   AND src_id NOT IN (SELECT value FROM json_each(?))
-		   AND dst_id NOT IN (SELECT value FROM json_each(?))`, runID, path, aff, aff)
+	rows, err := tx.QueryContext(ctx, keptCompilerEdgesSQL, runID, fileID, path, aff, aff)
 	if err != nil {
 		return nil, fmt.Errorf("read the file's compiler edges: %w", err)
 	}

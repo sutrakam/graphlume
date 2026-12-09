@@ -467,7 +467,7 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 		       COALESCE(e.signature, '')
 		  FROM symbols e
 		  JOIN files   ef   ON ef.id = e.file_id
-		  LEFT JOIN edges   edge ON edge.src_id = e.id AND edge.kind = ?
+		  LEFT JOIN edges_v   edge ON edge.src_id = e.id AND edge.kind = ?
 		  LEFT JOIN symbols h    ON h.id = edge.dst_id
 		  LEFT JOIN files   hf   ON hf.id = h.file_id
 		 WHERE e.index_run_id = ? AND e.kind = ?

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // TierOverride sets the tier of the resolver's edges for one language and
@@ -28,7 +30,7 @@ func (r *Registry) ApplyCalibrationBy(ctx context.Context, runID int64, override
 	var changed int64
 	var byRule map[string][]any
 	if classify != nil {
-		rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT COALESCE(detail, '') FROM edges WHERE index_run_id = ? AND kind IN ('CALLS', 'INSTANTIATES')`, runID)
+		rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT COALESCE(detail, '') FROM edges_v WHERE index_run_id = ? AND kind IN ('CALLS', 'INSTANTIATES')`, runID)
 		if err != nil {
 			return 0, fmt.Errorf("registry: calibration details of run %d: %w", runID, err)
 		}
@@ -61,11 +63,11 @@ func (r *Registry) ApplyCalibrationBy(ctx context.Context, runID int64, override
 			res, err := r.db.Writer().ExecContext(ctx, `
 			UPDATE edges SET confidence = ?
 			 WHERE index_run_id = ?
-			   AND source = 'source_code' AND prior_source = ''
-			   AND kind IN ('CALLS', 'INSTANTIATES')
+			   AND source_id = `+store.SourceID("'source_code'")+` AND prior_source = ''
+			   AND kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS', 'INSTANTIATES'))
 			   AND COALESCE(detail, '') IN (`+strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")+`)
 			   AND confidence <> ?
-			   AND evidence_file IN (SELECT path FROM files WHERE index_run_id = ? AND language = ?)`, args...)
+			   AND evidence_file_id IN (SELECT id FROM files WHERE index_run_id = ? AND language = ?)`, args...)
 			if err != nil {
 				return changed, fmt.Errorf("registry: apply calibration %s/%s: %w", o.Language, o.Reason, err)
 			}

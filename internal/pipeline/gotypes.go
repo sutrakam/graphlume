@@ -35,6 +35,9 @@ type GoTypesOptions struct {
 	// checks every indexed Go file. With a limit, stale proof is retracted
 	// only in these files: a pass over some files cannot speak for the rest.
 	Files []string
+	// Session keeps the checked dependencies between the checks of one
+	// process; nil checks without one. See gotypes.Session.
+	Session *gotypes.Session
 }
 
 // GoTypesOutcome is what CheckGoTypes did, for resolve to print.
@@ -90,7 +93,7 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 	}
 	res, err := gotypes.Check(ctx, gotypes.Options{
 		Root: opts.Root, Files: goFiles, Env: opts.Env,
-		Timeout: opts.Timeout, MemoryLimit: opts.MemoryLimit,
+		Timeout: opts.Timeout, MemoryLimit: opts.MemoryLimit, Session: opts.Session,
 	})
 	if err != nil {
 		out.Err = err
@@ -121,7 +124,7 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 	facts := res.CallSites()
 	sites := make([]scipimport.CallSite, len(facts))
 	for i, f := range facts {
-		sites[i] = scipimport.CallSite{Path: f.Path, Line: f.Line, Name: f.Name, Known: f.Known, DstFQN: f.DstFQN}
+		sites[i] = scipimport.CallSite{Path: f.Path, Line: f.Line, Col: f.Col, CallLine: f.CallLine, CallCol: f.CallCol, Name: f.Name, Known: f.Known, DstFQN: f.DstFQN, External: f.External}
 	}
 	out.Import, out.Err = imp.ImportFacts(ctx, res.FileFacts(), sites, gotypes.Tool, gotypes.Detail)
 	return out

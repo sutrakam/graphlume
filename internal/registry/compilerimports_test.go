@@ -79,7 +79,7 @@ func TestCompilerProofDigestMovesWithTheProof(t *testing.T) {
 	if d1 == d0 {
 		t.Error("a ruled-out reference in web/a.ts did not move the digest")
 	}
-	exec(`INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col, source)
+	exec(`INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col, source)
 	      SELECT index_run_id, id, id, 'calls', 'exact', 'web/a.ts', 5, 1, 'compiler' FROM symbols WHERE name = 'hello'`)
 	d2 := ts()
 	if d2 == d1 {

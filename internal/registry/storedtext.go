@@ -1,7 +1,9 @@
 package registry
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -11,8 +13,8 @@ import (
 )
 
 // StoredFileText is the searchable text one file should hold in place of what
-// an index stores for it now: Text replaces the file's text, in files_fts or
-// file_text, whichever layout the index has.
+// an index stores for it now: Text replaces the file's text in file_blobs and
+// its files_fts row.
 type StoredFileText struct {
 	FileID   int64
 	FTSRowID int64
@@ -20,17 +22,23 @@ type StoredFileText struct {
 	Text     string
 }
 
-// StoredFileTextChanges reads every file's stored text, in either layout, and
-// returns the files whose text rewrite(path, text) changes, with the new text.
-// path is files.path; text is what every reader serves (gl_file_text). On the
-// inline layout a row also changes when its own path, content or expanded
-// column is not what the index writer would have stored for the new text, so
-// a row whose index disagrees with the text it serves is rewritten too. A
-// contentless files_fts cannot be read back; only its served text is judged.
+// StoredFileTextChanges reads every file's stored text and returns the files
+// whose text rewrite(path, text) changes, with the new text. path is
+// files.path; text is what every reader serves (gl_file_blob). files_fts is
+// contentless and cannot be read back, so only the served text is judged.
+// A text that does not match the SHA-256 file_blobs records for it is an
+// error.
 //
 // It only reads, so it may run on a read-only database.
 func (r *Registry) StoredFileTextChanges(ctx context.Context, rewrite func(path, text string) string) ([]StoredFileText, error) {
-	return storedFileTextChanges(ctx, r.db, rewrite)
+	return storedFileTexts(ctx, r.db, rewrite, false)
+}
+
+// StoredFileTexts is StoredFileTextChanges for every file, changed or not:
+// what RebuildStoredFileText needs to index an untrusted index's text again
+// from file_blobs alone.
+func (r *Registry) StoredFileTexts(ctx context.Context, rewrite func(path, text string) string) ([]StoredFileText, error) {
+	return storedFileTexts(ctx, r.db, rewrite, true)
 }
 
 // querier is what reading stored text needs: a database or a transaction.
@@ -40,17 +48,15 @@ type querier interface {
 }
 
 func storedFileTextChanges(ctx context.Context, q querier, rewrite func(path, text string) string) ([]StoredFileText, error) {
-	contentless, err := contentlessFileText(ctx, q)
-	if err != nil {
-		return nil, fmt.Errorf("registry: stored file text: %w", err)
-	}
+	return storedFileTexts(ctx, q, rewrite, false)
+}
+
+func storedFileTexts(ctx context.Context, q querier, rewrite func(path, text string) string, all bool) ([]StoredFileText, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT m.file_id, m.fts_rowid, f.path, gl_file_text(x.content, ft.codec, ft.z),
-		       x.path, x.content, x.expanded
+		SELECT m.file_id, m.fts_rowid, f.path, gl_file_blob(fb.zstd, fb.raw_len), fb.sha256
 		  FROM files_fts_map m
-		  JOIN files f     ON f.id = m.file_id
-		  JOIN files_fts x ON x.rowid = m.fts_rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN files f       ON f.id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		 ORDER BY m.fts_rowid`)
 	if err != nil {
 		return nil, fmt.Errorf("registry: stored file text: %w", err)
@@ -59,17 +65,16 @@ func storedFileTextChanges(ctx context.Context, q querier, rewrite func(path, te
 	var out []StoredFileText
 	for rows.Next() {
 		var c StoredFileText
-		var served, xPath, xContent, xExpanded sql.NullString
-		if err := rows.Scan(&c.FileID, &c.FTSRowID, &c.Path, &served, &xPath, &xContent, &xExpanded); err != nil {
+		var served string
+		var sum []byte
+		if err := rows.Scan(&c.FileID, &c.FTSRowID, &c.Path, &served, &sum); err != nil {
 			return nil, fmt.Errorf("registry: stored file text: %w", err)
 		}
-		c.Text = rewrite(c.Path, served.String)
-		changed := c.Text != served.String
-		if !changed && !contentless {
-			changed = xPath.String != c.Path || xContent.String != c.Text ||
-				xExpanded.String != search.ExpandIdentifiers(c.Text)
+		if h := sha256.Sum256([]byte(served)); !bytes.Equal(h[:], sum) {
+			return nil, fmt.Errorf("registry: stored text of %q does not match its recorded SHA-256", c.Path)
 		}
-		if changed {
+		c.Text = rewrite(c.Path, served)
+		if all || c.Text != served {
 			out = append(out, c)
 		}
 	}
@@ -82,10 +87,9 @@ func storedFileTextChanges(ctx context.Context, q querier, rewrite func(path, te
 // RewriteStoredFileText stores each file's new text in one transaction, as the
 // index writer stores it: the files_fts row is deleted and inserted again
 // under the same rowid with the text and its expanded identifiers (a
-// contentless row can only be replaced, not updated), file_text holds the
-// text when files_fts is contentless (and is kept in step on the inline layout
-// if a row exists), and when the index has definition rows, those of the
-// file's functions and methods are rebuilt from the new text.
+// contentless row can only be replaced, not updated), file_blobs holds the
+// new text, and when the index has definition rows, those of the file's
+// functions and methods are rebuilt from the new text.
 func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFileText) error {
 	if len(changes) == 0 {
 		return nil
@@ -95,7 +99,7 @@ func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFi
 		return fmt.Errorf("registry: rewrite file text: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := rewriteStoredFileTextTx(ctx, tx, changes); err != nil {
+	if err := rewriteStoredFileTextTx(ctx, tx, changes, false); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -104,26 +108,50 @@ func (r *Registry) RewriteStoredFileText(ctx context.Context, changes []StoredFi
 	return nil
 }
 
-// rewriteStoredFileTextTx is RewriteStoredFileText inside the caller's
-// transaction.
-func rewriteStoredFileTextTx(ctx context.Context, tx *sql.Tx, changes []StoredFileText) error {
-	if len(changes) == 0 {
-		return nil
-	}
-	contentless, err := contentlessFileText(ctx, tx)
+// RebuildStoredFileText indexes an untrusted index's text again from texts
+// (StoredFileTexts) alone. files_fts and defs_fts are contentless, so what
+// they were built from cannot be read back or compared with file_blobs: both
+// are emptied and every file's row written again, with file_blobs and the
+// definition rows, as RewriteStoredFileText writes a changed file. A row
+// built from text file_blobs does not hold is not carried over.
+func (r *Registry) RebuildStoredFileText(ctx context.Context, texts []StoredFileText) error {
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
-		return fmt.Errorf("registry: rewrite file text: %w", err)
+		return fmt.Errorf("registry: rebuild file text: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := rewriteStoredFileTextTx(ctx, tx, texts, true); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("registry: rebuild file text: commit: %w", err)
+	}
+	return nil
+}
+
+// rewriteStoredFileTextTx is RewriteStoredFileText inside the caller's
+// transaction. With rebuild, files_fts and defs_fts are emptied first
+// (RebuildStoredFileText).
+func rewriteStoredFileTextTx(ctx context.Context, tx *sql.Tx, changes []StoredFileText, rebuild bool) error {
+	if len(changes) == 0 && !rebuild {
+		return nil
 	}
 	var one int
 	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM defs_fts LIMIT 1`).Scan(&one); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("registry: rewrite file text: definition index: %w", err)
 	}
 	hasDefs := one == 1
-
-	textSQL := `UPDATE file_text SET codec = ?2, z = ?3 WHERE file_id = ?1`
-	if contentless {
-		textSQL = `INSERT OR REPLACE INTO file_text (file_id, codec, z) VALUES (?1, ?2, ?3)`
+	if rebuild {
+		for _, q := range []string{
+			`INSERT INTO files_fts (files_fts) VALUES ('delete-all')`,
+			`INSERT INTO defs_fts (defs_fts) VALUES ('delete-all')`,
+		} {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return fmt.Errorf("registry: rebuild file text: %w", err)
+			}
+		}
 	}
+
 	var del, ins, text, defDel, defIns *sql.Stmt
 	for _, p := range []struct {
 		dst  **sql.Stmt
@@ -131,7 +159,7 @@ func rewriteStoredFileTextTx(ctx context.Context, tx *sql.Tx, changes []StoredFi
 	}{
 		{&del, `DELETE FROM files_fts WHERE rowid = ?`},
 		{&ins, `INSERT INTO files_fts (rowid, path, content, expanded) VALUES (?,?,?,?)`},
-		{&text, textSQL},
+		{&text, fileBlobSQL},
 		{&defDel, `DELETE FROM defs_fts WHERE rowid IN (SELECT id FROM symbols WHERE file_id = ?)`},
 		{&defIns, insertDefSQL},
 	} {
@@ -145,26 +173,26 @@ func rewriteStoredFileTextTx(ctx context.Context, tx *sql.Tx, changes []StoredFi
 
 	for _, c := range changes {
 		c.Text = searchableText(c.Text)
-		if _, err := del.ExecContext(ctx, c.FTSRowID); err != nil {
-			return fmt.Errorf("registry: rewrite file text of %q: %w", c.Path, err)
+		if !rebuild { // a rebuild emptied files_fts above
+			if _, err := del.ExecContext(ctx, c.FTSRowID); err != nil {
+				return fmt.Errorf("registry: rewrite file text of %q: %w", c.Path, err)
+			}
 		}
 		if _, err := ins.ExecContext(ctx, c.FTSRowID, c.Path, c.Text, search.ExpandIdentifiers(c.Text)); err != nil {
 			return fmt.Errorf("registry: rewrite file text of %q: %w", c.Path, err)
 		}
-		codec, z, err := encodeFileText(c.Text)
-		if err != nil {
+		if err := storeFileBlob(ctx, text, c.FileID, c.Text); err != nil {
 			return fmt.Errorf("registry: rewrite file text of %q: %w", c.Path, err)
-		}
-		if _, err := text.ExecContext(ctx, c.FileID, codec, z); err != nil {
-			return fmt.Errorf("registry: rewrite file text of %q: store: %w", c.Path, err)
 		}
 		if !hasDefs {
 			// An index without definition rows is backfilled from the
 			// stored text, which is now the new text.
 			continue
 		}
-		if _, err := defDel.ExecContext(ctx, c.FileID); err != nil {
-			return fmt.Errorf("registry: rewrite definition text of %q: %w", c.Path, err)
+		if !rebuild { // a rebuild emptied defs_fts above
+			if _, err := defDel.ExecContext(ctx, c.FileID); err != nil {
+				return fmt.Errorf("registry: rewrite definition text of %q: %w", c.Path, err)
+			}
 		}
 		spans, err := fileDefinitionSpans(ctx, tx, c.FileID)
 		if err != nil {
@@ -222,7 +250,7 @@ func committedRedactorVersion(ctx context.Context, q querier) (int, error) {
 // RewriteStoredText redacts the committed run's stored text again when it was
 // written under rules older than version, and records version on the run.
 // In one write transaction it rewrites each file's searchable text whose
-// redact(path, text) differs (files_fts, file_text and the file's definition
+// redact(path, text) differs (files_fts, file_blobs and the file's definition
 // rows, as RewriteStoredFileText does) and every symbol signature and doc
 // through the installed symbol text redactor. It returns how many files'
 // text changed; a run already at version or later is left alone and reads 0.
@@ -249,7 +277,7 @@ func (r *Registry) RewriteStoredText(ctx context.Context, redact func(path, text
 	if err != nil {
 		return 0, err
 	}
-	if err := rewriteStoredFileTextTx(ctx, tx, changes); err != nil {
+	if err := rewriteStoredFileTextTx(ctx, tx, changes, false); err != nil {
 		return 0, err
 	}
 	symbols, err := rewriteSymbolTextTx(ctx, tx)

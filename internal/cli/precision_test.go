@@ -101,7 +101,7 @@ func seedPrecision(t *testing.T, root string, withCompiler bool) {
 	}
 	for _, e := range heuristic {
 		stmts = append(stmts, fmt.Sprintf(
-			`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+			`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 			                   evidence_file, evidence_line, source)
 			   VALUES(1,%d,%d,'CALLS','%s','%s',%d,'source_code')`,
 			e.src, e.dst, e.confidence, e.file, e.line))
@@ -123,7 +123,7 @@ func seedPrecision(t *testing.T, root string, withCompiler bool) {
 		compiler = append(compiler, cEdge{2, 501}, cEdge{3, 501})
 		for _, e := range compiler {
 			stmts = append(stmts, fmt.Sprintf(
-				`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+				`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 				                   evidence_file, evidence_line, source)
 				   VALUES(1,1,%d,'REFERENCES','exact','pkg/a.go',%d,'compiler')`,
 				e.dst, e.line))

@@ -33,6 +33,7 @@ which fails on an unknown licence or one outside the allowlist.
 | `github.com/inconshreveable/mousetrap` | v1.1.0 | no | Apache-2.0 | windows/amd64, windows/arm64 |
 | `github.com/jbenet/go-context` | v0.0.0-20150711004518-d14ea06fba99 | no | MIT | all |
 | `github.com/kevinburke/ssh_config` | v1.2.0 | no | MIT | all |
+| `github.com/klauspost/compress` | v1.20.4 | yes | BSD-3-Clause | all |
 | `github.com/mattn/go-isatty` | v0.0.24 | no | MIT | darwin/amd64, darwin/arm64, windows/amd64, windows/arm64 |
 | `github.com/modelcontextprotocol/go-sdk` | v1.9.0 | yes | MIT | all |
 | `github.com/ncruces/go-strftime` | v1.1.0 | no | MIT | darwin/amd64, darwin/arm64, windows/amd64, windows/arm64 |
@@ -81,7 +82,7 @@ The `graphlume_<tag>_linux_<arch>_cgo.tar.gz` archives add these.
 
 | Module | Version | Direct | Licence | Targets |
 |---|---|---|---|---|
-| `github.com/mattn/go-pointer` | v0.0.1 | no | MIT | linux/amd64+cgo, linux/arm64+cgo |
+| `github.com/mattn/go-pointer` | v0.0.1 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/go-tree-sitter` | v0.25.0 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/tree-sitter-go` | v0.25.0 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/tree-sitter-java` | v0.23.5 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |

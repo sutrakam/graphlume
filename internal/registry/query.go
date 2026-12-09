@@ -225,7 +225,7 @@ func (r *Registry) edgesFor(ctx context.Context, runID, symbolID int64, limit in
 		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
 		       e.evidence_file, e.evidence_line, e.evidence_col,
 		       COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
@@ -317,7 +317,7 @@ func (r *Registry) IncomingEdgeCount(ctx context.Context, runID, symbolID int64,
 	}
 
 	var n int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges e WHERE `+where, args...).Scan(&n); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges_v e WHERE `+where, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count incoming edges for symbol %d: %w", symbolID, err)
 	}
 	return n, nil
@@ -356,7 +356,7 @@ func (r *Registry) OutgoingEdgeCounts(ctx context.Context, runID int64, ids []in
 			where += w
 			args = append(args, wargs...)
 		}
-		rows, err := r.db.QueryContext(ctx, `SELECT e.src_id, COUNT(*) FROM edges e WHERE `+where+` GROUP BY e.src_id`, args...)
+		rows, err := r.db.QueryContext(ctx, `SELECT e.src_id, COUNT(*) FROM edges_v e WHERE `+where+` GROUP BY e.src_id`, args...)
 		if err != nil {
 			return nil, fmt.Errorf("registry: count outgoing edges: %w", err)
 		}
@@ -416,15 +416,15 @@ func (r *Registry) CountFileSymbols(ctx context.Context, runID int64, path strin
 
 // FileContent returns the complete indexed text of a file without line slicing.
 //
-// Like FileExcerpt, it reads from the indexed FTS copy rather than disk to
+// Like FileExcerpt, it reads the indexed copy (file_blobs) rather than disk to
 // ensure reproducibility and avoid arbitrary filesystem access.
 func (r *Registry) FileContent(ctx context.Context, runID int64, path string) (string, error) {
 	var content string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f ON f.id = m.file_id
 		 WHERE f.index_run_id = ? AND f.path = ?`, runID, path).Scan(&content)
 	if err != nil {
@@ -435,7 +435,7 @@ func (r *Registry) FileContent(ctx context.Context, runID int64, path string) (s
 
 // FileExcerpt returns a bounded window of a file's indexed text.
 //
-// Reads from the FTS copy rather than the filesystem, on purpose: the index is
+// Reads the indexed copy (file_blobs) rather than the filesystem, on purpose: the index is
 // the thing the caller asked about, and serving from disk could return content
 // that differs from what was indexed — or a file that has since been replaced
 // by a symlink. It also keeps MCP tools from touching arbitrary paths.
@@ -445,10 +445,10 @@ func (r *Registry) FileExcerpt(ctx context.Context, runID int64, path string, st
 	}
 	var content string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f ON f.id = m.file_id
 		 WHERE f.index_run_id = ? AND f.path = ?`, runID, path).Scan(&content)
 	if err != nil {

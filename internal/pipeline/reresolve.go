@@ -63,7 +63,13 @@ import (
 //       defined under it), or a go.mod or __init__.py did (every Go or Python
 //       file: the whole class, because module and package roots decide how
 //       every import of the language reads, and that is not scoped by name).
-//  5. Its class's ancestry moved. This one cannot be known before resolving,
+//  5. It is in the incremental group of a file that was added, deleted, or
+//     changed what it defines (infer.Specs.IncrementalGroup): the other files
+//     of a Go, Java or Kotlin package directory, or of a C# namespace, see
+//     its definitions without importing it. The files importing the group
+//     are chosen with it. A body-only edit changes nothing the group sees and
+//     selects nothing here.
+//  6. Its class's ancestry moved. This one cannot be known before resolving,
 //     because the EXTENDS edge that says so is what resolution writes. So the
 //     selected files are resolved, the supertype relations they evidence are
 //     compared with what they were, and the members of every supertype that
@@ -76,13 +82,14 @@ import (
 // left alone, because resolution does not re-create it; the compiler passes
 // that do run after resolution.
 //
-// COST. Rules 1, 2 and 4 cost what changed. Rule 3 reads the run's distinct
+// COST. Rules 1, 2 and 4 cost what changed. Rule 5 compares paths, and for
+// a C# change reads the stored text of the run's C# files. Rule 3 reads the run's distinct
 // receivers and imports once (an index scan) when a signature changed, which a
 // body-only edit never does, and selects only the files that name one of the
-// changed names. Rule 5 costs a second resolve when, and only when, a
+// changed names. Rule 6 costs a second resolve when, and only when, a
 // supertype relation actually moved.
 
-// maxAncestryRounds bounds rule 5. Each round can only follow supertype
+// maxAncestryRounds bounds rule 6. Each round can only follow supertype
 // relations that the previous one changed, so real code settles in one or two.
 const maxAncestryRounds = 4
 
@@ -113,6 +120,10 @@ type reresolvePlan struct {
 	// lazy (v2): the old snapshot and inheritance of a modified file are read
 	// just before it is replaced, and only when its summary changed.
 	lazy bool
+
+	// namespacesBefore holds the namespace groups a modified or deleted C#
+	// file declared before the pass (rule 5).
+	namespacesBefore map[string][]string
 }
 
 // planReresolve reads what the committed run holds for the files a pass is
@@ -131,7 +142,10 @@ func planReresolveFor(ctx context.Context, reg *registry.Registry, runID int64, 
 		cutoff:  map[string]bool{},
 		durable: map[string]bool{},
 		lazy:    engine.V2(),
+
+		namespacesBefore: map[string][]string{},
 	}
+	var specs *infer.Specs
 	var old []string
 	layoutMoves := false
 	for _, ch := range changes {
@@ -145,6 +159,20 @@ func planReresolveFor(ctx context.Context, reg *registry.Registry, runID int64, 
 			continue
 		}
 		p.kinds[ch.Path] = ch.Kind
+		if ch.Kind != ChangeAdded {
+			if specs == nil {
+				specs = infer.NewSpecs()
+			}
+			if specs.GroupsByNamespace(ch.Path) {
+				text, ok, err := reg.FileText(ctx, runID, ch.Path)
+				if err != nil {
+					return nil, err
+				}
+				if ok {
+					p.namespacesBefore[ch.Path] = infer.DeclaredNamespaces(text)
+				}
+			}
+		}
 		if ch.Kind == ChangeAdded || (p.lazy && ch.Kind == ChangeModified) {
 			continue
 		}
@@ -430,13 +458,18 @@ func reresolveIncremental(
 			}
 		}
 	}
+	var grouped []string // rule 5: changes whose group sees what changed
 	for _, rel := range changed {
 		if p.cutoff[rel] {
 			continue
 		}
 		kind := p.kinds[rel]
 		before, after := p.before[rel], p.after[rel]
-		for _, n := range referenceableNames(before, after) {
+		refNames := referenceableNames(before, after)
+		if kind != ChangeModified || len(refNames) > 0 {
+			grouped = append(grouped, rel)
+		}
+		for _, n := range refNames {
 			names[n.Name] = struct{}{}
 			if n.Kind == "dependency" {
 				deps[strings.ToLower(n.Name)] = struct{}{}
@@ -462,6 +495,16 @@ func reresolveIncremental(
 		}
 		if (projectMarkers[base] || strings.HasSuffix(base, ".csproj") || strings.HasSuffix(base, ".sln")) && dir != "" {
 			subtrees = append(subtrees, dir)
+		}
+	}
+	if len(grouped) > 0 {
+		ids, keysOfGroups, err := groupSelection(ctx, reg, runID, p, files, grouped)
+		if err != nil {
+			return nil, err
+		}
+		sel.from(ctx, "group", byID, ids...)
+		for _, k := range keysOfGroups {
+			importKeys[k] = struct{}{}
 		}
 	}
 	for t := range layoutTokens(p.oldPaths, files, len(p.oldPaths) > 0) {
@@ -555,7 +598,7 @@ func reresolveIncremental(
 		}
 	}
 
-	// Resolve, then follow any ancestry that moved (rule 5).
+	// Resolve, then follow any ancestry that moved (rule 6).
 	var deferred []string
 	deferredIDs := map[int64]struct{}{}
 	done := selection{}
@@ -696,6 +739,113 @@ func reresolveIncremental(
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// groupSelection is rule 5: the files sharing an incremental group with one
+// of the changed paths, and the import keys that name those groups (the last
+// segment of a package directory or of a namespace), for the import rule to
+// choose the group's importers. A group of one file has no other member and
+// adds no key: the file's own importers are the import rule's already.
+func groupSelection(
+	ctx context.Context,
+	reg *registry.Registry,
+	runID int64,
+	p *reresolvePlan,
+	files []registry.FileRef,
+	changed []string,
+) ([]int64, []string, error) {
+	specs := infer.NewSpecs()
+	packages := map[string]struct{}{}
+	namespaces := map[string]struct{}{}
+	for _, rel := range changed {
+		if specs.GroupsByNamespace(rel) {
+			for _, g := range p.namespacesBefore[rel] {
+				namespaces[g] = struct{}{}
+			}
+			if p.kinds[rel] == ChangeDeleted {
+				continue
+			}
+			text, ok, err := reg.FileText(ctx, runID, rel)
+			if err != nil {
+				return nil, nil, err
+			}
+			if ok {
+				for _, g := range infer.DeclaredNamespaces(text) {
+					namespaces[g] = struct{}{}
+				}
+			}
+			continue
+		}
+		if g := specs.IncrementalGroup(rel); strings.HasPrefix(g, "package:") {
+			packages[g] = struct{}{}
+		}
+	}
+	importKeys := map[string]struct{}{}
+	for g := range packages {
+		if d := path.Base(strings.TrimPrefix(g, "package:")); d != "." && d != "/" {
+			importKeys[strings.ToLower(d)] = struct{}{}
+		}
+	}
+	for g := range namespaces {
+		name := strings.TrimPrefix(g, "namespace:")
+		if i := strings.LastIndexByte(name, '.'); i >= 0 {
+			name = name[i+1:]
+		}
+		if name != "" {
+			importKeys[strings.ToLower(name)] = struct{}{}
+		}
+	}
+	// Only a file whose index holds every segment of a namespace can declare
+	// it, so the stored text (a decode per file) is read for those alone and
+	// not for every C# file of the run.
+	var holding map[int64]struct{}
+	if len(namespaces) > 0 {
+		sets := make([][]string, 0, len(namespaces))
+		for g := range namespaces {
+			sets = append(sets, strings.Split(strings.TrimPrefix(g, "namespace:"), "."))
+		}
+		ids, ok, err := reg.FilesHoldingWords(ctx, runID, sets)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			holding = ids
+		}
+	}
+	var ids []int64
+	for _, f := range files {
+		if specs.GroupsByNamespace(f.Path) {
+			if len(namespaces) == 0 {
+				continue
+			}
+			if holding != nil {
+				if _, may := holding[f.ID]; !may {
+					continue
+				}
+			}
+			text, ok, err := reg.FileText(ctx, runID, f.Path)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !ok {
+				continue
+			}
+			for _, g := range infer.DeclaredNamespaces(text) {
+				if _, hit := namespaces[g]; hit {
+					ids = append(ids, f.ID)
+					break
+				}
+			}
+			continue
+		}
+		if len(packages) == 0 {
+			continue
+		}
+		if _, hit := packages[specs.IncrementalGroup(f.Path)]; hit {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids, keys(importKeys), nil
 }
 
 // changedNames is the definitions present in one version of a file and not

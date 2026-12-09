@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 )
 
 var scopedModule = map[string]string{
@@ -19,7 +20,7 @@ func (h *harness) compilerEdgesIn() []string {
 	h.t.Helper()
 	rows, err := h.db.QueryContext(context.Background(), `
 		SELECT e.evidence_file || ' ' || s.name || ' -> ' || d.name
-		  FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
+		  FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
 		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.detail = 'go/types (built in)'
 		 ORDER BY 1`, h.runID)
 	if err != nil {
@@ -201,4 +202,37 @@ func TestGoTypesScopedUnderV2(t *testing.T) {
 	}
 	diffEdges(t, "edges", inc.edgeSet(), full.edgeSet())
 	diffEdges(t, "type-checker edges", inc.compilerEdgesIn(), full.compilerEdgesIn())
+}
+
+// TestIncrementalReusesTheGoTypesSession: a long-lived process passes one
+// session to every pass, and the type check after an edit takes the
+// dependencies an earlier check loaded from it instead of loading them again.
+func TestIncrementalReusesTheGoTypesSession(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, map[string]string{
+		"go.mod": "module example.com/p\n\ngo 1.22\n",
+		"a/a.go": "package a\n\nimport \"strings\"\n\nfunc A() string { return strings.ToUpper(helper()) }\n\nfunc helper() string { return \"x\" }\n",
+		"b/b.go": "package b\n\nimport \"example.com/p/a\"\n\nfunc B() string { return a.A() }\n",
+	})
+	if _, err := Resolve(ctx, h.reg, h.runID, ResolveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	session := gotypes.NewSession()
+	if out := CheckGoTypes(ctx, h.reg, h.runID, GoTypesOptions{Root: h.root, Session: session}); out.Err != nil || !out.Ran || out.Check.Goroot == "" {
+		t.Skipf("the type check did not run here: %+v", out)
+	}
+	h.write("a/a.go", "package a\n\nimport \"strings\"\n\nfunc A() string { return strings.ToUpper(helper() + \"y\") }\n\nfunc helper() string { return \"x\" }\n")
+	changes, err := Diff(ctx, h.reg, h.runID, h.walker, harnessBuild)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := Incremental(ctx, h.reg, h.runID, h.walker, changes, IncrementalOptions{
+		Resolve: true, Root: h.root, GoTypesScope: config.GoTypesScopeAffected, GoTypes: session,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.GoTypesSessionHits == 0 {
+		t.Fatalf("the pass's type check loaded every dependency again: %+v", st)
+	}
 }

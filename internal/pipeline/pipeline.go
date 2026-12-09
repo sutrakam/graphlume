@@ -24,6 +24,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/infra"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -950,6 +951,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	if infra.Candidate(d.Path) {
 		facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 	}
+	applyCapture(r.walker, &facts)
 
 	if res.Status == parse.StatusFailed {
 		return facts, outcomeFailed
@@ -994,4 +996,24 @@ func admissionWeight(size int64) int64 {
 func dataDumpError() string {
 	return model.FormatParseError(model.ParseReasonDataDump,
 		"data, not code (rows or an export); index.include_data_dumps: true in .graphlume.yml indexes it")
+}
+
+// applyCapture drops the families of rows index.capture leaves out, from a
+// file's facts, on the full and the incremental path alike. Dropping at this
+// one point means no later stage has to know a family exists.
+func applyCapture(w *fs.Walker, facts *FileFacts) {
+	if !w.Captures(config.CaptureFields) {
+		kept := facts.Symbols[:0:0]
+		for _, s := range facts.Symbols {
+			if s.Kind != model.KindField {
+				kept = append(kept, s)
+			}
+		}
+		facts.Symbols = kept
+	}
+	if !w.Captures(config.CaptureIO) {
+		facts.Analysis.Accesses = nil
+		facts.Analysis.EventBindings = nil
+		facts.Calls = nil
+	}
 }

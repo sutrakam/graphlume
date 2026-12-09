@@ -191,6 +191,7 @@ if [ -z "$cc" ] || ! command -v "$cc" >/dev/null 2>&1; then
   skip "$current" "no C compiler for cgo (go env CC is '${cc}')"
 else
   CGO_ENABLED=1 go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
+  CGO_ENABLED=1 go test -count=1 -tags cgo_parser -race -run 'TestGoPointer' ./internal/parse/
 fi
 
 # The model release binaries carry (-tags embedmodel): obtained once, checked

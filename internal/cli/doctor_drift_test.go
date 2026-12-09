@@ -201,7 +201,7 @@ func TestDriftIgnoresCompilerOnlyEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(t.Context(), `
-INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, source)
+INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, source)
 SELECT r.id, s.id, d.id, 'CALLS', 'exact', 'compiler'
 FROM index_runs r, symbols s, symbols d
 WHERE r.committed = 1 AND s.index_run_id = r.id AND d.index_run_id = r.id AND s.name = 'a' AND d.name = 'b'`); err != nil {

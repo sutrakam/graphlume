@@ -317,6 +317,55 @@ never drained on a 1,262-file Go repository and the threshold *was* the peak;
 and `MaxInFlightBytes` does not bound memory despite having said so — it bounds
 admission, while the drain threshold bounds memory.
 
+### Storage and update cost over several repositories
+
+`scripts/bench/multirepo.sh` measures what the storage work is judged by, on a
+list of local repositories:
+
+```bash
+go build -o /tmp/gl ./cmd/graphlume
+scripts/bench/multirepo.sh --bin /tmp/gl repos.txt    # [--edits 20] [--out bench/results]
+```
+
+The binary must be built for the machine's own CPU. `go build` targets the Go
+toolchain's arch, so an Intel toolchain on an Apple Silicon Mac builds an
+`amd64` binary that runs translated and slower; build with `GOARCH=arm64` there.
+The script reads the arch from `graphlume version`, refuses a binary built for
+another one, and records `binary_arch` and `host_arch` in the JSON.
+
+`repos.txt` holds one git repository or git worktree per line (absolute, or
+relative to the directory you run the script from), optionally followed by the file to edit, relative to that repository (an absolute path or
+one with `..` is refused); blank lines and `#` lines are skipped. Each
+repository is copied into a scratch directory and indexed there, with a scratch
+`HOME` and offline, so the listed ones are never touched; a worktree's git data
+is copied too, so git in the copy writes nothing back. For each it records:
+
+| Column | What it is |
+|---|---|
+| `full_s`, `full_MB` | `init -q`, then `index --full`: wall time and peak RSS |
+| `update_p50_ms`, `update_p95_ms` | 20 times: append to one file, then `index`; nearest-rank p50 and p95 of the wall time, process start included |
+| `upd_MB` | the highest peak RSS over those updates |
+| `db_MB` | `.graphlume/index.db` after the updates |
+
+What is appended depends on the file's extension, and the JSON records it per
+repository as `edit_kind`:
+
+| Extension | Appended each time (`edit_kind`) |
+|---|---|
+| `.go`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.py`, `.kt`, `.rs`, `.rb`, `.sh`, `.c`, `.h`, `.cc`, `.cpp`, `.swift` | a new top-level function (`definition`) |
+| `.java`, `.cs` | a new top-level class with one method (`definition`) |
+| any other | a one-line comment (`comment`) |
+
+A comment-only edit changes no definition, so work that skips unchanged
+definitions makes it cheaper than a `definition` edit; compare runs of the same
+`edit_kind`.
+
+It prints a table and writes `bench/results/bench-<date>.json`, which names each
+repository by its directory name only (a repeated name gets `-2`, `-3`, ...)
+and keeps every update's time. A storage
+change commits the run before and after it; the first baseline is in
+`bench/results/`.
+
 ---
 
 ## 5. Agent benchmark
@@ -1011,6 +1060,27 @@ than this binary would produce. Re-index to refresh."
 
 Re-index rather than reasoning past it. `-q` silences the warning and does not
 fix the cause.
+
+---
+
+## Index size by `index.capture` family
+
+`index.capture` (see the user manual) leaves families of nodes and edges out of
+the index. Measured on a synthetic repository of 300 TypeScript classes with 12
+fields each and 300 Go files with two table accesses each, indexed from scratch
+with `graphlume init` then `graphlume index`, `index.db` size on disk:
+
+| `index.capture` | `index.db` | Left out |
+|---|---|---|
+| unset (every family) | 2600 KB | nothing |
+| `[fields, io]` | 2600 KB | nothing |
+| `[fields]` | 2520 KB | io: table accesses, event bindings, outbound calls |
+| `[io]` | 1696 KB | fields: member nodes |
+| `[]` | 1624 KB | both |
+
+Field nodes dominate here because the fixture is member-heavy; a repository of
+plain functions saves little. The synthetic fixture shows the order of the cost,
+not a figure for any real repository.
 
 ---
 

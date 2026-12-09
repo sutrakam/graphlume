@@ -55,7 +55,7 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 		 WHERE e.index_run_id = ?
 		   AND e.kind = ?
 		   AND COALESCE(e.signature, '') <> ''
-		   AND NOT EXISTS (SELECT 1 FROM edges x WHERE x.src_id = e.id AND x.kind = ?)
+		   AND NOT EXISTS (SELECT 1 FROM edges_v x WHERE x.src_id = e.id AND x.kind = ?)
 		 ORDER BY ef.path, e.start_line, e.id`,
 		runID, string(model.KindEndpoint), string(model.EdgeExposes))
 	if err != nil {

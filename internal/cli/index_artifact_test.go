@@ -596,7 +596,7 @@ func TestIndexPullRefusesPlantedTriggersAndBrokenGraphs(t *testing.T) {
 		{"dangling edge", func(db *store.DB) {
 			_, err := db.Exec(`PRAGMA foreign_keys = OFF`)
 			must(t, err)
-			_, err = db.Exec(`DELETE FROM symbols WHERE id = (SELECT dst_id FROM edges LIMIT 1)`)
+			_, err = db.Exec(`DELETE FROM symbols WHERE id = (SELECT dst_id FROM edges_v LIMIT 1)`)
 			must(t, err)
 		}, "graph invariants"},
 	}

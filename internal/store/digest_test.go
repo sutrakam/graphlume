@@ -60,7 +60,7 @@ func digestTree(t *testing.T, skew int64, callee string) func(tx *sql.Tx) {
 			sa = mustExec(t, tx, `INSERT INTO symbols (index_run_id, file_id, kind, name, fqn, start_line, confidence, source) VALUES (?, ?, 'function', 'Caller', 'pkg.Caller', 1, 'high', 'parse')`, run, a)
 			sb = mustExec(t, tx, `INSERT INTO symbols (index_run_id, file_id, kind, name, fqn, start_line, confidence, source) VALUES (?, ?, 'function', ?, ?, 3, 'high', 'parse')`, run, b, callee, "pkg."+callee)
 		}
-		mustExec(t, tx, `INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source) VALUES (?, ?, ?, 'calls', 'high', 'a.go', 2, 'resolve')`, run, sa, sb)
+		mustExec(t, tx, `INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source) VALUES (?, ?, ?, 'calls', 'high', 'a.go', 2, 'resolve')`, run, sa, sb)
 		// dep_file_dirs.file_id names a file without a declared foreign key.
 		mustExec(t, tx, `INSERT INTO dep_file_dirs (file_id, index_run_id, dir, is_test) VALUES (?, ?, '.', 0)`, a, run)
 		mustExec(t, tx, `INSERT INTO dep_file_dirs (file_id, index_run_id, dir, is_test) VALUES (?, ?, '.', 0)`, b, run)

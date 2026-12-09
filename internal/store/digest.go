@@ -138,6 +138,9 @@ var contentSkipTables = map[string]string{
 	"receiver_segments":   "an over-approximating lookup that may hold receivers that are gone",
 	"import_segments":     "an over-approximating lookup that may hold imports that are gone",
 	"segment_index_built": "whether the segment lookups are built",
+	"external_sites":      "call positions the Go type check proved leave the repository; a verdict present only where that pass ran",
+	"run_file_stats":      "each file's share of run_language_stats, which is digested; the shares are keyed by file id",
+	"run_stats_dirty":     "a work queue the figures refresh drains",
 }
 
 // softRefs are references the schema leaves undeclared (the comments in
@@ -151,7 +154,10 @@ var softRefs = map[string]string{
 // contentDropColumns hold row ids in a form no column rule can map to
 // content. Each is a packed copy of rows another table holds.
 var contentDropColumns = map[string]string{
-	"dep_file_out.edges": "packed edges with their symbol and file ids (registry/depout.go); the edges table holds the same edges",
+	"dep_file_out.edges":     "packed edges with their symbol and file ids (registry/depout.go); the edges table holds the same edges",
+	"files.file_row_digest":  "a hash of the file's rollup rows, which name files by row id; bookkeeping for skipping a write",
+	"run_stats.unreferenced": "an update leaves it not computed (-1), a full count stores the number",
+	"run_stats.per_file":     "whether the per-file shares (run_file_stats) exist, not a fact",
 }
 
 // generationTable is the table whose rows are generations, not content.

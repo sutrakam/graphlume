@@ -93,7 +93,7 @@ func TestResolveAttributesCodeOutsideDefinitionsToTheFile(t *testing.T) {
 		t.Fatalf("file callers = %v, want exactly app.test.ts's", callers)
 	}
 	src := map[int]int64{}
-	rows, err := db.QueryContext(ctx, `SELECT evidence_line, src_id FROM edges WHERE dst_id = ? AND index_run_id = ?`, target, run.ID)
+	rows, err := db.QueryContext(ctx, `SELECT evidence_line, src_id FROM edges_v WHERE dst_id = ? AND index_run_id = ?`, target, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

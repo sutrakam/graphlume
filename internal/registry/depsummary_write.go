@@ -94,7 +94,7 @@ func depFanoutSQL(sources string) string {
 		  FROM (SELECT e.src_id AS src_id, max(` + rankSQL("e.confidence") + `) AS r
 		          FROM ` + sources + `
 		          CROSS JOIN symbols ss ON ss.file_id = sf.file_id
-		          CROSS JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
+		          CROSS JOIN edges_v e ON e.index_run_id = ?1 AND e.src_id = ss.id
 		          JOIN symbols ds ON ds.id = e.dst_id
 		          JOIN dep_file_dirs df ON df.file_id = ds.file_id AND df.index_run_id = ?1
 		         WHERE sf.index_run_id = ?1 AND e.kind IN (` + depKindsSQL + `)

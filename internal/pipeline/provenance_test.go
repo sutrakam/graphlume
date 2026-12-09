@@ -289,7 +289,7 @@ func exactEdges(t *testing.T, h *harness) []provEdge {
 		SELECT e.kind, e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(e.detail,''),
 		       s.kind, s.name, sf.path, s.start_line, s.end_line,
 		       d.kind, d.name, df.path, d.start_line
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
 		  JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
 		 WHERE e.index_run_id = ? AND e.confidence = 'exact'

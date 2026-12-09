@@ -14,7 +14,7 @@ func (h *harness) edgeProvenance() []string {
 	rows, err := h.db.QueryContext(context.Background(), `
 		SELECT e.kind, e.confidence, e.source, e.prior_confidence, e.prior_source,
 		       s.fqn || '@' || sf.path, d.fqn || '@' || df.path
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
 		  JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
 		 WHERE e.index_run_id = ?`, h.runID)

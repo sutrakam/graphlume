@@ -48,7 +48,7 @@ func refFigures(t *testing.T, dbPath string) (pending, resolved, edges int64) {
 	run := `(SELECT id FROM index_runs WHERE committed = 1 ORDER BY id DESC LIMIT 1)`
 	return q(`SELECT count(*) FROM symbol_references WHERE resolution = 'pending' AND index_run_id = ` + run),
 		q(`SELECT count(*) FROM symbol_references WHERE resolution = 'resolved' AND index_run_id = ` + run),
-		q(`SELECT count(*) FROM edges WHERE index_run_id = ` + run)
+		q(`SELECT count(*) FROM edges_v WHERE index_run_id = ` + run)
 }
 
 func buildCrossFile(t *testing.T, userConfig string, resolve bool) (dbPath string) {

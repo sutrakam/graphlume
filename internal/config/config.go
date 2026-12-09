@@ -207,6 +207,15 @@ type RepoConfig struct {
 		// index.max_file_bytes.
 		IncludeDataDumps bool `yaml:"include_data_dumps"`
 
+		// Capture lists the optional families of nodes and edges the index
+		// keeps: "fields" and "io" (see CaptureGroups). Unset keeps every
+		// family; a list keeps only those named, and [] keeps none.
+		//
+		// SAFE IN UNTRUSTED CONFIG: it can only remove rows from the index,
+		// never read, run or answer anything new, and names are checked
+		// against a fixed list.
+		Capture []string `yaml:"capture"`
+
 		// IncrementalEngine is how an incremental pass replaces a changed file
 		// and chooses which other files to resolve again: "v1" (the default)
 		// or "v2" (stable symbol ids and bounded selection; see
@@ -726,6 +735,10 @@ type Config struct {
 	// of skipping them as data_dump. Default false.
 	IncludeDataDumps bool
 
+	// Capture is index.capture. nil means every family is kept; a non-nil
+	// list keeps only the families it names. Use CaptureEnabled.
+	Capture []string
+
 	// AutoCompact is index.auto_compact: whether writes to the index return
 	// its free pages to the file system. Defaults to true.
 	AutoCompact bool
@@ -889,7 +902,9 @@ const DefaultMaxFileBytes int64 = 2 << 20
 // engine.gotypes_scope. Full re-checks every Go package after a Go edit;
 // affected re-checks the dirty packages, their reverse importers and the
 // packages a changed method name could make implement an interface
-// (pipeline.GoTypesScope).
+// (pipeline.GoTypesScope), and ends in the edges a full check holds
+// (pipeline.TestAffectedScopeEqualsFull). Full stays the default until that
+// equality is shown on real repositories as well as the fixtures.
 const (
 	GoTypesScopeFull     = "full"
 	GoTypesScopeAffected = "affected"
@@ -1429,6 +1444,9 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	if rc.Index.AutoCompact != nil {
 		cfg.AutoCompact = *rc.Index.AutoCompact
 	}
+	if rc.Index.Capture != nil {
+		cfg.Capture = rc.Index.Capture
+	}
 	if rc.Index.IncludeDataDumps {
 		cfg.IncludeDataDumps = true
 	}
@@ -1502,6 +1520,9 @@ func (c Config) Validate() error {
 		return fmt.Errorf("architecture: %w", err)
 	}
 	if err := c.validatePolicy(); err != nil {
+		return err
+	}
+	if err := validateCapture(c.Capture); err != nil {
 		return err
 	}
 	switch c.IncrementalEngine {

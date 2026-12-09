@@ -279,7 +279,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 				SELECT r.status, COALESCE(r.git_revision,''),
 				       (SELECT count(*) FROM files   WHERE index_run_id = r.id),
 				       (SELECT count(*) FROM symbols WHERE index_run_id = r.id AND kind NOT IN ('file', 'heading')),
-				       (SELECT count(*) FROM edges   WHERE index_run_id = r.id),
+				       (SELECT count(*) FROM edges_v   WHERE index_run_id = r.id),
 				       (SELECT count(*) FROM files   WHERE index_run_id = r.id
 				                                       AND detected_by = 'extension_ambiguous'),
 				       COALESCE(r.finished_unix, 0), r.accuracy_mode,
@@ -1855,7 +1855,7 @@ func languageCoverage(ctx context.Context, db *sql.DB, runID int64) ([]precision
 		SELECT COALESCE(NULLIF(f.language, ''), 'unknown') AS lang,
 		       SUM(CASE WHEN e.source = 'source_code' AND e.kind IN ('CALLS', 'INSTANTIATES') THEN 1 ELSE 0 END),
 		       SUM(CASE WHEN e.source = 'compiler' THEN 1 ELSE 0 END)
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id
 		  JOIN files f ON f.id = s.file_id
 		 WHERE e.index_run_id = ?
@@ -2242,7 +2242,7 @@ func verifyGraph(cmd *cobra.Command, dbPath string) []check {
 		{
 			name: "dangling edges",
 			desc: "edges pointing at symbols that do not exist",
-			sql: `SELECT count(*) FROM edges e
+			sql: `SELECT count(*) FROM edges_v e
 			 WHERE NOT EXISTS (SELECT 1 FROM symbols s WHERE s.id = e.src_id)
 			    OR NOT EXISTS (SELECT 1 FROM symbols s WHERE s.id = e.dst_id)`,
 			impact: "graph queries may return relationships whose ends cannot be shown",
@@ -2259,14 +2259,14 @@ func verifyGraph(cmd *cobra.Command, dbPath string) []check {
 		{
 			name:   "unproven exact edges",
 			desc:   "edges claiming compiler certainty without compiler evidence",
-			sql:    `SELECT count(*) FROM edges WHERE confidence = 'exact' AND source <> 'compiler'`,
+			sql:    `SELECT count(*) FROM edges_v WHERE confidence = 'exact' AND source <> 'compiler'`,
 			impact: "a heuristic guess is being presented as compiler-proven fact",
 			remedy: "do not act on 'exact' results from this index; report it — this should be impossible",
 		},
 		{
 			name: "cross-run edges",
 			desc: "edges joining symbols from different index runs",
-			sql: `SELECT count(*) FROM edges e
+			sql: `SELECT count(*) FROM edges_v e
 			 JOIN symbols a ON a.id = e.src_id
 			 JOIN symbols b ON b.id = e.dst_id
 			 WHERE a.index_run_id <> e.index_run_id OR b.index_run_id <> e.index_run_id`,
@@ -2381,7 +2381,7 @@ func verifyGraph(cmd *cobra.Command, dbPath string) []check {
 			desc: "file_edges or file_symbols rows that disagree with the edges and symbols they sum",
 			sql: `WITH run(id) AS (SELECT id FROM index_runs WHERE committed = 1),
 			  live AS (SELECT s.file_id AS a, d.file_id AS b, e.kind AS k, e.confidence AS c, count(*) AS n
-			             FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
+			             FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
 			            WHERE e.index_run_id IN run AND s.file_id <> d.file_id GROUP BY 1, 2, 3, 4),
 			  kept AS (SELECT src_file_id, dst_file_id, kind, confidence, n FROM file_edges WHERE index_run_id IN run),
 			  live_syms AS (SELECT file_id, count(*) FROM symbols WHERE index_run_id IN run GROUP BY file_id),

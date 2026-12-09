@@ -203,6 +203,11 @@ type FileRefs struct {
 	// every definition (see FileCallerKind), or 0 when it has none. A reference
 	// no symbol of Symbols encloses is attributed to it.
 	FileCaller int64
+
+	// ExternalSites are the {line, col} of call identifiers the compiler proved
+	// leave the repository. A reference at one of them is not bound by the
+	// heuristic resolver. Nil when the compiler has judged none.
+	ExternalSites map[[2]int]struct{}
 }
 
 // EachFileWithRefs streams files that have unresolved references.
@@ -391,6 +396,9 @@ func (r *Registry) loadFilePage(ctx context.Context, files []fileRow) ([]FileRef
 			return nil, err
 		}
 		if fr.Refs, err = r.refsForFile(ctx, f.id); err != nil {
+			return nil, err
+		}
+		if fr.ExternalSites, err = r.externalSitesForFile(ctx, f.id); err != nil {
 			return nil, err
 		}
 		syms, err := r.FileSymbols(ctx, f.id)
@@ -789,11 +797,21 @@ func (r *Registry) ResolutionStats(ctx context.Context, runID int64) (Resolution
 	} else if ok {
 		return s, nil
 	}
+	// Changed since: the per-file shares, with the files the change touched
+	// counted again, rather than every reference of the run.
+	if s, ok, err := r.sharesResolutionStats(ctx, runID); err != nil {
+		return ResolutionStats{}, err
+	} else if ok {
+		return s, nil
+	}
 	return r.computeResolutionStats(ctx, runID)
 }
 
 // computeResolutionStats is ResolutionStats read from the reference table.
 func (r *Registry) computeResolutionStats(ctx context.Context, runID int64) (ResolutionStats, error) {
+	if fullFigureScanHook != nil {
+		fullFigureScanHook()
+	}
 	var s ResolutionStats
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM symbol_references
@@ -1365,28 +1383,29 @@ const (
 		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
 		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
 		  FROM edges e
+		  JOIN files  ef ON ef.id = e.evidence_file_id
 		  JOIN symbols s ON s.id = e.dst_id
-		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
 		  JOIN symbol_references r
 		         ON r.file_id = ef.id
 		        AND r.start_line = e.evidence_line
 		        AND r.name = s.name
 		        AND r.index_run_id = e.index_run_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
+		 WHERE e.index_run_id = ? AND e.source_id = 1 AND e.evidence_line > 0
 		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
 	compilerSitesInSQL = `
 		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
 		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
-		  FROM edges e
+		  FROM temp.compiler_scope cs
+		  JOIN files  ef ON ef.index_run_id = ?1 AND ef.path = cs.path
+		  JOIN edges e
+		         ON e.index_run_id = ?1 AND e.evidence_file_id = ef.id
+		        AND e.source_id = 1 AND e.evidence_line > 0
 		  JOIN symbols s ON s.id = e.dst_id
-		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
 		  JOIN symbol_references r
 		         ON r.file_id = ef.id
 		        AND r.start_line = e.evidence_line
 		        AND r.name = s.name
 		        AND r.index_run_id = e.index_run_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
-		   AND e.evidence_file IN (SELECT path FROM temp.compiler_scope)
 		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
 )
 

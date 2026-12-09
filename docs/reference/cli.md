@@ -4564,6 +4564,12 @@ graphlume query "SELECT kind, COUNT(*) AS n FROM symbols WHERE index_run_id = :r
 `:run` is the committed run's id. Flags: `-n`, `--limit` (default 100, at most
 5,000), `--schema`. Only a single SELECT or WITH statement is accepted and the
 index is opened read-only. The tables are storage, not a stable interface.
+Edges store their kind, source and evidence file as ids; read them by name
+through the view `edges_v`, which `--schema` lists with the tables:
+
+```bash
+graphlume query "SELECT kind, COUNT(*) AS n FROM edges_v WHERE index_run_id = :run GROUP BY kind"
+```
 
 ### `tool list`, `tool describe`, `tool call`
 

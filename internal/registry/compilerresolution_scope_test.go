@@ -249,7 +249,7 @@ func TestScopedSettlementMatchesTheWholeRun(t *testing.T) {
 				detail := []string{"scip: a", "scip: b"}[rng.Intn(2)]
 				keep := map[EdgeKey]struct{}{}
 				rows, err := whole.db.QueryContext(ctx, `SELECT src_id, dst_id, kind, evidence_file, evidence_line
-					FROM edges WHERE index_run_id = ? AND detail = ? ORDER BY id`, whole.runID, detail)
+					FROM edges_v WHERE index_run_id = ? AND detail = ? ORDER BY id`, whole.runID, detail)
 				if err != nil {
 					t.Fatal(err)
 				}

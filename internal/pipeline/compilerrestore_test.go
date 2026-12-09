@@ -85,7 +85,7 @@ func (h *harness) exactFrom(src string) int {
 	h.t.Helper()
 	var n int
 	if err := h.db.QueryRowContext(context.Background(), `
-		SELECT count(*) FROM edges e JOIN symbols s ON s.id = e.src_id
+		SELECT count(*) FROM edges_v e JOIN symbols s ON s.id = e.src_id
 		 WHERE e.index_run_id = ? AND s.name = ? AND e.confidence = 'exact' AND e.source = 'compiler'
 		   AND e.kind IN ('CALLS','REFERENCES')`, h.runID, src).Scan(&n); err != nil {
 		h.t.Fatal(err)
@@ -97,7 +97,7 @@ func (h *harness) edgeCount() int {
 	h.t.Helper()
 	var n int
 	if err := h.db.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM edges WHERE index_run_id = ?`, h.runID).Scan(&n); err != nil {
+		`SELECT count(*) FROM edges_v WHERE index_run_id = ?`, h.runID).Scan(&n); err != nil {
 		h.t.Fatal(err)
 	}
 	return n
@@ -224,7 +224,7 @@ func TestRefreshRestoresSCIPProofByStableKey(t *testing.T) {
 	}
 	var line int
 	if err := h.db.QueryRowContext(ctx, `
-		SELECT d.start_line FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
+		SELECT d.start_line FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
 		 WHERE e.index_run_id = ? AND s.name = 'caller' AND e.confidence = 'exact'`, h.runID).Scan(&line); err != nil {
 		t.Fatal(err)
 	}

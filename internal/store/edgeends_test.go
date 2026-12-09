@@ -14,8 +14,8 @@ func TestCommittedEdgesNamesEndsByPathAndFQN(t *testing.T) {
 			b := mustExec(t, tx, `INSERT INTO files (index_run_id, path, language, content_hash) VALUES (?, 'b.py', 'python', 'h')`, r)
 			sa := mustExec(t, tx, `INSERT INTO symbols (index_run_id, file_id, kind, name, fqn, confidence, source) VALUES (?, ?, 'function', 'A', 'pkg.A', 'high', 'parse')`, r, a)
 			sb := mustExec(t, tx, `INSERT INTO symbols (index_run_id, file_id, kind, name, fqn, confidence, source) VALUES (?, ?, 'function', 'B', 'mod.B', 'high', 'parse')`, r, b)
-			mustExec(t, tx, `INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, evidence_line, source) VALUES (?, ?, ?, 'CALLS', 'low', 7, 'heuristic')`, r, sa, sb)
-			mustExec(t, tx, `INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, evidence_line, source) VALUES (?, ?, ?, 'CALLS', 'exact', 9, 'compiler')`, r, sb, sa)
+			mustExec(t, tx, `INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_line, source) VALUES (?, ?, ?, 'CALLS', 'low', 7, 'heuristic')`, r, sa, sb)
+			mustExec(t, tx, `INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_line, source) VALUES (?, ?, ?, 'CALLS', 'exact', 9, 'compiler')`, r, sb, sa)
 		}
 	})
 	got, err := CommittedEdges(t.Context(), db.DB)

@@ -610,7 +610,7 @@ func countRun(ctx context.Context, q queryer, runID int64) (Counts, error) {
 	err := q.QueryRowContext(ctx, `
 		SELECT (SELECT count(*) FROM files   WHERE index_run_id = ?),
 		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind NOT IN ('file', 'heading')),
-		       (SELECT count(*) FROM edges   WHERE index_run_id = ?),
+		       (SELECT count(*) FROM edges_v   WHERE index_run_id = ?),
 		       (SELECT count(*) FROM files   WHERE index_run_id = ? AND `+model.SQLParseAbandoned("")+`),
 		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading')`,
 		runID, runID, runID, runID, runID).
@@ -635,7 +635,7 @@ func validateRun(ctx context.Context, q queryer, runID int64) error {
 	// the constraint.
 	var bad int64
 	if err := q.QueryRowContext(ctx,
-		`SELECT count(*) FROM edges WHERE index_run_id = ? AND confidence = 'exact' AND source <> 'compiler'`,
+		`SELECT count(*) FROM edges_v WHERE index_run_id = ? AND confidence = 'exact' AND source <> 'compiler'`,
 		runID).Scan(&bad); err != nil {
 		return fmt.Errorf("registry: validate run %d: exact-edge check: %w", runID, err)
 	}
@@ -649,7 +649,7 @@ func validateRun(ctx context.Context, q queryer, runID int64) error {
 	// edge straddling two runs would be destroyed by the very next swap, so it
 	// is treated as corruption and blocks the commit.
 	if err := q.QueryRowContext(ctx, `
-		SELECT count(*) FROM edges e
+		SELECT count(*) FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id
 		 WHERE e.index_run_id = ? AND s.index_run_id <> e.index_run_id`, runID).Scan(&bad); err != nil {
 		return fmt.Errorf("registry: validate run %d: src-run check: %w", runID, err)
@@ -658,7 +658,7 @@ func validateRun(ctx context.Context, q queryer, runID int64) error {
 		return fmt.Errorf("registry: run %d has %d edge(s) whose src symbol belongs to another run", runID, bad)
 	}
 	if err := q.QueryRowContext(ctx, `
-		SELECT count(*) FROM edges e
+		SELECT count(*) FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		 WHERE e.index_run_id = ? AND s.index_run_id <> e.index_run_id`, runID).Scan(&bad); err != nil {
 		return fmt.Errorf("registry: validate run %d: dst-run check: %w", runID, err)
@@ -690,6 +690,14 @@ func nullString(s string) any {
 		return nil
 	}
 	return s
+}
+
+// nullHash stores a symbol hash, 0 (not computed) as NULL.
+func nullHash(h int64) any {
+	if h == 0 {
+		return nil
+	}
+	return h
 }
 
 // StampProducer records that runID has been brought up to date by this build.

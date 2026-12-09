@@ -439,16 +439,6 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		log.Warn("reclaimed abandoned index runs", "runs", reclaimed)
 	}
 
-	// storage.file_text: compressed converts an index once; after that every
-	// writer sees the layout in the index file itself.
-	if cfg.Storage.FileText == "compressed" {
-		if moved, err := reg.CompressFileText(ctx); err != nil {
-			return fmt.Errorf("storage.file_text: %w", err)
-		} else if moved > 0 {
-			log.Info("file text moved out of the full-text index", "files", moved)
-		}
-	}
-
 	accuracy := string(cfg.Accuracy)
 	if accuracyOverride != "" {
 		accuracy = accuracyOverride
@@ -528,6 +518,25 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	walker, err := fs.NewWalker(cfg.RepoRoot, cfg, walkerOpts...)
 	if err != nil {
 		return fmt.Errorf("prepare discovery: %w", err)
+	}
+	// The run's rows are all extracted under this index.capture; answers that
+	// read a family it leaves out say so.
+	if err := pipeline.RecordCapture(ctx, reg, run.ID, walker); err != nil {
+		return err
+	}
+
+	// Plan the load from statistics that describe the index it is about to
+	// become, not the nearly empty one it is now. The expected size is the
+	// previous run's file count; a first index has nothing to go on before
+	// discovery, so it assumes defaultExpectedFiles. The bounded ANALYZE at
+	// publish replaces these with measured values. A failure only costs plan
+	// quality.
+	expectedFiles := defaultExpectedFiles
+	if prev, err := reg.CurrentRun(ctx); err == nil && prev != nil && prev.FilesDiscovered > 0 {
+		expectedFiles = int(prev.FilesDiscovered)
+	}
+	if err := reg.SeedPlannerStats(ctx, expectedFiles); err != nil {
+		log.Warn("could not seed planner statistics; the load is planned from the current ones", "err", err)
 	}
 
 	writer, err := reg.NewWriter(ctx, run.ID)
@@ -861,6 +870,7 @@ func refreshIndex(
 		Budget:       g.refreshBudget,
 		Engine:       pipeline.EngineFrom(g.Config().IncrementalEngine),
 		GoTypesScope: g.Config().GoTypesScope,
+		GoTypes:      goTypesSession(),
 	}
 	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
 		ropts.ResolveCap = g.refreshResolveCap
@@ -1025,3 +1035,7 @@ func createMissingIndex(cmd *cobra.Command, g *Global) error {
 	}
 	return nil
 }
+
+// defaultExpectedFiles sizes the planner statistics seeded before a first
+// index, when no earlier run says how large the repository is.
+const defaultExpectedFiles = 5000

@@ -8,7 +8,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -70,10 +72,6 @@ type Writer struct {
 	failed error
 	closed bool
 
-	// compressText: files_fts is contentless, so each file's text is also
-	// written, compressed, to file_text.
-	compressText bool
-
 	// inFile is set between BeginFile and CommitFile. While it is set, rotate
 	// does not commit: a savepoint cannot span a commit, so the batch boundary
 	// has to wait for the file boundary. Files are tens of rows, so the
@@ -84,15 +82,20 @@ type Writer struct {
 }
 
 type writerStmts struct {
-	file     *sql.Stmt
-	symbol   *sql.Stmt
-	edge     *sql.Stmt
-	fts      *sql.Stmt
-	ftsMap   *sql.Stmt
-	fileText *sql.Stmt
-	defs     *sql.Stmt
-	ref      *sql.Stmt
-	imp      *sql.Stmt
+	file   *sql.Stmt
+	symbol *sql.Stmt
+	edge   *sql.Stmt
+	fts    *sql.Stmt
+	// Edge kinds and sources by name (migration 0031): a name is added to its
+	// table the first time this transaction writes it.
+	ensureKind   *sql.Stmt
+	ensureSource *sql.Stmt
+	knownNames   map[string]struct{}
+	ftsMap       *sql.Stmt
+	fileBlob     *sql.Stmt
+	defs         *sql.Stmt
+	ref          *sql.Stmt
+	imp          *sql.Stmt
 }
 
 // batchMaxAge is the age at which a Writer commits a batch that is not yet
@@ -121,13 +124,7 @@ func (r *Registry) NewWriter(ctx context.Context, runID int64) (*Writer, error) 
 	if committed == 1 {
 		return nil, fmt.Errorf("registry: writer for run %d: run is committed and is not writable", runID)
 	}
-	// A contentless files_fts keeps no text of its own, so the text goes to
-	// file_text; an inline one is read back from files_fts and needs no copy.
-	compress, err := contentlessFileText(ctx, r.db)
-	if err != nil {
-		return nil, fmt.Errorf("registry: writer for run %d: %w", runID, err)
-	}
-	return &Writer{reg: r, runID: runID, max: r.batchSize, maxAge: time.Duration(batchMaxAge.Load()), compressText: compress}, nil
+	return &Writer{reg: r, runID: runID, max: r.batchSize, maxAge: time.Duration(batchMaxAge.Load())}, nil
 }
 
 // RunID reports the staging run this Writer targets.
@@ -191,7 +188,7 @@ func (w *Writer) AddSymbolKeyed(ctx context.Context, s *model.Symbol, stableKey 
 		s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 		nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 		string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-		nullString(stableKey))
+		nullString(stableKey), namefold.Fold(s.Name), nullHash(s.SigHash), nullHash(s.BodyHash))
 	if err != nil {
 		return 0, w.fail(fmt.Errorf("registry: insert symbol %q: %w", s.FQN, err))
 	}
@@ -222,6 +219,9 @@ func (w *Writer) AddEdge(ctx context.Context, e *model.Edge) (int64, error) {
 	if err := w.ensureTx(ctx); err != nil {
 		return 0, err
 	}
+	if err := w.st.ensureEdgeNames(w.rowCtx, string(e.Kind), string(e.Evidence.Source)); err != nil {
+		return 0, w.fail(fmt.Errorf("registry: insert edge %s %d -> %d: %w", e.Kind, e.SrcID, e.DstID, err))
+	}
 	res, err := w.exec(ctx, w.st.edge,
 		w.runID, e.SrcID, e.DstID, string(e.Kind), string(e.Confidence),
 		e.Evidence.FilePath, e.Evidence.Range.Start.Line, e.Evidence.Range.Start.Col,
@@ -248,7 +248,8 @@ func (w *Writer) AddEdge(ctx context.Context, e *model.Edge) (int64, error) {
 
 // IndexFileText populates the full-text search rows for a file.
 //
-// content is stored verbatim so snippet() returns real source. The `expanded`
+// content is indexed by files_fts (contentless) and stored once, compressed,
+// in file_blobs, so a snippet shows real source. The `expanded`
 // column holds search.ExpandIdentifiers(content), which is what lets a query
 // for "callback" find handleCallback: FTS5's unicode61 tokenizer treats an
 // identifier as one opaque token, so without the expansion a bare-word query —
@@ -280,21 +281,17 @@ func (w *Writer) IndexExpandedFileText(ctx context.Context, fileID int64, path, 
 	if err != nil {
 		return w.fail(fmt.Errorf("registry: index text for %q: read rowid: %w", path, err))
 	}
-	// files_fts is a plain (non external-content) FTS5 table, so nothing links
+	// files_fts is a contentless FTS5 table, so nothing links
 	// its rowid back to a real file. That is what files_fts_map is for, and it
 	// must be written in the same transaction or a crash between the two leaves
 	// an unattributable search hit.
 	if _, err := w.exec(ctx, w.st.ftsMap, rowid, fileID); err != nil {
 		return w.fail(fmt.Errorf("registry: map fts row for %q: %w", path, err))
 	}
-	if w.compressText {
-		codec, z, err := encodeFileText(content)
-		if err != nil {
-			return w.fail(fmt.Errorf("registry: compress text of %q: %w", path, err))
-		}
-		if _, err := w.exec(ctx, w.st.fileText, fileID, codec, z); err != nil {
-			return w.fail(fmt.Errorf("registry: store text of %q: %w", path, err))
-		}
+	// files_fts keeps no text: the text is stored once, in file_blobs.
+	z, n, sum := store.EncodeFileBlob(content)
+	if _, err := w.exec(ctx, w.st.fileBlob, fileID, z, n, sum); err != nil {
+		return w.fail(fmt.Errorf("registry: store text of %q: %w", path, err))
 	}
 	return w.rotate(ctx)
 }
@@ -471,6 +468,12 @@ func (w *Writer) RollbackFile(ctx context.Context) error {
 	if _, err := w.tx.ExecContext(ctx, "RELEASE "+fileSavepoint); err != nil {
 		return w.fail(fmt.Errorf("registry: release file: %w", err))
 	}
+	// The rollback also undid any edge_kinds and edge_sources rows the file
+	// added, so the names this transaction knows are recorded again on next
+	// use (an insert that ignores a name already there).
+	if w.st != nil {
+		clear(w.st.knownNames)
+	}
 	w.failed = nil
 	w.fileFailed = true
 	return nil
@@ -507,6 +510,24 @@ func (w *Writer) fail(err error) error {
 	return err
 }
 
+// ensureEdgeNames adds kind and source to edge_kinds and edge_sources when
+// this transaction has not written them yet.
+func (st *writerStmts) ensureEdgeNames(ctx context.Context, kind, source string) error {
+	for _, n := range [2]struct {
+		key  string
+		stmt *sql.Stmt
+	}{{"k" + kind, st.ensureKind}, {"s" + source, st.ensureSource}} {
+		if _, ok := st.knownNames[n.key]; ok {
+			continue
+		}
+		if _, err := n.stmt.ExecContext(ctx, n.key[1:]); err != nil {
+			return fmt.Errorf("record edge name %q: %w", n.key[1:], err)
+		}
+		st.knownNames[n.key] = struct{}{}
+	}
+	return nil
+}
+
 func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 	var st writerStmts
 	prep := func(dst **sql.Stmt, q string) error {
@@ -528,24 +549,35 @@ func prepareWriterStmts(ctx context.Context, tx *sql.Tx) (*writerStmts, error) {
 		INSERT INTO symbols (index_run_id, file_id, kind, name, fqn,
 		                     start_line, start_col, end_line, end_col,
 		                     signature, doc, exported, confidence, source, param_count, return_type, flags,
-		                     stable_key)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`); err != nil {
+		                     stable_key, name_fold, sig_hash, body_hash)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`); err != nil {
 		return nil, err
 	}
+	// Ten parameters, in the order of the old text columns: run, src, dst,
+	// kind, confidence, evidence file, line, column, source, detail.
 	if err := prep(&st.edge, `
-		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
-		                   evidence_file, evidence_line, evidence_col, source, detail)
-		VALUES (?,?,?,?,?,?,?,?,?,?)
+		INSERT INTO edges (index_run_id, src_id, dst_id, kind_id, confidence,
+		                   evidence_file_id, evidence_path, evidence_line, evidence_col, source_id, detail)
+		VALUES (?1, ?2, ?3, `+store.KindID("?4")+`, ?5,
+		        `+store.EvidenceFileID("?1", "?6")+`, `+store.EvidencePath("?1", "?6")+`,
+		        ?7, ?8, `+store.SourceID("?9")+`, ?10)
 		ON CONFLICT DO NOTHING`); err != nil {
 		return nil, err
 	}
+	if err := prep(&st.ensureKind, store.EnsureEdgeKindSQL); err != nil {
+		return nil, err
+	}
+	if err := prep(&st.ensureSource, store.EnsureEdgeSourceSQL); err != nil {
+		return nil, err
+	}
+	st.knownNames = map[string]struct{}{}
 	if err := prep(&st.fts, `INSERT INTO files_fts (path, content, expanded) VALUES (?,?,?)`); err != nil {
 		return nil, err
 	}
 	if err := prep(&st.ftsMap, `INSERT INTO files_fts_map (fts_rowid, file_id) VALUES (?,?)`); err != nil {
 		return nil, err
 	}
-	if err := prep(&st.fileText, `INSERT OR REPLACE INTO file_text (file_id, codec, z) VALUES (?,?,?)`); err != nil {
+	if err := prep(&st.fileBlob, fileBlobSQL); err != nil {
 		return nil, err
 	}
 	if err := prep(&st.defs, insertDefSQL); err != nil {

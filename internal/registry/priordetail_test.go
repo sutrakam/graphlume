@@ -54,7 +54,7 @@ func TestRetractionRestoresTheResolversReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	var conf, detail, prior string
-	if err := db.QueryRowContext(ctx, `SELECT confidence, detail, prior_detail FROM edges WHERE src_id = ? AND dst_id = ?`, a, b).
+	if err := db.QueryRowContext(ctx, `SELECT confidence, detail, prior_detail FROM edges_v WHERE src_id = ? AND dst_id = ?`, a, b).
 		Scan(&conf, &detail, &prior); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestScopedRetractionLeavesOtherFilesAlone(t *testing.T) {
 		t.Errorf("deleted %d edges, want 1 (the one evidenced in a.go)", st.Deleted)
 	}
 	var left []string
-	rows, err := db.QueryContext(ctx, `SELECT evidence_file FROM edges WHERE index_run_id = ?`, run.ID)
+	rows, err := db.QueryContext(ctx, `SELECT evidence_file FROM edges_v WHERE index_run_id = ?`, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

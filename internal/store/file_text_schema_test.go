@@ -31,7 +31,9 @@ func TestMigration0018FileText(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(WithMigrationsForTesting(EmbeddedMigrations()))
+	// Up to 0018 only: 0032_file_blobs moves the text out of file_text.
+	t.Cleanup(WithMigrationsForTesting(EmbeddedMigrations())) // onlyMigrations reads the full list
+	onlyMigrations(t, 18)
 	applied, err := Migrate(ctx, db.DB, fixedClock())
 	if err != nil || len(applied) == 0 || applied[0] != 18 {
 		t.Fatalf("applied %v, %v; want v18 first", applied, err)

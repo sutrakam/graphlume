@@ -41,7 +41,7 @@ func CommittedEdges(ctx context.Context, db contentQuerier) ([]EdgeRow, error) {
 	rows, err := db.QueryContext(ctx, `
 SELECT e.kind, e.confidence, e.source, e.prior_source, e.evidence_line,
        sf.path, s.fqn, s.name, sf.language, df.path, d.fqn, d.name, df.language
-FROM edges e
+FROM edges_v e
 JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
 JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
 WHERE e.index_run_id = (SELECT id FROM index_runs WHERE committed = 1)

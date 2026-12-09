@@ -181,7 +181,9 @@ var oracleSections = []oracleSection{
 	{name: "symbols", table: "symbols", owner: "file_id",
 		cols: oc("file:file_id", "fqn", "start_line", "start_col", "kind", "name", "end_line", "end_col",
 			"signature", "doc", "exported", "confidence", "source", "param_count", "return_type", "flags")},
-	{name: "edges", table: "edges", owner: "evidence_file",
+	// edges_v: the edge rows with their kind, source and evidence file as
+	// text (migration 0031), so the digest does not depend on lookup ids.
+	{name: "edges", table: "edges_v", owner: "evidence_file", covers: []string{"edges", "edge_kinds", "edge_sources"},
 		cols: oc("sym:src_id", "sym:dst_id", "kind", "confidence", "evidence_file", "evidence_line", "evidence_col", "source", "detail")},
 	{name: "references", table: "symbol_references", owner: "file_id",
 		cols: oc("file:file_id", "name", "kind", "receiver", "receiver_kind", "start_line", "start_col", "end_line", "end_col",
@@ -207,17 +209,17 @@ var oracleSections = []oracleSection{
 		cols: oc("file:file_id", "ordinal", "generator", "source_path", "marker_line", "source_line")},
 	{name: "schema_columns", table: "schema_columns", owner: "file_id",
 		cols: oc("file:file_id", "table_name", "column_name", "data_type", "origin", "operation", "framework", "confidence", "caveat", "start_line")},
-	{name: "files_fts", owner: rawOwner, covers: []string{"files_fts", "files_fts_map", "file_text"}, raw: `
-		SELECT f.path, COALESCE(x.path,''), COALESCE(gl_file_text(x.content, ft.codec, ft.z),''), COALESCE(x.expanded,'')
+	{name: "files_fts", owner: rawOwner, covers: []string{"files_fts", "files_fts_map", "file_blobs"}, raw: `
+		SELECT f.path, COALESCE(x.path,''), COALESCE(gl_file_blob(fb.zstd, fb.raw_len),''), COALESCE(x.expanded,'')
 		  FROM files_fts_map m
 		  JOIN files f ON f.id = m.file_id
 		  JOIN files_fts x ON x.rowid = m.fts_rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  LEFT JOIN file_blobs fb ON fb.file_id = m.file_id
 		 WHERE f.index_run_id = ?1
 		 ORDER BY 1, 2, 3, 4`},
 
 	// Derived: recomputed summaries and provenance.
-	{name: "edge_priors", table: "edges", derived: true, owner: "evidence_file",
+	{name: "edge_priors", table: "edges_v", derived: true, owner: "evidence_file",
 		cols: oc("sym:src_id", "sym:dst_id", "kind", "evidence_file", "evidence_line", "evidence_col", "prior_confidence", "prior_source", "prior_detail")},
 	// edge_withdrawals records heuristic edges withdrawn by a compiler index for
 	// accuracy/precision reporting, so it is provenance like edge_priors.
@@ -272,18 +274,30 @@ var oracleIgnoredTables = map[string]string{
 	"import_segments":     "an over-approximating lookup of imports by name segment; derived from file_imports, may hold imports that are gone",
 	"segment_index_built": "whether the run's segment lookups are built; bookkeeping, not a repository fact",
 	"compiler_imports":    "which cached compiler indexes a run's proof came from, and a digest of that proof; bookkeeping for skipping a re-import, not a repository fact",
+	"external_sites":      "call positions the Go type check proved leave the repository; a verdict of the compiler pass, present only where it ran, so it differs between paths that hold the same facts",
+	"unresolved_names":    "a view over symbol_references (unresolved, non-external calls); derived, so its rows are already hashed through the references section",
+	"run_file_stats":      "each file's share of run_language_stats, which is its sum; the shares are rows of file ids and the sum is compared",
+	"run_stats_dirty":     "a work queue the figures refresh drains; its rows are not facts",
 	"pending_changes":     "the changed files an incremental pass has not applied yet; empty once a pass finishes, bookkeeping, not a repository fact",
 }
 
 // oracleIgnoredColumns are columns of section tables no section hashes. "*"
 // applies to every table.
 var oracleIgnoredColumns = map[string][]string{
-	"*":                {"id", "index_run_id"},
-	"files":            {"mod_time_unix", "extractor_version"}, // which build read the file, not what it holds
-	"run_stats":        {"computed_unix"},
+	"*": {"id", "index_run_id"},
+	// mod_time_unix and extractor_version: which build read the file, not
+	// what it holds. file_row_digest: a hash of the file's rollup rows,
+	// which name files by row id; bookkeeping for skipping a write.
+	"files": {"mod_time_unix", "extractor_version", "file_row_digest"},
+	// unreferenced: an update leaves it not computed (-1), a full count
+	// stores the number; per_file: whether the shares exist.
+	"run_stats":        {"computed_unix", "unreferenced", "per_file"},
 	"coverage_imports": {"imported_unix"},
 	"edge_withdrawals": {"withdrawn_unix"},
-	"symbols":          {"stable_key"}, // identity bookkeeping, a pure function of the symbols the digest already holds
+	// Bookkeeping: stable_key and name_fold are pure functions of the name and
+	// file, sig_hash and body_hash of the file's bytes, all of which the digest
+	// already holds.
+	"symbols": {"stable_key", "name_fold", "sig_hash", "body_hash"},
 }
 
 // build returns the section's query and the index of the owner path among
@@ -346,7 +360,7 @@ func oracleScan(ctx context.Context, q queryer, sec oracleSection, runID int64, 
 	for _, t := range tables {
 		var n int
 		if err := q.QueryRowContext(ctx,
-			`SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?`, t).Scan(&n); err != nil {
+			`SELECT count(*) FROM sqlite_schema WHERE type IN ('table', 'view') AND name = ?`, t).Scan(&n); err != nil {
 			return fmt.Errorf("registry: oracle %s: %w", sec.name, err)
 		}
 		if n == 0 {

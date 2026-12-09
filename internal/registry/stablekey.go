@@ -99,10 +99,17 @@ func MatchSymbols(path string, old, cur []model.Symbol) SymbolMatch {
 		usedNew := make([]bool, len(ns))
 		var oLeft []int
 		for _, oi := range os {
-			k := SignatureOf(old[oi]).Key()
+			o := SignatureOf(old[oi])
+			k := o.Key()
 			found := -1
 			for j, ni := range ns {
-				if !usedNew[j] && SignatureOf(cur[ni]).Key() == k {
+				c := SignatureOf(cur[ni])
+				if o.SigHash == 0 {
+					// A row stored before symbols.sig_hash pairs by the
+					// fields it has; ReplaceFile still counts it as changed.
+					c.SigHash = 0
+				}
+				if !usedNew[j] && c.Key() == k {
 					found = j
 					break
 				}
@@ -204,7 +211,11 @@ func ownerIndex(syms []model.Symbol) []int {
 func sortByOrdinal(syms []model.Symbol, idx []int) {
 	sort.SliceStable(idx, func(a, b int) bool {
 		sa, sb := syms[idx[a]], syms[idx[b]]
-		ka, kb := SignatureOf(sa).Key(), SignatureOf(sb).Key()
+		// Without the declaration hash, so a key's ordinal is what it was
+		// before symbols.sig_hash existed and an index keeps its keys.
+		ga, gb := SignatureOf(sa), SignatureOf(sb)
+		ga.SigHash, gb.SigHash = 0, 0
+		ka, kb := ga.Key(), gb.Key()
 		if ka != kb {
 			return ka < kb
 		}

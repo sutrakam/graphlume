@@ -579,14 +579,13 @@ downloaded. Before the live index is touched:
    the cap), and no path may leave the staging directory.
 3. `index.db` must match the SHA-256 and size in the manifest, open read-only at
    exactly this build's schema version, and carry no table, trigger or view this
-   build does not create (the contentless `files_fts` of
-   `storage.file_text: compressed` is accepted as this build's own).
+   build does not create.
 4. It must pass `PRAGMA integrity_check` and the graph invariants that
    `doctor --verify-index` runs.
 5. Every `files.path` must be a clean, relative, forward-slash path inside the
    repository (no absolute, drive, UNC or `..` path).
 6. Symbol signatures and doc comments, and every file's stored search text (in
-   `files_fts`, or in `file_text` under `storage.file_text: compressed`), are
+   `file_blobs`, with its `files_fts` row), are
    redacted again with the redactor local indexing uses: a secret-bearing file
    such as `.env` is suppressed whole and credentials elsewhere are masked, with
    the search index and definition rows rebuilt from the redacted text. A pulled
@@ -827,9 +826,10 @@ FTS-indexed file content. Anyone who can read that file learns a great deal abou
 the codebase. It is `.gitignore`d, not protected. On a shared machine, ordinary
 filesystem permissions are the only control.
 
-**Search rows contain file content verbatim.** `files_fts` stores the original
-text so `snippet()` can return real source. This is a copy of your source inside
-the index. Deleting a file removes its rows, but the index is not a
+**The index holds a copy of your source.** `file_blobs` keeps each file's
+(redacted) text once, zstd-compressed, so search can show real source;
+`files_fts` indexes the words without keeping the text. This is a copy of your
+source inside the index. Deleting a file removes its rows, but the index is not a
 content-addressed store you can audit for leftovers.
 
 **Secrets are redacted before they reach the index.**
@@ -840,7 +840,7 @@ being filtered on the way out. `RedactFile` classifies by path first, so an
 entire `.env` or private key is suppressed wholesale rather than pattern-matched
 line by line. Verified: a repository containing `AWS_KEY=AKIAIOSFODNN7EXAMPLE`
 in both a `.env` and a Go constant yields no match for that key from
-`graphlume search`, and zero rows in `files_fts` containing it.
+`graphlume search`, and no stored text in `file_blobs` containing it.
 
 Content redaction recognises these credential shapes on their own, with no
 name beside them, and names each in its placeholder: private keys

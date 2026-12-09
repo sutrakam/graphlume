@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -141,7 +142,7 @@ func sumRun(ctx context.Context, q rowsQuerier, runID int64, files []fileDir) (*
 	}
 
 	rows, err := q.QueryContext(ctx, `
-		SELECT src_id, dst_id, kind, confidence, evidence_file, evidence_line
+		SELECT src_id, dst_id, `+store.EdgeKindName("")+`, confidence, `+store.EdgeEvidenceFile("")+`, evidence_line
 		  FROM edges NOT INDEXED WHERE index_run_id = ?`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: file rollup: read edges: %w", err)

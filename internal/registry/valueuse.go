@@ -130,7 +130,7 @@ func (r *Registry) unrecordedMentions(ctx context.Context, runID int64, name str
 	// references listed them, and lowered impact's certainty for it.
 	erows, err := r.db.QueryContext(ctx, `
 		SELECT e.evidence_file, e.evidence_line
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols d ON d.id = e.dst_id
 		 WHERE e.index_run_id = ? AND d.index_run_id = ? AND d.name = ?
 		 LIMIT ?`, runID, runID, name, refLineCap+1)
@@ -242,10 +242,10 @@ func (r *Registry) mentionFiles(ctx context.Context, runID int64, name string, l
 	}
 	args = append(args, limit)
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, f.language, gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT f.path, f.language, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?

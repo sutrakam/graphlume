@@ -25,7 +25,7 @@ const (
 	EnvCrashpoint = "GRAPHLUME_CRASHPOINT"
 	// EnvReaderWatchdog is a duration: log any read open longer; see watchdog.go.
 	EnvReaderWatchdog = "GRAPHLUME_READER_WATCHDOG"
-	// EnvSQLCapture names a directory to record INDEXED BY queries in; see sqlcapture.go.
+	// EnvSQLCapture names a directory to record the statements run in; see sqlcapture.go.
 	EnvSQLCapture = "GRAPHLUME_SQL_CAPTURE"
 )
 
@@ -190,6 +190,12 @@ const storePkg = "github.com/satyendrakumarsingh/graphlume/internal/store."
 // runtime and this connector (and DB.BeginWrite, which only picks the pool):
 // the code that asked for the statement or transaction. "registry.(*Writer).Close", not a full import path.
 func callerSite() string {
+	site, _ := callerFrame()
+	return site
+}
+
+// callerFrame is callerSite and the source file of that function.
+func callerFrame() (site, file string) {
 	pcs := make([]uintptr, 32)
 	n := runtime.Callers(2, pcs)
 	frames := runtime.CallersFrames(pcs[:n])
@@ -201,10 +207,10 @@ func callerSite() string {
 			strings.HasPrefix(fn, storePkg+"(*observed") || strings.HasPrefix(fn, storePkg+"(*observer)") ||
 			strings.HasPrefix(fn, storePkg+"callerSite") || fn == storePkg+"(*DB).BeginWrite"
 		if !skip && fn != "" {
-			return shortFunc(fn)
+			return shortFunc(fn), f.File
 		}
 		if !more {
-			return "unknown"
+			return "unknown", ""
 		}
 	}
 }
@@ -276,8 +282,9 @@ func (c *observedConn) Prepare(query string) (driver.Stmt, error) {
 }
 
 func (c *observedConn) captureSQL(query string) {
-	if c.obs.capture != nil && strings.Contains(query, "INDEXED BY") {
-		c.obs.capture.note(callerSite(), query)
+	if c.obs.capture != nil {
+		site, file := callerFrame()
+		c.obs.capture.note(site, strings.HasSuffix(file, "_test.go"), query)
 	}
 }
 

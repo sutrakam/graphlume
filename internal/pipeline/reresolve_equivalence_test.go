@@ -311,7 +311,7 @@ func (h *harness) edgeSet() []string {
 	h.t.Helper()
 	rows, err := h.db.QueryContext(context.Background(), `
 		SELECT e.kind, e.confidence, s.fqn || '@' || sf.path, d.fqn || '@' || df.path
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
 		  JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
 		 WHERE e.index_run_id = ?`, h.runID)
@@ -482,7 +482,7 @@ func TestIncrementalBindsNewTableAccesses(t *testing.T) {
 	h.syncResolving()
 
 	var edges int
-	if err := h.db.QueryRowContext(context.Background(), `SELECT count(*) FROM edges WHERE index_run_id = ? AND kind IN ('READS','WRITES')`, h.runID).Scan(&edges); err != nil {
+	if err := h.db.QueryRowContext(context.Background(), `SELECT count(*) FROM edges_v WHERE index_run_id = ? AND kind IN ('READS','WRITES')`, h.runID).Scan(&edges); err != nil {
 		t.Fatal(err)
 	}
 	if edges < 2 {

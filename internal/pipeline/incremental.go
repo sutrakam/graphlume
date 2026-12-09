@@ -22,6 +22,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -73,12 +74,21 @@ type IncrementalStats struct {
 	// CompilerProofRestored is how many exact edges from a cached SCIP index
 	// were put back after files were replaced; see RestoreCompilerProof.
 	CompilerProofRestored int64
+	// CompilerProofProjects is how many cached compiler indexes that repair
+	// read. Engine v2 keeps a changed file's definitions on their rows, so it
+	// is 0 unless a definition was deleted, inserted or re-signed.
+	CompilerProofProjects int64
 	// ReResolved is how many files had their references resolved again,
 	// changed files included; see reresolve.go for how they are chosen.
 	ReResolved int64
 	// IdentityFallbacks counts files the v2 engine could not update in place
 	// (a UNIQUE conflict) and deleted and re-inserted instead. Each is logged.
 	IdentityFallbacks int
+	// BodyOnlyDefinitions counts definitions the v2 engine kept whose body
+	// changed and whose signature did not (symbols.body_hash moved, sig_hash
+	// did not): edges into them stay and their callers are not resolved
+	// again (gap K7).
+	BodyOnlyDefinitions int
 	// ScopedBinders counts the table and configuration binders that ran over
 	// the changed files only (engine v2, no declaration of their family
 	// changed).
@@ -90,6 +100,10 @@ type IncrementalStats struct {
 	// GoTypesFiles is the Go files the scoped type check read (0 when it did
 	// not run or checked every file).
 	GoTypesFiles int
+	// GoTypesSessionHits is the dependency packages the pass's type check
+	// took from IncrementalOptions.GoTypes, loaded by an earlier check of the
+	// same process (gotypes.Stats.SessionHits).
+	GoTypesSessionHits int
 	// DurableFiles counts changed vendored or generated files, which take
 	// the coarse selection under v2.
 	DurableFiles int
@@ -385,6 +399,10 @@ type IncrementalOptions struct {
 	// limits the type check after a Go edit to the packages it can change;
 	// anything else checks every Go package.
 	GoTypesScope string
+	// GoTypes keeps the type checker's dependency packages from one pass to
+	// the next; a long-lived process (watch, serve) passes the same one to
+	// every pass. Nil checks each pass from the export-data cache.
+	GoTypes *gotypes.Session
 }
 
 // Incremental re-indexes only what changed, in place, on the committed run.
@@ -434,6 +452,25 @@ func Incremental(
 		parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
 	}
 
+	// A changed index.capture re-extracts every file, and is recorded on the
+	// run once no change is left to apply. See capture.go.
+	changes, recapture, err := reconcileCapture(ctx, reg, runID, walker, changes)
+	if err != nil {
+		return stats, err
+	}
+	if recapture {
+		defer func() {
+			if retErr != nil {
+				return
+			}
+			if n, err := reg.PendingChangeCount(ctx, runID); err != nil || n > 0 {
+				retErr = err
+				return
+			}
+			retErr = RecordCapture(ctx, reg, runID, walker)
+		}()
+	}
+
 	// Files whose event edges meet at a topic node a replaced or deleted file
 	// holds lose those edges with the node, and are read again so that they
 	// write them back (registry.EventEdgeFiles). They are not counted as
@@ -472,6 +509,10 @@ func Incremental(
 	// before that, they are turned back into what a full index without the
 	// check holds.
 	var keptCompiler []int64
+	// Files whose in-place replacement (engine v2) lost a definition's row or
+	// an edge into one, or created one; only these can owe the compiler's
+	// proof back. See RestoreCompilerProof.
+	lostProof := map[string]bool{}
 	defer func() {
 		if len(keptCompiler) == 0 {
 			return
@@ -683,6 +724,10 @@ func Incremental(
 				return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
 			}
 			keptCompiler = append(keptCompiler, placed.KeptCompilerEdges...)
+			stats.BodyOnlyDefinitions += placed.BodyOnly
+			if placed.Fallback || placed.Removed > 0 || placed.Added > 0 || len(placed.Touching) > 0 {
+				lostProof[ch.Path] = true
+			}
 			if placed.Fallback {
 				// Fresh ids: a binding that pointed at one of this file's
 				// declarations is gone, whatever its hash says.
@@ -783,10 +828,11 @@ func Incremental(
 					stats.ScopedClientCalls++
 				}
 			}
-			typed, err := settleOwedChecked(ctx, reg, runID, opts.Root, owedNow, goFiles, wide)
+			typed, sessionHits, err := settleOwedChecked(ctx, reg, runID, opts.Root, opts.GoTypes, owedNow, goFiles, wide)
 			if err != nil {
 				return stats, err
 			}
+			stats.GoTypesSessionHits += sessionHits
 			if typed {
 				// Re-judged by the type check just run, except where the check
 				// did not look: a kept edge in a file outside its scope stands
@@ -803,12 +849,25 @@ func Incremental(
 			}
 		}
 		// The other languages' proof comes from SCIP indexes `resolve` cached.
-		// Replacing a file deleted every proven edge into it from files that
-		// did not change; read those indexes again for exactly those edges.
+		// Engine v1 replaced a file by deleting its rows, and with them every
+		// proven edge into it from files that did not change; read those
+		// indexes again for exactly those edges. Engine v2 keeps the rows and
+		// their edges, so only a file that lost or created a definition, or
+		// an edge into one, is handed over, and a body edit reads no index.
 		// Best effort, like the type check above: the heuristic edges stand.
 		if opts.Root != "" {
-			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, changes)
+			owed := changes
+			if opts.Engine.V2() {
+				owed = nil
+				for _, ch := range changes {
+					if lostProof[ch.Path] {
+						owed = append(owed, ch)
+					}
+				}
+			}
+			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, owed)
 			stats.CompilerProofRestored = int64(r.Restored)
+			stats.CompilerProofProjects = int64(r.Projects)
 		}
 		var changedIDs []int64
 		if opts.Engine.V2() && (!declTables || !declConfig) {
@@ -1000,6 +1059,8 @@ type RefreshOptions struct {
 	Engine Engine
 	// GoTypesScope is passed to Incremental; see IncrementalOptions.GoTypesScope.
 	GoTypesScope string
+	// GoTypes is passed to Incremental; see IncrementalOptions.GoTypes.
+	GoTypes *gotypes.Session
 }
 
 // Refresh brings a committed run up to date with the working tree, in place,
@@ -1065,7 +1126,7 @@ func Refresh(
 	incOpts := IncrementalOptions{
 		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
 		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope,
-		ShouldYield: opts.ShouldYield,
+		GoTypes: opts.GoTypes, ShouldYield: opts.ShouldYield,
 	}
 	began := time.Now()
 	stats, err := incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget)
@@ -1357,6 +1418,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	if infra.Candidate(relPath) {
 		facts.Infra, facts.HasInfra = infra.Parse(relPath, src)
 	}
+	applyCapture(walker, &facts)
 	return facts, nil
 }
 

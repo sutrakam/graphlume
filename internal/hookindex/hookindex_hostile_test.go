@@ -83,7 +83,7 @@ func (f *fixture) sym(id int64, rel, name, kind string, start, end int) {
 func (f *fixture) call(src, dst int64, evidenceFile string, line int) {
 	f.t.Helper()
 	_, err := f.db.Writer().ExecContext(context.Background(), `
-		INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col, source)
+		INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col, source)
 		VALUES (?,?,?,'CALLS','high',?,?,0,'source_code')`, f.run, src, dst, evidenceFile, line)
 	if err != nil {
 		f.t.Fatal(err)

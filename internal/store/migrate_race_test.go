@@ -20,7 +20,7 @@ func TestConcurrentMigratorsAllSucceed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, `DROP TABLE file_text; DELETE FROM schema_migrations WHERE version = 18`); err != nil {
+			if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS file_text; DELETE FROM schema_migrations WHERE version = 18`); err != nil {
 				t.Fatal(err)
 			}
 			_ = db.Close()

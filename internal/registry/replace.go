@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -239,6 +241,9 @@ func (r *Registry) replaceFileTx(
 		if id, ok := realID[dst]; ok {
 			dst = id
 		}
+		if err := st.ensureEdgeNames(ctx, string(e.Kind), string(e.Evidence.Source)); err != nil {
+			return fmt.Errorf("registry: ReplaceFile %q: insert edge %s: %w", file.Path, e.Kind, err)
+		}
 		if _, err := st.edge.ExecContext(ctx,
 			runID, src, dst, string(e.Kind), string(e.Confidence),
 			e.Evidence.FilePath, e.Evidence.Range.Start.Line, e.Evidence.Range.Start.Col,
@@ -262,7 +267,7 @@ func (r *Registry) replaceFileTx(
 			if _, err := st.ftsMap.ExecContext(ctx, rowid, fileID); err != nil {
 				return fmt.Errorf("registry: ReplaceFile %q: map fts row: %w", file.Path, err)
 			}
-			if err := storeFileText(ctx, tx, st, fileID, o.content); err != nil {
+			if err := storeFileBlob(ctx, st.fileBlob, fileID, o.content); err != nil {
 				return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 			}
 		}
@@ -337,7 +342,7 @@ func replaceByDelete(ctx context.Context, tx *sql.Tx, st *writerStmts, runID int
 			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-			nullString(keys[i]))
+			nullString(keys[i]), namefold.Fold(s.Name), nullHash(s.SigHash), nullHash(s.BodyHash))
 		if err != nil {
 			return fmt.Errorf("registry: ReplaceFile %q: insert symbol %q: %w", file.Path, s.FQN, err)
 		}
@@ -376,7 +381,7 @@ func deleteFileRows(ctx context.Context, tx *sql.Tx, runID int64, path string) (
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?`, runID, path); err != nil {
+		`DELETE FROM edges WHERE `+store.EdgeAtFile("", "?1", "?2"), runID, path); err != nil {
 		return 0, fmt.Errorf("delete edges evidenced by file: %w", err)
 	}
 	// Un-resolve references that were bound to a symbol in this file, BEFORE
