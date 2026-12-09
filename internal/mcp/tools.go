@@ -720,7 +720,7 @@ func toolDescriptions() map[string]string {
 			"proof the files are unrelated.",
 
 		"graph": "Execute a guarded, read-only SQL query against the repository's code graph " +
-			"(tables: symbols, edges, files, file_edges, file_symbols, references, http_routes, data_access). " +
+			"(tables: symbols, edges_v (edges with kind, confidence, source and evidence_file by name), files, file_edges, file_symbols, references, http_routes, data_access). " +
 			"file_edges holds the edges between files already summed, one row per src_file_id, dst_file_id, " +
 			"kind and confidence with the count n, and file_symbols each file's definition count n; group " +
 			"those by path to compare directories, which stays fast on a large index where grouping edges does not. " +

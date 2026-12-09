@@ -9,7 +9,7 @@ import (
 )
 
 type searchGraphArgs struct {
-	Query string `json:"query" jsonschema:"A read-only SQL query (SELECT or WITH) against index tables: symbols, edges, files, file_edges (edges summed per src_file_id, dst_file_id, kind, confidence; count n), file_symbols (definitions per file_id; count n), references, http_routes, data_access."`
+	Query string `json:"query" jsonschema:"A read-only SQL query (SELECT or WITH) against index tables: symbols, edges_v (edges with kind, confidence, source and evidence_file by name), files, file_edges (edges summed per src_file_id, dst_file_id, kind, confidence; count n), file_symbols (definitions per file_id; count n), references, http_routes, data_access."`
 	Limit int    `json:"limit,omitempty" jsonschema:"Maximum rows to return (default: 50, maximum: 200)."`
 }
 
