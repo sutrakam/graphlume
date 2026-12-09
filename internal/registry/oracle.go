@@ -275,6 +275,7 @@ var oracleIgnoredTables = map[string]string{
 	"segment_index_built": "whether the run's segment lookups are built; bookkeeping, not a repository fact",
 	"compiler_imports":    "which cached compiler indexes a run's proof came from, and a digest of that proof; bookkeeping for skipping a re-import, not a repository fact",
 	"external_sites":      "call positions the Go type check proved leave the repository; a verdict of the compiler pass, present only where it ran, so it differs between paths that hold the same facts",
+	"unresolved_names":    "a view over symbol_references (unresolved, non-external calls); derived, so its rows are already hashed through the references section",
 	"run_file_stats":      "each file's share of run_language_stats, which is its sum; the shares are rows of file ids and the sum is compared",
 	"run_stats_dirty":     "a work queue the figures refresh drains; its rows are not facts",
 	"pending_changes":     "the changed files an incremental pass has not applied yet; empty once a pass finishes, bookkeeping, not a repository fact",

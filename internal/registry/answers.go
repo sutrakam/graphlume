@@ -768,3 +768,16 @@ func (r *Registry) settleByCompilerIndex(ctx context.Context, runID, symbolID in
 	}
 	return rows.Err()
 }
+
+// UnresolvedCallCount is how many call sites spelled name bound to nothing in
+// the run, not counting calls a compiler showed leave the repository. It reads
+// the unresolved_names view; zero means the name is not among them.
+func (r *Registry) UnresolvedCallCount(ctx context.Context, runID int64, name string) (int64, error) {
+	var n int64
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM unresolved_names WHERE index_run_id = ? AND name = ?`,
+		runID, name).Scan(&n); err != nil {
+		return 0, fmt.Errorf("registry: unresolved calls named %q: %w", name, err)
+	}
+	return n, nil
+}

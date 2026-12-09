@@ -328,6 +328,16 @@ func (s *Server) referencesFor(
 	}
 
 	if checkValueUse { // checkValueUse is true for callersOnly (callers)
+		// Specific to this name: the unresolved calls spelled like the target,
+		// from the unresolved_names index. Silent when the name is absent from it.
+		if n, uerr := s.deps.Registry.UnresolvedCallCount(ctx, runID, target.Name); uerr == nil && n > 0 {
+			word := "calls"
+			if n == 1 {
+				word = "call"
+			}
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"callers may be missing: %d unresolved %s named %s.", n, word, target.Name))
+		}
 		if ifNotes := s.interfaceDispatchNotes(ctx, runID, target); len(ifNotes) > 0 {
 			resp.Notes = append(resp.Notes, ifNotes...)
 		}
