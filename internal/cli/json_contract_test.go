@@ -615,3 +615,28 @@ func TestIndexCreatesMissingIndex(t *testing.T) {
 		t.Errorf("symbol after index: %v\n%s", err, sym)
 	}
 }
+
+// TestIndexCreatesMissingIndexWithFlags: flags given to index (its own and the
+// global ones) are not handed to the nested init, which would reject them.
+func TestIndexCreatesMissingIndexWithFlags(t *testing.T) {
+	// Cobra falls back to os.Args[1:] for a command with nil args unless the
+	// binary is a test binary; make os.Args look like the real binary's.
+	saved := os.Args
+	t.Cleanup(func() { os.Args = saved })
+	for _, args := range [][]string{
+		{"index", "--quiet"},
+		{"index", "--json"},
+		{"index", "--json", "--full"},
+	} {
+		root := isolate(t)
+		writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+		os.Args = append([]string{"graphlume"}, args...)
+		out, err := run(t, root, args...)
+		if err != nil {
+			t.Fatalf("%v without init: %v\n%s", args, err, out)
+		}
+		if _, err := os.Stat(filepath.Join(root, IndexDir, IndexFile)); err != nil {
+			t.Fatalf("%v: index not created: %v", args, err)
+		}
+	}
+}

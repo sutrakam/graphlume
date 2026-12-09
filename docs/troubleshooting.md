@@ -12,9 +12,10 @@ behaviour.
 ### `error: no index at /path/.graphlume/index.db — run 'graphlume init --all' first`
 
 **Cause.** `resolve` and `watch` require the database file to exist. `index`
-creates it when it is missing; `init --all` creates it and sets up the rest. `serve` reports the same condition with a slightly longer
-message, `no index at ... — run 'graphlume init' and 'graphlume index' first`,
-when it is run from a terminal or with `--http`.
+creates it when it is missing; `init --all` creates it and sets up the rest.
+`serve` reports the same condition with a slightly longer message,
+`no index at ... — run 'graphlume init' and 'graphlume index' first`, when it
+is run from a terminal or with `--http`.
 
 A `serve` that an MCP client launched (its standard input is a pipe) does not
 exit: the client could only show that as "server disconnected". It starts,

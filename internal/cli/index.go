@@ -1002,7 +1002,7 @@ func createMissingIndex(cmd *cobra.Command, g *Global) error {
 	initCmd := newInitCmd(g)
 	initCmd.SilenceUsage = true
 	initCmd.SilenceErrors = true
-	initCmd.SetArgs(nil)
+	initCmd.SetArgs([]string{})
 	initCmd.SetIn(cmd.InOrStdin())
 	if g.JSON || g.Quiet {
 		initCmd.SetOut(io.Discard)
