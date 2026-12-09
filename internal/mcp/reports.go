@@ -135,13 +135,16 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 	}
 	out, err := s.deps.Reports.Run(ctx, rr.json...)
 	if err != nil {
-		return failAs[reportOut](failWith("report_failed",
-			"The command could not produce this report. The message says why; fix the arguments or the repository's configuration and ask again.",
-			"%s", err.Error()))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command could not produce this report. The evidence says why; fix the arguments or the repository's configuration and ask again.",
+			"the report command failed; its message is under SOURCE EVIDENCE", err.Error()))
 	}
 	if out.ExitCode != 0 && !containsInt(rr.accept, out.ExitCode) {
-		return failAs[reportOut](failWith("report_failed",
-			"The command exited without a report.", "exit status %d: %s", out.ExitCode, clipRunes(strings.TrimSpace(string(out.Stdout)), 300)))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command exited without a report.",
+			"the report command exited without a report; its output is under SOURCE EVIDENCE",
+			clipRunes(strings.TrimSpace(string(out.Stdout)), 300),
+			fmt.Sprintf("exit_status: %d", out.ExitCode)))
 	}
 	raw := bytes.TrimSpace(out.Stdout)
 	if out.Truncated || len(raw) > maxReportResult {
@@ -150,8 +153,10 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 			"the report is over %d MB", maxReportResult>>20))
 	}
 	if len(raw) == 0 || raw[0] != '{' || !json.Valid(raw) {
-		return failAs[reportOut](failWith("report_failed",
-			"The command did not print a JSON object.", "unexpected output: %s", clipRunes(string(raw), 200)))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command did not print a JSON object.",
+			"the report command printed something other than a JSON object; its output is under SOURCE EVIDENCE",
+			clipRunes(string(raw), 200)))
 	}
 
 	line, body := rr.summary(raw)
