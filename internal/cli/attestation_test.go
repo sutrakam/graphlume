@@ -26,6 +26,7 @@ func fakeGHRunner(ver string, verifyErr string, got *[]string) ghRunner {
 }
 
 func TestParseAttestMode(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]attestMode{"": attestAuto, "auto": attestAuto, "required": attestRequired, "off": attestOff} {
 		if got, err := parseAttestMode(in); err != nil || got != want {
 			t.Errorf("parseAttestMode(%q) = %q, %v", in, got, err)
@@ -37,6 +38,7 @@ func TestParseAttestMode(t *testing.T) {
 }
 
 func TestVerifyAttestation(t *testing.T) {
+	parallelTest(t)
 	in := attestInput{File: "/tmp/a.zip", Repo: "acme/shop", WorkflowPath: ".github/workflows/ci.yml",
 		Branch: "main", Commit: "0123456789abcdef0123456789abcdef01234567"}
 	ctx := context.Background()

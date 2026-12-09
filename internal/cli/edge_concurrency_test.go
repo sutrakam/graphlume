@@ -100,6 +100,7 @@ func TestEdgeReadersAnswerWhileTheWriteLockIsHeld(t *testing.T) {
 // A writer waiting for the lock stops as soon as its context is cancelled
 // (Ctrl-C, a hook's deadline) instead of sitting out the whole wait.
 func TestEdgeLockWaitHonoursCancellation(t *testing.T) {
+	parallelTest(t)
 	root, dbPath := builtProject(t)
 	lock, err := fs.TryLock(filepath.Join(filepath.Dir(dbPath), "reindex.lock"))
 	if err != nil {
@@ -120,6 +121,7 @@ func TestEdgeLockWaitHonoursCancellation(t *testing.T) {
 // rounds: every writer either finishes or waits its turn, nothing deadlocks,
 // and the index passes the invariant gate afterwards.
 func TestEdgeWriterReaderStormLeavesAValidIndex(t *testing.T) {
+	parallelTest(t)
 	root, _ := builtProject(t)
 	// snapshot pack names the archive after a commit.
 	gitRun(t, root, "init", "-q")

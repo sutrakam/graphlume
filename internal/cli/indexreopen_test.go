@@ -10,6 +10,7 @@ import (
 // `index pull --force` and `snapshot pull` rename a new index.db over the one
 // a running server opened. The next answer must come from the new file.
 func TestAnswersComeFromAnIndexInstalledWhileServing(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root, inv := editSession(t, false)
 	if _, p := ask(t, inv, "symbol", `{"name":"Alpha"}`); len(p.Items) == 0 {

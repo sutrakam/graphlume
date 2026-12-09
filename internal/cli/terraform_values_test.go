@@ -85,6 +85,7 @@ func terraformValueFixture(t *testing.T) string {
 // reports configuration is run. The index files themselves are read as
 // bytes, which covers every table and both FTS indexes.
 func TestTerraformValuesNeverReachTheIndexOrAnyOutput(t *testing.T) {
+	parallelTest(t)
 	root := terraformValueFixture(t)
 	for _, args := range [][]string{
 		{"search", "hunter2"}, {"search", "lambda"}, {"--json", "search", "plain"},

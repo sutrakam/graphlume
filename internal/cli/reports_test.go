@@ -53,6 +53,7 @@ func TestOnlyReadOnlyCommandsMayRunAsReports(t *testing.T) {
 }
 
 func TestCappedBufferKeepsTheStartAndSaysItCut(t *testing.T) {
+	parallelTest(t)
 	b := cappedBuffer{max: 5}
 	if n, err := b.Write([]byte("abc")); n != 3 || err != nil {
 		t.Fatalf("write 1: %d %v", n, err)
@@ -68,6 +69,7 @@ func TestCappedBufferKeepsTheStartAndSaysItCut(t *testing.T) {
 // The report tools answer with what the commands print, over a real index,
 // through the same invoker the REST endpoint and the web portal use.
 func TestReportToolsRunTheCommandsOverARealIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod":            "module example.com/shop\n\ngo 1.22\n\nrequire example.com/unused v1.2.3\n",

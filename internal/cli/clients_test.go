@@ -31,6 +31,7 @@ func isolateHome(t *testing.T) string {
 }
 
 func TestMergeJSONKeyUsesEachClientsKeyAndKeepsTheRest(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		key   string
 		entry func(agentServerSpec) map[string]any
@@ -92,6 +93,7 @@ func TestMergeJSONKeyUsesEachClientsKeyAndKeepsTheRest(t *testing.T) {
 }
 
 func TestMergeJSONKeyRefusesJSONWithComments(t *testing.T) {
+	parallelTest(t)
 	jsonc := []byte("{\n  // my servers\n  \"context_servers\": {}\n}\n")
 	if _, err := mergeJSONKey(jsonc, "context_servers", "graphlume", stdioEntry(testSpec)); err == nil {
 		t.Fatal("a file with comments was accepted; it would be rewritten without them")
@@ -102,6 +104,7 @@ func TestMergeJSONKeyRefusesJSONWithComments(t *testing.T) {
 }
 
 func TestMergeCodexTOMLAppendsAndReplacesOnlyItsTable(t *testing.T) {
+	parallelTest(t)
 	existing := []byte("model = \"gpt-5\"\n\n[mcp_servers.other]\ncommand = \"other\"\n")
 	out := string(mergeCodexTOML(existing, testSpec))
 	if !strings.HasPrefix(out, "model = \"gpt-5\"\n\n[mcp_servers.other]\ncommand = \"other\"\n") {
@@ -129,6 +132,7 @@ func TestMergeCodexTOMLAppendsAndReplacesOnlyItsTable(t *testing.T) {
 }
 
 func TestMergeGooseYAMLKeepsOtherExtensionsAndComments(t *testing.T) {
+	parallelTest(t)
 	existing := []byte("# my goose\nGOOSE_PROVIDER: openai\nextensions:\n  developer:\n    enabled: true\n    type: builtin\n")
 	out, err := mergeGooseYAML(existing, testSpec)
 	if err != nil {
@@ -162,6 +166,7 @@ func TestMergeGooseYAMLKeepsOtherExtensionsAndComments(t *testing.T) {
 }
 
 func TestContinueYAMLIsAStandaloneV1File(t *testing.T) {
+	parallelTest(t)
 	out, err := continueYAML(testSpec)
 	if err != nil {
 		t.Fatal(err)
@@ -302,6 +307,7 @@ func TestInstallClientsLocalOnlyWritesOnlyProjectFiles(t *testing.T) {
 }
 
 func TestEverySupportedClientHasDocs(t *testing.T) {
+	parallelTest(t)
 	for _, c := range mcpClients("/h", "/r") {
 		if c.Docs == "" || c.Path == "" {
 			t.Errorf("%s needs a documented path and a docs link", c.Name)
@@ -318,6 +324,7 @@ func TestEverySupportedClientHasDocs(t *testing.T) {
 }
 
 func TestRulesUpdateExistingAgentFilesAndWriteCLIGuidanceForAider(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	for _, name := range []string{"CLAUDE.md", "GEMINI.md", "CONVENTIONS.md"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("# notes\n"), 0o600); err != nil {
@@ -343,6 +350,7 @@ func TestRulesUpdateExistingAgentFilesAndWriteCLIGuidanceForAider(t *testing.T) 
 }
 
 func TestShellWordRoundTripsThroughAShell(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell quoting")
 	}
@@ -361,6 +369,7 @@ func TestShellWordRoundTripsThroughAShell(t *testing.T) {
 }
 
 func TestManualStepsQuoteAProjectPathWithSpaces(t *testing.T) {
+	parallelTest(t)
 	spec := agentServerSpec{Name: "graphlume", Command: "graphlume", Args: []string{"--project", "/My Repos/it's here", "serve"}}
 	for _, m := range manualClients() {
 		step := m.Step(spec)

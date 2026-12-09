@@ -10,6 +10,7 @@ import (
 // TestEmbedIsQueuedNotWaitedFor: requests coalesce into one pending run, and
 // requestEmbed returns before the embedding work starts.
 func TestEmbedIsQueuedNotWaitedFor(t *testing.T) {
+	parallelTest(t)
 	r, _ := newTestRefresher(t)
 	var runs atomic.Int32
 	release := make(chan struct{})

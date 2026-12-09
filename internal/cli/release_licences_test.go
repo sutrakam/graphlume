@@ -8,6 +8,7 @@ import (
 // Every archive carries the licence inventory beside LICENSE and NOTICE, and
 // the release job runs the gate before it builds and against what it built.
 func TestReleaseShipsAndGatesTheLicenceInventory(t *testing.T) {
+	parallelTest(t)
 	for _, a := range workflowArchives(t) {
 		found := false
 		for _, m := range a.members {
@@ -34,6 +35,7 @@ func TestReleaseShipsAndGatesTheLicenceInventory(t *testing.T) {
 // The container image is FROM scratch: the binary, the CA bundle and the
 // licence files. The bundle is Mozilla's (MPL-2.0) and ships its own notice.
 func TestImageNoticeShipsInTheImage(t *testing.T) {
+	parallelTest(t)
 	df := repoFile(t, "Dockerfile")
 	if !strings.Contains(df, "COPY LICENSE NOTICE THIRD_PARTY.md IMAGE_NOTICE /usr/share/doc/graphlume/") {
 		t.Error("the Dockerfile does not copy IMAGE_NOTICE into the image")
@@ -51,6 +53,7 @@ func TestImageNoticeShipsInTheImage(t *testing.T) {
 // go/types reads, and a notice for everything it adds. Dockerfile stays FROM
 // scratch.
 func TestFullImageShipsTheToolchainsAndItsNotice(t *testing.T) {
+	parallelTest(t)
 	if df := repoFile(t, "Dockerfile"); !strings.Contains(df, "\nFROM scratch\n") || strings.Contains(df, "bookworm") {
 		t.Error("Dockerfile is no longer the FROM scratch image")
 	}

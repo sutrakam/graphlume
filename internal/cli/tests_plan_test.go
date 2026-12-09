@@ -8,6 +8,7 @@ import (
 
 // tests prints the commands that run what it found, and --json carries them.
 func TestTestsCommandPrintsMinimalRunCommands(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/shop\n\ngo 1.22\n",
@@ -68,6 +69,7 @@ func TestPlaceSaysPlaced(t *testing.T) {
 // tests --gaps lists what changing a symbol reaches that no test was found
 // for, in queue order, and says which ordering keys it had.
 func TestTestsGapsListsTheGapQueue(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/shop\n\ngo 1.22\n",

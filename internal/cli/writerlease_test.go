@@ -16,6 +16,7 @@ import (
 // TestFollowerHintsAndWaitsForTheStamp: a follower writes the hint and
 // returns as soon as a stamp at or after it appears.
 func TestFollowerHintsAndWaitsForTheStamp(t *testing.T) {
+	parallelTest(t)
 	r, root := newTestRefresher(t)
 	meta := filepath.Join(root, ".graphlume")
 	r.lease = lease.New(meta, time.Hour) // never run: stays a follower
@@ -60,6 +61,7 @@ func TestFollowerHintsAndWaitsForTheStamp(t *testing.T) {
 // submits it again; once a pass reports done, the same hint is not passed
 // again.
 func TestFailedLeaderPassKeepsTheHint(t *testing.T) {
+	parallelTest(t)
 	r, root := newTestRefresher(t)
 	meta := filepath.Join(root, ".graphlume")
 	if err := os.WriteFile(filepath.Join(meta, "reindex.pending"), []byte("x\n"), 0o600); err != nil {
@@ -107,6 +109,7 @@ func TestFailedLeaderPassKeepsTheHint(t *testing.T) {
 // queue asked for after Close is a closed one that runs nothing. Run under
 // -race, the concurrent ensureQueue calls catch an unguarded read in Close.
 func TestCloseLeavesNoQueueBehind(t *testing.T) {
+	parallelTest(t)
 	r, _ := newTestRefresher(t)
 	r.async = false
 	r.queue = nil
@@ -135,6 +138,7 @@ func TestCloseLeavesNoQueueBehind(t *testing.T) {
 // TestStopLeaseWaitsForThePoll: once stop returns, the hint poll has ended,
 // so it cannot submit to the queue Close is about to close.
 func TestStopLeaseWaitsForThePoll(t *testing.T) {
+	parallelTest(t)
 	r, _ := newTestRefresher(t)
 	stop := r.startLease()
 	stopped := make(chan struct{})
@@ -154,6 +158,7 @@ func TestStopLeaseWaitsForThePoll(t *testing.T) {
 }
 
 func TestLeaseIsOffOnNetworkFileSystems(t *testing.T) {
+	parallelTest(t)
 	if useWriterLease(`\\server\share\repo\.graphlume`, true) {
 		t.Error("lease used on a UNC path")
 	}

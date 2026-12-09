@@ -421,6 +421,7 @@ func TestAllHooksStatus(t *testing.T) {
 // The managed block is POSIX sh. A shebang is judged by its interpreter's
 // name: fish, pwsh, csh and tcsh contain "sh" and run none of it.
 func TestShebangsAreJudgedByTheInterpreter(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]bool{
 		"":                          true, // git runs it through sh
 		"#!/bin/sh":                 true,
@@ -446,6 +447,7 @@ func TestShebangsAreJudgedByTheInterpreter(t *testing.T) {
 // absolute path, so a git client with a minimal PATH still finds it; a hook
 // directory in the work tree is committed and shared, and gets the bare name.
 func TestHookBinaryIsAbsoluteUnlessTheHooksAreCommitted(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
 		t.Skipf("git init: %v %s", err, out)

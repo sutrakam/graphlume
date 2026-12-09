@@ -11,6 +11,7 @@ import (
 // CHANGELOG.md's top section (1.1.0; there is no 1.0.1), every package names
 // that version, and the registry name is the npm package's mcpName.
 func TestServerJSONIsTheReleaseTemplate(t *testing.T) {
+	parallelTest(t)
 	var sj struct {
 		Name     string `json:"name"`
 		Version  string `json:"version"`

@@ -13,6 +13,7 @@ import (
 // release run it with every connect() traced, and the negative control
 // proves the trace catches a connection the program swallows.
 func TestZeroEgressIsAGateThatCanFail(t *testing.T) {
+	parallelTest(t)
 	s := repoFile(t, "scripts/verify-zero-egress.sh")
 	for _, want := range []string{"--strace", "--negative-control", "strace -f -qq -e trace=connect,sendto,sendmsg",
 		"--cap-add SYS_PTRACE", "connect to a non-loopback address", "/dev/tcp/192.0.2.1/443"} {
@@ -35,6 +36,7 @@ func TestZeroEgressIsAGateThatCanFail(t *testing.T) {
 // --network none on a mixed Go + TypeScript + Python repository and fails
 // unless every one of the three languages has compiler-proven files.
 func TestZeroEgressChecksTheFullImage(t *testing.T) {
+	parallelTest(t)
 	s := repoFile(t, "scripts/verify-zero-egress.sh")
 	for _, want := range []string{"--full-image", "ZERO_EGRESS_FULL", "--user 65532:65532", "the full image is checked as its own user", "--entrypoint bash",
 		"resolve --accuracy exact", "indexers list --strict", "for lang in go typescript python",
@@ -50,6 +52,7 @@ func TestZeroEgressChecksTheFullImage(t *testing.T) {
 // non-zero. This is how macOS's bash 3.2 once turned an empty array under
 // set -u into a check that ran nothing and exited 0.
 func TestZeroEgressFailsWhenTheContainerNeverRanTheCheck(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell")
 	}

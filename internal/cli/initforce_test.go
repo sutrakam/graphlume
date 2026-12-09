@@ -25,6 +25,7 @@ func listInvariants(t *testing.T, root string) string {
 }
 
 func TestInitForceKeepsInvariants(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -55,6 +56,7 @@ func TestInitForceKeepsInvariants(t *testing.T) {
 // An index with no invariants is replaced as before: no failure, and no
 // empty pre-force copy beside it.
 func TestInitForceWithoutInvariantsKeepsNoCopy(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -68,6 +70,7 @@ func TestInitForceWithoutInvariantsKeepsNoCopy(t *testing.T) {
 }
 
 func TestPullForceKeepsInvariantsAndBak(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	art := exportTo(t, root)
@@ -101,6 +104,7 @@ func TestPullForceKeepsInvariantsAndBak(t *testing.T) {
 // quietly put the pre-pull index back: only an install cut off between its
 // renames is undone.
 func TestStaleBakIsNotPutBackAfterAFinishedInstall(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	art := exportTo(t, root)

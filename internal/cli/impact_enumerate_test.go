@@ -9,6 +9,7 @@ import (
 // impact --enumerate lists one symbol's direct sites by bucket, counts every
 // bucket on every page, names the next page, and refuses the diff's flags.
 func TestImpactEnumerateCommandPagesBuckets(t *testing.T) {
+	parallelTest(t)
 	root := briefProject(t)
 
 	out, err := run(t, root, "--json", "impact", "--enumerate", "Charge", "--limit", "1")

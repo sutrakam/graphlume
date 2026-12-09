@@ -12,6 +12,7 @@ import (
 // than --limit (checkLimitFlags) has a minimum in intFlagMinimum, so a new
 // count or depth flag cannot take a negative value unnoticed.
 func TestEveryIntFlagIsClassified(t *testing.T) {
+	parallelTest(t)
 	seen := map[string]bool{}
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
@@ -40,6 +41,7 @@ func TestEveryIntFlagIsClassified(t *testing.T) {
 // TestIntFlagsBelowMinimumAreRefused: the sweep's cases, each refused before
 // the command runs, and values at the minimum still accepted.
 func TestIntFlagsBelowMinimumAreRefused(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	for _, args := range [][]string{
 		{"logs", "-n", "0"},

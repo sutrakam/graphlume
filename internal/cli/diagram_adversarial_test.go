@@ -10,6 +10,7 @@ import (
 // self-call) is drawn outside the node box rather than cutting straight through
 // the text label in the center of the box.
 func TestDiagramSelfLoopRendersCleanly(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	edges := []diagramEdge{
 		{From: "process", To: "process", Kind: "CALLS", Confidence: "high"},
@@ -46,6 +47,7 @@ func TestDiagramSelfLoopRendersCleanly(t *testing.T) {
 // between the same pair of nodes (e.g. CALLS and IMPORTS) do not render their
 // labels at the identical coordinates.
 func TestDiagramParallelEdgesDoNotOverlapLabels(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	edges := []diagramEdge{
 		{From: "auth", To: "token", Kind: "CALLS", Confidence: "high"},

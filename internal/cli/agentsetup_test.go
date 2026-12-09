@@ -59,6 +59,7 @@ func runAgent(t *testing.T, projectRoot string, args ...string) (string, error) 
 // agent tries it, the call fails, and per the isError policy in
 // internal/mcp/server.go a failed call teaches it to stop using the toolset.
 func TestAgentGuidanceNamesOnlyRealTools(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "index.db")
 
@@ -105,6 +106,7 @@ func TestAgentGuidanceNamesOnlyRealTools(t *testing.T) {
 // impact and tests. A rule naming a tool minimal does not register must give
 // the agent a fallback minimal has, or the agent calls a tool that is absent.
 func TestAgentGuidanceFallsBackFromToolsMinimalLacks(t *testing.T) {
+	parallelTest(t)
 	minimal, _ := devmcp.ProfileTools()
 	onMinimal := make(map[string]bool, len(minimal))
 	for _, name := range minimal {
@@ -131,6 +133,7 @@ func TestAgentGuidanceFallsBackFromToolsMinimalLacks(t *testing.T) {
 // ignored. The ceiling is arbitrary and generous; what matters is that adding a
 // rule now costs a decision about which rule to drop.
 func TestAgentGuidanceStaysShort(t *testing.T) {
+	parallelTest(t)
 	const maxLines = 40
 	if n := strings.Count(agentGuidance, "\n"); n > maxLines {
 		t.Errorf("guidance is %d lines, ceiling is %d — cut a rule rather than raising it", n, maxLines)

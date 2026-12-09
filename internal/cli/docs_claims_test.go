@@ -12,6 +12,7 @@ import (
 // Internal and research documents (excluded from publishing) may discuss
 // these phrases; published ones may not use them.
 func TestShippedDocsMakeNoBannedClaims(t *testing.T) {
+	parallelTest(t)
 	banned := []*regexp.Regexp{
 		regexp.MustCompile(`(?i)sub-?millisecond`),
 		regexp.MustCompile(`(?i)\bsub-ms\b`),

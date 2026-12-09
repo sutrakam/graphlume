@@ -33,6 +33,7 @@ func terminalControl(s string) (rune, bool) {
 // an index written before the walk refused such names, or a name a parser
 // took from a string, still holds them.
 func TestHumanOutputDropsControlCharactersFromIndexedText(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.MkdirAll(filepath.Join(root, "pay"), 0o755); err != nil {
 		t.Fatal(err)
@@ -68,6 +69,7 @@ func TestHumanOutputDropsControlCharactersFromIndexedText(t *testing.T) {
 }
 
 func TestTermSafe(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]string{
 		"a/b.go":        "a/b.go",
 		"tab\there":     "tab�here",
@@ -84,6 +86,7 @@ func TestTermSafe(t *testing.T) {
 }
 
 func TestTermSafeWriterKeepsLinesAndTabs(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	w := termSafeWriter(&b)
 	in := "KIND\tNAME\r\nfunc\t" + evilPath + "\n\u009b2J\rover\n"
@@ -98,6 +101,7 @@ func TestTermSafeWriterKeepsLinesAndTabs(t *testing.T) {
 }
 
 func TestNoteLinesNameFilesWithoutControlCharacters(t *testing.T) {
+	parallelTest(t)
 	lines := noteLines([]registry.FileNote{{Path: evilPath, SizeBytes: 10, Detail: "x\x1b[2Jy"}}, 1, true)
 	for _, l := range lines {
 		if r, bad := terminalControl(l); bad {
@@ -214,6 +218,7 @@ func TestNoIndexedTextReachesTheTerminalAsControl(t *testing.T) {
 // replaced, GraphLume's marks become ESC and CR, and a mark or a rune cut
 // across two writes still arrives whole.
 func TestTermGuardExpandsOnlyItsOwnMarks(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	g := newTermGuard(&b)
 	in := ansiGreen + "ok" + ansiReset + " " + evilPath + "\r\n日本" + ansiClear + "x\n"

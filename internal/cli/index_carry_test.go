@@ -42,6 +42,7 @@ func callDetail(t *testing.T, root, caller, callee string) string {
 // a Go package with a syntax error, marks it, and a later full index of the
 // fixed tree proves it again without the mark.
 func TestFullIndexKeepsTheLastGoodProofOfAPackageThatStoppedParsing(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	files := map[string]string{
 		"go.mod": "module example.com/inc\n\ngo 1.22\n",

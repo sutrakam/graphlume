@@ -29,6 +29,7 @@ func committedMutationSeq(t *testing.T, root string) int64 {
 // memoised hub limits keyed by the run's mutation_seq, so a write that does
 // not move it leaves serve answering from the edges it loaded before.
 func TestSCIPImportAndPullMoveTheMutationSequence(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"package.json": `{"name":"proj"}`,

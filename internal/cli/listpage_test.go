@@ -36,6 +36,7 @@ func pagedJSON(t *testing.T, root string, args ...string) pagedDoc {
 // C-4: `db --json` on the private corpus was 304 KB. A page says how many rows exist and
 // where the next page starts, the way the MCP tables tool does.
 func TestDBJSONIsPaged(t *testing.T) {
+	parallelTest(t)
 	root := apidbFixture(t) // transactions, transaction_events, audit_log
 
 	first := pagedJSON(t, root, "db", "--json", "--limit", "2")
@@ -58,6 +59,7 @@ func TestDBJSONIsPaged(t *testing.T) {
 }
 
 func TestAPIJSONIsPagedAndAnEmptyPageIsAnArray(t *testing.T) {
+	parallelTest(t)
 	root := apidbFixture(t) // one endpoint
 	d := pagedJSON(t, root, "api", "--json", "--offset", "5")
 	if d.Endpoints == nil || len(d.Endpoints) != 0 || d.Total != 1 || d.Truncated {
@@ -70,6 +72,7 @@ func TestAPIJSONIsPagedAndAnEmptyPageIsAnArray(t *testing.T) {
 }
 
 func TestConfigJSONIsPagedAndKeepsItsTotals(t *testing.T) {
+	parallelTest(t)
 	root := writeFixture(t, map[string]string{".env": "A_ONE=1\nB_TWO=2\nC_THREE=3\n"})
 	out, err := run(t, root, "config", "--json", "--limit", "1")
 	if err != nil {

@@ -25,6 +25,7 @@ func trackedIndexDirRepo(t *testing.T) string {
 // TestRefuseTrackedIndexDir: a repository that commits .graphlume/ supplies
 // the files GraphLume writes there (pid files, logs, locks); it is refused.
 func TestRefuseTrackedIndexDir(t *testing.T) {
+	parallelTest(t)
 	root := trackedIndexDirRepo(t)
 	gitRun(t, root, "add", "-f", ".graphlume/reindex.lock.pid")
 	gitRun(t, root, "commit", "-q", "-m", "x")
@@ -35,6 +36,7 @@ func TestRefuseTrackedIndexDir(t *testing.T) {
 }
 
 func TestRefuseTrackedIndexDirAllowsUntracked(t *testing.T) {
+	parallelTest(t)
 	root := trackedIndexDirRepo(t)
 	if err := refuseTrackedIndexDir(root); err != nil {
 		t.Fatalf("untracked .graphlume refused: %v", err)
@@ -42,6 +44,7 @@ func TestRefuseTrackedIndexDirAllowsUntracked(t *testing.T) {
 }
 
 func TestRefuseTrackedIndexDirAllowsNonGit(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{".graphlume/reindex.lock.pid": "x"})
 	if err := refuseTrackedIndexDir(root); err != nil {
@@ -52,6 +55,7 @@ func TestRefuseTrackedIndexDirAllowsNonGit(t *testing.T) {
 // TestNameHolderRefusesLinkedPid: the pid sidecar is never written through a
 // link the repository planted in its place.
 func TestNameHolderRefusesLinkedPid(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	victim := filepath.Join(dir, "victim")
 	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
@@ -70,6 +74,7 @@ func TestNameHolderRefusesLinkedPid(t *testing.T) {
 // TestMarkPendingRefusesLink: reindex.pending is never written through a
 // link either.
 func TestMarkPendingRefusesLink(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	victim := filepath.Join(dir, "victim")
 	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {

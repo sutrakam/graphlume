@@ -11,6 +11,7 @@ import (
 // out nothing, so a fork's code never runs with the repository's token. It
 // needs read access only.
 func TestDCOWorkflowRunsNoPullRequestCode(t *testing.T) {
+	parallelTest(t)
 	raw := repoFile(t, ".github/workflows/dco.yml")
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {

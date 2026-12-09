@@ -40,6 +40,7 @@ func schemaOf(t *testing.T, dbPath string) map[string]string {
 // indexes and triggers aside while it loads. If the process dies there, status
 // and doctor must say so, and the next `index` must put everything back.
 func TestAnInterruptedFirstIndexIsReportedAndThenRepaired(t *testing.T) {
+	parallelTest(t)
 	root := seedMixedRepo(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -87,6 +88,7 @@ func TestAnInterruptedFirstIndexIsReportedAndThenRepaired(t *testing.T) {
 
 // TestAFirstIndexLeavesTheWholeSchema: the bulk load is invisible afterwards.
 func TestAFirstIndexLeavesTheWholeSchema(t *testing.T) {
+	parallelTest(t)
 	root := seedMixedRepo(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -105,6 +107,7 @@ func TestAFirstIndexLeavesTheWholeSchema(t *testing.T) {
 // index lock, the objects it set aside are its load, not one that died, and
 // status and doctor must not tell the user to repair it.
 func TestALoadInProgressIsNotReportedAsInterrupted(t *testing.T) {
+	parallelTest(t)
 	root := seedMixedRepo(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)

@@ -20,6 +20,7 @@ func writeJSONFixture(t *testing.T, dir, name, body string) string {
 }
 
 func TestReportSARIF(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	dir := t.TempDir()
 	m := writeJSONFixture(t, dir, "missed.json",
@@ -61,6 +62,7 @@ func TestReportSARIF(t *testing.T) {
 }
 
 func TestReportRequiresAnInput(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "report", "sarif"); err == nil {
 		t.Error("report sarif with no inputs succeeded")
@@ -71,6 +73,7 @@ func TestReportRequiresAnInput(t *testing.T) {
 }
 
 func TestReportRejectsMalformedJSON(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	bad := writeJSONFixture(t, t.TempDir(), "bad.json", `{"blindspots": [`)
 	_, err := run(t, root, "report", "sarif", "--blindspots", bad)
@@ -80,6 +83,7 @@ func TestReportRejectsMalformedJSON(t *testing.T) {
 }
 
 func TestReportPRToStdout(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	m := writeJSONFixture(t, t.TempDir(), "missed.json", `{"blindspots":[]}`)
 	out, err := run(t, root, "report", "pr", "--blindspots", m)
@@ -92,6 +96,7 @@ func TestReportPRToStdout(t *testing.T) {
 }
 
 func TestReportSARIFPathPrefix(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	dir := t.TempDir()
 	m := writeJSONFixture(t, dir, "missed.json",
@@ -106,6 +111,7 @@ func TestReportSARIFPathPrefix(t *testing.T) {
 }
 
 func TestReportArchNotDeclaredLoads(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	a := writeJSONFixture(t, t.TempDir(), "arch.json",
 		`{"architecture_declared":false,"violations":[],"crossings":[],"components":[],"note":"n"}`)
@@ -138,6 +144,7 @@ func FuzzReportLoad(f *testing.F) {
 }
 
 func TestReportRejectsWrongShape(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	dir := t.TempDir()
 	arch := writeJSONFixture(t, dir, "arch.json", `{"architecture_declared":true,"violations":[]}`)
@@ -157,6 +164,7 @@ func TestReportRejectsWrongShape(t *testing.T) {
 }
 
 func TestReportPRImpact(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	im := writeJSONFixture(t, t.TempDir(), "impact.json", `{
   "base_rev":"origin/main","head_rev":"HEAD","indexed_revision":"abc123",
@@ -177,6 +185,7 @@ func TestReportPRImpact(t *testing.T) {
 }
 
 func TestReportDeclaredArch(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	dir := t.TempDir()
 	a := writeJSONFixture(t, dir, "arch.json", `{"architecture_declared":true,"components":[],"crossings":[],

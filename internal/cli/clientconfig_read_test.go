@@ -13,6 +13,7 @@ import (
 // link to /dev/zero, install, clean and cleanup read it until memory ran out;
 // it is now refused as not a regular file.
 func TestReadClientConfigBoundsProjectFiles(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	path := filepath.Join(root, ".mcp.json")
 	if err := os.Symlink("/dev/zero", path); err != nil {

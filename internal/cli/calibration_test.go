@@ -8,6 +8,7 @@ import (
 )
 
 func TestCalibratedTiersFollowTheKey(t *testing.T) {
+	parallelTest(t)
 	cfg := config.Defaults()
 	if got := calibratedTiers(cfg); got != nil {
 		t.Fatalf("off: %v", got)

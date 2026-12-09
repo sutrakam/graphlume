@@ -26,6 +26,7 @@ func leakOutside(t *testing.T, root string) {
 // hooks, watch and auto-index run must refuse the same link, or a file outside
 // the repository becomes searchable.
 func TestIncrementalIndexNeverReadsThroughASymlinkOutOfTheRoot(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/edit\n\ngo 1.22\n",
@@ -52,6 +53,7 @@ func TestIncrementalIndexNeverReadsThroughASymlinkOutOfTheRoot(t *testing.T) {
 // The server's edit check re-indexes what changed before answering. A link
 // out of the root that appears between two questions must not be read.
 func TestEditCheckNeverReadsThroughASymlinkOutOfTheRoot(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, true)
 	leakOutside(t, root)
 	time.Sleep(checkFloor + 100*time.Millisecond)
@@ -68,6 +70,7 @@ func TestEditCheckNeverReadsThroughASymlinkOutOfTheRoot(t *testing.T) {
 // `watch` re-indexes the paths it sees change. A link out of the root saved
 // while watching must not be read.
 func TestWatchNeverReadsThroughASymlinkOutOfTheRoot(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

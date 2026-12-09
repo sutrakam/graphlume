@@ -10,6 +10,7 @@ import (
 // depends on: a stray line from a client must vanish, and every valid frame
 // around it must survive byte-for-byte and in order.
 func TestJSONLineFilterDropsOnlyMalformedLines(t *testing.T) {
+	parallelTest(t)
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize"}
 not json at all
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
@@ -40,6 +41,7 @@ not json at all
 // TestJSONLineFilterPreservesFraming. The SDK reads newline-delimited JSON, so
 // a filter that ate or added a newline would merge two frames into one.
 func TestJSONLineFilterPreservesFraming(t *testing.T) {
+	parallelTest(t)
 	in := "{\"a\":1}\n{\"b\":2}\n"
 	got, err := io.ReadAll(newJSONLineFilter(strings.NewReader(in), nil))
 	if err != nil {
@@ -53,6 +55,7 @@ func TestJSONLineFilterPreservesFraming(t *testing.T) {
 // TestJSONLineFilterHandlesAMissingFinalNewline. A client that closes without a
 // trailing newline must still have its last frame delivered.
 func TestJSONLineFilterHandlesAMissingFinalNewline(t *testing.T) {
+	parallelTest(t)
 	got, err := io.ReadAll(newJSONLineFilter(strings.NewReader(`{"a":1}`), nil))
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +66,7 @@ func TestJSONLineFilterHandlesAMissingFinalNewline(t *testing.T) {
 }
 
 func TestJSONLineFilterIsSafeOnHostileInput(t *testing.T) {
+	parallelTest(t)
 	for _, in := range []string{
 		strings.Repeat("{", 100000),
 		strings.Repeat("\n", 100000),

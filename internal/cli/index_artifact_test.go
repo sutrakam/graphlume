@@ -256,6 +256,7 @@ func readManifest(t *testing.T, dir string) indexManifest {
 }
 
 func TestIndexExportWritesManifestAndSnapshot(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	dir := exportTo(t, root)
@@ -306,6 +307,7 @@ func TestIndexExportWritesManifestAndSnapshot(t *testing.T) {
 }
 
 func TestIndexExportRefusesDirtyTreeUnlessAllowed(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	writeFiles(t, root, map[string]string{"shop.go": artifactFixtureSrc + "\nfunc Extra() {}\n"})
@@ -321,6 +323,7 @@ func TestIndexExportRefusesDirtyTreeUnlessAllowed(t *testing.T) {
 }
 
 func TestIndexExportRefusesAnIndexBuiltAtAnotherCommit(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	writeFiles(t, root, map[string]string{"more.go": "package shop\n"})
@@ -333,6 +336,7 @@ func TestIndexExportRefusesAnIndexBuiltAtAnotherCommit(t *testing.T) {
 }
 
 func TestIndexExportSnapshotIsConsistentWhileWriterRuns(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	// Hold a write transaction open on the live index: the snapshot must
@@ -361,6 +365,7 @@ func TestIndexExportSnapshotIsConsistentWhileWriterRuns(t *testing.T) {
 }
 
 func TestIndexPullInstallsAndAnswersFromADifferentCheckoutPath(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -449,6 +454,7 @@ func assertNoPathStored(t *testing.T, dbPath, needle string) {
 }
 
 func TestIndexPullRefusesWhatDoesNotMatchTheManifest(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -518,6 +524,7 @@ func hashFileOrFail(t *testing.T, p string) (string, int64, error) {
 }
 
 func TestIndexPullRefusesSchemaMismatchWithATypedError(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -565,6 +572,7 @@ func TestIndexPullRefusesSchemaMismatchWithATypedError(t *testing.T) {
 }
 
 func TestIndexPullRefusesPlantedTriggersAndBrokenGraphs(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -696,6 +704,7 @@ func TestIndexPullRefusesHostileZips(t *testing.T) {
 }
 
 func TestIndexPullKeepsAnExistingIndex(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -745,6 +754,7 @@ func TestIndexPullKeepsAnExistingIndex(t *testing.T) {
 }
 
 func TestIndexPullFallsBackToAnOlderCommit(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	oldSHA := headOf(t, root)
@@ -798,6 +808,7 @@ func TestIndexPullFallsBackToAnOlderCommit(t *testing.T) {
 }
 
 func TestIndexPullGHProblemsAreExplained(t *testing.T) {
+	skipUnlessSlow(t)
 	root := indexedRepo(t)
 	other := cloneOf(t, root)
 
@@ -845,6 +856,7 @@ func TestIndexPullGHProblemsAreExplained(t *testing.T) {
 }
 
 func TestOriginRepoParsesRemoteForms(t *testing.T) {
+	parallelTest(t)
 	for url, want := range map[string]string{
 		"https://github.com/acme/shop.git":          "acme/shop@github.com",
 		"https://github.com/acme/shop":              "acme/shop@github.com",
@@ -867,6 +879,7 @@ func TestOriginRepoParsesRemoteForms(t *testing.T) {
 // says it came from a successful push, schedule or manual run of this
 // repository's default branch, and its bytes are the bytes GitHub recorded.
 func TestPullFloorRefusesUntrustedRuns(t *testing.T) {
+	skipUnlessSlow(t)
 	root := indexedRepo(t)
 	other := cloneOf(t, root)
 	sha := headOf(t, root)
@@ -918,6 +931,7 @@ func TestPullFloorRefusesUntrustedRuns(t *testing.T) {
 }
 
 func TestIndexPullRecordsAnAttestedProofSource(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	t.Setenv("FAKE_GH_ATTEST", "ok")
 	root := indexedRepo(t)
@@ -942,6 +956,7 @@ func TestIndexPullRecordsAnAttestedProofSource(t *testing.T) {
 }
 
 func TestIndexPullRequiredAttestationRefusesAnUnattestedArtifact(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -957,6 +972,7 @@ func TestIndexPullRequiredAttestationRefusesAnUnattestedArtifact(t *testing.T) {
 }
 
 func TestIndexPullAutoAttestationContinuesAndSaysWhy(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -979,6 +995,7 @@ func TestIndexPullAutoAttestationContinuesAndSaysWhy(t *testing.T) {
 }
 
 func TestIndexPullRequiredAttestationNamesTheGHVersionItNeeds(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	t.Setenv("FAKE_GH_VERSION", "2.60.1")
 	root := indexedRepo(t)
@@ -992,6 +1009,7 @@ func TestIndexPullRequiredAttestationNamesTheGHVersionItNeeds(t *testing.T) {
 // GRAPHLUME_OFFLINE=1 forbids every download (internal/security), and the
 // pull commands download from GitHub. They refused nothing.
 func TestPullObeysTheDownloadRestriction(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	gh.serve(t, headOf(t, root), 7, zipOfExport(t, exportTo(t, root)), false)

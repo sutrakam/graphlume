@@ -77,6 +77,7 @@ func hashOf(line string) string {
 // before 1.0.1, --purge-args removes their arguments in place, keeps the file
 // owner-only, and the note is gone afterwards.
 func TestStatsPurgeArgsRewritesOldLogs(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	old := `{"time":"2026-11-12T09:00:00Z","transport":"mcp","tool":"context","arguments":{"task":"rotate-the-billing-key"},"duration_ms":4,"outcome":"ok","result_bytes":10}
@@ -147,6 +148,7 @@ const undeclaredNamesLog = `{"time":"2026-11-27T09:44:54Z","transport":"mcp","to
 // prints only names GraphLume declares, counts the rest under (unknown), and
 // says the file still holds them.
 func TestStatsNeverPrintsUndeclaredNames(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	if err := os.WriteFile(logPath, []byte(undeclaredNamesLog), 0o600); err != nil {
@@ -170,6 +172,7 @@ func TestStatsNeverPrintsUndeclaredNames(t *testing.T) {
 // the file. It now replaces those too, with the same (unknown), count and
 // salted hash a current server writes, and a second purge changes nothing.
 func TestStatsPurgeArgsScrubsUndeclaredNames(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	if err := os.WriteFile(logPath, []byte(undeclaredNamesLog), 0o600); err != nil {

@@ -90,6 +90,7 @@ func snapshotOf(t *testing.T, root string, mutate func(db *store.DB)) string {
 }
 
 func TestSnapshotPullRefusesStoredPathsOutsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	for _, bad := range []string{"../outside.go", "/etc/passwd", "./shop.go"} {
@@ -141,6 +142,7 @@ func assertNoSymbolSecret(t *testing.T, dbPath string) {
 }
 
 func TestIndexPullRedactsStoredSymbolText(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -160,6 +162,7 @@ func TestIndexPullRedactsStoredSymbolText(t *testing.T) {
 }
 
 func TestSnapshotPullRedactsStoredSymbolText(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	snap := snapshotOf(t, root, plantSymbolSecret)

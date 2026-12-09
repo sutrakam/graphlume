@@ -11,6 +11,7 @@ import (
 
 // TestDoctorLocksNamesTheHolder: "it seems stuck" starts with who holds what.
 func TestDoctorLocksNamesTheHolder(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 	db := projectIndexPath(dir)

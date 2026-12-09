@@ -71,6 +71,7 @@ func preToolUse(t *testing.T, root, tool string, input map[string]any) (a hookAn
 }
 
 func TestPreToolEndToEnd(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	a, ok := preToolUse(t, root, "Bash", map[string]any{"command": "go test ./...", "timeout": 5})
 	if !ok || !strings.HasSuffix(a.Hook.Input["command"].(string), " hook wrap -- go test ./...") || a.Hook.Decision != "" || a.Hook.Input["timeout"] != float64(5) {
@@ -126,6 +127,7 @@ func TestPreToolEndToEnd(t *testing.T) {
 // Line numbers from an index the file has moved on from would send the agent
 // to the wrong code.
 func TestPreToolDoesNotAnswerForAFileThatChanged(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	big := filepath.Join(root, "billing", "settle.go")
 	src, err := os.ReadFile(big)
@@ -155,6 +157,7 @@ func TestPreToolDoesNotAnswerForAFileThatChanged(t *testing.T) {
 
 // A caller whose line has moved is as wrong as a definition that has.
 func TestGrepIsNotAnsweredWhenACallerChanged(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	writeFiles(t, root, map[string]string{"billing/refund.go": "package billing\n\n// moved\n\n\nfunc RefundCard(amount int) error { return ChargeCard(-amount) }\n"})
 	if a, ok := preToolUse(t, root, "Grep", map[string]any{"pattern": "ChargeCard"}); ok {
@@ -163,6 +166,7 @@ func TestGrepIsNotAnsweredWhenACallerChanged(t *testing.T) {
 }
 
 func TestPreToolHonoursTheProjectsDenyRules(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	writeFiles(t, root, map[string]string{".claude/settings.json": `{"permissions":{"deny":["Bash(go test:*)"]}}`})
 	if a, ok := preToolUse(t, root, "Bash", map[string]any{"command": "go test ./..."}); ok {
@@ -191,6 +195,7 @@ func TestPreToolReadsTheRulesWhereverClaudeDoes(t *testing.T) {
 }
 
 func TestPreToolPassesWhateverItCannotRead(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	for _, in := range []string{"", "{", "[]", `{"tool_name":"Bash"}`, `{"tool_name":"Read","tool_input":{"file_path":"\u0000"}}`,
 		`{"tool_name":"Read","tool_input":{"file_path":"/dev/stdin"}}`, strings.Repeat("[", 100000)} {
@@ -207,6 +212,7 @@ func TestPreToolPassesWhateverItCannotRead(t *testing.T) {
 }
 
 func TestPreToolOutsideAProjectDoesNothing(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	root := NewRoot()
 	var out bytes.Buffer
@@ -251,6 +257,7 @@ func BenchmarkHookPreTool(b *testing.B) {
 }
 
 func TestPreToolFailsOpenQuicklyUnderWriteLock(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	db, err := openWritable(context.Background(), &Global{}, filepath.Join(root, IndexDir, IndexFile))
 	if err != nil {

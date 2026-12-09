@@ -133,6 +133,7 @@ func sha256Source(s string) string {
 // and parses as what it claims to be. Its header names the revision and the
 // confidence legend.
 func TestPortalExportSelfContained(t *testing.T) {
+	parallelTest(t)
 	root := portalExportFixture(t)
 	for _, c := range exportCases {
 		page := exportView(t, root, c, false)
@@ -299,6 +300,7 @@ func checkExportSVG(t *testing.T, name string, svg []byte) {
 // TestPortalExportDeterministic: the same index and flags write the same
 // bytes, every time and in every view.
 func TestPortalExportDeterministic(t *testing.T) {
+	parallelTest(t)
 	root := portalExportFixture(t)
 	for _, c := range exportCases {
 		for _, svg := range []bool{false, true} {
@@ -316,6 +318,7 @@ func TestPortalExportDeterministic(t *testing.T) {
 // named after a secret-bearing path reaches the file, the header counts what
 // was left out, and --at cannot name one.
 func TestPortalExportExcludesSecretPaths(t *testing.T) {
+	parallelTest(t)
 	root := portalExportFixture(t)
 
 	// The fixture really does reach the secret: the handler calls into it.
@@ -356,6 +359,7 @@ func TestPortalExportExcludesSecretPaths(t *testing.T) {
 }
 
 func TestPortalExportRefusesBadInput(t *testing.T) {
+	parallelTest(t)
 	root := portalExportFixture(t)
 	out := filepath.Join(t.TempDir(), "x.html")
 	for _, args := range [][]string{

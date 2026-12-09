@@ -12,6 +12,7 @@ import (
 // and a symlink that leads out are refused with an error that names the fix,
 // and the file outside is never printed.
 func TestOutlineRefusesFilesOutsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if r, err := filepath.EvalSymlinks(root); err == nil {
 		root = r

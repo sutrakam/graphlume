@@ -21,6 +21,7 @@ import (
 var notSnake = regexp.MustCompile(`"[A-Za-z0-9_]*[A-Z][A-Za-z0-9_]*":`)
 
 func TestCLIJSONKeysAreSnakeCase(t *testing.T) {
+	parallelTest(t)
 	q := queryFixture(t)
 	a := apidbFixture(t)
 	for _, tc := range []struct {
@@ -291,6 +292,7 @@ func TestEveryJSONCommandWritesSnakeCaseKeys(t *testing.T) {
 // TestIndexersInstallJSONKeys: the install document names every field of
 // the orchestrator's results in snake_case, an empty list included.
 func TestIndexersInstallJSONKeys(t *testing.T) {
+	parallelTest(t)
 	res := indexer.Results{
 		OutputDir: "/tmp/out",
 		Indexes: []indexer.Execution{{

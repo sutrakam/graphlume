@@ -24,6 +24,7 @@ import (
 // the tests found. Rendering reads only the three files, so the same inputs
 // give the same bytes.
 func TestActionCommentIncludesVerifyFindings(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	fixture := func(name string) string { return filepath.Join("testdata", "pr-comment", name) }
 	args := []string{"report", "pr",
@@ -298,6 +299,7 @@ func stripYAMLComments(s string) string {
 // security-events: write (and actions: read); and the Action reads its token
 // in one step, the sticky comment, which is skipped for a fork's pull request.
 func TestActionNeverUsesPullRequestTargetWithPRCheckout(t *testing.T) {
+	parallelTest(t)
 	// The checker itself: it must reject what it is here to reject.
 	bad := map[string]string{
 		"attest grants on a pull request": "on: pull_request\npermissions:\n  contents: read\n  id-token: write\n  attestations: write\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
@@ -359,6 +361,7 @@ func TestActionNeverUsesPullRequestTargetWithPRCheckout(t *testing.T) {
 // counts "symbols reached" and its confidence shares from those rows. Every
 // workflow that writes impact.json for `report pr` must ask for all of them.
 func TestImpactJSONForPRCommentIsUncapped(t *testing.T) {
+	parallelTest(t)
 	for _, src := range []string{"action.yml", ".github/workflows/graphlume-gate.yml", "docs/examples/graphlume-gate.yml"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", src))
 		if errors.Is(err, os.ErrNotExist) {
@@ -389,6 +392,7 @@ func TestImpactJSONForPRCommentIsUncapped(t *testing.T) {
 // private repositories without GitHub Enterprise Cloud cannot attest, and the
 // upload must still work there.
 func TestActionAttestsWhatItUploads(t *testing.T) {
+	parallelTest(t)
 	raw := repoFile(t, "action.yml")
 	for _, want := range []string{
 		"id: upload-index",

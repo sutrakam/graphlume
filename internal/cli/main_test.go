@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // detachedStarts records every command this package's code tried to start
@@ -136,6 +137,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	startDetached = recordDetached
+	historyWalkBudget = testHistoryWalkBudget
 	spawned, err := os.MkdirTemp("", "graphlume-cli-spawned-*")
 	if err != nil {
 		panic(err)
@@ -162,7 +164,13 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("HOME", home)
 	_ = os.Setenv("USERPROFILE", home)
+	started := time.Now()
 	code := m.Run()
+	if err := checkRunBudget(currentRunShape(), time.Since(started)); err != nil && code == 0 {
+		fmt.Fprintf(os.Stderr, "FAIL: %v\n", err)
+		code = 1
+	}
+	removeSharedBinaries()
 	_ = os.RemoveAll(home)
 	if exe, err := os.Executable(); err != nil {
 		fmt.Fprintf(os.Stderr, "FAIL: cannot check for enricher children of this test binary: %v\n", err)

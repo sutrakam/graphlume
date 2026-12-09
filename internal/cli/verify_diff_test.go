@@ -90,6 +90,7 @@ func (r verifyJSON) count(kind string) int {
 // proved that call, so the finding is a fact and verify exits 1. When the
 // caller's file changes too, it is not reported: it may have been updated.
 func TestVerifyCatchesBrokenExactCaller(t *testing.T) {
+	parallelTest(t)
 	root := verifyGitRepo(t)
 	writeFiles(t, root, map[string]string{
 		"store.go": "package m\n\nfunc Save(id string, n int) error { return nil }\n\nfunc Load(id string) string { return id }\n",
@@ -132,6 +133,7 @@ func TestVerifyCatchesBrokenExactCaller(t *testing.T) {
 // Save stays covered by that test, and Load is unchanged, so nothing is
 // reported as untested.
 func TestVerifyCatchesUnreachedTest(t *testing.T) {
+	parallelTest(t)
 	root := verifyGitRepo(t)
 	writeFiles(t, root, map[string]string{
 		"store.go":        "package m\n\nfunc Save(id string) error {\n\tif id == \"\" {\n\t\treturn nil\n\t}\n\treturn nil\n}\n\nfunc Load(id string) string { return id }\n",
@@ -174,6 +176,7 @@ func TestVerifyCatchesUnreachedTest(t *testing.T) {
 // did not read, and adds a key to a YAML file. Each is reported by name,
 // and no configuration value appears anywhere in the report.
 func TestVerifyDetectsNewDBWriteAndConfigKey(t *testing.T) {
+	parallelTest(t)
 	root := verifyGitRepo(t)
 	gitCommitAll(t, root, map[string]string{
 		"refund.go":      "package m\n\nimport \"database/sql\"\n\nfunc Refund(db *sql.DB) {\n\t_, _ = db.Exec(\"SELECT id FROM orders\")\n}\n",
@@ -283,6 +286,7 @@ func gitCommitAll(t *testing.T, root string, files map[string]string) {
 // Save's body changes; TestPlace reaches it through Place, a call edge, and
 // TestLoad only sits beside it, which is a weaker claim and its own command.
 func TestVerifyNamesTheTestsToRun(t *testing.T) {
+	parallelTest(t)
 	root := verifyGitRepo(t)
 	writeFiles(t, root, map[string]string{
 		"store.go": "package m\n\nfunc Save(id string) error {\n\t_ = id\n\treturn nil\n}\n\nfunc Load(id string) string { return id }\n",

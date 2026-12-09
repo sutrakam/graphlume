@@ -27,14 +27,20 @@ func run(t testing.TB, projectRoot string, args ...string) (stdout string, err e
 }
 
 // isolate gives each test its own project root and user-config home so tests
-// never read the developer's real ~/.config/graphlume.
+// never read the developer's real ~/.config/graphlume. A test marked by
+// parallelTest gets the root only: it cannot set the environment, and shares
+// TestMain's throwaway home with the other parallel tests.
 func isolate(t testing.TB) string {
 	t.Helper()
+	if inParallelTest(t) {
+		return t.TempDir()
+	}
 	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
 	return t.TempDir()
 }
 
 func TestInitCreatesIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 
 	out, err := run(t, root, "init")
@@ -60,6 +66,7 @@ func TestInitCreatesIndex(t *testing.T) {
 // beside it "Health". Both were "Index", two lines of one label that could
 // disagree.
 func TestStatusPrintsIndexOnce(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
 	if out, err := run(t, root, "init", "--index"); err != nil {
@@ -77,6 +84,7 @@ func TestStatusPrintsIndexOnce(t *testing.T) {
 // TestInitNeverClobbers: a second init keeps the index and says it is already
 // set up (people run it again to check their setup); only --force recreates it.
 func TestInitNeverClobbers(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -103,6 +111,7 @@ func TestInitNeverClobbers(t *testing.T) {
 }
 
 func TestStatusJSONIsMachineReadable(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -124,6 +133,7 @@ func TestStatusJSONIsMachineReadable(t *testing.T) {
 }
 
 func TestStatusOnMissingIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "status")
 	if err != nil {
@@ -135,6 +145,7 @@ func TestStatusOnMissingIndex(t *testing.T) {
 }
 
 func TestDoctorPassesOnFreshIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -155,6 +166,7 @@ func TestDoctorPassesOnFreshIndex(t *testing.T) {
 // A check that has only ever been observed passing is not evidence of
 // anything. This injects a real violation and requires doctor to catch it.
 func TestDoctorDetectsDanglingEdges(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -193,6 +205,7 @@ func TestDoctorDetectsDanglingEdges(t *testing.T) {
 // TestDoctorDetectsUnprovenExactEdge guards the product's central promise: an
 // edge may not claim compiler certainty unless a compiler produced it.
 func TestDoctorDetectsUnprovenExactEdge(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -242,6 +255,7 @@ func TestDoctorDetectsUnprovenExactEdge(t *testing.T) {
 }
 
 func TestVersionJSON(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "version", "--json")
 	if err != nil {
@@ -266,6 +280,7 @@ func TestUnknownProjectRootIsRejected(t *testing.T) {
 }
 
 func TestDoctorVacuum(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	initOut, err := run(t, root, "init")
 	if err != nil {
@@ -297,6 +312,7 @@ func seed(t *testing.T, db *store.DB, ctx context.Context) {
 }
 
 func TestStatusReportsStubbedImports(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
 		t.Fatal(err)

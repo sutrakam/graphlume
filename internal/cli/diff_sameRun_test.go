@@ -9,6 +9,7 @@ import (
 // run, with --to left to its default, says the default is that same run
 // instead of quoting an empty --to.
 func TestDiffFromTheCurrentRunNamesWhatToDefaultsTo(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod":  "module example.com/m\n\ngo 1.22\n",

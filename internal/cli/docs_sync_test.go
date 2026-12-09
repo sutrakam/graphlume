@@ -14,6 +14,7 @@ import (
 // workflow the repository ships, so the guide's YAML block must contain
 // docs/examples/graphlume-gate.yml verbatim.
 func TestGateWorkflowMatchesUserGuide(t *testing.T) {
+	parallelTest(t)
 	wf, err := os.ReadFile(filepath.Join("..", "..", "docs", "examples", "graphlume-gate.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +31,7 @@ func TestGateWorkflowMatchesUserGuide(t *testing.T) {
 // TestGateWorkflowCanFail: a gate whose steps end in `|| true` cannot fail,
 // and `impact` takes --base/--head rather than a file argument.
 func TestGateWorkflowCanFail(t *testing.T) {
+	parallelTest(t)
 	wf, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "graphlume-gate.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +84,7 @@ func stepBody(t *testing.T, text, name string) string {
 // steps, and the gate must never build the repository (that is what
 // --allow-repo-build authorises for Java).
 func TestGateWorkflowImportsCompilerFactsBeforeImpact(t *testing.T) {
+	parallelTest(t)
 	wf, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "graphlume-gate.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +135,7 @@ func TestGateWorkflowImportsCompilerFactsBeforeImpact(t *testing.T) {
 // Each of those is a fact stated somewhere else in the repository, so the page
 // is compared with where it is stated.
 func TestInstallationPageMatchesTheToolchainAndRelease(t *testing.T) {
+	parallelTest(t)
 	read := func(parts ...string) string {
 		t.Helper()
 		data, err := os.ReadFile(filepath.Join(append([]string{"..", ".."}, parts...)...))
@@ -217,6 +221,7 @@ func TestInstallationPageMatchesTheToolchainAndRelease(t *testing.T) {
 // in the user guide. prompt, handoff and snapshot were registered
 // and in --help, yet appeared in no reference page, and nothing noticed.
 func TestEveryCommandIsDocumented(t *testing.T) {
+	parallelTest(t)
 	heads := func(rel string) []string {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
@@ -266,6 +271,7 @@ func TestEveryCommandIsDocumented(t *testing.T) {
 // 0% for Markdown and YAML and about 58% for a Go package; a range nobody
 // measured is not a claim the help may make.
 func TestOutlineHelpPromisesNoUnmeasuredReduction(t *testing.T) {
+	parallelTest(t)
 	promise := regexp.MustCompile(`\d+\s*[-–]\s*\d+\s*%|up to \d+\s*%`)
 	for _, c := range NewRoot().Commands() {
 		if c.Name() != "outline" {
@@ -280,6 +286,7 @@ func TestOutlineHelpPromisesNoUnmeasuredReduction(t *testing.T) {
 }
 
 func TestNoModelDownloadClaims(t *testing.T) {
+	parallelTest(t)
 	files := []string{
 		"docs/USER_GUIDE.md",
 		".github/SECURITY.md",
@@ -309,6 +316,7 @@ func TestNoModelDownloadClaims(t *testing.T) {
 }
 
 func TestUserGuideInitFlagsMatchCLI(t *testing.T) {
+	parallelTest(t)
 	initCmd, _, err := NewRoot().Find([]string{"init"})
 	if err != nil {
 		t.Fatalf("find init: %v", err)
@@ -361,6 +369,7 @@ func TestUserGuideInitFlagsMatchCLI(t *testing.T) {
 }
 
 func TestInstallDocNamesCurrentVersion(t *testing.T) {
+	parallelTest(t)
 	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "getting-started", "installation.md"))
 	if err != nil {
 		t.Fatal(err)

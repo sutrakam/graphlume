@@ -6,6 +6,7 @@ import (
 )
 
 func TestAgentDeeplinks(t *testing.T) {
+	parallelTest(t)
 	root := "/path/to/project"
 	links := AgentDeeplinks(root)
 

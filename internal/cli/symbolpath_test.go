@@ -9,6 +9,7 @@ import (
 // --path. tests and owners refused the flag and only took the file:name form,
 // so the same question needed two spellings depending on the command.
 func TestTestsAndOwnersAcceptPath(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod":        "module example.com/sp\n\ngo 1.22\n",

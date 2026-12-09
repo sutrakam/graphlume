@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseMemoryLimit(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]int64{
 		"off": 0, "0": 0, "none": 0, "1048576": 1 << 20, "512MiB": 512 << 20, "1GiB": 1 << 30,
 		"500MB": 500_000_000, "64 KiB": 64 << 10, "2gb": 2_000_000_000,

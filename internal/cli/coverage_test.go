@@ -9,6 +9,7 @@ import (
 )
 
 func TestCoverageImportCmd(t *testing.T) {
+	parallelTest(t)
 	tmpDir := t.TempDir()
 	covFile := filepath.Join(tmpDir, "coverage.out")
 	covContent := `mode: set
@@ -38,6 +39,7 @@ example.com/shop/elsewhere/gone.go:1.1,3.2 2 1
 `
 
 func TestCoverageImportStoresPerSymbolCoverage(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	prof := filepath.Join(t.TempDir(), "cover.out")
 	if err := os.WriteFile(prof, []byte(paymentProfile), 0o600); err != nil {

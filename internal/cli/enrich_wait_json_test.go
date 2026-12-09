@@ -157,6 +157,7 @@ func TestEnrichWaitReplacedWithoutARecordedEnd(t *testing.T) {
 // An enricher records how the one before it ended, so a wait on that one
 // can still report it after the state file moved on.
 func TestEnrichRecordsTheEnrichmentItReplaced(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 	g := testGlobal(t, dir)

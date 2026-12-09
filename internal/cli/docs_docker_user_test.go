@@ -12,6 +12,7 @@ import (
 // Linux. Every `docker run` example that mounts the repository must therefore
 // pass --user, and the registry and catalog entries must pass it too.
 func TestDocsDockerExamplesHaveUser(t *testing.T) {
+	parallelTest(t)
 	const user = `--user "$(id -u):$(id -g)"`
 	root := filepath.Join("..", "..")
 	for _, rel := range []string{

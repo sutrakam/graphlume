@@ -11,6 +11,7 @@ import (
 // key, the registry and the network ledger, is private to its owner: created
 // 0700, and tightened to 0700 when an earlier build left it group-readable.
 func TestUserDirIs0700(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permission bits")
 	}

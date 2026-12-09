@@ -6,6 +6,7 @@ import (
 )
 
 func TestCLIPackCommand(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	// 1. Default XML pack

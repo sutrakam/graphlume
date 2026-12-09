@@ -85,6 +85,7 @@ func TestEnrichRecordsAFinishedRun(t *testing.T) {
 // TestASecondEnricherDoesNotStart: one at a time. The second asks the first
 // to run again and returns at once.
 func TestASecondEnricherDoesNotStart(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 	g := testGlobal(t, dir)
@@ -168,6 +169,7 @@ func TestStopRefusesAProcessThatIsNotAnEnricher(t *testing.T) {
 // TestABadEndingIsAnnouncedOnce: a failed enrichment is said on the next
 // command, once.
 func TestABadEndingIsAnnouncedOnce(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 	g := testGlobal(t, dir)
@@ -190,6 +192,7 @@ func TestABadEndingIsAnnouncedOnce(t *testing.T) {
 // TestStatusShowsEachIndexerWithItsDiagnostics: plain status shows the
 // per-indexer rows, without the indexers' own diagnostic output.
 func TestStatusShowsEachIndexerWithItsDiagnostics(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 	g := testGlobal(t, dir)

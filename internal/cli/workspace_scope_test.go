@@ -70,6 +70,7 @@ func indexedGoFiles(t *testing.T, root string) []string {
 // service and the library only it needs out, and keeps files that belong
 // to no member; a name from .graphlume.yml does the same.
 func TestSparseWorkspaceExcludesSiblingServices(t *testing.T) {
+	parallelTest(t)
 	root := goWorkMonorepo(t, map[string]string{
 		".graphlume.yml": "workspaces:\n  - name: orders\n    roots: [services/orders]\n",
 	})
@@ -98,6 +99,7 @@ func TestSparseWorkspaceExcludesSiblingServices(t *testing.T) {
 // a root outside the repository, and a repository with no workspace
 // manifests are each an error that says why, and nothing is indexed.
 func TestWorkspaceFlagRefusals(t *testing.T) {
+	parallelTest(t)
 	root := goWorkMonorepo(t, nil)
 	for ws, want := range map[string]string{
 		"nope":  "is not a directory of this repository",

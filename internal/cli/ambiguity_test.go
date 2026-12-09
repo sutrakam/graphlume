@@ -12,6 +12,7 @@ import (
 // does not state a count it did not read: the lookup stops at
 // targetLookupLimit, so a name that fills it has "at least" that many.
 func TestAnAmbiguousNameIsAnnouncedBeforeTheAnswer(t *testing.T) {
+	parallelTest(t)
 	hit := func(path string, line int) registry.SymbolHit {
 		return registry.SymbolHit{Name: "dispose", Kind: "method", FilePath: path, StartLine: line}
 	}
@@ -50,6 +51,7 @@ func TestAnAmbiguousNameIsAnnouncedBeforeTheAnswer(t *testing.T) {
 // unused one sorts first in the store, and the answer opened with it and "No
 // callers found" while the used one waited at the end of the list.
 func TestAnAmbiguousNameAnswersForTheMostReferencedDefinition(t *testing.T) {
+	parallelTest(t)
 	root := indexedFiles(t, map[string]string{
 		"a/unused.py": "def create_batch():\n    return 1\n",
 		"b/service.py": `def create_batch():

@@ -121,6 +121,7 @@ func liveWriter(t *testing.T, root string) *store.DB {
 // copying index.db raw: a transaction committed to the -wal file and not yet
 // checkpointed was missing from the snapshot.
 func TestSnapshotPackCapturesCommittedWALFrames(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	liveWriter(t, root)
@@ -300,6 +301,7 @@ func TestSnapshotPullNeverTouchesALiveWALIndex(t *testing.T) {
 // is kept unless --force; a pulled snapshot replaces it whole, with no -wal
 // from the old one paired with the new file.
 func TestSnapshotPullInstallsAVerifiedSnapshot(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	snap := packTo(t, root)
@@ -341,6 +343,7 @@ func TestSnapshotPullInstallsAVerifiedSnapshot(t *testing.T) {
 }
 
 func TestSnapshotPullRecordsPulledUnverified(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	snap := packTo(t, root)

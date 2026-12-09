@@ -79,6 +79,7 @@ func ask(t *testing.T, inv *devmcp.Invoker, tool, args string) (devmcp.CallResul
 // The agent's loop: ask, edit, ask again. The second answer comes from the
 // edited code and says which file it re-indexed to get there.
 func TestTheNextAnswerAfterAnEditIncludesIt(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, true)
 
 	_, p := ask(t, inv, "symbol", `{"name":"Beta"}`)
@@ -111,6 +112,7 @@ func TestTheNextAnswerAfterAnEditIncludesIt(t *testing.T) {
 // Nothing changed, nothing written: re-stamping the run on every check would
 // make every cache in the server reload for no change at all.
 func TestAnUnchangedTreeIsNotRewritten(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, true)
 	finished := func() int64 {
 		t.Helper()
@@ -141,6 +143,7 @@ func TestAnUnchangedTreeIsNotRewritten(t *testing.T) {
 // A git hook's pass holding the index is not waited out: the answer is given
 // as the index stands and says another update was running.
 func TestABusyIndexIsReportedNotWaitedFor(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, true)
 	lock, err := fs.TryLock(filepath.Join(root, IndexDir, "reindex.lock"))
 	if err != nil {
@@ -161,6 +164,7 @@ func TestABusyIndexIsReportedNotWaitedFor(t *testing.T) {
 // server: without CheckEdits there is no check and the caveat says edits are
 // invisible.
 func TestWithoutCheckEditsNothingIsChecked(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, false)
 	writeFiles(t, root, map[string]string{"b.go": "package edit\n\nfunc Beta() int { return 2 }\n"})
 	res, p := ask(t, inv, "symbol", `{"name":"Beta"}`)
@@ -173,6 +177,7 @@ func TestWithoutCheckEditsNothingIsChecked(t *testing.T) {
 }
 
 func TestACheckWritesTheRefreshStamp(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, true)
 	ask(t, inv, "symbol", `{"name":"Alpha"}`)
 	if _, err := readRefreshStamp(filepath.Join(root, IndexDir)); err != nil {
@@ -181,6 +186,7 @@ func TestACheckWritesTheRefreshStamp(t *testing.T) {
 }
 
 func TestEditCheckDefersDuringRebase(t *testing.T) {
+	parallelTest(t)
 	root, inv := editSession(t, true)
 	if err := os.MkdirAll(filepath.Join(root, ".git", "rebase-merge"), 0o750); err != nil {
 		t.Fatal(err)

@@ -93,6 +93,7 @@ func TestCleanCommandDryRun(t *testing.T) {
 }
 
 func TestUnmergeClientConfig(t *testing.T) {
+	parallelTest(t)
 	jsonConfig := []byte(`{
   "mcpServers": {
     "other-tool": {
@@ -127,6 +128,7 @@ func TestUnmergeClientConfig(t *testing.T) {
 }
 
 func TestCleanExplain(t *testing.T) {
+	parallelTest(t)
 	g := &Global{}
 	cmd := newCleanCmd(g)
 	cmd.SetArgs([]string{"--explain"})
@@ -142,6 +144,7 @@ func TestCleanExplain(t *testing.T) {
 }
 
 func TestCleanGuidanceStripping(t *testing.T) {
+	parallelTest(t)
 	projDir := t.TempDir()
 
 	// 1. File that only has guidance (AGENTS.md) should be deleted
@@ -185,6 +188,7 @@ func TestCleanGuidanceStripping(t *testing.T) {
 }
 
 func TestProjectCleanRefusesHomeRootAndNonProjects(t *testing.T) {
+	parallelTest(t)
 	home := t.TempDir()
 	proj := filepath.Join(home, "work", "svc")
 	if err := os.MkdirAll(filepath.Join(proj, ".git"), 0o750); err != nil {
@@ -211,6 +215,7 @@ func TestProjectCleanRefusesHomeRootAndNonProjects(t *testing.T) {
 }
 
 func TestGlobalAgentConfigsAreNeverProjectScoped(t *testing.T) {
+	parallelTest(t)
 	home := t.TempDir()
 	for _, c := range mcpClients(home, home) {
 		if isProjectScoped(c, home) && !strings.HasSuffix(c.Name, projectScopedSuffix) {
@@ -233,6 +238,7 @@ func TestGlobalAgentConfigsAreNeverProjectScoped(t *testing.T) {
 }
 
 func TestPackageManagerInstallsAreNotSelfRemoved(t *testing.T) {
+	parallelTest(t)
 	for path, want := range map[string]string{
 		"/opt/homebrew/Cellar/graphlume/1.4.0/bin/graphlume":    "Homebrew",
 		"/home/linuxbrew/.linuxbrew/bin/graphlume":              "Homebrew",
@@ -248,6 +254,7 @@ func TestPackageManagerInstallsAreNotSelfRemoved(t *testing.T) {
 }
 
 func TestWriteFileAtomicKeepsMode(t *testing.T) {
+	parallelTest(t)
 	p := filepath.Join(t.TempDir(), "cfg.json")
 	if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
@@ -281,6 +288,7 @@ func TestFullCleanRefusesWithoutATerminal(t *testing.T) {
 // A dry run changes nothing: not the hooks, not the global registry. Both must
 // survive the preview, which reports "would".
 func TestCleanDryRunKeepsHooksAndRegistry(t *testing.T) {
+	parallelTest(t)
 	home := t.TempDir()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".git", "hooks"), 0o750); err != nil {

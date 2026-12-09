@@ -39,6 +39,7 @@ func runWithStdin(t *testing.T, projectRoot, stdin string, args ...string) (stri
 // ---------------------------------------------------------------- tool
 
 func TestToolListNamesEveryToolWithItsProfileAndCost(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "tool", "list")
@@ -84,6 +85,7 @@ func TestToolListNamesEveryToolWithItsProfileAndCost(t *testing.T) {
 }
 
 func TestToolListRejectsAnUnknownProfile(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	if _, err := run(t, root, "tool", "list", "--profile", "everything"); err == nil {
 		t.Error("an unknown profile must be rejected")
@@ -91,6 +93,7 @@ func TestToolListRejectsAnUnknownProfile(t *testing.T) {
 }
 
 func TestToolDescribeShowsArgumentsRequiredFirst(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "tool", "describe", "trace")
 	if err != nil {
@@ -105,6 +108,7 @@ func TestToolDescribeShowsArgumentsRequiredFirst(t *testing.T) {
 
 // The feature in one assertion: the shell gets the answer an MCP client gets.
 func TestToolCallPrintsWhatAnMCPClientReceives(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "tool", "call", "callers", "name=Save")
@@ -132,6 +136,7 @@ var ageLine = regexp.MustCompile(`(?m)^.*\bago\b.*$`)
 func stripAge(s string) string { return ageLine.ReplaceAllString(s, "") }
 
 func TestToolCallJSONCarriesTextAndStructuredResult(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	raw, err := run(t, root, "--json", "tool", "call", "callers", "name=Save")
 	if err != nil {
@@ -163,6 +168,7 @@ func TestToolCallJSONCarriesTextAndStructuredResult(t *testing.T) {
 // A tool reporting failure must fail the command, so a script can branch on it,
 // and must not print a second "error:" under the tool's own explanation.
 func TestToolCallExitsNonZeroWhenTheToolReportsFailure(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "tool", "call", "callers", "name=")
 	if err == nil {
@@ -187,6 +193,7 @@ func asExitCode(err error, target **ExitCodeError) bool {
 
 // "Nothing found" is an answer. It must not fail the command.
 func TestToolCallNothingFoundIsNotAFailure(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "tool", "call", "symbol", "name=NoSuchSymbolAnywhere")
 	if err != nil {
@@ -195,6 +202,7 @@ func TestToolCallNothingFoundIsNotAFailure(t *testing.T) {
 }
 
 func TestToolCallUnknownToolSuggestsTheRightOne(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	_, err := run(t, root, "tool", "call", "caller", "name=Save")
 	if err == nil || !strings.Contains(err.Error(), "callers") {
@@ -208,6 +216,7 @@ func TestToolCallUnknownToolSuggestsTheRightOne(t *testing.T) {
 }
 
 func TestToolCallReadsArgumentsFromFilesAndStdin(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	diff := "diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"
 
@@ -234,6 +243,7 @@ func TestToolCallReadsArgumentsFromFilesAndStdin(t *testing.T) {
 }
 
 func TestParseToolArgTypes(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		in   string
 		key  string
@@ -274,6 +284,7 @@ func jsonEqual(a, b any) bool {
 }
 
 func TestToolCallWritesTheAuditLog(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	logPath := filepath.Join(t.TempDir(), "audit", "calls.jsonl")
 
@@ -318,6 +329,7 @@ func TestAuditLogEnvironmentVariableIsHonoured(t *testing.T) {
 // ---------------------------------------------------------------- dead-code
 
 func TestDeadCodeListsOnlyLikelyByDefault(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"app/app.go": `package app
@@ -490,6 +502,7 @@ func TestDeadCodeListsTestOnlyCodeSeparatelyAndOnlyWhenAsked(t *testing.T) {
 }
 
 func TestDeadCodeJSONCarriesTheTestOnlySectionOnlyWhenAsked(t *testing.T) {
+	parallelTest(t)
 	root := testOnlyProject(t)
 
 	type report struct {
@@ -563,6 +576,7 @@ func rowFor(out, name string) string {
 }
 
 func TestDeadCodeJSONIsTheReport(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	raw, err := run(t, root, "--json", "dead-code", "--all")
 	if err != nil {
@@ -590,6 +604,7 @@ func TestDeadCodeJSONIsTheReport(t *testing.T) {
 // ---------------------------------------------------------------- hotspots
 
 func TestHotspotsRanksFromGitHistory(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t)
 	out, err := run(t, root, "hotspots")
 	if err != nil {
@@ -613,6 +628,7 @@ func TestHotspotsRanksFromGitHistory(t *testing.T) {
 }
 
 func TestHotspotsWithoutARepositoryExplainsItself(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t) // indexed, but not a git repository
 	out, err := run(t, root, "hotspots")
 	if err != nil {
@@ -632,6 +648,7 @@ func TestHotspotsWithoutARepositoryExplainsItself(t *testing.T) {
 // A reviewer's question arrives as a range of commits, not as a symbol. The
 // tool must turn the range into the symbols it touched and what they reach.
 func TestAnalyzeChangeReadsACommitRange(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t) // four commits; the last touches svc/unrelated.go only
 	out, err := run(t, root, "tool", "call", "changes", "base=HEAD~1")
 	if err != nil {
@@ -659,6 +676,7 @@ func TestAnalyzeChangeReadsACommitRange(t *testing.T) {
 }
 
 func TestAnalyzeChangeExplainsWhatItCannotDo(t *testing.T) {
+	parallelTest(t)
 	// No repository: an answer saying so, not a failure.
 	plain := queryFixture(t)
 	out, err := run(t, plain, "tool", "call", "changes", "base=main")
@@ -688,6 +706,7 @@ func TestAnalyzeChangeExplainsWhatItCannotDo(t *testing.T) {
 // An agent choosing a reviewer needs a name. It must never be handed an
 // address: the answer goes into a model's context.
 func TestFindOwnersNamesPeopleAndNeverTheirAddresses(t *testing.T) {
+	parallelTest(t)
 	root := whoFixture(t) // Sam, Robin and Ash, each with an example.com address
 	raw, err := run(t, root, "--json", "tool", "call", "owners", "symbol=Save")
 	if err != nil {
@@ -713,6 +732,7 @@ func TestFindOwnersNamesPeopleAndNeverTheirAddresses(t *testing.T) {
 // ---------------------------------------------------------------- path, implementations, tests
 
 func TestPathShowsEachHopWithEvidence(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "path", "Settle", "Save")
 	if err != nil {
@@ -741,6 +761,7 @@ func TestPathShowsEachHopWithEvidence(t *testing.T) {
 }
 
 func TestImplementationsPrintsBothDirections(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "implementations", "Repo")
 	if err != nil {
@@ -757,6 +778,7 @@ func TestImplementationsPrintsBothDirections(t *testing.T) {
 }
 
 func TestTestsCommandReportsNoTestsAsAFinding(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	out, err := run(t, root, "tests", "Save")
 	if err != nil {
@@ -773,6 +795,7 @@ func TestTestsCommandReportsNoTestsAsAFinding(t *testing.T) {
 // ---------------------------------------------------------------- help layout and naming
 
 func TestEveryCommandHasAGroup(t *testing.T) {
+	parallelTest(t)
 	root := NewRoot()
 	placed, ungrouped := commandGroupOf(), ungroupedCommands()
 
@@ -806,6 +829,7 @@ func TestEveryCommandHasAGroup(t *testing.T) {
 var commandNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 func TestCommandNamesFollowTheConvention(t *testing.T) {
+	parallelTest(t)
 	var walk func(c *cobra.Command, path string)
 	walk = func(c *cobra.Command, path string) {
 		for _, sub := range c.Commands() {
@@ -878,6 +902,7 @@ func indexProject(t *testing.T, root string) {
 // Every agent tool should be reachable by a person too. This is the table that
 // documents the mapping, and the test that keeps it complete.
 func TestEveryAgentToolHasACommand(t *testing.T) {
+	parallelTest(t)
 	commandFor := map[string]string{
 		"context":         "context",
 		"overview":        "status",

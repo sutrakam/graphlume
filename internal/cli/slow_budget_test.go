@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // defaultTestBudgetSeconds is what one test may take in a default
@@ -64,6 +65,7 @@ func overBudgetTests(r io.Reader, budget float64) ([]string, error) {
 }
 
 func TestNoDefaultCLITestExceedsBudget(t *testing.T) {
+	parallelTest(t)
 	f, err := os.Open(filepath.Join("testdata", "gotest", "slow_default_run.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +96,7 @@ var slowEndToEndTests = map[string]string{
 }
 
 func TestSlowEndToEndTestsAreBehindTheSlowTag(t *testing.T) {
+	parallelTest(t)
 	for name, file := range slowEndToEndTests {
 		fset := token.NewFileSet()
 		af, err := parser.ParseFile(fset, file, nil, 0)
@@ -124,4 +127,61 @@ func TestSlowEndToEndTestsAreBehindTheSlowTag(t *testing.T) {
 			t.Errorf("%s not found in %s; update slowEndToEndTests", name, file)
 		}
 	}
+}
+
+// A default whole-package run over defaultRunBudget fails, naming the time;
+// a filtered, repeated, race, coverage or slow-tag run is not held to it.
+func TestDefaultRunBudgetFailsAnOverlongDefaultRun(t *testing.T) {
+	parallelTest(t)
+	def := runShape{}
+	if err := checkRunBudget(def, defaultRunBudget-time.Second); err != nil {
+		t.Errorf("a run inside the budget: %v", err)
+	}
+	err := checkRunBudget(def, defaultRunBudget+time.Second)
+	if err == nil || !strings.Contains(err.Error(), "5m1s") || !strings.Contains(err.Error(), "5m0s") {
+		t.Errorf("a default run over the budget: %v, want it named with the budget", err)
+	}
+	for _, shape := range []runShape{{filtered: true}, {repeated: true}, {race: true}, {cover: true}, {slow: true}} {
+		if err := checkRunBudget(shape, time.Hour); err != nil {
+			t.Errorf("%+v: %v, want no budget", shape, err)
+		}
+	}
+}
+
+// slowHelpers drive an end to end run: an index pull through a stand-in gh,
+// or install.sh over a laid-out release. Every test that reaches one runs
+// only under the slow tag, as the card's provision, pull and installer
+// tests do.
+var slowHelpers = []string{"installFakeGH", "runInstallSh", "installShReleaseFor"}
+
+func TestEndToEndHelpersRunOnlyUnderTheSlowTag(t *testing.T) {
+	s := loadTestSources(t)
+	for name, fn := range s.funcs {
+		if !strings.HasPrefix(name, "Test") || name == "TestMain" {
+			continue
+		}
+		for _, h := range slowHelpers {
+			if !s.reaches(fn, h) {
+				continue
+			}
+			if !callsSkipUnlessSlow(fn) {
+				t.Errorf("%s reaches %s, an end-to-end run, and does not call skipUnlessSlow(t)", name, h)
+			}
+			break
+		}
+	}
+}
+
+// callsSkipUnlessSlow reports whether fn's own body calls skipUnlessSlow.
+func callsSkipUnlessSlow(fn *ast.FuncDecl) bool {
+	called := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "skipUnlessSlow" {
+				called = true
+			}
+		}
+		return true
+	})
+	return called
 }

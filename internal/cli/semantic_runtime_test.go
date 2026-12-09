@@ -87,6 +87,7 @@ func TestSemanticOffWithABadCapSaysSoOnce(t *testing.T) {
 }
 
 func TestSemanticOffWithoutConsentIsSilent(t *testing.T) {
+	parallelTest(t)
 	w := &warnings{}
 	rt := newSemanticRuntime(config.SemanticConsent{}, t.TempDir(), w.add)
 	if m, _ := rt.Model(); m != nil {

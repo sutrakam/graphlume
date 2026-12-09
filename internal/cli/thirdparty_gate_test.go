@@ -8,6 +8,7 @@ import (
 )
 
 func TestLicenseIDsSplitsSPDXExpressions(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]string{
 		"MIT":                            "MIT",
 		"BSD-3-Clause AND MPL-2.0":       "BSD-3-Clause MPL-2.0",
@@ -25,6 +26,7 @@ func TestLicenseIDsSplitsSPDXExpressions(t *testing.T) {
 // The gate must fail on what it exists to catch: an injected module whose
 // licence is unknown, and one under a licence nobody decided to accept.
 func TestGateRejectsUnknownAndUnlistedLicences(t *testing.T) {
+	parallelTest(t)
 	mods := []moduleInfo{
 		{Path: "example.com/ok", Version: "v1.0.0", License: "Apache-2.0"},
 		{Path: "example.com/mpl", Version: "v1.0.0", License: "BSD-3-Clause AND MPL-2.0"},
@@ -47,6 +49,7 @@ func TestGateRejectsUnknownAndUnlistedLicences(t *testing.T) {
 }
 
 func TestSourceOfferNamesEveryMPLModule(t *testing.T) {
+	parallelTest(t)
 	mods := []moduleInfo{
 		{Path: "github.com/cyphar/filepath-securejoin", Version: "v0.6.1", License: "BSD-3-Clause AND MPL-2.0"},
 		{Path: "github.com/Example/Upper", Version: "v1.2.3", License: "MPL-2.0"},
@@ -72,6 +75,7 @@ func TestSourceOfferNamesEveryMPLModule(t *testing.T) {
 // The test binary is a real Go binary with build info: the inventory built
 // from its own deps passes, and one with a module removed names it.
 func TestBinaryDriftNamesAModuleTheInventoryLacks(t *testing.T) {
+	parallelTest(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +110,7 @@ func TestBinaryDriftNamesAModuleTheInventoryLacks(t *testing.T) {
 }
 
 func TestEveryNPMClosurePassesTheLicenceGate(t *testing.T) {
+	parallelTest(t)
 	mods := npmGateModules()
 	seen := map[string]bool{}
 	for _, m := range mods {

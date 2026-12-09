@@ -34,6 +34,7 @@ func releaseSums(t *testing.T, tag string) string {
 // scripts that render the channels; the offline pack (install.sh --full) and
 // the full container image are what remain of it.
 func TestOnlyOneEditionIsDistributed(t *testing.T) {
+	parallelTest(t)
 	for _, gone := range []string{
 		"packaging/homebrew/graphlume-full.rb",
 		"packaging/scoop/graphlume-full.json",
@@ -59,6 +60,7 @@ func TestOnlyOneEditionIsDistributed(t *testing.T) {
 
 // The Homebrew formula installs the .tar.xz archives.
 func TestHomebrewFormulaInstallsTheXzArchives(t *testing.T) {
+	parallelTest(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
@@ -88,6 +90,7 @@ func TestHomebrewFormulaInstallsTheXzArchives(t *testing.T) {
 // update-manifests.sh rewrites the one edition's manifests from SHA256SUMS
 // and needs no full-edition files.
 func TestUpdateManifestsRewritesThePackages(t *testing.T) {
+	parallelTest(t)
 	for _, tool := range []string{"bash", "jq"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("no %s", tool)
@@ -121,6 +124,7 @@ func TestUpdateManifestsRewritesThePackages(t *testing.T) {
 
 // The AUR package and the Nix sources name the .tar.xz archives.
 func TestAURAndNixNameTheXzArchives(t *testing.T) {
+	parallelTest(t)
 	sums := releaseSums(t, "v9.9.9")
 	if _, err := exec.LookPath("sh"); err == nil {
 		script, _ := filepath.Abs(filepath.Join("..", "..", "scripts", "release", "render-aur.sh"))
@@ -149,6 +153,7 @@ func TestAURAndNixNameTheXzArchives(t *testing.T) {
 
 // Every script that unpacks a macOS or Linux release archive reads .tar.xz.
 func TestReleaseScriptsReadTheXzArchives(t *testing.T) {
+	parallelTest(t)
 	for _, f := range []string{
 		"scripts/release/build-linux-packages.sh", "scripts/release/build-npm.sh",
 		"scripts/release/build-mcpb.sh", "scripts/release/sbom.sh",

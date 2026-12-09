@@ -12,6 +12,7 @@ import (
 )
 
 func TestPostToolRecordsFocusAndReads(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, IndexDir), 0o750); err != nil {
 		t.Fatal(err)
@@ -44,6 +45,7 @@ func TestPostToolRecordsFocusAndReads(t *testing.T) {
 // Outside a project, with bad input or no session, nothing is written and
 // nothing fails.
 func TestPostToolIsSilentOnAnythingElse(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	for _, in := range []string{``, `{`, `{"tool_name":"Read","cwd":"` + root + `"}`,
 		`{"session_id":"s","cwd":"` + root + `","tool_name":"Read","tool_input":{"file_path":"x"}}`} {

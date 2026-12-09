@@ -18,6 +18,7 @@ import (
 // stops between steps, releases the lock, and leaves the rest for the next
 // check, which finishes it once the command is done.
 func TestABackgroundReindexStepsAsideForAWaitingCommand(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod": "module example.com/edit\n\ngo 1.22\n",

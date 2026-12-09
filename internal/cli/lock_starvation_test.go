@@ -168,6 +168,7 @@ func TestAStuckHolderStillFailsTheWait(t *testing.T) {
 // ahead of a waiting command. It waits up to its own bound, then reports the
 // lock busy, as it does behind any holder; once nobody waits it takes it.
 func TestWritersStepAsideForAWaitingCommand(t *testing.T) {
+	parallelTest(t)
 	for _, prio := range []int{prioAgent, prioBackground, prioIdle} {
 		for _, fair := range []bool{false, true} {
 			lockPath := filepath.Join(t.TempDir(), "reindex.lock")

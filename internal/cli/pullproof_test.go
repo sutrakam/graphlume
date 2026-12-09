@@ -35,6 +35,7 @@ func goodRun() ghRun {
 // Every way the listing alone can show an artifact is not CI's build of this
 // repository's default branch is refused before a run is even fetched.
 func TestArtifactFloor(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		name string
 		edit func(a *ghArtifact)
@@ -66,6 +67,7 @@ func TestArtifactFloor(t *testing.T) {
 // The run is checked for what only the run knows: how it was triggered,
 // whether it succeeded, and which workflow file ran.
 func TestRunFloor(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		name     string
 		workflow string
@@ -103,6 +105,7 @@ func TestRunFloor(t *testing.T) {
 }
 
 func TestZipDigest(t *testing.T) {
+	parallelTest(t)
 	p := filepath.Join(t.TempDir(), "a.zip")
 	if err := os.WriteFile(p, []byte("payload"), 0o600); err != nil {
 		t.Fatal(err)
