@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const entry = `{"matcher": "Bash|Read|Grep|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]}`
+const entry = `{"matcher": "Bash|Read|Grep|Glob|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]}`
 
 const others = `{
   "permissions": {"allow": ["Bash(ls:*)"]},
@@ -168,7 +168,14 @@ func TestSetHookMCPReplacesTheCommandHook(t *testing.T) {
 	if len(hooks) != 1 || !hooks[0].MCP || !hooks[0].Ours() || hooks[0].Matcher != HookMatcher {
 		t.Fatalf("hooks = %+v, want only the mcp hook", hooks)
 	}
-	if post, _ := PostToolHooks(out); len(post) != 1 {
+	post, _ := PostToolHooks(out)
+	recorders := 0
+	for _, h := range post {
+		if h.OursPost() {
+			recorders++
+		}
+	}
+	if recorders != 1 {
 		t.Errorf("the post-tool recorder was lost or doubled: %+v", post)
 	}
 	if !bytes.Contains(out, []byte(`"${tool_input.file_path}"`)) || !bytes.Contains(out, []byte(`"server": "graphlume"`)) {

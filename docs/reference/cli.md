@@ -726,6 +726,18 @@ whole-file `Read` then goes through. Until the file has been read in full, a
 whole-file `Write` of it is refused, so a file seen only in part is not
 overwritten.
 
+With `hook_mode = "enrich"` in `.graphlume/pipeline.toml` (default `"deny"`), the
+hook denies nothing: a `Grep` for an indexed name, a `Glob` whose last part starts
+with one, and a whole-file `Read` of a long indexed file all run, with the
+definitions (and for a `Grep`, callers) added as context under a SOURCE EVIDENCE
+heading. Added context is cut at 4 KB, and the decision has a 2 s deadline, past
+which the call goes through untouched. On the 3rd, 6th, 12th, 24th ... search
+(`Grep`, `Glob`, or a read-only `grep`, `rg` or `find` in `Bash`) since the
+session's last GraphLume call, the added context opens with a reminder; a
+reminder is never sent alone. A `Read` of a file the index parsed only in part
+gets a PostToolUse note saying so. Reinstall the hook (`graphlume init --claude`)
+for the `Glob` matcher; an older entry keeps `Bash|Read|Grep|Write`.
+
 It decides no permission for a command it rewrites. Claude Code matches your
 permission rules against the *rewritten* command, so the hook reads the same
 rules and leaves a command alone whenever wrapping it would change what they
@@ -753,6 +765,17 @@ changes files, fetches, or shows a file: Claude Code checks those by name. Nor a
 Each decision adds a row to `.graphlume/hooks.db`: a SHA-256, a label and byte
 counts, never the command, the prompt or file contents. A row that cannot be
 written in a few milliseconds is dropped. Nothing is sent anywhere.
+
+### `hook freshness`
+
+What Claude Code's SessionStart hook runs, and its PostToolUse hook for `Bash`.
+It reads the event as JSON on standard input. At the start of a session, and
+after a `Bash` command with a `git commit`, `git merge` or `git rebase` in it, it
+prints one line when the index was built at a commit that is behind HEAD, or is
+not in HEAD's history (diverged), and nothing otherwise. It only reads the
+commit the index recorded and asks Git about it: it never starts an index,
+resolve or watch and writes nothing. It always exits 0. `init --claude` registers
+it; `init --claude --remove` takes it out.
 
 ### `hook post-tool`
 
