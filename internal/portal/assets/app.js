@@ -736,6 +736,54 @@ async function variantDefinitions(q) {
   return names.map((name, i) => ({ name, items: found[i].status === 'fulfilled' ? (found[i].value.items || []) : [] })).filter((v) => v.items.length);
 }
 
+/* similarNames is the section of a search that is not about the exact name:
+   definitions whose names start with the query, or, when none do, resemble it
+   (a typo, a substring). The tool pages them by offset; the button asks for
+   the next page and the section says plainly that these are candidates. */
+async function similarNames(q, exactNames) {
+  const ask = (match, offset) => call('symbol', { name: q, match, offset, limit: 25 });
+  let match = 'prefix';
+  let first = await ask(match, 0).catch(() => null);
+  if (!first || !(first.items || []).length) {
+    match = 'fuzzy';
+    first = await ask(match, 0).catch(() => null);
+  }
+  const notExact = (i) => !(exactNames.has(i.name) && i.name === q);
+  const firstItems = ((first && first.items) || []).filter(notExact);
+  if (!firstItems.length) return null;
+  const head = (cols) => h('thead', null, h('tr', null, ...cols.map((c) => h('th', { text: c }))));
+  const row = (i) => h('tr', null,
+    h('td', null, nameCell(i, i.path)),
+    h('td', null, h('span', { class: 'kindtag', text: kindWord(i.kind) })),
+    h('td', null, i.path ? fileLink(i.path, i.line) : ''));
+  const body = h('tbody', null, firstItems.map(row));
+  const status = h('p', { class: 'sub', role: 'status', 'aria-live': 'polite' });
+  let next = (first.page || {}).next_offset || 0;
+  const more = h('button', { class: 'btn quiet page-more', type: 'button', text: 'Show more names' });
+  more.hidden = !next;
+  more.addEventListener('click', async () => {
+    more.disabled = true;
+    status.textContent = '';
+    try {
+      const got = await ask(match, next);
+      if (got.failed) throw new Error(got.summary || 'The next names could not be read.');
+      body.append(...(got.items || []).filter(notExact).map(row));
+      next = (got.page || {}).next_offset || 0;
+      more.hidden = !next;
+    } catch (err) {
+      status.textContent = `The next names could not be loaded: ${err.message}`;
+    }
+    more.disabled = false;
+  });
+  return h('section', { class: 'section', id: 'similar-names' },
+    h('h2', { text: match === 'prefix' ? `Names starting with ${q}` : `Names resembling ${q}` }),
+    h('p', { class: 'sub', text: match === 'prefix'
+      ? 'Definitions whose names begin with what you typed, without regard to case.'
+      : 'No name begins with that. These are close in spelling: a prefix, a substring or a typo away. Candidates, not the name you asked for.' }),
+    h('div', { class: 'table-wrap' }, h('table', null, head(['Name', 'Kind', 'Where']), body)),
+    more, status);
+}
+
 function searchView({ q }) {
   const results = h('div', null, loading(`Searching for ${q}`));
   // A query with a slash or a dot and no space may be a file's path. Asking
@@ -774,6 +822,8 @@ function searchView({ q }) {
             i.path ? fileLink(i.path) : h('span', { class: 'name', text: i.name || '' }),
             i.why && h('span', { class: 'why', text: ' ' + i.why }))))));
       }
+      const similar = await similarNames(q, new Set(defs.map((i) => i.name || q)));
+      if (similar) out.push(similar);
       const variants = defs.length ? [] : await variantDefinitions(q);
       variants.forEach((v) => {
         out.push(h('section', { class: 'section' },
