@@ -8,30 +8,15 @@
 package builtin
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"sync"
-
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
 )
 
-var (
-	sumOnce sync.Once
-	sum     string
-)
-
 // Asset returns the model built into this binary when it is pin's asset:
-// the same name, size and SHA-256 (the hash is taken once). It is false for
-// a build without the model and for a pin the built-in bytes are not.
+// the same name and size. The bytes are hashed against the pin by
+// TestBuiltinModelDigest when the release is built, not at run time. It is
+// false for a build without the model and for a pin the built-in bytes are not.
 func Asset(pin semantic.Pin) ([]byte, bool) {
 	if len(asset) == 0 || pin.AssetName != assetName || int64(len(asset)) != pin.Size {
-		return nil, false
-	}
-	sumOnce.Do(func() {
-		s := sha256.Sum256(asset)
-		sum = hex.EncodeToString(s[:])
-	})
-	if sum != pin.SHA256 {
 		return nil, false
 	}
 	return asset, true

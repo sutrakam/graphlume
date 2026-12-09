@@ -161,12 +161,64 @@ func (g *Global) packSemantic(reg *registry.Registry, experimental bool) devctx.
 // searcher returns semantic search over reg's stored vectors with the
 // loaded model, or nil (an untyped nil, so callers can test it) when
 // semantic search is off for this process.
+//
+// The model is not read here: a server builds this at its handshake, and
+// decoding a model costs time and memory a session that never searches by
+// meaning should not pay. The searcher loads it on its first query, and a
+// model that cannot load answers with devctx.ErrSemanticUnavailable, which
+// every caller turns into the lexical result (the one diagnostic is warned
+// then).
 func (s *semanticRuntime) searcher(reg *registry.Registry) devctx.SemanticSearcher {
-	m, pin := s.Model()
-	if m == nil || reg == nil {
+	if s == nil || reg == nil || !s.consent.Enabled || s.consent.CapProblem() != "" {
 		return nil
 	}
-	return devctx.NewSemanticIndex(reg, m, pin.SHA256)
+	return &lazySearcher{rt: s, reg: reg}
+}
+
+// lazySearcher is a semantic searcher that loads the runtime's model on its
+// first query.
+type lazySearcher struct {
+	rt  *semanticRuntime
+	reg *registry.Registry
+
+	once  sync.Once
+	index *devctx.SemanticIndex
+}
+
+var _ devctx.TestInclusiveSearcher = (*lazySearcher)(nil)
+
+func (l *lazySearcher) open() (*devctx.SemanticIndex, error) {
+	l.once.Do(func() {
+		if m, pin := l.rt.Model(); m != nil {
+			l.index = devctx.NewSemanticIndex(l.reg, m, pin.SHA256)
+		}
+	})
+	if l.index == nil {
+		return nil, fmt.Errorf("%w: no model is loaded", devctx.ErrSemanticUnavailable)
+	}
+	return l.index, nil
+}
+
+// SemanticSearch implements devctx.SemanticSearcher.
+func (l *lazySearcher) SemanticSearch(ctx stdctx.Context, runID int64, query string, k int) ([]devctx.SemanticHit, error) {
+	x, err := l.open()
+	if err != nil {
+		return nil, err
+	}
+	return x.SemanticSearch(ctx, runID, query, k)
+}
+
+// IncludingTests implements devctx.TestInclusiveSearcher.
+func (l *lazySearcher) IncludingTests() devctx.SemanticSearcher { return lazyWithTests{l} }
+
+type lazyWithTests struct{ l *lazySearcher }
+
+func (w lazyWithTests) SemanticSearch(ctx stdctx.Context, runID int64, query string, k int) ([]devctx.SemanticHit, error) {
+	x, err := w.l.open()
+	if err != nil {
+		return nil, err
+	}
+	return x.IncludingTests().SemanticSearch(ctx, runID, query, k)
 }
 
 // options is EmbedRun's configuration for the loaded model, or false when
