@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/diffmini"
 	"github.com/satyendrakumarsingh/graphlume/internal/prune"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -1079,6 +1080,9 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			"Not found. The name must match exactly; use search for partial matches.")
 	}
 	s.attachRedirects(ctx, runID, resp)
+	if strings.EqualFold(strings.TrimSpace(args.Kind), string(model.KindField)) {
+		resp.captureReads = []string{config.CaptureFields}
+	}
 	return s.reply(ctx, req, resp)
 }
 
@@ -1459,6 +1463,7 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 		},
 		wholeExcerpt: true,
 	}
+	resp.captureReads = []string{config.CaptureFields}
 	return s.reply(ctx, req, resp)
 }
 

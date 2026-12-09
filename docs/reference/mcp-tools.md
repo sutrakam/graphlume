@@ -613,7 +613,7 @@ and no randomness is involved. Command: `graphlume communities`.
 
 ### `graph`
 
-Execute a guarded, read-only SQL query against the repository's code graph (tables: `symbols`, `edges`, `files`, `file_edges`, `file_symbols`, `references`, `http_routes`, `data_access`). `file_edges` holds the edges between files already summed, one row per `src_file_id`, `dst_file_id`, `kind` and `confidence` with the count `n`, and `file_symbols` each file's definition count `n`; group those by path to compare directories, which stays fast on a large index where grouping `edges` does not. Enables custom topological filtering and multi-hop queries without multi-roundtrip MCP calls.
+Execute a guarded, read-only SQL query against the repository's code graph (tables: `symbols`, `edges_v`, `files`, `file_edges`, `file_symbols`, `references`, `http_routes`, `data_access`). `edges_v` is the edges with `kind`, `confidence`, `source` and `evidence_file` by name; the `edges` table itself stores them as ids (`kind_id`, `source_id`, `evidence_file_id`), so a filter such as `WHERE kind = 'CALLS'` is written against `edges_v`. `file_edges` holds the edges between files already summed, one row per `src_file_id`, `dst_file_id`, `kind` and `confidence` with the count `n`, and `file_symbols` each file's definition count `n`; group those by path to compare directories, which stays fast on a large index where grouping `edges_v` does not. Enables custom topological filtering and multi-hop queries without multi-roundtrip MCP calls.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

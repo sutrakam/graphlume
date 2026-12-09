@@ -1,4 +1,11 @@
-// Package pointer is GraphLume's drop-in for github.com/mattn/go-pointer,
+// Copyright (c) 2019 Yasuhiro Matsumoto
+// Copyright 2026 The GraphLume Authors
+//
+// This file is a modified version of github.com/mattn/go-pointer v0.0.1 and
+// is distributed under that module's MIT License, whose full text is in the
+// LICENSE file beside it.
+
+// Package pointer is GraphLume's fork of github.com/mattn/go-pointer (MIT),
 // wired in through a replace directive in GraphLume's go.mod.
 //
 // The C tree-sitter binding hands C code an opaque handle in place of a Go

@@ -452,6 +452,25 @@ func Incremental(
 		parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
 	}
 
+	// A changed index.capture re-extracts every file, and is recorded on the
+	// run once no change is left to apply. See capture.go.
+	changes, recapture, err := reconcileCapture(ctx, reg, runID, walker, changes)
+	if err != nil {
+		return stats, err
+	}
+	if recapture {
+		defer func() {
+			if retErr != nil {
+				return
+			}
+			if n, err := reg.PendingChangeCount(ctx, runID); err != nil || n > 0 {
+				retErr = err
+				return
+			}
+			retErr = RecordCapture(ctx, reg, runID, walker)
+		}()
+	}
+
 	// Files whose event edges meet at a topic node a replaced or deleted file
 	// holds lose those edges with the node, and are read again so that they
 	// write them back (registry.EventEdgeFiles). They are not counted as

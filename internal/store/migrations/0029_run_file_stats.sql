@@ -1,4 +1,4 @@
--- 0025_run_file_stats: the run's binding figures, kept per file.
+-- 0029_run_file_stats: the run's binding figures, kept per file.
 --
 -- run_language_stats (0001) is the run summed by language, and one write to any
 -- file used to clear it, so the next answer paid a scan of every reference in

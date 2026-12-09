@@ -507,6 +507,11 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	if err != nil {
 		return fmt.Errorf("prepare discovery: %w", err)
 	}
+	// The run's rows are all extracted under this index.capture; answers that
+	// read a family it leaves out say so.
+	if err := pipeline.RecordCapture(ctx, reg, run.ID, walker); err != nil {
+		return err
+	}
 
 	// Plan the load from statistics that describe the index it is about to
 	// become, not the nearly empty one it is now. The expected size is the

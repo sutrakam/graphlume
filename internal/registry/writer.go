@@ -468,6 +468,12 @@ func (w *Writer) RollbackFile(ctx context.Context) error {
 	if _, err := w.tx.ExecContext(ctx, "RELEASE "+fileSavepoint); err != nil {
 		return w.fail(fmt.Errorf("registry: release file: %w", err))
 	}
+	// The rollback also undid any edge_kinds and edge_sources rows the file
+	// added, so the names this transaction knows are recorded again on next
+	// use (an insert that ignores a name already there).
+	if w.st != nil {
+		clear(w.st.knownNames)
+	}
 	w.failed = nil
 	w.fileFailed = true
 	return nil

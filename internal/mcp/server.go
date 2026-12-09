@@ -844,6 +844,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 			r.Notes = append(r.Notes, note)
 			r.pendingClause = clause
 		}
+		if note, clause := s.captureNote(ctx, r.IndexRevision, r.captureReads); note != "" {
+			r.Notes = append(r.Notes, note)
+			r.captureClause = clause
+		}
 	}
 	if r.Provenance == nil {
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)

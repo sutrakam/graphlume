@@ -1,4 +1,4 @@
--- 0024_symbols_run_stable_key: a stable key names one symbol in a run.
+-- 0026_symbols_run_stable_key: a stable key names one symbol in a run.
 --
 -- An incremental update keeps a changed file's symbols on their rows, ids
 -- included, and finds each by its key (registry/replace_inplace.go), so edges

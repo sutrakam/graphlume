@@ -131,3 +131,51 @@ func TestCaptureGroupOffIncremental(t *testing.T) {
 		})
 	}
 }
+
+// TestCaptureChangeReextractsEveryFile: index.capture changed between passes
+// re-extracts every file, not only the edited ones, so the index never mixes
+// files with and without a family; the run then records the new setting.
+func TestCaptureChangeReextractsEveryFile(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, map[string]string{"pkg/a.go": captureSrc, "web/account.ts": captureTS})
+	if _, all, err := h.reg.RunCapture(ctx, h.runID); err != nil || !all {
+		t.Fatalf("a run indexed without the setting records every family: all=%v err=%v", all, err)
+	}
+	count := func(q string) int {
+		var n int
+		if err := h.db.QueryRowContext(ctx, q, h.runID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	const fieldsQ = `SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'field'`
+	if count(fieldsQ) == 0 {
+		t.Fatal("fixture: no field symbols before the change")
+	}
+
+	cfg := config.Defaults()
+	cfg.Capture = []string{}
+	w, err := fs.NewWalker(h.root, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.walker = w
+	// One edited file, as a watcher reports it.
+	h.write("pkg/a.go", captureSrc+"\nfunc Other() {}\n")
+	if _, err := Incremental(ctx, h.reg, h.runID, w,
+		[]FileChange{{Path: "pkg/a.go", Kind: ChangeModified}}, IncrementalOptions{Resolve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(fieldsQ); n != 0 {
+		t.Errorf("%d field symbols remain after index.capture dropped fields; the unedited file kept its own", n)
+	}
+	kept, all, err := h.reg.RunCapture(ctx, h.runID)
+	if err != nil || all || len(kept) != 0 {
+		t.Errorf("RunCapture = %v, all=%v, err=%v; want the empty set recorded", kept, all, err)
+	}
+	// Recorded, the next pass leaves the unedited files alone.
+	changed, err := captureChanged(ctx, h.reg, h.runID, w)
+	if err != nil || changed {
+		t.Errorf("captureChanged after the pass = %v, %v", changed, err)
+	}
+}

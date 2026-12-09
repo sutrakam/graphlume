@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -870,6 +871,10 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 		}
 	}
 	eo.Matched = len(eo.Topics)
+	capNote, capClause := s.captureNote(ctx, runID, []string{config.CaptureIO})
+	if capNote != "" {
+		eo.Note = capNote + " " + eo.Note
+	}
 	if eo.Matched > eventsTextRows {
 		fmt.Fprintf(&b, "... and %d more topic(s); the structured result lists every one with its producers and consumers.\n", eo.Matched-eventsTextRows)
 	}
@@ -890,6 +895,9 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 			summary += fmt.Sprintf(" of %d", eo.Total)
 		}
 		summary += fmt.Sprintf(", with %d producing and %d consuming site(s), each with its file, line and confidence in the structured result.", producers, consumers)
+	}
+	if capNote != "" {
+		summary = leadIncomplete + " — " + capClause + ". " + summary + " " + capNote
 	}
 	st := s.indexStateFor(ctx, runID)
 	return st.result(summary, runID, status, b.String()), &reportOut{raw: res}, nil

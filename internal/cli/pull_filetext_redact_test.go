@@ -62,6 +62,17 @@ func secretTextRepo(t *testing.T) string {
 // setStoredText replaces a file's stored text as an indexer that did not
 // redact would have written it.
 func setStoredText(db *store.DB, path, text string) {
+	fileID := setIndexedText(db, path, text)
+	z, n, sum := store.EncodeFileBlob(text)
+	if _, err := db.ExecContext(context.Background(), `INSERT OR REPLACE INTO file_blobs (file_id, zstd, raw_len, sha256) VALUES (?,?,?,?)`,
+		fileID, z, n, sum); err != nil {
+		panic(err)
+	}
+}
+
+// setIndexedText replaces a file's files_fts row alone, leaving file_blobs as
+// it was, and returns the file's id.
+func setIndexedText(db *store.DB, path, text string) int64 {
 	ctx := context.Background()
 	var fileID, rowid int64
 	if err := db.QueryRowContext(ctx, `
@@ -76,11 +87,7 @@ func setStoredText(db *store.DB, path, text string) {
 		rowid, path, text, search.ExpandIdentifiers(text)); err != nil {
 		panic(err)
 	}
-	z, n, sum := store.EncodeFileBlob(text)
-	if _, err := db.ExecContext(ctx, `INSERT OR REPLACE INTO file_blobs (file_id, zstd, raw_len, sha256) VALUES (?,?,?,?)`,
-		fileID, z, n, sum); err != nil {
-		panic(err)
-	}
+	return fileID
 }
 
 // setDefinitionText indexes a definition's text as an indexer that did not
@@ -154,6 +161,17 @@ func assertNoFileTextSecret(t *testing.T, root string) {
 	if strings.Contains(env, pulledEnvValue) || !strings.Contains(env, "suppressed in full") {
 		t.Errorf("config/secrets.yaml's stored text was not suppressed:\n%s", env)
 	}
+	_ = db.Close()
+	assertIndexHoldsNoSecret(t, root)
+}
+
+// assertIndexHoldsNoSecret checks that no full-text row and no search finds
+// a file by a planted credential, and that the code is still found.
+func assertIndexHoldsNoSecret(t *testing.T, root string) {
+	t.Helper()
+	db, err := openReadOnly(context.Background(), filepath.Join(root, IndexDir, IndexFile))
+	must(t, err)
+	defer func() { _ = db.Close() }()
 	for _, phrase := range []string{pulledAWSKey, pulledGHToken, pulledEnvValue} {
 		if n := ftsMatches(t, db, "files_fts", phrase); n != 0 {
 			t.Errorf("files_fts still matches %q (%d rows)", phrase, n)
@@ -207,10 +225,56 @@ func TestSnapshotPullRedactsStoredFileText(t *testing.T) {
 	assertNoFileTextSecret(t, clone)
 }
 
+// files_fts and defs_fts are contentless, so a candidate can serve clean text
+// from file_blobs next to an index built from the unredacted text, where a
+// MATCH on a guessed credential tells that the file holds it. Pull indexes
+// every file again from the text it serves, so that index is not kept.
+func TestSnapshotPullRebuildsIndexFromStoredText(t *testing.T) {
+	skipWithoutGitOrSh(t)
+	root := secretTextRepo(t)
+	snap := snapshotOf(t, root, func(db *store.DB) {
+		setIndexedText(db, "shop.go", pulledShopText)
+		setIndexedText(db, "config/secrets.yaml", pulledEnvText)
+		setDefinitionText(db)
+	})
+	clone := cloneOf(t, root)
+	if out, err := run(t, clone, "snapshot", "pull", "--from", snap); err != nil {
+		t.Fatalf("pull: %v\n%s", err, out)
+	}
+	assertIndexHoldsNoSecret(t, clone)
+}
+
+// file_blobs records each text's SHA-256; a candidate whose text does not
+// match it is refused, not installed.
+func TestSnapshotPullRefusesTextNotMatchingItsDigest(t *testing.T) {
+	skipWithoutGitOrSh(t)
+	root := secretTextRepo(t)
+	snap := snapshotOf(t, root, func(db *store.DB) {
+		if _, err := db.ExecContext(context.Background(), `
+			UPDATE file_blobs SET sha256 = zeroblob(32)
+			 WHERE file_id = (SELECT id FROM files WHERE path = 'shop.go')`); err != nil {
+			panic(err)
+		}
+	})
+	clone := cloneOf(t, root)
+	out, err := run(t, clone, "snapshot", "pull", "--from", snap)
+	if err == nil {
+		t.Fatalf("pull installed a candidate whose stored text does not match its digest:\n%s", out)
+	}
+	if !strings.Contains(out+err.Error(), "SHA-256") {
+		t.Errorf("the refusal does not name the digest: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(clone, IndexDir, IndexFile)); err == nil {
+		t.Error("an index was installed")
+	}
+}
+
 // A candidate the local indexer wrote (its secrets file already suppressed) has
-// nothing to redact, so every row is installed as it came: the redaction
-// opens it for writing only when a row must change. The one row added is this
-// machine's stamp (index_stamp), written as the checked index is installed.
+// nothing to redact, so every stored row is installed as it came. Its
+// contentless full-text tables are rebuilt from that text
+// (TestSnapshotPullRebuildsIndexFromStoredText), so their shadow tables are
+// not compared. The one row added is this machine's stamp (index_stamp),
+// written as the checked index is installed.
 func TestSnapshotPullLeavesRedactedFileTextUntouched(t *testing.T) {
 	skipWithoutGitOrSh(t)
 	root := secretTextRepo(t)
@@ -226,7 +290,7 @@ func TestSnapshotPullLeavesRedactedFileTextUntouched(t *testing.T) {
 		t.Error("pull left a write-ahead log beside the installed index")
 	}
 	if got := rowDigest(t, installed); got != want {
-		t.Error("pull rewrote a candidate that had nothing to redact")
+		t.Error("pull rewrote stored rows of a candidate that had nothing to redact")
 	}
 	// The fixture exercises each redaction a stored text can carry:
 	// a masked configuration value, a credential and a suppressed file.
@@ -242,7 +306,7 @@ func TestSnapshotPullLeavesRedactedFileTextUntouched(t *testing.T) {
 }
 
 // rowDigest hashes every row of every table of the database at path, except
-// the machine stamp, in a fixed order.
+// the machine stamp and the full-text tables' shadow tables, in a fixed order.
 func rowDigest(t *testing.T, path string) string {
 	t.Helper()
 	ctx := context.Background()
@@ -251,6 +315,7 @@ func rowDigest(t *testing.T, path string) string {
 	defer func() { _ = db.Close() }()
 	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master
 		WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'index_stamp' AND sql NOT LIKE 'CREATE VIRTUAL%'
+		  AND (name = 'files_fts_map' OR (name NOT LIKE 'files\_fts\_%' ESCAPE '\' AND name NOT LIKE 'defs\_fts\_%' ESCAPE '\'))
 		ORDER BY name`)
 	must(t, err)
 	var tables []string

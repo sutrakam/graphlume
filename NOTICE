@@ -31,6 +31,12 @@ This product depends on, but does not redistribute source from, the following:
   github.com/klauspost/compress         BSD-3-Clause
   go.opentelemetry.io/otel              Apache-2.0
 
+The cgo builds include a modified copy of github.com/mattn/go-pointer v0.0.1
+(internal/thirdparty/gopointer), Copyright (c) 2019 Yasuhiro Matsumoto,
+distributed under the MIT License; its full text is in
+internal/thirdparty/gopointer/LICENSE and in each cgo release archive's
+licence inventory (THIRD_PARTY.md).
+
 Compiler-backed indexers (scip-java, scip-typescript, scip-python, scip-go,
 scip-clang) are optionally downloaded at runtime at the user's explicit
 direction. They are not bundled with or redistributed by this project. Their

@@ -1272,21 +1272,24 @@ func checkpointRedactedCandidate(ctx context.Context, db *store.DB) error {
 // security.RedactFile on files.path and the text, which suppresses a
 // secret-bearing file such as .env whole and masks credentials line by line
 // elsewhere, with the expanded identifiers recomputed from the result. The
-// text is read from and written to file_blobs, and the definition rows of a
-// rewritten file are rebuilt from its new text. As for symbol text, the scan is read-only and the
-// candidate is opened for writing only when a file's text must change.
+// text is read from file_blobs and checked against its recorded SHA-256.
+// files_fts and defs_fts are contentless, so a candidate's index could have
+// been built from text other than what file_blobs serves (a credential a
+// MATCH would still find); both are rebuilt from the redacted text of every
+// file (registry.RebuildStoredFileText), not only of the files whose text
+// changed.
 func redactCandidateFileText(ctx context.Context, path string) error {
-	var changes []registry.StoredFileText
+	var texts []registry.StoredFileText
 	err := func() error {
 		db, err := openReadOnly(ctx, path)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = db.Close() }()
-		changes, err = registry.New(db).StoredFileTextChanges(ctx, redactStoredFileText)
+		texts, err = registry.New(db).StoredFileTexts(ctx, redactStoredFileText)
 		return err
 	}()
-	if err != nil || len(changes) == 0 {
+	if err != nil {
 		return err
 	}
 
@@ -1295,7 +1298,7 @@ func redactCandidateFileText(ctx context.Context, path string) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if err := registry.New(db).RewriteStoredFileText(ctx, changes); err != nil {
+	if err := registry.New(db).RebuildStoredFileText(ctx, texts); err != nil {
 		return err
 	}
 	return checkpointRedactedCandidate(ctx, db)

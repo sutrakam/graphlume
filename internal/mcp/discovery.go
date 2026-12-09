@@ -27,6 +27,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 
@@ -345,6 +346,7 @@ func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, arg
 				"exact statement executes as written is not something a static read can "+
 				"establish.", uncertain))
 	}
+	resp.captureReads = []string{config.CaptureIO}
 	return s.reply(ctx, req, resp)
 }
 

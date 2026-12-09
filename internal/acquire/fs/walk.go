@@ -408,6 +408,24 @@ func (w *Walker) MaxFileSize() int64 { return w.maxFileSize }
 // edges (config.CaptureFields, config.CaptureIO).
 func (w *Walker) Captures(group string) bool { return w.capture.CaptureEnabled(group) }
 
+// CaptureSet is index.capture as a run records it: all when every family is
+// kept (the setting unset), and the kept families otherwise.
+func (w *Walker) CaptureSet() (kept []string, all bool) {
+	if w.capture.Capture == nil {
+		return nil, true
+	}
+	kept = []string{}
+	for _, g := range config.CaptureGroups {
+		if w.capture.CaptureEnabled(g) {
+			kept = append(kept, g)
+		}
+	}
+	if len(kept) == len(config.CaptureGroups) {
+		return nil, true
+	}
+	return kept, false
+}
+
 // Walk discovers every indexable file beneath the root.
 //
 // The returned slice is sorted by Path and includes skipped files, so callers

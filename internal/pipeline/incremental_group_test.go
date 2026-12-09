@@ -97,3 +97,35 @@ func TestCSharpNamespaceIsOneGroup(t *testing.T) {
 		t.Errorf("x/D.cs declares Shop.Billing, but the group rule chose it: %v", group)
 	}
 }
+
+// TestCSharpGroupReadsOnlyFilesNamingTheNamespace: choosing a namespace group
+// reads the stored text only of C# files whose index holds every word of the
+// namespace, not of every C# file in the run. x/E.cs declares another
+// namespace and its stored text is made unreadable: reading it would fail
+// the pass.
+func TestCSharpGroupReadsOnlyFilesNamingTheNamespace(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		"x/A.cs": "namespace Shop.Orders\n{\n  class A { void Run() { B.Make(); } }\n}\n",
+		"y/C.cs": "namespace Shop\n{\n  namespace Orders\n  {\n    class C { void Go() {} }\n  }\n}\n",
+		"x/D.cs": "namespace Shop.Billing\n{\n  class D { void Idle() {} }\n}\n",
+		"x/E.cs": "namespace Warehouse.Stock\n{\n  class E { void Count() {} }\n}\n",
+	})
+	h.resolveAll()
+	if _, err := h.db.ExecContext(context.Background(), `
+		UPDATE file_blobs SET zstd = x'00' WHERE file_id IN (
+		  SELECT id FROM files WHERE index_run_id = ? AND path = 'x/E.cs')`, h.runID); err != nil {
+		t.Fatal(err)
+	}
+	h.write("z/B.cs", "namespace Shop.Orders\n{\n  class B { public static void Make() {} }\n}\n")
+	group := h.syncTraced(EngineV1)["group"]
+	for _, p := range []string{"x/A.cs", "y/C.cs"} {
+		if !slices.Contains(group, p) {
+			t.Errorf("%s declares namespace Shop.Orders like the added B.cs, but the group rule chose %v", p, group)
+		}
+	}
+	for _, p := range []string{"x/D.cs", "x/E.cs"} {
+		if slices.Contains(group, p) {
+			t.Errorf("%s declares another namespace, but the group rule chose it: %v", p, group)
+		}
+	}
+}

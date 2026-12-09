@@ -1,4 +1,4 @@
--- 0025_code_tokenizer: the full-text tables index code words, not stems.
+-- 0027_code_tokenizer: the full-text tables index code words, not stems.
 --
 -- Porter stemming folded parser, parsing and parse into one word, which in
 -- code name different things, and cost exact-name matches. Both tables are

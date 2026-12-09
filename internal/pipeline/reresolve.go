@@ -795,11 +795,33 @@ func groupSelection(
 			importKeys[strings.ToLower(name)] = struct{}{}
 		}
 	}
+	// Only a file whose index holds every segment of a namespace can declare
+	// it, so the stored text (a decode per file) is read for those alone and
+	// not for every C# file of the run.
+	var holding map[int64]struct{}
+	if len(namespaces) > 0 {
+		sets := make([][]string, 0, len(namespaces))
+		for g := range namespaces {
+			sets = append(sets, strings.Split(strings.TrimPrefix(g, "namespace:"), "."))
+		}
+		ids, ok, err := reg.FilesHoldingWords(ctx, runID, sets)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			holding = ids
+		}
+	}
 	var ids []int64
 	for _, f := range files {
 		if specs.GroupsByNamespace(f.Path) {
 			if len(namespaces) == 0 {
 				continue
+			}
+			if holding != nil {
+				if _, may := holding[f.ID]; !may {
+					continue
+				}
 			}
 			text, ok, err := reg.FileText(ctx, runID, f.Path)
 			if err != nil {

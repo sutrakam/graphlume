@@ -113,11 +113,54 @@ func goCommandEnv() []string {
 	return env
 }
 
-// linkedModulesFormat prints one "path version" line per linked module. A
-// module replaced by a directory in this tree (a replace with no version,
-// such as internal/thirdparty/gopointer) is GraphLume's own source and is
-// left out.
-const linkedModulesFormat = "{{with .Module}}{{if not .Main}}{{if not (and .Replace (not .Replace.Version))}}{{.Path}} {{.Version}}{{end}}{{end}}{{end}}"
+// linkedModulesFormat prints one "path version" line per linked module, and
+// for a module replaced by a directory in this tree (a replace with no
+// version) that directory as a third field: "path version dir".
+const linkedModulesFormat = "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{if and .Replace (not .Replace.Version)}} {{.Replace.Path}}{{end}}{{end}}{{end}}"
+
+// inTreeFork is a third-party module go.mod replaces with a directory in this
+// tree: GraphLume's fork of it, still under the upstream's licence, whose
+// notice the directory's LICENSE file carries.
+type inTreeFork struct {
+	Dir     string // the replace directive's directory, as go.mod spells it
+	License string // the upstream's SPDX licence
+}
+
+// inTreeForks is every in-tree fork the inventory accepts. A fork stays in
+// the inventory under its upstream path, the version go.mod requires and the
+// upstream licence; a directory replacement not named here fails listing and
+// the release gate, so a new fork cannot leave the inventory unchecked.
+var inTreeForks = map[string]inTreeFork{
+	"github.com/mattn/go-pointer": {Dir: "./internal/thirdparty/gopointer", License: "MIT"},
+}
+
+// parseLinkedModules reads linkedModulesFormat's output into path → version.
+func parseLinkedModules(out string) (map[string]string, error) {
+	mods := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		if len(f) > 2 {
+			if fork, ok := inTreeForks[f[0]]; !ok || fork.Dir != f[2] {
+				return nil, fmt.Errorf("go.mod replaces %s with the directory %s, which is not a known in-tree fork: add it to inTreeForks with its upstream licence", f[0], f[2])
+			}
+		}
+		mods[f[0]] = f[1]
+	}
+	return mods, nil
+}
+
+// applyInTreeForkLicences sets each in-tree fork's licence to its upstream's:
+// the fork's source is not in the module cache the detection reads.
+func applyInTreeForkLicences(mods []moduleInfo) {
+	for i := range mods {
+		if fork, ok := inTreeForks[mods[i].Path]; ok {
+			mods[i].License = fork.License
+		}
+	}
+}
 
 // linkedModules lists the modules whose packages ./cmd/graphlume links for
 // one target: exactly the `dep` lines `go version -m` prints for that
@@ -139,14 +182,7 @@ func linkedModules(ctx context.Context, root string, t releaseTarget) (map[strin
 	if err != nil {
 		return nil, fmt.Errorf("go list -deps for %s: %w: %s", t, err, strings.TrimSpace(stderr.String()))
 	}
-	mods := map[string]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		path, ver, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if ok && path != "" {
-			mods[path] = ver
-		}
-	}
-	return mods, nil
+	return parseLinkedModules(string(out))
 }
 
 // listShippedModules returns every module linked into at least one release
@@ -317,6 +353,7 @@ func detectModuleLicenses(ctx context.Context, root string, mods []moduleInfo) {
 			mods[i].License = rs[i].License
 		}
 	}
+	applyInTreeForkLicences(mods)
 }
 
 // inventoryRows reduces an inventory to its module, version, direct and

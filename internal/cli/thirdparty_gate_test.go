@@ -121,16 +121,20 @@ func TestEveryNPMClosurePassesTheLicenceGate(t *testing.T) {
 	}
 }
 
-// A module replaced by a directory in this tree (internal/thirdparty) is
-// GraphLume's own source: a built binary records it as "(devel)", and it is
-// neither third-party drift nor a row in the inventory.
-func TestInTreeReplacementIsNotThirdParty(t *testing.T) {
+// A module replaced by a directory in this tree (internal/thirdparty) is a
+// fork of third-party code, so it stays in the inventory under its upstream
+// path, required version and licence. Only the forks inTreeForks names are
+// accepted: any other directory replacement is drift the gate reports.
+func TestInTreeForksStayInTheInventory(t *testing.T) {
+	fork := &debug.Module{Path: "github.com/mattn/go-pointer", Version: "v0.0.1",
+		Replace: &debug.Module{Path: "./internal/thirdparty/gopointer", Version: "(devel)"}}
 	cases := []struct {
 		d    *debug.Module
 		want bool
 	}{
-		{&debug.Module{Path: "github.com/mattn/go-pointer", Version: "v0.0.1",
-			Replace: &debug.Module{Path: "./internal/thirdparty/gopointer", Version: "(devel)"}}, true},
+		{fork, true},
+		{&debug.Module{Path: "example.com/a", Version: "v1.0.0",
+			Replace: &debug.Module{Path: "./internal/thirdparty/a", Version: "(devel)"}}, false},
 		{&debug.Module{Path: "example.com/a", Version: "v1.0.0"}, false},
 		{&debug.Module{Path: "example.com/a", Version: "v1.0.0",
 			Replace: &debug.Module{Path: "example.com/fork", Version: "v1.0.1"}}, false},
@@ -140,7 +144,39 @@ func TestInTreeReplacementIsNotThirdParty(t *testing.T) {
 			t.Errorf("inTreeReplacement(%s => %v) = %v, want %v", c.d.Path, c.d.Replace, got, c.want)
 		}
 	}
-	if !strings.Contains(linkedModulesFormat, "not .Replace.Version") {
-		t.Errorf("linkedModulesFormat %q does not skip directory replacements", linkedModulesFormat)
+	if got := binaryDriftOf([]*debug.Module{fork}, nil); len(got) != 1 || !strings.Contains(got[0], "github.com/mattn/go-pointer v0.0.1") {
+		t.Errorf("an in-tree fork the inventory does not list is not reported: %q", got)
+	}
+	if got := binaryDriftOf([]*debug.Module{fork}, []moduleInfo{{Path: "github.com/mattn/go-pointer", Version: "v0.0.1"}}); len(got) != 0 {
+		t.Errorf("a listed in-tree fork is reported: %q", got)
+	}
+	unlisted := &debug.Module{Path: "example.com/a", Version: "v1.0.0",
+		Replace: &debug.Module{Path: "./internal/thirdparty/a", Version: "(devel)"}}
+	if got := binaryDriftOf([]*debug.Module{unlisted}, []moduleInfo{{Path: "example.com/a", Version: "v1.0.0"}}); len(got) != 1 {
+		t.Errorf("a directory replacement outside inTreeForks is not reported: %q", got)
+	}
+
+	if _, err := parseLinkedModules("github.com/mattn/go-pointer v0.0.1 ./internal/thirdparty/gopointer\nexample.com/b v1.2.3\n"); err != nil {
+		t.Errorf("a known in-tree fork is refused: %v", err)
+	}
+	if _, err := parseLinkedModules("example.com/a v1.0.0 ./internal/thirdparty/a\n"); err == nil {
+		t.Error("a directory replacement outside inTreeForks is accepted")
+	}
+	mods := []moduleInfo{{Path: "github.com/mattn/go-pointer", Version: "v0.0.1"}}
+	applyInTreeForkLicences(mods)
+	if mods[0].License != "MIT" {
+		t.Errorf("the in-tree fork's licence is %q, want MIT", mods[0].License)
+	}
+	if _, err := os.Stat("../thirdparty/gopointer/LICENSE"); err != nil {
+		t.Errorf("the in-tree fork does not carry its upstream licence: %v", err)
+	}
+	for _, f := range []string{"../../THIRD_PARTY.md", "../../NOTICE"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "github.com/mattn/go-pointer") {
+			t.Errorf("%s does not list the in-tree fork github.com/mattn/go-pointer", f)
+		}
 	}
 }

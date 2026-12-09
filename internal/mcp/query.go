@@ -93,5 +93,6 @@ func (s *Server) searchGraph(ctx context.Context, req *sdk.CallToolRequest, args
 	if res.Truncated {
 		resp.TruncatedReason = fmt.Sprintf("the query returned more than %d row(s); raise limit (at most 200) or narrow the query", limit)
 	}
+	resp.captureReads = captureReadsOfSQL(q)
 	return s.reply(ctx, req, resp)
 }
