@@ -3640,8 +3640,9 @@ note: 675 symbol(s) share a fully-qualified name with another; their node ids ca
 note: csv export is lossy — edge list only: nodes with no edges are omitted, node kind is not carried, …
 ```
 
-The CSV writer prefixes a cell starting with `=`, `+`, `-` or `@` with a quote,
-so an exported symbol name cannot become a spreadsheet formula.
+The CSV writer prefixes a cell starting with `=`, `+`, `-`, `@`, a tab or a
+carriage return (or a full-width `=`, `+`, `-` or `@`) with a quote, so an
+exported symbol name cannot become a spreadsheet formula.
 
 ### `system`
 

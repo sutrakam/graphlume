@@ -2649,7 +2649,7 @@ On stderr:
 ```text
 index_revision: 3  built at commit eae0f8a
 note: 12 symbol(s) share a fully-qualified name with another; their node ids carry a '@<path>' (and, if that still ties, '#L<line>') suffix so no symbol is dropped and no edge is re-parented
-note: csv export is lossy — edge list only: nodes with no edges are omitted, node kind is not carried, edge weight is not carried, and a cell starting with =, +, -, or @ is prefixed with a quote to block spreadsheet formula injection
+note: csv export is lossy — edge list only: nodes with no edges are omitted, node kind is not carried, edge weight is not carried, and a cell starting with =, +, -, @, a tab or a carriage return (or a full-width =, +, - or @) is prefixed with a quote to block spreadsheet formula injection
 ```
 
 ```console
