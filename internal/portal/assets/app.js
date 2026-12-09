@@ -3262,7 +3262,7 @@ function dropHubTokenFromAddress() {
 dropHubTokenFromAddress();
 try { localStorage.removeItem('graphlume.hub_token'); } catch { /* nothing kept */ }
 
-const hub = { on: false, authorised: false, enrich: false, projects: [], current: currentProject() };
+const hub = { on: false, authorised: false, enrich: false, version: '', canStop: false, projects: [], current: currentProject() };
 
 const hubHeaders = (extra = {}) => ({ Accept: 'application/json', ...extra });
 
@@ -3276,6 +3276,30 @@ function hubWriteError(res, body) {
 /* An ID as one shell word, as the hub's ShellQuote does. */
 function shellQuote(s) {
   return /^[A-Za-z0-9_.,:\/@%+=-]+$/.test(s) ? s : `'${String(s).replace(/'/g, `'\\''`)}'`;
+}
+
+/* The hub process: its version, and Stop and Restart. A hub cannot start
+   itself again, so Restart stops it and gives the command that does. */
+function hubControls() {
+  const box = h('section', { class: 'section hub-controls' });
+  const say = (text, ...more) => box.replaceChildren(h('h2', { text: 'This hub' }), h('p', { class: 'sub', role: 'status', text }), ...more);
+  const stop = async (restart) => {
+    try {
+      const res = await fetch(`${HUB}/stop`, { method: 'POST', headers: hubHeaders() });
+      if (!res.ok) throw new Error(res.status === 403 ? 'the page has no hub token; open it from the URL graphlume ui printed' : `the hub answered ${res.status}`);
+      hub.canStop = false;
+      say(restart ? 'The hub is stopping. Run this in a terminal to start it again.' : 'The hub has stopped. Run graphlume ui to start it again.',
+        copyable('graphlume ui'));
+    } catch (err) {
+      toast(`Could not stop the hub: ${err.message}`);
+    }
+  };
+  box.append(h('h2', { text: 'This hub' }),
+    h('p', { class: 'sub', text: `Hub version ${hub.version || 'unknown'}. After upgrading the command-line tool, restart the hub so it runs the same version.` }),
+    h('div', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'quiet-btn', id: 'hub-stop', text: 'Stop hub', onclick: () => stop(false) }),
+      h('button', { type: 'button', class: 'quiet-btn', id: 'hub-restart', text: 'Restart hub', onclick: () => stop(true) })));
+  return box;
 }
 
 function currentProject() {
@@ -3293,6 +3317,8 @@ async function hubInit() {
   hub.on = true;
   hub.authorised = !!info.authorised;
   hub.enrich = !!info.enrich;
+  hub.version = info.version || '';
+  hub.canStop = !!info.can_stop;
   await hubLoad();
 }
 
@@ -3613,6 +3639,7 @@ function indexesView() {
     hub.current && hub.on && !hub.projects.some((p) => p.id === hub.current && p.attached) && detachedCard({ project: hub.current, registered: hub.projects.some((p) => p.id === hub.current) }),
     panelBox,
     box,
+    hub.on && hub.authorised && hub.canStop && hubControls(),
   ];
 }
 
