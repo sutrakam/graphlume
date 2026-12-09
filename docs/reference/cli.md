@@ -60,6 +60,20 @@ value that is unknown (`proof_pct` with no index to read, `resolve` of a
 sometimes left out instead; each such field says so where it is described.
 A count is written as `0` when it is zero.
 
+**Every document carries `schema_version`.** A `--json` document that is an
+object starts with `"schema_version": 1`. The documents a standard fixes (the
+SARIF log, the CycloneDX document) and the top-level lists do not. JSON Schemas
+for the main documents (`error`, `ci-check`, `guard-diff`, `vulns`) are in
+`docs/reference/schemas/`; they are generated from the Go structs by
+`go run ./scripts/schemas`, and `TestSchemasMatchStructs` fails when one is out
+of step.
+
+**Change policy: additive only.** A new field may appear in any document
+without a version change, so a consumer must ignore keys it does not know. A
+field is never removed, renamed or given a different meaning within a
+`schema_version`; that change raises the version and is listed in the release
+notes.
+
 **Keys are snake_case.** Every key GraphLume names is lower case with
 underscores (`file_path`, `index_revision`). The exceptions are keys that are
 data: a map keyed by a file path or language name, the column names of a

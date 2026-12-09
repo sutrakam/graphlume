@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -38,12 +40,47 @@ import (
 func osName() string   { return runtime.GOOS }
 func archName() string { return runtime.GOARCH }
 
+// JSONSchemaVersion is the version every --json object document carries as
+// "schema_version". Fields are only ever added (see docs/CLI.md); the version
+// changes when a field is removed or its meaning changes.
+const JSONSchemaVersion = 1
+
 // emitJSON writes v as one indented JSON document. An empty list is written
-// as [] and an empty map as {}, never null (see emptyCollections).
+// as [] and an empty map as {}, never null (see emptyCollections). A document
+// that is an object starts with "schema_version" (see JSONSchemaVersion).
 func emitJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(emptyCollections(v))
+	b, err := json.Marshal(emptyCollections(v))
+	if err != nil {
+		return err
+	}
+	if len(b) > 1 && b[0] == '{' {
+		stamp := []byte(`{"schema_version":` + strconv.Itoa(JSONSchemaVersion))
+		if b[1] != '}' {
+			stamp = append(stamp, ',')
+		}
+		b = append(stamp, b[1:]...)
+	}
+	return indentTo(w, b)
+}
+
+// emitStandardJSON writes a document whose shape a standard fixes (SARIF,
+// CycloneDX), without a schema_version key.
+func emitStandardJSON(w io.Writer, v any) error {
+	b, err := json.Marshal(emptyCollections(v))
+	if err != nil {
+		return err
+	}
+	return indentTo(w, b)
+}
+
+func indentTo(w io.Writer, b []byte) error {
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, b, "", "  "); err != nil {
+		return err
+	}
+	buf.WriteByte('\n')
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 // writeIfAbsent creates path, mode 0600, with content when nothing is there.

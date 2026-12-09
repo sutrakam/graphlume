@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"sort"
@@ -92,9 +91,7 @@ Examples:
 			}
 
 			if g.JSON {
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
-				if err := enc.Encode(rep); err != nil {
+				if err := emitJSON(out, rep); err != nil {
 					return err
 				}
 				return blindspotGate(rep.Blindspots, failOn)

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,9 +52,7 @@ func newWorkspaceDetectCmd(g *Global) *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			if g.JSON {
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
-				return enc.Encode(topo)
+				return emitJSON(out, topo)
 			}
 
 			if !topo.IsWorkspace {
@@ -99,9 +96,7 @@ func newWorkspaceListCmd(g *Global) *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			if g.JSON {
-				enc := json.NewEncoder(out)
-				enc.SetIndent("", "  ")
-				return enc.Encode(reg)
+				return emitJSON(out, reg)
 			}
 
 			if len(reg.Projects) == 0 {

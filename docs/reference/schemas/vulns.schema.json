@@ -1,0 +1,536 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "advisories": {
+      "properties": {
+        "duplicates_skipped": {
+          "type": "integer"
+        },
+        "files_read": {
+          "type": "integer"
+        },
+        "go_standard_library_not_evaluated": {
+          "type": "integer"
+        },
+        "ignored": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "json_files_without_an_osv_record": {
+          "type": "integer"
+        },
+        "other_ecosystems": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "records": {
+          "type": "integer"
+        },
+        "unreadable": {
+          "items": {
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "withdrawn_skipped": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "duplicates_skipped",
+        "files_read",
+        "go_standard_library_not_evaluated",
+        "ignored",
+        "json_files_without_an_osv_record",
+        "records",
+        "unreadable",
+        "withdrawn_skipped"
+      ],
+      "type": "object"
+    },
+    "advisory_data": {
+      "properties": {
+        "max_age": {
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "properties": {
+              "detail": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "detail",
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "properties": {
+              "age": {
+                "type": "string"
+              },
+              "as_of": {
+                "type": "string"
+              },
+              "basis": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "records": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "basis",
+              "path",
+              "records",
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "max_age",
+        "problems",
+        "sources",
+        "status"
+      ],
+      "type": "object"
+    },
+    "caveats": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "coverage": {
+      "items": {
+        "properties": {
+          "dependencies": {
+            "type": "integer"
+          },
+          "ecosystem": {
+            "type": "string"
+          },
+          "files_not_fully_parsed": {
+            "items": {
+              "properties": {
+                "parse_status": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "parse_status",
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "files_not_fully_parsed_total": {
+            "type": "integer"
+          },
+          "languages": {
+            "items": {
+              "properties": {
+                "binds_imports": {
+                  "type": "boolean"
+                },
+                "files": {
+                  "type": "integer"
+                },
+                "files_not_fully_parsed": {
+                  "type": "integer"
+                },
+                "language": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "binds_imports",
+                "files",
+                "files_not_fully_parsed",
+                "language"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "not_imported_is_claimed": {
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "symbol_binding": {
+            "type": "string"
+          },
+          "version_ordering": {
+            "type": "string"
+          },
+          "with_a_concrete_version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dependencies",
+          "ecosystem",
+          "files_not_fully_parsed",
+          "files_not_fully_parsed_total",
+          "languages",
+          "not_imported_is_claimed",
+          "symbol_binding",
+          "version_ordering",
+          "with_a_concrete_version"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "properties": {
+          "advisory": {
+            "type": "string"
+          },
+          "advisory_file": {
+            "type": "string"
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fixed_in": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "package": {
+            "properties": {
+              "declared": {
+                "type": "string"
+              },
+              "declared_name": {
+                "type": "string"
+              },
+              "ecosystem": {
+                "type": "string"
+              },
+              "indirect": {
+                "type": "boolean"
+              },
+              "license": {
+                "properties": {
+                  "confidence": {
+                    "type": "string"
+                  },
+                  "expression": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "expression",
+                  "source"
+                ],
+                "type": "object"
+              },
+              "line": {
+                "type": "integer"
+              },
+              "manifest": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              },
+              "purl": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "version_source": {
+                "type": "string"
+              },
+              "version_state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "declared",
+              "ecosystem",
+              "line",
+              "manifest",
+              "name",
+              "scope",
+              "version_source",
+              "version_state"
+            ],
+            "type": "object"
+          },
+          "reachability": {
+            "properties": {
+              "advisory_symbols": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "import_mapping": {
+                "type": "string"
+              },
+              "importing_file_count": {
+                "type": "integer"
+              },
+              "importing_files": {
+                "items": {
+                  "properties": {
+                    "alias": {
+                      "type": "string"
+                    },
+                    "file": {
+                      "type": "string"
+                    },
+                    "import": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer"
+                    },
+                    "via": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "import",
+                    "line"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "state": {
+                "type": "string"
+              },
+              "symbol_references": {
+                "items": {
+                  "properties": {
+                    "evidence": {
+                      "type": "string"
+                    },
+                    "file": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer"
+                    },
+                    "symbol": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "evidence",
+                    "file",
+                    "line",
+                    "symbol"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "detail",
+              "import_mapping",
+              "importing_file_count",
+              "importing_files",
+              "state"
+            ],
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "advisory",
+          "advisory_file",
+          "package",
+          "reachability",
+          "reason",
+          "status"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "index_revision": {
+      "type": "integer"
+    },
+    "not_affected": {
+      "items": {
+        "properties": {
+          "advisory": {
+            "type": "string"
+          },
+          "manifest": {
+            "type": "string"
+          },
+          "package": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "advisory",
+          "manifest",
+          "package",
+          "reason",
+          "version"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "The version of this document's shape. It changes only when a field is removed or its meaning changes.",
+      "type": "integer"
+    },
+    "summary": {
+      "properties": {
+        "advisories": {
+          "type": "integer"
+        },
+        "advisories_naming_no_declared_dependency": {
+          "type": "integer"
+        },
+        "affected": {
+          "type": "integer"
+        },
+        "could_not_compare": {
+          "type": "integer"
+        },
+        "dependencies": {
+          "type": "integer"
+        },
+        "import_use_unknown": {
+          "type": "integer"
+        },
+        "imported_symbol_use_unknown": {
+          "type": "integer"
+        },
+        "not_affected": {
+          "type": "integer"
+        },
+        "not_imported": {
+          "type": "integer"
+        },
+        "referenced": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "advisories",
+        "advisories_naming_no_declared_dependency",
+        "affected",
+        "could_not_compare",
+        "dependencies",
+        "import_use_unknown",
+        "imported_symbol_use_unknown",
+        "not_affected",
+        "not_imported",
+        "referenced"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "advisories",
+    "advisory_data",
+    "caveats",
+    "coverage",
+    "findings",
+    "index_revision",
+    "not_affected",
+    "summary"
+  ],
+  "title": "vulns",
+  "type": "object"
+}

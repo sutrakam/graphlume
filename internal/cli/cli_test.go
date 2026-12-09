@@ -247,9 +247,18 @@ func TestVersionJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var v map[string]string
-	if err := json.Unmarshal([]byte(out), &v); err != nil {
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		t.Fatalf("version --json invalid: %v\n%s", err, out)
+	}
+	if raw["schema_version"] != float64(JSONSchemaVersion) {
+		t.Errorf("version --json schema_version = %v", raw["schema_version"])
+	}
+	delete(raw, "schema_version")
+	v := map[string]string{}
+	for k, x := range raw {
+		s, _ := x.(string)
+		v[k] = s
 	}
 	for _, k := range []string{"version", "commit", "build_time", "go_os", "go_arch"} {
 		if v[k] == "" {

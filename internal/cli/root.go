@@ -3,7 +3,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -368,8 +367,9 @@ func init() {
 // under --json, the usual line otherwise.
 func versionText(cmd *cobra.Command) string {
 	if asJSON, _ := cmd.Root().PersistentFlags().GetBool("json"); asJSON {
-		b, _ := json.MarshalIndent(versionDoc(), "", "  ")
-		return string(b) + "\n"
+		var b strings.Builder
+		_ = emitJSON(&b, versionDoc())
+		return b.String()
 	}
 	return "graphlume version " + cmd.Root().Version + "\n"
 }
