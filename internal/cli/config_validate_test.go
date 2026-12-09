@@ -46,3 +46,22 @@ func TestInitTagsAnExistingConfigWithTheSchema(t *testing.T) {
 		t.Errorf("config = %q", b)
 	}
 }
+
+func TestConfigValidateRefusesAnOversizeConfig(t *testing.T) {
+	root := isolate(t)
+	file := filepath.Join(root, ".graphlume.yml")
+	if err := os.WriteFile(file, append([]byte("# "), make([]byte, 2<<20)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, root, "config", "validate"); err == nil || !strings.Contains(err.Error()+out, "limit") {
+		t.Errorf("err=%v out=%s", err, out)
+	}
+	before, _ := os.ReadFile(file)
+	if err := tagConfigSchema(root); err == nil {
+		t.Error("tagConfigSchema rewrote an oversize config")
+	}
+	after, _ := os.ReadFile(file)
+	if len(before) != len(after) {
+		t.Error("oversize config was modified")
+	}
+}

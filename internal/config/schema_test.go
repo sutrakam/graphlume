@@ -45,3 +45,40 @@ func TestValidateRepoConfigIssues(t *testing.T) {
 		t.Errorf("empty config has issues: %v", ok)
 	}
 }
+
+func TestValidateRepoConfigStringFieldRejectsOtherScalars(t *testing.T) {
+	for _, v := range []string{"true", "5", "1.5"} {
+		issues, err := ValidateRepoConfig([]byte("project:\n  name: " + v + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(issues) != 1 || issues[0].Key != "project.name" || issues[0].Line != 2 {
+			t.Errorf("name: %s -> %v", v, issues)
+		}
+	}
+	for _, v := range []string{`"5"`, "demo", "null"} {
+		if issues, _ := ValidateRepoConfig([]byte("project:\n  name: " + v + "\n")); len(issues) != 0 {
+			t.Errorf("name: %s -> %v", v, issues)
+		}
+	}
+}
+
+func TestReadRepoConfigIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, RepoConfigName)
+	if b, ok, err := ReadRepoConfig(path); err != nil || ok || b != nil {
+		t.Errorf("missing: %q %v %v", b, ok, err)
+	}
+	if err := os.WriteFile(path, []byte("a: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, ok, err := ReadRepoConfig(path); err != nil || !ok || string(b) != "a: 1\n" {
+		t.Errorf("small: %q %v %v", b, ok, err)
+	}
+	if err := os.WriteFile(path, make([]byte, maxRepoConfigBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadRepoConfig(path); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Errorf("oversize err = %v", err)
+	}
+}

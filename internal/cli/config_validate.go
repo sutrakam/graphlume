@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -25,9 +23,9 @@ value is used; a repository with no .graphlume.yml is valid.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path := filepath.Join(g.Config().RepoRoot, config.RepoConfigName)
-			src, err := os.ReadFile(path) //nolint:gosec // the fixed config filename under the project root
+			src, found, err := config.ReadRepoConfig(path)
 			out := cmd.OutOrStdout()
-			if errors.Is(err, os.ErrNotExist) {
+			if err == nil && !found {
 				if g.JSON {
 					return emitJSON(out, map[string]any{"file": config.RepoConfigName, "valid": true, "issues": []config.ConfigIssue{}})
 				}
@@ -69,12 +67,12 @@ value is used; a repository with no .graphlume.yml is valid.`,
 // already names a schema is left alone.
 func tagConfigSchema(root string) error {
 	path := filepath.Join(root, config.RepoConfigName)
-	b, err := os.ReadFile(path) //nolint:gosec // the fixed config filename under the project root
+	b, found, err := config.ReadRepoConfig(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		return err
+	}
+	if !found {
+		return nil
 	}
 	if strings.Contains(string(b), "yaml-language-server:") {
 		return nil

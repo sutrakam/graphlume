@@ -1120,14 +1120,17 @@ func loadUserConfig(path string) (UserConfig, bool, error) {
 // measured in kilobytes; one that is not is generated or hostile.
 const maxRepoConfigBytes = 1 << 20
 
-func loadRepoConfig(path string) (RepoConfig, bool, error) {
-	var rc RepoConfig
+// ReadRepoConfig reads a project config file under the size cap. It returns
+// (nil, false, nil) when the file does not exist, and an error for anything
+// that is not a regular file or is over the limit; callers that parse or
+// rewrite .graphlume.yml use it so no path reads the file unbounded.
+func ReadRepoConfig(path string) ([]byte, bool, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return rc, false, nil
+			return nil, false, nil
 		}
-		return rc, false, err
+		return nil, false, err
 	}
 	// The size check alone is not a bound: a committed link to /dev/zero or
 	// a pipe reports size 0 and never ends when read. So the file must be a
@@ -1135,7 +1138,7 @@ func loadRepoConfig(path string) (RepoConfig, bool, error) {
 	// not return from), and the read itself stops one byte past the limit in
 	// case the file grows between the check and the read.
 	if !info.Mode().IsRegular() {
-		return rc, false, fmt.Errorf("%s is not a regular file", RepoConfigName)
+		return nil, false, fmt.Errorf("%s is not a regular file", RepoConfigName)
 	}
 	tooLarge := func(size int64) error {
 		return fmt.Errorf("%s is %d bytes, over the %d limit; "+
@@ -1144,19 +1147,28 @@ func loadRepoConfig(path string) (RepoConfig, bool, error) {
 			RepoConfigName, size, maxRepoConfigBytes)
 	}
 	if info.Size() > maxRepoConfigBytes {
-		return rc, false, tooLarge(info.Size())
+		return nil, false, tooLarge(info.Size())
 	}
 	f, err := os.Open(path) //nolint:gosec // path is repoRoot + a fixed filename; repoRoot is validated by the CLI
 	if err != nil {
-		return rc, false, err
+		return nil, false, err
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxRepoConfigBytes+1))
 	_ = f.Close()
 	if err != nil {
-		return rc, false, err
+		return nil, false, err
 	}
 	if len(b) > maxRepoConfigBytes {
-		return rc, false, tooLarge(int64(len(b)))
+		return nil, false, tooLarge(int64(len(b)))
+	}
+	return b, true, nil
+}
+
+func loadRepoConfig(path string) (RepoConfig, bool, error) {
+	var rc RepoConfig
+	b, ok, err := ReadRepoConfig(path)
+	if err != nil || !ok {
+		return rc, false, err
 	}
 	// KnownFields makes an unrecognised key an error rather than a silent
 	// no-op. If a repo tries to set an execution field, the user finds out.

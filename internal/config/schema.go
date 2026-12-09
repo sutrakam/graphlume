@@ -236,7 +236,13 @@ func validateNode(n *yaml.Node, s *schemaNode, path string, out *[]ConfigIssue) 
 			validateNode(e, s.items, fmt.Sprintf("%s[%d]", path, i), out)
 		}
 	case "string":
-		if n.Kind != yaml.ScalarNode {
+		if isNull {
+			return
+		}
+		// A bare true, 5 or 1.5 is a boolean or number to YAML; the loader
+		// would coerce it, but it is almost always a mistake (an unquoted
+		// version or flag), so it is reported.
+		if n.Kind != yaml.ScalarNode || n.Tag == "!!bool" || n.Tag == "!!int" || n.Tag == "!!float" {
 			bad("a string")
 		}
 	case "boolean":
