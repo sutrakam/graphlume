@@ -763,7 +763,16 @@ const SYMBOL_TABS = [
   { id: 'owners', label: 'Owners', tool: 'owners', arg: 'symbol', lazy: true, lede: 'Who has recently changed the code a change to it reaches, and how many people hold its own file. Names only, never addresses.' },
 ];
 
+// The symbol page's own requests share one signal. Each draw of the page
+// aborts the previous draw's, so an answer that is still in flight for a
+// symbol the reader has left never lands on the page that replaced it.
+let symbolRun = null;
+
 function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
+  if (symbolRun) symbolRun.abort();
+  const run = new AbortController();
+  symbolRun = run;
+  const { signal } = run;
   remember(name, symbolHref(name, path, { line }));
   const header = h('div', { class: 'symbol-head' }, h('p', { class: 'crumb busy', text: 'Looking it up' }));
   const verdict = h('p', { class: 'verdict' });
@@ -821,7 +830,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     if (line) a.line = Number(line);
     return a;
   };
-  const preload = (t) => call(t.tool, { [t.arg]: name, ...selector() });
+  const preload = (t) => call(t.tool, { [t.arg]: name, ...selector() }, { signal });
   for (const t of SYMBOL_TABS) if (!t.lazy) cache.set(t.id, preload(t));
 
   // The one-sentence answer: the judgement from impact, and how many
@@ -857,17 +866,20 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     else if (orHigher && riskWhy) caveat.replaceChildren(h('p', { text: `The risk is a floor: ${riskWhy}.` }));
   });
 
+  const countSlots = new Map(SYMBOL_TABS.map((t) => [t.id, h('span', { class: 'c', id: `count-${t.id}` })]));
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': `Views of ${name}` },
     SYMBOL_TABS.map((t) => h('button', {
       role: 'tab', type: 'button', id: `tab-${t.id}`, 'aria-controls': 'tabpanel',
       'aria-selected': String(t.id === tab), tabindex: t.id === tab ? '0' : '-1',
       onclick: () => go({ tab: t.id }),
-    }, t.label, h('span', { class: 'c', id: `count-${t.id}` }))));
+    }, t.label, countSlots.get(t.id))));
   for (const t of SYMBOL_TABS) {
     if (!cache.has(t.id)) continue;
     cache.get(t.id).then((a) => {
-      const slot = $(`#count-${t.id}`);
-      if (!slot) return;
+      // The slot is this draw's own element, not looked up by id: an answer
+      // that arrives after the page was redrawn writes into a detached node.
+      const slot = countSlots.get(t.id);
+      if (signal.aborted) return;
       // The counted total when the tool gives one; a list of candidates is not
       // a count of anything.
       // A refusal because the name has no definition of the kind the tab is
@@ -3377,6 +3389,7 @@ function render() {
   if (render.last !== `${head}/${tail}`) asked.clear();
   // A toast belongs to the page that raised it.
   if (render.last !== `${head}/${tail}`) { clearTimeout(toast.timer); $('#toast').classList.remove('on'); }
+  if (!(head === 's' && tail) && symbolRun) symbolRun.abort();
   if (head === 's' && tail) { nodes = symbolView({ name: tail, ...params }); section = ''; title = tail; }
   else if (head === 'f' && tail) { nodes = fileView({ ...params, path: tail }); section = ''; title = tail; }
   else if (head === 'r' && tail) { nodes = routeView({ ...params, signature: tail }); section = ''; title = tail; }
