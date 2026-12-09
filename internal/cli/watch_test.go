@@ -3,10 +3,12 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,7 +147,19 @@ func TestWatchInterruptedDuringStartUp(t *testing.T) {
 func TestIdleRepoReleasesWriter(t *testing.T) {
 	root := queryFixture(t)
 	events := make(chan string, 8)
-	opts := watchOpts{idle: 1500 * time.Millisecond, onHold: func(e string) { events <- e }}
+	var closedErr error
+	var ignoreHeld, memFired atomic.Bool
+	released := make(chan struct{}, 1)
+	opts := watchOpts{
+		idle:    1500 * time.Millisecond,
+		onHold:  func(e string) { events <- e },
+		memLine: func(_, _ uint64) { memFired.Store(true) },
+		onReleased: func(closed *sql.DB, held bool) {
+			closedErr = closed.Ping()
+			ignoreHeld.Store(held)
+			released <- struct{}{}
+		},
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -170,6 +184,16 @@ func TestIdleRepoReleasesWriter(t *testing.T) {
 		}
 	}
 	wait("released")
+	<-released
+	if closedErr == nil {
+		t.Error("the writer connection still answers after release")
+	}
+	if ignoreHeld.Load() {
+		t.Error("the ignore rules are still held after release")
+	}
+	if !memFired.Load() {
+		t.Error("release did not report memory")
+	}
 
 	f, err := os.OpenFile(filepath.Join(root, "svc", "unrelated.go"), os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // fixture in t.TempDir
 	if err != nil {

@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/watch"
@@ -109,6 +111,48 @@ type watchOpts struct {
 	// memLine, when set, receives one line of memory use after each release,
 	// for `--debug-mem`.
 	memLine func(heapBefore, heapAfter uint64)
+	// onReleased, when set, is given the connection just closed and whether
+	// the ignore rules are still held, after each release. A test seam.
+	onReleased func(closed *sql.DB, ignoreHeld bool)
+}
+
+// lazyIgnore answers the watcher's ignore questions from a walker it builds on
+// demand and can drop. The watcher lives for the whole run, so a predicate
+// taken straight from the refresh walker would keep that walker's ignore tree
+// and caches alive after release; this one holds nothing while idle and
+// rebuilds on the next event.
+type lazyIgnore struct {
+	mu   sync.Mutex
+	cfg  config.Config
+	root string
+	pred func(string, bool) bool
+}
+
+func (l *lazyIgnore) ignore(rel string, isDir bool) bool {
+	l.mu.Lock()
+	if l.pred == nil {
+		w, err := fs.NewWalker(l.root, l.cfg)
+		if err != nil {
+			l.mu.Unlock()
+			return false
+		}
+		l.pred = w.IgnorePredicate()
+	}
+	p := l.pred
+	l.mu.Unlock()
+	return p(rel, isDir)
+}
+
+func (l *lazyIgnore) drop() {
+	l.mu.Lock()
+	l.pred = nil
+	l.mu.Unlock()
+}
+
+func (l *lazyIgnore) held() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.pred != nil
 }
 
 func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, errOut io.Writer, opts watchOpts) error {
@@ -175,10 +219,13 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 	// release lets go of the writer connection and the walker's caches while
 	// the repository is quiet; reopen brings them back before the next
 	// update. The filesystem watcher itself stays, so no event is missed.
+	ign := &lazyIgnore{cfg: cfg, root: cfg.RepoRoot}
 	release := func() {
 		if db == nil {
 			return
 		}
+		closed := db.DB
+		ign.drop()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		_ = db.Close()
@@ -191,6 +238,9 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		}
 		if opts.memLine != nil {
 			opts.memLine(before.HeapInuse, after.HeapInuse)
+		}
+		if opts.onReleased != nil {
+			opts.onReleased(closed, ign.held())
 		}
 	}
 	reopen := func() error {
@@ -239,7 +289,7 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		}
 	}
 	w, err := watch.New(cfg.RepoRoot, watch.Options{
-		Ignore:   walker.IgnorePredicate(),
+		Ignore:   ign.ignore,
 		Debounce: debounce,
 		Context:  ctx,
 		Progress: progress,

@@ -28,12 +28,6 @@ const watchAllRescan = time.Minute
 // before it lets go of its writer connection and caches.
 const watchAllIdle = 5 * time.Minute
 
-// watchAllIdleOverride and watchAllHold are test seams.
-var (
-	watchAllIdleOverride time.Duration
-	watchAllHold         func(event string)
-)
-
 // watchTarget is a registered repository `watch --all` may watch.
 type watchTarget struct {
 	root, name, policy string
@@ -140,10 +134,6 @@ func watchAll(ctx stdctx.Context, g *Global, debounce time.Duration, max int, de
 			defer close(r.done)
 			w := &prefixWriter{prefix: "[" + t.name + "] ", w: sink}
 			opts := watchOpts{idle: watchAllIdle}
-			if watchAllIdleOverride > 0 {
-				opts.idle = watchAllIdleOverride
-			}
-			opts.onHold = watchAllHold
 			if debugMem {
 				opts.memLine = func(before, after uint64) {
 					_, _ = fmt.Fprintf(w, "idle: released writer and caches, heap %d MB -> %d MB\n", before>>20, after>>20)
