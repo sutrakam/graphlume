@@ -110,6 +110,17 @@ sha256sum -c SHA256SUMS --ignore-missing         # Linux
 
 A checksum shows the download is intact, not who built it. `SHA256SUMS` is signed with Sigstore, every archive has a build provenance attestation, and each has a CycloneDX SBOM. [Verifying a release](../operations/verifying-a-release.md) has the exact commands.
 
+## Minimum system versions
+
+| System | Minimum | Notes |
+|---|---|---|
+| macOS | macOS 12 (Monterey) | Apple Silicon and Intel; set by the Go 1.26 toolchain the release is built with |
+| Windows | Windows 10 (and Windows Server 2016) | amd64 and arm64 (Windows 11 on Arm) |
+| Linux, glibc | glibc 2.17 (CentOS 7 / RHEL 7 and newer) | The pure-Go archives have no libc requirement; the `_cgo` archives are built in a manylinux2014 image and checked to import no symbol newer than GLIBC_2.17 |
+| Linux, musl | Any musl libc (Alpine) | Use the pure-Go archive; the `_cgo` archives link glibc and do not run on musl |
+
+---
+
 ---
 
 ## 5. Container Image

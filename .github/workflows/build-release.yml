@@ -90,6 +90,11 @@ jobs:
         shell: bash
         run: scripts/release/build-model.sh
 
+      - name: Set up QEMU (arm64 manylinux image)
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
       - name: Cross-compile Multi-arch Targets and Create Universal Binary
         shell: bash
         env:
@@ -139,16 +144,20 @@ jobs:
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64/
           tar -cf - -C dist/linux_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64.tar.xz"
 
-          echo "==> Building linux/amd64 (cgo parser)"
-          sudo apt-get install -y gcc-aarch64-linux-gnu
+          # The _cgo archives are built in a manylinux2014 image (glibc 2.17)
+          # so they run on old distributions; check-glibc.sh fails the build
+          # if a binary imports a newer GLIBC symbol.
+          echo "==> Building linux/amd64 (cgo parser, glibc 2.17)"
           mkdir -p dist/linux_amd64_cgo
-          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_amd64_cgo/graphlume ./cmd/graphlume
+          ./scripts/release/manylinux-run.sh amd64 CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_amd64_cgo/graphlume ./cmd/graphlume
+          ./scripts/release/check-glibc.sh dist/linux_amd64_cgo/graphlume 2.17
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64_cgo/
           tar -cf - -C dist/linux_amd64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.xz"
 
-          echo "==> Building linux/arm64 (cgo parser)"
+          echo "==> Building linux/arm64 (cgo parser, glibc 2.17)"
           mkdir -p dist/linux_arm64_cgo
-          CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_arm64_cgo/graphlume ./cmd/graphlume
+          ./scripts/release/manylinux-run.sh arm64 CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -tags cgo_parser,embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_arm64_cgo/graphlume ./cmd/graphlume
+          ./scripts/release/check-glibc.sh dist/linux_arm64_cgo/graphlume 2.17
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64_cgo/
           tar -cf - -C dist/linux_arm64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.xz"
 
