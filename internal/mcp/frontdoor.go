@@ -26,6 +26,7 @@ type frontdoorArgs struct {
 	Diff    string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
 	Content string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions."`
 	Within  string `json:"within,omitempty" jsonschema:"Path filter for call sites or items in callers, references, endpoints, or tables (e.g. 'src/')."`
+	Lang    string `json:"lang,omitempty" jsonschema:"'search': language filter."`
 	Kind    string `json:"kind,omitempty" jsonschema:"Optional filter: symbol kind, HTTP method for 'endpoints', blindspot category for 'blindspots', or sub-action for 'estate'."`
 	Match   string `json:"match,omitempty" jsonschema:"For 'symbol': exact (default), prefix or fuzzy name matching."`
 	Status  string `json:"status,omitempty" jsonschema:"Status filter for 'config' listing: undeclared, unread, or declared."`
@@ -171,6 +172,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		return s.searchCode(ctx, req, searchArgs{
 			Query:     q,
 			Limit:     args.Limit,
+			Within:    args.Within,
+			Lang:      args.Lang,
+			Offset:    args.Offset,
 			expandArg: expandArg{Expand: args.Expand},
 		})
 

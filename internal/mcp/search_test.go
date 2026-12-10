@@ -281,3 +281,56 @@ func TestDefaultAnswersWithinBound(t *testing.T) {
 		t.Errorf("%d lines, want at most 3 per file", n)
 	}
 }
+
+// TestSearchWithinLangOffset: within narrows a search to a directory, lang to
+// a language, and offset skips the first files so a second page is reachable.
+func TestSearchWithinLangOffset(t *testing.T) {
+	sess := newTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
+		w, _ := reg.NewWriter(ctx, runID)
+		add := func(path, lang string) {
+			f := model.File{Path: path, Language: lang, ContentHash: "h", ParseStatus: "ok"}
+			id, err := w.AddFile(ctx, &f)
+			if err != nil {
+				panic(err)
+			}
+			_ = w.IndexFileText(ctx, id, f.Path, "needle here\n")
+		}
+		add("src/a.go", "go")
+		add("src/b.go", "go")
+		add("src/c.py", "python")
+		add("lib/d.go", "go")
+		_ = w.Flush(ctx)
+		_ = w.Close()
+	})
+	has := func(text, p string) bool { return strings.Contains(text, p) }
+
+	in, _ := answer(t, sess, "search", map[string]any{"query": "needle", "within": "src"})
+	if rowCount(in) != 3 || has(in, "lib/d.go") {
+		t.Errorf("within=src did not narrow to src/:\n%s", in)
+	}
+	py, _ := answer(t, sess, "search", map[string]any{"query": "needle", "lang": "python"})
+	if rowCount(py) != 1 || !has(py, "src/c.py") {
+		t.Errorf("lang=python did not narrow to python:\n%s", py)
+	}
+	both, _ := answer(t, sess, "search", map[string]any{"query": "needle", "within": "src", "lang": "go"})
+	if rowCount(both) != 2 || has(both, "c.py") || has(both, "lib/d.go") {
+		t.Errorf("within+lang did not intersect:\n%s", both)
+	}
+	p1, _ := answer(t, sess, "search", map[string]any{"query": "needle", "limit": 2})
+	p2, _ := answer(t, sess, "search", map[string]any{"query": "needle", "limit": 2, "offset": 2})
+	if rowCount(p1) != 2 || rowCount(p2) != 2 {
+		t.Fatalf("pages carry %d and %d files, want 2 and 2:\n%s\n%s", rowCount(p1), rowCount(p2), p1, p2)
+	}
+	for _, p := range []string{"src/a.go", "src/b.go", "src/c.py", "lib/d.go"} {
+		if has(p1, p) == has(p2, p) {
+			t.Errorf("%s is on both pages or neither", p)
+		}
+	}
+	if has(p2, "truncated:") {
+		t.Errorf("the last page says more files match:\n%s", p2)
+	}
+	neg, res := answer(t, sess, "search", map[string]any{"query": "needle", "offset": -1})
+	if !res.IsError && !strings.Contains(neg, "offset") {
+		t.Errorf("negative offset accepted:\n%s", neg)
+	}
+}
