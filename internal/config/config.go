@@ -1045,6 +1045,9 @@ func Defaults() Config {
 	exclude := []string{".git/**", "vendor/**"}
 	exclude = append(exclude, DefaultBuildOutputExcludes()...)
 	exclude = append(exclude, "coverage/**", ".graphlume/**", "**/*.min.js", "**/*.lock", "**/testdata/**")
+	// Lockfiles, minified stylesheets, source maps and bundles are generated.
+	exclude = append(exclude, "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock",
+		"**/*.min.css", "**/*.map", "**/*.bundle.js")
 	return Config{
 		Include:            []string{"**"},
 		Exclude:            exclude,
