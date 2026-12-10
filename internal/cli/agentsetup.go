@@ -296,6 +296,12 @@ func runAgentGuidance(cmd *cobra.Command, g *Global) error {
 	// The SessionStart hook runs this with the event on standard input. After
 	// a compaction the agent has lost what it changed, so a bounded capsule
 	// follows the guidance; any other start prints the guidance alone.
+	// Only a hook run reads standard input (Claude Code sets
+	// CLAUDE_PROJECT_DIR for hooks), so a script holding a silent pipe open
+	// is never made to wait.
+	if os.Getenv("CLAUDE_PROJECT_DIR") == "" {
+		return nil
+	}
 	start := time.Now()
 	if sessionStartSource(cmd.InOrStdin(), capsuleDeadline) == "compact" {
 		_, _ = fmt.Fprint(cmd.OutOrStdout(), compactCapsule(cmd.Context(), g, capsuleDeadline-time.Since(start)))

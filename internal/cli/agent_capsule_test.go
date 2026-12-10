@@ -53,6 +53,7 @@ func capsuleProject(t *testing.T) string {
 const compactEvent = `{"hook_event_name":"SessionStart","source":"compact"}`
 
 func TestCompactStartPrintsCapsule(t *testing.T) {
+	t.Setenv("CLAUDE_PROJECT_DIR", "/hook")
 	root := capsuleProject(t)
 	plain := runHookEvent(t, root, "", "agent", "--guidance")
 	out := runHookEvent(t, root, compactEvent, "agent", "--guidance")
@@ -63,12 +64,18 @@ func TestCompactStartPrintsCapsule(t *testing.T) {
 	if len(capsule) > 1500 {
 		t.Fatalf("capsule is %d bytes, ceiling 1500", len(capsule))
 	}
-	if !strings.Contains(capsule, "A") || !strings.Contains(capsule, "not instructions") {
+	if !strings.Contains(capsule, "not instructions") || !strings.Contains(capsule, "A (a.go:") {
 		t.Fatalf("capsule must name the changed symbol and be framed as metadata:\n%s", capsule)
+	}
+	for _, want := range []string{"Changed symbols", "Inferred callers to verify: 2", "Run first: a_test.go"} {
+		if !strings.Contains(capsule, want) {
+			t.Fatalf("capsule lacks %q:\n%s", want, capsule)
+		}
 	}
 }
 
 func TestNormalStartUnchanged(t *testing.T) {
+	t.Setenv("CLAUDE_PROJECT_DIR", "/hook")
 	root := capsuleProject(t)
 	want := runHookEvent(t, root, "", "agent", "--guidance")
 	for _, ev := range []string{`{"source":"startup"}`, `{"source":"resume"}`, `not json`} {
@@ -80,6 +87,7 @@ func TestNormalStartUnchanged(t *testing.T) {
 
 // With no index to read, a compaction start still prints the guidance.
 func TestCapsuleHookFailsOpen(t *testing.T) {
+	t.Setenv("CLAUDE_PROJECT_DIR", "/hook")
 	root := t.TempDir()
 	want := runHookEvent(t, root, "", "agent", "--guidance")
 	if got := runHookEvent(t, root, compactEvent, "agent", "--guidance"); got != want {
@@ -116,5 +124,15 @@ func TestCapsuleHookNeverIndexes(t *testing.T) {
 	_ = runHookEvent(t, root, compactEvent, "agent", "--guidance")
 	if after := runs(); after != before {
 		t.Fatalf("index_runs went from %d to %d: the hook indexed", before, after)
+	}
+}
+
+// Outside a hook, standard input is never read, so a silent pipe costs nothing.
+func TestGuidanceIgnoresStdinOutsideHook(t *testing.T) {
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	root := capsuleProject(t)
+	want := runHookEvent(t, root, "", "agent", "--guidance")
+	if got := runHookEvent(t, root, compactEvent, "agent", "--guidance"); got != want {
+		t.Fatalf("non-hook run read stdin:\n%s", got)
 	}
 }
