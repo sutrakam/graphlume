@@ -44,14 +44,23 @@ func (s *Server) noteSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	if sc != nil {
 		return sc, scResp, nil
 	}
-	if key, err := s.deps.Registry.SymbolStableKey(ctx, sel.RunID, sel.Target.ID); err == nil && key == "" {
-		// A file indexed before stable keys existed: give its symbols theirs.
-		_, _ = s.deps.Registry.BackfillStableKeys(ctx, sel.RunID)
+	key, err := s.deps.Registry.SymbolStableKey(ctx, sel.RunID, sel.Target.ID)
+	if err != nil {
+		return failFrom(err, "read the identity of %s: %v", sel.Target.Name, err)
 	}
-	if _, err := s.deps.Registry.AddAgentNote(ctx, sel.RunID, sel.Target.ID, args.Text, s.callIdentity(req).session); err != nil {
+	if key == "" {
+		// A file indexed before stable keys existed: give its symbols theirs.
+		if _, berr := s.deps.Registry.BackfillStableKeys(ctx, sel.RunID); berr == nil {
+			key, _ = s.deps.Registry.SymbolStableKey(ctx, sel.RunID, sel.Target.ID)
+		}
+	}
+	if key == "" {
 		return failWith("invalid_argument",
 			"This symbol has no stable identity in the index yet, so a note could not follow it. Re-index, then call note again.",
-			"the note was refused")
+			"symbol %s has no stable key", sel.Target.Name)
+	}
+	if _, err := s.deps.Registry.AddAgentNote(ctx, sel.RunID, sel.Target.ID, args.Text, s.callIdentity(req).session); err != nil {
+		return failFrom(err, "store the note about %s: %v", sel.Target.Name, err)
 	}
 	return s.reply(ctx, req, &Response{
 		IndexRevision: sel.RunID,

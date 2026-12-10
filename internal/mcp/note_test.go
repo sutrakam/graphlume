@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // TestNoteFramedAsUnverified: a note an agent stored comes back in pack and
@@ -40,5 +42,22 @@ func TestNoteFramedAsUnverified(t *testing.T) {
 	}))
 	if !strings.Contains(long, "500") {
 		t.Errorf("an oversized note was not refused with its limit: %s", long)
+	}
+}
+
+// TestNoteWriteFailureShowsCause: a note refused for a reason other than a
+// missing stable identity says that reason, not "re-index".
+func TestNoteWriteFailureShowsCause(t *testing.T) {
+	_, fs := listedToolNames(t, withProfile(config.MCPCompact), func(d *Deps) { d.Config.AllowEdits = true })
+	registry.SetSymbolTextRedactor(nil)
+	t.Cleanup(func() { registry.SetSymbolTextRedactor(security.RedactSymbolText) })
+	text := resultText(callTool(t, fs.sess, "graphlume_edit", map[string]any{
+		"action": "note", "name": "entry", "content": "entry retries the call once on timeout",
+	}))
+	if strings.Contains(text, "Re-index") {
+		t.Errorf("a write failure is reported as a missing identity: %s", text)
+	}
+	if !strings.Contains(text, "redactor") {
+		t.Errorf("a write failure does not show its cause: %s", text)
 	}
 }
