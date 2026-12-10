@@ -13,7 +13,7 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'history', 'projects', 'estate', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'history', 'projects', 'estate', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
 
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
@@ -45,6 +45,9 @@ type frontdoorArgs struct {
 	Fresh          bool     `json:"fresh,omitempty" jsonschema:"explore, context, symbol: serve all source in full, even lines already sent."`
 	Expand         []string `json:"expand,omitempty" jsonschema:"For 'search' and 'context': up to 12 identifier names the code may use."`
 
+	Async bool   `json:"async,omitempty" jsonschema:"'index': run in the background, answer with a job id."`
+	Job   string `json:"job,omitempty" jsonschema:"'status': job id (default: latest)."`
+
 	Items []batchItem `json:"items,omitempty" jsonschema:"'batch': up to 8 read-only {action, args} items."`
 
 	IfNoneMatch string `json:"if_none_match,omitempty" jsonschema:"Read actions: etag of an earlier answer; unchanged index and arguments reply not_modified."`
@@ -58,7 +61,7 @@ var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "writers", "impact", "tests",
 	"diff", "compress_diff", "changes", "implementations", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "outbound", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths",
-	"mentions", "history", "projects", "estate", "batch",
+	"mentions", "history", "projects", "estate", "index", "status", "batch",
 }
 
 // frontdoorActionList is frontdoorActions as a refusal names them.
@@ -539,6 +542,12 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 			Kinds:            kinds,
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 		})
+
+	case "index":
+		return s.indexAction(ctx, req, args)
+
+	case "status":
+		return s.statusAction(ctx, req, args)
 
 	case "batch":
 		return s.runBatch(ctx, req, args)

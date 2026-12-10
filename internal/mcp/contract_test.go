@@ -106,6 +106,10 @@ const exemptPrecheckIndex = "precheck parses the proposed text in memory and rea
 
 const exemptStatsNoIndex = "stats reports this session's own tool calls, which exist with or without an index (usage.go)"
 
+const exemptJobIndex = "index and status answer about the server's own index job, not from the index"
+
+var jobExempt = map[contractCheck]string{checkPending: exemptJobIndex, checkNoIndex: exemptJobIndex}
+
 const exemptEstateIndex = "estate answers from the estate members' own indexes through the estate service, " +
 	"not from this project's index (estate.go)"
 
@@ -233,6 +237,8 @@ func contractActionCases() map[string]contractCase {
 		"history":    a("history", map[string]any{"name": "Service", "limit": 500}),
 		"projects": a("projects", nil,
 			map[contractCheck]string{checkPending: exemptProjectsIndex, checkNoIndex: exemptProjectsIndex}),
+		"index":  a("index", nil, jobExempt),
+		"status": a("status", nil, jobExempt),
 		"batch": a("batch", map[string]any{"items": []any{
 			map[string]any{"action": "callers", "args": map[string]any{"name": "Service", "limit": 500}},
 			map[string]any{"action": "search", "args": map[string]any{"query": "handle", "limit": 500}},
@@ -363,6 +369,7 @@ func contractServer(t *testing.T, state contractIndex, profile config.MCPProfile
 		Graph:       graph.New(db),
 		Config:      cfg,
 		Estate:      newFakeEstate(),
+		Indexer:     func(context.Context, func(int, int)) error { return nil },
 		Reports:     contractReports{},
 		HookPreTool: func(context.Context, HookInput) []byte { return nil },
 	})

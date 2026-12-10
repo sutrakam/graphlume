@@ -106,6 +106,10 @@ type Deps struct {
 
 	Refresher Refresher
 
+	// Indexer re-indexes the project for the front door's 'index' action.
+	// Nil means this server cannot write the index (see jobs.go).
+	Indexer IndexRunner
+
 	// HookPreTool, when set, answers the hook_pre_tool tool: the PreToolUse
 	// decision computed in this process, so an mcp_tool hook avoids a
 	// process start per tool call. Set by serve when the project's Claude
@@ -165,6 +169,9 @@ type Deps struct {
 // Server wraps the SDK server with GraphLume's tool set.
 type Server struct {
 	sdk *sdk.Server
+
+	// jobs holds the async index jobs; see jobs.go.
+	jobs *jobTable
 
 	// chain is the receiving handler with every middleware applied; see
 	// CallDirect. directOnce opens the session direct calls are attributed to.
@@ -424,6 +431,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s = &Server{
 		sdk:            sdk.NewServer(impl, opts),
 		deps:           deps,
+		jobs:           newJobTable(),
 		limits:         limits,
 		assembler:      assembler,
 		ledgers:        newLedgerBook(),
