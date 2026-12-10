@@ -203,6 +203,11 @@ type Walker struct {
 	// root that hold an index of their own. See NestedIndexes.
 	nestedMu sync.Mutex
 	nested   []string
+
+	// linguist is the root .gitattributes' linguist-generated and
+	// linguist-vendored rules, read once on first use. See LinguistClass.
+	linguistOnce sync.Once
+	linguist     []linguistRule
 }
 
 // NestedIndexes lists, sorted and slash-separated, the folders below the root
