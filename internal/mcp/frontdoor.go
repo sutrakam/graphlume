@@ -13,7 +13,7 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'projects', or 'estate' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'projects', or 'estate' (put links, callers or impact in kind and member:symbol in name)."`
 
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
@@ -50,7 +50,7 @@ type frontdoorArgs struct {
 // together.
 var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "impact", "tests",
-	"diff", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "tables", "blindspots",
+	"diff", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "outbound", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths",
 	"mentions", "projects", "estate",
 }
@@ -350,6 +350,14 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	case "endpoints", "api_endpoints":
 		return s.findAPIEndpoints(ctx, req, apiEndpointArgs{
 			Method:  args.Kind, // can pass method e.g. GET
+			Query:   args.Query,
+			Within:  args.Within,
+			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
+		})
+
+	case "outbound", "client_calls":
+		return s.findOutboundCalls(ctx, req, outboundArgs{
+			Kind:    args.Kind, // an HTTP verb, or the client: grpc, graphql, fetch, ...
 			Query:   args.Query,
 			Within:  args.Within,
 			pageArg: pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
