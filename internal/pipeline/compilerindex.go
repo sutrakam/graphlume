@@ -1053,7 +1053,7 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 	if s.Installed.Image != "" {
 		put(s.Installed.Image)
 	}
-	family := languageFamily(s.Project.Language)
+	family := projectFamily(s.Project)
 	prefix := ""
 	if s.Project.Dir != "." && s.Project.Dir != "" {
 		prefix = s.Project.Dir + "/"
@@ -1413,7 +1413,7 @@ func sidecarHasHashes(dir string, p indexer.Project) bool {
 // projectFileHashes is the content hash of every indexed source file the
 // project's indexer reads: the files cacheKey is made of.
 func projectFileHashes(p indexer.Project, files []model.File) map[string]string {
-	family := languageFamily(p.Language)
+	family := projectFamily(p)
 	prefix := ""
 	if p.Dir != "." && p.Dir != "" {
 		prefix = p.Dir + "/"
@@ -1559,4 +1559,13 @@ func changedFiles(before, now []model.File) map[string]bool {
 		}
 	}
 	return changed
+}
+
+// projectFamily is languageFamily for one project: a JVM project's family
+// depends on its build tool, since scip-java compiles Kotlin under Gradle only.
+func projectFamily(p indexer.Project) map[string]bool {
+	if p.Language == indexer.LangJava {
+		return indexer.JavaLanguageFamily(p)
+	}
+	return languageFamily(p.Language)
 }

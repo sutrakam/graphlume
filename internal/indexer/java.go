@@ -135,3 +135,21 @@ func javaBuildArgs(p Project) []string {
 		return nil
 	}
 }
+
+// KotlinCovered says whether scip-java's run on this project compiles Kotlin.
+// It does through Gradle only: its Maven support for Kotlin is not
+// implemented upstream (the kotlin-maven-plugin is listed as unsupported), and
+// a repository with both build files is driven by Maven (javaBuildTool). A
+// Kotlin file in such a project keeps its tree-sitter grade; it is not
+// counted as compiler-covered.
+func KotlinCovered(p Project) bool { return javaBuildTool(p) == "gradle" }
+
+// JavaLanguageFamily is the file languages scip-java reads for this project:
+// Java and Scala always, Kotlin only where KotlinCovered.
+func JavaLanguageFamily(p Project) map[string]bool {
+	fam := map[string]bool{"java": true, "scala": true}
+	if KotlinCovered(p) {
+		fam["kotlin"] = true
+	}
+	return fam
+}

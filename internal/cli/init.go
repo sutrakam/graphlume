@@ -14,6 +14,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
@@ -474,6 +475,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				}
 				commitToSharedStore(ctx, g, shared, primary)
 				g.markEmbeddingPending(ctx)
+				if !allowBuild {
+					writeJavaProofNote(out, ctx, cfg.RepoRoot)
+				}
 				if doc != nil {
 					doc["indexed"] = true
 				}
@@ -875,4 +879,32 @@ func insideGitRepository(root string) bool {
 			return false
 		}
 	}
+}
+
+// writeJavaProofNote names the command that gives a Java or Kotlin repository
+// compiler proof. scip-java runs the repository's own Maven or Gradle build,
+// so it never runs unasked: either the user opts in with --allow-repo-build,
+// or the build runs in a Docker container. It reports whether it wrote.
+func writeJavaProofNote(out io.Writer, ctx context.Context, root string) bool {
+	projects, err := indexer.Detect(ctx, root)
+	if err != nil {
+		return false
+	}
+	var java, kotlinWithoutProof bool
+	for _, p := range projects {
+		if p.Language == indexer.LangJava {
+			java = true
+			kotlinWithoutProof = kotlinWithoutProof || !indexer.KotlinCovered(p)
+		}
+	}
+	if !java {
+		return false
+	}
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out, "Java and Kotlin: compiler proof needs the repository's own build to run.")
+	_, _ = fmt.Fprintln(out, "  Run `graphlume resolve --allow-repo-build`, or set accuracy.indexers.runner to docker to build in a Docker container.")
+	if kotlinWithoutProof {
+		_, _ = fmt.Fprintln(out, "  Any Kotlin files get proof under a Gradle build only; under Maven they stay graded.")
+	}
+	return true
 }
