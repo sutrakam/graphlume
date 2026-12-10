@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -248,6 +249,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				default:
 					logMsg("auto-index completed successfully in %v", took)
 					_ = writeRefreshStamp(metaDir, start)
+					store.ClearRebuilding(metaDir)
 				}
 				_ = autorun.WriteOutcome(metaDir, start, took, failure, remaining.Load())
 				return failure == nil && remaining.Load() > 0

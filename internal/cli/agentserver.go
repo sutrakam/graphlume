@@ -133,6 +133,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 
 	dbPath := g.DBPath()
+	checkIndexOnOpen(ctx, g, dbPath)
 	openedInfo, statErr := os.Stat(dbPath)
 	if errors.Is(statErr, os.ErrNotExist) {
 		return nil, nil, errNoIndex(dbPath)
