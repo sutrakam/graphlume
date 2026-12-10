@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/satyendrakumarsingh/graphlume/internal/estate"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -134,6 +135,10 @@ type Deps struct {
 	// (serve --estate, estate: in user config, or an estate: in .graphlume.yml
 	// that resolves inside the repository).
 	Estate EstateService
+
+	// Changesets records the local branches and patches an estate rename
+	// writes. Nil means estate renames can be previewed but not written.
+	Changesets *estate.Changesets
 
 	// Roots lists the project roots this server answers for when the client
 	// named several (see estate's action 'roots'). Nil means it serves one

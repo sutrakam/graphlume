@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -339,4 +340,20 @@ func (s *EstateService) Impact(ctx context.Context, symbol, path string, opts Im
 	}
 	rep, err := fed.SystemImpact(ctx, members, pick.Target, opts)
 	return rep, pick, err
+}
+
+// RepoRoot is the checkout that holds a member's index, or "" when it cannot
+// be told: only an index at <root>/.graphlume/index.db names its repository.
+func (s *EstateService) RepoRoot(name string) string {
+	for _, m := range s.members {
+		if m.Name != name {
+			continue
+		}
+		dir := filepath.Dir(m.Index)
+		if filepath.Base(dir) != GlobalRegistryDir || !filepath.IsAbs(m.Index) {
+			return ""
+		}
+		return filepath.Dir(dir)
+	}
+	return ""
 }

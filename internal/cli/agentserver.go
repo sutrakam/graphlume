@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	estatecs "github.com/satyendrakumarsingh/graphlume/internal/estate"
 	"os"
 	"path/filepath"
 	"sync"
@@ -205,6 +206,11 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	if estate != nil {
 		deps.Estate = estate
 		closers = append(closers, func() { _ = estate.Close() })
+	}
+	if deps.Estate != nil {
+		if home, herr := os.UserHomeDir(); herr == nil {
+			deps.Changesets = estatecs.Open(filepath.Join(home, multirepo.GlobalRegistryDir, "changesets"))
+		}
 	}
 	if h := openHistory(g); h.repo != nil {
 		deps.History = hotspotHistory{h}

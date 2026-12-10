@@ -49,13 +49,15 @@ const (
 	estateCallers = "callers"
 	estateImpact  = "impact"
 	estateRoots   = "roots"
+	// estateChangesets lists the branches an estate rename wrote.
+	estateChangesets = "changesets"
 )
 
 // maxEstateDepth bounds the impact walk an agent may ask for.
 const maxEstateDepth = 8
 
 type estateArgs struct {
-	Action        string `json:"action" jsonschema:"What to ask of the estate: 'links' (HTTP route links between members, tables more than one member touches, Go function and method calls into another member's module, with version warnings), 'callers' (who calls symbol, in its own member and in the others), or 'impact' (what depends on symbol across members), or 'roots' (the project roots this session opened, and which have an index)."`
+	Action        string `json:"action" jsonschema:"What to ask of the estate: 'links' (HTTP route links between members, tables more than one member touches, Go function and method calls into another member's module, with version warnings), 'callers' (who calls symbol, in its own member and in the others), or 'impact' (what depends on symbol across members), or 'changesets' (the local branches and patches an estate rename wrote, and whether each is pending, merged or discarded), or 'roots' (the project roots this session opened, and which have an index)."`
 	Symbol        string `json:"symbol,omitempty" jsonschema:"For callers and impact: the symbol as member:name, e.g. 'lib:Do', or 'lib:Client.Send' for a method. The member is a name from the estate file."`
 	Path          string `json:"path,omitempty" jsonschema:"For callers and impact: a file or directory in that member, to choose between definitions that share the name."`
 	Depth         int    `json:"depth,omitempty" jsonschema:"For impact: hops to walk out from the symbol, repository crossings included, 1 to 8. Default 3."`
@@ -102,6 +104,8 @@ func (s *Server) estateTool(ctx context.Context, req *sdk.CallToolRequest, args 
 			return failFrom(err, "%v", err)
 		}
 		return s.estateCallers(ctx, req, args, floor, page)
+	case estateChangesets:
+		return s.estateChangesets(ctx, req, page)
 	case estateImpact:
 		floor, err := parseImpactFloor(args.MinConfidence)
 		if err != nil {
@@ -621,5 +625,29 @@ func (s *Server) estateRoots(ctx context.Context, req *sdk.CallToolRequest) (*sd
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d root(s) have no index, so no tool can answer for them: run 'graphlume init --all' to index every project, or 'graphlume init' in one.", missing))
 	}
+	return s.reply(ctx, req, resp)
+}
+
+// estateChangesets answers action 'changesets'.
+func (s *Server) estateChangesets(ctx context.Context, req *sdk.CallToolRequest, page *Page) (*sdk.CallToolResult, *Response, error) {
+	if s.deps.Changesets == nil {
+		return failWith("unsupported", "Start the server so it can keep change sets.", "no change set directory is configured")
+	}
+	all, err := s.deps.Changesets.Status(ctx)
+	if err != nil {
+		return failFrom(err, "%v", err)
+	}
+	items := make([]Item, 0, len(all))
+	pending := 0
+	for _, e := range all {
+		if e.State == "pending" {
+			pending++
+		}
+		items = append(items, Item{Kind: "changeset", Name: e.Repo + ":" + e.Branch, Path: e.Patch,
+			Why: fmt.Sprintf("%s: %s to %s, %d file(s), commit %s", e.State, e.Old, e.New, e.Files, e.Commit)})
+	}
+	resp := &Response{IndexStatus: estateStatus,
+		Summary: fmt.Sprintf("%d change set(s), %d pending. Each is a local branch; nothing was pushed.", len(all), pending)}
+	paginate(resp, page, items)
 	return s.reply(ctx, req, resp)
 }
