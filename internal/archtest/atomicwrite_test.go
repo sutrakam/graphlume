@@ -52,7 +52,6 @@ var atomicAllow = allowList{
 	"internal/cli.captureReadResponse":         "a new debug capture under .graphlume/ with a name of its own, never a file someone else reads while it is written",
 	"internal/cli.writeOverlay":                "files in a private scratch directory made for one go -overlay build check",
 	"internal/cli.ghClient.run":                "a download from gh into a temporary file the caller verifies before it moves anything into place",
-	"internal/cli.spawnHub":                    "the hub's log in ~/.graphlume, truncated for the new hub; not in the repository",
 }
 
 func atomicWriteRule(pkgs []*packages.Package, pkgPath string) []finding {

@@ -46,6 +46,11 @@ import (
 // LedgerFile is the ledger's name under ~/.graphlume.
 const LedgerFile = "network.jsonl"
 
+// ledgerOptions caps the ledger: past 10 MB it is rotated, and three rotated
+// files are kept, so a long-lived install cannot fill the disk with it. A
+// variable for tests.
+var ledgerOptions = auditfile.Options{MaxBytes: 10 << 20, MaxBackups: 3}
+
 // maxLedgerLine bounds one ledger line when it is read back. An entry is a
 // few hundred bytes; a longer line is not one and is skipped unread.
 const maxLedgerLine = 64 << 10
@@ -131,7 +136,7 @@ func appendLedger(path string, e LedgerEntry) error {
 	if err := safefile.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return err
 	}
-	w, err := auditfile.Open(path, auditfile.Options{})
+	w, err := auditfile.Open(path, ledgerOptions)
 	if err != nil {
 		return err
 	}
@@ -186,7 +191,7 @@ func (t *ledgerTransport) record(req *http.Request) error {
 		if err := safefile.MkdirPrivate(filepath.Dir(t.path)); err != nil {
 			return err
 		}
-		w, err := auditfile.Open(t.path, auditfile.Options{})
+		w, err := auditfile.Open(t.path, ledgerOptions)
 		if err != nil {
 			return err
 		}

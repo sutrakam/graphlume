@@ -461,6 +461,23 @@ func findHub(host string, port int) (hubInfo, probeResult, string) {
 	return hubInfo{}, probeFree, ""
 }
 
+// hubLogBackups is how many earlier hub logs are kept beside hub.log.
+const hubLogBackups = 3
+
+// openHubLog opens a fresh hub.log for the hub about to start. The previous
+// run's log (the output that says why that hub died) is kept as hub.log.1,
+// older ones shifting to .2 and .3, instead of being truncated away.
+func openHubLog(path string) (*os.File, error) {
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+		_ = os.Remove(fmt.Sprintf("%s.%d", path, hubLogBackups))
+		for i := hubLogBackups - 1; i >= 1; i-- {
+			_ = os.Rename(fmt.Sprintf("%s.%d", path, i), fmt.Sprintf("%s.%d", path, i+1))
+		}
+		_ = os.Rename(path, path+".1")
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // G304: GraphLume's own log under the user's home
+}
+
 // spawnHub starts `ui --foreground` detached, its output in
 // ~/.graphlume/hub.log, and waits for it to answer.
 func spawnHub(g *Global, home string, opts uiOptions) (hubInfo, error) {
@@ -475,7 +492,7 @@ func spawnHub(g *Global, home string, opts uiOptions) (hubInfo, error) {
 	logPath := filepath.Join(home, multirepo.GlobalRegistryDir, "hub.log")
 	c := exec.Command(exe, args...) //nolint:gosec // G204: this binary, with arguments built here
 	if err := safefile.MkdirPrivate(filepath.Dir(logPath)); err == nil {
-		if logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil { //nolint:gosec // G304: GraphLume's own log under the user's home
+		if logf, err := openHubLog(logPath); err == nil {
 			defer func() { _ = logf.Close() }()
 			c.Stdout, c.Stderr = logf, logf
 		}
