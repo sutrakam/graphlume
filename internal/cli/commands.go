@@ -1434,6 +1434,7 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 		checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent",
 			Remedy: "run 'graphlume init'"})
 	} else {
+		checks = append(checks, diskSpaceCheck(dbPath, freeDiskBytes))
 		if bad := indexHealthCheck(cmd, dbPath); bad != nil {
 			// A file that cannot be read, or was made by a newer
 			// build, has nothing further to examine.
@@ -1483,6 +1484,36 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 	}
 
 	return checks, prec, nil
+}
+
+// diskSpaceCheck reports the free space on the volume holding the index at
+// dbPath. Writers pause when it runs out (store.ClassDiskFull), so it fails
+// below diskFullResumeBytes, and warns below the index's own size: a rebuild
+// writes a new index of about that size beside the old one.
+func diskSpaceCheck(dbPath string, free func(string) (uint64, error)) check {
+	dir := filepath.Dir(dbPath)
+	n, err := free(dir)
+	if err != nil {
+		return check{Name: "disk", Status: "warn", Detail: "could not read the free space on the volume holding " + dir + ": " + err.Error()}
+	}
+	have := int64(min(n, uint64(1<<62)))
+	c := check{Name: "disk", Status: "ok", Detail: fmt.Sprintf("%s free on the volume holding %s", humanBytes(have), dir)}
+	var size int64
+	if fi, err := os.Stat(dbPath); err == nil {
+		size = fi.Size()
+	}
+	switch {
+	case have < diskFullResumeBytes:
+		c.Status = "fail"
+		c.Detail += " (" + store.ClassDiskFull + ")"
+		c.Impact = "index updates are paused: a watcher or hook cannot write, so answers fall behind the code"
+		c.Remedy = "free space on that volume; a paused watcher resumes by itself"
+	case have < size:
+		c.Status = "warn"
+		c.Impact = fmt.Sprintf("less than the index's own size (%s): a rebuild or compaction may run out of space", humanBytes(size))
+		c.Remedy = "free space on that volume before rebuilding or compacting the index ('graphlume index compact')"
+	}
+	return c
 }
 
 // indexHealthCheck opens the index read-only and returns a failing check when

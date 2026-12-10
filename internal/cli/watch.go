@@ -133,7 +133,19 @@ type watchOpts struct {
 	// onReleased, when set, is given the connection just closed and whether
 	// the ignore rules are still held, after each release. A test seam.
 	onReleased func(closed *sql.DB, ignoreHeld bool)
+	// writeFault, when set, is called before each update and its error
+	// returned as the update's: a test seam for write failures such as a
+	// full disk.
+	writeFault func() error
+	// freeBytes, when set, replaces the free-space reading of the index's
+	// volume. A test seam.
+	freeBytes func(dir string) (uint64, error)
 }
+
+// diskFullResumeBytes is the free space on the index's volume at which a
+// watcher paused by a full disk resumes: room for a slice's WAL and pages,
+// not just the one write that failed.
+const diskFullResumeBytes = 64 << 20
 
 // lazyIgnore answers the watcher's ignore questions from a walker it builds on
 // demand and can drop. The watcher lives for the whole run, so a predicate
@@ -384,6 +396,11 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		if err := reopen(); err != nil {
 			return pipeline.IncrementalStats{}, err
 		}
+		if opts.writeFault != nil {
+			if err := opts.writeFault(); err != nil {
+				return pipeline.IncrementalStats{}, err
+			}
+		}
 		stats, err := lockedRefresh(ctx, lockPath, wg, reg, current, walker, cfg.RepoRoot, guard, db.DB)
 		if err != nil && store.IsCorrupt(err) {
 			// The writer is let go of before the file under it is moved.
@@ -423,9 +440,56 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		}
 		return pipeline.IncrementalStats{Modified: int64(bulk.Changed)}, nil
 	}
+	// A full disk pauses the writer: retrying each edit fails the same way,
+	// so the watcher says so once, notes that the index is behind
+	// (reindex.pending), and resumes by itself once there is room again.
+	freeBytes := opts.freeBytes
+	if freeBytes == nil {
+		freeBytes = freeDiskBytes
+	}
+	metaDir := filepath.Dir(dbPath)
+	paused := false
+	pauseIfFull := func(err error) bool {
+		if !store.IsDiskFull(err) {
+			return false
+		}
+		markPending(metaDir)
+		if paused {
+			return true
+		}
+		paused = true
+		left := "unknown"
+		if n, ferr := freeBytes(metaDir); ferr == nil {
+			left = humanBytes(int64(min(n, uint64(1<<62))))
+		}
+		msg := fmt.Sprintf("the disk is full (%s free on the volume holding %s; %s); index updates are paused and resume by themselves once %s is free",
+			left, metaDir, store.ClassDiskFull, humanBytes(diskFullResumeBytes))
+		log.Error(msg, "error", err)
+		if !g.JSON {
+			_, _ = fmt.Fprintf(errOut, "%s %s\n", time.Now().Format("15:04:05"), msg)
+		}
+		return true
+	}
+	// resumeIfRoom ends a pause once the volume has room again; the pending
+	// marker then brings the index up to date.
+	resumeIfRoom := func() {
+		if n, err := freeBytes(metaDir); err != nil || n < diskFullResumeBytes {
+			return
+		}
+		paused = false
+		msg := "disk space is free again; index updates resume"
+		log.Info(msg)
+		if !g.JSON {
+			_, _ = fmt.Fprintf(errOut, "%s %s\n", time.Now().Format("15:04:05"), msg)
+		}
+	}
+
 	stopCatchUp := busy(out, g, "Catching up on changes made while not watching")
 	stats, err := update("catching up on changes made while not watching")
 	stopCatchUp()
+	if err != nil && pauseIfFull(err) {
+		err = nil
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			if !g.JSON {
@@ -487,11 +551,20 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 			if opts.idle > 0 && db != nil && time.Since(lastActive) >= opts.idle {
 				release()
 			}
+			if paused {
+				resumeIfRoom()
+				if paused {
+					continue
+				}
+			}
 			if _, opInProgress := git.OperationInProgress(cfg.RepoRoot); !opInProgress {
 				if _, err := os.Stat(pendingPath); err == nil {
 					stats, err := update("a git hook or rebase left reindex.pending")
 					if moved := stopOnSchema(err); moved != nil {
 						return moved
+					}
+					if pauseIfFull(err) {
+						continue
 					}
 					if err == nil {
 						_ = os.Remove(pendingPath)
@@ -519,6 +592,12 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 				continue
 			}
 			lastActive = time.Now()
+			if paused {
+				// Nothing can be written; the edits are picked up from
+				// reindex.pending when the pause ends.
+				markPending(metaDir)
+				continue
+			}
 			if _, ok := git.OperationInProgress(cfg.RepoRoot); ok {
 				// A git operation walks the work tree through intermediate
 				// commits or conflict states. Note that something changed and
@@ -547,6 +626,9 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 				}
 				if moved := stopOnSchema(err); moved != nil {
 					return moved
+				}
+				if pauseIfFull(err) {
+					continue
 				}
 				log.Error("incremental update failed; index left unchanged", "error", err)
 				continue
