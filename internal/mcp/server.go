@@ -697,6 +697,16 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	// sequence, which a paged answer's cursor is bound to; see cursor.go.
 	read := h
 	h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+		// One call reads one state of the index: every read it makes goes
+		// through a single read transaction, so a commit that lands midway
+		// is not seen by half the answer. A store that cannot hold one
+		// answers as before.
+		if s.deps.Registry != nil {
+			if sctx, release, err := s.deps.Registry.WithSnapshot(ctx); err == nil {
+				defer release()
+				ctx = sctx
+			}
+		}
 		return read(withRunRead(ctx), req, in)
 	}
 	sdk.AddTool(s.sdk, t, h)

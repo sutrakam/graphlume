@@ -205,7 +205,8 @@ func callerFrame() (site, file string) {
 		skip := strings.HasPrefix(fn, "database/sql.") || strings.HasPrefix(fn, "modernc.org/") ||
 			strings.HasPrefix(fn, "runtime.") ||
 			strings.HasPrefix(fn, storePkg+"(*observed") || strings.HasPrefix(fn, storePkg+"(*observer)") ||
-			strings.HasPrefix(fn, storePkg+"callerSite") || fn == storePkg+"(*DB).BeginWrite"
+			strings.HasPrefix(fn, storePkg+"callerSite") || fn == storePkg+"(*DB).BeginWrite" ||
+			fn == storePkg+"(*DB).QueryContext" || fn == storePkg+"(*DB).QueryRowContext"
 		if !skip && fn != "" {
 			return shortFunc(fn), f.File
 		}
