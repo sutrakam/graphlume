@@ -112,8 +112,104 @@ func TestDryRunLoadsOnlyPatchedFile(t *testing.T) {
 }
 
 func TestDryRunResultsUnchanged(t *testing.T) {
-	// Covered with the existing AnalyzePatch tests (callers, terraform) and
-	// the exact caller names, paths and lines checked in
-	// TestDryRunLoadsOnlyPatchedFile.
-	t.Run("public entry matches", func(t *testing.T) { TestAnalyzePatchDetectsBrokenCallers(t) })
+	ctx := context.Background()
+	db, err := store.OpenMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	reg := registry.New(db)
+	run, err := reg.BeginRun(ctx, "fast", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := reg.NewWriter(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rng := model.Range{Start: model.Position{Line: 3}, End: model.Position{Line: 5}}
+	fileIDs := map[string]int64{}
+	add := func(path, name string, kind model.EntityKind, sig string) int64 {
+		fid, ok := fileIDs[path]
+		if !ok {
+			fid, err = w.AddFile(ctx, &model.File{Path: path, Language: "go", ContentHash: "h" + path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fileIDs[path] = fid
+		}
+		id, err := w.AddSymbol(ctx, &model.Symbol{FileID: fid, Name: name, FQN: "pkg." + name, Kind: kind,
+			Signature: sig, Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode, Range: rng})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	edge := func(src, dst int64) {
+		if _, err := w.AddEdge(ctx, &model.Edge{SrcID: src, DstID: dst, Kind: model.EdgeCalls, Confidence: model.ConfidenceHigh,
+			Evidence: model.Evidence{FilePath: "x.go", Source: model.SourceSourceCode}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changed := add("pkg/service.go", "ProcessItem", model.KindFunction, "func ProcessItem(id string) error")
+	deleted := add("pkg/service.go", "Gone", model.KindFunction, "func Gone()")
+	both := add("pkg/both.go", "Both", model.KindFunction, "func Both()")
+	only := add("pkg/only.go", "Only", model.KindFunction, "func Only()")
+	fileCaller := add("pkg/top.go", "top.go", model.KindFile, "")
+	edge(both, changed)
+	edge(both, deleted) // same caller across two changed symbols: two entries
+	edge(both, changed) // duplicate edge: reported once
+	edge(only, changed)
+	edge(fileCaller, changed) // synthetic file caller: never reported
+	edge(fileCaller, deleted)
+	if err := w.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.CommitRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	const patched = "package pkg\n\nimport \"context\"\n\nfunc ProcessItem(id string, ctx context.Context) error {\n\treturn nil\n}\n"
+	src := &countingSource{Registry: reg}
+	rep, err := analyzePatch(ctx, src, graph.New(db), run.ID, "pkg/service.go", patched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Changed and deleted symbols share one batched caller read.
+	if src.defs != 1 || src.defSymbols != 2 || src.byIDs != 1 {
+		t.Fatalf("reads: defs %d (%d symbols) byIDs %d, want 1 (2 symbols) and 1", src.defs, src.defSymbols, src.byIDs)
+	}
+	got := map[string]bool{}
+	for _, c := range rep.BrokenCallers {
+		if c.CallerName == "top.go" {
+			t.Fatalf("file-level caller reported: %+v", c)
+		}
+		key := fmt.Sprintf("%s|%s|%d|%s", c.CallerName, c.CallerPath, c.CallerLine, c.TargetFQN)
+		if got[key] {
+			t.Fatalf("duplicate caller %s", key)
+		}
+		got[key] = true
+	}
+	want := []string{
+		"Both|pkg/both.go|3|pkg.ProcessItem",
+		"Both|pkg/both.go|3|pkg.Gone",
+		"Only|pkg/only.go|3|pkg.ProcessItem",
+	}
+	if rep.Safe || rep.BrokenCount != len(want) || len(got) != len(want) {
+		t.Fatalf("report = safe %v broken %d callers %v, want unsafe and %v", rep.Safe, rep.BrokenCount, got, want)
+	}
+	for _, k := range want {
+		if !got[k] {
+			t.Fatalf("missing caller %s in %v", k, got)
+		}
+	}
+	deletedSeen := false
+	for _, d := range rep.SymbolDiffs {
+		if d.Name == "Gone" && d.Change == ChangeSymbolDeleted {
+			deletedSeen = true
+		}
+	}
+	if !deletedSeen {
+		t.Fatalf("deleted symbol not reported: %+v", rep.SymbolDiffs)
+	}
 }

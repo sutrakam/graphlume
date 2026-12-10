@@ -224,7 +224,8 @@ func analyzePatch(
 	for _, p := range pending {
 		for _, n := range p.callers {
 			h, ok := hits[n.SymbolID]
-			if !ok {
+			// A file's synthetic top-level caller is not a named caller.
+			if !ok || h.Kind == string(model.KindFile) {
 				continue
 			}
 			key := fmt.Sprintf("%s:%d->%s", h.FilePath, h.StartLine, p.sym.FQN)
