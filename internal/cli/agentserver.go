@@ -16,6 +16,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
@@ -72,6 +73,10 @@ type agentServerOptions struct {
 	// Limits overrides the tool limits; the zero value keeps the defaults.
 	// Only the line a CLI command prints above its own table sets it.
 	Limits devmcp.Limits
+	// SharedEstate, when set, is the estate tool's estate in place of an
+	// estate file: serve --all gives every repository's server the one
+	// estate of all served repositories. The caller closes it.
+	SharedEstate *multirepo.EstateService
 	// noReopen is set on the server indexReopener opens for a replaced
 	// index, which must not watch for replacements itself.
 	noReopen bool
@@ -167,7 +172,14 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 			}
 		}
 	}
-	estate, err := openServeEstate(cfg, opts.Estate)
+	var estate *multirepo.EstateService
+	if opts.SharedEstate != nil {
+		// serve --all: one estate over every served repository, which the
+		// caller owns and closes.
+		deps.Estate = opts.SharedEstate
+	} else {
+		estate, err = openServeEstate(cfg, opts.Estate)
+	}
 	if err != nil {
 		if !opts.EstateOptional {
 			cleanup()
