@@ -160,6 +160,13 @@ type Deps struct {
 type Server struct {
 	sdk *sdk.Server
 
+	// chain is the receiving handler with every middleware applied; see
+	// CallDirect. directOnce opens the session direct calls are attributed to.
+	chain      sdk.MethodHandler
+	directOnce sync.Once
+	directInv  *Invoker
+	directErr  error
+
 	// renameGrants holds the rename previews that may be applied; see renameapply.go.
 	grantsOnce      sync.Once
 	renameGrants    *renameGrants
@@ -452,6 +459,13 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerFrontdoor(allowed)
 
 	s.sdk.AddReceivingMiddleware(s.usageMiddleware)
+	// Added last, so outermost: it sees the whole chain and keeps it, which is
+	// how CallDirect reaches the tools through the same middleware as a
+	// protocol call without a transport between.
+	s.sdk.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		s.chain = next
+		return next
+	})
 	return s, nil
 }
 
