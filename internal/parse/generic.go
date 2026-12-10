@@ -569,7 +569,23 @@ func (p *genericParser) Parse(ctx context.Context, path string, src []byte) (*Re
 }
 
 // parseFile is the pure-Go runtime's reading of one file, with no fallback.
+// A Python file with a run of 256 comment lines or more is read with the run
+// blanked (see blankCommentRuns); if that reading fails, the file is read
+// again as it is.
 func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) (*Result, error) {
+	if p.entry.Name == "python" && len(src) > 0 && !notebook.Is(path) {
+		if blanked, ok := blankCommentRuns(src); ok {
+			res, err := p.parseFileAsIs(ctx, path, blanked)
+			if err != nil || res == nil || res.Status == StatusFailed {
+				return p.parseFileAsIs(ctx, path, src)
+			}
+			return res, nil
+		}
+	}
+	return p.parseFileAsIs(ctx, path, src)
+}
+
+func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []byte) (*Result, error) {
 	res := &Result{Language: p.entry.Name, Status: StatusOK}
 
 	if len(src) == 0 {
