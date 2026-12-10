@@ -24,6 +24,11 @@ const (
 	// MinTokens is the smallest body worth comparing; shorter ones match by chance.
 	MinTokens = 12
 
+	// MaxBucket bounds the distinct bodies compared inside one LSH bucket.
+	MaxBucket = 200
+	// SignatureBytes is the index growth per function: K 64-bit minima.
+	SignatureBytes = K * 8
+
 	bands = 16 // rows per band = K/bands = 4
 	rows  = K / bands
 )
@@ -142,6 +147,16 @@ func Signature(body string) []uint64 {
 	return sig
 }
 
+func sigKey(sig []uint64) string {
+	var sb strings.Builder
+	for _, v := range sig {
+		for sh := 0; sh < 64; sh += 16 {
+			sb.WriteRune(rune(v>>uint(sh)&0xffff) + 1)
+		}
+	}
+	return sb.String()
+}
+
 func similarity(a, b []uint64) float64 {
 	n := 0
 	for i := range a {
@@ -173,21 +188,46 @@ func Find(fns []Func, threshold float64) []Pair {
 			es = append(es, entry{f, sig})
 		}
 	}
-	seen := map[[2]int]bool{}
+	// Group identical signatures first: copies of one body (many identical
+	// getters) collapse to one representative, so bucket work depends on the
+	// number of distinct bodies, not on the number of copies.
+	groups := map[string][]int{}
+	var order []string
+	for i, e := range es {
+		k := sigKey(e.sig)
+		if _, ok := groups[k]; !ok {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], i)
+	}
 	var out []Pair
+	add := func(i, j int, s float64) {
+		a, c := es[i], es[j]
+		if a.f.File == c.f.File && a.f.Line == c.f.Line {
+			return
+		}
+		out = append(out, Pair{a.f, c.f, s})
+	}
+	// Identical group: every member pairs with the first one (linear, not n^2).
+	reps := make([]int, 0, len(order))
+	for _, k := range order {
+		g := groups[k]
+		reps = append(reps, g[0])
+		for _, m := range g[1:] {
+			add(g[0], m, 1)
+		}
+	}
+	seen := map[[2]int]bool{}
 	for b := 0; b < bands; b++ {
 		buckets := map[string][]int{}
-		for i, e := range es {
-			var sb strings.Builder
-			for _, v := range e.sig[b*rows : (b+1)*rows] {
-				sb.WriteString(string(rune(v&0xffff) + 1))
-				sb.WriteString(string(rune(v>>16&0xffff) + 1))
-				sb.WriteString(string(rune(v>>32&0xffff) + 1))
-				sb.WriteString(string(rune(v>>48&0xffff) + 1))
-			}
-			buckets[sb.String()] = append(buckets[sb.String()], i)
+		for _, i := range reps {
+			k := sigKey(es[i].sig[b*rows : (b+1)*rows])
+			buckets[k] = append(buckets[k], i)
 		}
 		for _, ids := range buckets {
+			if len(ids) > MaxBucket {
+				ids = ids[:MaxBucket]
+			}
 			for x := 0; x < len(ids); x++ {
 				for y := x + 1; y < len(ids); y++ {
 					key := [2]int{ids[x], ids[y]}
@@ -195,12 +235,8 @@ func Find(fns []Func, threshold float64) []Pair {
 						continue
 					}
 					seen[key] = true
-					a, c := es[ids[x]], es[ids[y]]
-					if a.f.File == c.f.File && a.f.Line == c.f.Line {
-						continue
-					}
-					if s := similarity(a.sig, c.sig); s >= threshold {
-						out = append(out, Pair{a.f, c.f, s})
+					if s := similarity(es[ids[x]].sig, es[ids[y]].sig); s >= threshold {
+						add(ids[x], ids[y], s)
 					}
 				}
 			}

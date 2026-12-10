@@ -1,6 +1,9 @@
 package clones
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 const orig = `{
 	total := 0
@@ -58,4 +61,23 @@ func TestClonesIgnoresGenerated(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatalf("generated file reported: %+v", got)
 	}
+}
+
+func TestClonesManyIdenticalCopiesStayLinear(t *testing.T) {
+	var fns []Func
+	for i := 0; i < 2000; i++ {
+		fns = append(fns, Func{File: fmt.Sprintf("f%d.go", i), Name: "Get", Line: 1, Body: orig})
+	}
+	got := Find(fns, 0)
+	if len(got) != 1999 {
+		t.Fatalf("want 1999 pairs (each copy against the first), got %d", len(got))
+	}
+}
+
+func TestSignatureIndexGrowth(t *testing.T) {
+	sig := Signature(orig)
+	if len(sig)*8 != SignatureBytes {
+		t.Fatalf("signature is %d bytes, constant says %d", len(sig)*8, SignatureBytes)
+	}
+	t.Logf("index growth: %d signature bytes per function (K=%d); 100k functions = %d KiB", SignatureBytes, K, 100000*SignatureBytes/1024)
 }
