@@ -159,3 +159,26 @@ func TestAffinityDecaysWithPathDistance(t *testing.T) {
 		t.Errorf("unrelated tree affinity = %.3f, want 0", stranger)
 	}
 }
+
+// A symbol the profile saw hot ranks above an equally matched one it did not,
+// and a profile alone admits nothing.
+func TestHotnessIsAModifierNotASignal(t *testing.T) {
+	w := DefaultTuning().Weights
+
+	only := &candidate{hot: 1}
+	only.computeScore(w)
+	if only.score != 0 {
+		t.Errorf("score = %.3f for a candidate with only a profile, want 0", only.score)
+	}
+
+	cold := &candidate{lexical: 0.5}
+	hot := &candidate{lexical: 0.5, hot: 1}
+	cold.computeScore(w)
+	hot.computeScore(w)
+	if !(hot.score > cold.score) {
+		t.Errorf("hot %.3f should outrank cold %.3f", hot.score, cold.score)
+	}
+	if w.Hotness >= w.Lexical {
+		t.Error("hotness must stay below every admitting signal")
+	}
+}

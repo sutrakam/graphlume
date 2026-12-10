@@ -66,6 +66,7 @@ func Effective(repoRoot string, opts LoadOptions) (EffectiveSettings, error) {
 		{"capabilities", func(c Config) any { return c.Capabilities }},
 		{"engine.gotypes_scope", func(c Config) any { return c.GoTypesScope }},
 		{"index.incremental_engine", func(c Config) any { return c.IncrementalEngine }},
+		{"index.location", func(c Config) any { return c.IndexLocation }},
 	}
 	out := EffectiveSettings{Values: []EffectiveValue{}, Warnings: append([]string{}, full.Warnings...)}
 	for _, s := range settings {

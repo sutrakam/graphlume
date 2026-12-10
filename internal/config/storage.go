@@ -119,3 +119,36 @@ func envBool(name string) (on, ok bool) {
 	}
 	return false, false
 }
+
+// IndexLocationUser is the index.location value that keeps the index of a
+// shared checkout (read-only, or owned by another uid) under
+// ~/.graphlume/stores instead of in the checkout.
+const IndexLocationUser = "user"
+
+// ValidIndexLocation reports whether v is a documented index.location value.
+func ValidIndexLocation(v string) bool {
+	switch v {
+	case "", "checkout", IndexLocationUser:
+		return true
+	}
+	return false
+}
+
+// LoadIndexLocation reads index.location from the user config. It never
+// fails: an unreadable config or an unknown value gives "" (the checkout), and
+// the command's own config load reports it.
+func LoadIndexLocation() string {
+	p, err := UserConfigPath()
+	if err != nil {
+		return ""
+	}
+	uc, ok, err := loadUserConfig(p)
+	if err != nil || !ok {
+		return ""
+	}
+	v := strings.TrimSpace(uc.Index.Location)
+	if !ValidIndexLocation(v) {
+		return ""
+	}
+	return v
+}

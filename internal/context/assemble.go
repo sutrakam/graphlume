@@ -192,6 +192,7 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	pack.Interpretation = interpret(intent, seedNames(cat, seeds), len(reached))
 
 	b := newBuilder(cat, intent, tuning, budget, reg, runID)
+	b.observed = req.Observed
 	b.fromSeeds(seeds)
 	b.fromGraph(reached)
 	b.fromLexical(lexical)
@@ -251,6 +252,9 @@ type builder struct {
 	// chose. Being a root of the walk is not graph evidence for them; see
 	// fromGraph.
 	discoveryRoots map[int64]bool
+
+	// observed is Request.Observed.
+	observed map[int64]float64
 }
 
 // expansionRoots are the seeds the graph walk starts from: every seed except
@@ -741,6 +745,9 @@ func (b *builder) finishSignals(seeds []seed) {
 				cent = 1.0
 			}
 			c.centrality = cent
+		}
+		if id > 0 {
+			c.hot = b.observed[id]
 		}
 		if span > 0 && id > 0 {
 			if f, ok := b.cat.files[b.cat.symbols[id].FileID]; ok {

@@ -327,7 +327,11 @@ func newInitCmd(g *Global) *cobra.Command {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Scoped to workspace %q; later commands use it too (graphlume init --workspace \"\" to undo).\n", g.Workspace)
 				}
 			}
-			registerThisProject(ctx, g, cfg, dir, primary, version)
+			// A temporary checkout (--at) is removed once it is indexed, so
+			// it gets no registry entry.
+			if !g.ephemeral {
+				registerThisProject(ctx, g, cfg, dir, primary, version)
+			}
 
 			var hookDid []string
 			if withClaude {
@@ -408,7 +412,9 @@ func newInitCmd(g *Global) *cobra.Command {
 			// One reader for every question init asks, so an answer typed
 			// ahead is not lost to the first reader's buffer.
 			in := bufio.NewReader(cmd.InOrStdin())
-			wantIndexers := (!existed || force || cmd.Flags().Changed("indexers")) &&
+			// A temporary checkout's build (--at) writes to no one, so it
+			// asks nothing: a question would wait unseen.
+			wantIndexers := !g.ephemeral && (!existed || force || cmd.Flags().Changed("indexers")) &&
 				(withIndexers || (withIndex && setupInteractive()))
 			wantIndexers = wantIndexers && (!g.JSON || assumeYes)
 			if wantIndexers {
@@ -861,14 +867,9 @@ func setAsideIfCorrupt(ctx context.Context, primary string) (string, error) {
 	if !damaged {
 		return "", nil
 	}
-	backup := primary + ".damaged-" + time.Now().UTC().Format(setAsideStamp)
-	if err := os.Rename(primary, backup); err != nil {
+	backup, err := store.SetAside(primary, "damaged", time.Now())
+	if err != nil {
 		return "", fmt.Errorf("move the damaged index aside: %w", err)
-	}
-	for _, ext := range []string{"-wal", "-shm"} {
-		if _, err := os.Stat(primary + ext); err == nil {
-			_ = os.Rename(primary+ext, backup+ext)
-		}
 	}
 	pruneSetAside(primary, time.Now())
 	return backup, nil

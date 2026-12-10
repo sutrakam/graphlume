@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/analyze/pdg"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/taint"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -257,10 +258,21 @@ func placedDefinitions(ps []registry.PlacedSymbol) []taint.Definition {
 
 func (s *Server) taintReply(ctx context.Context, call *sdk.CallToolRequest, runID int64, status string, rep taint.Report, notes []string) (*sdk.CallToolResult, *Response, error) {
 	items := make([]Item, 0, len(rep.Findings))
+	// With the program dependence graph on (index --pdg), each path's sink
+	// says which conditions guard it.
+	_, pdgOn := pdg.Load(s.deps.MetaDir)
+	pdgFiles := map[string]*pdg.File{}
 	for _, f := range rep.Findings {
 		hops := make([]string, 0, len(f.Path))
 		for _, st := range f.Path {
 			hops = append(hops, fmt.Sprintf("%s (%s:%d)", st.Symbol, st.File, st.Line))
+		}
+		why := f.Summary + ": " + strings.Join(hops, " -> ")
+		if pdgOn {
+			last := f.Path[len(f.Path)-1]
+			if note := s.pdgGatesNote(ctx, runID, last.File, last.Line, pdgFiles); note != "" {
+				why += "; " + note
+			}
 		}
 		items = append(items, Item{
 			Name:       f.RuleID,
@@ -268,7 +280,7 @@ func (s *Server) taintReply(ctx context.Context, call *sdk.CallToolRequest, runI
 			Path:       f.Path[0].File,
 			Line:       f.Path[0].Line,
 			Confidence: f.Confidence,
-			Why:        f.Summary + ": " + strings.Join(hops, " -> "),
+			Why:        why,
 		})
 	}
 	scope := "every entry point"

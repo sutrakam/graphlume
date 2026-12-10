@@ -13,21 +13,21 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'compare', 'compat', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'pattern', 'flows', 'gates', 'flows_to', 'shape_check', 'api_impact', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
 
-	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
+	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', the session goal for 'handoff', or the snippet for 'pattern'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
 	NewName string `json:"new_name,omitempty" jsonschema:"Replacement identifier for 'rename'."`
 
-	PlanToken string `json:"plan_token,omitempty" jsonschema:"rename: token from a preview; applies it."`
+	PlanToken string `json:"plan_token,omitempty" jsonschema:"rename, pattern: token from a preview; applies it."`
 	Path      string `json:"path,omitempty" jsonschema:"File path to disambiguate or scope the query; the file for 'skeleton'."`
 	Line      int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
 
 	Diff         string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
-	Content      string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions."`
+	Content      string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions; 'pattern': rewrite template."`
 	Within       string `json:"within,omitempty" jsonschema:"Path filter for call sites or items in callers, references, endpoints, or tables (e.g. 'src/')."`
 	ExcludeTests bool   `json:"exclude_tests,omitempty" jsonschema:"callers, references, impact: leave out test files."`
-	Lang         string `json:"lang,omitempty" jsonschema:"'search': language filter."`
+	Lang         string `json:"lang,omitempty" jsonschema:"'search', 'pattern': language."`
 	Kind         string `json:"kind,omitempty" jsonschema:"Optional filter: symbol kind, HTTP method for 'endpoints', blindspot category for 'blindspots', or sub-action for 'estate'."`
 	Match        string `json:"match,omitempty" jsonschema:"For 'symbol': exact (default), prefix or fuzzy name matching."`
 	Status       string `json:"status,omitempty" jsonschema:"Status filter for 'config' listing: undeclared, unread, or declared."`
@@ -41,7 +41,7 @@ type frontdoorArgs struct {
 	DryRun         bool     `json:"dry_run,omitempty" jsonschema:"If true, returns preview and diff without modifying files on disk."`
 	Via            string   `json:"via,omitempty" jsonschema:"Intermediate symbol for path searches."`
 	Exclude        []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from path searches."`
-	MaxDepth       int      `json:"max_depth,omitempty" jsonschema:"Maximum hops for 'paths' (default 6) or 'tests' (1 to 8, default 4)."`
+	MaxDepth       int      `json:"max_depth,omitempty" jsonschema:"Maximum hops for 'paths' (default 6) 'tests' (1 to 8, default 4) or 'flows' (default 8)."`
 	Fresh          bool     `json:"fresh,omitempty" jsonschema:"explore, context, symbol: serve all source in full, even lines already sent."`
 	Expand         []string `json:"expand,omitempty" jsonschema:"For 'search' and 'context': up to 12 identifier names the code may use."`
 
@@ -49,6 +49,8 @@ type frontdoorArgs struct {
 	Job   string `json:"job,omitempty" jsonschema:"'status': job id (default: latest)."`
 
 	Items []batchItem `json:"items,omitempty" jsonschema:"'batch': up to 8 read-only {action, args} items."`
+
+	At string `json:"at,omitempty" jsonschema:"Lookups and graph walks: answer at this commit or tag."`
 
 	IfNoneMatch string `json:"if_none_match,omitempty" jsonschema:"Read actions: etag of an earlier answer; unchanged index and arguments reply not_modified."`
 }
@@ -59,9 +61,9 @@ type frontdoorArgs struct {
 // together.
 var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "writers", "impact", "tests",
-	"diff", "compress_diff", "changes", "implementations", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "outbound", "tables", "blindspots",
+	"diff", "compress_diff", "changes", "compare", "compat", "implementations", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "outbound", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths", "flow_verdict", "traceback",
-	"mentions", "history", "projects", "estate", "index", "status", "batch",
+	"mentions", "history", "projects", "estate", "pattern", "flows", "gates", "flows_to", "shape_check", "api_impact", "index", "status", "batch",
 }
 
 // frontdoorActionList is frontdoorActions as a refusal names them.
@@ -94,7 +96,8 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 			Description: "Change code by symbol: replace_body (swap a symbol's body), insert_after (add code after a symbol) " +
 				"safe_delete (remove a symbol nothing depends on), edit_symbol (replace a body, refused if the result does not parse) " +
 				"or batch_edit (several such edits, all or none). Writes to disk unless dry_run is true; the index " +
-				"catches up with the edit before the next answer.",
+				"catches up with the edit before the next answer. annotate stores a summary or remark you wrote about a symbol " +
+				"(content, kind, model); it changes no file, and the symbol answer shows it labelled llm, never as a proved fact.",
 		}, s.graphlumeEdit)
 	}
 }
@@ -131,6 +134,10 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		return failWith("permission_denied",
 			"This server was started with --read-only, so it has no edit actions. Make the change in the editor, then call graphlume again.",
 			"action %q is not available: the server is read-only", action)
+	}
+
+	if strings.TrimSpace(args.At) != "" {
+		return s.answerAt(ctx, req, action, args)
 	}
 
 	switch action {
@@ -365,6 +372,13 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 			pageArg:       pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
+	case "compare":
+		// name is the base commit and query the head, like 'changes'.
+		return s.compareAnswer(ctx, req, args.Name, args.Query)
+
+	case "compat":
+		return s.compatAnswer(ctx, req, args.Name, args.Query)
+
 	case "diff", "compress_diff":
 		return s.minimizeDiff(ctx, req, minimizeDiffArgs{
 			Diff: args.Diff,
@@ -582,6 +596,20 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		}
 		return s.runStackTrace(ctx, req, stacktraceArgs{Trace: trace, ranked: true})
 
+	case "pattern", "structural_search":
+		within := args.Within
+		if within == "" {
+			within = args.Path
+		}
+		return s.patternAction(ctx, req, patternArgs{
+			Snippet:   args.Query,
+			Lang:      args.Lang,
+			Within:    within,
+			Limit:     args.Limit,
+			Rewrite:   args.Content,
+			PlanToken: args.PlanToken,
+		})
+
 	case "index":
 		return s.indexAction(ctx, req, args)
 
@@ -602,6 +630,38 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 			Line:  args.Line,
 			Limit: args.Limit,
 		})
+
+	case "flows":
+		within := args.Within
+		if within == "" {
+			within = args.Path
+		}
+		name := args.Name
+		if name == "" {
+			name = args.Query
+		}
+		return s.flowsAction(ctx, req, flowsArgs{Name: name, Path: within, Depth: args.MaxDepth, Limit: args.Limit})
+
+	case "gates":
+		return s.gatesAction(ctx, req, pdgArgs{Path: args.Path, Line: args.Line, Limit: args.Limit})
+
+	case "flows_to", "flows-to":
+		name := args.Name
+		if name == "" {
+			name = args.Query
+		}
+		return s.flowsToAction(ctx, req, pdgArgs{Path: args.Path, Line: args.Line, Name: name, Limit: args.Limit})
+
+	case "shape_check", "shape-check", "api_impact", "api-impact":
+		route := args.Name
+		if route == "" {
+			route = args.Query
+		}
+		a := apiShapeArgs{Route: route, Limit: args.Limit}
+		if strings.HasPrefix(action, "shape") {
+			return s.shapeCheckAction(ctx, req, a)
+		}
+		return s.apiImpactAction(ctx, req, a)
 
 	case "history", "symbol_history", "git_history":
 		name := args.Name
@@ -671,7 +731,7 @@ func diffFilePaths(diff string) []string {
 }
 
 type editArgs struct {
-	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol' or 'batch_edit'."`
+	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit' or 'annotate'."`
 	Name    string          `json:"name,omitempty" jsonschema:"The symbol to edit."`
 	Query   string          `json:"query,omitempty" jsonschema:"Alias of name."`
 	Path    string          `json:"path,omitempty" jsonschema:"File path to disambiguate the symbol."`
@@ -679,6 +739,8 @@ type editArgs struct {
 	Content string          `json:"content,omitempty" jsonschema:"The new body for 'replace_body', or the code to insert for 'insert_after'."`
 	Edits   []batchEditItem `json:"edits,omitempty" jsonschema:"For 'batch_edit': the symbols to change, each {name, path, line, content}. Applied together or not at all."`
 	DryRun  bool            `json:"dry_run,omitempty" jsonschema:"If true, returns the diff without modifying files on disk."`
+	Kind    string          `json:"kind,omitempty" jsonschema:"'annotate': 'summary' (default) or 'remark'."`
+	Model   string          `json:"model,omitempty" jsonschema:"'annotate': the name of the model that wrote the content."`
 }
 
 // editActionName returns the primary name of a write action, or "".
@@ -694,6 +756,8 @@ func editActionName(action string) string {
 		return "edit_symbol"
 	case "batch_edit":
 		return "batch_edit"
+	case "annotate":
+		return "annotate"
 	}
 	return ""
 }
@@ -724,6 +788,8 @@ func (s *Server) graphlumeEdit(ctx context.Context, req *sdk.CallToolRequest, ar
 		return s.editSymbol(ctx, req, batchEditItem{Name: name, Path: args.Path, Line: args.Line, Content: args.Content}, args.DryRun)
 	case "batch_edit":
 		return s.batchEdit(ctx, req, args.Edits, args.DryRun)
+	case "annotate":
+		return s.annotateSymbol(ctx, req, annotateArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind, Model: args.Model})
 	}
-	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol' or 'batch_edit'.", "unknown action: %s", action)
+	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit' or 'annotate'.", "unknown action: %s", action)
 }

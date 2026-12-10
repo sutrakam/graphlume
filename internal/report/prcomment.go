@@ -8,6 +8,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
+	"github.com/satyendrakumarsingh/graphlume/internal/compat"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -43,6 +44,10 @@ type PRInput struct {
 	// `graphlume --json hotspots`; either nil renders as not run.
 	Verify   *VerifyInput     `json:"verify"`
 	Hotspots *hotspots.Report `json:"hotspots"`
+	// Verdict is the overall BLOCK, REVIEW or APPROVE; nil renders nothing.
+	Verdict *Verdict `json:"verdict"`
+	// Compat is `graphlume --json compat`; nil renders as not run.
+	Compat *compat.Report `json:"compat"`
 	// MaxRows bounds the comment's tables; it is not part of the report.
 	MaxRows int `json:"-"`
 }
@@ -74,6 +79,9 @@ func RenderPR(in PRInput) string {
 	}
 	var b strings.Builder
 	b.WriteString(PRMarker + "\n## GraphLume change-safety report\n\n")
+	if in.Verdict != nil {
+		b.WriteString(in.Verdict.Markdown())
+	}
 	if in.Impact != nil && !in.Impact.RevisionMatchesRange {
 		fmt.Fprintf(&b, "> **Stale index.** The index was built at %s, which is neither end of %s..%s. "+
 			"The results below describe that revision.\n\n",
@@ -87,12 +95,16 @@ func RenderPR(in PRInput) string {
 	if in.Policy != nil {
 		fmt.Fprintf(&b, "| Policy | %s |\n", policySummary(in.Policy))
 	}
+	if in.Compat != nil {
+		fmt.Fprintf(&b, "| Compatibility | %s |\n", compatSummary(in.Compat))
+	}
 	writeConfidence(&b, in.Impact)
 	writeImpact(&b, in.Impact, rows)
 	writeVerify(&b, in.Verify, in.Hotspots, in.Impact, rows)
 	writeArch(&b, in.Arch, rows)
 	writeMissed(&b, in.Missed, rows)
 	writePolicy(&b, in.Policy, rows)
+	writeCompat(&b, in.Compat, rows)
 	b.WriteString(prFooter)
 	out := b.String()
 	if len(out) > MaxPRCommentChars {

@@ -45,7 +45,9 @@ const LegacyAge = 24 * time.Hour
 
 // Prefixes are the temporary directories GraphLume's indexing makes, the ones
 // Sweep removes at the start of init, index and watch.
-var Prefixes = []string{"graphlume-scip-", "graphlume-work-", "graphlume-provision-"}
+// "graphlume-at-" holds an index built at another commit (--at, the MCP 'at'
+// argument) and the git worktree it was checked out into.
+var Prefixes = []string{"graphlume-scip-", "graphlume-work-", "graphlume-provision-", "graphlume-at-"}
 
 var (
 	mu   sync.Mutex
@@ -107,11 +109,26 @@ func Sweep(prefixes []string) []string {
 
 // SweepIn is Sweep over root, judging ages against now.
 func SweepIn(root string, prefixes []string, now time.Time) []string {
+	var removed []string
+	for _, dir := range AbandonedIn(root, prefixes, now) {
+		unregisterWorktrees(dir)
+		if os.RemoveAll(dir) == nil {
+			removed = append(removed, dir)
+		}
+	}
+	sweepLocks(root, now)
+	return removed
+}
+
+// AbandonedIn lists, without removing anything, the directories under root
+// that SweepIn would remove: this user's, named with one of prefixes, old
+// enough, and owned by no live process.
+func AbandonedIn(root string, prefixes []string, now time.Time) []string {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil
 	}
-	var removed []string
+	var out []string
 	for _, e := range entries {
 		if !e.IsDir() || !hasPrefix(e.Name(), prefixes) {
 			continue
@@ -121,15 +138,11 @@ func SweepIn(root string, prefixes []string, now time.Time) []string {
 			continue
 		}
 		dir := filepath.Join(root, e.Name())
-		if !abandoned(root, dir, now.Sub(info.ModTime())) {
-			continue
-		}
-		if os.RemoveAll(dir) == nil {
-			removed = append(removed, dir)
+		if abandoned(root, dir, now.Sub(info.ModTime())) {
+			out = append(out, dir)
 		}
 	}
-	sweepLocks(root, now)
-	return removed
+	return out
 }
 
 // LockGrace is how old a free owner lock file must be before Sweep removes
@@ -207,6 +220,62 @@ const maxOwnerSize = 32
 // link, never blocks on a FIFO or device (it opens without blocking and
 // reads only a regular file), and reads only a file this user owns.
 func readOwner(path string) ([]byte, error) {
+	return readSmall(path, maxOwnerSize+1)
+}
+
+// maxGitLinkSize bounds a worktree's .git file and its registration's gitdir
+// file: one path and a newline.
+const maxGitLinkSize = 8 << 10
+
+// unregisterWorktrees removes the registration a git worktree directly under
+// dir left in its repository (<repo>/.git/worktrees/<id>), so a killed --at
+// build does not leave the repository listing a worktree that is gone. A
+// registration is removed only when it points back at the worktree being
+// swept; anything else is left alone.
+func unregisterWorktrees(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		link := filepath.Join(dir, e.Name(), ".git")
+		raw, err := readSmall(link, maxGitLinkSize)
+		if err != nil {
+			continue
+		}
+		admin, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir: ")
+		if !ok || !filepath.IsAbs(admin) {
+			continue
+		}
+		admin = filepath.Clean(admin)
+		if filepath.Base(filepath.Dir(admin)) != "worktrees" {
+			continue
+		}
+		back, err := readSmall(filepath.Join(admin, "gitdir"), maxGitLinkSize)
+		if err != nil || !samePath(strings.TrimSpace(string(back)), link) {
+			continue
+		}
+		_ = os.RemoveAll(admin)
+	}
+}
+
+// samePath reports whether a and b name the same file, through links in
+// their parents (a temporary root is often reached through one).
+func samePath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
+}
+
+// readSmall reads at most limit bytes of the regular file at path that this
+// user owns, without following a link or blocking on a FIFO or device.
+func readSmall(path string, limit int64) ([]byte, error) {
 	f, err := safefile.OpenNoFollow(path, os.O_RDONLY|nonBlock, 0)
 	if err != nil {
 		return nil, err
@@ -217,9 +286,9 @@ func readOwner(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() || !ownedByMe(fi) {
-		return nil, fmt.Errorf("janitor: owner file %s is not this user's regular file", path)
+		return nil, fmt.Errorf("janitor: %s is not this user's regular file", path)
 	}
-	return io.ReadAll(io.LimitReader(f, maxOwnerSize+1))
+	return io.ReadAll(io.LimitReader(f, limit))
 }
 
 // privateDir reports whether dir is a real directory, not a link, that this

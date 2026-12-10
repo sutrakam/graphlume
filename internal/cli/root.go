@@ -66,8 +66,13 @@ type Global struct {
 	hookReadOnly bool
 	JSON         bool
 	Verbose      bool
-	Quiet        bool
-	Project      string
+	// At, set by --at, is the revision a read command answers at; see at.go.
+	At string
+	// ephemeral is set on the Global that indexes a temporary checkout for
+	// --at: the checkout is recorded in no project registry or shared store.
+	ephemeral bool
+	Quiet     bool
+	Project   string
 	// cleanLegacyProject holds a --project value that clean reads as a
 	// registered project (its former meaning); see newCleanCmd.
 	cleanLegacyProject string
@@ -247,6 +252,9 @@ QUICK START:
 					return err
 				}
 			}
+			if err := checkAtFlag(cmd, g); err != nil {
+				return err
+			}
 			return g.setup(cmd)
 		},
 	}
@@ -257,6 +265,7 @@ QUICK START:
 	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
 	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
 	pf.StringVar(&g.Project, "project", "", "project root (default: current directory)")
+	pf.StringVar(&g.At, "at", "", atHelp)
 	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|heap-peak|block|mutex (heap-peak: the heap at its largest; read it with go tool pprof)")
 	pf.StringVar(&g.PprofOut, "pprof-out", "", "where --pprof writes (default graphlume-<kind>.pprof)")
 	pf.BoolVar(&g.AllowRoot, "allow-root", false, "run as root (refused otherwise: it would make ~/.graphlume and the index root-owned)")
@@ -281,14 +290,19 @@ QUICK START:
 		newVerifyCmd(g),
 		newAuditCmd(g),
 		newDiffCmd(g),
+		newCompatCmd(g),
+		newCompareCmd(g),
 		newAgentCmd(g),
 		newInstallCmd(g),
 		newSetupCmd(g),
 		newCleanCmd(g),
+		newDuCmd(g),
+		newGCCmd(g),
 		newUninstallCmd(g),
 		newWhoCmd(g),
 		newImpactCmd(g),
 		newPRImpactCmd(g),
+		newAffectedCmd(g),
 		newInfraCmd(g),
 		newSystemCmd(g),
 		newWorkspaceCmd(g),
@@ -307,6 +321,7 @@ QUICK START:
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),
 		newTraceCmd(g),
+		newTracesCmd(g),
 		newCompileCmd(g),
 		newRenameCmd(g),
 		newMoveCmd(g),
@@ -352,12 +367,15 @@ QUICK START:
 		newHotspotsCmd(g),
 		newBusFactorCmd(g),
 		newCommunitiesCmd(g),
+		newWikiCmd(g),
 		newPathCmd(g),
 		newTourCmd(g),
 		newLessonCmd(g),
 		newMentionsCmd(g),
+		newPatternCmd(g),
 		newImplementationsCmd(g),
 		newTestsCmd(g),
+		newDocsCheckCmd(g),
 		newQueryCmd(g),
 		newSBOMCmd(g),
 		newVulnsCmd(g),
@@ -369,6 +387,7 @@ QUICK START:
 	for _, mk := range optionalCommands {
 		root.AddCommand(mk(g))
 	}
+	wireAt(root, g)
 	rejectUnknownCompletionShell(root)
 	registerCompletions(root)
 	applyCommandGroups(root)

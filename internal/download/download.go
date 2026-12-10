@@ -102,6 +102,10 @@ type Request struct {
 	// them first, to say what to do instead; this is the last check before
 	// anything is dialled.
 	Restrictions security.Restrictions
+	// Header is sent with the request to URL's own host only: a redirect to
+	// another host (object storage behind an artifact URL) never sees it,
+	// so a token placed here cannot leak across a redirect.
+	Header http.Header
 }
 
 // AllowedURL reports whether u may be fetched: https anywhere, or plain http
@@ -251,6 +255,7 @@ func fetchFile(ctx context.Context, op string, r Request, maxBytes int64, pinned
 		mode = 0o600
 	}
 	client := newClient(r.What)
+	client.Transport = sameHostHeaders{base: client.Transport, host: hostOf(r.URL), header: r.Header}
 
 	// A large file over an ordinary connection is reset part way often
 	// enough to matter. Each retry asks only for what is missing (HTTP

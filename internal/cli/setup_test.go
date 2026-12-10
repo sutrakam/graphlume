@@ -156,3 +156,44 @@ func TestSetupSessionHookFlag(t *testing.T) {
 		t.Errorf("--hooks must stay as a hidden deprecated alias")
 	}
 }
+
+func TestSetupSkillsOptIn(t *testing.T) {
+	run := func(args ...string) string {
+		dir := t.TempDir()
+		cmd := newSetupCmd(&Global{Project: dir})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"--no-index", "--no-rules", "--local"}, args...))
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("setup %v: %v\n%s", args, err, out.String())
+		}
+		return dir
+	}
+	claude := func(dir string) string {
+		return filepath.Join(dir, ".claude", "skills", "graphlume-impact", "SKILL.md")
+	}
+	if _, err := os.Stat(claude(run())); err == nil {
+		t.Errorf("skills installed without --skills")
+	}
+	dir := run("--skills")
+	for _, p := range []string{
+		claude(dir),
+		filepath.Join(dir, ".cursor", "rules", "graphlume-pr-review.mdc"),
+		filepath.Join(dir, ".factory", "skills", "graphlume-debug", "SKILL.md"),
+	} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("--skills: %v", err)
+		}
+	}
+	dry := t.TempDir()
+	cmd := newSetupCmd(&Global{Project: dry})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"--dry-run", "--no-index", "--no-rules", "--local", "--skills"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(claude(dry)); err == nil {
+		t.Errorf("dry run wrote skills")
+	}
+}

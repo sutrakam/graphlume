@@ -167,3 +167,7 @@ func (declarationOnly) Callers(ctx context.Context, symbol, path string, limit i
 func (declarationOnly) Impact(ctx context.Context, symbol, path string, opts multirepo.ImpactOptions) (*multirepo.SystemImpactReport, multirepo.SymbolPick, error) {
 	return nil, multirepo.SymbolPick{}, errDeclarationOnly
 }
+
+func (declarationOnly) Find(ctx context.Context, name string, limit int) ([]multirepo.Fused, map[string]string, error) {
+	return nil, nil, errDeclarationOnly
+}

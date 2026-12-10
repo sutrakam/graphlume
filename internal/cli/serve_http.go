@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/satyendrakumarsingh/graphlume/internal/githubapp"
 	"io"
 	"log/slog"
 	"net"
@@ -81,6 +82,11 @@ type httpServeOptions struct {
 	// (serve --all --sync). It authenticates each push by its own secret,
 	// so it is not behind the bearer token a hosting service cannot send.
 	SyncHook http.Handler
+
+	// GitHubAppHook, when set, receives a GitHub App's webhooks at
+	// githubapp.HookPath (serve --all --github-app). It authenticates each
+	// delivery by the App's webhook secret, not the bearer token.
+	GitHubAppHook http.Handler
 
 	// Ready reports when the index the server answers from was last built. An
 	// error means it cannot answer yet. Nil: /readyz answers ready without an
@@ -402,6 +408,8 @@ func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions
 				authorized = bearerOK()
 			}
 			next = observe.Serve().Handler()
+		case opts.GitHubAppHook != nil && path == githubapp.HookPath:
+			next, authorized = opts.GitHubAppHook, true
 		case opts.SyncHook != nil && strings.HasPrefix(path, reposync.HookPrefix):
 			next, authorized = opts.SyncHook, true
 		case opts.Repos != nil:

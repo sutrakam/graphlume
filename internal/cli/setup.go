@@ -21,6 +21,7 @@ type setupOptions struct {
 	noIndex     bool
 	noRules     bool
 	hooks       bool
+	skills      bool
 	local       bool
 	profile     string
 	onlyClients []string
@@ -53,6 +54,8 @@ func newSetupCmd(g *Global) *cobra.Command {
 	// name can never lose to the old one.
 	cmd.Flags().BoolVar(&opts.hooks, "hooks", false, "deprecated alias for --session-hook")
 	_ = cmd.Flags().MarkDeprecated("hooks", "use --session-hook")
+	cmd.Flags().BoolVar(&opts.skills, "skills", false,
+		"also install the GraphLume agent skills (explore, impact, refactor, debug, pr-review) into .claude/skills, .cursor/rules and .factory/skills")
 	cmd.Flags().BoolVar(&opts.local, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&opts.local, "project-scope", false, "alias for --local")
 	addProfileFlag(cmd, &opts.profile, string(config.DefaultProfile))
@@ -199,6 +202,15 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		hookPath, hookChanged = p, changed
 	}
 
+	var skillsDid []string
+	if opts.skills {
+		d, err := installSkills(cfg.RepoRoot, opts.dryRun)
+		if err != nil {
+			failures = append(failures, "install skills: "+err.Error())
+		}
+		skillsDid = d
+	}
+
 	// Under --json the index and resolve steps write their own JSON documents;
 	// they are kept and nested in setup's one document instead of printed.
 	var idxJSON, resJSON bytes.Buffer
@@ -251,6 +263,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 			"rules_injected":       rulesInjected,
 			"session_hook":         hookPath,
 			"session_hook_added":   hookChanged,
+			"skills":               skillsDid,
 			"dry_run":              opts.dryRun,
 			"index":                nestedJSON(idxJSON.Bytes()),
 			"resolve":              nestedJSON(resJSON.Bytes()),
@@ -324,6 +337,10 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		default:
 			_, _ = fmt.Fprintf(out, "%sAdded a SessionStart hook to %s.\n", donePrefix(out), hookPath)
 		}
+	}
+
+	if opts.skills {
+		printSkillsInstall(out, skillsDid, opts.dryRun)
 	}
 
 	if failed != nil {

@@ -12,11 +12,13 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	estatecs "github.com/satyendrakumarsingh/graphlume/internal/estate"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
@@ -132,6 +134,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 
 	dbPath := g.DBPath()
+	checkIndexOnOpen(ctx, g, dbPath)
 	openedInfo, statErr := os.Stat(dbPath)
 	if errors.Is(statErr, os.ErrNotExist) {
 		return nil, nil, errNoIndex(dbPath)
@@ -163,11 +166,15 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		Limits:          opts.Limits,
 		Roots:           opts.RootsView.depsFunc(),
 		Indexer:         serveIndexer(opts, cfg.RepoRoot),
+		OpenRevision:    g.openRevisionFor(cfg),
 	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.
 	deps.Semantic = g.semanticRuntime().searcher(deps.Registry)
 	deps.PackSemantic = g.packSemantic(deps.Registry, false)
+	deps.Observed = func(ctx context.Context, runID int64) map[int64]float64 {
+		return observedHotnessFor(ctx, g, deps.Registry, runID)
+	}
 	deps.Dependencies = depsService(cfg, deps.Registry, opts.FillDeps)
 	closers = append(closers, deps.Dependencies.Close)
 	if opts.CheckEdits {
@@ -206,6 +213,11 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		deps.Estate = estate
 		closers = append(closers, func() { _ = estate.Close() })
 	}
+	if deps.Estate != nil {
+		if home, herr := os.UserHomeDir(); herr == nil {
+			deps.Changesets = estatecs.Open(filepath.Join(home, multirepo.GlobalRegistryDir, "changesets"))
+		}
+	}
 	if h := openHistory(g); h.repo != nil {
 		deps.History = hotspotHistory{h}
 		deps.Owners = h
@@ -231,6 +243,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		deps.Audit = log
 	}
 
+	observe.Serve().SnapshotInto(filepath.Dir(g.DBPath()))
 	srv, err := devmcp.New(deps)
 	if err != nil {
 		cleanup()

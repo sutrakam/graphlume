@@ -109,6 +109,10 @@ type RenamePlan struct {
 	// the Apply sites and the Definition (see renameapply.go). Absent when
 	// editing is off or a site cannot be edited safely.
 	PlanToken string `json:"plan_token,omitempty"`
+
+	// Repos is the per-repository plan of an estate rename: one entry for each
+	// other repository that consumes the symbol. Absent for an ordinary rename.
+	Repos []RepoRenamePlan `json:"repos,omitempty"`
 }
 
 // maxSkippedSites bounds the skipped list; the count in the notes is exact.
@@ -746,12 +750,18 @@ type renameArgs struct {
 	minConfidenceArg
 	pageArg
 
+	Estate bool   `json:"estate,omitempty" jsonschema:"Plan the rename across the estate: one plan per other repository that calls the symbol through a Go module link, found through the estate tool. Needs member. With apply=true (and editing enabled) each repository gets a local branch and a patch; nothing is checked out and nothing is pushed. The estate tool's action 'changesets' tracks them."`
+	Member string `json:"member,omitempty" jsonschema:"For estate: the estate member that defines the symbol, as named in the estate file."`
+
 	AllowHeuristic bool `json:"allow_heuristic,omitempty" jsonschema:"Also write the review-half sites (bound by a heuristic, not proven). Set it on the preview to include them in the plan_token and again on apply; without it only proven sites are written and a token that includes heuristic sites is refused."`
 }
 
 // planRename answers rename. It writes nothing: no file is opened for
 // writing anywhere in this function or anything it calls.
 func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args renameArgs) (*sdk.CallToolResult, *Response, error) {
+	if args.Estate {
+		return s.estateRename(ctx, req, args)
+	}
 	if args.Apply || strings.TrimSpace(args.PlanToken) != "" {
 		return s.applyRename(ctx, req, args)
 	}

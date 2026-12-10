@@ -580,8 +580,9 @@ is raw driver text, not a GraphLume message.
 
 **Fix.** `graphlume init`, then `graphlume index`. `init` finds the damage, moves
 the damaged file aside as `index.db.damaged-<time>`, and creates a new index;
-`index` fills it. The index is a derived artefact; there is nothing in it that
-cannot be rebuilt from the repository. (`init --all` works too, but it is the
+`index` fills it. The index is a derived artefact: everything in it is rebuilt
+from the repository, except the notes agents stored with `annotate`, which stay
+in the set-aside copy. (`init --all` works too, but it is the
 onboarding wizard and also registers agents and writes rules.)
 
 `graphlume doctor` finds this damage too, including pages corrupted in the
@@ -590,6 +591,12 @@ middle of the file while the header and schema still read: it runs SQLite's
 `... is corrupt: ...` and the same fix, and exits 1. On a large index the
 check stops after three seconds without failing; `doctor --verify-index` is
 the complete check.
+
+An MCP server checks the index as it starts. An index up to 64 MiB, or one
+whose SQLite header or length looks wrong, is checked in full before the
+server opens it; a larger one whose header reads is checked in the background,
+so a session does not wait on it. Damage found either way is set aside and
+rebuilt, and the answers say so until the rebuild finishes.
 
 ### `error: create index directory: permission denied`
 

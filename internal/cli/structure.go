@@ -694,7 +694,8 @@ exist.`,
 
 func newTestsCmd(g *Global) *cobra.Command {
 	var minConfidence, path string
-	var gaps bool
+	var gaps, selectTests bool
+	var selBase, selEvidence string
 	cmd := &cobra.Command{
 		Use:   "tests <symbol>",
 		Short: "Find the tests that reach a symbol",
@@ -719,9 +720,24 @@ was found for, as a queue. The gaps with the most compiler-proven callers come
 first, then (when history can be read) the ones in the files that change most,
 then by file and line.
 
+--select takes no symbol and picks the tests a CI run should execute for the
+commits since --base: the selection rules (.graphlume-select.yml) are read from
+the merge base, so the change cannot weaken them; --evidence names a coverage
+map that is used only when it was measured at the merge base and matches its
+SHA-256 digest; a test the evidence does not cover is uncertain and always
+selected.
+
 To find the tests for everything a change touches, use 'graphlume impact'.`,
-		Args: cobra.ExactArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if sel, _ := cmd.Flags().GetBool("select"); sel {
+				return cobra.NoArgs(cmd, args)
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if selectTests {
+				return runTestsSelect(cmd, g, selBase, selEvidence)
+			}
 			ctx := cmd.Context()
 			name := strings.TrimSpace(args[0])
 			if name == "" {
@@ -834,6 +850,9 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 	cmd.Flags().StringVar(&path, "path", "", "choose a definition by file path, as explore and callers do")
 	cmd.Flags().BoolVar(&gaps, "gaps", false,
 		"list what changing the symbol reaches that no test was found for, in the order to write tests")
+	cmd.Flags().BoolVar(&selectTests, "select", false, "pick the tests a CI run should execute for the commits since --base (takes no symbol)")
+	cmd.Flags().StringVar(&selBase, "base", "", "with --select: the branch the change is compared with (its merge base with HEAD is used)")
+	cmd.Flags().StringVar(&selEvidence, "evidence", "", "with --select: a coverage map measured at the merge base, bound to it by SHA-256")
 	return cmd
 }
 

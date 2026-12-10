@@ -25,11 +25,24 @@ func TestWALStaysBoundedUnderReaders(t *testing.T) {
 		t.Skip("soak: skipped with -short")
 	}
 	for _, readers := range []int{0, 4} {
-		t.Run(fmt.Sprintf("readers=%d", readers), func(t *testing.T) { walSoak(t, readers) })
+		t.Run(fmt.Sprintf("readers=%d", readers), func(t *testing.T) { walSoak(t, readers, 10*time.Second, false) })
 	}
 }
 
-func walSoak(t *testing.T, readers int) {
+// The bound must not depend on the guard goroutine getting scheduled: on a
+// loaded machine its 5 ms tick slips, or a RESTART that readers defeated puts
+// it into backoff for seconds while every commit appends (the soak above
+// peaked at 209 MB under a parallel full-suite run). BeginWrite itself runs
+// the RESTART once the log passes walWriterLimitBytes, so with the guard
+// stopped outright the log still stays inside the bound.
+func TestWriterBoundsWALWithoutGuard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("soak: skipped with -short")
+	}
+	walSoak(t, 4, 4*time.Second, true)
+}
+
+func walSoak(t *testing.T, readers int, dur time.Duration, stopGuard bool) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "soak.db")
 	db, err := Open(ctx, Options{Path: path})
@@ -37,6 +50,9 @@ func walSoak(t *testing.T, readers int) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
+	if stopGuard {
+		db.guard.stop()
+	}
 	if _, err := db.ExecContext(ctx, `CREATE TABLE t (k INTEGER PRIMARY KEY, v BLOB)`); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +75,7 @@ func walSoak(t *testing.T, readers int) {
 	}
 	var peak int64
 	blob := make([]byte, 4096)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(dur)
 	for i := 0; time.Now().Before(deadline); i++ {
 		tx, err := db.BeginWrite(ctx)
 		if err != nil {

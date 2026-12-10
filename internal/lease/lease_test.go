@@ -124,3 +124,30 @@ func TestDeadHolderLeaseTakenImmediately(t *testing.T) {
 		t.Errorf("took %v to replace a dead holder, want under 200ms", d)
 	}
 }
+
+// Held is decided by the lock alone, so a holder whose pid file is missing
+// still counts.
+func TestHeldWithoutPID(t *testing.T) {
+	dir := t.TempDir()
+	if Held(dir) {
+		t.Fatal("Held reports a lease nobody took")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	l := New(dir, 20*time.Millisecond)
+	go l.Run(ctx)
+	waitFor(t, l.IsLeader)
+	if err := os.Remove(filepath.Join(dir, leaseFile+".pid")); err != nil {
+		t.Fatal(err)
+	}
+	if !Held(dir) {
+		t.Error("Held misses a lease whose pid file is missing")
+	}
+	if _, ok := Holder(dir); ok {
+		t.Error("Holder names a pid that was never recorded")
+	}
+	l.Release()
+	if Held(dir) {
+		t.Error("Held reports a released lease")
+	}
+}

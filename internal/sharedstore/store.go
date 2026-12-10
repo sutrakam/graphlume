@@ -230,3 +230,94 @@ func ReadPointer(root string) (Pointer, bool) {
 
 // isNotExist reports a missing path.
 func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
+
+// ForeignCheckout reports whether the checkout at root is shared between
+// users: its directory is owned by another uid, or this user cannot write it.
+// A directory that cannot be read at all is not reported as foreign.
+func ForeignCheckout(root string) bool {
+	fi, err := os.Stat(root)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	return foreignOrReadOnly(root, fi)
+}
+
+// UserIndexPath is where the index of the checkout at root lives under
+// index.location: user: ~/.graphlume/stores/<key>/index.db. ok is false when
+// the project has no store key or there is no home directory.
+func UserIndexPath(root string) (string, bool) {
+	base := BaseDir()
+	if base == "" {
+		return "", false
+	}
+	key, err := Key(root)
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(base, key, indexFile), true
+}
+
+// ErrNoSnapshot is returned by FindCommitted when the store holds no committed
+// index for the commit asked about.
+var ErrNoSnapshot = errors.New("no committed index for that commit")
+
+// FindCommitted returns the path of the committed index of commit (a full id or
+// a unique prefix of at least 7 hex digits) in the shared store of the
+// repository at root. It only reads: it never creates the store, and a store
+// directory another user owns, or others can write, is refused like Open does.
+//
+// When one commit was indexed under several settings hashes, the most recently
+// published copy is returned. A prefix that names two different commits is an
+// error rather than a guess.
+func FindCommitted(root, commit string) (string, error) {
+	commit = strings.ToLower(strings.TrimSpace(commit))
+	if !hexName.MatchString(commit) {
+		return "", fmt.Errorf("%q is not a commit id: give 7 to 40 hex digits", commit)
+	}
+	key, err := Key(root)
+	if err != nil {
+		return "", err
+	}
+	base := BaseDir()
+	if base == "" {
+		return "", errors.New("no shared store: GraphLume has no home directory (set HOME)")
+	}
+	commits := filepath.Join(base, key, commitsDir)
+	if err := checkDir(commits); err != nil {
+		if isNotExist(err) {
+			return "", fmt.Errorf("%w %s: this checkout has no shared store yet", ErrNoSnapshot, commit)
+		}
+		return "", err
+	}
+	entries, err := os.ReadDir(commits)
+	if err != nil {
+		return "", fmt.Errorf("read the shared store %s: %w", commits, err)
+	}
+	var (
+		bestPath string
+		bestTime time.Time
+		full     string
+	)
+	for _, e := range entries {
+		id, _, ok := strings.Cut(e.Name(), "-")
+		if !ok || !e.IsDir() || !strings.HasPrefix(id, commit) {
+			continue
+		}
+		if full != "" && full != id {
+			return "", fmt.Errorf("commit prefix %q matches more than one indexed commit (%s, %s): give more digits", commit, full, id)
+		}
+		full = id
+		p := filepath.Join(commits, e.Name(), indexFile)
+		fi, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		if bestPath == "" || fi.ModTime().After(bestTime) {
+			bestPath, bestTime = p, fi.ModTime()
+		}
+	}
+	if bestPath == "" {
+		return "", fmt.Errorf("%w %s: index that commit first ('graphlume index' there commits its index to the shared store)", ErrNoSnapshot, commit)
+	}
+	return bestPath, nil
+}

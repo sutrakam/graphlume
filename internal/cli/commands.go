@@ -29,6 +29,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
 	"github.com/satyendrakumarsingh/graphlume/internal/lease"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
@@ -123,6 +124,7 @@ func writeIfAbsent(path, content string) error {
 
 func newStatusCmd(g *Global) *cobra.Command {
 	var failIfStale string
+	var showMetrics bool
 	var last statusReport
 	render := func(cmd *cobra.Command, g *Global, st statusReport, hint string) error {
 		last = st
@@ -137,6 +139,9 @@ search, and how current the index is. This is also what 'graphlume enrich status
 
 All figures are read from the registry. Nothing is estimated.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if showMetrics {
+				return statusMetrics(cmd, g)
+			}
 			if err := statusRun(cmd, g, render); err != nil {
 				return err
 			}
@@ -148,7 +153,23 @@ All figures are read from the registry. Nothing is estimated.`,
 	}
 	cmd.Flags().StringVar(&failIfStale, "fail-if-stale", "", "exit 1 when the index is behind HEAD, or older than DURATION when one is given")
 	cmd.Flags().Lookup("fail-if-stale").NoOptDefVal = "head"
+	cmd.Flags().BoolVar(&showMetrics, "metrics", false, "print the call, latency, error and watch metrics that local graphlume processes recorded (the text a shared server serves on /metrics)")
 	return cmd
+}
+
+// statusMetrics prints the snapshot a local MCP server or watcher keeps next to
+// the index. It reads no index, so it works while one is being rebuilt.
+func statusMetrics(cmd *cobra.Command, g *Global) error {
+	b, ok, err := observe.ReadSnapshot(filepath.Dir(g.DBPath()))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), "No metrics recorded yet. They appear once 'graphlume serve' has answered a call or 'graphlume watch' has applied an update.")
+		return err
+	}
+	_, err = cmd.OutOrStdout().Write(b)
+	return err
 }
 
 func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Global, statusReport, string) error) error {
@@ -164,6 +185,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			MCPProfile:   string(cfg.MCPProfile),
 			Capabilities: cfg.Capabilities,
 			SetAside:     listSetAside(dbPath),
+			Rebuilding:   store.ReadRebuilding(filepath.Dir(dbPath)),
 		}
 
 		fi, err := os.Stat(dbPath)
@@ -504,6 +526,9 @@ type statusReport struct {
 	// it ended. A hook's run has no terminal, so a failure is reported here or
 	// nowhere. Absent when no automatic pass has run.
 	LastAutoIndex *autorun.Run `json:"last_auto_index,omitempty"`
+	// Rebuilding is set while a damaged index that was set aside is being
+	// built again; answers open with UNRELIABLE until it is done.
+	Rebuilding *store.Rebuilding `json:"rebuilding,omitempty"`
 	// SelfHealed is the last time a background writer found the index
 	// damaged, set it aside and built a new one. Absent when that never
 	// happened.
@@ -619,6 +644,10 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		}
 	} else {
 		_, _ = fmt.Fprintf(w, "Index:\t%s\n", stateValue(cmd.OutOrStdout(), strings.ToUpper(st.IndexStatus)))
+	}
+	if r := st.Rebuilding; r != nil {
+		_, _ = fmt.Fprintf(w, "Rebuilding:\tUNRELIABLE: %s; the damaged index was set aside as %s at %s (%s)\n",
+			store.RebuildingLead, r.Backup, r.At, r.Detail)
 	}
 	if st.SchemaVersion > 0 {
 		_, _ = fmt.Fprintf(w, "Schema:\tv%d\n", st.SchemaVersion)
@@ -1172,6 +1201,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var bf baselineFlags
 	var verifyToolchains bool
 	var offline bool
+	var secrets, secretsFix bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the environment and verify index integrity",
@@ -1187,6 +1217,10 @@ never makes a network request.
 
 Exit status: 0 when every check is ok or only warns, 1 when one warns and
 --strict is given, 2 when one is blocking (a failure).
+
+--secrets rescans the text the index stores with the current redaction rules and
+lists the files that would still change (paths only, never the text); it exits 1
+when there are any. With --fix it redacts them in place.
 
 --bundle exports a sanitized issue diagnostic bundle (JSON) for reporting bugs.
 
@@ -1232,6 +1266,26 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if bf.active() {
 				return runDoctorBaseline(cmd, g, &bf)
+			}
+			if secretsFix && !secrets {
+				return fmt.Errorf("--fix applies only with --secrets")
+			}
+			if secrets {
+				rep, err := auditStoredSecrets(cmd.Context(), g, secretsFix)
+				if err != nil {
+					return err
+				}
+				if g.JSON {
+					if err := emitJSON(cmd.OutOrStdout(), rep); err != nil {
+						return err
+					}
+				} else {
+					writeSecretsReport(cmd.OutOrStdout(), rep)
+				}
+				if len(rep.Files) > 0 && !rep.Fixed {
+					return &ExitCodeError{Code: 1, Silent: true, Err: fmt.Errorf("stored text holds what the current redaction rules would redact")}
+				}
+				return nil
 			}
 			if verifyToolchains {
 				return renderDoctor(cmd, g, []check{shippedToolchainsCheck(indexer.ShippedRoot())}, nil, strict)
@@ -1351,6 +1405,8 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&drift, "drift", false, "build a snapshot of the working tree clean and compare its edges with this index: missing and stale per kind; exit 1 on drift")
 	cmd.Flags().BoolVar(&offline, "offline", false, "say whether this machine can index this repository with full compiler proof and no network, and what is missing; reads files, sends nothing")
 	cmd.Flags().BoolVar(&verifyToolchains, "verify-toolchains", false, "re-hash every file of the full edition's shipped toolchains against the digests recorded when it was built; reads files, sends nothing")
+	cmd.Flags().BoolVar(&secrets, "secrets", false, "rescan the stored text with the current redaction rules and list the files that would change (paths only); exit 1 when any")
+	cmd.Flags().BoolVar(&secretsFix, "fix", false, "with --secrets: redact that stored text in place")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
 	cmd.Flags().StringVarP(&bundleOut, "out", "o", "", "output file path for --bundle")
@@ -2717,10 +2773,22 @@ func newMigrateCmd(g *Global) *cobra.Command {
 Safe and idempotent; does not rebuild or clear existing indexed data.
 
 With --check, nothing is changed: the pending migrations are listed and the
-exit code is 1 when there are any.`,
+exit code is 1 when there are any.
+
+With --down --to N, the schema is stepped back to version N by undoing the
+newest migrations first. A migration with no down step cannot be crossed: the
+command then changes nothing and says which one stops it. See
+docs/compatibility.md for which builds read which schema versions.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			check, _ := cmd.Flags().GetBool("check")
+			down, _ := cmd.Flags().GetBool("down")
+			if down && !cmd.Flags().Changed("to") {
+				return fmt.Errorf("--down needs --to N, the schema version to step back to")
+			}
+			if !down && cmd.Flags().Changed("to") {
+				return fmt.Errorf("--to only goes with --down")
+			}
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 				return errNoIndex(dbPath)
@@ -2746,6 +2814,26 @@ exit code is 1 when there are any.`,
 			}
 			if check {
 				return softenGate(cmd, reportPendingMigrations(cmd.OutOrStdout(), before))
+			}
+			if down {
+				to, _ := cmd.Flags().GetInt("to")
+				losses, err := store.DownLosses(ctx, db.DB, to)
+				if err != nil {
+					return fmt.Errorf("step schema back: %w", err)
+				}
+				for _, l := range losses {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: stepping back drops data a re-index does not rebuild: %s\n", l)
+				}
+				reverted, err := store.MigrateDown(ctx, db.DB, to)
+				if err != nil {
+					return fmt.Errorf("step schema back: %w", err)
+				}
+				if len(reverted) == 0 {
+					fmt.Fprintf(cmd.OutOrStdout(), "index is at schema v%d; nothing to step back to v%d\n", before, to)
+					return nil
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "stepped index schema back to v%d (reverted migrations: %v)\n", to, reverted)
+				return nil
 			}
 			keepCopy := ""
 			if before < latest {
@@ -2794,6 +2882,8 @@ exit code is 1 when there are any.`,
 		},
 	}
 	cmd.Flags().Bool("check", false, "list the pending migrations without applying them; exit 1 if there are any")
+	cmd.Flags().Bool("down", false, "step the schema back (undo migrations, newest first) to the version given by --to")
+	cmd.Flags().Int("to", 0, "with --down: the schema version to step back to")
 	addFailOnCheck(cmd, "check", "pending")
 	return cmd
 }

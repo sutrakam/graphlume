@@ -16,6 +16,8 @@ func newHandoffCmd(g *Global) *cobra.Command {
 		base   string
 		budget int
 		goal   string
+		fromPR string
+		client string
 	)
 	cmd := &cobra.Command{
 		Use:   "handoff",
@@ -37,7 +39,14 @@ carries the complete lists under "handoff".
 
   graphlume handoff
   graphlume handoff --budget 3000 --goal "refactor auth middleware"
-  graphlume handoff --json`,
+  graphlume handoff --json
+  graphlume handoff --from-pr 42 --client cursor
+  graphlume handoff --from-pr diff --client codex
+
+--from-pr renders a task brief (findings, graph context, tests) instead of a
+capsule: a pull request number (its head must be fetched as
+refs/pull/<n>/head) or "diff" for the working tree. --client picks the
+format: claude-code (default), cursor or codex.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -56,6 +65,12 @@ carries the complete lists under "handoff".
 			}
 			if goal != "" {
 				args["goal"] = goal
+			}
+			if fromPR != "" {
+				args["from_pr"] = fromPR
+			}
+			if client != "" {
+				args["client"] = client
 			}
 			payload, err := json.Marshal(args)
 			if err != nil {
@@ -89,6 +104,8 @@ carries the complete lists under "handoff".
 	cmd.Flags().StringVar(&base, "base", "", "Base revision to diff against (default: the revision the index was built at, else HEAD)")
 	cmd.Flags().IntVar(&budget, "budget", mcp.HandoffDefaultBudget, "Estimated token budget for the text (bytes/4), 100 to 20000")
 	cmd.Flags().StringVar(&goal, "goal", "", "Optional goal description for the handoff header")
+	cmd.Flags().StringVar(&fromPR, "from-pr", "", "Render a task brief from a pull request number or 'diff' (the working tree)")
+	cmd.Flags().StringVar(&client, "client", "", "Brief format with --from-pr: claude-code (default), cursor or codex")
 	return cmd
 }
 

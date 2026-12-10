@@ -64,6 +64,11 @@ var enrichBeforeUnlock func()
 // backgroundEnrichment decides whether resolve leaves the compiler indexers
 // to a background process.
 func backgroundEnrichment(g *Global, foreground bool) bool {
+	// A temporary checkout (--at) is removed once it is indexed; a process
+	// left behind would work on a tree that is gone.
+	if g.ephemeral {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("GRAPHLUME_ENRICH"))) {
 	case "foreground":
 		return false

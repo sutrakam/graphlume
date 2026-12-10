@@ -564,6 +564,9 @@ type UserConfig struct {
 	// Freshness opts in to the process-model changes; see FreshnessUserConfig.
 	Freshness FreshnessUserConfig `yaml:"freshness,omitempty"`
 
+	// Watch is the watch: block. USER CONFIG ONLY; see WatchUserConfig.
+	Watch WatchUserConfig `yaml:"watch,omitempty"`
+
 	// The keys below are the ones .graphlume.yml may also set. Here they
 	// are the user's own choice, and the repository layer cannot override
 	// or raise them: see clampRepoLayer.
@@ -575,6 +578,12 @@ type UserConfig struct {
 	} `yaml:"engine,omitempty"`
 	Index struct {
 		IncrementalEngine string `yaml:"incremental_engine,omitempty"`
+		// Location is index.location: "" or "checkout" keeps the index in
+		// the checkout; "user" keeps it under ~/.graphlume/stores for a
+		// checkout shared between users (read-only, or owned by another
+		// uid). USER CONFIG ONLY: a repository cannot redirect where the
+		// index is written.
+		Location string `yaml:"location,omitempty"`
 	} `yaml:"index,omitempty"`
 }
 
@@ -960,6 +969,8 @@ type Config struct {
 
 	// Freshness is the user's freshness: block, as written.
 	Freshness FreshnessUserConfig
+	// Watch is the user's watch: block, as written.
+	Watch WatchUserConfig
 	// RepoEstate is estate: from .graphlume.yml, relative to RepoRoot and
 	// lexically inside it. Untrusted: resolve it with symlinks before use.
 	RepoEstate string
@@ -992,6 +1003,10 @@ type Config struct {
 	// Storage is the user config's storage: block. Nothing in the
 	// repository config can change it.
 	Storage StorageUserConfig
+
+	// IndexLocation is the user config's index.location ("", "checkout" or
+	// "user"). Nothing in the repository config can set it.
+	IndexLocation string
 
 	// Warnings are settings that were read and deliberately ignored, one
 	// line each, for the CLI to print. Never an error: ignoring them is the
@@ -1494,7 +1509,9 @@ func checkGlob(g string) error {
 
 func applyUser(cfg *Config, uc UserConfig) {
 	cfg.Storage = uc.Storage
+	cfg.IndexLocation = strings.TrimSpace(uc.Index.Location)
 	cfg.Freshness = uc.Freshness
+	cfg.Watch = uc.Watch
 	if uc.AllowEdits {
 		cfg.AllowEdits = true
 	}
@@ -1737,6 +1754,9 @@ func (c Config) Validate() error {
 	if err := c.Storage.Validate(); err != nil {
 		return err
 	}
+	if !ValidIndexLocation(c.IndexLocation) {
+		return fmt.Errorf("index.location %q: want checkout or user", c.IndexLocation)
+	}
 	// Architecture rules are validated here rather than where they are used,
 	// so a typo in a component name is reported when the file is read — with
 	// every problem at once — instead of surfacing later as a rule that
@@ -1850,6 +1870,9 @@ func (c Config) Validate() error {
 	}
 	if m := c.Freshness.MaxWatchDirs; m < 0 || m > MaxMaxWatchDirs {
 		return fmt.Errorf("freshness.max_watch_dirs %d: want 1..%d (0 keeps the default)", m, MaxMaxWatchDirs)
+	}
+	if err := c.Watch.validate(); err != nil {
+		return err
 	}
 	if c.UIIdleExit != "" {
 		if d, err := time.ParseDuration(c.UIIdleExit); err != nil || d < 0 {

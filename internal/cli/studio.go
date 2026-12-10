@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,7 +69,19 @@ func runStudio(cmd *cobra.Command, g *Global, addr string, allowWrites bool) err
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", addr, err)
 	}
-	shown := displayURL(host, ln.Addr())
+	token, err := newHubToken()
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	// Studio answers only the user who started it: the token is in the URL
+	// printed here and in a 0600 file, and is traded for a session cookie.
+	if werr := writeHubToken(os.Getpid(), token); werr != nil {
+		g.Log().Warn("could not record the studio token", "error", werr)
+	}
+	defer removeHubToken(os.Getpid())
+	handler = newStudioGate(token, handler)
+	shown := strings.TrimSuffix(displayURL(host, ln.Addr()), "/") + "/?token=" + url.QueryEscape(token)
 
 	if g.JSON {
 		if err := emitJSON(out, map[string]any{
@@ -84,7 +97,7 @@ func runStudio(cmd *cobra.Command, g *Global, addr string, allowWrites bool) err
 	} else {
 		fmt.Fprintf(out, "GraphLume Studio: %s\n", shown)
 		fmt.Fprintf(out, "  index      %s\n", dbPath)
-		fmt.Fprintln(out, "  binding    loopback only; requests with a non-loopback Host or a foreign Origin are refused.")
+		fmt.Fprintln(out, "  binding    loopback only; requests with a non-loopback Host or a foreign Origin are refused; only the URL above (it carries a token) opens a session.")
 		if allowWrites {
 			fmt.Fprintf(out, "  %s    --allow-writes is ON: Studio may change this machine through its write surface.\n", warnLabel(out))
 		}

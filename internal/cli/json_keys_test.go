@@ -73,7 +73,7 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		return jsonKeyRun{cmd: cmd, args: args}
 	}
 	return []jsonKeyRun{
-		r("accuracy"), r("agent"), r("api"), r("arch"), r("arch adr"), r("blindspots"),
+		r("accuracy"), r("agent"), r("api"), r("arch"), r("arch adr"), r("docs-check"), r("blindspots"),
 		r("bus-factor"), r("callees", "callees", "updateStatus"), r("callers", "callers", "updateStatus"),
 		r("ci check", "ci", "check", "--base", "HEAD"), r("communities"),
 		r("compile", "compile", "change updateStatus"), r("config"), r("config validate", "config", "validate"), r("context", "context", "change updateStatus"),
@@ -82,13 +82,14 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("diff", "diff", "--from", "1", "--to", "1"), r("discover"), r("docs"), r("doctor"), r("enrich"), r("enrich status"),
 		r("events"), r("explore", "explore", "updateStatus"), r("export", "export", "--format", "json"), r("gain"),
 		r("guard diff"), r("handoff"), r("hooks status"), r("hotspots"),
-		r("impact", "impact", "--base", "HEAD"), r("implementations", "implementations", "TransactionService"),
+		r("affected", "affected", "--base", "HEAD"), r("impact", "impact", "--base", "HEAD"), r("implementations", "implementations", "TransactionService"),
 		r("indexers list"), r("indexers pins"), r("infra"), r("invariant list"), r("invariant review"),
 		r("languages"), r("lesson report"), r("licenses"),
 		r("mentions", "mentions", "updateStatus"), r("minimize-diff", "minimize-diff", in.patch),
 		r("move", "move", "updateStatus", file, "src/main/java/com/pay/service/Moved.java"),
 		r("outline", "outline", file), r("owners", "owners", "updateStatus"), r("pack"),
 		r("partition", "partition", "updateStatus"), r("path", "path", "updateStatus", "save"),
+		r("pattern", "pattern", "--lang", "go", "foo($$$A)"),
 		r("plan-change", "plan-change", "updateStatus"), r("policy check"), r("pr-impact"),
 		r("prompt", "prompt", "fix updateStatus"), r("ps"), r("query", "query", "SELECT 1 AS One"),
 		r("references", "references", "updateStatus"), r("rename", "rename", "updateStatus", "setStatus"),
@@ -147,6 +148,10 @@ func jsonKeyWriteRuns(in jsonKeyInputs) []jsonKeyRun {
 
 // jsonKeySkipped are the commands with JSON output the walk does not run.
 var jsonKeySkipped = map[string]string{
+	"compat":                "needs a base revision indexed in a second index; its JSON is compat.Report, whose keys internal/compat tests",
+	"compare":               "needs two commit indexes in the machine-wide shared store; it prints the diffgraph report that the diff run covers",
+	"du":                    "reads machine-wide storage outside the fixture; TestDuCategories decodes its snake_case JSON",
+	"gc":                    "reads and may change machine-wide storage outside the fixture; TestGCDryRunDefault covers it",
 	"completion bash":       "prints a shell completion script",
 	"completion fish":       "prints a shell completion script",
 	"completion powershell": "prints a shell completion script",
@@ -156,6 +161,7 @@ var jsonKeySkipped = map[string]string{
 	"hook post-tool":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
 	"hook freshness":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
 	"ps profile":            "needs a running GraphLume process to profile; TestPsProfileHeapWritten covers it, and its keys are pid, kind, path, project",
+	"traces import":         "needs a profile file of its own; TestImportPprofEdges covers it, and its keys are format, tier, calls, edges, unresolved",
 	"serve":                 "speaks MCP on standard input and output",
 	"statusline":            "prints Claude Code's status line from the JSON Claude Code sends on standard input",
 	"watch":                 "runs until stopped",

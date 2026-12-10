@@ -1136,6 +1136,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			Excerpt:    withDoc(sym.Signature, sym.Doc),
 		})
 	}
+	resp.Notes = append(resp.Notes, s.llmNotes(ctx, runID, syms)...)
 	if len(syms) == 0 {
 		resp.Notes = append(resp.Notes,
 			"Not found. The name must match exactly; use search for partial matches.")
@@ -1391,6 +1392,7 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 			resp.Notes = append(resp.Notes, note)
 		}
 	}
+	resp.Notes = append(resp.Notes, s.llmNotes(ctx, runID, shown)...)
 	if rest := len(syms) - len(shown); rest > 0 {
 		resp.markTruncated(fmt.Sprintf("%d more definition(s) named %q are not shown; pass path to narrow, "+
 			"or symbol to list every one", rest, name))

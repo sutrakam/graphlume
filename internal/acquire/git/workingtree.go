@@ -310,6 +310,26 @@ func ChangedPaths(ctx context.Context, root, base string) ([]StatusEntry, error)
 	return entries, nil
 }
 
+// ChangedPathsBetween is every path that differs between two committed
+// revisions, relative to root, sorted by path: `git diff --name-status -z -M
+// <base> <head>`. The working tree is not read, so a pull request fetched into
+// a ref is described as committed, whatever the checkout holds.
+func ChangedPathsBetween(ctx context.Context, root, base, head string) ([]StatusEntry, error) {
+	for _, rev := range []string{base, head} {
+		if rev == "" || strings.HasPrefix(rev, "-") {
+			return nil, errBadRevision(rev)
+		}
+	}
+	out, err := readOnlyGit(ctx, root, "diff", "--name-status", "-z", "-M", "--no-ext-diff", "--no-textconv",
+		"--relative", base, head, "--")
+	if err != nil {
+		return nil, err
+	}
+	entries := parseNameStatusZ(out)
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries, nil
+}
+
 // parseNameStatusZ parses `git diff --name-status -z`: a status field ("M",
 // "A", "D", or "R"/"C" followed by a similarity score), then the path, or for
 // a rename or copy the old path and the new one, each NUL-terminated.

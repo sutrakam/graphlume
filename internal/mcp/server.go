@@ -24,12 +24,15 @@ import (
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	depsdb "github.com/satyendrakumarsingh/graphlume/internal/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/estate"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/revision"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
@@ -110,6 +113,11 @@ type Deps struct {
 	// See pathscope.go.
 	PathScope []string
 
+	// OpenRevision opens an index of the repository at another revision for
+	// a call that passes at. Optional: without it only the indexes the
+	// shared store keeps are used (see at.go).
+	OpenRevision func(ctx context.Context, rev string) (*revision.Index, error)
+
 	// EditRole names the caller's role when that role, and not the server's
 	// configuration, is why edits are refused (a viewer token on a shared
 	// server started with --allow-edits). Empty otherwise. Only the refusal
@@ -134,6 +142,10 @@ type Deps struct {
 	// (serve --estate, estate: in user config, or an estate: in .graphlume.yml
 	// that resolves inside the repository).
 	Estate EstateService
+
+	// Changesets records the local branches and patches an estate rename
+	// writes. Nil means estate renames can be previewed but not written.
+	Changesets *estate.Changesets
 
 	// Roots lists the project roots this server answers for when the client
 	// named several (see estate's action 'roots'). Nil means it serves one
@@ -170,6 +182,11 @@ type Deps struct {
 	// search tool only, and failed for the context pack on every model, so
 	// that surface stays experimental.
 	PackSemantic devctx.SemanticSearcher
+
+	// Observed returns the observed-profile hotness of the run's symbols
+	// (graphlume traces import), which context packs rank by, as the CLI's
+	// context does; nil, or a nil map, ranks without it.
+	Observed func(ctx context.Context, runID int64) map[int64]float64
 
 	// Dependencies answers the dependency tool and the dependency
 	// signatures context attaches, from .graphlume/deps.db. `serve` supplies
@@ -241,6 +258,10 @@ type Server struct {
 	// docs/development.md §4.4 requires bounded buffers. Two entries are enough — a
 	// response only ever needs the run current at the moment it was built —
 	// and keeping one extra tolerates a reindex racing an in-flight request.
+	// at is the revision this server answers at, on the server a call with
+	// at builds over that revision's index; nil on every other. See at.go.
+	at *revision.Index
+
 	runMetaMu    sync.RWMutex
 	runMeta      map[int64]runMeta
 	runMetaOrder []int64
@@ -1040,6 +1061,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	// anything is counted, bounded or graded: what the caller may not see
 	// must not shape the answer it gets.
 	r.narrowToPaths(s.deps.PathScope)
+	if s.at != nil {
+		r.Summary = s.at.Label() + " " + r.Summary
+		r.Notes = append(r.Notes, s.at.Notes()...)
+	}
 	if r.IndexRevision > 0 {
 		if note := s.stagingNote(ctx, r.IndexRevision); note != "" {
 			r.Notes = append(r.Notes, note)
@@ -1052,12 +1077,16 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 			r.pendingClause = clause
 			r.IndexUpdating = progress
 		}
-		s.fileStateNotes(ctx, r)
+		if s.at == nil {
+			// The working tree is not the revision an at answer describes.
+			s.fileStateNotes(ctx, r)
+		}
 		if note, clause := s.captureNote(ctx, r.IndexRevision, r.captureReads); note != "" {
 			r.Notes = append(r.Notes, note)
 			r.captureClause = clause
 		}
 	}
+	s.rebuildingClause(r)
 	if r.IndexRevision > 0 && r.indexVersion == "" {
 		r.indexVersion = s.indexVersion(ctx, r.IndexRevision)
 	}
@@ -1540,4 +1569,18 @@ func annotationsFor(name string) *sdk.ToolAnnotations {
 	}
 	destructive := false
 	return &sdk.ToolAnnotations{Title: title, ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: &closed}
+}
+
+// rebuildingClause makes the answer open UNRELIABLE while the index is being
+// built again after a damaged one was set aside (store.CheckIndexFile): what
+// the index holds is a part-built replacement.
+func (s *Server) rebuildingClause(r *Response) {
+	if s.deps.MetaDir == "" || store.ReadRebuilding(s.deps.MetaDir) == nil {
+		return
+	}
+	clause := store.RebuildingLead + " (the index file was damaged and was set aside; a new one is being built, so this answer may be missing code that is indexed once it finishes)"
+	if r.staleClause != "" {
+		clause += "; " + r.staleClause
+	}
+	r.staleClause = clause
 }

@@ -58,28 +58,28 @@ func commandGroupOf() map[string]string {
 		// Ask the graph.
 		"context": groupAsk, "search": groupAsk, "symbol": groupAsk, "explore": groupAsk,
 		"references": groupAsk, "callers": groupAsk, "callees": groupAsk, "why": groupAsk,
-		"implementations": groupAsk, "path": groupAsk, "tour": groupAsk, "mentions": groupAsk, "tests": groupAsk,
+		"implementations": groupAsk, "path": groupAsk, "tour": groupAsk, "mentions": groupAsk, "pattern": groupAsk, "tests": groupAsk,
 		"outline": groupAsk, "api": groupAsk, "db": groupAsk,
 		"config": groupAsk, "deps": groupAsk, "events": groupAsk, "infra": groupAsk,
-		"communities": groupAsk, "query": groupAsk, "prompt": groupAsk, "scope": groupAsk,
+		"communities": groupAsk, "wiki": groupAsk, "query": groupAsk, "prompt": groupAsk, "scope": groupAsk,
 		"trace-lookup": groupAsk,
 
 		// Before and after a change.
 		"impact": groupChange, "pr-impact": groupChange, "plan-change": groupChange, "rename": groupChange,
 		"move":   groupChange,
 		"owners": groupChange, "compile": groupChange, "verify": groupChange,
-		"diff": groupChange, "minimize-diff": groupChange, "handoff": groupChange, "partition": groupChange, "guard": groupChange,
+		"diff": groupChange, "compat": groupChange, "compare": groupChange, "affected": groupChange, "minimize-diff": groupChange, "handoff": groupChange, "partition": groupChange, "guard": groupChange,
 
 		// Check the repository and the index.
 		"status": groupHealth, "doctor": groupHealth, "ps": groupHealth, "reload": groupHealth, "bundle": groupHealth, "languages": groupHealth,
 		"blindspots": groupHealth, "edge": groupHealth, "lesson": groupHealth, "invariant": groupHealth, "dead-code": groupHealth, "deprecated": groupHealth, "hotspots": groupHealth,
 		"bus-factor": groupHealth, "arch": groupHealth, "policy": groupHealth, "accuracy": groupHealth, "bench": groupHealth,
-		"vulns": groupHealth, "coverage": groupHealth,
+		"vulns": groupHealth, "coverage": groupHealth, "du": groupHealth, "gc": groupHealth,
 
 		// Serve agents and integrate.
-		"serve": groupServe, "tool": groupServe, "stats": groupServe, "audit": groupServe, "ui": groupServe,
-		"system": groupServe, "trace": groupServe, "export": groupServe, "pack": groupServe,
-		"docs": groupServe, "report": groupServe, "sbom": groupServe, "ci": groupServe,
+		"serve": groupServe, "tool": groupServe, "stats": groupServe, "audit": groupServe, "ui": groupServe, "view": groupServe,
+		"system": groupServe, "trace": groupServe, "traces": groupServe, "export": groupServe, "pack": groupServe,
+		"docs": groupServe, "docs-check": groupHealth, "report": groupServe, "sbom": groupServe, "ci": groupServe,
 		"workspace": groupServe, "discover": groupServe, "gain": groupServe,
 	}
 }

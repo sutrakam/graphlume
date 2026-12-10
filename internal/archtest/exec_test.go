@@ -28,6 +28,7 @@ var execAllow = allowList{
 	"internal/indexer.bashBefore44":    "the bash found on PATH by LookPath, run with a constant script that prints its version",
 	"internal/cli.execSetupRunner.Run": "argv[0] comes from indexer.SetupItems' compile-time tables, resolved with LookPath",
 	"internal/cli.spawnEnricherAt":     "this graphlume binary (os.Executable), re-run with fixed arguments",
+	"internal/cli.spawnIndexRebuild":   "this graphlume binary (os.Executable), re-run as auto-index with fixed arguments",
 	"internal/cli.spawnEmbedder":       "this graphlume binary (os.Executable), re-run with fixed arguments",
 	"internal/cli.runIndexChild":       "this graphlume binary (os.Executable), re-run as `index` with fixed arguments",
 	"internal/cli.spawnHub":            "this graphlume binary (os.Executable), started with arguments built here",

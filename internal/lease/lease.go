@@ -139,6 +139,18 @@ func (l *Lease) Release() {
 	}
 }
 
+// Held reports whether some process holds the lease of dir. It is decided
+// by the lock alone: a holder may not have recorded its pid yet, or may
+// have failed to.
+func Held(dir string) bool {
+	lk, err := lockfile.TryLock(filepath.Join(dir, leaseFile))
+	if err != nil {
+		return true
+	}
+	_ = lk.Unlock()
+	return false
+}
+
 // Holder is the pid the current leader recorded, when there is a leader.
 func Holder(dir string) (int, bool) {
 	lk, err := lockfile.TryLock(filepath.Join(dir, leaseFile))

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/codehost"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -1099,5 +1100,39 @@ func TestIndexPullFromURL(t *testing.T) {
 	}
 	if !strings.Contains(gitlabPath, "projects/acme%2Fshop/jobs/artifacts/main/download?job=graphlume-index") {
 		t.Errorf("gitlab endpoint = %q", gitlabPath)
+	}
+}
+
+// TestIndexPullWithoutGh: a GitLab pull goes through the code-host interface
+// and runs with no gh on PATH, sending the operator's token to the instance.
+func TestIndexPullWithoutGh(t *testing.T) {
+	root := indexedRepo(t)
+	zipData := zipOfExport(t, exportTo(t, root))
+	sum := sha256.Sum256(zipData)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+
+	var tok string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok = r.Header.Get("PRIVATE-TOKEN")
+		_, _ = w.Write(zipData)
+	}))
+	defer srv.Close()
+	old := defaultGitLabURL
+	defaultGitLabURL = srv.URL
+	t.Cleanup(func() { defaultGitLabURL = old })
+	t.Setenv("HOME", t.TempDir())
+	t.Cleanup(func() { download.SetLedger("") })
+	other := cloneOf(t, root)
+	t.Setenv("PATH", t.TempDir()) // no gh anywhere
+	if _, err := exec.LookPath("gh"); err == nil {
+		t.Fatal("gh is still reachable")
+	}
+	t.Setenv(codehost.GitLabTokenEnv, "glpat-test")
+
+	if out, err := run(t, other, "index", "pull", "--from", "gitlab:acme/shop@main", "--digest", digest); err != nil {
+		t.Fatalf("pull without gh: %v\n%s", err, out)
+	}
+	if tok != "glpat-test" {
+		t.Errorf("token sent to the instance = %q", tok)
 	}
 }
