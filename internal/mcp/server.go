@@ -524,6 +524,18 @@ func (s *Server) Run(ctx context.Context, t sdk.Transport) error {
 	return s.sdk.Run(ctx, t)
 }
 
+// AddReceivingMiddleware adds middleware to the server and to the chain
+// in-process calls (Invoker.Call, CallDirect) run through. Middleware added
+// straight on SDK() after New is seen by protocol sessions only; a caller that
+// answers or reroutes calls must add it here so in-process callers see it too.
+// Call it before the server serves: the chain is not guarded.
+func (s *Server) AddReceivingMiddleware(mw ...sdk.Middleware) {
+	s.sdk.AddReceivingMiddleware(mw...)
+	for i := len(mw) - 1; i >= 0; i-- {
+		s.chain = mw[i](s.chain)
+	}
+}
+
 // SDK exposes the underlying server, for tests using in-memory transports.
 func (s *Server) SDK() *sdk.Server { return s.sdk }
 
