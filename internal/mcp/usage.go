@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -805,6 +806,8 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		key, _ := s.usageKeyOf(call)
 		s.usage.forKey(key).record(counted)
 		s.recordEscalation(ctx, call, m)
+		// "default" until the server names its repositories (one per route).
+		observe.Serve().Call("default", counted.tool, s.tokenNameOf(call), elapsed, m.outcome != outcomeOK)
 
 		if log := s.deps.Audit; log != nil {
 			log.Record(s.auditEvent(call, m, scratch))

@@ -17,6 +17,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -647,6 +648,7 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 				log.Debug("filesystem events produced no content change", "events", len(batch))
 				continue
 			}
+			observe.Serve().WatchUpdate("default", time.Since(start))
 			log.Info("index updated",
 				"added", stats.Added,
 				"modified", stats.Modified,
