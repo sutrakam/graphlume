@@ -104,9 +104,28 @@ func TestCapsuleHookFailsOpen(t *testing.T) {
 	if src := sessionStartSource(pr, 200*time.Millisecond); src != "" || time.Since(start) > 2*time.Second {
 		t.Fatalf("silent stdin: source %q after %v", src, time.Since(start))
 	}
+	// The whole hook, fed the same silent pipe, still returns the guidance
+	// within the capsule deadline.
+	cmd := NewRoot()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetIn(pr)
+	cmd.SetArgs([]string{"--project", root, "--quiet", "agent", "--guidance"})
+	start = time.Now()
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if took := time.Since(start); took > capsuleDeadline+time.Second {
+		t.Fatalf("silent stdin held the hook for %v, deadline %v", took, capsuleDeadline)
+	}
+	if out.String() != want {
+		t.Fatalf("silent stdin: want the guidance alone, got:\n%s", out.String())
+	}
 }
 
 func TestCapsuleHookNeverIndexes(t *testing.T) {
+	t.Setenv("CLAUDE_PROJECT_DIR", "/hook")
 	root := capsuleProject(t)
 	dbPath := filepath.Join(root, IndexDir, IndexFile)
 	runs := func() (n int) {
@@ -121,7 +140,10 @@ func TestCapsuleHookNeverIndexes(t *testing.T) {
 		return n
 	}
 	before := runs()
-	_ = runHookEvent(t, root, compactEvent, "agent", "--guidance")
+	out := runHookEvent(t, root, compactEvent, "agent", "--guidance")
+	if !strings.Contains(out, "Changed symbols") {
+		t.Fatalf("the capsule path did not run:\n%s", out)
+	}
 	if after := runs(); after != before {
 		t.Fatalf("index_runs went from %d to %d: the hook indexed", before, after)
 	}
