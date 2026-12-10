@@ -1,0 +1,6 @@
+apiVersion: v2
+name: graphlume
+description: GraphLume team server: the code index served over MCP and REST behind named, scoped tokens.
+type: application
+version: 0.1.0
+appVersion: "1.1.0"

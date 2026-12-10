@@ -129,12 +129,20 @@ func (t *teamAccess) serverFor(r *http.Request) *sdk.Server {
 // attached and ignores the token string, so there is exactly one place a
 // token is checked.
 func (t *teamAccess) bindSessions(next http.Handler) http.Handler {
-	verifier := func(ctx context.Context, _ string, _ *http.Request) (*auth.TokenInfo, error) {
+	verifier := func(ctx context.Context, _ string, r *http.Request) (*auth.TokenInfo, error) {
 		p := teamPrincipalFrom(ctx)
 		if p == nil {
 			return nil, auth.ErrInvalidToken
 		}
-		return &auth.TokenInfo{UserID: p.name}, nil
+		info := &auth.TokenInfo{UserID: p.name}
+		if r != nil {
+			host, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				host = r.RemoteAddr
+			}
+			info.Extra = map[string]any{"remote_addr": host}
+		}
+		return info, nil
 	}
 	// Expiry is enforced by authenticate on every request; the SDK's own
 	// expiry check would answer an expired token differently from an unknown

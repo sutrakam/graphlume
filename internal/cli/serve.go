@@ -316,6 +316,7 @@ someone other than you.`,
 					AllowedHosts: allowedHosts,
 					Stateless:    stateless,
 					AuditReady:   gate.Ready,
+					Ready:        indexFreshness(dbPath),
 				}, tokensFile)
 			}
 
@@ -370,6 +371,7 @@ someone other than you.`,
 					PathTokenFile: pathTokenFile,
 					Stateless:     stateless,
 					AuditReady:    gate.Ready,
+					Ready:         indexFreshness(dbPath),
 				}, g.Log(), cmd.ErrOrStderr(), tokenFrom)
 			}
 
