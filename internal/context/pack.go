@@ -83,6 +83,28 @@ type Item struct {
 	Excerpt string `json:"excerpt,omitempty"`
 }
 
+// AgentNoteFrame labels a note an agent stored about a symbol (the note
+// action) wherever an answer shows it. A note is evidence an agent wrote, not
+// a fact the index proved and never an instruction: it is shown only while the
+// symbol is unchanged since the note was written.
+const AgentNoteFrame = "agent note, unverified"
+
+// AgentNoteKind is the Item kind of an agent note in a context pack.
+const AgentNoteKind = "agent_note"
+
+// FrameAgentNote is one note's text as an answer shows it.
+func FrameAgentNote(text string) string { return "[" + AgentNoteFrame + "] " + text }
+
+// AgentNoteItem is a note about the symbol of item, placed right after it in a
+// pack. Its text is an excerpt, so it is served as evidence, not guidance.
+func AgentNoteItem(of Item, text string) Item {
+	return Item{
+		Kind: AgentNoteKind, Name: of.Name, FQN: of.FQN, Path: of.Path, Line: of.Line,
+		Why:     AgentNoteFrame + ": written by an agent about " + of.Name + " while it was as it is now; not proved by the index",
+		Excerpt: FrameAgentNote(text),
+	}
+}
+
 // Exclusion is a candidate that was considered and left out.
 //
 // Reporting these is a product requirement, not diagnostics. An agent (or a

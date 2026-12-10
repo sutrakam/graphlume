@@ -20,10 +20,13 @@ const (
 	PackPartRelations    = "callers and callees"
 	PackPartTests        = "covering tests"
 	PackPartBodies       = "condensed bodies"
+	// PackPartNotes are agent notes about the symbols above, last: they come
+	// after the code they describe and never displace it.
+	PackPartNotes = "agent notes"
 )
 
 // PackParts lists the parts in priority order.
-var PackParts = []string{PackPartCited, PackPartDeclarations, PackPartRelations, PackPartTests, PackPartBodies}
+var PackParts = []string{PackPartCited, PackPartDeclarations, PackPartRelations, PackPartTests, PackPartBodies, PackPartNotes}
 
 // Budget bounds of the pack action, in estimated tokens.
 const (

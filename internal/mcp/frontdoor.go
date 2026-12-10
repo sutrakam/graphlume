@@ -100,7 +100,9 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 				"safe_delete (remove a symbol nothing depends on), edit_symbol (replace a body, refused if the result does not parse) " +
 				"or batch_edit (several such edits, all or none). Writes to disk unless dry_run is true; the index " +
 				"catches up with the edit before the next answer. annotate stores a summary or remark you wrote about a symbol " +
-				"(content, kind, model); it changes no file, and the symbol answer shows it labelled llm, never as a proved fact.",
+				"(content, kind, model); it changes no file, and the symbol answer shows it labelled llm, never as a proved fact. " +
+				"note stores what you learned about a symbol (content, at most 500 characters) for the next agent; pack and " +
+				"context show it as an unverified agent note while the symbol is unchanged.",
 		}, s.graphlumeEdit)
 	}
 }
@@ -737,7 +739,7 @@ func diffFilePaths(diff string) []string {
 }
 
 type editArgs struct {
-	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit' or 'annotate'."`
+	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate' or 'note'."`
 	Name    string          `json:"name,omitempty" jsonschema:"The symbol to edit."`
 	Query   string          `json:"query,omitempty" jsonschema:"Alias of name."`
 	Path    string          `json:"path,omitempty" jsonschema:"File path to disambiguate the symbol."`
@@ -764,6 +766,8 @@ func editActionName(action string) string {
 		return "batch_edit"
 	case "annotate":
 		return "annotate"
+	case "note":
+		return "note"
 	}
 	return ""
 }
@@ -796,6 +800,8 @@ func (s *Server) graphlumeEdit(ctx context.Context, req *sdk.CallToolRequest, ar
 		return s.batchEdit(ctx, req, args.Edits, args.DryRun)
 	case "annotate":
 		return s.annotateSymbol(ctx, req, annotateArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind, Model: args.Model})
+	case "note":
+		return s.noteSymbol(ctx, req, noteArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content})
 	}
-	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit' or 'annotate'.", "unknown action: %s", action)
+	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate' or 'note'.", "unknown action: %s", action)
 }

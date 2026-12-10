@@ -183,6 +183,9 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 				secs = append(secs, gctx.PackSection{Part: gctx.PackPartBodies,
 					Label: fmt.Sprintf("%s (%s:%d-%d)", sym.Name, sym.FilePath, sym.StartLine, sym.EndLine), Body: body})
 			}
+			if sec, ok := s.packNoteSection(ctx, runID, sym); ok {
+				secs = append(secs, sec)
+			}
 		}
 	}
 
