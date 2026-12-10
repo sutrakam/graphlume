@@ -1,5 +1,5 @@
-internal/graph/graph.go:460 idx_edges_src
-internal/graph/graph.go:463 idx_edges_dst
+internal/graph/graph.go:497 idx_edges_src
+internal/graph/graph.go:500 idx_edges_dst
 internal/graph/hubprune.go:237 idx_edges_src
 internal/graph/hubprune.go:239 idx_edges_dst
 internal/graph/hubprune.go:328 idx_edges_src
