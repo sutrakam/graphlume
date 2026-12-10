@@ -104,7 +104,21 @@ func targetQuery(tool, symbol, path string, line int) symbolQuery {
 // paginate hands a response the rows from offset on and records the page, so
 // Bound trims to the limit and says in offsets what it left out. For a tool
 // that holds its whole result in memory; the edge tools page in the store.
+//
+// Under a path scope the rows outside it are left out first, so the total
+// and every offset count only rows the caller may read.
 func paginate(resp *Response, page *Page, items []Item) {
+	if len(page.scope) > 0 {
+		kept := make([]Item, 0, len(items))
+		for _, it := range items {
+			if inPathScope(page.scope, it.Path) {
+				kept = append(kept, it)
+			}
+		}
+		page.scopeDropped += len(items) - len(kept)
+		page.scopeExact = true
+		items = kept
+	}
 	page.Total = len(items)
 	resp.Page = page
 	// A cursor continues after a row, not at a number: when rows came or went

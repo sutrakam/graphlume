@@ -9,6 +9,8 @@ import (
 // attachCodeowners adds what the repository's CODEOWNERS file names for the
 // given repository-relative files. It adds nothing when there is no file.
 func (s *Server) attachCodeowners(resp *Response, files []string) {
+	// Who owns a file the caller may not read says something about it.
+	files = keepIn(s.deps.PathScope, append([]string(nil), files...), func(p string) string { return p })
 	co := codeowners.Load(s.deps.Config.RepoRoot)
 	if co == nil || len(files) == 0 {
 		return

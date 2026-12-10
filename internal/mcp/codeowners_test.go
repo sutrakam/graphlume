@@ -29,6 +29,14 @@ func TestOwnersIncludesCodeowners(t *testing.T) {
 		t.Fatalf("codeowners %v required %v, want %v", resp.Codeowners, resp.RequiredReviewers, want)
 	}
 
+	// A token limited to README.md is not told who owns svc/.
+	scoped := &Server{deps: Deps{Config: cfg, PathScope: []string{"README.md"}}}
+	r3 := &Response{}
+	scoped.attachCodeowners(r3, []string{"svc/a.go", "README.md"})
+	if want := []string{"@everyone"}; !reflect.DeepEqual(r3.Codeowners, want) {
+		t.Fatalf("scoped codeowners %v, want %v", r3.Codeowners, want)
+	}
+
 	none := &Server{deps: Deps{Config: config.Defaults()}}
 	r2 := &Response{}
 	none.attachCodeowners(r2, []string{"svc/a.go"})

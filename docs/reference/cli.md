@@ -5048,7 +5048,10 @@ A line may also narrow a token by repository and by path:
 those repositories, and any other is answered 404, exactly as one that is not
 served, from `/repos`, `project`, the `estate` tool and the projects list
 alike; `"paths":["svc/**"]` narrows every answer to files those globs match,
-after the query, with its counts taken over what is left. On a one-project
+after the query, with its counts taken over what is left (rename and test
+plans included). Where a page was counted over the whole repository, the
+answer gives no total (`total_withheld`) and paging still reaches every
+readable row. On a one-project
 server a token whose `repos` do not match the project's name gets 404 on
 every route.
 

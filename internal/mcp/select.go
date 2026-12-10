@@ -74,7 +74,8 @@ func (s *Server) page(a pageArg, noun string) (*Page, error) {
 		limit = s.limits.MaxItems
 	}
 	limit = min(limit, s.maxPage())
-	p := &Page{Offset: a.Offset, Limit: limit, noun: noun, max: s.maxPage(), takesCursor: true, countOnly: a.CountOnly}
+	p := &Page{Offset: a.Offset, Limit: limit, noun: noun, max: s.maxPage(), takesCursor: true, countOnly: a.CountOnly,
+		scope: s.deps.PathScope}
 	if a.Cursor != "" {
 		if a.Offset > 0 {
 			return nil, invalidCursor("pass cursor or offset, not both (got offset=%d)", a.Offset)

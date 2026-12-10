@@ -1027,6 +1027,10 @@ func (s *Server) replyDeduped(ctx context.Context, req *sdk.CallToolRequest, r *
 
 // respond is reply and replyDeduped.
 func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Response, dedup bool, fresh freshArg) (*sdk.CallToolResult, *Response, error) {
+	// First, before any note is written from the answer's files and before
+	// anything is counted, bounded or graded: what the caller may not see
+	// must not shape the answer it gets.
+	r.narrowToPaths(s.deps.PathScope)
 	if r.IndexRevision > 0 {
 		if note := s.stagingNote(ctx, r.IndexRevision); note != "" {
 			r.Notes = append(r.Notes, note)
@@ -1057,9 +1061,6 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	}
 	s.stampContentHashes(ctx, r)
 	s.attachInvariants(ctx, r)
-	// Before anything is counted, bounded or graded: what the caller may
-	// not see must not shape the answer it gets.
-	r.narrowToPaths(s.deps.PathScope)
 	// The tool's own summary, kept so the lead can be recomputed in front of
 	// it. What the lead says depends on what Bound cuts, and what Bound cuts
 	// depends on how long the summary is.

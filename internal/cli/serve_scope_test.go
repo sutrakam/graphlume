@@ -208,9 +208,11 @@ func TestScopeHidesOtherReposEverywhere(t *testing.T) {
 	leaks("projects for an admin scoped to alpha", body)
 }
 
-// A token's paths narrow every answer to the files they match, after the
-// query: what is outside is dropped and the counts are of what is left.
-func TestTokenPathScopeFilters(t *testing.T) {
+// oneProjectFixture serves the query fixture as `serve --http
+// --tokens-file` does for one project, named "fixture", with one token per
+// line. It returns the base URL and the tokens by name.
+func oneProjectFixture(t *testing.T, lines ...tokenLine) (string, map[string]string) {
+	t.Helper()
 	root := queryFixture(t)
 	g := &Global{Project: root, Quiet: true}
 	cmd := NewRoot()
@@ -226,15 +228,18 @@ func TestTokenPathScopeFilters(t *testing.T) {
 	}
 	t.Cleanup(closeServer)
 
-	whole, narrow := mustToken(t), mustToken(t)
-	line := func(name, token string, paths ...string) string {
-		b, err := json.Marshal(tokenLine{Name: name, SHA256: hashToken(token), Profile: "full", Paths: paths})
+	tokens := map[string]string{}
+	var raw []string
+	for _, l := range lines {
+		tokens[l.Name] = mustToken(t)
+		l.SHA256 = hashToken(tokens[l.Name])
+		bs, err := json.Marshal(l)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(b)
+		raw = append(raw, string(bs))
 	}
-	set, _, err := loadTokensFile(writeTokensFile(t, 0o600, line("whole", whole), line("narrow", narrow, "svc/re*.go")))
+	set, _, err := loadTokensFile(writeTokensFile(t, 0o600, raw...))
 	if err != nil {
 		t.Fatalf("load tokens: %v", err)
 	}
@@ -245,6 +250,38 @@ func TestTokenPathScopeFilters(t *testing.T) {
 	t.Cleanup(closeTeam)
 	ts := httptest.NewServer(newHTTPHandler(base.SDK(), nil, httpServeOptions{Team: team}, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	t.Cleanup(ts.Close)
+	return ts.URL, tokens
+}
+
+// On a server of one project, a token whose repos do not name it is
+// answered 404 on every route, as a repository that is not served; one
+// whose repos match it, by name or glob, is answered.
+func TestTokenRepoScopeOneProject404(t *testing.T) {
+	base, tok := oneProjectFixture(t,
+		tokenLine{Name: "other", Profile: "full", Repos: []string{"other"}},
+		tokenLine{Name: "glob", Profile: "full", Repos: []string{"fix*"}},
+		tokenLine{Name: "every", Profile: "full"},
+	)
+	for _, p := range []string{"/mcp", "/api/v1/tools/search", "/api/v1"} {
+		if code, _ := restDo(t, http.MethodPost, base+p, `{"query":"Save"}`, bearerOf(tok["other"])); code != http.StatusNotFound {
+			t.Errorf("a token for another repository: %s = %d, want 404", p, code)
+		}
+	}
+	for _, name := range []string{"glob", "every"} {
+		if code, body := restDo(t, http.MethodPost, base+"/api/v1/tools/search", `{"query":"Save"}`, bearerOf(tok[name])); code != http.StatusOK {
+			t.Errorf("%s: search = %d, want 200\n%s", name, code, body)
+		}
+	}
+}
+
+// A token's paths narrow every answer to the files they match, after the
+// query: what is outside is dropped and the counts are of what is left.
+func TestTokenPathScopeFilters(t *testing.T) {
+	url, tok := oneProjectFixture(t,
+		tokenLine{Name: "whole", Profile: "full"},
+		tokenLine{Name: "narrow", Profile: "full", Paths: []string{"svc/re*.go"}},
+	)
+	whole, narrow := tok["whole"], tok["narrow"]
 
 	type answer struct {
 		Items []struct {
@@ -257,7 +294,7 @@ func TestTokenPathScopeFilters(t *testing.T) {
 	}
 	ask := func(token string) answer {
 		t.Helper()
-		code, body := restDo(t, http.MethodPost, ts.URL+"/api/v1/tools/search", `{"query":"Save"}`, bearerOf(token))
+		code, body := restDo(t, http.MethodPost, url+"/api/v1/tools/search", `{"query":"Save"}`, bearerOf(token))
 		if code != http.StatusOK {
 			t.Fatalf("search: %d %s", code, body)
 		}
