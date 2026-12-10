@@ -395,7 +395,7 @@ func reposFromFile(home, path string) ([]servedRepo, error) {
 }
 
 // serveAll is `serve --http --all` and `serve --http --repos FILE`.
-func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts httpServeOptions, reposFile string, reuseToken bool, out io.Writer) error {
+func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts httpServeOptions, reposFile string, reuseToken, syncRepos bool, out io.Writer) error {
 	if err := checkListenAddr(httpOpts.Addr, httpOpts.AllowRemote); err != nil {
 		return err
 	}
@@ -437,6 +437,25 @@ func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts 
 		tokenFrom = "new for this run, in " + tokenPath + " (set " + mcpTokenEnv + " to keep one)"
 	}
 	httpOpts.Token, httpOpts.Repos = token, rs
+	if syncRepos {
+		interval := g.Config().SyncIntervalDuration()
+		if interval == 0 && os.Getenv(syncSecretEnv) == "" {
+			return errors.New("--sync with sync.interval 0 syncs only on a push, and no push webhook runs without " + syncSecretEnv)
+		}
+		hook, err := rs.startSync(ctx, interval)
+		if err != nil {
+			return err
+		}
+		httpOpts.SyncHook = hook
+		every := "only on a push"
+		if interval > 0 {
+			every = "every " + interval.String() + " and on a push"
+		}
+		if hook == nil {
+			every = "every " + interval.String() + "; no push webhook (set " + syncSecretEnv + " to receive pushes)"
+		}
+		_, _ = fmt.Fprintf(out, "Sync: %s\n", every)
+	}
 	g.Log().Info("serving MCP over HTTP for several repositories", "repositories", len(repos))
 	return serveHTTP(ctx, nil, nil, httpOpts, g.Log(), out, tokenFrom)
 }

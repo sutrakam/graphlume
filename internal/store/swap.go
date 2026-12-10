@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -23,6 +24,23 @@ func PrepareStaging(dbPath string) (string, error) {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", fmt.Errorf("clear the staging index: %w", err)
 		}
+	}
+	return staging, nil
+}
+
+// CopyToStaging writes a consistent copy of db into its staging path (after
+// PrepareStaging clears what an earlier build left there) and returns that
+// path. An incremental update then runs on the copy and [SwapStaging] puts
+// it in place, so readers of db never see a half-applied update. The copy is
+// taken with VACUUM INTO, which reads one snapshot of db.
+func CopyToStaging(ctx context.Context, db *DB) (string, error) {
+	staging, err := PrepareStaging(db.Path())
+	if err != nil {
+		return "", err
+	}
+	if _, err := db.Writer().ExecContext(ctx, `VACUUM INTO ?`, staging); err != nil {
+		_ = os.Remove(staging)
+		return "", fmt.Errorf("copy the index to staging: %w", err)
 	}
 	return staging, nil
 }

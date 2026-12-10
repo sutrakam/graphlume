@@ -35,6 +35,7 @@ func newServeCmd(g *Global) *cobra.Command {
 		estateFile           string
 		stateless            bool
 		reuseToken           bool
+		syncRepos            bool
 		allowPathTokenRemote bool
 		serveAllRepos        bool
 		reposFile            string
@@ -164,6 +165,9 @@ someone other than you.`,
 			if httpAddr == "" && allowPathTokenRemote {
 				return errors.New("--allow-path-token-remote applies only with --http")
 			}
+			if syncRepos && !serveAllRepos && reposFile == "" {
+				return errors.New("--sync applies only with --all or --repos")
+			}
 			if tokensFile != "" && allowPathTokenRemote {
 				return errors.New("--allow-path-token-remote cannot be used with --tokens-file: a shared server reads tokens from the Authorization header only")
 			}
@@ -196,7 +200,7 @@ someone other than you.`,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
 					Stateless:    stateless,
-				}, reposFile, reuseToken, cmd.ErrOrStderr())
+				}, reposFile, reuseToken, syncRepos, cmd.ErrOrStderr())
 			}
 
 			dbPath := g.DBPath()
@@ -437,6 +441,8 @@ someone other than you.`,
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
 	cmd.Flags().BoolVar(&serveAllRepos, "all", false,
 		"with --http, serve every repository in the registry, each at /r/<id>/mcp and /r/<id>/api/v1, opened when first asked")
+	cmd.Flags().BoolVar(&syncRepos, "sync", false,
+		"with --all or --repos, fetch each repository every sync.interval and on a push webhook at /hooks/sync/<id> (signed with "+syncSecretEnv+"), and swap in its updated index")
 	cmd.Flags().StringVar(&reposFile, "repos", "",
 		"with --http, serve the repositories listed in this file (one registry id or repository root per line) as --all does")
 	cmd.AddCommand(newServeCreateTokenCmd(g))

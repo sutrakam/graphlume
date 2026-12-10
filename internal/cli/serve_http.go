@@ -21,6 +21,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	reposync "github.com/satyendrakumarsingh/graphlume/internal/sync"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -73,6 +74,11 @@ type httpServeOptions struct {
 	// bearer-token checks, and there is no /mcp or /api/v1 of one project.
 	// See serve_all.go.
 	Repos http.Handler
+
+	// SyncHook, when set, receives push webhooks at reposync.HookPrefix
+	// (serve --all --sync). It authenticates each push by its own secret,
+	// so it is not behind the bearer token a hosting service cannot send.
+	SyncHook http.Handler
 
 	// Ready reports when the index the server answers from was last built. An
 	// error means it cannot answer yet. Nil: /readyz answers ready without an
@@ -404,6 +410,8 @@ func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions
 					}
 				}
 			}
+		case opts.SyncHook != nil && strings.HasPrefix(path, reposync.HookPrefix):
+			next, authorized = opts.SyncHook, true
 		case opts.Repos != nil:
 			if path != reposPath && !strings.HasPrefix(path, repoPrefix) {
 				http.NotFound(w, r)

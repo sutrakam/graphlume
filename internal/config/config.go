@@ -534,6 +534,9 @@ type UserConfig struct {
 	// Serve configures `graphlume serve`.
 	Serve ServeUserConfig `yaml:"serve,omitempty"`
 
+	// Sync is the sync: block for `serve --all --sync`; see SyncUserConfig.
+	Sync SyncUserConfig `yaml:"sync,omitempty"`
+
 	// Pull configures `index pull` and `scip pull`.
 	Pull PullUserConfig `yaml:"pull,omitempty"`
 
@@ -652,6 +655,22 @@ const DefaultUIIdleExit = 8 * time.Hour
 // USER CONFIG ONLY. How a server on this machine talks to its clients is the
 // operator's choice, not a cloned repository's, so .graphlume.yml has no such
 // key.
+// SyncUserConfig is the sync: block of user config. USER CONFIG ONLY: it
+// paces a server of many repositories on this machine.
+type SyncUserConfig struct {
+	// Interval is how often `serve --all --sync` fetches every repository
+	// and updates its index, as a Go duration such as "5m". Unset means
+	// DefaultSyncInterval; "0" syncs only on a push webhook.
+	Interval string `yaml:"interval,omitempty"`
+}
+
+// DefaultSyncInterval is sync.interval when the user sets none.
+const DefaultSyncInterval = 5 * time.Minute
+
+// MinSyncInterval is the shortest sync.interval accepted: a shorter one
+// would have the server fetching more than it answers.
+const MinSyncInterval = 10 * time.Second
+
 type ServeUserConfig struct {
 	// Stateless makes `serve --http` answer without sessions, which is what
 	// MCP 2026-07-28 clients negotiate. The --stateless flag, when given,
@@ -924,6 +943,9 @@ type Config struct {
 	// UIIdleExit is ui.idle_exit from user config, as written. Read it
 	// through UIIdleExitDuration. User config only.
 	UIIdleExit string
+	// SyncInterval is sync.interval from user config, as written. Read it
+	// through SyncIntervalDuration. User config only.
+	SyncInterval string
 
 	// AuditMaxMB, AuditMaxBackups and AuditRetentionDays are the audit:
 	// block of user config. User config only.
@@ -1079,6 +1101,20 @@ func (c Config) AtomicPassBudgetDuration() time.Duration {
 		return DefaultAtomicPassBudget
 	}
 	return min(d, MaxAtomicPassBudget)
+}
+
+// SyncIntervalDuration is how often serve --all --sync syncs each
+// repository: DefaultSyncInterval when unset, 0 meaning only on a push. A
+// value Validate would refuse also yields the default.
+func (c Config) SyncIntervalDuration() time.Duration {
+	if c.SyncInterval == "" {
+		return DefaultSyncInterval
+	}
+	d, err := time.ParseDuration(c.SyncInterval)
+	if err != nil || d < 0 || (d > 0 && d < MinSyncInterval) {
+		return DefaultSyncInterval
+	}
+	return d
 }
 
 // UIIdleExitDuration is how long the hub may serve with no request before it
@@ -1465,6 +1501,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 	cfg.ServeStateless = uc.Serve.Stateless
 	cfg.PullWorkflow = strings.TrimSpace(uc.Pull.Workflow)
 	cfg.UIIdleExit = strings.TrimSpace(uc.UI.IdleExit)
+	cfg.SyncInterval = strings.TrimSpace(uc.Sync.Interval)
 	// Applied when set at all, so a negative value reaches Validate and is
 	// refused instead of being quietly replaced by the default.
 	if uc.Audit.MaxMB != 0 {
@@ -1817,6 +1854,11 @@ func (c Config) Validate() error {
 	if c.UIIdleExit != "" {
 		if d, err := time.ParseDuration(c.UIIdleExit); err != nil || d < 0 {
 			return fmt.Errorf("ui.idle_exit %q: want a duration such as 8h, or 0 to never exit", c.UIIdleExit)
+		}
+	}
+	if c.SyncInterval != "" {
+		if d, err := time.ParseDuration(c.SyncInterval); err != nil || d < 0 || (d > 0 && d < MinSyncInterval) {
+			return fmt.Errorf("sync.interval %q: want a duration of at least %s such as 5m, or 0 to sync only on a push", c.SyncInterval, MinSyncInterval)
 		}
 	}
 	if c.AuditMaxMB < 0 || c.AuditMaxMB > MaxAuditMaxMB {

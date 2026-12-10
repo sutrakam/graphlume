@@ -2135,6 +2135,8 @@ semantic:                       # written by `graphlume semantic enable`; see se
   declined_sha256: ""
 serve:
   stateless: false              # bool. serve --http keeps no sessions (as --stateless)
+sync:
+  interval: 5m                  # duration. serve --all --sync fetches and updates each repository this often (0 = only on a push webhook)
 ui:
   idle_exit: 8h                 # duration. The portal hub exits after this long with no request (0 = never)
 pull:
