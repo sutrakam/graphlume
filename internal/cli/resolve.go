@@ -167,6 +167,7 @@ servers that evaluate project build files).`,
 			stats, err := pipeline.Resolve(ctx, reg, run.ID, pipeline.ResolveOptions{
 				MinConfidence: min,
 				BatchSize:     resolveBatchSize,
+				RepoRoot:      cfg.RepoRoot,
 				OnProgress: func(done int64) {
 					if bar != nil {
 						bar.Update(done, run.FilesIndexed)

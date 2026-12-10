@@ -225,6 +225,22 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 		return m
 	}
 
+	// An alias the importing file's own tsconfig or workspace defines names the
+	// file its target says, before any spelling is guessed from.
+	if targets := r.layout.ScriptAliasTargets(fromPath, specifier); len(targets) > 0 {
+		m.where = presenceInRepo
+		m.contains = func(c registry.SymbolIndexEntry) bool {
+			p := lowerNoExt(c.FilePath)
+			for _, t := range targets {
+				if p == t || p == t+"/index" {
+					return true
+				}
+			}
+			return false
+		}
+		return m
+	}
+
 	rest := ""
 	aliased := false
 	for _, prefix := range pathAliasPrefixes {

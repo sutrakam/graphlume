@@ -17,12 +17,12 @@ type stagedBinding struct {
 
 // bindStaging runs, on a run nobody can read yet, the passes `graphlume
 // resolve` runs before its compiler passes, in the same order.
-func bindStaging(ctx context.Context, reg *registry.Registry, runID int64) (stagedBinding, error) {
+func bindStaging(ctx context.Context, reg *registry.Registry, runID int64, repoRoot string) (stagedBinding, error) {
 	var out stagedBinding
 	if err := reg.MarkFileRollupStale(ctx, runID); err != nil {
 		return out, err
 	}
-	stats, err := pipeline.Resolve(ctx, reg, runID, pipeline.ResolveOptions{BatchSize: resolveBatchSize})
+	stats, err := pipeline.Resolve(ctx, reg, runID, pipeline.ResolveOptions{BatchSize: resolveBatchSize, RepoRoot: repoRoot})
 	if err != nil {
 		return out, fmt.Errorf("bind references: %w", err)
 	}
