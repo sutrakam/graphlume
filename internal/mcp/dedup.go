@@ -255,16 +255,18 @@ func pointerCost(p string) int { return len("  [") + len(p) + len("]") }
 //
 // A nil ledger — an unknown or absent session — serves everything. That is the
 // safe direction, and it is what makes a fresh session behave like one.
-func (l *sessionLedger) apply(project string, r *Response) { l.deliver(project, r, true) }
+func (l *sessionLedger) apply(project string, r *Response) int { return l.deliver(project, r, true) }
 
 // servedFresh records what a fresh: true answer served, withholding nothing.
 // The agent holds those lines again, so a later call may point back at them.
 func (l *sessionLedger) servedFresh(project string, r *Response) { l.deliver(project, r, false) }
 
-// deliver is apply, and with mayWithhold false it is servedFresh.
-func (l *sessionLedger) deliver(project string, r *Response, mayWithhold bool) {
+// deliver is apply, and with mayWithhold false it is servedFresh. It returns
+// the rendered bytes the response lost, measured with the renderer: what the
+// withheld excerpts took, less the pointers and the note that replaced them. Zero when nothing was withheld.
+func (l *sessionLedger) deliver(project string, r *Response, mayWithhold bool) int {
 	if l == nil || r == nil {
-		return
+		return 0
 	}
 
 	l.mu.Lock()
@@ -334,6 +336,12 @@ func (l *sessionLedger) deliver(project string, r *Response, mayWithhold bool) {
 		}
 	}
 
+	// The renderer has the last word on what was lost: dropping an excerpt
+	// also drops the evidence section's framing, which no per-item sum sees.
+	before := 0
+	if len(withhold) > 0 {
+		before = len(r.RenderText())
+	}
 	for _, c := range withhold {
 		r.Items[c.idx].Excerpt = ""
 		r.Items[c.idx].Elided = elidedPointer(c.key)
@@ -347,6 +355,10 @@ func (l *sessionLedger) deliver(project string, r *Response, mayWithhold bool) {
 	for _, c := range record {
 		l.put(c.key, served(c), true)
 	}
+	if len(withhold) == 0 {
+		return 0
+	}
+	return before - len(r.RenderText())
 }
 
 // ---------------------------------------------------------- changed since sent

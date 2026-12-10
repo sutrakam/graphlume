@@ -134,6 +134,12 @@ type SessionStats struct {
 	SearchAfterEmpty int64 `json:"search_after_empty"`
 	RetryAfterEmpty  int64 `json:"retry_after_empty"`
 
+	// Replaced is how many rendered bytes this session's answers did not
+	// carry because a pointer, a skeleton or a signature-only view stood in
+	// for source. Absent when nothing was replaced. It is a size of what was
+	// left out of the text, not a claim about what the agent would have read.
+	Replaced *ReplacedBytes `json:"replaced,omitempty"`
+
 	// DroppedSessions is how many idle sessions' counters this server has
 	// discarded to bound its memory. When it is not zero, a session that was
 	// idle for a long time may have had its counting restarted at Since.
@@ -144,6 +150,26 @@ type SessionStats struct {
 	TokenBasis    Basis  `json:"token_basis"`
 	TokenEstimate string `json:"token_estimate"`
 }
+
+// ReplacedBytes counts, per mechanism, the rendered bytes an answer left out
+// because something shorter stood in for source: a back-reference to lines
+// this session already received (Pointers), a pruned whole-file skeleton
+// (Skeletons) or a signature-only outline (Signatures). Counted per session
+// and held in memory only; nothing here is written to the audit log or disk.
+type ReplacedBytes struct {
+	Pointers   int64  `json:"pointers"`
+	Skeletons  int64  `json:"skeletons"`
+	Signatures int64  `json:"signatures"`
+	Meaning    string `json:"meaning"`
+}
+
+// replacedMeaning is what a replaced figure is, as it travels with the figure.
+const replacedMeaning = "rendered bytes of answer text left out because a pointer, a skeleton or a " +
+	"signature-only view stood in for source; a size of what was not sent, not what an agent would have read"
+
+// replacedCount is what one call replaced, set by the handler or the dedup
+// step and read by the middleware.
+type replacedCount struct{ pointers, skeletons, signatures int64 }
 
 // ToolUsage is one tool's share of a session.
 type ToolUsage struct {
@@ -218,6 +244,8 @@ type callMeasure struct {
 	started         time.Time
 	// empty is an answer that was given and had no rows.
 	empty bool
+	// replaced is what the call's answer left out, see ReplacedBytes.
+	replaced replacedCount
 }
 
 // Outcomes a call can have, shared with the audit log.
@@ -254,6 +282,8 @@ type sessionUsage struct {
 	// rows; "" when that answer had rows.
 	lastEmpty                      string
 	empty, searchAfter, retryAfter int64
+
+	replaced replacedCount
 }
 
 func newSessionUsage() *sessionUsage {
@@ -278,6 +308,9 @@ func (u *sessionUsage) record(m callMeasure) {
 		u.byTool[m.tool] = c
 	}
 	c.calls++
+	u.replaced.pointers += m.replaced.pointers
+	u.replaced.skeletons += m.replaced.skeletons
+	u.replaced.signatures += m.replaced.signatures
 	switch m.outcome {
 	case outcomeToolError:
 		c.toolErrors++
@@ -436,6 +469,9 @@ func (u *sessionUsage) snapshot() SessionStats {
 		}
 		return out.Tools[i].Tool < out.Tools[j].Tool
 	})
+	if r := u.replaced; r.pointers+r.skeletons+r.signatures > 0 {
+		out.Replaced = &ReplacedBytes{Pointers: r.pointers, Skeletons: r.skeletons, Signatures: r.signatures, Meaning: replacedMeaning}
+	}
 	if u.citedFiles > 0 || u.citedCapped {
 		out.CitedFiles = &CitedFiles{
 			Files:           u.citedFiles,
@@ -571,7 +607,34 @@ type callScratch struct {
 	// noteCitations, which every answer passes through.
 	answered bool
 	rows     int
+	// replaced is what the answer left out in favour of a shorter stand-in.
+	replaced replacedCount
 }
+
+// noteReplaced adds rendered bytes the answer being built leaves out. A
+// non-positive size, or a context with no call scratch, counts nothing.
+func noteReplaced(ctx context.Context, kind replacedKind, n int64) {
+	sc := scratchFrom(ctx)
+	if sc == nil || n <= 0 {
+		return
+	}
+	switch kind {
+	case replacedPointer:
+		sc.replaced.pointers += n
+	case replacedSkeleton:
+		sc.replaced.skeletons += n
+	case replacedSignature:
+		sc.replaced.signatures += n
+	}
+}
+
+type replacedKind int
+
+const (
+	replacedPointer replacedKind = iota
+	replacedSkeleton
+	replacedSignature
+)
 
 type callScratchKey struct{}
 
@@ -709,6 +772,9 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		}
 
 		m.empty = m.outcome == outcomeOK && scratch.answered && scratch.rows == 0
+		if m.outcome == outcomeOK {
+			m.replaced = scratch.replaced
+		}
 		counted := m
 		if !s.hasTool(counted.tool) {
 			counted.tool = unregisteredTool
@@ -872,6 +938,9 @@ func (s *Server) getSessionStats(ctx context.Context, req *sdk.CallToolRequest, 
 		}
 		resp.Notes = append(resp.Notes, note)
 	}
+	if stats.Replaced != nil {
+		resp.Notes = append(resp.Notes, "replaced is "+replacedMeaning+". It is counted in memory for this session and not stored.")
+	}
 	if perClient {
 		resp.Notes = append(resp.Notes, statelessScopeNote(id))
 	} else {
@@ -1004,6 +1073,9 @@ func renderSessionStats(st *SessionStats) string {
 	if st.EmptyAnswers > 0 {
 		fmt.Fprintf(&b, "empty_answers: %d, then search %d, then the same tool again %d\n",
 			st.EmptyAnswers, st.SearchAfterEmpty, st.RetryAfterEmpty)
+	}
+	if r := st.Replaced; r != nil {
+		fmt.Fprintf(&b, "replaced_bytes: pointers=%d skeletons=%d signatures=%d\n", r.Pointers, r.Skeletons, r.Signatures)
 	}
 	if c := st.CitedFiles; c != nil {
 		fmt.Fprintf(&b, "cited_files: files=%d bytes=%d est_tokens=%d", c.Files, c.Bytes, c.EstimatedTokens)

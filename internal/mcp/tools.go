@@ -1614,6 +1614,7 @@ func (s *Server) getFileOutline(ctx context.Context, req *sdk.CallToolRequest, a
 		}
 	}
 
+	noteReplaced(ctx, replacedSignature, int64(origLen-prunedLen))
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,

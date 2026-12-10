@@ -29,7 +29,18 @@ func (s *Server) registerSkeleton(allowed map[string]bool) {
 func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, args skeletonArgs) (*sdk.CallToolResult, *Response, error) {
 	if s.deps.Registry != nil {
 		if _, _, err := s.currentRun(ctx); err == nil {
-			return s.getFileOutline(ctx, call, fileOutlineArgs{Path: args.Path})
+			// The alias is counted under its own name: what outline reports
+			// as signature-only is, asked for as skeleton, a skeleton.
+			before := int64(0)
+			if sc := scratchFrom(ctx); sc != nil {
+				before = sc.replaced.signatures
+			}
+			res, resp, err := s.getFileOutline(ctx, call, fileOutlineArgs{Path: args.Path})
+			if sc := scratchFrom(ctx); sc != nil {
+				sc.replaced.skeletons += sc.replaced.signatures - before
+				sc.replaced.signatures = before
+			}
+			return res, resp, err
 		}
 	}
 	return s.skeletonFromTree(ctx, call, args)
@@ -67,6 +78,7 @@ func (s *Server) skeletonFromTree(ctx context.Context, call *sdk.CallToolRequest
 		return failFrom(err, "skeletonize %s: %v", f.Rel, err)
 	}
 
+	noteReplaced(ctx, replacedSkeleton, int64(res.OriginalBytes-res.SkeletonBytes))
 	summary := fmt.Sprintf("Skeleton for %s: %d bytes -> %d bytes (%.1f%% reduction, %d bodies pruned)",
 		res.FilePath, res.OriginalBytes, res.SkeletonBytes, res.ReductionPct, res.TruncatedBodies)
 

@@ -1012,7 +1012,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	}
 
 	if dedup {
-		s.dedup(req, r, fresh)
+		noteReplaced(ctx, replacedPointer, int64(s.dedup(req, r, fresh)))
 	}
 	// Last, so it counts the files named by the answer as sent.
 	s.noteCitations(ctx, req, r)
@@ -1056,16 +1056,19 @@ func (s *Server) stampContentHashes(ctx context.Context, r *Response) {
 // which may be several conversations at once. Withholding source from one of
 // them because another was sent it is the failure dedup.go exists to avoid, so
 // there dedup is off.
-func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) {
+//
+// It returns the rendered bytes the answer lost to pointers, for the usage
+// report; zero when nothing was withheld.
+func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) int {
 	l := s.conversationLedger(req)
 	if l == nil {
-		return
+		return 0
 	}
 	if fresh.Fresh {
 		l.servedFresh(s.deps.Config.ProjectName, r)
-		return
+		return 0
 	}
-	l.apply(s.deps.Config.ProjectName, r)
+	return l.apply(s.deps.Config.ProjectName, r)
 }
 
 // conversationLedger is the ledger of the conversation req belongs to, or nil
