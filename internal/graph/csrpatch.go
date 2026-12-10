@@ -32,6 +32,9 @@ func (s csrSource) Changed(ctx context.Context, run, since int64) ([]int64, bool
 }
 
 func (s csrSource) Patch(ctx context.Context, base *CSRGraph, run int64, files []int64) (*CSRGraph, error) {
+	if s.g.csrBuildHook != nil {
+		s.g.csrBuildHook()
+	}
 	if base.nodeFile == nil || base.runID != run {
 		return s.g.LoadCSR(ctx, run)
 	}

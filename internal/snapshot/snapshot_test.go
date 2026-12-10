@@ -2,7 +2,6 @@ package snapshot
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -86,24 +85,22 @@ func TestStoreLoadsThenPatches(t *testing.T) {
 	}
 }
 
-func TestStorePatchUsesGivenFiles(t *testing.T) {
+// TestStoreAdvanceWaits: Advance, the update pass's call, builds the next
+// generation even while readers are being answered from the current one,
+// and returns once it is published.
+func TestStoreAdvanceWaits(t *testing.T) {
 	ctx := context.Background()
-	src := &fakeSource{}
+	src := &fakeSource{changed: map[int64][]int64{4: {3}}}
 	s := New[[]int64](src)
 	if _, err := s.At(ctx, 1, 4); err != nil {
 		t.Fatal(err)
 	}
-	g, err := s.Patch(ctx, 5, []int64{3})
+	g, err := s.Advance(ctx, 1, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !g.Patched || g.Seq != 5 || s.Current() != g {
-		t.Fatalf("Patch: %+v, current %+v", g, s.Current())
-	}
-	var empty Store[[]int64]
-	empty.src = src
-	if _, err := empty.Patch(ctx, 1, nil); !errors.Is(err, ErrNoGeneration) {
-		t.Fatalf("Patch with no generation: %v, want ErrNoGeneration", err)
+		t.Fatalf("Advance: %+v, current %+v", g, s.Current())
 	}
 }
 
@@ -150,7 +147,7 @@ func TestSnapshotPatchesApplyInOrder(t *testing.T) {
 		wg.Add(1)
 		go func(seq int64) {
 			defer wg.Done()
-			if _, err := r.At(ctx, 1, seq); err != nil {
+			if _, err := r.Advance(ctx, 1, seq); err != nil {
 				t.Error(err)
 			}
 		}(seq)
@@ -170,7 +167,8 @@ func TestSnapshotPatchesApplyInOrder(t *testing.T) {
 }
 
 // TestReadersNeverBlockedByRebuild: while generation N+1 is being built,
-// readers of generation N are answered at once.
+// a reader asking for the newest sequence, N+1, is answered at once from
+// generation N, and sees N+1 after the swap.
 func TestReadersNeverBlockedByRebuild(t *testing.T) {
 	ctx := context.Background()
 	src := &fakeSource{changed: map[int64][]int64{1: {5}}}
@@ -184,7 +182,7 @@ func TestReadersNeverBlockedByRebuild(t *testing.T) {
 
 	done := make(chan *Generation[[]int64])
 	go func() {
-		g, err := s.At(ctx, 1, 2)
+		g, err := s.Advance(ctx, 1, 2)
 		if err != nil {
 			t.Error(err)
 		}
@@ -195,22 +193,22 @@ func TestReadersNeverBlockedByRebuild(t *testing.T) {
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
-		if s.Current() != g1 {
-			t.Error("a reader saw a generation other than N during the build")
-		}
-		if g, err := s.At(ctx, 1, 1); err != nil || g != g1 {
-			t.Errorf("a reader of N got %+v, %v", g, err)
+		if g, err := s.At(ctx, 1, 2); err != nil || g != g1 {
+			t.Errorf("a reader during the build got %+v, %v, want generation N", g, err)
 		}
 	}()
 	select {
 	case <-read:
 	case <-time.After(5 * time.Second):
-		t.Fatal("a reader of generation N was blocked by the build of N+1")
+		t.Fatal("a reader was blocked by the build of N+1")
 	}
 
 	close(src.gate)
 	g2 := <-done
 	if g2 == nil || g2.Seq != 2 || s.Current() != g2 {
 		t.Fatalf("after the build current is %+v, want seq 2", s.Current())
+	}
+	if g, err := s.At(ctx, 1, 2); err != nil || g != g2 {
+		t.Fatalf("a reader after the swap got %+v, %v, want N+1", g, err)
 	}
 }

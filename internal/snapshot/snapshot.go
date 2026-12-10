@@ -4,15 +4,16 @@
 //
 // A generation is immutable once published. The next one is built beside it,
 // by patching it with the files that changed since it was built when those
-// are known, or by loading the run whole when they are not; readers holding
-// generation N keep reading it, and a reader asking for N is never made to
-// wait for N+1. Generations are published in order: one built for an older
-// run or an older mutation sequence never replaces a newer one.
+// are known, or by loading the run whole when they are not. Readers keep
+// generation N while N+1 is built and are never made to wait for it: the
+// update pass builds it (Store.Advance), or else the first reader to find
+// the run moved on while nothing builds. Generations are published in
+// order: one built for an older run or an older mutation sequence never
+// replaces a newer one.
 package snapshot
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"sync/atomic"
 )
@@ -53,9 +54,6 @@ type Source[T any] interface {
 	Patch(ctx context.Context, base T, run int64, files []int64) (T, error)
 }
 
-// ErrNoGeneration is returned by Patch when there is no generation to patch.
-var ErrNoGeneration = errors.New("snapshot: no generation to patch")
-
 // Store holds the current generation of one view.
 type Store[T any] struct {
 	src Source[T]
@@ -81,20 +79,48 @@ func fresh[T any](g *Generation[T], run, seq int64) bool {
 	return g != nil && g.Run == run && g.Seq >= seq
 }
 
-// At returns a generation for run at sequence seq or later. The published
-// one is returned at once when it is fresh enough; otherwise the next one is
-// built (patched from the published one when the changed files are known,
-// loaded whole when not) and published. Readers of the published generation
-// are not held up meanwhile.
+// At returns the generation a reader answers from, for run at sequence seq.
+//
+// The published generation is returned at once when it is fresh enough, and
+// also when it is of the same run and the next one is being built: readers
+// keep generation N until N+1 is swapped in, and never wait for its build.
+// When nothing builds it, the reader builds the next generation itself
+// (patched from the published one when the changed files are known, loaded
+// whole when not); readers arriving meanwhile are answered from N. Only a
+// reader with no generation of run to fall back on waits for a build.
 func (s *Store[T]) At(ctx context.Context, run, seq int64) (*Generation[T], error) {
-	if g := s.cur.Load(); fresh(g, run, seq) {
+	g := s.cur.Load()
+	if fresh(g, run, seq) {
 		return g, nil
 	}
+	if g != nil && g.Run == run {
+		if !s.build.TryLock() {
+			return g, nil
+		}
+	} else {
+		s.build.Lock()
+	}
+	defer s.build.Unlock()
+	return s.buildLocked(ctx, run, seq)
+}
+
+// Advance builds and publishes the generation for run at sequence seq, and
+// returns once it is published. The update pass calls it after it moved the
+// run's sequence, so the next generation is built on its path and not on a
+// reader's; readers meanwhile keep the published one (see At). The changed
+// files are those the run's change log recorded, read by Source.Changed.
+func (s *Store[T]) Advance(ctx context.Context, run, seq int64) (*Generation[T], error) {
 	s.build.Lock()
 	defer s.build.Unlock()
+	return s.buildLocked(ctx, run, seq)
+}
+
+// buildLocked builds the generation for (run, seq) unless the published one
+// already answers for it. The caller holds build.
+func (s *Store[T]) buildLocked(ctx context.Context, run, seq int64) (*Generation[T], error) {
 	base := s.cur.Load()
 	if fresh(base, run, seq) {
-		// Another builder got there while this one waited.
+		// Another builder got there first.
 		return base, nil
 	}
 	if base != nil && base.Run == run {
@@ -111,23 +137,6 @@ func (s *Store[T]) At(ctx context.Context, run, seq int64) (*Generation[T], erro
 		return nil, err
 	}
 	return s.install(&Generation[T]{Run: run, Seq: seq, Value: v}), nil
-}
-
-// Patch builds the generation after the published one, for sequence seq of
-// the same run, with changedFiles read again, and publishes it. The update
-// pass that changed those files calls it to hand readers its result without
-// a reload.
-func (s *Store[T]) Patch(ctx context.Context, seq int64, changedFiles []int64) (*Generation[T], error) {
-	s.build.Lock()
-	defer s.build.Unlock()
-	base := s.cur.Load()
-	if base == nil {
-		return nil, ErrNoGeneration
-	}
-	if fresh(base, base.Run, seq) {
-		return base, nil
-	}
-	return s.patchLocked(ctx, base, seq, changedFiles)
 }
 
 // patchLocked builds and publishes base's successor. The caller holds build.
