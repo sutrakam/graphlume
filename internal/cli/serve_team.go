@@ -295,6 +295,10 @@ func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *t
 			}
 			seen = cur
 		}
+		oldDigest := ""
+		if cur := team.cur.Load(); cur != nil && cur.tokens != nil {
+			oldDigest = cur.tokens.digest
+		}
 		tokens, warnings, err := loadTokensFile(path)
 		if err == nil {
 			err = team.load(ctx, base, tokens, info)
@@ -305,6 +309,9 @@ func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *t
 		}
 		for _, w := range warnings {
 			g.Log().Warn("reload: " + w)
+		}
+		if tokens.digest != oldDigest {
+			base.Audit().RecordConfigChange("tokens_file", oldDigest, tokens.digest)
 		}
 		g.Log().Info("reload: tokens file read again", "file", path, "tokens", len(tokens.entries))
 	}

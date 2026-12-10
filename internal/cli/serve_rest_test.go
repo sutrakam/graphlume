@@ -257,3 +257,17 @@ func TestOpenAPIListsExactlyTheServedTools(t *testing.T) {
 		}
 	}
 }
+
+// /metrics is the operator's scrape endpoint: it needs the token, and it
+// exposes the per-tool counters once a call has been served.
+func TestMetricsEndpointNeedsTokenAndExposesCalls(t *testing.T) {
+	ts := restTestServer(t)
+	if status, _ := restDo(t, http.MethodGet, ts.URL+metricsPath, "", nil); status != http.StatusUnauthorized {
+		t.Errorf("no token: status %d, want 401", status)
+	}
+	auth := map[string]string{"Authorization": "Bearer " + testToken}
+	status, body := restDo(t, http.MethodGet, ts.URL+metricsPath, "", auth)
+	if status != http.StatusOK || !strings.Contains(body, "# TYPE graphlume_calls_total counter") {
+		t.Errorf("with token: status %d\n%s", status, body)
+	}
+}

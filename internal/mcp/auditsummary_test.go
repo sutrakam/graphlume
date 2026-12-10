@@ -176,6 +176,20 @@ func TestSummarizeAuditSkipsWhatIsNotAnEvent(t *testing.T) {
 	}
 }
 
+// A configuration change line sits in the same file as the calls. It is not a
+// call and not damage.
+func TestSummarizeAuditIgnoresConfigChangeLines(t *testing.T) {
+	good := auditLine(t, AuditEvent{Time: "2026-11-12T09:00:00Z", Transport: "cli", Tool: "callers", Outcome: "ok", ResultBytes: 10})
+	change := `{"time":"2026-11-12T09:00:00Z","event":"config_change","what":"tokens_file","new_sha256":"ab"}` + "\n"
+	sum, err := SummarizeAudit(strings.NewReader(good+change), AuditSummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Calls != 1 || sum.SkippedLines != 0 {
+		t.Errorf("calls=%d skipped=%d, want 1 call and 0 skipped", sum.Calls, sum.SkippedLines)
+	}
+}
+
 func TestSummarizeAuditOfAnEmptyLog(t *testing.T) {
 	sum, err := SummarizeAudit(strings.NewReader(""), AuditSummaryOptions{})
 	if err != nil {

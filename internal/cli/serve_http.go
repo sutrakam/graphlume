@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 
@@ -212,6 +213,9 @@ func newHTTPMCPHandler(srv *sdk.Server, opts httpServeOptions, logger *slog.Logg
 // being handed the credential that reads the index.
 const healthPath = "/healthz"
 
+// metricsPath is the Prometheus scrape endpoint (observe.ServeMetrics).
+const metricsPath = "/metrics"
+
 // newHTTPHandler is newHTTPMCPHandler plus the REST API.
 //
 // api is mounted at restapi.BasePath behind the SAME guard as the MCP
@@ -328,6 +332,16 @@ func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = io.WriteString(w, `{"status":"ok"}`+"\n")
 			return
+		case path == metricsPath:
+			// Operator metrics: behind the same token as everything else,
+			// because repo ids and token names are not for anonymous eyes.
+			if team != nil {
+				_, who := team.authenticate(r)
+				authorized = who != nil
+			} else {
+				authorized = bearerOK()
+			}
+			next = observe.Serve().Handler()
 		case team != nil:
 			// Shared mode. The routes are the same three; what differs is
 			// that a token is read from the Authorization header and nowhere

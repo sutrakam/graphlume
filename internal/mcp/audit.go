@@ -407,6 +407,43 @@ func jsonType(v []byte) string {
 	return "invalid"
 }
 
+// ConfigChangeEvent is the record of a running server taking in a changed
+// piece of its configuration (a tokens file, a policy, the edit permission).
+// It carries the SHA-256 of the old and the new content, never the content: a
+// tokens file holds credentials' hashes and a policy names paths, and neither
+// belongs in a second file.
+type ConfigChangeEvent struct {
+	Time string `json:"time"`
+	// Event is always ConfigChangeKind; it tells the line from a tool call.
+	Event string `json:"event"`
+	// What names the configuration: "tokens_file", "policy" or "allow_edits".
+	What string `json:"what"`
+	// OldSHA256 is empty when there was nothing before.
+	OldSHA256 string `json:"old_sha256,omitempty"`
+	NewSHA256 string `json:"new_sha256"`
+}
+
+// ConfigChangeKind is the Event value of a configuration change line.
+const ConfigChangeKind = "config_change"
+
+// RecordConfigChange writes one config_change line. Like Record it drops a
+// write failure. Summaries skip the line: it has no tool or outcome.
+func (a *AuditLog) RecordConfigChange(what, oldSHA, newSHA string) {
+	if a == nil || a.w == nil {
+		return
+	}
+	line, err := json.Marshal(ConfigChangeEvent{
+		Time: time.Now().UTC().Format(time.RFC3339), Event: ConfigChangeKind,
+		What: what, OldSHA256: oldSHA, NewSHA256: newSHA,
+	})
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, _ = a.w.Write(append(line, '\n'))
+}
+
 // Record writes one event. A write failure is dropped: refusing to answer an
 // agent because a log disk is full would turn an observability feature into an
 // outage, and the caller has no better place to report it.
