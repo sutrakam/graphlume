@@ -38,10 +38,9 @@ const textOnlyDescription = "no definition query: full-text search only, no symb
 
 func buildLanguageReport() languageReport {
 	rep := languageReport{
-		Typed:    parse.LanguagesInTier(parse.TierTyped),
-		Resolved: parse.LanguagesInTier(parse.TierResolved),
-		TextOnly: parse.TextOnlyLanguages(),
-
+		Typed:         parse.LanguagesInTier(parse.TierTyped),
+		Resolved:      parse.LanguagesInTier(parse.TierResolved),
+		TextOnly:      parse.TextOnlyLanguages(),
 		HeuristicOnly: indexer.HeuristicOnlyLanguages(),
 	}
 	for _, l := range parse.LanguagesInTier(parse.TierParsed) {

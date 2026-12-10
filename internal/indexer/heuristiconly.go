@@ -3,22 +3,28 @@ package indexer
 import "sort"
 
 // heuristicOnly names the languages GraphLume parses but has no compiler-grade
-// indexer for. Each is here because no upstream indexer with a pinned release
-// and a published digest was available when the question was last settled, so
-// nothing is installed or run for them and their relationships stay graded.
-// An entry leaves this list only together with a real indexer, a pin, a digest
-// and a fixture test.
+// indexer for. Nothing is installed or run for them and their relationships
+// stay graded. An entry leaves this list only together with a real indexer, a
+// pin, a digest and a fixture test.
+//
+// Evaluated 2026-12-10 against the latest upstream state:
+//   - php: davidrjenni/scip-php, newest tag v0.0.2 (v0.0.1 before), no
+//     published release at all, so no release asset, checksum or digest to pin.
+//     Rejected: it can only be built from a tag.
+//   - dart: scip-code/scip-dart, latest release 1.8.1 (2026-10-18,
+//     https://github.com/scip-code/scip-dart/releases/tag/1.8.1). The release
+//     has zero assets (no checksum, no digest); it is a pub.dev package that
+//     needs a Dart SDK and a resolved pub get in the analysed project.
+//     Rejected: nothing to verify, and it executes the project's toolchain.
+//   - swift: no upstream scip-swift release exists; the only repositories are
+//     unmaintained third-party forks with no release or digest. The
+//     alternative (an LSIF dump from the toolchain's index store) needs a full
+//     Xcode or SwiftPM build and has no published, pinnable converter.
+//     Rejected.
 var heuristicOnly = map[string]string{
 	"php":   "PHP",
 	"dart":  "Dart",
 	"swift": "Swift",
-}
-
-// IsHeuristicOnly reports whether lang (a parser language name) has no
-// compiler-backed indexer, so every relationship in it is heuristic.
-func IsHeuristicOnly(lang string) bool {
-	_, ok := heuristicOnly[lang]
-	return ok
 }
 
 // HeuristicOnlyLanguages lists those languages, sorted.
