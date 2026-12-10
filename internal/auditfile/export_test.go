@@ -148,3 +148,38 @@ func TestOTLPExportFields(t *testing.T) {
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+// A collector that accepts but never reads must not slow Emit: lines are
+// queued, the sender stalls on its own goroutine, and the overflow is counted.
+func TestSyslogSinkEmitDoesNotBlockOnStalledCollector(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip("no TCP on loopback")
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.Close() }()
+		}
+	}()
+	s, err := NewSyslogSink("tcp://"+ln.Addr().String(), "graphlume")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	big := []byte(`{"outcome":"ok","tool":"` + strings.Repeat("x", 4<<20) + `"}` + "\n")
+	start := time.Now()
+	for i := 0; i < syslogQueue*2+8; i++ {
+		s.Emit(big)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("Emit blocked for %v on a stalled collector", d)
+	}
+	if s.Dropped() == 0 {
+		t.Error("overflowing the queue dropped nothing")
+	}
+}

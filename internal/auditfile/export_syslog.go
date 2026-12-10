@@ -122,13 +122,29 @@ func syslogEscape(s string) string {
 
 // SyslogSink sends audit lines to a syslog collector as RFC 5424 messages.
 // UDP sends one datagram per message; TCP frames each message with its octet
-// count (RFC 6587) and redials after a failure.
+// count (RFC 6587) and redials after a failure. Emit only queues: one
+// goroutine dials and writes, so a collector that is down or blackholed costs
+// the audit writer nothing. A full queue or a failed send drops the line
+// (Dropped counts them).
 type SyslogSink struct {
 	network, addr, host, app string
+	ch                       chan []byte
+	done                     chan struct{}
 
-	mu   sync.Mutex
+	mu      sync.RWMutex
+	closed  bool
+	dropped uint64
+
+	// conn belongs to the sender goroutine; Close touches it only after done.
 	conn net.Conn
 }
+
+const (
+	// syslogQueue is how many lines wait for the sender before Emit drops.
+	syslogQueue = 256
+	// syslogCloseGrace bounds how long Close keeps sending what is queued.
+	syslogCloseGrace = time.Second
+)
 
 // NewSyslogSink returns a sink for addr, "udp://host:514" or "tcp://host:6514";
 // a bare host:port is UDP. Nothing is dialled until the first line.
@@ -144,15 +160,58 @@ func NewSyslogSink(addr, app string) (*SyslogSink, error) {
 		return nil, fmt.Errorf("syslog address %q: want host:port", addr)
 	}
 	host, _ := os.Hostname()
-	return &SyslogSink{network: network, addr: addr, host: host, app: app}, nil
+	s := &SyslogSink{network: network, addr: addr, host: host, app: app,
+		ch: make(chan []byte, syslogQueue), done: make(chan struct{})}
+	go s.loop()
+	return s, nil
 }
 
-// Emit sends each line; a line that cannot be delivered is dropped.
+// Emit queues each line. It never blocks.
 func (s *SyslogSink) Emit(lines []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, l := range bytes.Split(bytes.TrimRight(lines, "\n"), []byte("\n")) {
 		if len(bytes.TrimSpace(l)) == 0 {
+			continue
+		}
+		if s.closed {
+			s.dropped++
+			continue
+		}
+		select {
+		case s.ch <- append([]byte(nil), l...):
+		default:
+			s.dropped++
+		}
+	}
+}
+
+// Dropped is how many lines were not delivered.
+func (s *SyslogSink) Dropped() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.dropped
+}
+
+func (s *SyslogSink) addDropped(n uint64) {
+	s.mu.Lock()
+	s.dropped += n
+	s.mu.Unlock()
+}
+
+func (s *SyslogSink) loop() {
+	defer close(s.done)
+	var cutoff time.Time // set once the queue is closed
+	for l := range s.ch {
+		if cutoff.IsZero() {
+			s.mu.RLock()
+			if s.closed {
+				cutoff = time.Now().Add(syslogCloseGrace)
+			}
+			s.mu.RUnlock()
+		}
+		if !cutoff.IsZero() && time.Now().After(cutoff) {
+			s.addDropped(1)
 			continue
 		}
 		msg := FormatSyslog(l, s.host, s.app, os.Getpid(), time.Now())
@@ -163,9 +222,11 @@ func (s *SyslogSink) Emit(lines []byte) {
 			s.drop()
 			if s.send(msg) != nil { // one redial, then the line is dropped
 				s.drop()
+				s.addDropped(1)
 			}
 		}
 	}
+	s.drop()
 }
 
 func (s *SyslogSink) send(msg []byte) error {
@@ -188,10 +249,14 @@ func (s *SyslogSink) drop() {
 	}
 }
 
-// Close closes the connection.
+// Close sends what is queued, for at most a second, and stops.
 func (s *SyslogSink) Close() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.drop()
+	if !s.closed {
+		s.closed = true
+		close(s.ch)
+	}
+	s.mu.Unlock()
+	<-s.done
 	return nil
 }
