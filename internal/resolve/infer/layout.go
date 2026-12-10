@@ -73,6 +73,9 @@ type Layout struct {
 	// scriptAliases are the import aliases the repository's tsconfig files and
 	// workspaces define. See SetScriptAliases.
 	scriptAliases []ScriptAlias
+
+	// psr4 are the Composer namespace maps of the repository. See SetPSR4.
+	psr4 []PSR4Mapping
 }
 
 // ScriptAlias is one import alias of a JavaScript or TypeScript project: a
@@ -481,4 +484,60 @@ func (l *Layout) ProjectOf(p string) string {
 		}
 	}
 	return ""
+}
+
+// PSR4Mapping is one Composer `autoload.psr-4` entry: a PHP namespace prefix
+// and the repository directories its classes live in.
+type PSR4Mapping struct {
+	// Project is the directory of the composer.json, repository-relative
+	// ("" is the whole repository).
+	Project string
+	// Namespace is the prefix without its trailing backslash; "" maps all.
+	Namespace string
+	Dirs      []string
+}
+
+// SetPSR4 records the repository's Composer namespace maps. It is read before
+// resolution starts and not changed after.
+func (l *Layout) SetPSR4(m []PSR4Mapping) {
+	if l == nil {
+		return
+	}
+	l.psr4 = m
+}
+
+// PSR4Targets returns the files, lowercased and without the extension, that
+// the dotted PHP class name (`App.Util.Helper` for `App\Util\Helper`) names
+// through a namespace map of the project the importing file is in, or nil when
+// none maps it. Every matching prefix contributes, as Composer tries each.
+func (l *Layout) PSR4Targets(fromPath, class string) []string {
+	if l == nil || len(l.psr4) == 0 {
+		return nil
+	}
+	var out []string
+	for _, m := range l.psr4 {
+		if m.Project != "" && !strings.HasPrefix(fromPath, m.Project+"/") {
+			continue
+		}
+		rest := class
+		if m.Namespace != "" {
+			prefix := strings.ReplaceAll(m.Namespace, `\`, ".") + "."
+			if !strings.HasPrefix(class, prefix) {
+				continue
+			}
+			rest = class[len(prefix):]
+		}
+		if rest == "" {
+			continue
+		}
+		rel := strings.ReplaceAll(rest, ".", "/")
+		for _, d := range m.Dirs {
+			p := rel
+			if d != "" {
+				p = d + "/" + rel
+			}
+			out = append(out, strings.ToLower(p))
+		}
+	}
+	return out
 }

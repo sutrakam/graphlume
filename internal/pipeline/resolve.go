@@ -192,6 +192,11 @@ func Resolve(
 			aliases = append(aliases, infer.ScriptAlias(a))
 		}
 		layout.SetScriptAliases(aliases)
+		var psr4 []infer.PSR4Mapping
+		for _, m := range indexer.PSR4Mappings(opts.RepoRoot, paths) {
+			psr4 = append(psr4, infer.PSR4Mapping(m))
+		}
+		layout.SetPSR4(psr4)
 	}
 
 	cands := registry.NewCandidateCache(reg, runID, opts.CandidateBudget, registry.DefaultPerNameLimit)

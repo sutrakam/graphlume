@@ -499,6 +499,7 @@ func (r *Resolver) ResolveFile(
 		r.loadReach(ctx, spec.Name)
 	}
 	imports := buildImportSet(spec, fileImports)
+	imports.from = fr.Path
 	if err := r.reportImportTargets(ctx, spec, fr, imports); err != nil {
 		return nil, nil, fmt.Errorf("import targets of %s: %w", fr.Path, err)
 	}
@@ -1518,6 +1519,9 @@ func preferByArity(ref registry.Reference, cands []registry.SymbolIndexEntry) (r
 // path NAMES differs by language — a directory in Go and Java, usually a file
 // in Python, TypeScript and JavaScript.
 type importSet struct {
+	// from is the path of the importing file, where the set was built for one.
+	from string
+
 	// spec is the REFERENCING file's language strategy. What an import path
 	// names differs by language — a directory in Go and Java, usually a file in
 	// Python, TypeScript and JavaScript — and matching the wrong one either
