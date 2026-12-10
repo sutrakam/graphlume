@@ -13,11 +13,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
 	"github.com/satyendrakumarsingh/graphlume/internal/observe"
+	"github.com/satyendrakumarsingh/graphlume/internal/ratelimit"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -400,9 +402,20 @@ func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions
 			}
 			// /mcp/<token> is never authorized here, whatever follows the
 			// slash: see serve_team.go for why the path form is off.
+			var who *teamPrincipal
 			if !isMCPPathToken {
-				var who *teamPrincipal
-				if r, who = team.authenticate(r); who != nil {
+				r, who = team.authenticate(r)
+			}
+			// Every request is counted before it does any work: against the
+			// token's own bucket, or against its client address when no
+			// token was accepted. One caller's loop empties its own bucket.
+			if ok, wait := team.admit(r, who); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+			if !isMCPPathToken {
+				if who != nil {
 					authorized = true
 					next = mcp
 					if isAPI {

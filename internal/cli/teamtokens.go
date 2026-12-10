@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/satyendrakumarsingh/graphlume/internal/ratelimit"
 )
 
 // ---------------------------------------------------------------- tokens file
@@ -77,6 +79,11 @@ type tokenLine struct {
 	Tools   []string `json:"tools,omitempty"`
 	Expires string   `json:"expires,omitempty"`
 	Role    string   `json:"role,omitempty"`
+	// Rate is the sustained request rate, "10/s", "600/m" or "36000/h"; Burst
+	// is how many requests may arrive at once. Both leave the token unlimited
+	// when absent.
+	Rate  string `json:"rate,omitempty"`
+	Burst int    `json:"burst,omitempty"`
 }
 
 // Token roles. A role decides what a token may do beyond calling its tools;
@@ -109,6 +116,8 @@ type tokenEntry struct {
 	Expires time.Time
 	// Role is viewer, editor or admin; viewer when the line names none.
 	Role string
+	// Limit is the token's own request bucket; zero means unlimited.
+	Limit ratelimit.Limit
 }
 
 // permissions is what the token's role allows beyond its tools.
@@ -176,6 +185,19 @@ func (ts *tokenSet) lookup(presented string) *tokenEntry {
 		return nil
 	}
 	return e
+}
+
+// byName returns the entry with that name, or nil.
+func (ts *tokenSet) byName(name string) *tokenEntry {
+	if ts == nil {
+		return nil
+	}
+	for i := range ts.entries {
+		if ts.entries[i].Name == name {
+			return &ts.entries[i]
+		}
+	}
+	return nil
 }
 
 // loadTokensFile reads and checks a tokens file. warnings are for the operator
@@ -292,10 +314,10 @@ func parseTokenLine(line []byte) (tokenEntry, error) {
 		// The decoder's own message is passed on only when it names a field,
 		// which is safe; a syntax error could quote the line.
 		if msg := err.Error(); strings.Contains(msg, "unknown field") {
-			return tokenEntry{}, fmt.Errorf("%s; the fields are name, sha256, profile, tools and expires",
+			return tokenEntry{}, fmt.Errorf("%s; the fields are name, sha256, profile, tools, role, expires, rate and burst",
 				strings.TrimPrefix(msg, "json: "))
 		}
-		return tokenEntry{}, errors.New("not a JSON object with the fields name, sha256, profile, tools and expires")
+		return tokenEntry{}, errors.New("not a JSON object with the fields name, sha256, profile, tools, role, expires, rate and burst")
 	}
 	if dec.More() {
 		return tokenEntry{}, errors.New("more than one JSON value on the line; write one entry per line")
@@ -351,6 +373,23 @@ func checkTokenLine(raw tokenLine) (tokenEntry, error) {
 	}
 	if !validRole(e.Role) {
 		return e, fmt.Errorf("token %q: role must be viewer, editor or admin", raw.Name)
+	}
+	switch {
+	case raw.Rate == "" && raw.Burst != 0:
+		return e, fmt.Errorf("token %q: burst needs a rate, as in \"rate\":\"10/s\"", raw.Name)
+	case raw.Burst < 0:
+		return e, fmt.Errorf("token %q: burst must be 1 or more", raw.Name)
+	case raw.Rate != "":
+		per, err := ratelimit.ParseRate(raw.Rate)
+		if err != nil {
+			return e, fmt.Errorf("token %q: %w", raw.Name, err)
+		}
+		burst := raw.Burst
+		if burst == 0 {
+			// Four seconds of the sustained rate, at least one request.
+			burst = max(1, int(math.Ceil(per*4)))
+		}
+		e.Limit = ratelimit.Limit{PerSecond: per, Burst: burst}
 	}
 	if raw.Expires != "" {
 		at, err := parseTokenExpiry(raw.Expires)

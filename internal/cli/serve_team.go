@@ -17,6 +17,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/satyendrakumarsingh/graphlume/internal/ratelimit"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -53,6 +54,11 @@ import (
 // never a token from one with a backend from the other.
 type teamAccess struct {
 	cur atomic.Pointer[teamSnapshot]
+
+	// limiter holds one request bucket per token name and per client address.
+	// It outlives snapshots, so a reload does not hand every token a fresh
+	// burst.
+	limiter *ratelimit.Limiter
 
 	mu      sync.Mutex
 	closers []func() // every snapshot's, closed at shutdown
@@ -107,6 +113,32 @@ func (t *teamAccess) authenticate(r *http.Request) (*http.Request, *teamPrincipa
 	return r.WithContext(context.WithValue(r.Context(), teamPrincipalKey{}, p)), p
 }
 
+// anonymousLimit bounds requests that carry no valid token, per client
+// address, so a guessing loop cannot run at wire speed and one address cannot
+// crowd out the rest. It is not configurable: those callers have no entry in
+// the tokens file to configure it on.
+var anonymousLimit = ratelimit.Limit{PerSecond: 10, Burst: 40}
+
+// admit takes one request from the caller's bucket: the token's own when the
+// request is authenticated (a token with no rate is unlimited), the client
+// address's when it is not. The address is the connection's peer, never a
+// forwarded-for header, which the caller writes. Refused, it returns how long
+// to wait.
+func (t *teamAccess) admit(r *http.Request, who *teamPrincipal) (bool, time.Duration) {
+	if who != nil {
+		var lim ratelimit.Limit
+		if e := t.cur.Load().tokens.byName(who.name); e != nil {
+			lim = e.Limit
+		}
+		return t.limiter.Allow("token:"+who.name, lim)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return t.limiter.Allow("ip:"+host, anonymousLimit)
+}
+
 // serverFor picks the tool server for a new MCP session: the one built for the
 // requesting token's scope. No identity means no server.
 func (t *teamAccess) serverFor(r *http.Request) *sdk.Server {
@@ -153,7 +185,7 @@ func (t *teamAccess) bindSessions(next http.Handler) http.Handler {
 // buildTeamAccess builds one tool server per distinct scope and one REST
 // handler per token. The returned function closes what it opened.
 func buildTeamAccess(ctx context.Context, base *devmcp.Server, tokens *tokenSet, info restapi.Info) (*teamAccess, func(), error) {
-	t := &teamAccess{}
+	t := &teamAccess{limiter: ratelimit.New()}
 	if err := t.load(ctx, base, tokens, info); err != nil {
 		return nil, nil, err
 	}
