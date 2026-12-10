@@ -28,9 +28,26 @@ import (
 // DiscoveryModeSemanticSeed tags an item found only by semantic search.
 const DiscoveryModeSemanticSeed = "semantic_seed"
 
-// SemanticShortlist is how many vectors the Hamming scan keeps for the int8
-// re-rank.
-const SemanticShortlist = 200
+// Shortlist bounds: the Hamming scan keeps at least shortlistMin and at most
+// shortlistMax vectors for the int8 re-rank.
+const (
+	shortlistMin = 200
+	shortlistMax = 1000
+	// shortlistPerSymbols grows the shortlist by one per this many symbols, so
+	// 300k symbols reach the cap.
+	shortlistPerSymbols = 300
+)
+
+// shortlistSize is how many vectors the Hamming scan keeps for the int8
+// re-rank: it scales with the corpus size n and with k (at least 8k), clamped
+// to 200..1000. It depends only on n and k, so it is deterministic.
+func shortlistSize(n, k int) int {
+	s := n / shortlistPerSymbols
+	if k > 0 && 8*k > s {
+		s = 8 * k
+	}
+	return min(max(s, shortlistMin), shortlistMax)
+}
 
 // maxSemanticQueryBytes caps the query text before it is embedded. The model
 // reads at most a few hundred tokens; a 100 KB query is cut, not refused.
@@ -122,7 +139,7 @@ func NewSemanticIndex(store VectorStore, model semantic.Embedder, modelSHA256 st
 // SemanticSearch returns up to k symbols of runID nearest to query.
 //
 //  1. Embed the query, with identifiers split into words as symbol text is.
-//  2. Shortlist the SemanticShortlist nearest by Hamming distance on the sign
+//  2. Shortlist the shortlistSize nearest by Hamming distance on the sign
 //     bits, ties by ascending symbol id.
 //  3. Re-rank the shortlist by the int8 dot product, accumulated as an
 //     integer and scaled by each row's fixed-point norm, ties by ascending
@@ -153,7 +170,7 @@ func (x *SemanticIndex) search(ctx context.Context, runID int64, query string, k
 	if q.Tokens == 0 || bits.Len() == 0 {
 		return nil, nil
 	}
-	short := bits.Shortlist(q.Bits, SemanticShortlist)
+	short := bits.Shortlist(q.Bits, shortlistSize(bits.Len(), k))
 	ids := make([]int64, len(short))
 	for i, c := range short {
 		ids[i] = c.ID
