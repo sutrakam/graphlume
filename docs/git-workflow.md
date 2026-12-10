@@ -96,6 +96,24 @@ small: 54s before, 54s after on the 10,920-file tree, at 1,595 MB rather
 than 6,531 MB peak.
 ```
 
+## Stash and reset while the server runs
+
+The tool server's edit check compares the commit HEAD names and the state of
+the git index file with what it saw on the previous call. A `git stash`,
+`git reset --hard`, checkout or commit changes one of them, so the next call
+checks the working tree at once instead of waiting out the usual couple of
+seconds, and the answer reflects the files git just rewrote.
+
+## Husky, lefthook and other shared hooks
+
+When `core.hooksPath` points inside the work tree (`.husky`, `.githooks`) or a
+runner such as lefthook owns the hooks, `graphlume hooks install` also prints
+the exact line to add to the post-commit, post-merge, post-checkout and
+post-rewrite entries. It uses the absolute path of the binary when one is
+known and falls back to `command -v graphlume`, so a teammate whose binary
+lives elsewhere still gets the update and a machine without it does nothing
+and never fails the git operation.
+
 ## Before you commit
 
 ```bash

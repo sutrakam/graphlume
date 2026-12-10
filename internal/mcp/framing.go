@@ -104,6 +104,12 @@ type Response struct {
 	// confidence. Surfacing limits is a product requirement, not politeness.
 	Notes []string `json:"notes,omitempty"`
 
+	// ProofPending lists, sorted, the answer's files whose compiler proof is
+	// outdated: the file changed after the compiler index was built, so edges
+	// of these files below exact are not yet re-proven. Additive and optional;
+	// set only in Server.respond.
+	ProofPending []string `json:"proof_pending,omitempty"`
+
 	// Verdict is GraphLume's judgement of its own answer set. Present on any
 	// response whose items carry confidence, and absent otherwise — a
 	// full-text search hit has no binding to grade, so grading it would

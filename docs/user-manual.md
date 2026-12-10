@@ -2093,6 +2093,7 @@ accuracy:
     pass_env: []                # list. Extra variables passed to indexers and language servers
     container_memory: 4g        # docker --memory for every indexer container
     container_cpus: "2"         # docker --cpus for every indexer container
+    jvm_cache_max: 5g           # Cap on the JVM home's Maven/Gradle/coursier caches, enforced by `workspace prune`
     npm_install: native         # native | npm | npm-ci. How npm-distributed indexers are installed
     managed_node: false         # bool. Let GraphLume download its own pinned Node for the indexers
     container_workcopy: false   # bool. Run a containerised build on a disposable copy of the repository

@@ -65,6 +65,7 @@ A full rebuild publishes atomically — the new revision becomes visible only
 once the entire run is written, so an interrupted rebuild leaves the previous
 revision in place.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			sweepAbandonedTemp()
 			if keepNested {
 				g.keepNested = true
 			}

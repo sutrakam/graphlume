@@ -545,3 +545,20 @@ func TestDoctorHookHealth(t *testing.T) {
 		t.Fatalf("different binary checks = %+v, want warn with 'hook runs a different binary: %s'", checks, fakeBin)
 	}
 }
+
+// A hook runner the team owns (husky, lefthook) gets a line to paste: the
+// absolute path when known, with a `command -v graphlume` fallback so a
+// machine whose binary lives elsewhere, or has none, still works.
+func TestWorkTreeHookSnippetHasFallback(t *testing.T) {
+	t.Parallel()
+	got := workTreeHookSnippet("/opt/tools/it's/graphlume")
+	for _, want := range []string{`'/opt/tools/it'\''s/graphlume'`, "command -v graphlume", "auto-index", `git rev-parse --show-toplevel`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("snippet lacks %q:\n%s", want, got)
+		}
+	}
+	bare := workTreeHookSnippet("graphlume")
+	if !strings.Contains(bare, "command -v graphlume") || strings.Contains(bare, "[ -x") {
+		t.Errorf("without a known absolute path the snippet should only look the binary up:\n%s", bare)
+	}
+}

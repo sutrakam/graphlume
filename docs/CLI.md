@@ -1112,7 +1112,11 @@ reads it within a second, instead of starting a second background pass.
 every minute as you initialise or use others. Their updates share the
 machine's background slots, so a `git pull` in ten repositories is applied a
 few at a time. The rest stay current through their git hooks and an agent's
-edit check.
+edit check. A repository that fails to start or stops with an error is
+retried after 1 minute, then 5, then every 30, not on every rescan. The
+repositories share the process's open-file limit, less 256 kept back: each is
+given an equal share as its watched-directory cap, and one for which nothing is
+left is refused with a message.
 
 **Updates in slices.** An update applies at most 100 changed files and
 30 seconds of work, commits it, and lets go of the index lock before the next
@@ -4163,12 +4167,21 @@ row shows:
 
 `graphlume workspace prune` drops every registry entry whose project folder no
 longer exists (the `missing` rows above); a folder that cannot be read for
-another reason is kept, and nothing on disk is deleted. A folder on a drive that
-is not mounted looks missing too, so prune lists what it would drop and asks
-first; without a terminal it refuses (exit 2) unless `--yes` is given. An entry
-whose parent folder is missing as well is marked as a possible unmounted drive.
-`--dry-run` lists what would be dropped and changes nothing; `--json` reports
-`dry_run` and `pruned`.
+another reason is kept, and nothing in a project folder is deleted. A folder on
+a drive that is not mounted looks missing too, so prune lists what it would drop
+and asks first; without a terminal it refuses (exit 2) unless `--yes` is given.
+An entry whose parent folder is missing as well is marked as a possible
+unmounted drive. Prune also removes the temporary directories a killed GraphLume
+run left behind: each names its owner process, and one is removed only when that
+process is gone and the directory is over an hour old (`init`, `index` and
+`watch` do the same as they start). It also bounds the JVM home that
+containerised Java builds keep their Maven, Gradle and coursier caches in: an
+artifact unused for 60 days is removed, then the least recently used until the
+caches fit `accuracy.indexers.jvm_cache_max` (default `5g`). `--dry-run` lists
+the registry entries that would be dropped and changes nothing; it skips the
+temporary-directory sweep and the JVM cache prune, so it reports neither
+(`temp_removed` is empty and `jvm_cache_removed` is 0). `--json` reports `dry_run`,
+`pruned`, `temp_removed` and `jvm_cache_removed`.
 
 `graphlume workspace detect` says what shape the project root has: one
 repository, an explicit `.graphlume/workspace.yaml`, a directory of

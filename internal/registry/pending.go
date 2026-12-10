@@ -115,3 +115,41 @@ func (r *Registry) PendingAmong(ctx context.Context, runID int64, paths []string
 	sort.Strings(out)
 	return out, nil
 }
+
+// FileStamp is a file's language and content hash as the run holds them.
+type FileStamp struct {
+	Language    string
+	ContentHash string
+}
+
+// FileStampsAmong reads the language and content hash of the run's files named
+// in paths; a path the run does not have is absent from the result.
+func (r *Registry) FileStampsAmong(ctx context.Context, runID int64, paths []string) (map[string]FileStamp, error) {
+	out := make(map[string]FileStamp, len(paths))
+	for start := 0; start < len(paths); start += 500 {
+		chunk := paths[start:min(start+500, len(paths))]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, runID)
+		for _, p := range chunk {
+			args = append(args, p)
+		}
+		rows, err := r.db.QueryContext(ctx,
+			"SELECT path, language, content_hash FROM files WHERE index_run_id = ? AND path IN (?"+strings.Repeat(",?", len(chunk)-1)+")", args...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: file stamps: %w", err)
+		}
+		for rows.Next() {
+			var p string
+			var st FileStamp
+			if err := rows.Scan(&p, &st.Language, &st.ContentHash); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("registry: file stamps: %w", err)
+			}
+			out[p] = st
+		}
+		if err := rows.Close(); err != nil {
+			return nil, fmt.Errorf("registry: file stamps: %w", err)
+		}
+	}
+	return out, nil
+}

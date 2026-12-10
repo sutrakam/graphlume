@@ -10,6 +10,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
 )
 
 // testConfig builds a resolved config the way config.Load would, without
@@ -578,8 +579,10 @@ func TestExecuteLeavesOnlyIndexesInTheOutputDirectory(t *testing.T) {
 		t.Fatalf("read output dir: %v", err)
 	}
 	for _, e := range entries {
-		if filepath.Ext(e.Name()) != ".scip" {
-			t.Errorf("%s survived in the output directory; only the indexes should", e.Name())
+		// The owner file stays: it keeps the janitor off the directory while
+		// the indexes in it are still being read.
+		if filepath.Ext(e.Name()) != ".scip" && e.Name() != janitor.OwnerFile {
+			t.Errorf("%s survived in the output directory; only the indexes and the owner file should", e.Name())
 		}
 	}
 	for _, ix := range res.Indexes {

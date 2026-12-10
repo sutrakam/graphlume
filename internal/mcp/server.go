@@ -27,6 +27,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
@@ -916,6 +917,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 			r.Notes = append(r.Notes, note)
 			r.pendingClause = clause
 		}
+		s.proofPendingNote(ctx, r)
 		if note, clause := s.captureNote(ctx, r.IndexRevision, r.captureReads); note != "" {
 			r.Notes = append(r.Notes, note)
 			r.captureClause = clause
@@ -1189,6 +1191,38 @@ func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (no
 		clause += " are part of an update not yet applied, so what is shown for them may describe their earlier text"
 	}
 	return note, clause
+}
+
+// proofPendingNote marks the files of r's items whose compiler proof is
+// outdated (pipeline.ProofPending) and says so in a note.
+func (s *Server) proofPendingNote(ctx context.Context, r *Response) {
+	root := s.deps.Config.RepoRoot
+	if root == "" || len(r.Items) == 0 {
+		return
+	}
+	seen := map[string]bool{}
+	var paths []string
+	for _, it := range r.Items {
+		if it.Path != "" && !seen[it.Path] {
+			seen[it.Path] = true
+			paths = append(paths, it.Path)
+		}
+	}
+	pending, err := pipeline.ProofPending(ctx, s.deps.Registry, r.IndexRevision, root, paths)
+	if err != nil || len(pending) == 0 {
+		return
+	}
+	r.ProofPending = pending
+	shown := pending
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	list := strings.Join(shown, ", ")
+	if rest := len(pending) - len(shown); rest > 0 {
+		list += fmt.Sprintf(" and %d more", rest)
+	}
+	r.Notes = append(r.Notes, "The compiler proof of "+list+" is outdated (the file changed since the compiler index was built): "+
+		"relations of these files below exact are not re-proven until the next resolve.")
 }
 
 // projectArg is the optional argument every tool takes to name which of the
