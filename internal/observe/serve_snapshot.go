@@ -10,6 +10,7 @@ package observe
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -86,13 +87,21 @@ func (m *ServeMetrics) snapshotSoon() {
 	m.snap.mu.Unlock()
 }
 
+// maxSnapshotBytes bounds the snapshot read; the exposition is a few KiB.
+const maxSnapshotBytes = 4 << 20
+
 // ReadSnapshot returns the snapshot a local process left in dir. The bool is
 // false when none was written yet.
 func ReadSnapshot(dir string) ([]byte, bool, error) {
-	b, err := os.ReadFile(filepath.Join(dir, SnapshotFile))
+	f, err := os.Open(filepath.Join(dir, SnapshotFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxSnapshotBytes))
 	if err != nil {
 		return nil, false, err
 	}
