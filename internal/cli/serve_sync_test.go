@@ -9,9 +9,11 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	reposync "github.com/satyendrakumarsingh/graphlume/internal/sync"
 )
@@ -52,6 +54,58 @@ func TestServeAllSyncStagesAndSwaps(t *testing.T) {
 	if _, err := os.Stat(store.StagingPath(alpha.DBPath)); !os.IsNotExist(err) {
 		t.Errorf("a sync with nothing new left a staging file: %v", err)
 	}
+
+	// A commit that touches no indexed file still moves the index to the
+	// new HEAD, so the next sync finds it current and copies nothing.
+	git := syncTestGit(t)
+	git(alpha.Root, "init", "--quiet")
+	git(alpha.Root, "commit", "--quiet", "--allow-empty", "-m", "no indexed file")
+	head := git(alpha.Root, "rev-parse", "HEAD")
+	gen = store.CurrentGeneration(alpha.DBPath)
+	if err := rs.syncRepo(context.Background(), "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if !gen.Replaced() {
+		t.Fatal("a sync to a new HEAD with no indexed file changed swapped nothing in")
+	}
+	if got := liveRevision(t, alpha.DBPath); got != head {
+		t.Fatalf("index revision %q after the sync; want HEAD %q", got, head)
+	}
+	gen = store.CurrentGeneration(alpha.DBPath)
+	if err := rs.syncRepo(context.Background(), "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if gen.Replaced() {
+		t.Error("a sync at an unchanged HEAD swapped the index")
+	}
+}
+
+// syncTestGit returns a git runner with a fixed identity and branch name.
+func syncTestGit(t *testing.T) func(dir string, args ...string) string {
+	return func(dir string, args ...string) string {
+		t.Helper()
+		cmd := gitexec.Command(context.Background(), dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+}
+
+// liveRevision reads the commit the index at dbPath was last brought to.
+func liveRevision(t *testing.T, dbPath string) string {
+	t.Helper()
+	db, err := store.Open(context.Background(), store.Options{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	run, err := registry.New(db).CurrentRun(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run.GitRevision
 }
 
 // TestServeAllSyncHookRoute: the push webhook is answered without the
@@ -85,15 +139,7 @@ func TestServeAllSyncHookRoute(t *testing.T) {
 // to its upstream, and leaves a repository with no remote alone.
 func TestFetchFastForward(t *testing.T) {
 	ctx := context.Background()
-	git := func(dir string, args ...string) string {
-		t.Helper()
-		cmd := gitexec.Command(ctx, dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"}, args...)...)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
+	git := syncTestGit(t)
 	tmp := t.TempDir()
 	origin, clone, work := tmp+"/origin.git", tmp+"/clone", tmp+"/work"
 	git(tmp, "init", "--bare", "--quiet", origin)
@@ -118,5 +164,14 @@ func TestFetchFastForward(t *testing.T) {
 	}
 	if err := fetchFastForward(ctx, t.TempDir()); err != nil {
 		t.Fatalf("a folder with no remote: %v", err)
+	}
+
+	// git work that does not finish within its deadline is ended with an
+	// error, so a stalled remote does not hold the index lock.
+	defer func(d time.Duration) { syncGitTimeout = d }(syncGitTimeout)
+	syncGitTimeout = time.Nanosecond
+	err := fetchFastForward(ctx, clone)
+	if err == nil || !strings.Contains(err.Error(), "timed out after") {
+		t.Fatalf("fetch past its deadline: %v; want a timed-out error", err)
 	}
 }

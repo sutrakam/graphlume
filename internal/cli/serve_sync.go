@@ -38,6 +38,10 @@ const syncSecretEnv = "GRAPHLUME_SYNC_SECRET" //nolint:gosec // G101: the name o
 // index; the next trigger tries again.
 const syncLockWait = 2 * time.Minute
 
+// syncGitTimeout bounds each git step of a sync (the fetch, then the
+// fast-forward), so a stalled remote cannot hold the index lock.
+var syncGitTimeout = 5 * time.Minute
+
 // startSync starts the schedule under ctx and returns the webhook receiver,
 // nil when no secret is set. The schedule ends with ctx.
 func (s *repoServer) startSync(ctx context.Context, interval time.Duration) (http.Handler, error) {
@@ -102,23 +106,37 @@ func fetchFastForward(ctx context.Context, root string) error {
 	if err != nil || strings.TrimSpace(string(out)) == "" {
 		return nil // not a repository, or nothing to fetch from
 	}
-	if out, err := gitexec.Command(ctx, root, "fetch", "--quiet", "--prune").CombinedOutput(); err != nil {
-		return fmt.Errorf("git fetch: %w: %s", err, strings.TrimSpace(string(out)))
+	if out, err := gitStep(ctx, root, "fetch", "--quiet", "--prune"); err != nil {
+		return fmt.Errorf("git fetch: %w: %s", err, out)
 	}
 	if err := gitexec.Command(ctx, root, "rev-parse", "--verify", "--quiet", "@{upstream}").Run(); err != nil {
 		return nil // a detached HEAD or a branch with no upstream
 	}
-	if out, err := gitexec.Command(ctx, root, "merge", "--ff-only", "--quiet", "@{upstream}").CombinedOutput(); err != nil {
-		return fmt.Errorf("fast-forward to upstream: %w: %s", err, strings.TrimSpace(string(out)))
+	if out, err := gitStep(ctx, root, "merge", "--ff-only", "--quiet", "@{upstream}"); err != nil {
+		return fmt.Errorf("fast-forward to upstream: %w: %s", err, out)
 	}
 	return nil
 }
 
+// gitStep runs one git step of a sync under its own deadline of
+// syncGitTimeout, returning its trimmed output.
+func gitStep(ctx context.Context, root string, args ...string) (string, error) {
+	stepCtx, cancel := context.WithTimeout(ctx, syncGitTimeout)
+	defer cancel()
+	out, err := gitexec.Command(stepCtx, root, args...).CombinedOutput()
+	if err != nil && errors.Is(stepCtx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("timed out after %s", syncGitTimeout)
+	}
+	return strings.TrimSpace(string(out)), err
+}
+
 // stagedUpdate brings the index at dbPath up to date with root without
 // writing to it: the update runs on a copy in the staging file, which is
-// then swapped in. When the index already names HEAD's commit, or the update
-// changed nothing, nothing is copied or swapped. The caller holds the index
-// lock.
+// then swapped in. When the index already names HEAD's commit, nothing is
+// copied; when the update changed no file and HEAD's commit is the one the
+// index names, nothing is swapped. A new HEAD whose commits touch no indexed
+// file is still swapped in, so the index records it and the next sync skips
+// the copy. The caller holds the index lock.
 func stagedUpdate(ctx context.Context, g *Global, root, dbPath string) error {
 	live, err := store.Open(ctx, store.Options{Path: dbPath})
 	if err != nil {
@@ -151,7 +169,7 @@ func stagedUpdate(ctx context.Context, g *Global, root, dbPath string) error {
 }
 
 // updateStaging runs an incremental update on the staging copy and closes
-// it, reporting whether any file changed.
+// it, reporting whether any file or the recorded commit changed.
 func updateStaging(ctx context.Context, g *Global, root, staging string) (bool, error) {
 	db, err := openWritable(ctx, g, staging)
 	if err != nil {
@@ -172,6 +190,7 @@ func refreshStaging(ctx context.Context, g *Global, root string, db *store.DB) (
 	if err != nil {
 		return false, fmt.Errorf("read the staging index: %w", err)
 	}
+	before := current.GitRevision
 	walker, err := fs.NewWalker(root, g.Config())
 	if err != nil {
 		return false, fmt.Errorf("prepare discovery: %w", err)
@@ -180,5 +199,6 @@ func refreshStaging(ctx context.Context, g *Global, root string, db *store.DB) (
 	if err != nil {
 		return false, fmt.Errorf("update the staging index: %w", err)
 	}
-	return stats.Added+stats.Modified+stats.Deleted > 0, nil
+	// refreshIndex stamps HEAD's commit on the run when it moved.
+	return stats.Added+stats.Modified+stats.Deleted > 0 || current.GitRevision != before, nil
 }
