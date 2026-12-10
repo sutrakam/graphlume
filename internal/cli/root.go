@@ -285,6 +285,8 @@ QUICK START:
 		newInstallCmd(g),
 		newSetupCmd(g),
 		newCleanCmd(g),
+		newDuCmd(g),
+		newGCCmd(g),
 		newUninstallCmd(g),
 		newWhoCmd(g),
 		newImpactCmd(g),

@@ -5320,6 +5320,31 @@ A cleanup that changes things refuses `--json` (`invalid_argument`); only the tw
 binary installed by Homebrew, Scoop or WinGet is left for that package manager
 to remove.
 
+### `du`, `gc`
+
+**Answers:** how much disk does GraphLume use outside the project indexes, and
+what can go? `du` sizes, by category: `temp` (temporary directories indexing
+made), `set-aside` (index copies moved aside as damaged or untrusted),
+`parse-cache`, `compiler-cache`, `toolchains` (provisioned indexers),
+`shared-store` (committed indexes, without the parse cache) and
+`dead-registry` (registry entries whose project directory is gone). Each line
+also says how much of it `gc` would reclaim. With `--json` it prints
+`{"categories": [{"name", "entries", "bytes", "reclaimable_bytes"}], "total_bytes", "reclaimable_bytes"}`.
+
+`gc` lists what no registered project uses: temporary directories whose
+process is gone, set-aside copies, compiler caches of repositories no longer
+registered, and dead registry entries. It is a dry run unless `--apply` is
+given. An item whose index's writer lease is held (a `serve` or `watch` is
+running on it) is left and listed as skipped. Parse caches, toolchains and
+shared stores are counted by `du` but never removed by `gc`.
+
+| Flag | Effect |
+|---|---|
+| `--apply` | remove the items; without it `gc` only lists them |
+| `--older-than <duration>` | only items unchanged for at least this long, e.g. `72h` |
+
+With `--json`, `gc` prints `{"applied", "remove", "skipped", "bytes"}`.
+
 ### `agent`
 
 **Answers:** the two things that make GraphLume usable by an agent — the MCP

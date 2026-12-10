@@ -107,11 +107,25 @@ func Sweep(prefixes []string) []string {
 
 // SweepIn is Sweep over root, judging ages against now.
 func SweepIn(root string, prefixes []string, now time.Time) []string {
+	var removed []string
+	for _, dir := range AbandonedIn(root, prefixes, now) {
+		if os.RemoveAll(dir) == nil {
+			removed = append(removed, dir)
+		}
+	}
+	sweepLocks(root, now)
+	return removed
+}
+
+// AbandonedIn lists, without removing anything, the directories under root
+// that SweepIn would remove: this user's, named with one of prefixes, old
+// enough, and owned by no live process.
+func AbandonedIn(root string, prefixes []string, now time.Time) []string {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil
 	}
-	var removed []string
+	var out []string
 	for _, e := range entries {
 		if !e.IsDir() || !hasPrefix(e.Name(), prefixes) {
 			continue
@@ -121,15 +135,11 @@ func SweepIn(root string, prefixes []string, now time.Time) []string {
 			continue
 		}
 		dir := filepath.Join(root, e.Name())
-		if !abandoned(root, dir, now.Sub(info.ModTime())) {
-			continue
-		}
-		if os.RemoveAll(dir) == nil {
-			removed = append(removed, dir)
+		if abandoned(root, dir, now.Sub(info.ModTime())) {
+			out = append(out, dir)
 		}
 	}
-	sweepLocks(root, now)
-	return removed
+	return out
 }
 
 // LockGrace is how old a free owner lock file must be before Sweep removes
