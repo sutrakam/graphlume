@@ -66,6 +66,8 @@ func For(path string, src []byte) []Use {
 		return Razor(path, src)
 	case strings.HasSuffix(base, ".blade.php"):
 		return Blade(path, src)
+	case strings.HasSuffix(base, ".gotmpl"):
+		return GoTemplate(path, src)
 	}
 	return nil
 }
@@ -73,7 +75,7 @@ func For(path string, src []byte) []Use {
 // Handles reports whether For reads a file with this name.
 func Handles(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
-	for _, s := range []string{".component.html", ".erb", ".heex", ".cshtml", ".razor", ".blade.php"} {
+	for _, s := range []string{".component.html", ".erb", ".heex", ".cshtml", ".razor", ".blade.php", ".gotmpl"} {
 		if strings.HasSuffix(base, s) {
 			return true
 		}

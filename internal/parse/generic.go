@@ -270,6 +270,9 @@ func (r *registry) ForFile(path string) Parser {
 // callers that need its tree rely on.
 func (r *registry) ForLanguage(language string) Parser {
 	p := r.plainFor(language)
+	if p != nil && embeddingLanguages[language] {
+		p = &embeddedParser{Parser: p, registry: r}
+	}
 	if p != nil && templateLanguages[language] {
 		return &templateParser{Parser: p}
 	}
@@ -312,7 +315,7 @@ func (r *registry) plainFor(language string) Parser {
 // isSFC reports whether a language is a single-file-component envelope whose
 // declarations live in an embedded script block.
 func isSFC(language string) bool {
-	return language == "vue" || language == "svelte"
+	return language == "vue" || language == "svelte" || language == "astro"
 }
 
 func (r *registry) Languages() []string {
