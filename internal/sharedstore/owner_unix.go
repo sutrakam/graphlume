@@ -23,3 +23,12 @@ func checkOwner(path string, fi os.FileInfo) error {
 	}
 	return nil
 }
+
+// foreignOrReadOnly reports whether the directory at path is owned by another
+// user, or this user cannot write it: a checkout shared between users.
+func foreignOrReadOnly(path string, fi os.FileInfo) bool {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != currentUID() {
+		return true
+	}
+	return syscall.Access(path, 2) != nil // W_OK
+}

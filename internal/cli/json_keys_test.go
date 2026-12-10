@@ -147,6 +147,8 @@ func jsonKeyWriteRuns(in jsonKeyInputs) []jsonKeyRun {
 
 // jsonKeySkipped are the commands with JSON output the walk does not run.
 var jsonKeySkipped = map[string]string{
+	"du":                    "reads machine-wide storage outside the fixture; TestDuCategories decodes its snake_case JSON",
+	"gc":                    "reads and may change machine-wide storage outside the fixture; TestGCDryRunDefault covers it",
 	"completion bash":       "prints a shell completion script",
 	"completion fish":       "prints a shell completion script",
 	"completion powershell": "prints a shell completion script",

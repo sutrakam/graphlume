@@ -66,6 +66,7 @@ func newExportCmd(g *Global) *cobra.Command {
   graphlume export --format json --out graph.json           # notebooks, jq, diffing
   graphlume export --format csv --out edges.csv             # spreadsheets, pandas
   graphlume export --format svg --out graph.svg             # no graphviz required
+  graphlume export --format scip --out index.scip           # SCIP readers, 'scip import'
 
 Every format carries edge DIRECTION from the edge itself, and every format that
 can hold a confidence level does. A format that cannot hold something says so
@@ -123,6 +124,7 @@ func runExport(opts exportOptions) error {
 	if err != nil {
 		return err
 	}
+	isSCIP := ex.Format() == export.FormatSCIP
 
 	floor := model.Confidence(strings.TrimSpace(opts.MinConfidence))
 	if opts.MinConfidence == "" {
@@ -161,6 +163,10 @@ func runExport(opts exportOptions) error {
 	}
 	defer s.close()
 
+	if isSCIP {
+		return runExportSCIP(ctx, opts, s, floor, out, errOut)
+	}
+
 	stopLoad := busyOn(errOut, "Loading the graph")
 	g, st, err := loadExportGraph(ctx, s, floor, opts.IncludeSecretPaths)
 	stopLoad()
@@ -174,6 +180,55 @@ func runExport(opts exportOptions) error {
 	reportExportDeltas(errOut, st, floor)
 
 	return emitExport(ctx, ex, g, out, errOut, opts.Out)
+}
+
+// runExportSCIP writes the committed run as a SCIP index. It does not go
+// through metrics.Graph: an occurrence is a position, and the graph has none.
+// The confidence floor is applied here to symbols and then to edges, the same
+// rule buildExportGraph states: an edge below the floor, or touching a symbol
+// below it, is not exported.
+func runExportSCIP(ctx stdctx.Context, opts exportOptions, s *session, floor model.Confidence, out, errOut io.Writer) error {
+	stopLoad := busyOn(errOut, "Loading the index")
+	paths, symbols, edges, _, err := loadExportRows(ctx, s, opts.IncludeSecretPaths)
+	stopLoad()
+	if err != nil {
+		return err
+	}
+	kept := symbols[:0:0]
+	for _, sym := range symbols {
+		if sym.Confidence.AtLeast(floor) {
+			kept = append(kept, sym)
+		}
+	}
+	keptEdges := edges[:0:0]
+	for _, e := range edges {
+		if e.Confidence.AtLeast(floor) {
+			keptEdges = append(keptEdges, e)
+		}
+	}
+	reportExportProvenance(errOut, exportProvenanceOf(ctx, s))
+	in := export.SCIPInput{ToolVersion: Version, Paths: paths, Symbols: kept, Edges: keptEdges}
+	var st export.SCIPStats
+	write := func(w io.Writer) error {
+		var werr error
+		st, werr = export.WriteSCIP(ctx, w, in)
+		return werr
+	}
+	if ex, err := export.ForFormat(export.FormatSCIP); err == nil {
+		noteLine(errOut, "note: ", fmt.Sprintf("%s export is lossy — %s", ex.Format(), ex.Lossy()))
+	}
+	if strings.TrimSpace(opts.Out) == "" {
+		if err := write(out); err != nil {
+			return fmt.Errorf("export scip: %w", err)
+		}
+		return nil
+	}
+	if err := writeAtomicStream(opts.Out, write); err != nil {
+		return fmt.Errorf("export scip to %s: %w", opts.Out, err)
+	}
+	fmt.Fprintf(errOut, "wrote %d documents, %d definitions, %d references and %d relationships to %s (%d edges had an end outside the export)\n",
+		st.Documents, st.Definitions, st.References, st.Relationships, opts.Out, st.Dropped)
+	return nil
 }
 
 // exportStats is the accounting for one export: everything read, and every
@@ -248,11 +303,12 @@ func (c secretCut) apply(st exportStats) exportStats {
 	return st
 }
 
-// loadExportGraph reads the committed run into the shape internal/export takes.
-func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence, includeSecret bool) (metrics.Graph, exportStats, error) {
+// loadExportRows returns the committed run's raw rows (file paths, symbols,
+// edges) plus the count of what the secret-path cut removed.
+func loadExportRows(ctx stdctx.Context, s *session, includeSecret bool) (map[int64]string, []model.Symbol, []model.Edge, secretCut, error) {
 	files, err := s.reg.Files(ctx, s.runID)
 	if err != nil {
-		return metrics.Graph{}, exportStats{}, fmt.Errorf("export: read files of run %d: %w", s.runID, err)
+		return nil, nil, nil, secretCut{}, fmt.Errorf("export: read files of run %d: %w", s.runID, err)
 	}
 	paths := make(map[int64]string, len(files))
 	for _, f := range files {
@@ -261,24 +317,33 @@ func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence, inc
 
 	symbols, err := s.reg.Symbols(ctx, s.runID)
 	if err != nil {
-		return metrics.Graph{}, exportStats{}, fmt.Errorf("export: read symbols of run %d: %w", s.runID, err)
+		return nil, nil, nil, secretCut{}, fmt.Errorf("export: read symbols of run %d: %w", s.runID, err)
 	}
 	edges, err := s.reg.Edges(ctx, s.runID)
 	if err != nil {
-		return metrics.Graph{}, exportStats{}, fmt.Errorf("export: read edges of run %d: %w", s.runID, err)
+		return nil, nil, nil, secretCut{}, fmt.Errorf("export: read edges of run %d: %w", s.runID, err)
 	}
 	// The top-level callers are kept out of Symbols and Edges for the consumers
 	// that list definitions; the graph needs them, or a call made outside every
 	// function is missing from it although `callers` lists it.
 	top, err := s.reg.TopLevelCalls(ctx, s.runID)
 	if err != nil {
-		return metrics.Graph{}, exportStats{}, fmt.Errorf("export: read top-level calls of run %d: %w", s.runID, err)
+		return nil, nil, nil, secretCut{}, fmt.Errorf("export: read top-level calls of run %d: %w", s.runID, err)
 	}
 	symbols = append(symbols, top.Callers...)
 	edges = append(edges, top.Edges...)
 	cut := secretCut{}
 	if !includeSecret {
 		symbols, edges, cut = withoutSecretPaths(paths, symbols, edges)
+	}
+	return paths, symbols, edges, cut, nil
+}
+
+// loadExportGraph reads the committed run into the shape internal/export takes.
+func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence, includeSecret bool) (metrics.Graph, exportStats, error) {
+	paths, symbols, edges, cut, err := loadExportRows(ctx, s, includeSecret)
+	if err != nil {
+		return metrics.Graph{}, exportStats{}, err
 	}
 	g, st, err := buildExportGraph(ctx, paths, symbols, edges, floor)
 	return g, cut.apply(st), err

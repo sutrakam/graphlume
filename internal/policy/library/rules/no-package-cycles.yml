@@ -1,0 +1,7 @@
+name: no-package-cycles
+summary: Packages never depend on each other in a cycle.
+params:
+  scope: "**"
+acyclic_packages:
+  scope: "{{scope}}"
+  min_confidence: medium

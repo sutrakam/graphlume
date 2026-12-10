@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/codehost"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
@@ -103,8 +103,9 @@ func (p *urlProvider) Fetch(ctx context.Context, dest string, r security.Restric
 	})
 }
 
-// gitlabProvider reads a job artifact of a public GitLab project through the
-// jobs/artifacts API. It sends no token.
+// gitlabProvider reads a job artifact of a GitLab project through
+// codehost.GitLab. It needs no gh; a private project is read with the token
+// in GRAPHLUME_GITLAB_TOKEN, sent to the instance only.
 type gitlabProvider struct {
 	project, ref, job, sha256 string
 }
@@ -128,17 +129,12 @@ func parseGitLabSource(spec string, opt pullSourceOptions) (pullProvider, error)
 	return &gitlabProvider{project: project, ref: ref, job: job, sha256: sum}, nil
 }
 
-func (p *gitlabProvider) endpoint() string {
-	return fmt.Sprintf("%s/api/v4/projects/%s/jobs/artifacts/%s/download?job=%s",
-		strings.TrimRight(defaultGitLabURL, "/"), url.PathEscape(p.project), url.PathEscape(p.ref), url.QueryEscape(p.job))
-}
-
 func (p *gitlabProvider) Name() string  { return "GitLab project " + p.project }
 func (p *gitlabProvider) Label() string { return "gitlab:" + p.project + "@" + p.ref }
 func (p *gitlabProvider) Fetch(ctx context.Context, dest string, r security.Restrictions) error {
-	return download.Verified(ctx, download.Request{
-		URL: p.endpoint(), SHA256: p.sha256, Dest: dest, Mode: 0o600, What: "the index artifact", Restrictions: r,
-	})
+	return codehost.NewGitLab(defaultGitLabURL, r).FetchArtifact(ctx, codehost.ArtifactRef{
+		Project: p.project, Ref: p.ref, Job: p.job, SHA256: p.sha256,
+	}, dest)
 }
 
 // pullFromSource is 'index pull --from': the same staging, extraction and

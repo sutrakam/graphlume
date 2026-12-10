@@ -2188,6 +2188,7 @@ engine:
   gotypes_scope: full           # full | affected. Wins over the repository's
 index:
   incremental_engine: v1        # v1 | v2. Wins over the repository's
+  location: checkout            # checkout | user. User config only. user: a checkout shared between users (read-only, or owned by another uid) keeps its index in ~/.graphlume/stores/<key>/ and is never written
 ```
 
 | Key | Default | Meaning |

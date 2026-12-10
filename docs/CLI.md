@@ -625,8 +625,10 @@ repository's Actions artifacts (default: the `origin` remote), downloads it with
   `run` field names the run that was used.
 - **Other sources.** `--from` takes the artifact zip from an `https://` URL (a
   presigned S3 URL works; `s3://` itself is refused because no SDK is built in)
-  or from `gitlab:GROUP/PROJECT[@REF]` (a public project's job artifact, from
-  `--job`, default `graphlume-index`). Those sources record no digest, so
+  or from `gitlab:GROUP/PROJECT[@REF]` (a job artifact, from `--job`, default
+  `graphlume-index`; no `gh` is needed, and a private project is read with the
+  token in `GRAPHLUME_GITLAB_TOKEN`, sent to the GitLab instance only and never
+  to a host a redirect leads to). Those sources record no digest, so
   `--digest sha256:HEX` is required and a zip that differs is not installed.
   The index passes the same checks as any pulled index, is recorded as not
   attested, and every request is a line in the network ledger.
@@ -2714,6 +2716,7 @@ policy:
     - name: handlers do not touch the store
       from: internal/api/**
       to: internal/store/**
+      except_from: internal/store/**  # optional: sources exempt from the rule
       kinds: [CALLS, IMPORTS]  # default: every dependency kind
       min_confidence: high     # exact | high | medium | low (default medium)
   acyclic_packages:
@@ -2733,7 +2736,7 @@ leaves the repository.
 | `no_new_cycles` | a dependency cycle contains a dependency **written in a changed file**. See below. |
 | `architecture` | the `architecture:` block has violations; they count at this rule's severity instead of their own. Needs an `architecture:` block. A violation, or a sensitive-data path, that rests on a `low` edge is reported as a warning and never fails the check. |
 | `max_out_degree` | a definition under `scope` depends on more distinct definitions than `limit`, counting dependency edges (calls, imports, references, instantiations, extends, implements) at or above `min_confidence` (default `medium`). A directory scope matches whole path segments: `internal/api` never covers `internal/apikeys`. |
-| `forbid_edge` | a dependency runs from a file matching `from` to a file matching `to`: one violation per dependency, at the `file:line` that writes it, counting `kinds` (default every dependency kind) at or above `min_confidence` (`exact`, `high`, `medium` or `low`; default `medium`). A list of up to 64 entries. Globs: `**` spans directories, `*` and `?` stay inside one. |
+| `forbid_edge` | a dependency runs from a file matching `from` to a file matching `to`: one violation per dependency, at the `file:line` that writes it, except for sources matching the optional `except_from`, counting `kinds` (default every dependency kind) at or above `min_confidence` (`exact`, `high`, `medium` or `low`; default `medium`). A list of up to 64 entries. Globs: `**` spans directories, `*` and `?` stay inside one. |
 | `acyclic_packages` | the index holds a dependency cycle between packages (directories), wherever it is: unlike `no_new_cycles`, no diff is needed. Tarjan's strongly connected components over edges at or above `min_confidence` (default `medium`); one violation per cycle, naming a shortest cycle through its alphabetically first package, at the `file:line` of its first dependency, with the weakest edge's confidence. The same index always gives the same cycles in the same order. |
 | `no_new_deprecated_callers` | a changed file holds a dependency on a definition its author marked deprecated (`Deprecated:`, `@Deprecated`, `@deprecated`, `[Obsolete]`, `#[deprecated]`, `warnings.deprecated`): one violation per dependency, at the `file:line` of the call, counting edges at or above `min_confidence` (default `medium`) from files under `scope`. File granularity, like `no_new_cycles`: a deprecated call already in a changed file is reported too. |
 | `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file and must also be relative and stay inside the repository, symlinks included, unless `estate:` in your user config names the same file. A member that cannot be read is a printed note, not a violation. A finding below `medium` confidence is reported as a warning and never fails the check. |
@@ -5407,6 +5410,31 @@ A cleanup that changes things refuses `--json` (`invalid_argument`); only the tw
 `uninstall` is `clean --everything`: it takes `--dry-run`, `--yes` and `--self`. A
 binary installed by Homebrew, Scoop or WinGet is left for that package manager
 to remove.
+
+### `du`, `gc`
+
+**Answers:** how much disk does GraphLume use outside the project indexes, and
+what can go? `du` sizes, by category: `temp` (temporary directories indexing
+made), `set-aside` (index copies moved aside as damaged or untrusted),
+`parse-cache`, `compiler-cache`, `toolchains` (provisioned indexers),
+`shared-store` (committed indexes, without the parse cache) and
+`dead-registry` (registry entries whose project directory is gone). Each line
+also says how much of it `gc` would reclaim. With `--json` it prints
+`{"categories": [{"name", "entries", "bytes", "reclaimable_bytes"}], "total_bytes", "reclaimable_bytes"}`.
+
+`gc` lists what no registered project uses: temporary directories whose
+process is gone, set-aside copies, compiler caches of repositories no longer
+registered, and dead registry entries. It is a dry run unless `--apply` is
+given. An item whose index's writer lease is held (a `serve` or `watch` is
+running on it) is left and listed as skipped. Parse caches, toolchains and
+shared stores are counted by `du` but never removed by `gc`.
+
+| Flag | Effect |
+|---|---|
+| `--apply` | remove the items; without it `gc` only lists them |
+| `--older-than <duration>` | only items unchanged for at least this long, e.g. `72h` |
+
+With `--json`, `gc` prints `{"applied", "remove", "skipped", "bytes"}`.
 
 ### `agent`
 

@@ -2678,7 +2678,7 @@ The JSON form has `"directed": true`, a `nodes` array (`id`, `kind`) and an
 - Render DOT with `graphlume export --format dot | dot -Tsvg -o graph.svg`, or use
   `--format svg` with no Graphviz.
 
-**Useful flags:** `--format csv|dot|graphml|json|svg`, `--out <file>`,
+**Useful flags:** `--format csv|dot|graphml|json|scip|svg`, `--out <file>`,
 `--min-confidence`.
 
 ---
