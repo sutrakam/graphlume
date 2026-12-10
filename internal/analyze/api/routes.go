@@ -62,6 +62,10 @@ const (
 	FrameworkCSharpMinimal Framework = "csharp-minimal"
 	FrameworkRustActix     Framework = "rust-actix"
 	FrameworkRustAxum      Framework = "rust-axum"
+	FrameworkRails         Framework = "rails"
+	FrameworkLaravel       Framework = "laravel"
+	FrameworkSymfony       Framework = "symfony"
+	FrameworkPhoenix       Framework = "phoenix"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -130,6 +134,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkFastAPI, FrameworkFlask, FrameworkDjango, FrameworkExpress,
 		FrameworkNest, FrameworkNext,
 		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustAxum,
+		FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -180,6 +185,20 @@ func Extract(path string, src []byte) []Route {
 		return withPath(extractRust(lines))
 	case "proto":
 		return withPath(extractProto(lines))
+	case "ruby":
+		if isRailsRoutesFile(path) {
+			return withPath(extractRails(lines))
+		}
+	case "php":
+		var routes []Route
+		if isLaravelRoutesFile(path) {
+			routes = extractLaravel(path, lines)
+		}
+		return withPath(append(routes, extractSymfony(lines)...))
+	case "elixir":
+		if isPhoenixRouterFile(path) {
+			return withPath(extractPhoenix(lines))
+		}
 	case "js":
 		routes := append(extractExpress(lines), extractNest(lines)...)
 		routes = append(routes, extra...)
@@ -356,6 +375,12 @@ func languageOf(path string) string {
 		return "csharp"
 	case strings.HasSuffix(path, ".rs"):
 		return "rust"
+	case strings.HasSuffix(path, ".rb"):
+		return "ruby"
+	case strings.HasSuffix(path, ".php"):
+		return "php"
+	case strings.HasSuffix(path, ".ex"), strings.HasSuffix(path, ".exs"):
+		return "elixir"
 	case strings.HasSuffix(path, ".proto"):
 		return "proto"
 	case strings.HasSuffix(path, ".graphql"), strings.HasSuffix(path, ".gql"):
