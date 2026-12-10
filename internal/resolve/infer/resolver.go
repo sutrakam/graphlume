@@ -1035,7 +1035,7 @@ func (r *Resolver) ResolveFile(
 // native symbol is not in the index, or whose call has no enclosing caller,
 // makes no edge.
 func (r *Resolver) bridgeEdges(ctx context.Context, fr registry.FileRefs, edges []model.Edge) ([]model.Edge, error) {
-	if r.opts.NativeBridge == nil {
+	if r.opts.NativeBridge == nil || !model.ConfidenceMedium.AtLeast(r.opts.MinConfidence) {
 		return edges, nil
 	}
 	switch fr.Language {
@@ -1055,6 +1055,11 @@ func (r *Resolver) bridgeEdges(ctx context.Context, fr registry.FileRefs, edges 
 	if err != nil {
 		return nil, fmt.Errorf("native bridge candidates for %s: %w", fr.Path, err)
 	}
+	type bridgeKey struct {
+		src, dst int64
+		line     int
+	}
+	seen := map[bridgeKey]bool{}
 	for _, l := range links {
 		src, ok := callerOf(fr, l.Line)
 		if !ok {
@@ -1064,6 +1069,11 @@ func (r *Resolver) bridgeEdges(ctx context.Context, fr registry.FileRefs, edges 
 			if c.FilePath != l.Path || (c.Kind != string(model.KindMethod) && c.Kind != string(model.KindFunction)) {
 				continue
 			}
+			k := bridgeKey{src, c.ID, l.Line}
+			if seen[k] {
+				break
+			}
+			seen[k] = true
 			edges = append(edges, model.Edge{
 				SrcID: src, DstID: c.ID, Kind: model.EdgeCalls,
 				Confidence: model.ConfidenceMedium,

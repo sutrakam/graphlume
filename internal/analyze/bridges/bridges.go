@@ -101,16 +101,19 @@ func Calls(file string, src []byte) []Call {
 	}
 	var out []Call
 	for i, l := range lines {
-		direct := map[string]bool{}
+		seen := map[string]bool{} // module.method already recorded on this line
 		for _, m := range jsDirect.FindAllStringSubmatch(l, -1) {
-			out = append(out, Call{File: file, Line: i + 1, Module: m[1], Method: m[2]})
-			direct[m[1]+"."+m[2]] = true
+			if k := m[1] + "." + m[2]; !seen[k] {
+				seen[k] = true
+				out = append(out, Call{File: file, Line: i + 1, Module: m[1], Method: m[2]})
+			}
 		}
 		if len(alias) == 0 {
 			continue
 		}
 		for _, m := range jsMember.FindAllStringSubmatch(l, -1) {
-			if mod, ok := alias[m[1]]; ok && !direct[mod+"."+m[2]] {
+			if mod, ok := alias[m[1]]; ok && !seen[mod+"."+m[2]] {
+				seen[mod+"."+m[2]] = true
 				out = append(out, Call{File: file, Line: i + 1, Module: mod, Method: m[2]})
 			}
 		}

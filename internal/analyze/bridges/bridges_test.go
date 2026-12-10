@@ -118,3 +118,11 @@ func TestBridgeAliasedLookups(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestBridgeSameCallTwiceOnOneLineIsOneCall(t *testing.T) {
+	js := "NativeModules.Calendar.addEvent(1); NativeModules.Calendar.addEvent(2);\nconst { Calendar } = NativeModules;\nCalendar.addEvent(3) || Calendar.addEvent(4);\n"
+	got := Calls("a.js", []byte(js))
+	if len(got) != 2 || got[0].Line != 1 || got[1].Line != 3 {
+		t.Fatalf("got %+v", got)
+	}
+}
