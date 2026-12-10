@@ -22,7 +22,7 @@ func bindStaging(ctx context.Context, reg *registry.Registry, runID int64, root 
 	if err := reg.MarkFileRollupStale(ctx, runID); err != nil {
 		return out, err
 	}
-	stats, err := pipeline.Resolve(ctx, reg, runID, pipeline.ResolveOptions{BatchSize: resolveBatchSize})
+	stats, err := pipeline.Resolve(ctx, reg, runID, pipeline.ResolveOptions{BatchSize: resolveBatchSize, RepoRoot: root})
 	if err != nil {
 		return out, fmt.Errorf("bind references: %w", err)
 	}

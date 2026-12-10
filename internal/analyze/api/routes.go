@@ -72,6 +72,10 @@ const (
 	FrameworkRemix         Framework = "remix"
 	FrameworkTRPC          Framework = "trpc"
 	FrameworkRustRocket    Framework = "rust-rocket"
+	FrameworkJAXRS         Framework = "jax-rs"
+	FrameworkMicronaut     Framework = "micronaut"
+	FrameworkKtor          Framework = "ktor"
+	FrameworkFastify       Framework = "fastify"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -141,6 +145,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkNest, FrameworkNext, FrameworkSvelteKit, FrameworkNuxt, FrameworkRemix, FrameworkTRPC,
 		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustRocket, FrameworkRustAxum,
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
+		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -176,7 +181,14 @@ func Extract(path string, src []byte) []Route {
 
 	switch lang {
 	case "java":
-		return withPath(append(extractSpring(lines), extra...))
+		routes := append(extractSpring(lines), extractJAXRS(lines)...)
+		routes = append(routes, extractMicronaut(lines)...)
+		if strings.HasSuffix(path, ".kt") || strings.HasSuffix(path, ".kts") {
+			// Kotlin rides the JVM annotation extractors and adds the Ktor
+			// routing DSL, which only Kotlin spells.
+			routes = append(routes, extractKtor(lines)...)
+		}
+		return withPath(append(routes, extra...))
 	case "go":
 		return withPath(append(extractGo(lines), extra...))
 	case "python":
@@ -208,6 +220,7 @@ func Extract(path string, src []byte) []Route {
 		}
 	case "js":
 		routes := append(extractExpress(lines), extractNest(lines)...)
+		routes = append(routes, extractFastify(lines)...)
 		routes = append(routes, extra...)
 		routes = append(routes, extractNext(path, lines)...)
 		routes = append(routes, extractFSConv(path, lines)...)

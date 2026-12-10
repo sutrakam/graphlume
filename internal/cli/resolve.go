@@ -167,6 +167,7 @@ servers that evaluate project build files).`,
 			stats, err := pipeline.Resolve(ctx, reg, run.ID, pipeline.ResolveOptions{
 				MinConfidence: min,
 				BatchSize:     resolveBatchSize,
+				RepoRoot:      cfg.RepoRoot,
 				OnProgress: func(done int64) {
 					if bar != nil {
 						bar.Update(done, run.FilesIndexed)
@@ -260,7 +261,7 @@ servers that evaluate project build files).`,
 					stopGo = whileRunning(ui, "Type-checking Go packages")
 				}
 				endGo := phasetrace.Begin("resolve", "go/types")
-				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot, Workers: workers})
+				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot, Workers: workers, GOOS: cfg.GoGOOS, Tags: cfg.GoBuildTags})
 				endGo()
 				stopGo()
 				if ctx.Err() != nil {

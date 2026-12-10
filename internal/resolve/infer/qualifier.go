@@ -225,6 +225,22 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 		return m
 	}
 
+	// An alias the importing file's own tsconfig or workspace defines names the
+	// file its target says, before any spelling is guessed from.
+	if targets := r.layout.ScriptAliasTargets(fromPath, specifier); len(targets) > 0 {
+		m.where = presenceInRepo
+		m.contains = func(c registry.SymbolIndexEntry) bool {
+			p := lowerNoExt(c.FilePath)
+			for _, t := range targets {
+				if p == t || p == t+"/index" {
+					return true
+				}
+			}
+			return false
+		}
+		return m
+	}
+
 	rest := ""
 	aliased := false
 	for _, prefix := range pathAliasPrefixes {
@@ -440,6 +456,12 @@ func (r *Resolver) classImport(imports importSet, name string) (module, bool) {
 		}
 		pkg := e.segments[:len(e.segments)-1]
 		m := module{what: "the import " + e.raw}
+		if targets := r.psr4Files(imports, e.raw); len(targets) > 0 {
+			// Composer's namespace map names the file; no spelling is guessed.
+			m.where = presenceInRepo
+			m.contains = func(c registry.SymbolIndexEntry) bool { return psr4Has(targets, c.FilePath) }
+			return m, true
+		}
 		switch {
 		case r.layout.HasDirEnding(pkg):
 			m.where = presenceInRepo
@@ -534,4 +556,26 @@ func (r *Resolver) dartModule(rooted string) module {
 		return p == want || strings.HasSuffix(p, "/"+want)
 	}
 	return m
+}
+
+// psr4Files returns the files, lowercased without the extension, that a PHP
+// import names through the repository's Composer namespace maps, or nil for any
+// other language or an import no map covers.
+func (r *Resolver) psr4Files(imports importSet, raw string) []string {
+	if imports.spec.Name != "php" {
+		return nil
+	}
+	return r.layout.PSR4Targets(imports.from, raw)
+}
+
+// psr4Has reports whether a file is one of the PSR-4 targets.
+func psr4Has(targets []string, file string) bool {
+	p := strings.ToLower(file)
+	p = strings.TrimSuffix(p, path.Ext(p))
+	for _, t := range targets {
+		if p == t {
+			return true
+		}
+	}
+	return false
 }

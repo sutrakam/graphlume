@@ -375,6 +375,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 		Vectors:           r.g.semanticRuntime().vectors(),
 		Engine:            pipeline.EngineFrom(r.g.Config().IncrementalEngine),
 		GoTypesScope:      r.g.Config().GoTypesScope,
+		GoVariants:        pipeline.GoVariants{GOOS: r.g.Config().GoGOOS, Tags: r.g.Config().GoBuildTags},
 		GoTypes:           goTypesSession(),
 		// reindex.lock is held (acquired above).
 		Atomic: atomicPassUnderLock(r.g.Config()),
@@ -496,6 +497,7 @@ func (r *editRefresher) step(ctx stdctx.Context, run *model.IndexRun, batch []pi
 		Resolve: true, Root: r.g.Config().RepoRoot, Vectors: r.g.semanticRuntime().vectors(),
 		Engine:       pipeline.EngineFrom(r.g.Config().IncrementalEngine),
 		GoTypesScope: r.g.Config().GoTypesScope,
+		GoVariants:   pipeline.GoVariants{GOOS: r.g.Config().GoGOOS, Tags: r.g.Config().GoBuildTags},
 		GoTypes:      goTypesSession(),
 	})
 	if err != nil {

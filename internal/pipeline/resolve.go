@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -93,6 +94,13 @@ type ResolveOptions struct {
 	ClientCallsScoped bool
 	ClientCallFiles   []int64
 
+	// RepoRoot is the repository's directory. When set, the tsconfig and
+	// workspace files of the run are read for the import aliases they define
+	// (paths, workspace package names), which the resolver traces TypeScript
+	// and JavaScript specifiers through. Empty leaves aliases to the
+	// spelling-based rules.
+	RepoRoot string
+
 	// Files, when non-nil, limits the reference loop to these files: only
 	// their pending references are bound. An incremental step that took some
 	// of the selected files sets it, so the files it left (and their pending
@@ -178,6 +186,18 @@ func Resolve(
 		return stats, fmt.Errorf("read own packages: %w", err)
 	}
 	layout.SetOwnPackages(own)
+	if opts.RepoRoot != "" {
+		var aliases []infer.ScriptAlias
+		for _, a := range indexer.ScriptAliases(opts.RepoRoot, paths) {
+			aliases = append(aliases, infer.ScriptAlias(a))
+		}
+		layout.SetScriptAliases(aliases)
+		var psr4 []infer.PSR4Mapping
+		for _, m := range indexer.PSR4Mappings(opts.RepoRoot, paths) {
+			psr4 = append(psr4, infer.PSR4Mapping(m))
+		}
+		layout.SetPSR4(psr4)
+	}
 
 	cands := registry.NewCandidateCache(reg, runID, opts.CandidateBudget, registry.DefaultPerNameLimit)
 	// The files each resolved file's imports point at, as the resolver itself
@@ -186,6 +206,7 @@ func Resolve(
 	resolver := infer.NewStreaming(cands, infer.Options{
 		MinConfidence: opts.MinConfidence,
 		Layout:        layout,
+		NativeBridge:  nativeBridge(opts.RepoRoot, paths),
 		OnImportTargets: func(fileID int64, targets []int64, wide bool) {
 			targetRows = append(targetRows, registry.FileImportTargets{FileID: fileID, Targets: targets, Wide: wide})
 		},

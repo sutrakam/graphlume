@@ -610,6 +610,20 @@ func (r *Resolver) importedBare(c call, reach []registry.SymbolIndexEntry) (deci
 // file has no such import.
 func (r *Resolver) importedByName(c call, name string, among []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 	for _, e := range c.imports.imports {
+		if e.alias == "" && lastRawSegment(e.raw) == name {
+			if targets := r.psr4Files(c.imports, e.raw); len(targets) > 0 {
+				var out []registry.SymbolIndexEntry
+				for _, s := range among {
+					if isModuleLevel(s) && psr4Has(targets, s.FilePath) {
+						out = append(out, s)
+					}
+				}
+				if len(out) > 0 {
+					return out
+				}
+				continue
+			}
+		}
 		if !importsFromPackage(e, name) {
 			continue
 		}

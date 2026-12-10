@@ -38,18 +38,22 @@ const handlerNameChunk = 500
 // name shared by more than one candidate is refused: with every handler type
 // having a Serve, picking one would be wrong most of the time. Test code is never a
 // candidate: a test helper called the same as a handler would otherwise be
-// reported as the endpoint's implementation.
+// reported as the endpoint's implementation. For a gRPC endpoint a file with a
+// generated header is no candidate either (the committed stub is the contract),
+// and a type that embeds Unimplemented<Svc>Server, extends <Svc>ImplBase or
+// subclasses <Svc>Servicer is preferred over other same-named methods.
 func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (HandlerBindStats, error) {
 	var st HandlerBindStats
 
 	type unbound struct {
 		id      int64
+		name    string
 		handler string
 		path    string
 		line    int
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT e.id, e.signature, ef.path, e.start_line
+		SELECT e.id, e.name, e.signature, ef.path, e.start_line
 		  FROM symbols e
 		  JOIN files ef ON ef.id = e.file_id
 		 WHERE e.index_run_id = ?
@@ -64,7 +68,7 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 	var pending []unbound
 	for rows.Next() {
 		var u unbound
-		if err := rows.Scan(&u.id, &u.handler, &u.path, &u.line); err != nil {
+		if err := rows.Scan(&u.id, &u.name, &u.handler, &u.path, &u.line); err != nil {
 			_ = rows.Close()
 			return st, err
 		}
@@ -93,7 +97,12 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 	for _, u := range pending {
 		recv, method := splitHandler(u.handler)
 		var matches []handlerCandidate
+		svc, isRPC := grpcService(u.name)
 		for _, c := range candidates[method] {
+			if isRPC && c.generated {
+				// A committed stub is the contract, not its implementation.
+				continue
+			}
 			if recv != "" {
 				// The route names the type: only that type's method is the
 				// handler, wherever it is declared (this file included, when
@@ -103,6 +112,12 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 				}
 			}
 			matches = append(matches, c)
+		}
+		if isRPC && len(matches) > 1 {
+			matches, err = r.preferServiceImplementers(ctx, runID, svc, matches)
+			if err != nil {
+				return st, err
+			}
 		}
 		switch len(matches) {
 		case 0:
@@ -138,6 +153,8 @@ type handlerCandidate struct {
 	id   int64
 	path string
 	fqn  string
+	// generated is true for a file a generated header marks (generated_from).
+	generated bool
 }
 
 // splitHandler reads an endpoint's recorded handler: `Type.Method` when the
@@ -167,7 +184,8 @@ func (r *Registry) handlerCandidates(ctx context.Context, runID int64, names map
 			args = append(args, n)
 		}
 		q := `
-			SELECT s.id, s.name, f.path, s.fqn
+			SELECT s.id, s.name, f.path, s.fqn,
+			       EXISTS (SELECT 1 FROM generated_from g WHERE g.file_id = f.id)
 			  FROM symbols s
 			  JOIN files f ON f.id = s.file_id
 			 WHERE s.index_run_id = ?
@@ -183,7 +201,7 @@ func (r *Registry) handlerCandidates(ctx context.Context, runID int64, names map
 				c    handlerCandidate
 				name string
 			)
-			if err := rows.Scan(&c.id, &name, &c.path, &c.fqn); err != nil {
+			if err := rows.Scan(&c.id, &name, &c.path, &c.fqn, &c.generated); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
@@ -219,4 +237,78 @@ func isTestSource(path string) bool {
 		return true
 	}
 	return false
+}
+
+// grpcService reads the service out of a gRPC endpoint's name, `RPC /Svc/Method`.
+func grpcService(endpointName string) (string, bool) {
+	rest, ok := strings.CutPrefix(endpointName, "RPC /")
+	if !ok {
+		return "", false
+	}
+	svc, _, ok := strings.Cut(rest, "/")
+	return svc, ok && svc != ""
+}
+
+// preferServiceImplementers narrows candidates to the methods of types that
+// declare themselves the service's implementation: embedding
+// Unimplemented<Svc>Server (Go), extending <Svc>ImplBase (Java) or subclassing
+// <Svc>Servicer (Python). When none does, the candidates are returned as given.
+func (r *Registry) preferServiceImplementers(ctx context.Context, runID int64, svc string, cands []handlerCandidate) ([]handlerCandidate, error) {
+	bases := map[string]bool{"Unimplemented" + svc + "Server": true, svc + "ImplBase": true, svc + "Servicer": true}
+	var out []handlerCandidate
+	for _, c := range cands {
+		_, rest, ok := strings.Cut(c.fqn, ":")
+		if !ok {
+			continue
+		}
+		i := strings.LastIndex(rest, ".")
+		if i <= 0 {
+			continue
+		}
+		typ := rest[:i]
+		if j := strings.LastIndex(typ, "."); j >= 0 {
+			typ = typ[j+1:]
+		}
+		dir := ""
+		if k := strings.LastIndex(c.path, "/"); k >= 0 {
+			dir = c.path[:k+1]
+		}
+		rows, err := r.db.QueryContext(ctx, `
+			SELECT r.name, tf.path
+			  FROM symbols t
+			  JOIN files tf ON tf.id = t.file_id
+			  JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id
+			 WHERE t.index_run_id = ? AND t.name = ?
+			   AND t.kind IN (?, ?)
+			   AND r.start_line BETWEEN t.start_line AND t.end_line
+			   AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')`,
+			runID, typ, string(model.KindClass), string(model.KindInterface))
+		if err != nil {
+			return nil, fmt.Errorf("registry: handler supertypes: %w", err)
+		}
+		found := false
+		for rows.Next() {
+			var name, path string
+			if err := rows.Scan(&name, &path); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			// The type is the method's own: same file, or (Go) same directory.
+			if bases[name] && (path == c.path || strings.HasPrefix(path, dir) && !strings.Contains(path[len(dir):], "/")) {
+				found = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+		if found {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return cands, nil
+	}
+	return out, nil
 }
