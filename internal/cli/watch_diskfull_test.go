@@ -80,11 +80,14 @@ func TestDiskFullPausesWatcher(t *testing.T) {
 
 	full.Store(false)
 	free.Store(1 << 30)
-	waitFor("resume message", func() bool { return strings.Contains(out.String(), "resum") })
+	waitFor("resume message", func() bool { return strings.Contains(out.String(), "free again") })
 	waitFor("the edits made while full indexed", func() bool {
 		got, err := run(t, root, "symbol", "WhileFull2")
 		return err == nil && strings.Contains(got, "WhileFull2")
 	})
+	if n := strings.Count(out.String(), "free again"); n != 1 {
+		t.Errorf("resume reported %d times, want once:\n%s", n, out.String())
+	}
 	cancel()
 	select {
 	case <-done:
