@@ -307,6 +307,9 @@ type Server struct {
 	// declared maps every tool addTool saw to its argument names, when
 	// deps.declareArgs is set; nil otherwise. See auditvocab.go.
 	declared map[string][]string
+	// toolArgs maps every registered tool to its argument names, for the
+	// name/symbol alias and the schema-error rewrite. See argsMiddleware.
+	toolArgs map[string][]string
 	// ownersWarming is set while a background read of the commit history is
 	// running for structure; see warmOwners.
 	ownersWarming atomic.Bool
@@ -413,6 +416,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		now:            time.Now,
 		cursors:        cursors,
 		declared:       make(map[string][]string),
+		toolArgs:       make(map[string][]string),
 		stdioSession:   stdioSession,
 		siblingEdits:   acquiregit.SiblingWorktreeEdits,
 		escalations:    newEscalationRing(),
@@ -451,7 +455,8 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerResources()
 	s.registerFrontdoor(allowed)
 
-	s.sdk.AddReceivingMiddleware(s.usageMiddleware)
+	// usageMiddleware is outermost so it measures the rewritten result.
+	s.sdk.AddReceivingMiddleware(s.usageMiddleware, s.argsMiddleware)
 	return s, nil
 }
 
@@ -680,6 +685,12 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	if allowed != nil && !allowed[t.Name] {
 		return
 	}
+	registered := inputArgNames[In]()
+	if s.deps.Roots != nil && !slices.Contains(registered, projectArg) {
+		registered = append(registered, projectArg)
+		sort.Strings(registered)
+	}
+	s.toolArgs[t.Name] = registered
 	if t.Annotations == nil {
 		t.Annotations = annotationsFor(t.Name)
 	}

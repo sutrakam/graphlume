@@ -1524,6 +1524,8 @@ next_cursor: AWQCBtGr8pSloI6KwwGxFCc4cFV9qgAkZHc_SqdF (pass it as cursor to read
 
 `next_cursor` (also a field of the structured answer) carries the next offset and the row it continues after (the last row of the page: its kind, name, path and line), under an HMAC with a key the server makes when it starts. Pass it back as `cursor` with the same other arguments. An offset reads whatever the index holds when the next page is asked for, so a re-index or an incremental update in between skips or repeats rows without a word. A cursor resumes after its row instead: an edit that does not touch the rows being paged, or a re-index that keeps them, does not refuse it, and where the whole answer is held in memory rows added or removed ahead of the row do not matter. It is refused only when the row is gone:
 
+Every tool that takes a symbol accepts it as `name` or as `symbol`; when both are given the tool's own spelling is used. Arguments that do not match a tool's schema are refused as `invalid_argument` with the argument names the tool takes in the hint.
+
 | Code | When | What to do |
 |---|---|---|
 | `anchor_gone` | The row the cursor continues after is no longer in the answer: it was removed or renamed, or, for an answer paged in the store (`callers`, `references`, `rename`, `callees`, `implementations`), rows ahead of it moved it | Call again without `cursor`, from the first page |
