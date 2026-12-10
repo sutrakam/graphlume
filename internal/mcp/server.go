@@ -466,6 +466,9 @@ func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
 	return &sdk.ServerOptions{
 		Instructions: instructionsFor(allowed),
 		Capabilities: &sdk.ServerCapabilities{},
+		// Subscriptions are tracked by the SDK; the handlers accept all.
+		SubscribeHandler:   func(context.Context, *sdk.SubscribeRequest) error { return nil },
+		UnsubscribeHandler: func(context.Context, *sdk.UnsubscribeRequest) error { return nil },
 	}
 }
 
@@ -690,7 +693,12 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	if s.deps.Refresher != nil && !answersBeforeRefresh(t.Name) {
 		inner := h
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-			return inner(withRefresh(ctx, s.deps.Refresher.Refresh(ctx)), req, in)
+			o := s.deps.Refresher.Refresh(ctx)
+			res, out, err := inner(withRefresh(ctx, o), req, in)
+			// After the answer, not before: a notification written while the
+			// call is still in flight can be overtaken by its reply.
+			s.notifyRefreshed(ctx, o.Refreshed)
+			return res, out, err
 		}
 	}
 	// Every call records the run it answers from and that run's mutation

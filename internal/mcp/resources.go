@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,6 +32,15 @@ import (
 const (
 	resourceDenyList = "graphlume://deny-list"
 	resourcePolicy   = "graphlume://policy"
+	// resourceStatus is the project overview: index state and freshness.
+	resourceStatus = "graphlume://status"
+
+	// The two templates read through the symbol and outline handlers, so a
+	// resource answer is the tool's answer, framed the same way.
+	resourceSymbolTemplate  = "graphlume://symbol/{name}"
+	resourceOutlineTemplate = "graphlume://outline/{+path}"
+	resourceSymbolPrefix    = "graphlume://symbol/"
+	resourceOutlinePrefix   = "graphlume://outline/"
 
 	// policyResourceTTLMs is how long a client may keep the policy document.
 	// The policy: block is read when the server starts and does not change
@@ -112,6 +122,85 @@ func (s *Server) registerResources() {
 			"rule type, its SARIF id and its settings. The same document is on overview's " +
 			"structured result under rules.",
 	}, s.readPolicyResource)
+	s.sdk.AddResource(&sdk.Resource{
+		URI:         resourceStatus,
+		Name:        "status",
+		Title:       "Index status",
+		MIMEType:    "application/json",
+		Description: "The project overview: what the index holds, how fresh it is and what it could not see. Subscribe to be told when a refresh re-indexed files.",
+	}, s.readStatusResource)
+	s.sdk.AddResourceTemplate(&sdk.ResourceTemplate{
+		URITemplate: resourceSymbolTemplate,
+		Name:        "symbol",
+		Title:       "A symbol's definition",
+		MIMEType:    "application/json",
+		Description: "The symbol action's answer for a name: graphlume://symbol/{name}.",
+	}, s.readSymbolResource)
+	s.sdk.AddResourceTemplate(&sdk.ResourceTemplate{
+		URITemplate: resourceOutlineTemplate,
+		Name:        "outline",
+		Title:       "A file's outline",
+		MIMEType:    "application/json",
+		Description: "The outline action's answer for a repository path: graphlume://outline/{path}. Subscribe to be told when a refresh re-indexed the file.",
+	}, s.readOutlineResource)
+}
+
+// toolResource serves a tool handler's structured answer as a resource. The
+// answer was framed and bounded by the handler's own reply, so the resource
+// carries nothing the tool would not.
+func toolResource(uri string, res *sdk.CallToolResult, out *Response, err error) (*sdk.ReadResourceResult, error) {
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		text := ""
+		if res != nil && len(res.Content) > 0 {
+			if tc, ok := res.Content[0].(*sdk.TextContent); ok {
+				text = tc.Text
+			}
+		}
+		return nil, fmt.Errorf("%s: %s", uri, text)
+	}
+	return resourceResult(uri, out, 0)
+}
+
+func (s *Server) readStatusResource(ctx context.Context, _ *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+	res, out, err := s.getProjectOverview(ctx, nil, emptyArgs{})
+	return toolResource(resourceStatus, res, out, err)
+}
+
+func (s *Server) readSymbolResource(ctx context.Context, req *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+	uri := req.Params.URI
+	name, err := url.PathUnescape(strings.TrimPrefix(uri, resourceSymbolPrefix))
+	if err != nil || name == "" {
+		return nil, sdk.ResourceNotFoundError(uri)
+	}
+	res, out, err := s.findSymbol(ctx, nil, symbolArgs{Name: name})
+	return toolResource(uri, res, out, err)
+}
+
+func (s *Server) readOutlineResource(ctx context.Context, req *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
+	uri := req.Params.URI
+	path, err := url.PathUnescape(strings.TrimPrefix(uri, resourceOutlinePrefix))
+	if err != nil || path == "" {
+		return nil, sdk.ResourceNotFoundError(uri)
+	}
+	res, out, err := s.getFileOutline(ctx, nil, fileOutlineArgs{Path: path})
+	return toolResource(uri, res, out, err)
+}
+
+// notifyRefreshed tells subscribers that a refresh re-indexed files: status
+// always, and each file's outline. Sent only to sessions that subscribed.
+func (s *Server) notifyRefreshed(ctx context.Context, files []string) {
+	if len(files) == 0 {
+		return
+	}
+	_ = s.sdk.ResourceUpdated(ctx, &sdk.ResourceUpdatedNotificationParams{URI: resourceStatus})
+	for _, f := range files {
+		_ = s.sdk.ResourceUpdated(ctx, &sdk.ResourceUpdatedNotificationParams{
+			URI: resourceOutlinePrefix + (&url.URL{Path: f}).EscapedPath(),
+		})
+	}
 }
 
 func (s *Server) readDenyListResource(ctx context.Context, _ *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
