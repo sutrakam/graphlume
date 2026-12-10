@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
@@ -45,6 +46,9 @@ type agentServerOptions struct {
 	FillDeps bool
 	// AllowEdits permits write modifications to source files on disk.
 	AllowEdits bool
+	// AuditGate receives the audit log's readiness check when the server
+	// opens it under audit.compliance; `serve` hands it to the HTTP handler.
+	AuditGate *auditGate
 	// ToolProfile narrows the tools to a subagent set (scout or analysis);
 	// see mcp.ToolProfileNames. Empty keeps the profile's tools.
 	ToolProfile string
@@ -239,6 +243,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 			cleanup()
 			return nil, nil, err
 		}
+		if cfg.AuditCompliance && opts.AuditGate != nil {
+			opts.AuditGate.set(w.Ready)
+		}
 		// Lines go through one writer goroutine that takes the lock once per
 		// burst; closing it writes what is queued and records the drops.
 		bw := auditfile.NewBatcher(w)
@@ -291,7 +298,33 @@ func auditOptions(cfg config.Config) auditfile.Options {
 		MaxBackups: cfg.AuditMaxBackups,
 		MaxAge:     time.Duration(cfg.AuditRetentionDays) * 24 * time.Hour,
 		Chain:      true,
+		Compliance: cfg.AuditCompliance,
 	}
+}
+
+// auditGate carries the audit writer's readiness check from the place that
+// opens the log to the HTTP handler, which exists later. Until the log is
+// opened under audit.compliance, Ready is nil.
+type auditGate struct {
+	mu    sync.Mutex
+	ready func() error
+}
+
+func (g *auditGate) set(f func() error) {
+	g.mu.Lock()
+	g.ready = f
+	g.mu.Unlock()
+}
+
+// Ready is nil when no compliance log is open or the log can be written.
+func (g *auditGate) Ready() error {
+	g.mu.Lock()
+	f := g.ready
+	g.mu.Unlock()
+	if f == nil {
+		return nil
+	}
+	return f()
 }
 
 // bindsReferences reports whether the index binds cross-file references for a

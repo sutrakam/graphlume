@@ -35,6 +35,15 @@ line, whose time is the line's `time`, and whose severity is INFO, WARN or ERROR
 from `outcome`. Every field is also an attribute named `graphlume.<field>`
 (integers as `intValue`, booleans as `boolValue`).
 
+## Compliance mode
+
+`audit.compliance: true` in the user config makes two promises. The log keeps
+rotated files at least 365 days: `audit.retention_days` below 365 is refused
+when the config is read (0, which keeps them all, is accepted). And `serve
+--http` fails closed: while the log cannot be written, every request except
+`/healthz` is answered 503 with `Retry-After`, so no answer goes out without
+its record.
+
 ## Field mapping
 
 | Field | Meaning | ECS | OCSF |

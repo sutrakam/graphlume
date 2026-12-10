@@ -49,6 +49,9 @@ const lockPollMax = 10 * time.Millisecond
 // backups sort by name in the order they were rotated.
 const backupStamp = "20060102T150405.000000000Z"
 
+// MinComplianceRetention is the shortest MaxAge a compliance log accepts.
+const MinComplianceRetention = 365 * 24 * time.Hour
+
 // ErrLockTimeout is returned by Write for a line dropped because another
 // process held the lock for longer than LockWait.
 var ErrLockTimeout = errors.New("audit log: the lock was busy; the line was dropped")
@@ -78,6 +81,10 @@ type Options struct {
 	// OTLP; see export_syslog.go and export_otlp.go). The log file stays
 	// the record: a sink that cannot deliver drops the line.
 	Sinks []Sink
+	// Compliance is the regulated mode: MaxAge below MinComplianceRetention
+	// is refused by Open, and the server answers 503 while Ready reports the
+	// log cannot be written, rather than answering without a record.
+	Compliance bool
 
 	// now is the clock, for tests. Nil means time.Now.
 	now func() time.Time
@@ -93,7 +100,8 @@ type Writer struct {
 	lockPath string
 	opts     Options
 	dropped  atomic.Uint64
-	recorded uint64 // drops already added to the .dropped file; guarded by mu
+	failedAt atomic.Int64 // unix nanos of the last failed write; 0 after a write succeeded
+	recorded uint64       // drops already added to the .dropped file; guarded by mu
 }
 
 // Open returns a writer for the log at path, creating its directory and the
@@ -101,6 +109,9 @@ type Writer struct {
 // reported now rather than lost one line at a time. Rotated files past the
 // limits are removed.
 func Open(path string, opts Options) (*Writer, error) {
+	if opts.Compliance && opts.MaxAge > 0 && opts.MaxAge < MinComplianceRetention {
+		return nil, fmt.Errorf("audit log: compliance keeps rotated files at least 365 days; a retention of %s is refused", opts.MaxAge)
+	}
 	if opts.LockWait <= 0 {
 		opts.LockWait = DefaultLockWait
 	}
@@ -157,10 +168,41 @@ func (w *Writer) Write(p []byte) (int, error) {
 	defer func() { _ = lock.Unlock() }()
 	w.recordDropped()
 	n, err := w.writeLocked(p)
+	w.noteWrite(err)
 	if err == nil {
 		w.emit(p)
 	}
 	return n, err
+}
+
+// Ready reports whether the log can take a line now: nil when it opens for
+// appending and no write failed in the last few seconds. A compliance server
+// answers 503 while it is not nil. It writes nothing and does not take the lock.
+func (w *Writer) Ready() error {
+	f, err := openLog(w.path)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("audit log %s: %w", w.path, err)
+	}
+	if at := w.failedAt.Load(); at != 0 && w.opts.now().Sub(time.Unix(0, at)) < failedHold {
+		return fmt.Errorf("audit log %s: a write failed %s ago", w.path, w.opts.now().Sub(time.Unix(0, at)).Round(time.Millisecond))
+	}
+	return nil
+}
+
+// failedHold is how long a failed write keeps Ready failing even when the log
+// opens again (a full disk opens fine and fails on write); after it the next
+// request probes afresh.
+const failedHold = 5 * time.Second
+
+func (w *Writer) noteWrite(err error) {
+	if err != nil {
+		w.failedAt.Store(w.opts.now().UnixNano())
+	} else {
+		w.failedAt.Store(0)
+	}
 }
 
 // emit hands written lines to the sinks.
@@ -198,6 +240,7 @@ func (w *Writer) WriteBatch(p []byte) (int, error) {
 		p = append([]byte{'\n'}, p...)
 	}
 	n, err := w.writeLocked(p)
+	w.noteWrite(err)
 	if err != nil {
 		w.dropped.Add(lines)
 	} else {

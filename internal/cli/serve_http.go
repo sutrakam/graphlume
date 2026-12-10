@@ -61,6 +61,10 @@ type httpServeOptions struct {
 	// Team, when set, replaces the single token with the named, scoped tokens
 	// of a tokens file. See serve_team.go.
 	Team *teamAccess
+
+	// AuditReady, when set, is asked before every request but the health
+	// probe; an error answers 503. serve sets it under audit.compliance.
+	AuditReady func() error
 }
 
 // checkListenAddr refuses to listen beyond this machine unless the caller
@@ -218,6 +222,29 @@ const healthPath = "/healthz"
 // run first; api is not used, because each token has a REST handler of its own
 // over the tools in its scope.
 func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, logger *slog.Logger) http.Handler {
+	return failClosedOnAudit(newHTTPHandlerBase(srv, api, opts, logger), opts.AuditReady)
+}
+
+// failClosedOnAudit answers 503 to everything but the health probe while ready
+// reports the audit log cannot be written (audit.compliance): no answer may go
+// out without its record. A nil ready passes everything through.
+func failClosedOnAudit(next http.Handler, ready func() error) http.Handler {
+	if ready == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != healthPath {
+			if err := ready(); err != nil {
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "audit log unavailable; refusing to answer without a record (audit.compliance)", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions, logger *slog.Logger) http.Handler {
 	allowed := map[string]bool{}
 	for _, h := range opts.AllowedHosts {
 		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
