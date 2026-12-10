@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
 )
@@ -261,4 +262,40 @@ func min3(a, b, c int) int {
 		m = c
 	}
 	return m
+}
+
+// NearNames returns up to limit distinct indexed names that plausibly were
+// meant by name (score at least SuggestionMinScore), best first, for an exact
+// lookup that found nothing. The work is held to deadline: when it runs out the
+// names found so far are returned with complete false, so a caller can say the
+// list may be short. These are spelling matches only; a name that resembles the
+// query is not evidence it is the one wanted.
+func (r *Registry) NearNames(ctx context.Context, runID int64, name string, limit int, deadline time.Duration) (names []string, complete bool, err error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	if deadline > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, deadline)
+		defer cancel()
+	}
+	hits, ferr := r.FuzzySymbols(ctx, runID, name, "", limit*3)
+	if ferr != nil {
+		if ctx.Err() != nil {
+			return nil, false, nil
+		}
+		return nil, false, ferr
+	}
+	seen := map[string]bool{}
+	for _, h := range hits {
+		if h.Score < SuggestionMinScore || seen[h.Name] || h.Name == name {
+			continue
+		}
+		seen[h.Name] = true
+		names = append(names, h.Name)
+		if len(names) == limit {
+			break
+		}
+	}
+	return names, ctx.Err() == nil, nil
 }

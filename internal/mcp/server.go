@@ -870,11 +870,44 @@ func (s *Server) guide(ctx context.Context, req *sdk.CallToolRequest, runID int6
 // same one and because a tool that grew its own wording would eventually grow
 // its own isError with it.
 func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, runID int64, status, name string) (*sdk.CallToolResult, *Response, error) {
+	notes := []string{
+		"The index has no definition under that exact name. Try search for a partial " +
+			"match, check the spelling, or confirm the file is indexed — generated, oversized " +
+			"and excluded files are not. Absence here is not proof the symbol does not exist.",
+	}
 	return s.guide(ctx, req, runID, status,
 		fmt.Sprintf("No symbol named %q in the index.", name),
-		"The index has no definition under that exact name. Try search for a partial "+
-			"match, check the spelling, or confirm the file is indexed — generated, oversized "+
-			"and excluded files are not. Absence here is not proof the symbol does not exist.")
+		append(notes, s.nearNameNote(ctx, runID, name))...)
+}
+
+// nearNameBudget bounds the look for near names: the answer is already a miss,
+// and a slow guess must not make it slower.
+const nearNameBudget = 100 * time.Millisecond
+
+// nearNameNote lists up to five indexed names spelled like name, ready to pass
+// back as name, and says they are spelling matches. Silence is also said: no
+// near name is no proof the symbol is absent, and a lookup that ran out of time
+// says its list may be short.
+func (s *Server) nearNameNote(ctx context.Context, runID int64, name string) string {
+	if s.deps.Registry == nil {
+		return "Near names were not looked up."
+	}
+	near, complete, err := s.deps.Registry.NearNames(ctx, runID, name, 5, nearNameBudget)
+	if err != nil {
+		return "Near names could not be looked up: " + err.Error()
+	}
+	if len(near) == 0 {
+		if !complete {
+			return "No near name was found before the lookup ran out of time. Absence of a suggestion is not proof the symbol does not exist."
+		}
+		return "No indexed name is spelled like that. Absence of a suggestion is not proof the symbol does not exist."
+	}
+	out := "Near names, matched by spelling only (not evidence one is what you meant), each ready to pass as name: " +
+		strings.Join(near, ", ") + "."
+	if !complete {
+		out += " The lookup ran out of time, so this list may be short."
+	}
+	return out
 }
 
 // reply packages a Response as an MCP result, bounded and framed.
