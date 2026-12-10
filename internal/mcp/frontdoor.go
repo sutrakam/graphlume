@@ -13,7 +13,7 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'compare', 'compat', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'pattern', 'flows', 'gates', 'flows_to', 'shape_check', 'api_impact', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'compare', 'compat', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'pack', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'pattern', 'flows', 'gates', 'flows_to', 'shape_check', 'api_impact', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
 
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', the session goal for 'handoff', or the snippet for 'pattern'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
@@ -36,7 +36,7 @@ type frontdoorArgs struct {
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum items to return."`
 	Offset         int      `json:"offset,omitempty" jsonschema:"Pagination offset."`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
-	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"Estimated token budget for 'context' (1000 to 64000, default 8000) or 'handoff' (100 to 20000, default 1500)."`
+	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"Estimated token budget for 'context' (1000 to 64000, default 8000) 'handoff' (100-20000, 1500) or 'pack' (200-20000, 4000)."`
 	HubDegreeLimit int      `json:"hub_degree_limit,omitempty" jsonschema:"Stop graph walks from expanding through symbols with more than this many edges (0 = off)."`
 	DryRun         bool     `json:"dry_run,omitempty" jsonschema:"If true, returns preview and diff without modifying files on disk."`
 	Via            string   `json:"via,omitempty" jsonschema:"Intermediate symbol for path searches."`
@@ -47,6 +47,9 @@ type frontdoorArgs struct {
 
 	Async bool   `json:"async,omitempty" jsonschema:"'index': run in the background, answer with a job id."`
 	Job   string `json:"job,omitempty" jsonschema:"'status': job id (default: latest)."`
+
+	Files   []string `json:"files,omitempty" jsonschema:"'pack': files to outline."`
+	Symbols []string `json:"symbols,omitempty" jsonschema:"'pack': symbols to include."`
 
 	Items []batchItem `json:"items,omitempty" jsonschema:"'batch': up to 8 read-only {action, args} items."`
 
@@ -61,7 +64,7 @@ type frontdoorArgs struct {
 // together.
 var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "writers", "impact", "tests",
-	"diff", "compress_diff", "changes", "compare", "compat", "implementations", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "outbound", "tables", "blindspots",
+	"diff", "compress_diff", "changes", "compare", "compat", "implementations", "overview", "query", "outline", "skeleton", "handoff", "pack", "endpoints", "outbound", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths", "flow_verdict", "traceback",
 	"mentions", "history", "projects", "estate", "pattern", "flows", "gates", "flows_to", "shape_check", "api_impact", "index", "status", "batch",
 }
@@ -406,6 +409,9 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		return s.runSkeleton(ctx, req, skeletonArgs{
 			Path: args.Path,
 		})
+
+	case "pack":
+		return s.packAction(ctx, req, packArgs{Task: args.Query, Files: args.Files, Symbols: args.Symbols, Budget: args.MaxTokens})
 
 	case "handoff":
 		if s.deps.Graph == nil {
