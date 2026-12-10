@@ -120,7 +120,7 @@ func (r *Registry) EnsureFileCallers(ctx context.Context, runID int64) (int, err
 		for _, id := range need[:n] {
 			args = append(args, id)
 		}
-		res, err := r.db.Writer().ExecContext(ctx, insertFileCallerSQL+`
+		res, err := r.db.ExecWrite(ctx, insertFileCallerSQL+`
 			SELECT f.index_run_id, f.id, 'file', '(top level of ' || f.path || ')', f.path || ':(top level of ' || f.path || ')',
 			       1, 0, 1, 0, '', '', 0, 'high', 'source_code'
 			  FROM files f WHERE f.index_run_id = ? AND f.id IN (?`+strings.Repeat(",?", n-1)+`)
@@ -138,7 +138,7 @@ func (r *Registry) EnsureFileCallers(ctx context.Context, runID int64) (int, err
 // FileCaller returns the synthetic caller of one file, creating it when the
 // file has none.
 func (r *Registry) FileCaller(ctx context.Context, runID, fileID int64, path string) (int64, error) {
-	if _, err := r.db.Writer().ExecContext(ctx, insertFileCallerSQL+`
+	if _, err := r.db.ExecWrite(ctx, insertFileCallerSQL+`
 		VALUES (?, ?, 'file', ?, ?, 1, 0, 1, 0, '', '', 0, 'high', 'source_code')`,
 		runID, fileID, FileCallerName(path), FileCallerFQN(path)); err != nil {
 		return 0, fmt.Errorf("registry: create file caller of %s: %w", path, err)
@@ -160,7 +160,7 @@ func (r *Registry) FileCaller(ctx context.Context, runID, fileID int64, path str
 // at, and returns how many went. A file can have code outside its definitions
 // whose references all stayed unbound; its caller would be an unused row.
 func (r *Registry) PruneFileCallers(ctx context.Context, runID int64) (int, error) {
-	res, err := r.db.Writer().ExecContext(ctx, `
+	res, err := r.db.ExecWrite(ctx, `
 		DELETE FROM symbols
 		 WHERE index_run_id = ? AND kind = 'file'
 		   AND NOT EXISTS (SELECT 1 FROM edges_v e WHERE e.src_id = symbols.id)
@@ -182,7 +182,7 @@ func (r *Registry) PruneFileCallersIn(ctx context.Context, runID int64, paths []
 	if err != nil {
 		return 0, err
 	}
-	res, err := r.db.Writer().ExecContext(ctx, `
+	res, err := r.db.ExecWrite(ctx, `
 		DELETE FROM symbols
 		 WHERE index_run_id = ?1 AND kind = 'file'
 		   AND file_id IN (SELECT id FROM files WHERE index_run_id = ?1 AND path IN (SELECT value FROM json_each(?2)))

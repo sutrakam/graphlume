@@ -14,14 +14,26 @@ type PendingChange struct {
 }
 
 // SetPendingChanges replaces the run's pending set with changes, and records
-// how many there are as the pass's total (PendingProgress).
+// how many there are as the pass's total (PendingProgress). With no changes
+// it clears both the set and the total.
 func (r *Registry) SetPendingChanges(ctx context.Context, runID int64, changes []PendingChange) error {
+	return r.SetPendingChangesOf(ctx, runID, changes, len(changes))
+}
+
+// SetPendingChangesOf is SetPendingChanges for a pass that set out to apply
+// total changed files and has some applied already: changes are the ones
+// left, and progress keeps reading "done of total".
+func (r *Registry) SetPendingChangesOf(ctx context.Context, runID int64, changes []PendingChange, total int) error {
+	total = max(total, len(changes))
 	if len(changes) == 0 {
-		n, err := r.PendingChangeCount(ctx, runID)
-		if err != nil {
-			return err
+		var n, was int
+		if err := r.db.QueryRowContext(ctx, `
+			SELECT (SELECT COUNT(*) FROM pending_changes WHERE index_run_id = ?),
+			       COALESCE((SELECT pending_total FROM index_runs WHERE id = ?), 0)`,
+			runID, runID).Scan(&n, &was); err != nil {
+			return fmt.Errorf("registry: set pending changes: %w", err)
 		}
-		if n == 0 {
+		if n == 0 && was == 0 {
 			return nil
 		}
 	}
@@ -42,7 +54,7 @@ func (r *Registry) SetPendingChanges(ctx context.Context, runID int64, changes [
 			return fmt.Errorf("registry: set pending changes: %w", err)
 		}
 	}
-	if _, err := st.exec(ctx, `UPDATE index_runs SET pending_total = ? WHERE id = ?`, len(changes), runID); err != nil {
+	if _, err := st.exec(ctx, `UPDATE index_runs SET pending_total = ? WHERE id = ?`, total, runID); err != nil {
 		return fmt.Errorf("registry: set pending changes: %w", err)
 	}
 	return tx.Commit()

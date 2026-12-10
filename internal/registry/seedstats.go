@@ -167,7 +167,7 @@ func (r *Registry) SeedPlannerStats(ctx context.Context, expectedFiles int) erro
 	// connection does the write-path lookups, so it reloads now (ANALYZE on a
 	// table with no index leaves the seeded rows alone); the reader pool
 	// reloads as its idle connections are replaced (see Analyze).
-	if _, err := r.db.Writer().ExecContext(ctx, `ANALYZE sqlite_schema`); err != nil {
+	if _, err := r.db.ExecWrite(ctx, `ANALYZE sqlite_schema`); err != nil {
 		return fmt.Errorf("registry: seed stats: reload: %w", err)
 	}
 	// An in-memory store lives only while a connection is open, so it is not

@@ -223,7 +223,7 @@ func stampIndexFile(ctx stdctx.Context, path string) error {
 		_ = db.Close()
 		return err
 	}
-	_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = db.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	return db.Close()
 }
 
@@ -238,7 +238,7 @@ func clearIndexStamp(ctx stdctx.Context, path string) error {
 		_ = db.Close()
 		return err
 	}
-	_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = db.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	return db.Close()
 }
 
@@ -276,6 +276,6 @@ func checkpointForBackup(ctx stdctx.Context, path string) {
 	}
 	// On the writer connection: a checkpoint takes the write lock, and the
 	// reader pool is for reads.
-	_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = db.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	_ = db.Close()
 }

@@ -95,7 +95,7 @@ func (s *Store) seedFrom(ctx context.Context, src, dst string) (err error) {
 		err = store.WriteStamp(ctx, db.DB, key)
 	}
 	if err == nil {
-		_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+		_, _ = db.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	}
 	if cerr := db.Close(); err == nil {
 		err = cerr

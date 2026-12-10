@@ -130,7 +130,7 @@ func (r *Registry) RestatFiles(ctx context.Context, runID int64, stats []FileSta
 // Call it only after a pass succeeds. A pass that stopped part-way has not
 // looked at every file, and moving the anchor would say that it had.
 func (r *Registry) MarkUpdated(ctx context.Context, runID, passStartedUnix int64) error {
-	res, err := r.db.Writer().ExecContext(ctx,
+	res, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET started_unix = ?, finished_unix = ? WHERE id = ? AND committed = 1`,
 		passStartedUnix, r.now(), runID)
 	if err != nil {
@@ -149,7 +149,7 @@ func (r *Registry) MarkUpdated(ctx context.Context, runID, passStartedUnix int64
 // what the run held before. A canceled context still marks it: whatever the
 // pass wrote before stopping is in the run.
 func (r *Registry) MarkMutated(ctx context.Context, runID int64) {
-	_, _ = r.db.Writer().ExecContext(context.WithoutCancel(ctx), `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID)
+	_, _ = r.db.ExecWrite(context.WithoutCancel(ctx), `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID)
 }
 
 // BeginPass opens one write transaction that the registry's writes under the

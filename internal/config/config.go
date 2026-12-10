@@ -235,7 +235,9 @@ type RepoConfig struct {
 		//
 		// SAFE IN UNTRUSTED CONFIG: either way the index ends the same; they
 		// decide only whether a pass commits once or in steps, and a pass
-		// over twice the budget commits and goes on in steps.
+		// over twice the budget commits and goes on in steps. Both are
+		// capped (MaxAtomicPassFiles, MaxAtomicPassBudget), so a checked-in
+		// value cannot hold the write lock and the WAL past those bounds.
 		AtomicPassFiles  *int   `yaml:"atomic_pass_files"`
 		AtomicPassBudget string `yaml:"atomic_pass_budget"`
 	} `yaml:"index"`
@@ -987,8 +989,18 @@ const (
 	DefaultAtomicPassBudget = 2 * time.Second
 )
 
+// MaxAtomicPassFiles and MaxAtomicPassBudget cap index.atomic_pass_files and
+// index.atomic_pass_budget: a larger value is read as the cap. They bound how
+// long one pass holds the write lock, which writers in other processes wait
+// on, and keeps the WAL from being reset.
+const (
+	MaxAtomicPassFiles  = 1000
+	MaxAtomicPassBudget = 10 * time.Second
+)
+
 // AtomicPassBudgetDuration is index.atomic_pass_budget: DefaultAtomicPassBudget
-// when unset, or when Validate would refuse the value.
+// when unset, or when Validate would refuse the value, and at most
+// MaxAtomicPassBudget.
 func (c Config) AtomicPassBudgetDuration() time.Duration {
 	if c.AtomicPassBudget == "" {
 		return DefaultAtomicPassBudget
@@ -997,7 +1009,7 @@ func (c Config) AtomicPassBudgetDuration() time.Duration {
 	if err != nil || d <= 0 {
 		return DefaultAtomicPassBudget
 	}
-	return d
+	return min(d, MaxAtomicPassBudget)
 }
 
 // UIIdleExitDuration is how long the hub may serve with no request before it
@@ -1533,7 +1545,7 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 		cfg.IncrementalEngine = rc.Index.IncrementalEngine
 	}
 	if rc.Index.AtomicPassFiles != nil {
-		cfg.AtomicPassFiles = *rc.Index.AtomicPassFiles
+		cfg.AtomicPassFiles = min(*rc.Index.AtomicPassFiles, MaxAtomicPassFiles)
 	}
 	if s := strings.TrimSpace(rc.Index.AtomicPassBudget); s != "" {
 		cfg.AtomicPassBudget = s

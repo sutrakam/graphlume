@@ -887,12 +887,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		if note := s.enrichmentNote(); note != "" {
 			r.Notes = append(r.Notes, note)
 		}
-		if note, clause := s.pendingNote(ctx, r.IndexRevision, r.Items); note != "" {
+		if note, clause, progress := s.pendingNote(ctx, r.IndexRevision, r.Items); note != "" {
 			r.Notes = append(r.Notes, note)
 			r.pendingClause = clause
-			if p, err := s.deps.Registry.PendingProgress(ctx, r.IndexRevision); err == nil {
-				r.IndexUpdating = p.String()
-			}
+			r.IndexUpdating = progress
 		}
 		if note, clause := s.captureNote(ctx, r.IndexRevision, r.captureReads); note != "" {
 			r.Notes = append(r.Notes, note)
@@ -1130,16 +1128,17 @@ func (s *Server) enrichmentNote() string {
 		"an edge below exact here may become exact, or be withdrawn, soon.%s", done, total, where)
 }
 
-// pendingNote says, while an incremental pass is part way, that the index mixes updated files with files not applied yet, and (clause) names this answer's files among the latter.
-func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (note, clause string) {
+// pendingNote says, while an incremental pass is part way, that the index mixes updated files with files not applied yet, (clause) names this answer's files among the latter, and progress is the "index updating: N of M files" header.
+func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (note, clause, progress string) {
 	n, err := s.deps.Registry.PendingChangeCount(ctx, runID)
 	if err != nil || n == 0 {
-		return "", ""
+		return "", "", ""
 	}
 	note = fmt.Sprintf("An update of the index is part way through: %d changed file(s) are not applied yet, "+
 		"so files already updated sit beside files that still describe their earlier text. Ask again when it finishes.", n)
 	if p, err := s.deps.Registry.PendingProgress(ctx, runID); err == nil && p.String() != "" {
-		note = p.String() + ". " + note
+		progress = p.String()
+		note = progress + ". " + note
 	}
 	seen := map[string]bool{}
 	var paths []string
@@ -1150,11 +1149,11 @@ func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (no
 		}
 	}
 	if len(paths) == 0 {
-		return note, ""
+		return note, "", progress
 	}
 	pending, err := s.deps.Registry.PendingAmong(ctx, runID, paths)
 	if err != nil || len(pending) == 0 {
-		return note, ""
+		return note, "", progress
 	}
 	shown := pending
 	if len(shown) > 3 {
@@ -1169,7 +1168,7 @@ func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (no
 	} else {
 		clause += " are part of an update not yet applied, so what is shown for them may describe their earlier text"
 	}
-	return note, clause
+	return note, clause, progress
 }
 
 // projectArg is the optional argument every tool takes to name which of the

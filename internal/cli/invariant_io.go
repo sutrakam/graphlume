@@ -89,7 +89,7 @@ func carryIntoCandidate(ctx stdctx.Context, dbPath, candidate string) (int, erro
 		return 0, fmt.Errorf("carry the invariants into the new index: %w", err)
 	}
 	// Fold the log into the file: installIndex renames the file alone.
-	_, _ = dst.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = dst.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	if err := dst.Close(); err != nil {
 		return 0, err
 	}

@@ -195,6 +195,9 @@ func TestAtomicPassOverrunFallsBackToSlices(t *testing.T) {
 	if n, err := h.reg.PendingChangeCount(ctx, h.runID); err != nil || n != 3 {
 		t.Fatalf("pending after the overrun = %d (%v), want 3", n, err)
 	}
+	if p, err := h.reg.PendingProgress(ctx, h.runID); err != nil || p.String() != "index updating: 1 of 4 files" {
+		t.Fatalf("progress after the overrun = %q (%v), want the pass's own total kept", p.String(), err)
+	}
 	if hookErr != nil {
 		t.Fatalf("a writer waiting during the pass failed: %v", hookErr)
 	}
@@ -283,4 +286,29 @@ func touchRun(ctx context.Context, db *store.DB, runID int64) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// TestAtomicPassStepsWithoutBatch: with no batch size (the edit refresher,
+// plain index) an atomic pass still runs in steps of atomicStepFiles, so the
+// overrun check between steps bounds how long it holds the writer.
+func TestAtomicPassStepsWithoutBatch(t *testing.T) {
+	defer func(n int) { atomicStepFiles = n }(atomicStepFiles)
+	atomicStepFiles = 2
+	ctx := context.Background()
+	h := atomicFixture(t)
+	steps := 0
+	stats, err := Refresh(ctx, h.reg, h.runID, h.walker, RefreshOptions{
+		RunningAs: harnessBuild, Batch: 0, ResolveCap: 1, BacklogDir: t.TempDir(),
+		Atomic: AtomicPass{Files: 200, Budget: time.Minute, LockHeld: lockHeld,
+			stepped: func() { steps++ }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Remaining != 0 {
+		t.Fatalf("Remaining = %d, want 0", stats.Remaining)
+	}
+	if steps != 2 {
+		t.Fatalf("steps = %d, want 2: four files in steps of two", steps)
+	}
 }

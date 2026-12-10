@@ -159,7 +159,7 @@ func BuildSynthetic(tb testing.TB, spec SyntheticSpec) (capability.Deps, int64, 
 	// store is reclaimed when the test binary exits; an on-disk one's file is
 	// the caller's to remove (see Path).
 
-	res, err := db.Writer().ExecContext(ctx,
+	res, err := db.ExecWrite(ctx,
 		`INSERT INTO index_runs (status, committed, started_unix) VALUES ('ready', 1, 0)`)
 	if err != nil {
 		tb.Fatalf("insert run: %v", err)
@@ -415,7 +415,7 @@ func seedEntries(tb testing.TB, db *store.DB, runID int64, spec SyntheticSpec, p
 func dropEdgeIndexes(tb testing.TB, db *store.DB) {
 	tb.Helper()
 	for _, name := range []string{"idx_edges_src", "idx_edges_dst"} {
-		if _, err := db.Writer().ExecContext(context.Background(), "DROP INDEX "+name); err != nil {
+		if _, err := db.ExecWrite(context.Background(), "DROP INDEX "+name); err != nil {
 			tb.Fatalf("drop %s: %v", name, err)
 		}
 	}
@@ -429,7 +429,7 @@ func createEdgeIndexes(tb testing.TB, db *store.DB) {
 		`CREATE INDEX idx_edges_src ON edges (src_id, kind_id, index_run_id)`,
 		`CREATE INDEX idx_edges_dst ON edges (dst_id, kind_id, index_run_id)`,
 	} {
-		if _, err := db.Writer().ExecContext(context.Background(), s); err != nil {
+		if _, err := db.ExecWrite(context.Background(), s); err != nil {
 			tb.Fatalf("create index: %v", err)
 		}
 	}
@@ -484,7 +484,7 @@ func seedText(tb testing.TB, db *store.DB, spec SyntheticSpec, paths []string, f
 			fmt.Fprintf(&b, "func sym%d() { x := sym%d(sym%d); return sym%d(x) }\n", n, n+1, n+2, (n*13)%spec.Symbols+1)
 		}
 		text := b.String()
-		r, err := db.Writer().ExecContext(ctx, `INSERT INTO files_fts (path, content, expanded) VALUES (?,?,?)`, paths[i], text, text)
+		r, err := db.ExecWrite(ctx, `INSERT INTO files_fts (path, content, expanded) VALUES (?,?,?)`, paths[i], text, text)
 		if err != nil {
 			tb.Fatalf("index text of %s: %v", paths[i], err)
 		}
@@ -492,11 +492,11 @@ func seedText(tb testing.TB, db *store.DB, spec SyntheticSpec, paths []string, f
 		if err != nil {
 			tb.Fatalf("fts rowid: %v", err)
 		}
-		if _, err := db.Writer().ExecContext(ctx, `INSERT INTO files_fts_map (fts_rowid, file_id) VALUES (?,?)`, rowid, fileIDs[paths[i]]); err != nil {
+		if _, err := db.ExecWrite(ctx, `INSERT INTO files_fts_map (fts_rowid, file_id) VALUES (?,?)`, rowid, fileIDs[paths[i]]); err != nil {
 			tb.Fatalf("map text of %s: %v", paths[i], err)
 		}
 		z, n, sum := store.EncodeFileBlob(text)
-		if _, err := db.Writer().ExecContext(ctx, `INSERT INTO file_blobs (file_id, zstd, raw_len, sha256) VALUES (?,?,?,?)`,
+		if _, err := db.ExecWrite(ctx, `INSERT INTO file_blobs (file_id, zstd, raw_len, sha256) VALUES (?,?,?,?)`,
 			fileIDs[paths[i]], z, n, sum); err != nil {
 			tb.Fatalf("store text of %s: %v", paths[i], err)
 		}

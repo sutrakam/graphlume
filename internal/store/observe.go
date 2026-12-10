@@ -215,7 +215,7 @@ func callerFrame() (site, file string) {
 			strings.HasPrefix(fn, "runtime.") ||
 			strings.HasPrefix(fn, storePkg+"(*observed") || strings.HasPrefix(fn, storePkg+"(*observer)") ||
 			strings.HasPrefix(fn, storePkg+"(*pass") || strings.HasPrefix(fn, storePkg+"(*savepointTx)") ||
-			strings.HasPrefix(fn, storePkg+"callerSite") || fn == storePkg+"(*DB).BeginWrite"
+			strings.HasPrefix(fn, storePkg+"callerSite") || writeEntry(fn)
 		if !skip && fn != "" {
 			return shortFunc(fn), f.File
 		}
@@ -223,6 +223,17 @@ func callerFrame() (site, file string) {
 			return "unknown", ""
 		}
 	}
+}
+
+// writeEntry reports whether fn is one of the store's own write entry points
+// (or a closure of one), which callerFrame looks past to their caller.
+func writeEntry(fn string) bool {
+	for _, m := range []string{"BeginWrite", "ExecWrite", "ScanWrite", "outsidePass"} {
+		if fn == storePkg+"(*DB)."+m || strings.HasPrefix(fn, storePkg+"(*DB)."+m+".") {
+			return true
+		}
+	}
+	return false
 }
 
 func shortFunc(fn string) string {

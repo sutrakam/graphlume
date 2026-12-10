@@ -196,7 +196,7 @@ func (s *Server) indexStateFor(ctx context.Context, runID int64) indexState {
 	if note := s.enrichmentNote(); note != "" {
 		st.notes = append(st.notes, note)
 	}
-	if note, _ := s.pendingNote(ctx, runID, nil); note != "" {
+	if note, _, _ := s.pendingNote(ctx, runID, nil); note != "" {
 		st.notes = append(st.notes, note)
 		st.lead = leadIncomplete + " — an update of the index is part way through, so some of what is counted here describes files' earlier text. "
 	}

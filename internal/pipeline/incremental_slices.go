@@ -61,13 +61,15 @@ func incrementalInSlices(
 		}
 		return s, reg.SetPendingChanges(ctx, runID, nil)
 	}
-	return incrementalSliced(ctx, reg, runID, walker, work, touched, opts, batch, budget, time.Now(), false)
+	return incrementalSliced(ctx, reg, runID, walker, work, touched, opts, batch, budget, time.Now(), false, len(work))
 }
 
 // incrementalSliced is the sliced pass over work: steps of batch files, each
 // committed, until budget has passed since began or ShouldYield says so. A
 // pass may stop before its first step only when an earlier part of it
-// already applied files (yieldFirst).
+// already applied files (yieldFirst). total is how many changed files the
+// whole pass set out to apply, work being what is left of them, so progress
+// reads "done of total" across an atomic pass that overran.
 func incrementalSliced(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -79,11 +81,12 @@ func incrementalSliced(
 	budget time.Duration,
 	began time.Time,
 	yieldFirst bool,
+	passTotal int,
 ) (IncrementalStats, error) {
 	if batch <= 0 {
 		batch = len(work)
 	}
-	if err := reg.SetPendingChanges(ctx, runID, pendingOf(work)); err != nil {
+	if err := reg.SetPendingChangesOf(ctx, runID, pendingOf(work), passTotal); err != nil {
 		return IncrementalStats{}, err
 	}
 	var total IncrementalStats
@@ -148,6 +151,10 @@ type AtomicPass struct {
 // default limit, estimate the default 2 s.
 const atomicPerFile = 10 * time.Millisecond
 
+// atomicStepFiles is the step of an atomic pass given no batch size: small
+// enough that a pass past twice its budget is caught within a step or so.
+var atomicStepFiles = 24
+
 // fits reports whether a pass over work changed files qualifies.
 func (a AtomicPass) fits(work int) bool {
 	if a.Files <= 0 || a.Budget <= 0 || work == 0 || work > a.Files {
@@ -177,7 +184,7 @@ func incrementalAtomic(
 	wall := time.Now()
 	pctx, pass, err := reg.BeginPass(ctx)
 	if errors.Is(err, store.ErrNoWritePass) {
-		return incrementalSliced(ctx, reg, runID, walker, work, touched, opts, batch, budget, wall, false)
+		return incrementalSliced(ctx, reg, runID, walker, work, touched, opts, batch, budget, wall, false, len(work))
 	}
 	if err != nil {
 		return IncrementalStats{}, err
@@ -189,7 +196,9 @@ func incrementalAtomic(
 	began := now()
 	step := batch
 	if step <= 0 {
-		step = len(work)
+		// One step for the whole pass would leave the overrun check below
+		// nothing to check between.
+		step = atomicStepFiles
 	}
 	// The pending set is written inside the transaction, so no reader sees
 	// it unless the pass overruns and commits part way.
@@ -230,7 +239,7 @@ func incrementalAtomic(
 	if done == len(work) {
 		return total, nil
 	}
-	rest, err := incrementalSliced(ctx, reg, runID, walker, work[done:], touched, opts, batch, budget, wall, true)
+	rest, err := incrementalSliced(ctx, reg, runID, walker, work[done:], touched, opts, batch, budget, wall, true, len(work))
 	total.add(rest)
 	total.Remaining = rest.Remaining
 	return total, err

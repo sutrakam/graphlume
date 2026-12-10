@@ -90,20 +90,13 @@ func (d *DB) Path() string { return d.path }
 // joins it as a savepoint; any other call waits for the pass to end, up to
 // the busy timeout, and then fails with ErrPassBusy.
 func (d *DB) BeginWrite(ctx context.Context) (*sql.Tx, error) {
-	if d.hub == nil {
-		return d.Writer().BeginTx(ctx, nil)
-	}
-	deadline := time.Now().Add(time.Duration(d.busyMillis) * time.Millisecond)
-	for {
-		if err := d.hub.wait(ctx, deadline); err != nil {
-			return nil, err
-		}
-		tx, err := d.Writer().BeginTx(ctx, nil)
-		if errors.Is(err, errPassHeld) {
-			continue
-		}
-		return tx, err
-	}
+	var tx *sql.Tx
+	err := d.outsidePass(ctx, func() error {
+		var err error
+		tx, err = d.Writer().BeginTx(ctx, nil)
+		return err
+	})
+	return tx, err
 }
 
 // writers maps the reader pool of each open store that has a separate writer
@@ -139,7 +132,7 @@ const DefaultAutocheckpointPages = 1000
 // (the one connection of the writer pool, which is never recycled, so the
 // setting stays with it until set again). 0 turns automatic checkpoints off.
 func (d *DB) SetWriterAutocheckpoint(ctx context.Context, pages int) error {
-	_, err := d.Writer().ExecContext(ctx, "PRAGMA wal_autocheckpoint = "+itoa(pages))
+	_, err := d.ExecWrite(ctx, "PRAGMA wal_autocheckpoint = "+itoa(pages))
 	if err == nil {
 		d.autocheckpointOff.Store(pages == 0)
 	}

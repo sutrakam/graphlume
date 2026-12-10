@@ -157,3 +157,87 @@ func TestWritePassNeedsSeparateWriter(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNoWritePass", err)
 	}
 }
+
+// TestWritePassDoesNotAbsorbOtherWrites: a write on the writer pool without
+// the pass's context is never run inside the pass. Straight on the pool it is
+// refused; through ExecWrite it waits for the pass and then commits on its
+// own, so a pass that rolls back does not take it along.
+func TestWritePassDoesNotAbsorbOtherWrites(t *testing.T) {
+	ctx := context.Background()
+	db, _ := passStore(t, 5*time.Second)
+	pctx, pass, err := db.BeginPass(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Writer().ExecContext(ctx, `INSERT INTO t (v) VALUES (1)`); !errors.Is(err, errPassHeld) {
+		t.Fatalf("a write outside the pass straight on the writer: err = %v, want errPassHeld", err)
+	}
+	if err := db.Writer().QueryRowContext(ctx, `SELECT COUNT(*) FROM t`).Scan(new(int)); !errors.Is(err, errPassHeld) {
+		t.Fatalf("a read outside the pass straight on the writer: err = %v, want errPassHeld", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := db.ExecWrite(ctx, `INSERT INTO t (v) VALUES (2)`)
+		done <- err
+	}()
+	if err := insertRow(pctx, db, 3, true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("ExecWrite returned during the pass (err = %v); it must wait", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := pass.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("ExecWrite after the pass: %v", err)
+	}
+	var vs []int
+	rows, err := db.QueryContext(ctx, `SELECT v FROM t ORDER BY v`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var v int
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		vs = append(vs, v)
+	}
+	if len(vs) != 1 || vs[0] != 2 {
+		t.Fatalf("rows = %v, want [2]: the pass's row rolled back, the other write kept", vs)
+	}
+}
+
+// TestWritePassLeavesTheGuardFree: an open pass does not hold the WAL
+// guard, so Close is not held up by it and a checkpoint asked for inside the
+// pass fails at once instead of waiting on the pass itself.
+func TestWritePassLeavesTheGuardFree(t *testing.T) {
+	ctx := context.Background()
+	db, _ := passStore(t, 0)
+	pctx, pass, err := db.BeginPass(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pass.Rollback(ctx) }()
+	got := make(chan error, 1)
+	go func() { got <- db.CheckpointPassive(pctx) }()
+	select {
+	case err := <-got:
+		if err == nil {
+			t.Fatal("a checkpoint inside the pass reported success")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a checkpoint inside the pass is still waiting")
+	}
+	stopped := make(chan struct{})
+	go func() { db.guard.stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stopping the WAL guard waits for the open pass")
+	}
+}

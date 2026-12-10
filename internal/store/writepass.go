@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -64,12 +65,11 @@ func passOf(ctx context.Context) *WritePass {
 
 // WritePass is an open write pass; see BeginPass.
 type WritePass struct {
-	d       *DB
-	wc      *passConn // the writer connection the pass began on
-	live    atomic.Bool
-	done    chan struct{}
-	release func() // the WAL guard's hold
-	once    sync.Once
+	d    *DB
+	wc   *passConn // the writer connection the pass began on
+	live atomic.Bool
+	done chan struct{}
+	once sync.Once
 }
 
 // passHub is a store's write-pass state, shared by its two pools.
@@ -142,8 +142,9 @@ func (d *DB) BeginPass(ctx context.Context) (context.Context, *WritePass, error)
 	if err := d.hub.claim(ctx, p, time.Now().Add(time.Duration(d.busyMillis)*time.Millisecond)); err != nil {
 		return ctx, nil, err
 	}
-	// The guard's RESTART checkpoint cannot run inside the transaction.
-	p.release = d.guard.exclusive()
+	// The WAL guard skips its RESTART checkpoint while a pass is open (it
+	// cannot run inside the transaction), so the pass holds no guard lock:
+	// Close, and a checkpoint asked for inside the pass, never wait on it.
 	err := d.onWriterConn(ctx, func(c *passConn) error { return c.beginPass(ctx, p) })
 	if err != nil {
 		p.finish()
@@ -203,23 +204,69 @@ func (p *WritePass) finish() {
 		}
 		p.d.hub.mu.Unlock()
 		close(p.done)
-		if p.release != nil {
-			p.release()
-		}
 	})
 }
 
 // CheckpointPassive runs wal_checkpoint(PASSIVE) on the writer connection:
 // it copies what no reader still needs back into the database file and
-// waits for no one, so the log stays bounded after a pass. Call it outside
-// a write pass.
+// waits for no one, so the log stays bounded after a pass. Inside a write
+// pass it fails at once (a checkpoint cannot run in a transaction); another
+// pass of this process it waits for, as ExecWrite does.
 func (d *DB) CheckpointPassive(ctx context.Context) error {
 	if d.path == "" {
 		return nil
 	}
+	if passOf(ctx) != nil {
+		return errInPass
+	}
 	defer d.guard.exclusive()()
 	var busy, logPages, done int
-	return d.Writer().QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logPages, &done)
+	return d.ScanWrite(ctx, "PRAGMA wal_checkpoint(PASSIVE)", nil, &busy, &logPages, &done)
+}
+
+// errInPass is a checkpoint asked for inside a write pass.
+var errInPass = errors.New("store: a WAL checkpoint cannot run inside a write pass")
+
+// outsidePass runs fn, a use of the writer pool that is not part of a pass
+// (ctx carries none, or another store's), once no pass of this store is open:
+// it waits for an open pass to end, up to the busy timeout, and runs fn again
+// when a pass began in between and the writer connection refused it
+// (errPassHeld).
+func (d *DB) outsidePass(ctx context.Context, fn func() error) error {
+	if d.hub == nil {
+		return fn()
+	}
+	deadline := time.Now().Add(time.Duration(d.busyMillis) * time.Millisecond)
+	for {
+		if err := d.hub.wait(ctx, deadline); err != nil {
+			return err
+		}
+		if err := fn(); !errors.Is(err, errPassHeld) {
+			return err
+		}
+	}
+}
+
+// ExecWrite runs a statement on the writer connection. Under a pass's
+// context it joins the pass; otherwise it waits for an open pass of this
+// process to end, as BeginWrite does, and is never run inside it. Use it
+// rather than Writer().ExecContext, which a pass refuses with an error.
+func (d *DB) ExecWrite(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	var res sql.Result
+	err := d.outsidePass(ctx, func() error {
+		var err error
+		res, err = d.Writer().ExecContext(ctx, query, args...)
+		return err
+	})
+	return res, err
+}
+
+// ScanWrite runs a one-row query on the writer connection and scans it into
+// dest, waiting for an open pass as ExecWrite does.
+func (d *DB) ScanWrite(ctx context.Context, query string, args []any, dest ...any) error {
+	return d.outsidePass(ctx, func() error {
+		return d.Writer().QueryRowContext(ctx, query, args...).Scan(dest...)
+	})
 }
 
 // connector wraps a pool's connections for write passes: the writer's, which
@@ -346,6 +393,9 @@ func (c *passConn) PrepareContext(ctx context.Context, query string) (driver.Stm
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.refuse(ctx); err != nil {
+		return nil, err
+	}
 	s, err := p.PrepareContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -403,7 +453,20 @@ func (c *passConn) ExecContext(ctx context.Context, query string, args []driver.
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.refuse(ctx); err != nil {
+		return nil, err
+	}
 	return e.ExecContext(ctx, query, args)
+}
+
+// refuse is errPassHeld for a statement on the writer, outside the pass open
+// on it: run there it would join the pass's transaction, and be lost with it
+// on a rollback. Callers wait and retry (DB.ExecWrite, DB.BeginWrite). Hold mu.
+func (c *passConn) refuse(ctx context.Context) error {
+	if c.writer && c.pass != nil && passOf(ctx) != c.pass {
+		return errPassHeld
+	}
+	return nil
 }
 
 func (c *passConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
@@ -416,6 +479,9 @@ func (c *passConn) QueryContext(ctx context.Context, query string, args []driver
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.refuse(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := q.QueryContext(ctx, query, args)
 	if err != nil {
 		return nil, err

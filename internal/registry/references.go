@@ -234,7 +234,7 @@ func (r *Registry) EachFilePageWithRefs(ctx context.Context, runID int64, fn fun
 	// indexes written before that fix still contain it, and they are the ones
 	// that most need it — the damage is invisible until someone notices an
 	// edge that should exist and does not.
-	if _, err := r.db.Writer().ExecContext(ctx, `
+	if _, err := r.db.ExecWrite(ctx, `
 		UPDATE symbol_references INDEXED BY idx_refs_bound_sites
 		   SET resolution = 'pending'
 		 WHERE index_run_id = ?
