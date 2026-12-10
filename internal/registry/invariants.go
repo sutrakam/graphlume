@@ -50,9 +50,13 @@ type Invariant struct {
 	ApprovedBy      string `json:"approved_by,omitempty"`
 	SourceCommit    string `json:"source_commit,omitempty"`
 	AnchoredASTHash string `json:"anchored_ast_hash,omitempty"`
-	CreatedAt       int64  `json:"created_at"`
-	UpdatedAt       int64  `json:"updated_at"`
-	ApprovedAt      int64  `json:"approved_at,omitempty"`
+	// AnchorQuote is a short excerpt of the anchored code with the symbol's
+	// name masked; AnchorGrade is exact, moved or stale after the last update.
+	AnchorQuote string `json:"anchor_quote,omitempty"`
+	AnchorGrade string `json:"anchor_grade,omitempty"`
+	CreatedAt   int64  `json:"created_at"`
+	UpdatedAt   int64  `json:"updated_at"`
+	ApprovedAt  int64  `json:"approved_at,omitempty"`
 }
 
 func newInvariantID(nowUnix int64) string {
@@ -223,13 +227,14 @@ func (r *Registry) GetInvariant(ctx context.Context, id string) (Invariant, erro
 	row := r.db.QueryRowContext(ctx, `
 		SELECT id, target_kind, target_key, title, body, severity, status,
 		       proposed_by, COALESCE(approved_by, ''), COALESCE(source_commit, ''),
-		       COALESCE(anchored_ast_hash, ''), created_at, updated_at, COALESCE(approved_at, 0)
+		       COALESCE(anchored_ast_hash, ''), created_at, updated_at, COALESCE(approved_at, 0),
+		       anchor_quote, anchor_grade
 		FROM invariants WHERE id = ?`, id)
 	var inv Invariant
 	err := row.Scan(
 		&inv.ID, &inv.TargetKind, &inv.TargetKey, &inv.Title, &inv.Body, &inv.Severity, &inv.Status,
 		&inv.ProposedBy, &inv.ApprovedBy, &inv.SourceCommit, &inv.AnchoredASTHash,
-		&inv.CreatedAt, &inv.UpdatedAt, &inv.ApprovedAt,
+		&inv.CreatedAt, &inv.UpdatedAt, &inv.ApprovedAt, &inv.AnchorQuote, &inv.AnchorGrade,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Invariant{}, ErrNotFound
@@ -260,7 +265,8 @@ func (r *Registry) ListInvariants(ctx context.Context, status, targetKey string)
 	q := fmt.Sprintf(`
 		SELECT id, target_kind, target_key, title, body, severity, status,
 		       proposed_by, COALESCE(approved_by, ''), COALESCE(source_commit, ''),
-		       COALESCE(anchored_ast_hash, ''), created_at, updated_at, COALESCE(approved_at, 0)
+		       COALESCE(anchored_ast_hash, ''), created_at, updated_at, COALESCE(approved_at, 0),
+		       anchor_quote, anchor_grade
 		FROM invariants %s
 		ORDER BY CASE severity WHEN 'block' THEN 3 WHEN 'warn' THEN 2 ELSE 1 END DESC, created_at ASC`, where)
 	rows, err := r.db.QueryContext(ctx, q, args...)
@@ -275,7 +281,7 @@ func (r *Registry) ListInvariants(ctx context.Context, status, targetKey string)
 		if err := rows.Scan(
 			&inv.ID, &inv.TargetKind, &inv.TargetKey, &inv.Title, &inv.Body, &inv.Severity, &inv.Status,
 			&inv.ProposedBy, &inv.ApprovedBy, &inv.SourceCommit, &inv.AnchoredASTHash,
-			&inv.CreatedAt, &inv.UpdatedAt, &inv.ApprovedAt,
+			&inv.CreatedAt, &inv.UpdatedAt, &inv.ApprovedAt, &inv.AnchorQuote, &inv.AnchorGrade,
 		); err != nil {
 			return nil, fmt.Errorf("scan invariant: %w", err)
 		}
@@ -428,22 +434,188 @@ func (r *Registry) ComputeSymbolASTHash(ctx context.Context, repoRoot, targetKey
 	return hex.EncodeToString(h.Sum(nil)[:16]), nil
 }
 
-// ReconcileInvariantStaleness sweeps approved symbol-anchored invariants that
-// have an anchored_ast_hash and marks any whose symbol AST hash changed as 'stale'.
-// Returns the number of invariants marked stale.
-func (r *Registry) ReconcileInvariantStaleness(ctx context.Context, repoRoot string) (int, error) {
+// Anchor grades: how a note's anchor held after the last update.
+const (
+	GradeExact = "exact" // same place, same text
+	GradeMoved = "moved" // the same text with the name masked, found elsewhere
+	GradeStale = "stale" // not found; the note stays, flagged
+)
+
+const (
+	anchorQuoteMax  = 160 // bytes of the masked excerpt kept for display
+	anchorCandLimit = 400 // symbols compared when looking for a moved anchor
+)
+
+// symbolSpan is one symbol of the current run, with the lines it covers.
+type symbolSpan struct {
+	file, name string
+	start, end int
+	sig        string
+}
+
+// maskedSymbolText is the signature and body lines of a symbol with the
+// symbol's own name replaced by "_", so a renamed copy reads the same.
+func maskedSymbolText(root *os.Root, s symbolSpan) (text string, ok bool) {
+	data, err := root.ReadFile(filepath.FromSlash(s.file))
+	if err != nil || s.start <= 0 || s.end < s.start {
+		return "", false
+	}
+	lines := strings.Split(string(data), "\n")
+	if s.start > len(lines) {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString(strings.ReplaceAll(strings.TrimSpace(s.sig), s.name, "_"))
+	b.WriteByte('\n')
+	for _, l := range lines[s.start-1 : min(s.end, len(lines))] {
+		b.WriteString(strings.ReplaceAll(strings.TrimSpace(l), s.name, "_"))
+		b.WriteByte('\n')
+	}
+	return b.String(), true
+}
+
+func quoteHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:16])
+}
+
+func quoteExcerpt(text string) string {
+	t := strings.Join(strings.Fields(text), " ")
+	if len(t) > anchorQuoteMax {
+		t = strings.ToValidUTF8(t[:anchorQuoteMax], "")
+	}
+	return t
+}
+
+// currentSymbolSpan finds the symbol a "path::name" key points at in the
+// current committed run. found is false when it is not there.
+func (r *Registry) currentSymbolSpan(ctx context.Context, targetKey string) (s symbolSpan, found bool, err error) {
+	filePath, symName, ok := strings.Cut(targetKey, "::")
+	if !ok || filePath == "" || symName == "" {
+		return s, false, nil
+	}
+	run, err := r.CurrentRun(ctx)
+	if err != nil {
+		if errors.Is(err, ErrNoCommittedRun) {
+			return s, false, nil
+		}
+		return s, false, err
+	}
+	err = r.db.QueryRowContext(ctx, `
+		SELECT f.path, s.name, s.start_line, s.end_line, COALESCE(s.signature, '')
+		FROM symbols s JOIN files f ON f.id = s.file_id
+		WHERE s.index_run_id = ? AND f.path = ? AND (s.name = ? OR s.fqn = ?)
+		ORDER BY s.start_line ASC LIMIT 1`,
+		run.ID, filepath.ToSlash(filePath), symName, symName,
+	).Scan(&s.file, &s.name, &s.start, &s.end, &s.sig)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s, false, nil
+	}
+	return s, err == nil, err
+}
+
+// AnchorInvariant records the second anchor of a symbol note: the masked quote
+// and its hash, taken from the symbol as it is now. A note not anchored to a
+// symbol, or whose symbol is not in the index, is left as it is.
+func (r *Registry) AnchorInvariant(ctx context.Context, repoRoot, id string) error {
+	inv, err := r.GetInvariant(ctx, id)
+	if err != nil {
+		return err
+	}
+	if inv.TargetKind != TargetSymbol || repoRoot == "" {
+		return nil
+	}
+	return r.anchorSymbol(ctx, repoRoot, inv.ID, inv.TargetKey, GradeExact)
+}
+
+func (r *Registry) anchorSymbol(ctx context.Context, repoRoot, id, key, grade string) error {
+	sp, found, err := r.currentSymbolSpan(ctx, key)
+	if err != nil || !found {
+		return err
+	}
+	root, err := os.OpenRoot(repoRoot)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+	text, ok := maskedSymbolText(root, sp)
+	if !ok {
+		return nil
+	}
+	_, err = r.db.Writer().ExecContext(ctx, `
+		UPDATE invariants SET anchor_quote = ?, anchor_quote_hash = ?, anchor_span = ?, anchor_grade = ?, updated_at = ?
+		WHERE id = ?`, quoteExcerpt(text), quoteHash(text), sp.end-sp.start+1, grade, r.now(), id)
+	return err
+}
+
+// findMovedSymbol looks in the current run for exactly one symbol whose masked
+// text hashes to want. Two or more matches are not a move: the answer is none.
+func (r *Registry) findMovedSymbol(ctx context.Context, root *os.Root, want string, span int) (symbolSpan, bool, error) {
+	run, err := r.CurrentRun(ctx)
+	if err != nil {
+		if errors.Is(err, ErrNoCommittedRun) {
+			return symbolSpan{}, false, nil
+		}
+		return symbolSpan{}, false, err
+	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, target_key, anchored_ast_hash
+		SELECT f.path, s.name, s.start_line, s.end_line, COALESCE(s.signature, '')
+		FROM symbols s JOIN files f ON f.id = s.file_id
+		WHERE s.index_run_id = ? AND s.end_line - s.start_line + 1 = ?
+		ORDER BY f.path, s.start_line LIMIT ?`, run.ID, span, anchorCandLimit)
+	if err != nil {
+		return symbolSpan{}, false, fmt.Errorf("find moved note anchor: %w", err)
+	}
+	var cands []symbolSpan
+	for rows.Next() {
+		var c symbolSpan
+		if err := rows.Scan(&c.file, &c.name, &c.start, &c.end, &c.sig); err != nil {
+			_ = rows.Close()
+			return symbolSpan{}, false, err
+		}
+		cands = append(cands, c)
+	}
+	if err := rows.Close(); err != nil {
+		return symbolSpan{}, false, err
+	}
+	var hit symbolSpan
+	n := 0
+	for _, c := range cands {
+		if text, ok := maskedSymbolText(root, c); ok && quoteHash(text) == want {
+			hit = c
+			n++
+		}
+	}
+	return hit, n == 1, nil
+}
+
+// ReconcileInvariantStaleness grades every approved symbol note after an
+// update and returns how many went stale. A note whose symbol is unchanged is
+// exact. One whose symbol changed but whose masked text turns up unchanged
+// elsewhere (a rename or a move) is moved: its target_key follows. Any other
+// note is marked stale and kept, so it shows as stale, never silently dropped.
+func (r *Registry) ReconcileInvariantStaleness(ctx context.Context, repoRoot string) (int, error) {
+	if _, err := r.CurrentRun(ctx); err != nil {
+		if errors.Is(err, ErrNoCommittedRun) {
+			return 0, nil // nothing to compare against yet
+		}
+		return 0, err
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT id, target_key, anchored_ast_hash, anchor_quote_hash, anchor_span
 		FROM invariants
 		WHERE status = 'approved' AND target_kind = 'symbol' AND COALESCE(anchored_ast_hash, '') <> ''`)
 	if err != nil {
 		return 0, fmt.Errorf("query symbol invariants: %w", err)
 	}
-	type item struct{ id, key, hash string }
+	type item struct {
+		id, key, hash, qhash string
+		span                 int
+	}
 	var items []item
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.id, &it.key, &it.hash); err != nil {
+		if err := rows.Scan(&it.id, &it.key, &it.hash, &it.qhash, &it.span); err != nil {
 			_ = rows.Close()
 			return 0, err
 		}
@@ -453,15 +625,51 @@ func (r *Registry) ReconcileInvariantStaleness(ctx context.Context, repoRoot str
 		return 0, err
 	}
 
+	var root *os.Root
+	if repoRoot != "" {
+		if root, err = os.OpenRoot(repoRoot); err == nil {
+			defer func() { _ = root.Close() }()
+		} else {
+			root = nil
+		}
+	}
 	staleCount := 0
 	now := r.now()
 	for _, it := range items {
 		curHash, err := r.ComputeSymbolASTHash(ctx, repoRoot, it.key)
-		if err != nil || curHash == "" || curHash == it.hash {
+		if err == nil && curHash == it.hash {
+			if it.qhash == "" {
+				err = r.anchorSymbol(ctx, repoRoot, it.id, it.key, GradeExact) // older note: add its quote
+			} else {
+				_, err = r.db.Writer().ExecContext(ctx, `UPDATE invariants SET anchor_grade = 'exact' WHERE id = ? AND anchor_grade <> 'exact'`, it.id)
+			}
+			if err != nil {
+				return staleCount, err
+			}
 			continue
 		}
+		if err != nil {
+			continue
+		}
+		if it.qhash != "" && root != nil {
+			if hit, ok, err := r.findMovedSymbol(ctx, root, it.qhash, it.span); err != nil {
+				return staleCount, err
+			} else if ok {
+				newKey := hit.file + "::" + hit.name
+				newHash, err := r.ComputeSymbolASTHash(ctx, repoRoot, newKey)
+				if err != nil {
+					return staleCount, err
+				}
+				if _, err := r.db.Writer().ExecContext(ctx, `
+					UPDATE invariants SET target_key = ?, anchored_ast_hash = ?, anchor_grade = 'moved', updated_at = ?
+					WHERE id = ?`, newKey, newHash, now, it.id); err != nil {
+					return staleCount, err
+				}
+				continue
+			}
+		}
 		if _, err := r.db.Writer().ExecContext(ctx, `
-			UPDATE invariants SET status = 'stale', updated_at = ? WHERE id = ?`, now, it.id); err != nil {
+			UPDATE invariants SET status = 'stale', anchor_grade = 'stale', updated_at = ? WHERE id = ?`, now, it.id); err != nil {
 			return staleCount, err
 		}
 		staleCount++
