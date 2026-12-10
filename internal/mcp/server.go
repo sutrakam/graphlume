@@ -31,6 +31,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/revision"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -111,6 +112,11 @@ type Deps struct {
 	// '/'-separated globs match: a shared server's token scoped by paths.
 	// See pathscope.go.
 	PathScope []string
+
+	// OpenRevision opens an index of the repository at another revision for
+	// a call that passes at. Optional: without it only the indexes the
+	// shared store keeps are used (see at.go).
+	OpenRevision func(ctx context.Context, rev string) (*revision.Index, error)
 
 	// EditRole names the caller's role when that role, and not the server's
 	// configuration, is why edits are refused (a viewer token on a shared
@@ -247,6 +253,10 @@ type Server struct {
 	// docs/development.md §4.4 requires bounded buffers. Two entries are enough — a
 	// response only ever needs the run current at the moment it was built —
 	// and keeping one extra tolerates a reindex racing an in-flight request.
+	// at is the revision this server answers at, on the server a call with
+	// at builds over that revision's index; nil on every other. See at.go.
+	at *revision.Index
+
 	runMetaMu    sync.RWMutex
 	runMeta      map[int64]runMeta
 	runMetaOrder []int64
@@ -1046,6 +1056,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	// anything is counted, bounded or graded: what the caller may not see
 	// must not shape the answer it gets.
 	r.narrowToPaths(s.deps.PathScope)
+	if s.at != nil {
+		r.Summary = s.at.Label() + " " + r.Summary
+		r.Notes = append(r.Notes, s.at.Notes()...)
+	}
 	if r.IndexRevision > 0 {
 		if note := s.stagingNote(ctx, r.IndexRevision); note != "" {
 			r.Notes = append(r.Notes, note)
@@ -1058,7 +1072,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 			r.pendingClause = clause
 			r.IndexUpdating = progress
 		}
-		s.fileStateNotes(ctx, r)
+		if s.at == nil {
+			// The working tree is not the revision an at answer describes.
+			s.fileStateNotes(ctx, r)
+		}
 		if note, clause := s.captureNote(ctx, r.IndexRevision, r.captureReads); note != "" {
 			r.Notes = append(r.Notes, note)
 			r.captureClause = clause

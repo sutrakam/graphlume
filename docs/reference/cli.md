@@ -17,6 +17,7 @@ Available on every command.
 |---|---|
 | `--json` | emit machine-readable JSON on stdout |
 | `--project <dir>` | project root (default: current directory) |
+| `--at <rev>` | answer `search`, `symbol`, `references`, `callers`, `callees`, `implementations`, `path` and `query` at another commit, branch or tag. The shared store's kept index of that commit is used when there is one; otherwise the commit is checked out into a temporary detached worktree, indexed, and both are removed when the command ends. The answer is labelled on stderr with the commit, and with the files that index could not parse. Every other command refuses it |
 | `-q`, `--quiet` | suppress all logging |
 | `-v`, `--verbose` | verbose logging |
 | `--exit-codes legacy` | restore the exit codes used before the convention in [Exit codes](#exit-codes), for one release |

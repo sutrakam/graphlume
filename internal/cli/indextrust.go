@@ -423,7 +423,7 @@ func setAsideIfForeign(ctx stdctx.Context, path string) (aside, why string, err 
 // the seeded copy is stamped anew.
 func sharedStoreFor(g *Global) *sharedstore.Store {
 	cfg := g.Config()
-	if cfg.RepoRoot == "" || !sharedstore.Enabled(cfg.Storage.Shared) {
+	if cfg.RepoRoot == "" || g.ephemeral || !sharedstore.Enabled(cfg.Storage.Shared) {
 		return nil
 	}
 	s, err := sharedstore.Open(cfg.RepoRoot, indexSettingsHash(g), machineIndexKey)

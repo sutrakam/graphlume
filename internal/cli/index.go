@@ -318,8 +318,10 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 		report.Digest = digest
 	}
 
-	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, headRevision(ctx, cfg.RepoRoot),
-		indexedLanguages(ctx, reg, current.ID))
+	if !g.ephemeral {
+		updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, headRevision(ctx, cfg.RepoRoot),
+			indexedLanguages(ctx, reg, current.ID))
+	}
 	dropRecoveryCopies(dbPath)
 	report.Nested = g.settleNested(cfg.RepoRoot, walker.NestedIndexes())
 
@@ -786,8 +788,10 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		report.Digest = digest
 	}
 
-	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, report.GitRevision,
-		indexedLanguages(ctx, reg, run.ID))
+	if !g.ephemeral {
+		updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, report.GitRevision,
+			indexedLanguages(ctx, reg, run.ID))
+	}
 	dropRecoveryCopies(dbPath)
 
 	// The index is published and answers queries: a sub-folder's own index

@@ -36,6 +36,8 @@ mcp:
 
 The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
+The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`, `references`, `implementations` and `paths` at another commit or tag instead of the working tree. The answer comes from the shared store's kept index of that commit or, when the server is not `--read-only`, from a temporary index built from a detached checkout and removed before the answer returns. Its summary names the commit, and its notes name the files that index could not parse. Other actions refuse `at` with `invalid_argument`.
+
 ## Tools
 
 | Tool | Profile | Parameters | What it does |

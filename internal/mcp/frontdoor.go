@@ -50,6 +50,8 @@ type frontdoorArgs struct {
 
 	Items []batchItem `json:"items,omitempty" jsonschema:"'batch': up to 8 read-only {action, args} items."`
 
+	At string `json:"at,omitempty" jsonschema:"Lookups and graph walks: answer at this commit or tag."`
+
 	IfNoneMatch string `json:"if_none_match,omitempty" jsonschema:"Read actions: etag of an earlier answer; unchanged index and arguments reply not_modified."`
 }
 
@@ -132,6 +134,10 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		return failWith("permission_denied",
 			"This server was started with --read-only, so it has no edit actions. Make the change in the editor, then call graphlume again.",
 			"action %q is not available: the server is read-only", action)
+	}
+
+	if strings.TrimSpace(args.At) != "" {
+		return s.answerAt(ctx, req, action, args)
 	}
 
 	switch action {
