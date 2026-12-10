@@ -556,3 +556,32 @@ const p = service.payment.create();
 		}
 	})
 }
+
+// TestJPAKotlinEntities: a Kotlin entity, repository and EntityManager call are
+// read the way their Java forms are.
+func TestJPAKotlinEntities(t *testing.T) {
+	checkFixture(t, "Invoice.kt", []wantAccess{
+		{
+			line: 11, verb: "jpa.@Entity", access: AccessDDL,
+			tables:  []string{"invoices"},
+			columns: []string{"invoice_id", "merchant_id"},
+			certain: true, symbol: "Invoice",
+		},
+		{
+			line: 17, verb: "jpa.JpaRepository", access: AccessReadWrite,
+			tables: []string{"invoices"}, certain: true,
+		},
+		{
+			line: 18, verb: "jpa.findByMerchantId", access: AccessRead,
+			tables: []string{"invoices"}, certain: true,
+		},
+		{
+			line: 19, verb: "jpa.deleteByStatus", access: AccessWrite,
+			tables: []string{"invoices"}, certain: true,
+		},
+		{
+			line: 24, verb: "jpa.find", access: AccessRead,
+			tables: []string{"invoices"}, certain: true, symbol: "load",
+		},
+	})
+}

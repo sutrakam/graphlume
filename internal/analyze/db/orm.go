@@ -92,7 +92,7 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	switch {
 	case strings.HasSuffix(lower, ".go"):
 		out = gormStatements(string(src))
-	case strings.HasSuffix(lower, ".java"):
+	case strings.HasSuffix(lower, ".java"), strings.HasSuffix(lower, ".kt"), strings.HasSuffix(lower, ".kts"):
 		out = jpaStatements(string(src))
 	case strings.HasSuffix(lower, ".py"):
 		out = sqlAlchemyStatements(string(src))

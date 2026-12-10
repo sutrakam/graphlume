@@ -344,6 +344,10 @@ func languageOf(path string) string {
 	switch {
 	case strings.HasSuffix(path, ".java"):
 		return "java"
+	case strings.HasSuffix(path, ".kt"), strings.HasSuffix(path, ".kts"):
+		// Kotlin shares Spring's annotations with Java; only the handler
+		// declaration differs (see kotlinFunDecl).
+		return "java"
 	case strings.HasSuffix(path, ".go"):
 		return "go"
 	case strings.HasSuffix(path, ".py"):
@@ -389,7 +393,10 @@ var (
 	springMethodIn = relazy.New(`RequestMethod\.(\w+)`)
 	// springPathAttr is a mapping's path when it is named: path = "/x",
 	// value = "/x", or the first of an array, value = {"/x", "/y"}.
-	springPathAttr = relazy.New(`\b(?:path|value)\s*=\s*\{?\s*"([^"]*)"`)
+	springPathAttr = relazy.New(`\b(?:path|value)\s*=\s*[{\[]?\s*"([^"]*)"`)
+	// kotlinFunDecl is a Kotlin handler declaration: modifiers, `fun`, optional
+	// type parameters and extension receiver, then the name.
+	kotlinFunDecl = relazy.New(`^\s*(?:(?:public|private|protected|internal|suspend|override|open|inline)\s+)*fun\s+(?:<[^>]*>\s*)?(?:[\w.<>?]+\.)?(\w+)\s*\(`)
 	// javaTypeDecl is a class-like declaration, the point where a class-level
 	// mapping takes effect and a previous class's ends.
 	javaTypeDecl = relazy.New(`(?:^|\s)(?:class|interface|enum|record)\s+[A-Za-z_$]`)
@@ -404,7 +411,7 @@ func springPath(args string) string {
 	if m := springPathAttr.FindStringSubmatch(args); m != nil {
 		return m[1]
 	}
-	positional := strings.TrimLeft(strings.TrimSpace(args), "{ \t\r\n")
+	positional := strings.TrimLeft(strings.TrimSpace(args), "{[ \t\r\n")
 	if strings.HasPrefix(positional, `"`) {
 		return firstQuoted(positional)
 	}
@@ -527,7 +534,10 @@ func extractSpring(lines []string) []Route {
 			Line:       i + 1,
 			Confidence: model.ConfidenceHigh,
 		}
-		r.Handler = handlerAfter(lines, endLine, javaMethodDecl)
+		r.Handler = handlerAfter(lines, endLine, kotlinFunDecl)
+		if r.Handler == "" {
+			r.Handler = handlerAfter(lines, endLine, javaMethodDecl)
+		}
 		out = append(out, r)
 	}
 	return out
