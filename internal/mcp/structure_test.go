@@ -876,4 +876,12 @@ func TestCallersExcludeTests(t *testing.T) {
 			t.Errorf("%s summary does not count the remaining site:\n%s", tc.tool, got)
 		}
 	}
+	got, _ := answer(t, fs.sess, "impact", map[string]any{"symbol": "Target", "exclude_tests": true})
+	if !strings.Contains(got, "exclude_tests left out") || !strings.Contains(got, "risk score above was computed before that") {
+		t.Errorf("impact exclude_tests does not note the left-out callers:\n%s", got)
+	}
+	bad, _ := answer(t, fs.sess, "impact", map[string]any{"symbol": "Target", "exclude_tests": true, "enumerate": true})
+	if !strings.Contains(bad, "invalid_argument") {
+		t.Errorf("enumerate with exclude_tests was not refused:\n%s", bad)
+	}
 }
