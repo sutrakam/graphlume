@@ -30,6 +30,8 @@ type taskContextArgs struct {
 
 	pageArg
 
+	Within string `json:"within,omitempty" jsonschema:"Only items under this path (a directory or one file), e.g. 'src/'."`
+
 	// The floor applies to the PACK, not to the traversal. internal/context
 	// deliberately walks every edge and discounts weak ones during ranking
 	// (see internal/context/expand.go) so a weakly-supported path can still
@@ -155,6 +157,20 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		pack.TokenEstimate = pack.EstimateTokens()
 	}
 
+	// Like the floor, applied to the finished pack and priced afterwards.
+	outside := 0
+	if args.Within != "" {
+		kept := make([]devctx.Item, 0, len(pack.Items))
+		for _, it := range pack.Items {
+			if matchesWithinPath(it.Path, args.Within) {
+				kept = append(kept, it)
+			}
+		}
+		outside = len(pack.Items) - len(kept)
+		pack.Items = kept
+		pack.TokenEstimate = pack.EstimateTokens()
+	}
+
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
@@ -177,6 +193,10 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	}
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
+	}
+	if outside > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"Limited to %q by within: %d item(s) elsewhere in the repository were left out.", args.Within, outside))
 	}
 
 	// The pack keeps the assembler's RELEVANCE order. It used to be re-sorted

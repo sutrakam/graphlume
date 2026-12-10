@@ -40,7 +40,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 
 | Tool | Profile | Parameters | What it does |
 |---|---|---|---|
-| `context` | minimal (default) | `task`, `count_only`, `cursor`, `expand`, `fresh`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset` | Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand. |
+| `context` | minimal (default) | `task`, `count_only`, `cursor`, `expand`, `fresh`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset`, `within` | Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand. |
 | `overview` | minimal (default) | none | Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. |
 | `search` | minimal (default) | `query` (required), `expand`, `limit`, `offset`, `within`, `lang`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
 | `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence`, `offset`, `match`, `within` | Locate a symbol's definition by name. |
@@ -114,6 +114,7 @@ Call this BEFORE EDITING: when you are about to change code, call it before expl
 | `max_tokens` | integer | no | Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default medium. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `within` | string | no | Only items under this path (a directory or one file), e.g. 'src/'. |
 
 The answer also carries a stable block (`stable_context`, and a
 `stable_context: prefix_sha256=...` line in the text): the files not to open in

@@ -157,6 +157,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Task:                    task,
 			MaxFiles:                args.Limit,
 			MaxTokens:               args.MaxTokens,
+			Within:                  args.Within,
 			pageArg:                 pageArg{Cursor: args.Cursor},
 			contextMinConfidenceArg: contextMinConfidenceArg{MinConfidence: args.MinConfidence},
 			hubDegreeLimitArg:       hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
