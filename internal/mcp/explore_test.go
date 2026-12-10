@@ -193,3 +193,21 @@ func TestExploreMarksListTruncation(t *testing.T) {
 		t.Errorf("Notes = %v, want note containing 'callers lists all 15'", got.Notes)
 	}
 }
+
+// An MCP answer is for an agent: it never points the reader at the portal.
+func TestExploreNoPortalNote(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
+	res, err := fs.sess.CallTool(context.Background(), &sdk.CallToolParams{
+		Name:      "explore",
+		Arguments: map[string]any{"name": "middle"},
+	})
+	if err != nil {
+		t.Fatalf("call explore: %v", err)
+	}
+	raw, _ := json.Marshal(res)
+	for _, banned := range []string{"graphlume ui", "portal"} {
+		if strings.Contains(strings.ToLower(string(raw)), banned) {
+			t.Errorf("explore answer mentions %q: %s", banned, raw)
+		}
+	}
+}
