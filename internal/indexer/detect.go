@@ -406,7 +406,10 @@ func foldNestedCPP(projects []Project) []Project {
 }
 
 // tsSourceExt are the extensions scip-typescript indexes as program input.
-var tsSourceExt = map[string]bool{".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".vue": true}
+var tsSourceExt = map[string]bool{
+	".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".vue": true,
+	".mjs": true, ".cjs": true, ".mts": true, ".cts": true,
+}
 
 // hasSourceUnder reports whether any recorded source directory is dir or lies
 // beneath it. "." is the repository root and contains everything.

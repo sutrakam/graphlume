@@ -295,7 +295,7 @@ func TestSlugForIsPathSafe(t *testing.T) {
 func TestBarePackageJSONWithoutSourcesIsNotAProject(t *testing.T) {
 	root := writeRepo(t, map[string]string{
 		"e2e/package.json": "{}",
-		"e2e/specs/a.mjs":  "",
+		"e2e/specs/a.txt":  "",
 		"app/package.json": "{}",
 		"app/src/index.ts": "",
 	})
@@ -335,5 +335,31 @@ func TestBareRootPackageJSONWithSourcesInSubprojectsIsSkipped(t *testing.T) {
 	want := []string{"rust:crates", "typescript:sub"}
 	if fmt.Sprint(dirs) != fmt.Sprint(want) {
 		t.Fatalf("got %v, want %v", dirs, want)
+	}
+}
+
+// Module-format JavaScript and TypeScript (.mjs, .cjs, .mts, .cts) is program
+// input for scip-typescript, so a bare package.json next to such files is a
+// real project.
+func TestESMExtensionsDetected(t *testing.T) {
+	for _, ext := range []string{".mjs", ".cjs", ".mts", ".cts"} {
+		t.Run(ext, func(t *testing.T) {
+			root := writeRepo(t, map[string]string{
+				"pkg/package.json":    "{}",
+				"pkg/src/index" + ext: "export {};",
+			})
+			got, err := Detect(context.Background(), root)
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			var dirs []string
+			for _, p := range got {
+				dirs = append(dirs, string(p.Language)+":"+p.Dir)
+			}
+			want := []string{"typescript:pkg"}
+			if fmt.Sprint(dirs) != fmt.Sprint(want) {
+				t.Fatalf("got %v, want %v", dirs, want)
+			}
+		})
 	}
 }

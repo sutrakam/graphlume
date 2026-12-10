@@ -396,7 +396,8 @@ func languageOf(path string) string {
 		return "graphql"
 	case strings.HasSuffix(path, ".ts"), strings.HasSuffix(path, ".js"),
 		strings.HasSuffix(path, ".tsx"), strings.HasSuffix(path, ".jsx"),
-		strings.HasSuffix(path, ".mjs"),
+		strings.HasSuffix(path, ".mjs"), strings.HasSuffix(path, ".cjs"),
+		strings.HasSuffix(path, ".mts"), strings.HasSuffix(path, ".cts"),
 		// Single-file components. The <script> block is ordinary JS or TS, and
 		// the line-oriented scan this package uses reads it perfectly well —
 		// the template and style blocks contain none of the patterns it looks

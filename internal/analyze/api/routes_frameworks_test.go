@@ -268,3 +268,19 @@ namespace Shop.Api.Controllers
 		}
 	}
 }
+
+// CommonJS and module-format TypeScript files carry Express routes like any
+// other JavaScript file.
+func TestExpressRoutesInCJS(t *testing.T) {
+	src := `const express = require('express');
+const app = express();
+app.get('/health', (req, res) => res.send('ok'));
+app.post('/items', createItem);
+`
+	for _, path := range []string{"server.cjs", "server.mjs", "server.mts", "server.cts"} {
+		t.Run(path, func(t *testing.T) {
+			routes := Extract(path, []byte(src))
+			wantRoutes(t, routes, "GET /health", "POST /items")
+		})
+	}
+}
