@@ -14,7 +14,9 @@ import (
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
+	"github.com/satyendrakumarsingh/graphlume/internal/estate"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
@@ -24,6 +26,8 @@ func newPRImpactCmd(g *Global) *cobra.Command {
 	var head string
 	var outPath string
 	var verifyPath string
+	var membersPath string
+	var asMember string
 
 	cmd := &cobra.Command{
 		Use:   "pr-impact",
@@ -87,11 +91,20 @@ dashboard in GitHub-ready Markdown or JSON, with an overall verdict
 				return err
 			}
 
+			var down []estate.DownstreamRepo
+			if membersPath != "" {
+				down, err = prDownstream(cmd, root, asMember, rep.ChangedFiles)
+				if err != nil {
+					return err
+				}
+			}
+
 			if g.JSON {
 				if err := emitJSON(cmd.OutOrStdout(), struct {
 					impact.DiffReport
-					Verdict report.Verdict `json:"verdict"`
-				}{rep, verdict}); err != nil {
+					Verdict    report.Verdict          `json:"verdict"`
+					Downstream []estate.DownstreamRepo `json:"downstream_repos,omitempty"`
+				}{rep, verdict, down}); err != nil {
 					return err
 				}
 				return verdictExit(verdict)
@@ -102,6 +115,10 @@ dashboard in GitHub-ready Markdown or JSON, with an overall verdict
 				Policy:  pol,
 				Verdict: &verdict,
 			})
+
+			if membersPath != "" {
+				md += renderDownstream(down)
+			}
 
 			if outPath != "" {
 				if err := os.WriteFile(outPath, []byte(md), 0o600); err != nil {
@@ -119,6 +136,8 @@ dashboard in GitHub-ready Markdown or JSON, with an overall verdict
 	cmd.Flags().StringVar(&base, "base", "", "the base revision to compare against (default: origin/main, main, or master)")
 	cmd.Flags().StringVar(&head, "head", "HEAD", "the head revision of the pull request")
 	cmd.Flags().StringVar(&verifyPath, "verify", "", "output of 'graphlume --json verify', read by the verdict (thresholds in .graphlume/review.yml)")
+	cmd.Flags().StringVar(&membersPath, "members", "", "estate file; lists the repositories whose contracts (routes, shared tables) this change touches, with owners from their CODEOWNERS")
+	cmd.Flags().StringVar(&asMember, "as", "", "the name of this repository in the estate file (default: the root directory's name)")
 	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write Markdown report to file instead of stdout")
 
 	return cmd
@@ -200,4 +219,60 @@ func prVerdict(ctx context.Context, g *Global, s *session, repo *acquiregit.Repo
 		}
 	}
 	return report.ComputeVerdict(in), pol, nil
+}
+
+// prDownstream reads the estate named by --members and lists the member
+// repositories that depend on a contract this change touches.
+func prDownstream(cmd *cobra.Command, root, as string, changed []string) ([]estate.DownstreamRepo, error) {
+	members, closeAll, err := openSystemMembers(cmd)
+	if err != nil {
+		return nil, fmt.Errorf("pr-impact: %w", err)
+	}
+	defer closeAll()
+	if as == "" {
+		as = filepath.Base(canonicalRoot(root))
+	}
+	fed, err := multirepo.New(multirepo.WithRunningVersion(Version))
+	if err != nil {
+		return nil, fmt.Errorf("pr-impact: %w", err)
+	}
+	rep, err := fed.Build(cmd.Context(), members)
+	if err != nil {
+		return nil, fmt.Errorf("pr-impact: estate: %w", err)
+	}
+	entries, err := systemMembers(cmd)
+	if err != nil {
+		return nil, err
+	}
+	roots := map[string]string{}
+	for _, e := range entries {
+		if dir := filepath.Dir(e.Index); filepath.Base(dir) == multirepo.GlobalRegistryDir {
+			roots[e.Name] = filepath.Dir(dir)
+		}
+	}
+	return estate.DownstreamRepos(rep, as, changed, roots), nil
+}
+
+// renderDownstream is the PR comment section for the repositories a change
+// puts at risk.
+func renderDownstream(down []estate.DownstreamRepo) string {
+	var b strings.Builder
+	b.WriteString("\n### Downstream repositories\n\n")
+	if len(down) == 0 {
+		b.WriteString("No repository in the estate depends on a route or shared table this change touches. This is a floor: protobuf contracts and repositories outside the estate are not read.\n")
+		return b.String()
+	}
+	b.WriteString("| Repository | Contract | Owners |\n|---|---|---|\n")
+	for _, d := range down {
+		var cs []string
+		for _, c := range d.Contracts {
+			cs = append(cs, c.Kind+" "+c.Name)
+		}
+		owners := strings.Join(d.Owners, ", ")
+		if owners == "" {
+			owners = "none found"
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s |\n", d.Repo, strings.Join(cs, "; "), owners)
+	}
+	return b.String()
 }
