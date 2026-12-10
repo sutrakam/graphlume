@@ -2,7 +2,9 @@ package report
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 
@@ -61,6 +63,10 @@ func ParseReviewConfig(data []byte) (ReviewConfig, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil {
+		if errors.Is(err, io.EOF) {
+			// Only comments or a document marker: no keys, so the defaults.
+			return DefaultReviewConfig(), nil
+		}
 		return DefaultReviewConfig(), fmt.Errorf("review config: %w", err)
 	}
 	if cfg.BlockVerifyFacts < 0 || cfg.ReviewVerifyLeads < 0 {

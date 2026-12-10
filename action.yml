@@ -277,12 +277,21 @@ runs:
           if [ -f graphlume-out/verify.json ]; then
             args+=(--verify graphlume-out/verify.json)
           fi
-          graphlume --json pr-impact "${args[@]}" > graphlume-out/verdict.json || true
-          if grep -q '"verdict"' graphlume-out/verdict.json; then
-            echo "verdict=$(grep -o '"verdict": *"[A-Z]*"' graphlume-out/verdict.json | tail -n 1 | grep -o '[A-Z]*"$' | tr -d '"')" >> "$GITHUB_OUTPUT"
-          else
-            rm -f graphlume-out/verdict.json
+          # Exit 1 is BLOCK (the verdict is still in the output); any other
+          # failure leaves no verdict, which is a warning, not a pass.
+          rc=0
+          graphlume --json pr-impact "${args[@]}" > graphlume-out/verdict.json || rc=$?
+          verdict=""
+          if command -v jq >/dev/null 2>&1; then
+            verdict=$(jq -r '.verdict.verdict // empty' graphlume-out/verdict.json 2>/dev/null || true)
           fi
+          case "$verdict" in
+            BLOCK|REVIEW|APPROVE) echo "verdict=$verdict" >> "$GITHUB_OUTPUT" ;;
+            *)
+              rm -f graphlume-out/verdict.json
+              echo "::warning::GraphLume produced no verdict (pr-impact exit $rc); the check does not reflect the change"
+              ;;
+          esac
         fi
 
     - name: Render PR and SARIF Reports

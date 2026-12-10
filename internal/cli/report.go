@@ -15,6 +15,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // `graphlume report`: CI artefacts rendered from other commands' --json output.
@@ -207,11 +208,15 @@ func newReportPRCmd() *cobra.Command {
 	return cmd
 }
 
+// maxReportInputBytes bounds one JSON input of a report; a larger file is
+// refused, not read.
+const maxReportInputBytes = 64 << 20
+
 // readJSONFile decodes path into v after checking that it carries requiredKey.
 // A file handed to the wrong flag would otherwise decode to an all-zero value
 // and render as a clean result.
 func readJSONFile(path, requiredKey string, v any) error {
-	data, err := os.ReadFile(filepath.Clean(path)) //nolint:gosec // explicit CLI argument naming a report file
+	data, err := security.ReadRegularFile(filepath.Clean(path), maxReportInputBytes)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}

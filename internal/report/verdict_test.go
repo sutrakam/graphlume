@@ -25,7 +25,6 @@ func TestVerdictBlockOnPolicyFail(t *testing.T) {
 	if g.Verdict != VerdictBlock {
 		t.Fatalf("guard block: got %+v", g)
 	}
-	_ = verify.Report{}
 }
 
 func TestVerdictDocsOnlyApprove(t *testing.T) {
@@ -44,5 +43,71 @@ func TestVerdictDocsOnlyApprove(t *testing.T) {
 	})
 	if w.Verdict != VerdictReview {
 		t.Fatalf("a code change with a warning: got %+v", w)
+	}
+}
+
+func verifyWith(d string, standings ...string) *VerifyInput {
+	v := &VerifyInput{}
+	v.Disposition = verify.Disposition(d)
+	for _, st := range standings {
+		v.Findings = append(v.Findings, verify.Finding{Standing: verify.Standing(st)})
+	}
+	return v
+}
+
+func TestVerdictVerifyThresholds(t *testing.T) {
+	base := VerdictInput{ChangedFiles: []string{"internal/a.go"}, Config: DefaultReviewConfig()}
+
+	in := base
+	in.Verify = verifyWith("findings", "fact")
+	if v := ComputeVerdict(in); v.Verdict != VerdictBlock || !strings.Contains(strings.Join(v.Reasons, " "), "verify: 1 fact") {
+		t.Fatalf("verify fact: got %+v", v)
+	}
+	in.Config.BlockVerifyFacts = 2
+	if v := ComputeVerdict(in).Verdict; v == VerdictBlock {
+		t.Fatalf("one fact under a threshold of 2 blocked")
+	}
+	in.Config.BlockVerifyFacts = 0
+	in.Verify = verifyWith("findings", "fact", "fact", "fact")
+	if v := ComputeVerdict(in).Verdict; v == VerdictBlock {
+		t.Fatalf("threshold 0 switches the fact block off")
+	}
+
+	in = base
+	in.Verify = verifyWith("findings", "lead")
+	if v := ComputeVerdict(in); v.Verdict != VerdictReview || !strings.Contains(strings.Join(v.Reasons, " "), "verify: 1 lead") {
+		t.Fatalf("verify lead: got %+v", v)
+	}
+	in.Config.ReviewVerifyLeads = 2
+	if v := ComputeVerdict(in).Verdict; v != VerdictApprove {
+		t.Fatalf("one lead under a threshold of 2: got %s", v)
+	}
+
+	in = base
+	in.Verify = verifyWith("unverified")
+	if v := ComputeVerdict(in); v.Verdict != VerdictReview || !strings.Contains(strings.Join(v.Reasons, " "), "nothing was verified") {
+		t.Fatalf("unverified: got %+v", v)
+	}
+}
+
+func TestVerdictReviewOnWarningsOff(t *testing.T) {
+	in := VerdictInput{
+		Policy:       &PolicyResult{Violations: []PolicyViolation{{Severity: "warning"}}},
+		Guard:        []GuardFinding{{Severity: "warn"}},
+		ChangedFiles: []string{"internal/a.go"},
+		Config:       DefaultReviewConfig(),
+	}
+	in.Config.ReviewOnWarnings = false
+	if v := ComputeVerdict(in); v.Verdict != VerdictApprove {
+		t.Fatalf("warnings with review_on_warnings off: got %+v", v)
+	}
+}
+
+func TestParseReviewConfigNoDocument(t *testing.T) {
+	for _, src := range []string{"# only a comment\n", "---\n", "---\n# c\n"} {
+		cfg, err := ParseReviewConfig([]byte(src))
+		if err != nil || cfg != DefaultReviewConfig() {
+			t.Fatalf("%q: got %+v, %v", src, cfg, err)
+		}
 	}
 }
