@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -402,5 +404,30 @@ func TestAuditSaltWithoutHardLinks(t *testing.T) {
 	again, err := LoadOrCreateAuditSalt(dir)
 	if err != nil || !bytes.Equal(again, salt) {
 		t.Fatalf("the salt changed between loads (%v)", err)
+	}
+}
+
+// TestAuditLineHasRepoAndAddr: an event names the repository's base name, and
+// for an HTTP call the peer address and a printable User-Agent; subject stays
+// absent until single sign-on exists.
+func TestAuditLineHasRepoAndAddr(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "payments")
+	fs := newFullServer(t, seedPaymentGraph, withRepoRoot(root))
+	call := &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "search"}, Extra: &sdk.RequestExtra{
+		TokenInfo: &auth.TokenInfo{UserID: "ci", Extra: map[string]any{"remote_addr": "192.0.2.7"}},
+		Header:    http.Header{"User-Agent": []string{"agent/1.0\nforged"}},
+	}}
+	ev := fs.srv.auditEvent(call, callMeasure{tool: "search", started: time.Now()}, nil)
+	var buf bytes.Buffer
+	NewAuditLog(&buf).Record(ev)
+	var got map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["repo"] != "payments" || got["remote_addr"] != "192.0.2.7" || got["user_agent"] != "agent/1.0forged" {
+		t.Errorf("line lacks repo/addr/agent: %s", buf.String())
+	}
+	if _, ok := got["subject"]; ok {
+		t.Errorf("subject written before SSO exists: %s", buf.String())
 	}
 }

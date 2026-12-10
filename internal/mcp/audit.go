@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +70,18 @@ type AuditEvent struct {
 	// token is never recorded and neither is its hash, because a log holding
 	// either would be a second place to take a credential from.
 	TokenName string `json:"token_name,omitempty"`
+	// Repo is the base name of the repository this server answers for, so a
+	// log shared by several servers says which one was asked. The path is not
+	// recorded: it names the user's directories.
+	Repo string `json:"repo,omitempty"`
+	// RemoteAddr is the peer address of an HTTP call, host only, as the HTTP
+	// guard saw it. UserAgent is the User-Agent header, cut and made printable.
+	// Both are the caller's network facts, not an identity.
+	RemoteAddr string `json:"remote_addr,omitempty"`
+	UserAgent  string `json:"user_agent,omitempty"`
+	// Subject is the signed-in person behind the call. Nothing sets it until
+	// single sign-on exists; the field is reserved so logs keep one shape.
+	Subject string `json:"subject,omitempty"`
 	// Tool is the tool called, when GraphLume declares it (auditvocab.go).
 	// Any other name is written as auditUnknownTool and ToolHash, 8 hex
 	// digits of its salted SHA-256: a client chooses the name, and a name can
@@ -464,6 +477,11 @@ func (s *Server) auditEvent(call *sdk.CallToolRequest, m callMeasure, scratch *c
 	if scratch != nil {
 		ev.CitedFiles, ev.CitedFileBytes = scratch.citedFiles, scratch.citedFileBytes
 	}
+	ev.Repo = filepath.Base(s.deps.Config.RepoRoot)
+	if s.deps.Config.RepoRoot == "" {
+		ev.Repo = ""
+	}
+	ev.RemoteAddr, ev.UserAgent = remoteFacts(call)
 	id := s.identify(call)
 	ev.Session, ev.Client, ev.Trace, ev.sessionHeader = id.session, id.client, id.trace, id.header
 	ev.rawArgs = call.Params.Arguments
@@ -535,4 +553,38 @@ func (s *Server) tokenNameOf(call *sdk.CallToolRequest) string {
 		return call.Extra.TokenInfo.UserID
 	}
 	return ""
+}
+
+// auditRemoteAddrKey is the TokenInfo.Extra key under which the HTTP guard
+// passes the peer address of the request.
+const auditRemoteAddrKey = "remote_addr"
+
+// auditUserAgentBytes bounds the recorded User-Agent.
+const auditUserAgentBytes = 128
+
+// remoteFacts reads the peer address and User-Agent of an HTTP call. Both are
+// empty for a call that did not arrive over HTTP.
+func remoteFacts(call *sdk.CallToolRequest) (addr, agent string) {
+	if call == nil || call.Extra == nil {
+		return "", ""
+	}
+	if ti := call.Extra.TokenInfo; ti != nil {
+		if v, ok := ti.Extra[auditRemoteAddrKey].(string); ok {
+			addr = clip(printable(v), 64)
+		}
+	}
+	if call.Extra.Header != nil {
+		agent = clip(printable(call.Extra.Header.Get("User-Agent")), auditUserAgentBytes)
+	}
+	return addr, agent
+}
+
+// printable drops control characters, so a header cannot forge a log line.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
 }
