@@ -791,6 +791,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	// Constructor delegation (`this(...)`, `super(...)`, `: base(...)`) has no
 	// name to tag and is built from the tree. See delegation.go.
 	delegations := by.constructorDelegations(tree, src)
+	delegations = append(delegations, by.fieldWrites(tree, src)...)
 
 	// Each clause head's arity, for the languages that write a function as
 	// several clauses. See clausemerge.go.

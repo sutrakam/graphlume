@@ -205,6 +205,17 @@ type Response struct {
 	// target symbol, file, module, or repository, capped at 5 items / 1.5 KB.
 	Invariants []InvariantBrief `json:"invariants,omitempty"`
 
+	// Boundary is set by trace when no route was found and the region
+	// reachable from the start holds calls the index did not bind: where a
+	// route may continue through dynamic dispatch, and what was not followed.
+	// It carries no edges; every entry is a question, not a finding.
+	Boundary *BoundaryReport `json:"boundary,omitempty"`
+
+	// Route summarises a trace answer that found routes: how many tied, how
+	// many are shown, the confidence of the best of them, and whether the
+	// search was capped. Absent on every other answer.
+	Route *RouteSummary `json:"route,omitempty"`
+
 	// itemCap overrides Limits.MaxItems for a tool with a `limit` of its own
 	// and no total to page against (search). Zero means no override.
 	itemCap int

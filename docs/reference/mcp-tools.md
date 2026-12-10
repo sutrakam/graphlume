@@ -29,7 +29,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 1,000 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, history, projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 1,000 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, history, projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
 | `full` | 54: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `owners`, `callees`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 53 without an estate |
@@ -47,7 +47,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
 | `references` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
 | `callers` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
-| `tests` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
+| `tests` | standard | `changed`, `count_only`, `cursor`, `files`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path`, `symbol` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
 | `impact` | standard | `symbol`, `count_only`, `cursor`, `enumerate`, `exclude_tests`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
 | `rename` | standard | `name` (required), `new_name` (required), `apply`, `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `plan_token` | Plan a symbol rename. |
@@ -253,6 +253,10 @@ Find where a symbol is used. Every result carries a confidence tier: 'exact' mea
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
 | `within` | string | no | Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone. |
 
+#### `writers` (front-door action)
+
+A front-door action of the `compact` profile: who writes a field or a module-level variable. It lists the assignment sites (`x.f = v`, `x.f += v`, `x.f++`, `v = ...`) recorded as WRITES edges, with the same `name`, `path`, `line`, `min_confidence` and paging arguments as `references`. Reads are not listed; `references` has them. Written for Go, TypeScript, TSX and JavaScript.
+
 ### `callers`
 
 Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. Use before changing a signature or behaviour. Every result carries a confidence tier, from 'exact' (a compiler proved the binding) down through 'high', 'medium' and 'low' (GraphLume inferred it and may be wrong); pass min_confidence='high' to see only bindings GraphLume can defend. CRITICAL: an EMPTY result is ambiguous and unresolved calls are reported separately, so absence of callers here is NOT evidence the symbol is dead. Confirm with search before deleting anything.
@@ -276,9 +280,10 @@ Find the tests covering a symbol, and which signal found each one — a proven c
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `symbol` | string | yes | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. |
+| `changed` | string | no | Instead of one symbol: 'WORKTREE' finds the tests that reach any symbol in the files git reports changed in the working tree (tracked files only). |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
+| `files` | array | no | Instead of one symbol: files (repo-relative) whose symbols' tests to find. The answer lists each test that reaches any symbol defined in them once, strongest evidence first. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
@@ -286,6 +291,7 @@ Find the tests covering a symbol, and which signal found each one — a proven c
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `symbol` | string | no | The symbol whose tests to find, e.g. 'updateStatus'. Required unless files or changed is given. |
 
 ### `impact`
 

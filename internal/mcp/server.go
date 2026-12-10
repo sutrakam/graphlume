@@ -166,6 +166,13 @@ type Deps struct {
 type Server struct {
 	sdk *sdk.Server
 
+	// chain is the receiving handler with every middleware applied; see
+	// CallDirect. directOnce opens the session direct calls are attributed to.
+	chain      sdk.MethodHandler
+	directOnce sync.Once
+	directInv  *Invoker
+	directErr  error
+
 	// renameGrants holds the rename previews that may be applied; see renameapply.go.
 	grantsOnce      sync.Once
 	renameGrants    *renameGrants
@@ -470,8 +477,15 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerResources()
 	s.registerFrontdoor(allowed)
 
-	// usageMiddleware is outermost so it measures the rewritten result.
+	// usageMiddleware wraps argsMiddleware so it measures the rewritten result.
 	s.sdk.AddReceivingMiddleware(s.usageMiddleware, s.argsMiddleware)
+	// Added last, so outermost: it sees the whole chain and keeps it, which is
+	// how CallDirect reaches the tools through the same middleware as a
+	// protocol call without a transport between.
+	s.sdk.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		s.chain = next
+		return next
+	})
 	return s, nil
 }
 
@@ -486,6 +500,9 @@ func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
 	return &sdk.ServerOptions{
 		Instructions: instructionsFor(allowed),
 		Capabilities: &sdk.ServerCapabilities{},
+		// Subscriptions are tracked by the SDK; the handlers accept all.
+		SubscribeHandler:   func(context.Context, *sdk.SubscribeRequest) error { return nil },
+		UnsubscribeHandler: func(context.Context, *sdk.UnsubscribeRequest) error { return nil },
 	}
 }
 
@@ -727,7 +744,12 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	if s.deps.Refresher != nil && !answersBeforeRefresh(t.Name) {
 		inner := h
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-			return inner(withRefresh(ctx, s.deps.Refresher.Refresh(ctx)), req, in)
+			o := s.deps.Refresher.Refresh(ctx)
+			res, out, err := inner(withRefresh(ctx, o), req, in)
+			// After the answer, not before: a notification written while the
+			// call is still in flight can be overtaken by its reply.
+			s.notifyRefreshed(ctx, o.Refreshed)
+			return res, out, err
 		}
 	}
 	sdk.AddTool(s.sdk, t, h)
