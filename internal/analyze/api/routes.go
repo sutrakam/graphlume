@@ -62,6 +62,7 @@ const (
 	FrameworkCSharpMinimal Framework = "csharp-minimal"
 	FrameworkRustActix     Framework = "rust-actix"
 	FrameworkRustAxum      Framework = "rust-axum"
+	FrameworkASPNetMVC     Framework = "aspnet-mvc"
 	FrameworkRails         Framework = "rails"
 	FrameworkLaravel       Framework = "laravel"
 	FrameworkSymfony       Framework = "symfony"
@@ -134,7 +135,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkFastAPI, FrameworkFlask, FrameworkDjango, FrameworkExpress,
 		FrameworkNest, FrameworkNext,
 		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustAxum,
-		FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
+		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -180,7 +181,7 @@ func Extract(path string, src []byte) []Route {
 		}
 		return withPath(append(routes, extra...))
 	case "csharp":
-		return withPath(extractCSharpMinimal(lines))
+		return withPath(append(extractCSharpMinimal(lines), extractAspNetMVC(lines)...))
 	case "rust":
 		return withPath(extractRust(lines))
 	case "proto":

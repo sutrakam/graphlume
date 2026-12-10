@@ -221,3 +221,50 @@ end
 		t.Errorf("non-router file produced routes: %v", signatures(got))
 	}
 }
+
+func TestASPNetMVCRoutes(t *testing.T) {
+	src := `using Microsoft.AspNetCore.Mvc;
+
+namespace Shop.Api.Controllers
+{
+    [ApiController]
+    [Route("api/[controller]")]
+    public class OrdersController : ControllerBase
+    {
+        [HttpGet]
+        public IActionResult List() => Ok();
+
+        [HttpGet("{id}")]
+        public async Task<IActionResult> Get(int id) => Ok();
+
+        [HttpPost, Authorize]
+        public IActionResult Create([FromBody] Order o) => Ok();
+
+        [HttpDelete("{id:int}")]
+        public IActionResult Remove(int id) => Ok();
+
+        [HttpGet("/health")]
+        public IActionResult Health() => Ok();
+
+        [HttpPut("[action]/{id}")]
+        public IActionResult Archive(int id) => Ok();
+    }
+
+    public class OrderHelper
+    {
+        [HttpGet("nope")]
+        public void Helper() {}
+    }
+}
+`
+	r := Extract("Controllers/OrdersController.cs", []byte(src))
+	wantRoutes(t, r,
+		"GET /api/Orders", "GET /api/Orders/{id}", "POST /api/Orders",
+		"DELETE /api/Orders/{id:int}", "GET /health", "PUT /api/Orders/Archive/{id}",
+	)
+	for _, rt := range r {
+		if rt.Signature() == "GET /api/Orders/{id}" && (rt.Handler != "Get" || rt.HandlerRecv != "OrdersController") {
+			t.Errorf("handler = %s#%s", rt.HandlerRecv, rt.Handler)
+		}
+	}
+}
