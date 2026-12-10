@@ -178,6 +178,7 @@ func Extract(path string, src []byte) []Route {
 		routes := extractPython(lines)
 		if isDjangoURLConf(path) {
 			routes = append(routes, extractDjango(lines)...)
+			routes = append(routes, extractDRF(lines)...)
 		}
 		return withPath(append(routes, extra...))
 	case "csharp":
