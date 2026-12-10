@@ -4569,6 +4569,37 @@ nothing is stored, so they cannot go stale or differ between a full and an
 incremental index, and a name that happens to match an unrelated definition is
 still listed.
 
+### `pattern <snippet>`
+
+Finds code by its shape: a snippet with placeholders, compiled to a template over
+the language's parse tree and matched against the indexed files of that language.
+
+```bash
+graphlume pattern --lang go 'os.Remove($P);'              # calls whose result is ignored
+graphlume pattern --lang go 'log($$$ARGS)'               # every call to log, any arguments
+graphlume pattern --lang go 'if err != nil { $$$ }'      # every such guard, empty ones too
+graphlume pattern --lang go 'log($$$A)' --rewrite 'logf(ctx, $$$A)'   # a plan, nothing written
+```
+
+`$NAME` matches one node and `$$$NAME` a run of nodes (zero or more); `$_` and
+`$$$` match without capturing. A name used twice must match the same text. A call
+snippet ending in `;` matches only where the call stands as a statement of its
+own, so its result is ignored; without the `;` it matches wherever it appears.
+Languages: Go, Python, JavaScript, TypeScript and TSX.
+
+Flags: `--lang` (required), `--within <prefix>`, `-n`/`--limit` (matches, default
+200), `--rewrite <template>`, `--json`. The search is bounded: 5,000 files,
+the match limit, 1 MiB per file, 2 seconds and two million node visits per file,
+30 seconds in all. A search that hit a bound says so and names it, because there
+may be matches it did not find.
+
+`--rewrite` prints each file's planned change and writes nothing. A file whose
+rewritten content would not parse is refused. To apply a plan, use the MCP
+`pattern` action with the same arguments and `content` set to the template: it
+answers with a `plan_token` (when editing is on and no file was refused or left
+unsearched), and calling it again with that token writes exactly the plan, after
+checking every file is unchanged and still parses.
+
 ### `implementations <name>`
 
 Shows what implements or extends a type, directly or through other types, and

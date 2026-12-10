@@ -13,21 +13,21 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'pattern', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
 
-	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
+	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', the session goal for 'handoff', or the snippet for 'pattern'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
 	NewName string `json:"new_name,omitempty" jsonschema:"Replacement identifier for 'rename'."`
 
-	PlanToken string `json:"plan_token,omitempty" jsonschema:"rename: token from a preview; applies it."`
+	PlanToken string `json:"plan_token,omitempty" jsonschema:"rename, pattern: token from a preview; applies it."`
 	Path      string `json:"path,omitempty" jsonschema:"File path to disambiguate or scope the query; the file for 'skeleton'."`
 	Line      int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
 
 	Diff         string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
-	Content      string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions."`
+	Content      string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions; 'pattern': rewrite template."`
 	Within       string `json:"within,omitempty" jsonschema:"Path filter for call sites or items in callers, references, endpoints, or tables (e.g. 'src/')."`
 	ExcludeTests bool   `json:"exclude_tests,omitempty" jsonschema:"callers, references, impact: leave out test files."`
-	Lang         string `json:"lang,omitempty" jsonschema:"'search': language filter."`
+	Lang         string `json:"lang,omitempty" jsonschema:"'search', 'pattern': language."`
 	Kind         string `json:"kind,omitempty" jsonschema:"Optional filter: symbol kind, HTTP method for 'endpoints', blindspot category for 'blindspots', or sub-action for 'estate'."`
 	Match        string `json:"match,omitempty" jsonschema:"For 'symbol': exact (default), prefix or fuzzy name matching."`
 	Status       string `json:"status,omitempty" jsonschema:"Status filter for 'config' listing: undeclared, unread, or declared."`
@@ -61,7 +61,7 @@ var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "writers", "impact", "tests",
 	"diff", "compress_diff", "changes", "implementations", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "outbound", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths", "flow_verdict", "traceback",
-	"mentions", "history", "projects", "estate", "index", "status", "batch",
+	"mentions", "history", "projects", "estate", "pattern", "index", "status", "batch",
 }
 
 // frontdoorActionList is frontdoorActions as a refusal names them.
@@ -581,6 +581,20 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 			return frontdoorNeeds(action, "content must not be empty", "Pass content: the stack trace as the runtime printed it")
 		}
 		return s.runStackTrace(ctx, req, stacktraceArgs{Trace: trace, ranked: true})
+
+	case "pattern", "structural_search":
+		within := args.Within
+		if within == "" {
+			within = args.Path
+		}
+		return s.patternAction(ctx, req, patternArgs{
+			Snippet:   args.Query,
+			Lang:      args.Lang,
+			Within:    within,
+			Limit:     args.Limit,
+			Rewrite:   args.Content,
+			PlanToken: args.PlanToken,
+		})
 
 	case "index":
 		return s.indexAction(ctx, req, args)

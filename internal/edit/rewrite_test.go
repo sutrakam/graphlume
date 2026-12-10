@@ -498,3 +498,28 @@ func TestRewriteCommitRefusesAStaleFile(t *testing.T) {
 	}
 	noTempFiles(t, root)
 }
+
+// RewriteGated runs the gate on the new content before anything is prepared:
+// content the gate refuses is a problem, and nothing reaches the disk.
+func TestRewriteGatedRefusesWhatTheGateRefuses(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "a.go", fromSrc)
+	ed := New(root)
+	a, _, err := ed.Load("a.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(after []byte) error { return errors.New("does not parse (line 3)") }
+	if _, prob := ed.RewriteGated(a, []byte(toDone), refuse); prob == nil || !strings.Contains(prob.Reason, "does not parse (line 3)") {
+		t.Fatalf("a gated rewrite the gate refused: %+v", prob)
+	}
+	var seen []byte
+	accept := func(after []byte) error { seen = after; return nil }
+	p, prob := ed.RewriteGated(a, []byte(toDone), accept)
+	if prob != nil || string(seen) != toDone || p.Path != "a.go" {
+		t.Fatalf("a gated rewrite the gate accepted: %+v %+v (gate saw %q)", p, prob, seen)
+	}
+	if readFile(t, root, "a.go") != fromSrc {
+		t.Fatal("preparing a gated rewrite wrote to disk")
+	}
+}

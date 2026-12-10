@@ -356,6 +356,7 @@ QUICK START:
 		newTourCmd(g),
 		newLessonCmd(g),
 		newMentionsCmd(g),
+		newPatternCmd(g),
 		newImplementationsCmd(g),
 		newTestsCmd(g),
 		newQueryCmd(g),

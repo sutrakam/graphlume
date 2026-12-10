@@ -89,6 +89,7 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("move", "move", "updateStatus", file, "src/main/java/com/pay/service/Moved.java"),
 		r("outline", "outline", file), r("owners", "owners", "updateStatus"), r("pack"),
 		r("partition", "partition", "updateStatus"), r("path", "path", "updateStatus", "save"),
+		r("pattern", "pattern", "--lang", "go", "foo($$$A)"),
 		r("plan-change", "plan-change", "updateStatus"), r("policy check"), r("pr-impact"),
 		r("prompt", "prompt", "fix updateStatus"), r("ps"), r("query", "query", "SELECT 1 AS One"),
 		r("references", "references", "updateStatus"), r("rename", "rename", "updateStatus", "setStatus"),
