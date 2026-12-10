@@ -266,6 +266,7 @@ QUICK START:
 		newIndexersCmd(g),
 		newSemanticCmd(g),
 		newResolveCmd(g),
+		newEdgeCmd(g),
 		newSCIPCmd(g),
 		newServeCmd(g),
 		newWatchCmd(g),

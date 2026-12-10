@@ -73,6 +73,7 @@ const (
 	SourceRuntime    SourceType = "runtime"     // OpenTelemetry spans
 	SourceExternal   SourceType = "external"    // dependency manifests, advisories
 	SourceInferred   SourceType = "inferred"    // heuristic with no direct evidence
+	SourceDeclared   SourceType = "declared"    // stated by a person in .graphlume/links.yml
 )
 
 // EntityKind enumerates the node types in the knowledge graph. Spec §8.
@@ -285,6 +286,11 @@ type Symbol struct {
 	// False is "not read as singleton", which for every other language is
 	// all it can say. Bit 16 of symbols.flags.
 	Singleton bool `json:"singleton,omitempty"`
+
+	// Fixture is true for a Python function decorated `@pytest.fixture` (or
+	// `@fixture`, `@pytest_asyncio.fixture`): the definition a test function's
+	// parameter of the same name is bound to. Bit 32 of symbols.flags.
+	Fixture bool `json:"fixture,omitempty"`
 
 	// Conditional is true for a definition that exists in some builds and not
 	// in others. Rust: under a `#[cfg(...)]` attribute, on itself or on an
@@ -510,6 +516,8 @@ const (
 	SymbolFlagRefImpl = 8
 	// SymbolFlagSingleton: a Ruby method defined on the class or module itself.
 	SymbolFlagSingleton = 16
+	// SymbolFlagFixture: a Python function decorated `@pytest.fixture`.
+	SymbolFlagFixture = 32
 )
 
 // Flags is the symbol's bit set as the index stores it.
@@ -529,6 +537,9 @@ func (s Symbol) Flags() int {
 	}
 	if s.Singleton {
 		f |= SymbolFlagSingleton
+	}
+	if s.Fixture {
+		f |= SymbolFlagFixture
 	}
 	return f
 }

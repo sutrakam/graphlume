@@ -786,6 +786,16 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	// the same reason. See returns.go.
 	returnTypes := by.definitionReturnTypes(tree, src, tags)
 	defFlags := by.definitionFlags(tree, src, origSrc, tags)
+	// A Python test's parameters are uses of the fixtures of their names.
+	pytest := by.pytestFacts(tree, src)
+	if pytest != nil {
+		if defFlags == nil {
+			defFlags = make(map[uint32]int, len(pytest.defs))
+		}
+		for at, f := range pytest.defs {
+			defFlags[at] |= f
+		}
+	}
 	callBlocks := by.rubyCallBlocks(tree, tags)
 
 	// Constructor delegation (`this(...)`, `super(...)`, `: base(...)`) has no
@@ -894,6 +904,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			f := defFlags[tag.NameRange.StartByte]
 			sym.Private, sym.Trait = f&model.SymbolFlagPrivate != 0, f&model.SymbolFlagTrait != 0
 			sym.Singleton, sym.Conditional, sym.RefImpl = f&model.SymbolFlagSingleton != 0, f&model.SymbolFlagConditional != 0, f&model.SymbolFlagRefImpl != 0
+			sym.Fixture = f&model.SymbolFlagFixture != 0
 			if py != nil {
 				// A nested definition is qualified by what encloses it, so that
 				// two classes' `save` are two names. Module-level definitions
@@ -1029,6 +1040,9 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	}
 
 	res.References = append(res.References, delegations...)
+	if pytest != nil {
+		res.References = append(res.References, pytest.refs...)
+	}
 	res.Symbols = mergeClauses(dedupeSymbols(res.Symbols), clauseKeys)
 	if len(shapeCands) > 0 {
 		res.Symbols, res.RecoveredByShape = addRecovered(res.Symbols, shapeCands, src)

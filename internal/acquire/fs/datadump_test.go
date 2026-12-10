@@ -39,7 +39,7 @@ func TestWalkLeavesDataDumpsOut(t *testing.T) {
 			}
 		}
 	}
-	check(t, walkTree(t, root, minimalCfg(), WithMaxFileSize(4096)), map[string]string{
+	check(t, walkTree(t, root, minimalCfg(), WithMaxFileSize(4096), WithScanBound(1)), map[string]string{
 		"db/export.sql":         SkipDataDump,
 		"db/migrations/001.sql": "",
 		"db/seed.sql":           "",
@@ -49,7 +49,7 @@ func TestWalkLeavesDataDumpsOut(t *testing.T) {
 	})
 	cfg := minimalCfg()
 	cfg.IncludeDataDumps = true
-	check(t, walkTree(t, root, cfg, WithMaxFileSize(4096)), map[string]string{
+	check(t, walkTree(t, root, cfg, WithMaxFileSize(4096), WithScanBound(1)), map[string]string{
 		"db/export.sql": "",
 		"data/big.csv":  SkipTooLarge,
 	})

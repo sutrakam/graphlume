@@ -17,7 +17,7 @@ type stagedBinding struct {
 
 // bindStaging runs, on a run nobody can read yet, the passes `graphlume
 // resolve` runs before its compiler passes, in the same order.
-func bindStaging(ctx context.Context, reg *registry.Registry, runID int64) (stagedBinding, error) {
+func bindStaging(ctx context.Context, reg *registry.Registry, runID int64, root string) (stagedBinding, error) {
 	var out stagedBinding
 	if err := reg.MarkFileRollupStale(ctx, runID); err != nil {
 		return out, err
@@ -36,5 +36,8 @@ func bindStaging(ctx context.Context, reg *registry.Registry, runID int64) (stag
 		return out, fmt.Errorf("link configuration keys: %w", err)
 	}
 	out.Tables, out.ConfigKeys = access.Bound, cfgUse.Bound
+	if _, err := pipeline.BindDeclared(ctx, reg, runID, root); err != nil {
+		return out, err
+	}
 	return out, nil
 }

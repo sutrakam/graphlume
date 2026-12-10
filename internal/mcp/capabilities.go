@@ -537,6 +537,7 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	// Show the risk score's inputs. A bare "Risk: HIGH" is unactionable — the
 	// factors are what tell a developer whether to slow down and why.
 	resp.Notes = append(resp.Notes, s.impactCoverageNotes(ctx, runID, rep)...)
+	resp.Notes = append(resp.Notes, s.declaredNotes(ctx, runID)...)
 	if rep.Risk.Formula != "" {
 		resp.Notes = append(resp.Notes, "Risk = "+rep.Risk.Formula)
 	}

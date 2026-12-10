@@ -65,3 +65,15 @@ func TestIncrementalRecordsASQLExportAsTheFullWalkDoes(t *testing.T) {
 		t.Fatal("an added SQL export differs from the full index")
 	}
 }
+
+// A text file over the size limit is read, scanned and searchable on the full
+// walk; the incremental path records it the same way.
+func TestIncrementalRecordsAnOversizedTextFileAsTheFullWalkDoes(t *testing.T) {
+	base := map[string]string{"a.go": "package p\n"}
+	big := map[string]string{"a.go": base["a.go"], "big.go": "package p\n" + strings.Repeat("// pad\n", 400000) + "func Tail() {}\n"}
+	inc := oracleFull(t, base, false)
+	inc.refreshTo(base, big, false, nil)
+	if !compareOracle(t, "oversized-text/added", inc, oracleFull(t, big, false), registry.OracleOptions{}) {
+		t.Fatal("an added oversized text file differs from the full index")
+	}
+}

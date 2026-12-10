@@ -914,6 +914,9 @@ func Incremental(
 				return stats, fmt.Errorf("bind config usages: %w", err)
 			}
 		}
+		if _, err := BindDeclared(ctx, reg, runID, opts.Root); err != nil {
+			return stats, err
+		}
 		// Route mount prefixes (FastAPI, Flask, Express) depend on imports and
 		// mounts that may have changed. The resolve above ran the mount
 		// passes when a changed file declares or mounts routes, before or
@@ -1307,6 +1310,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	// check an edit to a multi-gigabyte file would be read into memory whole
 	// in order to be told it is too large.
 	limit := walker.MaxFileSize()
+	readLimit := walker.ScanLimit()
 	tooLarge := func(size int64) FileFacts {
 		// Identified by name alone, as the full walk identifies a file it did
 		// not read: that includes how it was identified.
@@ -1326,18 +1330,21 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		if f, ok := contentSkipped(walker, relPath, info, head); ok {
 			return f, nil
 		}
-		return tooLarge(info.Size()), nil
+		// Text over the limit is still read, up to the scan bound.
+		if info.Size() > readLimit {
+			return tooLarge(info.Size()), nil
+		}
 	}
 
 	// Read inside the root, not by the joined name: a directory above the file
 	// can have become a link out of the root since the Lstat, and the open is
 	// non-blocking and judges the handle it got, so a FIFO swapped in after the
 	// Lstat cannot hang the pass either.
-	src, _, err := security.ReadFileContained(walker.Root(), relPath, security.WithMaxBytes(limit))
+	src, _, err := security.ReadFileContained(walker.Root(), relPath, security.WithMaxBytes(readLimit))
 	switch {
 	case errors.Is(err, security.ErrTooLarge):
-		// Grown past the limit since the Lstat; at most limit+1 bytes were read.
-		return tooLarge(limit + 1), nil
+		// Grown past the bound since the Lstat; at most readLimit+1 bytes were read.
+		return tooLarge(readLimit + 1), nil
 	case errors.Is(err, security.ErrOutsideRoot):
 		return unopened(walker, relPath, fs.SkipSymlinkEscape, info.ModTime().Unix()), nil
 	case errors.Is(err, security.ErrNotRegular):
@@ -1360,12 +1367,14 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		return facts, nil
 	}
 
+	hash, rawLen := fs.HashBytes(src), int64(len(src))
+	src, offsets := decodeText(src)
 	facts := FileFacts{
 		File: model.File{
 			Path:        relPath,
 			SizeBytes:   info.Size(),
 			ModTimeUnix: info.ModTime().Unix(),
-			ContentHash: fs.HashBytes(src),
+			ContentHash: hash,
 			ParseStatus: string(parse.StatusOK),
 		},
 		Content: src,
@@ -1376,6 +1385,13 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	// index gave it.
 	det := walker.Detect(relPath, src)
 	facts.File.DetectedBy = string(det.Method)
+	if rawLen > limit {
+		// Over the size limit, as the full walk's Oversized files are.
+		facts.File.Language = det.Language
+		markOversized(&facts, src, limit)
+		offsets.Remap(&parse.Result{Symbols: facts.Symbols})
+		return facts, nil
+	}
 	p := parsers.ForLanguage(det.Language)
 	if p == nil {
 		facts.File.ParseStatus = string(parse.StatusSkipped)
@@ -1434,6 +1450,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	if infra.Candidate(relPath) {
 		facts.Infra, facts.HasInfra = infra.Parse(relPath, src)
 	}
+	offsets.Remap(res)
 	applyCapture(walker, &facts)
 	return facts, nil
 }

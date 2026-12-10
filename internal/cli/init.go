@@ -14,6 +14,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
@@ -410,6 +411,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				(withIndexers || (withIndex && setupInteractive()))
 			wantIndexers = wantIndexers && (!g.JSON || assumeYes)
 			if wantIndexers {
+				if note := indexer.HostPlatformProofNote(); note != "" {
+					ui.Info("%s (a C++ or Ruby indexer you install yourself still works)", note)
+				}
 				runGuidedSetup(ctx, g, in, out, assumeYes, allowBuild)
 				setupRan = true
 				if ctx.Err() != nil {

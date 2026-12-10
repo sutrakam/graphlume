@@ -208,6 +208,9 @@ servers that evaluate project build files).`,
 				return err
 			}
 			cfgUse, err := reg.BindConfigUsages(ctx, run.ID)
+			if err == nil {
+				_, err = pipeline.BindDeclared(ctx, reg, run.ID, cfg.RepoRoot)
+			}
 			stopLink()
 			if err != nil {
 				return err
