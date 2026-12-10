@@ -478,7 +478,7 @@ func serveHTTP(ctx context.Context, srv *sdk.Server, api http.Handler, opts http
 	}
 }
 
-// indexFreshness reads when the newest index run finished. It opens the
+// indexFreshness reads when the newest committed index run finished. It opens the
 // database for each probe, so an index built after the server started counts.
 func indexFreshness(dbPath string) func(context.Context) (time.Time, error) {
 	return func(ctx context.Context) (time.Time, error) {
@@ -491,7 +491,7 @@ func indexFreshness(dbPath string) func(context.Context) (time.Time, error) {
 		}
 		defer func() { _ = db.Close() }()
 		var finished int64
-		if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(finished_unix), 0) FROM index_runs`).Scan(&finished); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(finished_unix), 0) FROM index_runs WHERE committed = 1`).Scan(&finished); err != nil {
 			return time.Time{}, err
 		}
 		if finished == 0 {

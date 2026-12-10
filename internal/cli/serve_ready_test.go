@@ -8,11 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // /readyz says whether the server can answer from an index and how old that
@@ -61,5 +64,41 @@ func TestReadyzReportsFreshness(t *testing.T) {
 	}
 	if status, _ := restDo(t, http.MethodPost, ts.URL+readyPath, "", nil); status != http.StatusMethodNotAllowed {
 		t.Errorf("POST readyz = %d, want 405", status)
+	}
+}
+
+// indexFreshness counts only committed runs: a failed run that was stamped
+// finished must not make the server ready.
+func TestIndexFreshnessCountsCommittedRunsOnly(t *testing.T) {
+	parallelTest(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "index.db")
+	db, err := store.Open(ctx, store.Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := store.Migrate(ctx, db.DB, func() int64 { return 0 }); err != nil {
+		t.Fatal(err)
+	}
+	probe := indexFreshness(path)
+
+	if _, err := db.Writer().ExecContext(ctx,
+		`INSERT INTO index_runs (status, committed, started_unix, finished_unix) VALUES ('failed', 0, 1, 5000)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := probe(ctx); err == nil {
+		t.Fatal("an uncommitted run alone must not count as an index")
+	}
+	if _, err := db.Writer().ExecContext(ctx,
+		`INSERT INTO index_runs (status, committed, started_unix, finished_unix) VALUES ('ready', 1, 1, 1000)`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := probe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(time.Unix(1000, 0)) {
+		t.Errorf("freshness = %v, want the committed run at 1000, not the later uncommitted one", got)
 	}
 }
