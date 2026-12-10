@@ -604,6 +604,12 @@ type AuditUserConfig struct {
 	// RetentionDays removes rotated files rotated longer ago than this.
 	// Unset or 0 keeps them however old.
 	RetentionDays int `yaml:"retention_days,omitempty"`
+	// Syslog, "udp://host:514" or "tcp://host:6514", also sends every audit
+	// line there as an RFC 5424 message.
+	Syslog string `yaml:"syslog,omitempty"`
+	// OTLPEndpoint, an OTLP/HTTP collector such as http://host:4318, also
+	// receives every audit line as a log record.
+	OTLPEndpoint string `yaml:"otlp_endpoint,omitempty"`
 }
 
 // DefaultAuditMaxMB is the audit log's rotation size when the user sets none.
@@ -917,6 +923,10 @@ type Config struct {
 	AuditMaxMB         int
 	AuditMaxBackups    int
 	AuditRetentionDays int
+	// AuditSyslog and AuditOTLPEndpoint are the export outputs of
+	// the audit: block; see AuditUserConfig.
+	AuditSyslog       string
+	AuditOTLPEndpoint string
 
 	// Freshness is the user's freshness: block, as written.
 	Freshness FreshnessUserConfig
@@ -1454,6 +1464,8 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	cfg.AuditMaxBackups = uc.Audit.MaxBackups
 	cfg.AuditRetentionDays = uc.Audit.RetentionDays
+	cfg.AuditSyslog = strings.TrimSpace(uc.Audit.Syslog)
+	cfg.AuditOTLPEndpoint = strings.TrimSpace(uc.Audit.OTLPEndpoint)
 	if uc.Accuracy.Mode != "" {
 		cfg.Accuracy = uc.Accuracy.Mode
 	}

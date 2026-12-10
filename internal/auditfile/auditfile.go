@@ -74,6 +74,10 @@ type Options struct {
 	Chain bool
 	// ChainKey signs the seals. Empty leaves them unsigned.
 	ChainKey []byte
+	// Sinks receive every line after it was written to the log (syslog,
+	// OTLP; see export_syslog.go and export_otlp.go). The log file stays
+	// the record: a sink that cannot deliver drops the line.
+	Sinks []Sink
 
 	// now is the clock, for tests. Nil means time.Now.
 	now func() time.Time
@@ -152,7 +156,18 @@ func (w *Writer) Write(p []byte) (int, error) {
 	}
 	defer func() { _ = lock.Unlock() }()
 	w.recordDropped()
-	return w.writeLocked(p)
+	n, err := w.writeLocked(p)
+	if err == nil {
+		w.emit(p)
+	}
+	return n, err
+}
+
+// emit hands written lines to the sinks.
+func (w *Writer) emit(p []byte) {
+	for _, s := range w.opts.Sinks {
+		s.Emit(p)
+	}
 }
 
 // WriteBatch appends p, which holds one or more whole lines, under one lock
@@ -185,6 +200,8 @@ func (w *Writer) WriteBatch(p []byte) (int, error) {
 	n, err := w.writeLocked(p)
 	if err != nil {
 		w.dropped.Add(lines)
+	} else {
+		w.emit(p)
 	}
 	return n, err
 }

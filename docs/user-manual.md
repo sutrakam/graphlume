@@ -2143,6 +2143,8 @@ audit:
   max_mb: 100                   # rotate the audit log past this size
   max_backups: 0                # rotated files kept (0 keeps them all)
   retention_days: 0             # remove rotated files older than this (0 keeps them)
+  syslog: ""                    # udp://host:514 or tcp://host:6514: also send each audit line as RFC 5424 (see docs/audit-fields.md)
+  otlp_endpoint: ""             # http://host:4318: also send each audit line to an OTLP/HTTP collector as a log record
 restrictions:                   # the same keys as in .graphlume.yml; may tighten the OS policy and environment, never relax them
   allow_network_downloads: true
   allow_repo_build: true

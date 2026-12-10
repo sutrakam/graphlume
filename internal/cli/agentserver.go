@@ -12,6 +12,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
@@ -204,6 +205,34 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 			aopts.ChainKey = key
 		} else {
 			g.Log().Warn("audit log: the seals of rotated files will not be signed", "error", err)
+		}
+		if (cfg.AuditSyslog != "" || cfg.AuditOTLPEndpoint != "") && download.Offline() {
+			cleanup()
+			return nil, nil, errors.New("audit.syslog and audit.otlp_endpoint send audit lines over the network, which " + download.OfflineEnv + " forbids; unset one or the other")
+		}
+		for _, mk := range []func() (auditfile.Sink, error){
+			func() (auditfile.Sink, error) {
+				if cfg.AuditSyslog == "" {
+					return nil, nil
+				}
+				return auditfile.NewSyslogSink(cfg.AuditSyslog, "graphlume")
+			},
+			func() (auditfile.Sink, error) {
+				if cfg.AuditOTLPEndpoint == "" {
+					return nil, nil
+				}
+				return auditfile.NewOTLPSink(cfg.AuditOTLPEndpoint, "graphlume")
+			},
+		} {
+			sink, err := mk()
+			if err != nil {
+				cleanup()
+				return nil, nil, fmt.Errorf("audit: %w", err)
+			}
+			if sink != nil {
+				aopts.Sinks = append(aopts.Sinks, sink)
+				closers = append(closers, func() { _ = sink.Close() })
+			}
 		}
 		w, err := auditfile.Open(auditPath, aopts)
 		if err != nil {
