@@ -1,0 +1,21 @@
+// Jenkins declarative recipe for GraphLume. See docs/guides/ci/jenkins.md.
+pipeline {
+  agent any
+  options { timeout(time: 30, unit: 'MINUTES') }
+  stages {
+    stage('Index') {
+      steps { sh 'graphlume index' }
+    }
+    stage('Verify') {
+      steps { sh 'graphlume --json verify --base origin/main > verify.json' }
+    }
+    stage('PR impact') {
+      steps {
+        sh 'graphlume pr-impact --base origin/main --verify verify.json --out pr-impact.md'
+      }
+      post {
+        always { archiveArtifacts artifacts: 'pr-impact.md', allowEmptyArchive: true }
+      }
+    }
+  }
+}

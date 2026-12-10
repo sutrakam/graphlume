@@ -1,0 +1,20 @@
+# Azure Pipelines recipe for GraphLume. See docs/guides/ci/azure.md.
+trigger: none
+pr:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+  - script: graphlume index
+    displayName: Index repository
+  - script: graphlume --json verify --base origin/main > verify.json
+    displayName: Verify change
+  - script: graphlume pr-impact --base origin/main --verify verify.json --out pr-impact.md
+    displayName: PR impact gate
+  - publish: pr-impact.md
+    artifact: pr-impact
+    condition: always()
