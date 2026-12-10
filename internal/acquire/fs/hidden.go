@@ -187,7 +187,7 @@ func configJSONName(name string) bool {
 // repo-relative slash path and name its last component.
 func (w *Walker) hiddenExcluded(rel, name string, isDir bool) bool {
 	if !isHidden(name) {
-		return !isDir && editorScratch(name) && !w.namedByInclude(rel, isDir)
+		return !isDir && editorScratch(name)
 	}
 	if neverIndexed[name] {
 		return true
@@ -204,7 +204,7 @@ func (w *Walker) hiddenPathExcluded(rel string, isDir bool) bool {
 	if !strings.Contains(rel, "/.") && !strings.HasPrefix(rel, ".") {
 		// No hidden component; the common case. A file may still be an
 		// editor leftover.
-		return !isDir && editorScratch(path.Base(rel)) && !w.namedByInclude(rel, isDir)
+		return !isDir && editorScratch(path.Base(rel))
 	}
 	parts := strings.Split(rel, "/")
 	for i, name := range parts {
