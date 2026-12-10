@@ -22,7 +22,7 @@ import (
 // budgetActions are the front-door actions that accept budget.
 var budgetActions = map[string]bool{
 	"search": true, "callers": true, "callees": true, "impact": true,
-	"context": true, "task": true, "task_context": true,
+	"context": true,
 }
 
 type budgetKey struct{}
@@ -77,6 +77,12 @@ func (r *Response) cutToBudget(tokens int) {
 	fits := func(n int) bool {
 		probe := *r
 		probe.Items = all[:n]
+		if r.Page != nil {
+			// The page sentence and cursor are part of what is rendered.
+			pg := *r.Page
+			probe.Page = &pg
+			probe.syncPage()
+		}
 		return len(probe.RenderText()) <= limit
 	}
 	if fits(len(all)) {
@@ -84,6 +90,9 @@ func (r *Response) cutToBudget(tokens int) {
 	}
 	keep := sort.Search(len(all), func(n int) bool { return !fits(n + 1) })
 	r.Items = all[:keep]
+	// A paged answer continues after the last row kept, not the last row
+	// before the cut: the cursor and next offset follow what was returned.
+	r.syncPage()
 	cut := len(all) - keep
 	r.markTruncated(fmt.Sprintf("budget of %d tokens reached", tokens))
 	r.Notes = append(r.Notes, fmt.Sprintf(

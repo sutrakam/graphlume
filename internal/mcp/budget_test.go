@@ -1,12 +1,18 @@
 package mcp
 
 import (
+	"context"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+// confTagRe: a row shows its confidence tag only when the rows differ in it.
+var confTagRe = regexp.MustCompile(`  \[confidence=\w+\]`)
 
 var tokenLineRe = regexp.MustCompile(`~(\d+) tokens \(estimate\)$`)
 
@@ -42,15 +48,15 @@ func TestAnswerReportsTokenEstimate(t *testing.T) {
 }
 
 func TestBudgetCutsByRankNotMidItem(t *testing.T) {
-	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
-	base := map[string]any{"action": "impact", "name": "leaf"}
+	fs := newFullServer(t, seedFan, withProfile(config.MCPCompact))
+	base := map[string]any{"action": "impact", "name": "target"}
 	full := resultText(callTool(t, fs.sess, "graphlume", base))
 	all := rowLines(full)
 	if len(all) < 2 {
 		t.Skipf("fixture answered %d rows; need 2 or more\n%s", len(all), full)
 	}
 	// A budget that holds the header and one row, not two.
-	budgeted := map[string]any{"action": "impact", "name": "leaf"}
+	budgeted := map[string]any{"action": "impact", "name": "target"}
 	var got string
 	for tokens := 1; tokens <= len(full)/4; tokens++ {
 		budgeted["budget"] = tokens
@@ -64,7 +70,7 @@ func TestBudgetCutsByRankNotMidItem(t *testing.T) {
 		t.Fatalf("no budget produced a partial answer (%d of %d rows)\n%s", len(rows), len(all), got)
 	}
 	for i, r := range rows {
-		if r != all[i] {
+		if confTagRe.ReplaceAllString(r, "") != confTagRe.ReplaceAllString(all[i], "") {
 			t.Errorf("row %d is not the ranking's row %d:\n got %q\nwant %q", i, i, r, all[i])
 		}
 	}
@@ -91,4 +97,108 @@ func TestBudgetNeverDropsHeader(t *testing.T) {
 			t.Errorf("%s: budget=1 left %d rows", action, n)
 		}
 	}
+}
+
+func nextCursorOf(text string) string {
+	for _, ln := range strings.Split(text, "\n") {
+		if rest, ok := strings.CutPrefix(ln, "next_cursor: "); ok {
+			return strings.Fields(rest)[0]
+		}
+	}
+	return ""
+}
+
+// A paged answer cut by budget continues after the last row kept, so the cut
+// rows can still be fetched, and the paging sentence names what was returned.
+func TestBudgetCutRealignsPageCursor(t *testing.T) {
+	fs := newFullServer(t, seedFan, withProfile(config.MCPCompact))
+	call := func(args map[string]any) string {
+		args["action"], args["name"] = "callers", "target"
+		return resultText(callTool(t, fs.sess, "graphlume", args))
+	}
+	base := map[string]any{"limit": 5}
+	full := call(base)
+	all := rowLines(full)
+	if len(all) < 3 {
+		t.Skipf("fixture answered %d rows; need 3 or more\n%s", len(all), full)
+	}
+	var got string
+	var rows []string
+	var used int
+	for tokens := 1; tokens <= len(full)/4; tokens++ {
+		used = tokens
+		args := map[string]any{"limit": 5, "budget": tokens}
+		got = call(args)
+		if rows = rowLines(got); len(rows) > 0 && len(rows) < len(all) {
+			break
+		}
+	}
+	if len(rows) == 0 || len(rows) >= len(all) {
+		t.Fatalf("no budget produced a partial answer\n%s", got)
+	}
+	if want := "showing rows 1-" + strconv.Itoa(len(rows)); !strings.Contains(got, want) {
+		t.Errorf("paging sentence does not describe the kept rows (%q):\n%s", want, got)
+	}
+	cur := nextCursorOf(got)
+	if cur == "" {
+		t.Fatalf("a cut paged answer has no cursor to fetch the cut rows:\n%s", got)
+	}
+	next := call(map[string]any{"limit": 5, "budget": used, "cursor": cur})
+	nrows := rowLines(next)
+	if len(nrows) == 0 || confTagRe.ReplaceAllString(nrows[0], "") != confTagRe.ReplaceAllString(all[len(rows)], "") {
+		t.Errorf("cursor does not continue after the last kept row (want %q):\n%s", all[len(rows)], next)
+	}
+}
+
+func TestBudgetCutsContext(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
+	args := map[string]any{"action": "context", "name": "middle"}
+	full := resultText(callTool(t, fs.sess, "graphlume", args))
+	all := rowLines(full)
+	if len(all) < 2 {
+		t.Skipf("fixture answered %d rows; need 2 or more\n%s", len(all), full)
+	}
+	var got string
+	var rows []string
+	for tokens := 1; tokens <= len(full)/4; tokens++ {
+		args["budget"] = tokens
+		got = resultText(callTool(t, fs.sess, "graphlume", args))
+		if rows = rowLines(got); len(rows) < len(all) {
+			break
+		}
+	}
+	if len(rows) >= len(all) || !strings.Contains(got, "INCOMPLETE") || !strings.Contains(got, "index_revision:") {
+		t.Errorf("context did not honour budget (%d of %d rows):\n%s", len(rows), len(all), got)
+	}
+}
+
+// seedFan is one target called by six symbols: rows enough to cut one at a time.
+func seedFan(ctx context.Context, reg *registry.Registry, runID int64) {
+	w, err := reg.NewWriter(ctx, runID)
+	if err != nil {
+		panic(err)
+	}
+	f := model.File{Path: "svc/fan.go", Language: "go", ContentHash: "c1", ParseStatus: "ok", SizeBytes: 4000}
+	fid, _ := w.AddFile(ctx, &f)
+	sym := func(name string, line int) int64 {
+		sy := model.Symbol{FileID: fid, Kind: model.KindFunction, Name: name, FQN: "svc." + name, Exported: true,
+			Range:      model.Range{Start: model.Position{Line: line}, End: model.Position{Line: line + 3}},
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode}
+		id, _ := w.AddSymbol(ctx, &sy)
+		return id
+	}
+	target := sym("target", 1)
+	var callers []int64
+	for i, n := range []string{"callerA", "callerB", "callerC", "callerD", "callerE", "callerF"} {
+		callers = append(callers, sym(n, 10+10*i))
+	}
+	_ = w.Flush(ctx)
+	_ = w.Close()
+	var edges []model.Edge
+	for i, c := range callers {
+		edges = append(edges, model.Edge{SrcID: c, DstID: target, Kind: model.EdgeCalls, Confidence: model.ConfidenceHigh,
+			Evidence: model.Evidence{FilePath: f.Path, Range: model.Range{Start: model.Position{Line: 11 + 10*i}},
+				Source: model.SourceSourceCode, Detail: "same package"}})
+	}
+	_, _ = reg.AddResolvedEdges(ctx, runID, edges)
 }
