@@ -967,7 +967,7 @@ func (s *Server) findHotspots(ctx context.Context, req *sdk.CallToolRequest, arg
 		CommitWindow: args.Commits,
 		PathPrefix:   strings.TrimSpace(args.Path),
 		IncludeTests: args.IncludeTests,
-	}, 0)
+	}, 0, stepProgress(ctx, req, "hotspots", "item(s)"))
 	if err != nil {
 		return failFrom(err, "hotspot ranking: %v", err)
 	}

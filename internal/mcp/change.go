@@ -104,7 +104,7 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			Runs:      s.deps.Registry,
 			Revisions: s.headRepo,
 			IndexRoot: resolvedRoot(s.deps.Config.RepoRoot),
-			Options:   impact.Options{MinConfidence: minConf},
+			Options:   impact.Options{MinConfidence: minConf, OnLevel: levelProgress(ctx, req, "changes")},
 		})
 	})
 	if err != nil {

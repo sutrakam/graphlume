@@ -182,6 +182,20 @@ type Report struct {
 
 // Rank reads the commit window and ranks the files it touched.
 func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Options) (*Report, error) {
+	return RankProgress(ctx, hist, st, runID, opts, nil)
+}
+
+// RankProgress is Rank that calls onStep, when set, after each stage with the
+// stage number (1 history read, 2 churn counted, 3 structure read, 4 coupling
+// counted) and the commits or files that stage held. It stops with the
+// context's error when the caller cancels between or inside stages.
+func RankProgress(ctx context.Context, hist History, st Structure, runID int64, opts Options,
+	onStep func(step, n int)) (*Report, error) {
+	step := func(n, count int) {
+		if onStep != nil {
+			onStep(n, count)
+		}
+	}
 	if hist == nil || st == nil {
 		return nil, fmt.Errorf("hotspots: history and structure are both required")
 	}
@@ -195,6 +209,8 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 		return nil, fmt.Errorf("hotspots: read history: %w", err)
 	}
 
+	step(1, len(commits))
+
 	rep := &Report{RunID: runID}
 	describeWindow(rep, commits, window)
 
@@ -204,7 +220,12 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 		last    int64
 	}
 	freq := map[string]*churn{}
-	for _, c := range commits {
+	for i, c := range commits {
+		if i%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		if c.Merge {
 			rep.MergesSkipped++
 			continue
@@ -224,6 +245,7 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 			}
 		}
 	}
+	step(2, len(freq))
 	if len(freq) == 0 {
 		rep.Notes = append(rep.Notes, emptyNote(len(commits), opts))
 		rep.Notes = append(rep.Notes, historyNotes(rep)...)
@@ -241,6 +263,7 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 		return nil, fmt.Errorf("hotspots: %w", err)
 	}
 	rep.NotIndexed = len(paths) - len(structure)
+	step(3, len(structure))
 
 	// Score = commits x size, normalised to the largest product in this
 	// report. Normalising to the maximum rather than to fixed bounds is what
@@ -300,12 +323,16 @@ func Rank(ctx context.Context, hist History, st Structure, runID int64, opts Opt
 	for _, h := range hot {
 		wanted[h.Path] = true
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	together, skipped := coChanges(commits, wanted, structure, maxFiles, opts)
 	rep.LargeCommitsSkipped = skipped
 	for i := range hot {
 		hot[i].ChangesWith = partners(together[hot[i].Path], hot[i].Commits, minTogether)
 	}
 
+	step(4, len(hot))
 	rep.Hotspots = hot
 	rep.Notes = append(rep.Notes, historyNotes(rep)...)
 	if rep.NotIndexed > 0 {

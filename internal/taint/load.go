@@ -94,7 +94,7 @@ type affected struct {
 // definition within depth, so its findings are those of an unchanged
 // path. It ignores sanitizers and budgets, which cut a walk short, so it
 // may name an entry point whose walk then never reaches the change.
-func affectedEntries(ctx context.Context, g Graph, changed []string, depth int) (affected, error) {
+func affectedEntries(ctx context.Context, g Graph, changed []string, depth int, onLevel func(level, nodes int)) (affected, error) {
 	var aff affected
 	defs, err := g.DefinitionsIn(ctx, changed)
 	if err != nil {
@@ -153,6 +153,9 @@ func affectedEntries(ctx context.Context, g Graph, changed []string, depth int) 
 				callers = append(callers, e.SrcID)
 			}
 		}
+		if onLevel != nil {
+			onLevel(level+1, len(reached))
+		}
 		if len(reached) > maxAffected {
 			return affected{overflow: true}, nil
 		}
@@ -210,7 +213,7 @@ type subgraph struct {
 // its calls, and so is everything those calls reach. The definitions at
 // depth have their calls read too, though not their targets, so a walk can
 // say a path went on past the depth cap.
-func load(ctx context.Context, g Graph, sources []int64, depth int, siteNames []string) (subgraph, error) {
+func load(ctx context.Context, g Graph, sources []int64, depth int, siteNames []string, onLevel func(level, nodes int)) (subgraph, error) {
 	sg := subgraph{sources: sources, syms: map[int64]Definition{}, adj: map[int64][]model.Edge{}, byFile: map[string][]model.Symbol{}}
 	defs, err := g.Definitions(ctx, sources)
 	if err != nil {
@@ -241,6 +244,9 @@ func load(ctx context.Context, g Graph, sources []int64, depth int, siteNames []
 				asked[e.DstID] = true
 				targets = append(targets, e.DstID)
 			}
+		}
+		if onLevel != nil {
+			onLevel(level+1, len(sg.syms))
 		}
 		if level == depth {
 			break

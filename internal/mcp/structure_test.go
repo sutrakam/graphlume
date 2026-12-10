@@ -36,6 +36,13 @@ func withJudgeable(f func(string) bool) fullOption { return func(d *Deps) { d.Ju
 
 func newFullServer(t *testing.T, seed func(context.Context, *registry.Registry, int64), opts ...fullOption) fullServer {
 	t.Helper()
+	return newFullServerClient(t, seed, nil, opts...)
+}
+
+// newFullServerClient is newFullServer with options for the protocol client,
+// for tests that need to hear notifications.
+func newFullServerClient(t *testing.T, seed func(context.Context, *registry.Registry, int64), copts *sdk.ClientOptions, opts ...fullOption) fullServer {
+	t.Helper()
 	ctx := context.Background()
 
 	db, err := store.OpenMemory(ctx)
@@ -75,7 +82,7 @@ func newFullServer(t *testing.T, seed func(context.Context, *registry.Registry, 
 	clientT, serverT := sdk.NewInMemoryTransports()
 	go func() { _ = srv.Run(context.Background(), serverT) }()
 
-	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil)
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, copts)
 	sess, err := client.Connect(ctx, clientT, nil)
 	if err != nil {
 		t.Fatalf("connect: %v", err)

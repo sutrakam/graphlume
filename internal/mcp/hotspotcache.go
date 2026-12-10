@@ -121,13 +121,14 @@ func (c *hotspotCache) run(ctx context.Context, key hotspotKey, f *hotspotFlight
 func (s *Server) rankHotspots(ctx context.Context, runID int64, wait time.Duration) (*hotspots.Report, bool, error) {
 	return s.rankHotspotsFor(ctx, runID, hotspots.Options{
 		Limit: hotspotAdvisoryRank, CommitWindow: hotspotAdvisoryWindow,
-	}, wait)
+	}, wait, nil)
 }
 
 // rankHotspotsFor is one ranking through the cache: the same options on the
 // same HEAD and index run are ranked once, and calls that arrive while it runs
 // share it. A kept Report is shared by every caller and must not be modified.
-func (s *Server) rankHotspotsFor(ctx context.Context, runID int64, opts hotspots.Options, wait time.Duration) (*hotspots.Report, bool, error) {
+func (s *Server) rankHotspotsFor(ctx context.Context, runID int64, opts hotspots.Options, wait time.Duration,
+	onStep func(step, n int)) (*hotspots.Report, bool, error) {
 	key := hotspotKey{repo: s.deps.Config.RepoRoot, runID: runID, opts: opts}
 	if key.repo != "" {
 		head, err := acquiregit.ResolveHeadSHA(ctx, key.repo)
@@ -139,6 +140,6 @@ func (s *Server) rankHotspotsFor(ctx context.Context, runID int64, opts hotspots
 		}
 	}
 	return s.hotspots.rank(ctx, key, wait, func(ctx context.Context) (*hotspots.Report, error) {
-		return hotspots.Rank(ctx, s.deps.History, s.deps.Registry, runID, opts)
+		return hotspots.RankProgress(ctx, s.deps.History, s.deps.Registry, runID, opts, onStep)
 	})
 }
