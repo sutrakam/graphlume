@@ -72,18 +72,18 @@ func loadLinguistRules(root string) []linguistRule {
 		r := linguistRule{pat: pat}
 		for _, attr := range fields[1:] {
 			name, value, hasValue := strings.Cut(attr, "=")
-			switch {
-			case name == "linguist-generated":
-				r.generated = attrStateFor(attrSet, name, value, hasValue)
-			case name == "-linguist-generated":
+			switch name {
+			case "linguist-generated":
+				r.generated = attrStateFor(value, hasValue)
+			case "-linguist-generated":
 				r.generated = attrClear
-			case name == "!linguist-generated":
+			case "!linguist-generated":
 				r.generated = attrUnset
-			case name == "linguist-vendored":
-				r.vendored = attrStateFor(attrSet, name, value, hasValue)
-			case name == "-linguist-vendored":
+			case "linguist-vendored":
+				r.vendored = attrStateFor(value, hasValue)
+			case "-linguist-vendored":
 				r.vendored = attrClear
-			case name == "!linguist-vendored":
+			case "!linguist-vendored":
 				r.vendored = attrUnset
 			}
 		}
@@ -96,9 +96,9 @@ func loadLinguistRules(root string) []linguistRule {
 
 // attrStateFor turns "attr" or "attr=value" into a state: a bare attribute or
 // the value "true" sets it, and any other value clears it.
-func attrStateFor(set attrState, name, value string, hasValue bool) attrState {
+func attrStateFor(value string, hasValue bool) attrState {
 	if !hasValue || value == "true" {
-		return set
+		return attrSet
 	}
 	return attrClear
 }
