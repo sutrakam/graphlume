@@ -113,6 +113,17 @@ func TestReportToolsRunTheCommandsOverARealIndex(t *testing.T) {
 		if len(res.Structured) > 0 {
 			_ = json.Unmarshal(res.Structured, &out)
 		}
+		// Report tools answer in the shared envelope (card batch 8): the
+		// command's own fields are report.evidence, beside the page counts.
+		if rep, ok := out["report"].(map[string]any); ok {
+			if ev, ok := rep["evidence"].(map[string]any); ok {
+				for k, v := range ev {
+					if _, taken := out[k]; !taken {
+						out[k] = v
+					}
+				}
+			}
+		}
 		return out, res.Text, res.IsError
 	}
 

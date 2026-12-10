@@ -232,7 +232,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 	if !opts.noReopen {
 		ro := &indexReopener{ctx: ctx, g: g, opts: opts, dbPath: dbPath, opened: openedInfo}
-		srv.SDK().AddReceivingMiddleware(ro.middleware)
+		srv.AddReceivingMiddleware(ro.middleware)
 		closers = append(closers, ro.close)
 	}
 	return srv, cleanup, nil

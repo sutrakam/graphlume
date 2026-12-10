@@ -160,7 +160,7 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 	}
 	p := &pendingServer{g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath(), pinned: g.Project != ""}
 	opts.RootsView.set(p.rootInfos)
-	srv.SDK().AddReceivingMiddleware(p.middleware)
+	srv.AddReceivingMiddleware(p.middleware)
 
 	cleanup := func() {
 		p.release()
@@ -207,7 +207,7 @@ func attachRootRouting(ctx context.Context, g *Global, srv *devmcp.Server, opts 
 		base: true, baseRoot: root, baseProj: g.Project, baseCfg: g.Config(),
 	}
 	opts.RootsView.set(p.rootInfos)
-	srv.SDK().AddReceivingMiddleware(p.middleware)
+	srv.AddReceivingMiddleware(p.middleware)
 	return func() {
 		p.release()
 		closeSrv()
