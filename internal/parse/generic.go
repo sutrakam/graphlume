@@ -261,10 +261,22 @@ func NewRegistry(opts ...ParserOption) Registry {
 }
 
 func (r *registry) ForFile(path string) Parser {
-	return r.ForLanguage(langdetect.FromName(path))
+	return r.plainFor(langdetect.FromName(path))
 }
 
+// ForLanguage is the parser the indexing pipeline asks for. Languages whose
+// files can be view templates come back wrapped so a template's expressions are
+// read too (templateparser.go); ForFile hands back the bare parser, which the
+// callers that need its tree rely on.
 func (r *registry) ForLanguage(language string) Parser {
+	p := r.plainFor(language)
+	if p != nil && templateLanguages[language] {
+		return &templateParser{Parser: p}
+	}
+	return p
+}
+
+func (r *registry) plainFor(language string) Parser {
 	if language == "" {
 		return nil
 	}
