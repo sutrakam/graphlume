@@ -206,6 +206,7 @@ func Resolve(
 	resolver := infer.NewStreaming(cands, infer.Options{
 		MinConfidence: opts.MinConfidence,
 		Layout:        layout,
+		NativeBridge:  nativeBridge(opts.RepoRoot, paths),
 		OnImportTargets: func(fileID int64, targets []int64, wide bool) {
 			targetRows = append(targetRows, registry.FileImportTargets{FileID: fileID, Targets: targets, Wide: wide})
 		},

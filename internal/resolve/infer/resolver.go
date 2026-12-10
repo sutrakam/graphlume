@@ -76,6 +76,20 @@ type Options struct {
 	// matched more than maxGuidedPerImport files. Requires a GuidedCandidates
 	// source; without one it is never called.
 	OnImportTargets func(fileID int64, targets []int64, wide bool)
+
+	// NativeBridge, when set, is asked about each JavaScript or TypeScript
+	// file for the native methods its calls reach by module and method name
+	// (analyze/bridges). Each answer becomes a medium-confidence CALLS edge
+	// from the function making the call. Nil adds none.
+	NativeBridge func(fr registry.FileRefs) []NativeLink
+}
+
+// NativeLink is one JS/TS call into a native module: the call's line, and the
+// file and method name of the native export that serves it.
+type NativeLink struct {
+	Line   int
+	Path   string
+	Method string
 }
 
 // Stats reports what a resolution pass achieved. Every field is counted.
@@ -1010,7 +1024,60 @@ func (r *Resolver) ResolveFile(
 		stats.ByConfidence = byConf
 	}
 
+	edges, err = r.bridgeEdges(ctx, fr, edges)
+	if err != nil {
+		return nil, nil, err
+	}
 	return edges, outcomes, nil
+}
+
+// bridgeEdges appends the native-module edges of a JS/TS file. A link whose
+// native symbol is not in the index, or whose call has no enclosing caller,
+// makes no edge.
+func (r *Resolver) bridgeEdges(ctx context.Context, fr registry.FileRefs, edges []model.Edge) ([]model.Edge, error) {
+	if r.opts.NativeBridge == nil {
+		return edges, nil
+	}
+	switch fr.Language {
+	case "javascript", "typescript", "tsx", "jsx":
+	default:
+		return edges, nil
+	}
+	links := r.opts.NativeBridge(fr)
+	if len(links) == 0 {
+		return edges, nil
+	}
+	names := make([]string, 0, len(links))
+	for _, l := range links {
+		names = append(names, l.Method)
+	}
+	cands, err := r.candidates.Candidates(ctx, names)
+	if err != nil {
+		return nil, fmt.Errorf("native bridge candidates for %s: %w", fr.Path, err)
+	}
+	for _, l := range links {
+		src, ok := callerOf(fr, l.Line)
+		if !ok {
+			continue
+		}
+		for _, c := range cands[l.Method] {
+			if c.FilePath != l.Path || (c.Kind != string(model.KindMethod) && c.Kind != string(model.KindFunction)) {
+				continue
+			}
+			edges = append(edges, model.Edge{
+				SrcID: src, DstID: c.ID, Kind: model.EdgeCalls,
+				Confidence: model.ConfidenceMedium,
+				Evidence: model.Evidence{
+					FilePath: fr.Path,
+					Range:    model.Range{Start: model.Position{Line: l.Line}, End: model.Position{Line: l.Line}},
+					Source:   model.SourceSourceCode,
+					Detail:   "native module call matched by module and method name",
+				},
+			})
+			break
+		}
+	}
+	return edges, nil
 }
 
 // implementerSource is the symbol an `impl Trait for Type` edge starts at: the
