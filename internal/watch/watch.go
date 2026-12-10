@@ -117,6 +117,16 @@ type Options struct {
 	// not sweep.
 	PollInterval time.Duration
 
+	// Notice, when non-nil, is called once from New with a line to show the
+	// person running the watcher, when the start-up probe finds the file
+	// system reports no events and polling takes over.
+	Notice func(msg string)
+
+	// ProbeWait is how long the start-up probe waits for its own file's event.
+	// Defaults to DefaultProbeWait. The probe runs only with the default
+	// backend on platforms where that is fsnotify.
+	ProbeWait time.Duration
+
 	// backend is injected by tests. Nil means a real fsnotify watcher.
 	backend backend
 
@@ -228,6 +238,19 @@ func New(root string, opts Options) (*Watcher, error) {
 	if b == nil {
 		if b, err = newDefaultBackend(opts.PollInterval); err != nil {
 			return nil, err
+		}
+		if _, ok := b.(fsnotifyBackend); ok {
+			wait := opts.ProbeWait
+			if wait <= 0 {
+				wait = DefaultProbeWait
+			}
+			if !probeEvents(b, resolved, wait) {
+				_ = b.Close()
+				b = newPollBackend(opts.PollInterval)
+				if opts.Notice != nil {
+					opts.Notice(pollNotice)
+				}
+			}
 		}
 	}
 

@@ -163,6 +163,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			AccuracyMode: string(cfg.Accuracy),
 			MCPProfile:   string(cfg.MCPProfile),
 			Capabilities: cfg.Capabilities,
+			SetAside:     listSetAside(dbPath),
 		}
 
 		fi, err := os.Stat(dbPath)
@@ -446,6 +447,10 @@ type statusReport struct {
 	// KeptCurrentByHooks reports whether the managed git hooks re-index on
 	// commit, merge and checkout.
 	KeptCurrentByHooks bool `json:"kept_current_by_hooks"`
+
+	// SetAside lists the copies of the index init or the trust check moved
+	// aside that the janitor has not deleted yet, newest first.
+	SetAside []setAsideCopy `json:"set_aside,omitempty"`
 
 	Project       string `json:"project"`
 	IndexPath     string `json:"index_path"`
@@ -762,6 +767,9 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 	}
 	if st.IndexSizeBytes > 0 {
 		_, _ = fmt.Fprintf(w, "Index size:\t%s\n", humanBytes(st.IndexSizeBytes))
+	}
+	if len(st.SetAside) > 0 {
+		_, _ = fmt.Fprintf(w, "Set aside:\t%s; deleted %d days after it was set aside\n", setAsideLine(st.SetAside), int(setAsideKeep.Hours()/24))
 	}
 	if s := st.Storage; s != nil {
 		_, _ = fmt.Fprintf(w, "Free space:\t%s\n", freeSpaceLine(*s))
@@ -1391,6 +1399,10 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 	if fsName, network := store.NetworkFileSystem(filepath.Dir(g.DBPath())); network {
 		checks = append(checks, check{Name: "index location", Status: "warn",
 			Detail: "on a network file system (" + fsName + "): two machines, or a container and its host, using this index can corrupt it; keep the project on a local disk"})
+	}
+
+	if c, ok := setAsideCheck(g.DBPath()); ok {
+		checks = append(checks, c)
 	}
 
 	// Config provenance. Worth surfacing: it tells the user which

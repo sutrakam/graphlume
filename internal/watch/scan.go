@@ -230,7 +230,7 @@ func (b *scanBackend) run() {
 			if !b.sweep() {
 				return
 			}
-			gap = max(b.poll, min(sweepDutyFactor*time.Since(start), maxPollInterval))
+			gap = sweepGap(b.poll, time.Since(start))
 			timer.Reset(gap)
 		}
 	}

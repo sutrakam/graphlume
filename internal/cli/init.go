@@ -820,24 +820,38 @@ func printInitQualitySummary(ctx context.Context, g *Global, out io.Writer) {
 }
 
 // setAsideIfCorrupt moves a damaged index, with its WAL and shared-memory
-// files, to a dated backup beside it and returns the backup's path. An index
+// files, to a dated backup beside it and returns the backup's path; older
+// backups are pruned (pruneSetAside). An index
 // that opens and passes SQLite's quick check is left alone ("" is returned).
+//
+// Only damage moves it: SQLite saying the file is not a readable database
+// (store.IsCorrupt) or quick_check failing. An index that cannot be opened
+// or read for another reason (no permission, locked, busy, a directory it
+// cannot open) is reported as an error and left where it is: setting it
+// aside would discard a good index.
 func setAsideIfCorrupt(ctx context.Context, primary string) (string, error) {
 	damaged := false
 	db, err := store.Open(ctx, store.Options{Path: primary, ReadOnly: true})
 	if err != nil {
+		if !store.IsCorrupt(err) {
+			return "", fmt.Errorf("open the index at %s to check it: %w", primary, err)
+		}
 		damaged = true
 	} else {
 		var verdict string
-		if err := db.DB.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&verdict); err != nil || verdict != "ok" {
+		err := db.DB.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&verdict)
+		_ = db.Close()
+		switch {
+		case err != nil && !store.IsCorrupt(err):
+			return "", fmt.Errorf("check the index at %s: %w", primary, err)
+		case err != nil || verdict != "ok":
 			damaged = true
 		}
-		_ = db.Close()
 	}
 	if !damaged {
 		return "", nil
 	}
-	backup := primary + ".damaged-" + time.Now().UTC().Format("20060102T150405Z")
+	backup := primary + ".damaged-" + time.Now().UTC().Format(setAsideStamp)
 	if err := os.Rename(primary, backup); err != nil {
 		return "", fmt.Errorf("move the damaged index aside: %w", err)
 	}
@@ -846,6 +860,7 @@ func setAsideIfCorrupt(ctx context.Context, primary string) (string, error) {
 			_ = os.Rename(primary+ext, backup+ext)
 		}
 	}
+	pruneSetAside(primary, time.Now())
 	return backup, nil
 }
 

@@ -158,6 +158,21 @@ func hiddenScratch(name string, isDir bool) bool {
 	return true
 }
 
+// editorScratch reports whether a visible file name is an editor or merge
+// leftover rather than source: backups (name~, .bak), patch debris (.orig,
+// .rej), swap and temp files (.swp, .tmp) and the IDE safe-write names
+// (___jb_tmp___, ___jb_old___).
+func editorScratch(name string) bool {
+	if strings.HasSuffix(name, "~") || strings.HasSuffix(name, "___jb_tmp___") || strings.HasSuffix(name, "___jb_old___") {
+		return true
+	}
+	switch strings.ToLower(path.Ext(name)) {
+	case ".orig", ".rej", ".tmp", ".bak", ".swp":
+		return name != path.Ext(name)
+	}
+	return false
+}
+
 // configJSONName reports whether a hidden JSON file is configuration: on the
 // list, or shaped like a run-control file (".eslintrc.json", ".c8rc.json").
 func configJSONName(name string) bool {
@@ -172,7 +187,7 @@ func configJSONName(name string) bool {
 // repo-relative slash path and name its last component.
 func (w *Walker) hiddenExcluded(rel, name string, isDir bool) bool {
 	if !isHidden(name) {
-		return false
+		return !isDir && editorScratch(name)
 	}
 	if neverIndexed[name] {
 		return true
@@ -187,7 +202,9 @@ func (w *Walker) hiddenExcluded(rel, name string, isDir bool) bool {
 // handed one without having walked to it: every hidden component must pass.
 func (w *Walker) hiddenPathExcluded(rel string, isDir bool) bool {
 	if !strings.Contains(rel, "/.") && !strings.HasPrefix(rel, ".") {
-		return false // no hidden component; the common case
+		// No hidden component; the common case. A file may still be an
+		// editor leftover.
+		return !isDir && editorScratch(path.Base(rel))
 	}
 	parts := strings.Split(rel, "/")
 	for i, name := range parts {
