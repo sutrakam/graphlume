@@ -266,6 +266,7 @@ var oracleIgnoredTables = map[string]string{
 	"index_stamp":         "this machine's mark on the index (a random nonce and its MAC), different on every machine",
 	"invariants":          "written by people (graphlume invariants), not by indexing",
 	"llm_notes":           "written by an agent through the annotate action (labelled llm), not by indexing; never an edge",
+	"agent_notes":         "written by an agent through the note action (framed agent note, unverified), not by indexing; never an edge",
 	"resolve_queue":       "incremental re-resolution work queue; its rows are not repository facts",
 	"proof_staging":       "a compiler import's verdicts while they are computed; empty between imports",
 	"scip_symbol_keys":    "which definition a compiler symbol named when its document was fresh; join bookkeeping that depends on when a document was last read, not a repository fact",

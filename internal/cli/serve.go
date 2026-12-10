@@ -258,6 +258,11 @@ someone other than you.`,
 						"in", cfg.RepoRoot)
 				}
 			}
+			// Every tool takes `root`: another registered checkout, or a
+			// linked worktree of one, answered from its own index.
+			rootRouter, closeRoots := rootRouterFor(ctx, g, serverOpts)
+			defer closeRoots()
+			serverOpts.RootRouter = rootRouter
 			srv, closeServer, err := open(ctx, g, serverOpts)
 			if err != nil {
 				return err

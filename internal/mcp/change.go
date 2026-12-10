@@ -30,7 +30,7 @@ import (
 // endpoint and the portal give one answer.
 
 type changeArgs struct {
-	Base string `json:"base" jsonschema:"The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'."`
+	Base string `json:"base,omitempty" jsonschema:"The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'. Required, except with view review (default: the merge-base with the default branch)."`
 	Head string `json:"head,omitempty" jsonschema:"The revision the change ends at. Default 'HEAD'. WORKTREE: also what is edited and not yet committed. STAGED: also what is staged."`
 
 	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to follow: exact, high, medium or low. Default medium. Use 'high' when the result will gate a merge."`
@@ -40,6 +40,14 @@ type changeArgs struct {
 	// changes more than a page of symbols the code that depends on them and
 	// the tests were never reached.
 	Kind string `json:"kind,omitempty" jsonschema:"Return only one list, to page through it with limit and offset: changed (the changed symbols), file (every changed file), reached (code that depends on the changes, tests excluded) or test (tests that reach them). Default: all lists together."`
+
+	// View=review answers the reviewer's question in one budgeted answer: the
+	// changed symbols with the lines touched, their callers (one whose callee
+	// changed and which the range leaves alone is flagged BROKEN CALLER) and
+	// the tests that reach them. Base then defaults to the merge-base with the
+	// default branch.
+	View   string `json:"view,omitempty" jsonschema:"Set 'review' for one answer a reviewer reads: changed symbols with their changed lines, callers (a caller left behind by a changed declaration is flagged BROKEN CALLER) and covering tests. base then defaults to the merge-base with the default branch."`
+	Budget int    `json:"budget,omitempty" jsonschema:"With view review, the estimated token budget for the answer (200 to 20000, default 4000). The least relevant rows are cut first and the answer says so."`
 
 	pageArg
 }
@@ -61,7 +69,25 @@ func (s *Server) registerChange(allowed map[string]bool) {
 }
 
 func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, args changeArgs) (*sdk.CallToolResult, *Response, error) {
+	view := strings.ToLower(strings.TrimSpace(args.View))
+	if view != "" && view != "review" {
+		return failWith("invalid_argument", "Pass view=review, or omit view.", "view %q is not review", args.View)
+	}
+	review := view == "review"
+	budget := 0
+	if review {
+		var berr error
+		if budget, berr = reviewBudget(args.Budget); berr != nil {
+			return failWith("invalid_argument", "Pass budget from 200 to 20000.", "%v", berr)
+		}
+		if strings.TrimSpace(args.Kind) != "" {
+			return failWith("invalid_argument", "view=review lists every part itself; omit kind.", "kind and view=review were both given")
+		}
+	}
 	base := strings.TrimSpace(args.Base)
+	if base == "" && review && s.headRepo != nil && s.headRepo.IsRepo() {
+		base, _ = defaultReviewBase(ctx, s.headRepo.Root())
+	}
 	if base == "" {
 		return failWith("invalid_argument",
 			"Pass 'base' as the branch or commit the change starts from, e.g. base='main'.",
@@ -163,7 +189,21 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 		return ri > rj
 	})
 	var items []Item
-	want := func(k string) bool { return kind == "" || kind == k }
+	want := func(k string) bool { return !review && (kind == "" || kind == k) }
+	if review {
+		var notes []string
+		items, notes = s.reviewItems(ctx, runID, rep, head)
+		resp.Notes = append(resp.Notes, notes...)
+		// The review budget bounds the rows, through the stated-budget path
+		// (maxBytes, as context's max_tokens does), not the whole answer as
+		// cutToBudget does: a change analysis carries its verdict, notes and
+		// provenance in a header that alone can exceed the 200-token minimum,
+		// and a whole-answer cut would then drop every row, the changed
+		// symbols that lead included. Both count tokens with EstimateTokens'
+		// bytes/4.
+		resp.maxBytes = MaxBytesForTokens(budget)
+		resp.itemCap = len(items)
+	}
 	if want("changed") {
 		for _, seed := range seeds {
 			items = append(items, Item{
@@ -214,7 +254,9 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			})
 		}
 	}
-	if paged {
+	if review {
+		resp.Items = items
+	} else if paged {
 		paginate(resp, page, items)
 	} else {
 		resp.Items = items

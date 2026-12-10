@@ -1715,6 +1715,11 @@ func (r *Response) RenderText() string {
 		fmt.Fprintf(&b, "required_reviewers: %s  (from CODEOWNERS, repository content)\n", strings.Join(singleLineAll(r.RequiredReviewers), ", "))
 	}
 	b.WriteString(r.metadataExtras())
+	// The size line is GraphLume's own metadata, so it is placed here, once
+	// the answer below it is written: after the last excerpt it would stand
+	// inside SOURCE EVIDENCE, where repository content could end with a line
+	// that reads the same.
+	metaEnd := b.Len()
 
 	hasContent := false
 	for _, it := range r.Items {
@@ -1791,7 +1796,8 @@ func (r *Response) RenderText() string {
 		}
 	}
 
-	return b.String()
+	s := b.String()
+	return s[:metaEnd] + tokenEstimateLine(len(s)) + s[metaEnd:]
 }
 
 // sharedTagMinRows is how many rows an answer needs before a tag they all share

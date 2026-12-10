@@ -29,7 +29,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 1,000 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 1,000 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, pack, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
 | `full` | 56: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `preview_edit`, `owners`, `callees`, `trace`, `deadcode`, `deprecated`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 55 without an estate |
@@ -62,7 +62,7 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `plan` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
 | `blindspots` | standard | `count_only`, `cursor`, `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
 | `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
-| `changes` | standard | `base` (required), `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
+| `changes` | standard | `base`, `budget`, `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset`, `view` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
 | `preview_edit` | full | `content` (required), `path` (required) | Preview one file's edit before writing it: pass the file's path and the full content you propose. |
 | `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
@@ -91,6 +91,8 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
 | `prompt` | full | `contract`, `expand`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal`, `from_pr`, `client` | Token-budgeted handoff from the working tree's diff (or a task brief with `from_pr`): changed definitions (deleted first), their callers, tests to run, and every changed file. |
+| `pack` | compact as `action: pack` | `query` (task), `files`, `symbols`, `budget` (older name `max_tokens`) | Task context filled to a token budget (default 4000, 200 to 20000) in a fixed order: lines the task cites (`file.go:10-20`, read as they are today), declarations of the touched files, exact and high callers and callees (medium after them, low never), then condensed bodies, then the agent notes about those symbols. Ends with a parts table of what was included and cut, and INCOMPLETE when anything was cut. |
+| `note` | `graphlume_edit` as `action: note` (needs edits allowed) | `name` (required), `path`, `line`, `content` (required, at most 500 characters) | Store what you learned about a symbol for the next agent, against the symbol's stable identity and the digest of its content today. `pack` and `context` show it after the symbol, framed "agent note, unverified", only while the symbol is unchanged; once it changes, moves or is deleted the note is never shown and the next index pass deletes it. At most 20 notes per symbol, oldest dropped. The text is redacted with the stored-text secret filter. |
 | `taint` | full | `files`, `max_call_depth`, `max_states_per_source`, `scope` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full; compact as `action: skeleton` | `path` (required) | Alias of `outline`, kept for one release: the same signature-only view of one file, each answer reporting its measured reduction. Call `outline` in new code. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
@@ -463,9 +465,14 @@ Deep-dive on a symbol in one call: returns its definition with verbatim line-num
 
 Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. Use it to review a branch or a pull request before merging, or to check your own work before you push — pass the base branch and, optionally, the head. Changed symbols are listed first, then the tests that reach them (run those first), then the other code within reach, each with its confidence tier. It reads the index as built: if the index is older than the head of the range, symbols added since are missing and the response says so. To ask about ONE symbol, use impact. Needs a git repository.
 
+Through the single `graphlume` tool, `action=changes` with `view=review` is the review view, as on this tool: `name` may be left out and `budget` is the budget. `kind` stays the list filter; `kind=review` is refused.
+
+The review budget bounds the rows (budget × 4 bytes) with the header on top, as `context`'s `max_tokens` does, not the whole answer as `budget` on search, callers, callees, impact and context does: a change analysis carries a header that alone can exceed the 200-token minimum, and a whole-answer cut would drop the changed symbols too. A caller is flagged BROKEN CALLER only on an exact or high edge, when its callee's declaration line changed or its file was deleted (a renamed file alone flags nothing); a medium or low caller in the same position is listed with `verify`.
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `base` | string | yes | The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'. |
+| `base` | string | no | The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'. Required, except with view review (default: the merge-base with the default branch). |
+| `budget` | integer | no | With view review, the estimated token budget for the answer (200 to 20000, default 4000). The least relevant rows are cut first and the answer says so. |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `head` | string | no | The revision the change ends at. Default 'HEAD'. WORKTREE: also what is edited and not yet committed. STAGED: also what is staged. |
@@ -473,6 +480,7 @@ Find out what a range of commits puts at risk: the symbols the change touched, e
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `min_confidence` | string | no | Lowest confidence to follow: exact, high, medium or low. Default medium. Use 'high' when the result will gate a merge. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
+| `view` | string | no | Set 'review' for one answer a reviewer reads: changed symbols with their changed lines, callers (a caller left behind by a changed declaration is flagged BROKEN CALLER) and covering tests. base then defaults to the merge-base with the default branch. |
 
 ### `patch`
 
@@ -996,7 +1004,7 @@ Generate a deterministic, token-budgeted handoff capsule from the working
 tree's git diff and the index, for the next session or the next agent.
 
 On the `compact` profile the `graphlume` front door runs it as
-`action: handoff`, with `name` as `base`, `max_tokens` as `budget` and `query`
+`action: handoff`, with `name` as `base`, `budget` (or its older name `max_tokens`) as `budget` and `query`
 as `goal`; the answer is the same.
 
 - **Changed definitions:** the indexed definitions the diff touches, deleted

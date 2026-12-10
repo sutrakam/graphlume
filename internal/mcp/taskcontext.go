@@ -217,9 +217,12 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// certainty says how sure the link is, not how much the item matters to
 	// the task. What the byte bound cuts is therefore the least relevant tail,
 	// and a caller that wants the rest pages for it (limit, offset).
-	items := make([]Item, 0, len(pack.Items))
+	// Agent notes go in after the cache: a note whose symbol changed since
+	// is never served, even from a pack kept from an earlier call.
+	packItems := s.withAgentNotes(ctx, runID, pack.Items)
+	items := make([]Item, 0, len(packItems))
 	secret := 0
-	for _, it := range pack.Items {
+	for _, it := range packItems {
 		// Second barrier: the assembler already leaves these out.
 		if security.IsSecretBearingPath(it.Path) {
 			secret++

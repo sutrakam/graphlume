@@ -51,13 +51,6 @@ import (
 // the counters describe one conversation and die with it.
 
 const (
-	// tokenBytes is the divisor of the token estimate: bytes / 4, rounded up.
-	// It is the estimate `graphlume tool list` prints for a tool's schema,
-	// and the divisor internal/context budgets a pack with. One divisor
-	// everywhere, so two numbers on one screen never disagree about what a
-	// token is.
-	tokenBytes = 4
-
 	// EstimateMethod says how every token figure in a usage report was
 	// arrived at. It travels with the numbers so a reader does not have to
 	// find the documentation to learn that no tokenizer was run.
@@ -77,11 +70,14 @@ const (
 
 // EstimateTokens is the token estimate for a size in bytes: bytes / 4, rounded
 // up. It is an estimate and every figure derived from it is labelled as one.
+// It is the one estimator: the usage report, the line that ends every answer
+// and the budget cut all count with it, so two numbers on one screen never
+// disagree about what a token is.
 func EstimateTokens(sizeBytes int64) int64 {
 	if sizeBytes <= 0 {
 		return 0
 	}
-	return (sizeBytes + tokenBytes - 1) / tokenBytes
+	return (sizeBytes + bytesPerTokenEstimate - 1) / bytesPerTokenEstimate
 }
 
 // SessionStats is what stats reports about the calling session.

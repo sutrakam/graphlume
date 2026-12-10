@@ -1249,6 +1249,9 @@ func Refresh(
 		if err := reg.RefreshRunStats(ctx, runID); err != nil {
 			return stats, err
 		}
+		// Agent notes about symbols the pass changed or removed are never
+		// shown again; delete them. A failure leaves them unshown, not wrong.
+		_, _ = reg.PruneAgentNotes(ctx, runID)
 	}
 	// The pass succeeded, so this run's contents are now this build's work.
 	// Skipping this would turn the build-crossing rule into a permanent

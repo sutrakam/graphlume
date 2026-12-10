@@ -29,7 +29,7 @@ import (
 // etagActions are the front-door read actions whose answer follows from the
 // index revision and the arguments alone.
 var etagActions = map[string]bool{
-	"explore": true, "inspect": true, "context": true, "search": true,
+	"explore": true, "inspect": true, "search": true,
 	"symbol": true, "callers": true, "callees": true, "references": true,
 	"writers": true, "impact": true, "tests": true, "implementations": true,
 	"overview": true, "query": true, "endpoints": true, "outbound": true,
@@ -74,15 +74,78 @@ func computeEtag(version string, args frontdoorArgs, r *Response) string {
 	return hex.EncodeToString(h.Sum(nil)[:12])
 }
 
+// contentEtagActions are the actions whose answer is a bundle of cited lines,
+// bodies and declarations, some read from the working tree. Their etag follows
+// the content the answer used, not the index revision, so an unrelated
+// reindex does not invalidate it and an edit to a line it cites does.
+var contentEtagActions = map[string]bool{
+	"context": true, "task": true, "task_context": true, "pack": true, "changes": true,
+}
+
+// contentEtag hashes the action, its arguments (without the etag the caller
+// sent) and what the answer is made of: the summary and every item, in the
+// order the answer gives them, which is canonical. An item whose file the
+// index holds is identified by that file's content hash, so a body the
+// session dedup replaced by a back-reference hashes like the body itself.
+// The index revision, notes and any timing are left out on purpose.
+func contentEtag(action string, args frontdoorArgs, r *Response) string {
+	args.IfNoneMatch = ""
+	raw, _ := json.Marshal(args)
+	h := sha256.New()
+	fmt.Fprintf(h, "content\x00%s\x00", action)
+	h.Write(raw)
+	fmt.Fprintf(h, "\x00%s", r.Summary)
+	for _, it := range r.Items {
+		fmt.Fprintf(h, "\x00%s|%s|%s|%s|%d|%s|%s|%s|%g|%s|", it.Kind, it.Name, it.FQN, it.Path, it.Line,
+			it.Confidence, it.Source, it.Why, it.Relevance, it.DiscoveryMode)
+		if it.ContentHash != "" {
+			h.Write([]byte(it.ContentHash))
+		} else {
+			h.Write([]byte(it.Excerpt))
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:12])
+}
+
+// notModifiedSummary is the one wording of a not_modified answer, for both
+// kinds of etag: it leads with not_modified so a reader looks for one word.
+func notModifiedSummary(tag, what string) string {
+	return "not_modified: unchanged since " + tag + ": " + what + " the same, so that answer still holds."
+}
+
 // graphlumeFrontdoor is the registered front door: it dispatches the action,
 // then stamps the etag, or answers not_modified when the caller's etag is
 // still current.
 func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolRequest, args frontdoorArgs) (*sdk.CallToolResult, *Response, error) {
+	if act := strings.ToLower(strings.TrimSpace(args.Action)); args.Budget != 0 && !readsBudget(act, args) {
+		return failWith("invalid_argument",
+			"Omit budget, or use it with search, callers, callees, impact, context, pack, handoff or changes view=review.",
+			"action %q reads no budget", act)
+	} else if budgetActions[act] {
+		ctx = withBudget(ctx, args.Budget)
+	}
 	res, r, err := s.frontdoorDispatch(ctx, req, args)
 	if err != nil || r == nil || res == nil || res.IsError || r.IndexRevision <= 0 || r.NextCursor != "" {
 		return res, r, err
 	}
-	if !etagActions[strings.ToLower(strings.TrimSpace(args.Action))] {
+	action := strings.ToLower(strings.TrimSpace(args.Action))
+	if contentEtagActions[action] {
+		tag := contentEtag(action, args, r)
+		if args.IfNoneMatch != "" && args.IfNoneMatch == tag {
+			nm := &Response{
+				Summary:       notModifiedSummary(tag, "the content the answer cites and the arguments are"),
+				IndexRevision: r.IndexRevision,
+				IndexStatus:   r.IndexStatus,
+				Etag:          tag,
+				NotModified:   true,
+			}
+			return s.reply(ctx, req, nm)
+		}
+		r.Etag = tag
+		res.Content = []sdk.Content{&sdk.TextContent{Text: r.RenderText()}}
+		return res, r, nil
+	}
+	if !etagActions[action] {
 		return res, r, err
 	}
 	version := r.indexVersion
@@ -95,7 +158,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	tag := computeEtag(version, args, r)
 	if args.IfNoneMatch != "" && args.IfNoneMatch == tag {
 		nm := &Response{
-			Summary:       "not_modified: the index and the arguments are unchanged since the answer with this etag, so that answer still holds.",
+			Summary:       notModifiedSummary(tag, "the index and the arguments are"),
 			IndexRevision: r.IndexRevision,
 			IndexStatus:   r.IndexStatus,
 			Etag:          tag,

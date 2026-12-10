@@ -356,3 +356,41 @@ func parseNameStatusZ(out []byte) []StatusEntry {
 	}
 	return entries
 }
+
+// RangeDiff is the zero-context patch from base to head in root, for a reader
+// that shows the lines a change touched. head is a revision, or WORKTREE (the
+// working tree) or STAGED (the index). Flags are pinned as in WorkingTreeDiff.
+func RangeDiff(ctx context.Context, root, base, head string) ([]byte, error) {
+	if strings.HasPrefix(base, "-") {
+		return nil, errBadRevision(base)
+	}
+	if strings.HasPrefix(head, "-") {
+		return nil, errBadRevision(head)
+	}
+	args := []string{"diff", "--unified=0", "-M", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--relative", "--src-prefix=a/", "--dst-prefix=b/"}
+	switch strings.ToUpper(head) {
+	case "WORKTREE":
+		args = append(args, base)
+	case "STAGED":
+		args = append(args, "--cached", base)
+	default:
+		args = append(args, base, head)
+	}
+	return readOnlyGit(ctx, root, append(args, "--")...)
+}
+
+// MergeBase is the best common ancestor of a and b in root, as a commit id.
+func MergeBase(ctx context.Context, root, a, b string) (string, error) {
+	if strings.HasPrefix(a, "-") {
+		return "", errBadRevision(a)
+	}
+	if strings.HasPrefix(b, "-") {
+		return "", errBadRevision(b)
+	}
+	out, err := readOnlyGit(ctx, root, "merge-base", a, b)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
