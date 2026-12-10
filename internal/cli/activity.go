@@ -61,6 +61,7 @@ var activityMessages = map[string][]string{
 	"config":          {"Finding configuration keys...", "Matching them to the code that reads them..."},
 	"arch":            {"Reading the declared architecture...", "Checking the code's dependencies against it..."},
 	"diff":            {"Opening the two indexed runs...", "Comparing their facts..."},
+	"compare":         {"Opening the two commit indexes...", "Comparing their facts..."},
 	"coverage":        {"Reading the coverage report...", "Matching it to indexed files..."},
 	"accuracy":        {"Reading the compiler index...", "Measuring precision and recall..."},
 	"bench":           {"Running the retrieval cases...", "Scoring what each one found..."},

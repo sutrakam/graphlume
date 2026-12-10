@@ -281,6 +281,7 @@ QUICK START:
 		newVerifyCmd(g),
 		newAuditCmd(g),
 		newDiffCmd(g),
+		newCompareCmd(g),
 		newAgentCmd(g),
 		newInstallCmd(g),
 		newSetupCmd(g),

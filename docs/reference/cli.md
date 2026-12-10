@@ -3467,6 +3467,22 @@ Every report also prints what it could **not** check, under `NOT CHECKED` and
 
 ## Reporting and measurement
 
+### `compare <base> <head>`
+
+**Answers:** which symbols and relationships were added, removed or changed
+between two **commits**, read from the committed indexes in this repository's
+shared index store. Matching is on stable keys (path, name and kind for a
+symbol; both ends and the kind for an edge), never on line numbers.
+
+| Flag | Effect |
+|---|---|
+| `--max-per-section N` | cap the changes reported per section (0 = default) |
+
+Each side is a commit id, or a unique prefix of at least 7 hex digits, whose
+index the store already holds. A commit the store has not seen fails and says
+so; nothing here runs git or builds an index. The MCP `compare` action takes the
+same two commits (`name` is the base, `query` the head).
+
 ### `diff`
 
 **Answers:** what changed about the code's **facts** between two indexed runs —

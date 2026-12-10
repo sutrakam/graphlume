@@ -389,3 +389,31 @@ func TestPruneIfDuePrunesParseCache(t *testing.T) {
 		t.Fatalf("the stale parse cache survived the daily prune: %v", err)
 	}
 }
+
+func TestFindCommittedResolvesPrefixAndRefusesUnknown(t *testing.T) {
+	testBase(t)
+	key := machine(t, "machine-one")
+	root, commits := newRepo(t, 2)
+	built := filepath.Join(t.TempDir(), "index.db")
+	builtIndex(t, built)
+	s, err := Open(root, SettingsHash("x"), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CommitIndex(commits[0], s.SettingsHash, built); err != nil {
+		t.Fatal(err)
+	}
+	want := s.committedPath(commits[0], s.SettingsHash)
+	for _, ref := range []string{commits[0], commits[0][:8]} {
+		got, err := FindCommitted(root, ref)
+		if err != nil || got != want {
+			t.Fatalf("FindCommitted(%q) = %q, %v; want %q", ref, got, err, want)
+		}
+	}
+	if _, err := FindCommitted(root, commits[1]); !errors.Is(err, ErrNoSnapshot) {
+		t.Fatalf("an unindexed commit: err = %v, want ErrNoSnapshot", err)
+	}
+	if _, err := FindCommitted(root, "HEAD"); err == nil {
+		t.Fatal("a ref that is not a hex commit id must be refused")
+	}
+}

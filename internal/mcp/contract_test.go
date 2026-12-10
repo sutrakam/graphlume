@@ -108,6 +108,9 @@ const exemptStatsNoIndex = "stats reports this session's own tool calls, which e
 
 const exemptJobIndex = "index and status answer about the server's own index job, not from the index"
 
+const exemptCompareSnapshots = "compare reads two committed snapshot indexes from the shared store, not the live index " +
+	"(compare.go), so neither a pending update nor a missing live index changes its answer"
+
 var jobExempt = map[contractCheck]string{checkPending: exemptJobIndex, checkNoIndex: exemptJobIndex}
 
 const exemptEstateIndex = "estate answers from the estate members' own indexes through the estate service, " +
@@ -206,19 +209,21 @@ func contractActionCases() map[string]contractCase {
 		return c
 	}
 	return map[string]contractCase{
-		"explore":         a("explore", map[string]any{"name": "Service", "limit": 500}),
-		"context":         a("context", map[string]any{"query": "change how Service handles a call"}),
-		"search":          a("search", map[string]any{"query": "handle", "limit": 500}),
-		"symbol":          a("symbol", map[string]any{"name": "Caller"}),
-		"callers":         a("callers", map[string]any{"name": "Service", "limit": 500}),
-		"writers":         a("writers", map[string]any{"name": "Service", "limit": 500}),
-		"callees":         a("callees", map[string]any{"name": "Caller00", "limit": 500}),
-		"references":      a("references", map[string]any{"name": "Service", "limit": 500}),
-		"impact":          a("impact", map[string]any{"name": "Service", "limit": 500}),
-		"tests":           a("tests", map[string]any{"name": "Service", "limit": 500}),
-		"diff":            a("diff", map[string]any{"diff": contractDiff()}),
-		"compress_diff":   a("compress_diff", map[string]any{"diff": contractDiff()}),
-		"changes":         a("changes", map[string]any{"name": "HEAD~1", "limit": 500}),
+		"explore":       a("explore", map[string]any{"name": "Service", "limit": 500}),
+		"context":       a("context", map[string]any{"query": "change how Service handles a call"}),
+		"search":        a("search", map[string]any{"query": "handle", "limit": 500}),
+		"symbol":        a("symbol", map[string]any{"name": "Caller"}),
+		"callers":       a("callers", map[string]any{"name": "Service", "limit": 500}),
+		"writers":       a("writers", map[string]any{"name": "Service", "limit": 500}),
+		"callees":       a("callees", map[string]any{"name": "Caller00", "limit": 500}),
+		"references":    a("references", map[string]any{"name": "Service", "limit": 500}),
+		"impact":        a("impact", map[string]any{"name": "Service", "limit": 500}),
+		"tests":         a("tests", map[string]any{"name": "Service", "limit": 500}),
+		"diff":          a("diff", map[string]any{"diff": contractDiff()}),
+		"compress_diff": a("compress_diff", map[string]any{"diff": contractDiff()}),
+		"changes":       a("changes", map[string]any{"name": "HEAD~1", "limit": 500}),
+		"compare": a("compare", map[string]any{"name": "aaaaaaa", "query": "bbbbbbb"},
+			map[contractCheck]string{checkPending: exemptCompareSnapshots, checkNoIndex: exemptCompareSnapshots}),
 		"implementations": a("implementations", map[string]any{"name": "Service", "limit": 500}),
 		"overview":        a("overview", nil),
 		"query":           a("query", map[string]any{"query": contractWideQuery, "limit": 200}),
