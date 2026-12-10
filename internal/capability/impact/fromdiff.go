@@ -13,6 +13,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -670,6 +671,12 @@ func seedsFromChanges(idx *capability.SymbolIndex, changes []git.Change) (seeds 
 	for _, c := range changes {
 		found := false
 		for _, p := range indexedNames(c) {
+			// Vendored third-party code is indexed but is not a target: a
+			// change there seeds nothing and is not unindexed either.
+			if search.VendoredPath(p) {
+				found = true
+				continue
+			}
 			for _, s := range symbolsIn(p) {
 				if _, dup := seen[s.ID]; dup {
 					continue

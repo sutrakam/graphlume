@@ -462,11 +462,12 @@ func ExactName(query, name string) bool {
 }
 
 // VendoredPath reports whether a path is vendored or third-party code by
-// its directories: vendor/, third_party/ or node_modules/.
+// its directories: vendor/, third_party/, external/, extern/, node_modules/,
+// bower_components/ or jspm_packages/. Each is matched as a whole segment.
 func VendoredPath(p string) bool {
 	for _, seg := range strings.Split(path.Clean("/"+strings.ReplaceAll(p, `\`, "/")), "/") {
 		switch seg {
-		case "vendor", "third_party", "node_modules":
+		case "vendor", "third_party", "external", "extern", "node_modules", "bower_components", "jspm_packages":
 			return true
 		}
 	}
