@@ -1074,6 +1074,9 @@ type RefreshOptions struct {
 	GoTypesScope string
 	// GoTypes is passed to Incremental; see IncrementalOptions.GoTypes.
 	GoTypes *gotypes.Session
+	// Atomic publishes a small pass whole, as one write transaction; see
+	// AtomicPass. The zero value keeps every pass as Batch and Budget say.
+	Atomic AtomicPass
 }
 
 // Refresh brings a committed run up to date with the working tree, in place,
@@ -1142,7 +1145,7 @@ func Refresh(
 		GoTypes: opts.GoTypes, ShouldYield: opts.ShouldYield,
 	}
 	began := time.Now()
-	stats, err := incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget)
+	stats, err := incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget, opts.Atomic)
 	stats.DefinitionsBackfilled = int64(backfilled)
 	if err != nil {
 		return stats, err

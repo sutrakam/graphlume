@@ -13,7 +13,8 @@ type PendingChange struct {
 	Kind string // added, modified or deleted
 }
 
-// SetPendingChanges replaces the run's pending set with changes.
+// SetPendingChanges replaces the run's pending set with changes, and records
+// how many there are as the pass's total (PendingProgress).
 func (r *Registry) SetPendingChanges(ctx context.Context, runID int64, changes []PendingChange) error {
 	if len(changes) == 0 {
 		n, err := r.PendingChangeCount(ctx, runID)
@@ -40,6 +41,9 @@ func (r *Registry) SetPendingChanges(ctx context.Context, runID int64, changes [
 			runID, c.Path, c.Kind); err != nil {
 			return fmt.Errorf("registry: set pending changes: %w", err)
 		}
+	}
+	if _, err := st.exec(ctx, `UPDATE index_runs SET pending_total = ? WHERE id = ?`, len(changes), runID); err != nil {
+		return fmt.Errorf("registry: set pending changes: %w", err)
 	}
 	return tx.Commit()
 }
@@ -114,4 +118,37 @@ func (r *Registry) PendingAmong(ctx context.Context, runID int64, paths []string
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// PassProgress is how far a sliced pass part way through has got.
+type PassProgress struct {
+	Applied int // changed files applied so far
+	Total   int // changed files the pass set out to apply
+}
+
+// String is the answer header "index updating: N of M files", or "" when no
+// pass is part way.
+func (p PassProgress) String() string {
+	if p.Total == 0 || p.Applied >= p.Total {
+		return ""
+	}
+	return fmt.Sprintf("index updating: %d of %d files", p.Applied, p.Total)
+}
+
+// PendingProgress reports how far the pass part way through the run has got:
+// the zero value when none is. A pass that publishes whole (an atomic pass)
+// is never seen part way, so it never reports here.
+func (r *Registry) PendingProgress(ctx context.Context, runID int64) (PassProgress, error) {
+	var left, total int
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT (SELECT COUNT(*) FROM pending_changes WHERE index_run_id = ?),
+		       COALESCE((SELECT pending_total FROM index_runs WHERE id = ?), 0)`,
+		runID, runID).Scan(&left, &total); err != nil {
+		return PassProgress{}, fmt.Errorf("registry: pending progress: %w", err)
+	}
+	if left == 0 {
+		return PassProgress{}, nil
+	}
+	total = max(total, left)
+	return PassProgress{Applied: total - left, Total: total}, nil
 }

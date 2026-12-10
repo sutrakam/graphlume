@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // incrementalInSlices applies changes in steps of batch files, stopping to
@@ -24,6 +26,10 @@ import (
 // transaction-sized unit of work thrown away at a time limit would be started
 // over, whole, by every trigger.
 // The run's pending set (registry.SetPendingChanges) names the files not applied yet, so readers can tell which files are mid-update.
+//
+// A pass that fits atomic's limits, run under the index lock, is instead
+// published whole: see incrementalAtomic. Either way a passive checkpoint
+// follows, so the write-ahead log stays bounded.
 func incrementalInSlices(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -33,6 +39,7 @@ func incrementalInSlices(
 	opts IncrementalOptions,
 	batch int,
 	budget time.Duration,
+	atomic AtomicPass,
 ) (IncrementalStats, error) {
 	var work, touched []FileChange
 	for _, ch := range changes {
@@ -43,6 +50,10 @@ func incrementalInSlices(
 			touched = append(touched, ch)
 		}
 	}
+	defer func() { _ = reg.CheckpointPassive(context.WithoutCancel(ctx)) }()
+	if atomic.fits(len(work)) && atomic.LockHeld != nil && atomic.LockHeld() {
+		return incrementalAtomic(ctx, reg, runID, walker, work, touched, opts, batch, budget, atomic)
+	}
 	if batch <= 0 || len(work) <= batch {
 		s, err := Incremental(ctx, reg, runID, walker, changes, opts)
 		if err != nil {
@@ -50,15 +61,35 @@ func incrementalInSlices(
 		}
 		return s, reg.SetPendingChanges(ctx, runID, nil)
 	}
+	return incrementalSliced(ctx, reg, runID, walker, work, touched, opts, batch, budget, time.Now(), false)
+}
+
+// incrementalSliced is the sliced pass over work: steps of batch files, each
+// committed, until budget has passed since began or ShouldYield says so. A
+// pass may stop before its first step only when an earlier part of it
+// already applied files (yieldFirst).
+func incrementalSliced(
+	ctx context.Context,
+	reg *registry.Registry,
+	runID int64,
+	walker *fs.Walker,
+	work, touched []FileChange,
+	opts IncrementalOptions,
+	batch int,
+	budget time.Duration,
+	began time.Time,
+	yieldFirst bool,
+) (IncrementalStats, error) {
+	if batch <= 0 {
+		batch = len(work)
+	}
 	if err := reg.SetPendingChanges(ctx, runID, pendingOf(work)); err != nil {
 		return IncrementalStats{}, err
 	}
-
-	began := time.Now()
 	var total IncrementalStats
 	done := 0
 	for done < len(work) {
-		if done > 0 && ((budget > 0 && time.Since(began) >= budget) || (opts.ShouldYield != nil && opts.ShouldYield())) {
+		if (done > 0 || yieldFirst) && ((budget > 0 && time.Since(began) >= budget) || (opts.ShouldYield != nil && opts.ShouldYield())) {
 			break
 		}
 		end := min(done+batch, len(work))
@@ -82,6 +113,127 @@ func incrementalInSlices(
 	}
 	total.Remaining = int64(len(work) - done)
 	return total, nil
+}
+
+// AtomicPass is when an incremental pass is published whole: as one write
+// transaction (registry.BeginPass), so a reader sees the index before the
+// pass or after it, never part way. No live index is copied or renamed: the
+// pass writes the committed run in place, and WAL readers keep their
+// snapshot until it commits, never blocked by it.
+//
+// A pass qualifies when its changed files number at most Files and their
+// estimated cost fits Budget. If the transaction then runs past twice Budget
+// it commits what it has applied and the rest goes on in today's yielding
+// slices, so a writer in another process waiting under its busy timeout is
+// never held longer than that. A larger pass keeps the slices throughout.
+// The zero value is off.
+type AtomicPass struct {
+	// Files is index.atomic_pass_files; 0 turns atomic passes off.
+	Files int
+	// Budget is index.atomic_pass_budget.
+	Budget time.Duration
+	// LockHeld reports that the caller holds the index lock (reindex.lock).
+	// The transaction begins only after it says so, which fixes the lock
+	// order: index lock, then BEGIN IMMEDIATE, never a read later upgraded
+	// to a write. nil, or false, keeps the pass sliced.
+	LockHeld func() bool
+
+	now     func() time.Time // the pass's clock; time.Now when nil (tests)
+	began   func()           // called once BEGIN IMMEDIATE has run (tests)
+	stepped func()           // called after each step inside the transaction (tests)
+}
+
+// atomicPerFile is the estimated cost of applying one changed file, by which
+// a pass's estimated work is set against AtomicPass.Budget: 200 files, the
+// default limit, estimate the default 2 s.
+const atomicPerFile = 10 * time.Millisecond
+
+// fits reports whether a pass over work changed files qualifies.
+func (a AtomicPass) fits(work int) bool {
+	if a.Files <= 0 || a.Budget <= 0 || work == 0 || work > a.Files {
+		return false
+	}
+	return time.Duration(work)*atomicPerFile <= a.Budget
+}
+
+// incrementalAtomic applies work in steps of batch files inside one write
+// pass; see AtomicPass. A store with no separate writer (in memory) cannot
+// hold a pass, and is applied in slices as before.
+func incrementalAtomic(
+	ctx context.Context,
+	reg *registry.Registry,
+	runID int64,
+	walker *fs.Walker,
+	work, touched []FileChange,
+	opts IncrementalOptions,
+	batch int,
+	budget time.Duration,
+	a AtomicPass,
+) (IncrementalStats, error) {
+	now := a.now
+	if now == nil {
+		now = time.Now
+	}
+	wall := time.Now()
+	pctx, pass, err := reg.BeginPass(ctx)
+	if errors.Is(err, store.ErrNoWritePass) {
+		return incrementalSliced(ctx, reg, runID, walker, work, touched, opts, batch, budget, wall, false)
+	}
+	if err != nil {
+		return IncrementalStats{}, err
+	}
+	defer func() { _ = pass.Rollback(ctx) }() // after Commit, nothing
+	if a.began != nil {
+		a.began()
+	}
+	began := now()
+	step := batch
+	if step <= 0 {
+		step = len(work)
+	}
+	// The pending set is written inside the transaction, so no reader sees
+	// it unless the pass overruns and commits part way.
+	if err := reg.SetPendingChanges(pctx, runID, pendingOf(work)); err != nil {
+		return IncrementalStats{}, err
+	}
+	var total IncrementalStats
+	done := 0
+	for done < len(work) {
+		end := min(done+step, len(work))
+		changes := append([]FileChange(nil), work[done:end]...)
+		if end == len(work) {
+			changes = append(changes, touched...)
+		}
+		s, err := Incremental(pctx, reg, runID, walker, changes, opts)
+		total.add(s)
+		if err != nil {
+			return total, err
+		}
+		applied := make([]string, 0, end-done)
+		for _, ch := range work[done:end] {
+			applied = append(applied, ch.Path)
+		}
+		if err := reg.DropPendingChanges(pctx, runID, applied); err != nil {
+			return total, err
+		}
+		done = end
+		if a.stepped != nil {
+			a.stepped()
+		}
+		if done < len(work) && now().Sub(began) > 2*a.Budget {
+			break // overrun: publish what is applied, slice the rest
+		}
+	}
+	if err := pass.Commit(ctx); err != nil {
+		return IncrementalStats{}, err
+	}
+	if done == len(work) {
+		return total, nil
+	}
+	rest, err := incrementalSliced(ctx, reg, runID, walker, work[done:], touched, opts, batch, budget, wall, true)
+	total.add(rest)
+	total.Remaining = rest.Remaining
+	return total, err
 }
 
 // pendingOf is the pending-change rows for work: the files a sliced pass has

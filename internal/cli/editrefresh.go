@@ -376,6 +376,8 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 		Engine:            pipeline.EngineFrom(r.g.Config().IncrementalEngine),
 		GoTypesScope:      r.g.Config().GoTypesScope,
 		GoTypes:           goTypesSession(),
+		// reindex.lock is held (acquired above).
+		Atomic: atomicPassUnderLock(r.g.Config()),
 	}); err != nil {
 		return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
 	}

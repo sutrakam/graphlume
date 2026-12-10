@@ -890,6 +890,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		if note, clause := s.pendingNote(ctx, r.IndexRevision, r.Items); note != "" {
 			r.Notes = append(r.Notes, note)
 			r.pendingClause = clause
+			if p, err := s.deps.Registry.PendingProgress(ctx, r.IndexRevision); err == nil {
+				r.IndexUpdating = p.String()
+			}
 		}
 		if note, clause := s.captureNote(ctx, r.IndexRevision, r.captureReads); note != "" {
 			r.Notes = append(r.Notes, note)
@@ -1135,6 +1138,9 @@ func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (no
 	}
 	note = fmt.Sprintf("An update of the index is part way through: %d changed file(s) are not applied yet, "+
 		"so files already updated sit beside files that still describe their earlier text. Ask again when it finishes.", n)
+	if p, err := s.deps.Registry.PendingProgress(ctx, runID); err == nil && p.String() != "" {
+		note = p.String() + ". " + note
+	}
 	seen := map[string]bool{}
 	var paths []string
 	for _, it := range items {

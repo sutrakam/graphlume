@@ -845,6 +845,17 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 // A pass that changed files then gives free pages back to the file system
 // when there are enough of them (compactPolicy.after); the second result is
 // the bytes reclaimed.
+// atomicPassUnderLock is the atomic-pass setting (index.atomic_pass_files,
+// index.atomic_pass_budget) for a refresh whose caller already holds
+// reindex.lock: the pass's transaction begins after the lock, never before.
+func atomicPassUnderLock(cfg config.Config) pipeline.AtomicPass {
+	return pipeline.AtomicPass{
+		Files:    cfg.AtomicPassFiles,
+		Budget:   cfg.AtomicPassBudgetDuration(),
+		LockHeld: func() bool { return true },
+	}
+}
+
 func refreshIndex(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -870,6 +881,8 @@ func refreshIndex(
 		GoTypesScope: g.Config().GoTypesScope,
 		GoTypes:      goTypesSession(),
 		ParseCache:   parseCacheFor(g),
+		// Both callers (index, watch) hold the index lock here.
+		Atomic: atomicPassUnderLock(g.Config()),
 	}
 	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
 		ropts.ResolveCap = g.refreshResolveCap
