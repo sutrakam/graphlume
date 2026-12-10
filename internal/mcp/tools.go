@@ -540,7 +540,10 @@ func toolDescriptions() map[string]string {
 			"need to inspect declarations, API contracts, or symbol signatures. The answer reports the " +
 			"reduction it measured.",
 
-		"diff": "Compress unified git diffs into structured, token-efficient representations. " +
+		"diff": "Alias of compress_diff, kept for one release so a client that learnt the old name keeps working: " +
+			"it compresses a unified git diff in the same way. Call compress_diff in new code.",
+
+		"compress_diff": "Compress unified git diffs into structured, token-efficient representations. " +
 			"Strips redundant index hashes and file timestamps, extracts enclosing symbol headers, and " +
 			"collapses unchanged context runs to minimize context token usage. Use this when analyzing " +
 			"pull requests, patches, or git diffs to preserve context window space.",
@@ -815,6 +818,14 @@ func (s *Server) registerTools() error {
 		Description: descs["outline"],
 	}, s.getFileOutline)
 
+	addTool(s, allowed, &sdk.Tool{
+		Name:        "compress_diff",
+		Description: descs["compress_diff"],
+	}, s.minimizeDiff)
+
+	// The old name, kept for one release so a client that learnt it keeps
+	// working. It is listed by the full profile only, so it costs the smaller
+	// profiles no schema.
 	addTool(s, allowed, &sdk.Tool{
 		Name:        "diff",
 		Description: descs["diff"],

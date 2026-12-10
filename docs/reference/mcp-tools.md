@@ -29,10 +29,10 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 980 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 980 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
-| `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
-| `full` | 53: the 19 above and `dependency`, `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 52 without an estate |
+| `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
+| `full` | 54: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `owners`, `callees`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 53 without an estate |
 
 The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
@@ -55,15 +55,16 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `tables` | standard | `count_only`, `cursor`, `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
 | `config` | standard | `count_only`, `cursor`, `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
 | `outline` | standard | `path` (required) | Get a token-efficient structural outline of a source file by pruning implementation bodies while preserving all imports, types, interfaces, structs, function signatures, and docstrings. |
-| `diff` | standard | `diff` (required) | Compress unified git diffs into structured, token-efficient representations. |
+| `compress_diff` | standard | `diff` (required) | Compress unified git diffs into structured, token-efficient representations. |
+| `diff` | full | `diff` (required) | Alias of compress_diff, kept for one release so a client that learnt the old name keeps working: it compresses a unified git diff in the same way. |
 | `plan` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
 | `blindspots` | standard | `count_only`, `cursor`, `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
 | `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
-| `changes` | full | `base` (required), `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
+| `changes` | standard | `base` (required), `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
 | `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
 | `callees` | full | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
-| `implementations` | full | `name` (required), `count_only`, `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
+| `implementations` | standard | `name` (required), `count_only`, `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
 | `trace` | full | `from` (required), `to` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `min_confidence`, `through`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
 | `deadcode` | full | `include_exported`, `include_test_only`, `limit`, `min_certainty`, `path` | List definitions that nothing in the index calls or references, graded by how far that can be trusted. |
 | `hotspots` | full | `commits`, `include_tests`, `limit`, `path` | Rank files by how often they change against how much code they hold, from recent git history, and list for each the files that are usually committed with it. |
@@ -378,9 +379,17 @@ Get a token-efficient structural outline of a source file by pruning implementat
 |---|---|---|---|
 | `path` | string | yes | File path to outline (relative to repo root or absolute). Prunes implementation bodies to reduce token size while preserving all types, structs, interfaces, signatures, and docstrings. Files outside the repository and files under `.graphlume/` or `.git/` are refused. |
 
-### `diff`
+### `compress_diff`
 
 Compress unified git diffs into structured, token-efficient representations. Strips redundant index hashes and file timestamps, extracts enclosing symbol headers, and collapses unchanged context runs to minimize context token usage. Use this when analyzing pull requests, patches, or git diffs to preserve context window space.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `diff` | string | yes | Unified diff text (e.g. git diff output) to compress into a structured, token-efficient representation. |
+
+### `diff`
+
+Alias of compress_diff, kept for one release so a client that learnt the old name keeps working: it compresses a unified git diff in the same way. Call compress_diff in new code.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -438,7 +447,7 @@ Find out what a range of commits puts at risk: the symbols the change touched, e
 | `base` | string | yes | The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'. |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
-| `head` | string | no | The revision the change ends at. Default 'HEAD'. |
+| `head` | string | no | The revision the change ends at. Default 'HEAD'. WORKTREE: also what is edited and not yet committed. STAGED: also what is staged. |
 | `kind` | string | no | Return only one list, to page through it with limit and offset: changed (the changed symbols), file (every changed file), reached (code that depends on the changes, tests excluded) or test (tests that reach them). Default: all lists together. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `min_confidence` | string | no | Lowest confidence to follow: exact, high, medium or low. Default medium. Use 'high' when the result will gate a merge. |

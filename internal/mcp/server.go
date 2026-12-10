@@ -521,9 +521,14 @@ func profileLists() (minimal, standard []string) {
 		"tables",
 		"config",
 		"outline",
-		"diff",
+		"compress_diff",
 		"plan",
 		"blindspots",
+		// What a branch or an uncommitted edit puts at risk, and a type's
+		// hierarchy: the two questions an agent asked of the full profile most
+		// often, so they no longer need a profile change.
+		"changes",
+		"implementations",
 	)
 
 	return minimal, standard
@@ -563,12 +568,12 @@ func ProfileToolCount(p config.MCPProfile) int {
 // profile, so the choice is made once.
 func fullOnlyTools() []string {
 	return []string{
-		"changes",
+		// The old name of compress_diff, kept for one release.
+		"diff",
 		"patch",
 		"owners",
 		"busfactor",
 		"callees",
-		"implementations",
 		"trace",
 		"deadcode",
 		"hotspots",

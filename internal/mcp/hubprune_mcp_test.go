@@ -33,21 +33,23 @@ var hubPruneSurface = map[string]bool{
 	//   symbol / definition / search — name and full-text lookups.
 	//   overview / coverage — counts about the index.
 	//   endpoints / tables / config — registry reads.
-	"callers":    false,
-	"references": false,
-	"rename":     false,
-	"symbol":     false,
-	"definition": false,
-	"search":     false,
-	"overview":   false,
-	"coverage":   false,
-	"endpoints":  false,
-	"tables":     false,
-	"config":     false,
-	"outline":    false,
-	"diff":       false,
-	"blindspots": false,
-	"explore":    false,
+	"callers":         false,
+	"references":      false,
+	"rename":          false,
+	"symbol":          false,
+	"definition":      false,
+	"search":          false,
+	"overview":        false,
+	"coverage":        false,
+	"endpoints":       false,
+	"tables":          false,
+	"config":          false,
+	"outline":         false,
+	"compress_diff":   false,
+	"changes":         false,
+	"implementations": false,
+	"blindspots":      false,
+	"explore":         false,
 }
 
 // seedHubGraph builds the smallest graph in which hub pruning changes an
