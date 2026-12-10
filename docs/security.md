@@ -572,7 +572,11 @@ repository's `.graphlume.yml` cannot shorten its own record. See
 
 `graphlume snapshot pull --from FILE` installs an index someone else built, so
 the file is treated as hostile. It reads a local file only: nothing is
-downloaded. Before the live index is touched:
+downloaded. It is unpacked into a staging directory created 0700 inside the
+index directory and removed when the pull returns, whether or not it
+succeeds (the modes are listed under
+[File and directory permissions](#file-and-directory-permissions)). Before the
+live index is touched:
 
 1. The file's SHA-256 must match `--sha` or `FILE.sha256`; there is no way to
    skip the check.
