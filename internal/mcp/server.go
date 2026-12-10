@@ -99,6 +99,11 @@ type Deps struct {
 	// current project only.
 	ListAllProjects bool
 
+	// PathScope, when not empty, narrows every answer to the files these
+	// '/'-separated globs match: a shared server's token scoped by paths.
+	// See pathscope.go.
+	PathScope []string
+
 	// EditRole names the caller's role when that role, and not the server's
 	// configuration, is why edits are refused (a viewer token on a shared
 	// server started with --allow-edits). Empty otherwise. Only the refusal
@@ -1052,6 +1057,9 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	}
 	s.stampContentHashes(ctx, r)
 	s.attachInvariants(ctx, r)
+	// Before anything is counted, bounded or graded: what the caller may
+	// not see must not shape the answer it gets.
+	r.narrowToPaths(s.deps.PathScope)
 	// The tool's own summary, kept so the lead can be recomputed in front of
 	// it. What the lead says depends on what Bound cuts, and what Bound cuts
 	// depends on how long the summary is.

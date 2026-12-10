@@ -1,0 +1,299 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+)
+
+// These tests hold a token whose scope names repositories or paths and try
+// to learn anything about what lies outside it.
+
+// scopedAllFixture serves alpha and beta as `serve --http --all
+// --tokens-file` does, with one token per line. It returns the base URL and
+// the tokens by name.
+func scopedAllFixture(t *testing.T, lines ...tokenLine) (string, map[string]string) {
+	t.Helper()
+	a, b := twoProjects(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	g := globalFor(t, a, "")
+	repos := []servedRepo{
+		{ID: "beta", Root: b, DBPath: projectIndexPath(b)},
+		{ID: "alpha", Root: a, DBPath: projectIndexPath(a)},
+	}
+	rs, err := newRepoServer(ctx, g, agentServerOptions{Profile: config.MCPFull}, repos, multirepo.RuntimePoolConfig{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rs.Close)
+
+	tokens := map[string]string{}
+	var raw []string
+	for _, l := range lines {
+		tokens[l.Name] = mustToken(t)
+		l.SHA256 = hashToken(tokens[l.Name])
+		bs, err := json.Marshal(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, string(bs))
+	}
+	set, _, err := loadTokensFile(writeTokensFile(t, 0o600, raw...))
+	if err != nil {
+		t.Fatalf("load tokens: %v", err)
+	}
+	team, closeTeam, err := buildTeamAccess(ctx, nil, set, restapi.Info{Version: "test"})
+	if err != nil {
+		t.Fatalf("build team access: %v", err)
+	}
+	t.Cleanup(closeTeam)
+	h := newHTTPHandler(nil, nil, httpServeOptions{Team: team, Repos: rs}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	return ts.URL, tokens
+}
+
+func bearerOf(token string) map[string]string {
+	return map[string]string{"Authorization": "Bearer " + token}
+}
+
+func listedRepoIDs(t *testing.T, base string, headers map[string]string) []string {
+	t.Helper()
+	code, body := allGet(t, base+reposPath, headers)
+	if code != http.StatusOK {
+		t.Fatalf("/repos: %d %s", code, body)
+	}
+	var listed struct {
+		Repos []struct {
+			ID string `json:"id"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal([]byte(body), &listed); err != nil {
+		t.Fatalf("/repos is not JSON: %v\n%s", err, body)
+	}
+	var ids []string
+	for _, r := range listed.Repos {
+		ids = append(ids, r.ID)
+	}
+	return ids
+}
+
+// A repository outside a token's repos is answered exactly as one that is
+// not served: 404, on both protocols, by id and by glob.
+func TestTokenRepoScope404(t *testing.T) {
+	base, tok := scopedAllFixture(t,
+		tokenLine{Name: "alphaonly", Profile: "full", Repos: []string{"alpha"}},
+		tokenLine{Name: "bglob", Profile: "full", Repos: []string{"b*"}},
+		tokenLine{Name: "every", Profile: "full"},
+	)
+	cases := []struct {
+		token     string
+		see, hide []string
+	}{
+		{"alphaonly", []string{"alpha"}, []string{"beta"}},
+		{"bglob", []string{"beta"}, []string{"alpha"}},
+		{"every", []string{"alpha", "beta"}, nil},
+	}
+	for _, c := range cases {
+		h := bearerOf(tok[c.token])
+		if ids := listedRepoIDs(t, base, h); !slices.Equal(ids, c.see) {
+			t.Errorf("%s: /repos = %v, want %v", c.token, ids, c.see)
+		}
+		_, absent := restDo(t, http.MethodPost, base+"/r/gamma/api/v1/tools/overview", `{}`, h)
+		for _, id := range c.see {
+			code, body := restDo(t, http.MethodPost, base+"/r/"+id+"/api/v1/tools/overview", `{}`, h)
+			if code != http.StatusOK || !strings.Contains(body, id+" —") {
+				t.Errorf("%s: /r/%s REST overview: %d\n%s", c.token, id, code, body)
+			}
+		}
+		for _, id := range c.hide {
+			for _, p := range []string{"/mcp", "/api/v1/tools/overview", "/api/v1"} {
+				code, body := restDo(t, http.MethodPost, base+"/r/"+id+p, `{}`, h)
+				if code != http.StatusNotFound {
+					t.Errorf("%s: /r/%s%s = %d, want 404", c.token, id, p, code)
+				}
+				if p == "/api/v1/tools/overview" && body != absent {
+					t.Errorf("%s: /r/%s answers differently from a repository that is not served:\n%q\n%q", c.token, id, body, absent)
+				}
+			}
+		}
+	}
+	if code, _ := restDo(t, http.MethodPost, base+"/r/alpha/api/v1/tools/overview", `{}`, nil); code != http.StatusUnauthorized {
+		t.Errorf("no token: %d, want 401", code)
+	}
+	if code, _ := restDo(t, http.MethodPost, base+"/r/alpha/api/v1/tools/overview", `{}`, allBearer); code != http.StatusUnauthorized {
+		t.Errorf("a token not in the file: %d, want 401", code)
+	}
+}
+
+// A token scoped to alpha learns nothing about beta from any tool: not from
+// `project`, not from the estate, not from a hint, not from the projects
+// list an admin role would otherwise see.
+func TestScopeHidesOtherReposEverywhere(t *testing.T) {
+	base, tok := scopedAllFixture(t,
+		tokenLine{Name: "alphaonly", Profile: "full", Repos: []string{"alpha"}},
+		tokenLine{Name: "alphaadmin", Profile: "compact", Role: "admin", Repos: []string{"alpha"}},
+	)
+	leaks := func(where, body string) {
+		t.Helper()
+		for _, s := range []string{"beta", "betaFn", "betaproj"} {
+			if strings.Contains(body, s) {
+				t.Errorf("%s names %q:\n%s", where, s, body)
+				return
+			}
+		}
+	}
+	h := bearerOf(tok["alphaonly"])
+
+	cs, err := connect(t, base+"/r/alpha/mcp", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	tools := listedTools(t, cs)
+	if !slices.Contains(tools, "estate") {
+		t.Fatalf("estate is not offered: %v", tools)
+	}
+	// Every tool, asked about beta by `project`, answers as for a repository
+	// that does not exist. The ask itself names beta, so only what an answer
+	// adds to it counts: compare with a name that is not served at all.
+	for _, tool := range tools {
+		got := toolText(t, cs, tool, map[string]any{"project": "beta"})
+		want := toolText(t, cs, tool, map[string]any{"project": "gamma"})
+		if strings.ReplaceAll(got, "beta", "gamma") != want {
+			t.Errorf("%s with project=beta differs from project=gamma:\n%s\n---\n%s", tool, got, want)
+		}
+		leaks(tool+" project=gamma", want)
+	}
+	// The estate answers over alpha alone. A symbol naming beta is echoed
+	// back in the refusal, so again only the difference from a name that is
+	// not served counts.
+	for _, action := range []string{"roots", "links"} {
+		leaks("estate "+action, toolText(t, cs, "estate", map[string]any{"action": action}))
+	}
+	for _, args := range [][2]string{{"callers", "beta:betaFn"}, {"impact", "beta:betaFn"}, {"callers", "betaFn"}} {
+		got := toolText(t, cs, "estate", map[string]any{"action": args[0], "symbol": args[1]})
+		want := toolText(t, cs, "estate", map[string]any{"action": args[0], "symbol": strings.ReplaceAll(args[1], "beta", "gamma")})
+		if strings.ReplaceAll(got, "beta", "gamma") != want {
+			t.Errorf("estate %s %s differs from a member that does not exist:\n%s\n---\n%s", args[0], args[1], got, want)
+		}
+		leaks("estate "+args[0]+" gamma", want)
+	}
+	if ids := listedRepoIDs(t, base, h); !slices.Equal(ids, []string{"alpha"}) {
+		t.Errorf("/repos = %v", ids)
+	}
+	code, body := restDo(t, http.MethodPost, base+"/r/alpha/api/v1/tools/estate", `{"action":"roots"}`, h)
+	if code != http.StatusOK {
+		t.Errorf("REST estate roots: %d %s", code, body)
+	}
+	leaks("REST estate roots", body)
+
+	// An admin token lists every registered project, except where its
+	// repositories are narrowed: then only what it may see.
+	code, body = restDo(t, http.MethodPost, base+"/r/alpha/api/v1/tools/graphlume", `{"action":"projects"}`, bearerOf(tok["alphaadmin"]))
+	if code != http.StatusOK {
+		t.Errorf("REST projects: %d %s", code, body)
+	}
+	leaks("projects for an admin scoped to alpha", body)
+}
+
+// A token's paths narrow every answer to the files they match, after the
+// query: what is outside is dropped and the counts are of what is left.
+func TestTokenPathScopeFilters(t *testing.T) {
+	root := queryFixture(t)
+	g := &Global{Project: root, Quiet: true}
+	cmd := NewRoot()
+	cmd.SetArgs([]string{"--project", root, "--quiet", "version"})
+	cmd.SetOut(io.Discard)
+	if err := g.setup(cmd); err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	ctx := context.Background()
+	base, closeServer, err := openAgentServer(ctx, g, agentServerOptions{})
+	if err != nil {
+		t.Fatalf("open agent server: %v", err)
+	}
+	t.Cleanup(closeServer)
+
+	whole, narrow := mustToken(t), mustToken(t)
+	line := func(name, token string, paths ...string) string {
+		b, err := json.Marshal(tokenLine{Name: name, SHA256: hashToken(token), Profile: "full", Paths: paths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	set, _, err := loadTokensFile(writeTokensFile(t, 0o600, line("whole", whole), line("narrow", narrow, "svc/re*.go")))
+	if err != nil {
+		t.Fatalf("load tokens: %v", err)
+	}
+	team, closeTeam, err := buildTeamAccess(ctx, base, set, restapi.Info{Project: "fixture", Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeTeam)
+	ts := httptest.NewServer(newHTTPHandler(base.SDK(), nil, httpServeOptions{Team: team}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	t.Cleanup(ts.Close)
+
+	type answer struct {
+		Items []struct {
+			Path string `json:"path"`
+		} `json:"items"`
+		Page *struct {
+			Total    int `json:"total"`
+			Returned int `json:"returned"`
+		} `json:"page"`
+	}
+	ask := func(token string) answer {
+		t.Helper()
+		code, body := restDo(t, http.MethodPost, ts.URL+"/api/v1/tools/search", `{"query":"Save"}`, bearerOf(token))
+		if code != http.StatusOK {
+			t.Fatalf("search: %d %s", code, body)
+		}
+		var env struct {
+			Result answer `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(body), &env); err != nil {
+			t.Fatalf("not JSON: %v\n%s", err, body)
+		}
+		if env.Result.Items == nil {
+			if err := json.Unmarshal([]byte(body), &env.Result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return env.Result
+	}
+	all, got := ask(whole), ask(narrow)
+	paths := func(a answer) []string {
+		var out []string
+		for _, it := range a.Items {
+			out = append(out, it.Path)
+		}
+		return out
+	}
+	if !slices.Contains(paths(all), "svc/payment.go") || !slices.Contains(paths(all), "svc/repo.go") {
+		t.Fatalf("the unscoped token should see both files: %v", paths(all))
+	}
+	for _, p := range paths(got) {
+		if p != "" && p != "svc/repo.go" {
+			t.Errorf("the scoped token sees %s, outside svc/re*.go", p)
+		}
+	}
+	if !slices.Contains(paths(got), "svc/repo.go") {
+		t.Errorf("the scoped token lost what it may see: %v", paths(got))
+	}
+	if got.Page != nil && (got.Page.Total != len(got.Items) || got.Page.Returned != len(got.Items)) {
+		t.Errorf("counts not recomputed: total %d, returned %d, items %d", got.Page.Total, got.Page.Returned, len(got.Items))
+	}
+}

@@ -200,7 +200,7 @@ someone other than you.`,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
 					Stateless:    stateless,
-				}, reposFile, reuseToken, syncRepos, cmd.ErrOrStderr())
+				}, reposFile, tokensFile, reuseToken, syncRepos, cmd.ErrOrStderr())
 			}
 
 			dbPath := g.DBPath()

@@ -69,16 +69,23 @@ type teamSnapshot struct {
 	backends map[string]*teamBackend // by token name
 }
 
-// teamBackend is the tool surface one token reaches.
+// teamBackend is the tool surface one token reaches. On a server of several
+// repositories it is empty: the repository server builds each token's tools
+// from its entry (serve_all.go).
 type teamBackend struct {
 	mcp *sdk.Server
 	api http.Handler
+	// hidden is set on a one-project server for a token whose repos do not
+	// name the project: every route answers it 404, as for a server that
+	// has no such project.
+	hidden bool
 }
 
 // teamPrincipal is an authenticated request's identity.
 type teamPrincipal struct {
 	name    string
 	backend *teamBackend
+	entry   *tokenEntry
 }
 
 type teamPrincipalKey struct{}
@@ -109,7 +116,7 @@ func (t *teamAccess) authenticate(r *http.Request) (*http.Request, *teamPrincipa
 		// only safe answer if it ever is not.
 		return r, nil
 	}
-	p := &teamPrincipal{name: entry.Name, backend: backend}
+	p := &teamPrincipal{name: entry.Name, backend: backend, entry: entry}
 	return r.WithContext(context.WithValue(r.Context(), teamPrincipalKey{}, p)), p
 }
 
@@ -183,7 +190,9 @@ func (t *teamAccess) bindSessions(next http.Handler) http.Handler {
 }
 
 // buildTeamAccess builds one tool server per distinct scope and one REST
-// handler per token. The returned function closes what it opened.
+// handler per token. The returned function closes what it opened. With no
+// base server (serve --all) it only checks tokens: the repository server
+// builds the tools of each token's scope.
 func buildTeamAccess(ctx context.Context, base *devmcp.Server, tokens *tokenSet, info restapi.Info) (*teamAccess, func(), error) {
 	t := &teamAccess{limiter: ratelimit.New()}
 	if err := t.load(ctx, base, tokens, info); err != nil {
@@ -218,6 +227,15 @@ func (t *teamAccess) load(ctx context.Context, base *devmcp.Server, tokens *toke
 	scoped := map[string]*devmcp.Server{}
 	for i := range tokens.entries {
 		e := &tokens.entries[i]
+		if base == nil {
+			// A server of several repositories: no tool server here.
+			snap.backends[e.Name] = &teamBackend{}
+			continue
+		}
+		if !e.seesRepo(info.Project) {
+			snap.backends[e.Name] = &teamBackend{hidden: true}
+			continue
+		}
 		srv, ok := scoped[e.scopeKey()]
 		if !ok {
 			var err error
@@ -350,7 +368,7 @@ func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *t
 		for _, w := range warnings {
 			g.Log().Warn("reload: " + w)
 		}
-		if tokens.digest != oldDigest {
+		if tokens.digest != oldDigest && base != nil {
 			base.Audit().RecordConfigChange("tokens_file", oldDigest, tokens.digest)
 		}
 		g.Log().Info("reload: tokens file read again", "file", path, "tokens", len(tokens.entries))

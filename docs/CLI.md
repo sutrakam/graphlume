@@ -4911,7 +4911,7 @@ no index is named in the answers along with `graphlume init --all`.
 | `--allowed-host name` | with `--http`, also accept this `Host`/`Origin` hostname, such as a tunnel's (repeatable) |
 | `--allow-path-token-remote` | with `--http`, also answer `/mcp/<path token>` for a request that came through a tunnel or proxy. The path token is new each run, separate from the bearer token, and written to `.graphlume/mcp-path-token`. Without it the `/mcp/<token>` form answers only requests made on this machine. Not valid with `--tokens-file` |
 | `--tokens-file FILE` | with `--http`, accept the named, scoped tokens in this file instead of one token; see [`serve create-token`](#serve-create-token) |
-| `--all` | with `--http`, serve every repository in the registry from one listener: each answers at `/r/<id>/mcp` and `/r/<id>/api/v1` and is opened on its first request, and `/repos` lists the ids. Every tool takes an optional `project` (another served id), and on the `full` profile the `estate` tool answers across all of them. The token is taken only as `Authorization: Bearer`, from `$GRAPHLUME_MCP_TOKEN` or generated into `~/.graphlume/serve-all-token`. Not valid with `--tokens-file`, `--estate`, `--watch` or `--allow-path-token-remote` |
+| `--all` | with `--http`, serve every repository in the registry from one listener: each answers at `/r/<id>/mcp` and `/r/<id>/api/v1` and is opened on its first request, and `/repos` lists the ids. Every tool takes an optional `project` (another served id), and on the `full` profile the `estate` tool answers across all of them. The token is taken only as `Authorization: Bearer`, from `$GRAPHLUME_MCP_TOKEN` or generated into `~/.graphlume/serve-all-token`. With `--tokens-file`, each token sees only the repositories its `repos` name; any other answers 404, as one that is not served. Not valid with `--estate`, `--watch` or `--allow-path-token-remote` |
 | `--repos FILE` | with `--http`, serve the repositories this file lists as `--all` does: one registry id or repository root per line (relative to the file), blank lines and `#` comments skipped |
 | `--sync` | with `--all` or `--repos`, keep each repository current with its remote: every `sync.interval` (user config, default `5m`; `0` syncs only on a push) and on a push webhook at `/hooks/sync/<id>`, the server runs `git fetch`, fast-forwards the checked-out branch to its upstream, updates a copy of the index in `<index>.staging` and swaps it in; calls in flight finish on the old index. The webhook exists only when `$GRAPHLUME_SYNC_SECRET` is set and accepts a push signed with it (`X-Hub-Signature-256` or `X-GraphLume-Signature-256`, `sha256=` HMAC of the body) or carrying it in `X-Gitlab-Token`; it does not take the bearer token. Pushes during a sync fold into one more sync |
 | `--stateless` | with `--http`, keep no sessions, so clients can negotiate MCP 2026-07-28; the default is stateful (2025-11-25). `serve.stateless: true` in user config sets it too, and the flag wins. See [protocols](guides/protocols.md#stateless-http) |
@@ -5043,12 +5043,20 @@ no index. It refuses what the server would refuse (a duplicate name, a tool the
 profile does not expose, a tokens file that is already malformed) and an expiry
 that has already passed.
 
+A line may also narrow a token by repository and by path:
+`"repos":["payments-*","web"]` (ids or globs) limits a `serve --all` server to
+those repositories, and any other is answered 404, exactly as one that is not
+served, from `/repos`, `project`, the `estate` tool and the projects list
+alike; `"paths":["svc/**"]` narrows every answer to files those globs match,
+after the query, with its counts taken over what is left. On a one-project
+server a token whose `repos` do not match the project's name gets 404 on
+every route.
+
 With `--tokens-file`, `serve` takes a token only as `Authorization: Bearer`, a
 tool outside a token's scope does not exist for it, `GRAPHLUME_MCP_TOKEN` is
 ignored, and the file is read at start and again on `graphlume reload` (SIGHUP on Unix), and within 5 seconds of any change to the file: a revoked token is refused on its next request. A malformed
 file stops the server at start; on a reload it leaves the tokens as they were. Running it behind a reverse proxy, and what
-shared mode does not do (no SSO, no per-repository permissions, no user
-directory): [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team).
+shared mode does not do (no SSO, no user directory): [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team).
 
 ### `serve list-tokens` and `serve revoke-token`
 

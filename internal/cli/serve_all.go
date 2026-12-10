@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +13,12 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -42,6 +46,12 @@ import (
 //
 // An id the caller may not see is answered exactly as one that does not
 // exist, a 404, so the set of repositories cannot be probed.
+//
+// With --tokens-file each token sees the repositories its repos name, and
+// gets tool servers of its own scope (profile, tools, role, paths): the pool
+// holds one runtime per repository and token, keyed "<id>/<scope id>", so a
+// runtime's list of visible repositories, its estate and the calls it routes
+// by `project` are fixed when it is built and cannot be widened by a request.
 
 const (
 	// reposPath lists the served repositories.
@@ -77,6 +87,38 @@ type repoServer struct {
 	byID   map[string]servedRepo
 	pool   *multirepo.Pool
 	estate *multirepo.EstateService
+
+	// scopes maps a scope id (scopeID) to the token entry it was made from,
+	// for build, which is handed only the pool key.
+	scopes sync.Map
+}
+
+// scopeOf is the token entry of the request, or nil for the one bearer token
+// of a server without a tokens file, which reaches everything.
+func scopeOf(ctx context.Context) *tokenEntry {
+	if p := teamPrincipalFrom(ctx); p != nil {
+		return p.entry
+	}
+	return nil
+}
+
+// scopeID names an entry's scope in a pool key: its name, which keeps one
+// token's sessions and audit records apart from another's, and a digest of
+// its scope, so a token whose scope changes on reload gets new runtimes.
+func scopeID(e *tokenEntry) string {
+	sum := sha256.Sum256([]byte(e.scopeKey()))
+	return e.Name + "/" + hex.EncodeToString(sum[:8])
+}
+
+// runtimeKey is the pool key of repository id for scope e. Neither an id nor
+// a token name holds a '/'.
+func (s *repoServer) runtimeKey(id string, e *tokenEntry) string {
+	if e == nil {
+		return id
+	}
+	sid := scopeID(e)
+	s.scopes.Store(sid, e)
+	return id + "/" + sid
 }
 
 // newRepoServer prepares repos for serving; nothing is opened until asked.
@@ -125,12 +167,19 @@ func (s *repoServer) Close() {
 	_ = s.estate.Close()
 }
 
-// visibleIDs are the ids the caller may see, sorted. The one bearer token of
-// this server sees every served repository.
-func (s *repoServer) visibleIDs(context.Context) []string {
-	ids := make([]string, len(s.repos))
-	for i, r := range s.repos {
-		ids[i] = r.ID
+// visibleIDs are the ids the caller may see, sorted.
+func (s *repoServer) visibleIDs(ctx context.Context) []string {
+	return s.visibleFor(scopeOf(ctx))
+}
+
+// visibleFor are the ids scope e may see, sorted. A nil scope, the one
+// bearer token of a server without a tokens file, sees every repository.
+func (s *repoServer) visibleFor(e *tokenEntry) []string {
+	ids := make([]string, 0, len(s.repos))
+	for _, r := range s.repos {
+		if e == nil || e.seesRepo(r.ID) {
+			ids = append(ids, r.ID)
+		}
 	}
 	return ids
 }
@@ -144,17 +193,30 @@ func (s *repoServer) canSee(ctx context.Context, id string) bool {
 
 // rootInfos is what the estate tool's 'roots' lists for the server of self:
 // each repository by id and endpoint, never by its path on this machine.
-func (s *repoServer) rootInfos(self string) []devmcp.RootInfo {
+func (s *repoServer) rootInfos(self string, e *tokenEntry) []devmcp.RootInfo {
 	var out []devmcp.RootInfo
-	for _, id := range s.visibleIDs(s.ctx) {
+	for _, id := range s.visibleFor(e) {
 		_, err := os.Stat(s.byID[id].DBPath)
 		out = append(out, devmcp.RootInfo{Path: repoPrefix + id + mcpPath, Name: id, Indexed: err == nil, Current: id == self})
 	}
 	return out
 }
 
-// build opens one repository's tool server, for the pool.
-func (s *repoServer) build(_ context.Context, id string) (*multirepo.Runtime, error) {
+// build opens one repository's tool server, for the pool. key is
+// runtimeKey's: the id, then the scope id when the server has a tokens file.
+func (s *repoServer) build(_ context.Context, key string) (*multirepo.Runtime, error) {
+	id, sid, scoped := strings.Cut(key, "/")
+	var scope *tokenEntry
+	if scoped {
+		v, ok := s.scopes.Load(sid)
+		if !ok {
+			return nil, fmt.Errorf("repository %q: scope %q is not known", id, sid)
+		}
+		scope = v.(*tokenEntry)
+		if !scope.seesRepo(id) {
+			return nil, fmt.Errorf("repository %q is not served", id)
+		}
+	}
 	repo, ok := s.byID[id]
 	if !ok {
 		return nil, fmt.Errorf("repository %q is not served", id)
@@ -172,8 +234,13 @@ func (s *repoServer) build(_ context.Context, id string) (*multirepo.Runtime, er
 
 	opts := s.opts
 	view := &rootsView{}
-	view.set(func() []devmcp.RootInfo { return s.rootInfos(id) })
+	view.set(func() []devmcp.RootInfo { return s.rootInfos(id, scope) })
 	opts.RootsView, opts.SharedEstate = view, s.estate
+	if scope != nil {
+		// The estate of what this scope sees: a member it may not see is in
+		// no answer, list or hint.
+		opts.SharedEstate = s.estate.Only(s.visibleFor(scope))
+	}
 	// The server's own context, not the request's: the tool server outlives
 	// the request that opened it.
 	// Taken before the open, so a swap during it is noticed at the next call.
@@ -182,15 +249,29 @@ func (s *repoServer) build(_ context.Context, id string) (*multirepo.Runtime, er
 	if err != nil {
 		return nil, err
 	}
-	srv.RouteRepos(devmcp.RepoRouter{Self: id, Visible: s.visibleIDs, Call: s.call})
-	inv, err := srv.NewInvoker(s.ctx, "rest")
-	if err != nil {
-		stop()
-		return nil, err
-	}
 	profile := cfg.MCPProfile
 	if opts.Profile != "" {
 		profile = opts.Profile
+	}
+	caller := ""
+	if scope != nil {
+		if srv, err = srv.ScopedAs(scope.Profile, scope.Tools, scope.permissions()); err != nil {
+			stop()
+			return nil, fmt.Errorf("token %q: %w", scope.Name, err)
+		}
+		profile, caller = scope.Profile, scope.Name
+	}
+	srv.RouteRepos(devmcp.RepoRouter{
+		Self:    id,
+		Visible: func(context.Context) []string { return s.visibleFor(scope) },
+		Call: func(ctx context.Context, to, tool string, args json.RawMessage) (devmcp.CallResult, error) {
+			return s.call(ctx, s.runtimeKey(to, scope), tool, args)
+		},
+	})
+	inv, err := srv.NewInvokerAs(s.ctx, "rest", caller)
+	if err != nil {
+		stop()
+		return nil, err
 	}
 	rt := &repoRuntime{
 		inv: inv,
@@ -218,13 +299,14 @@ func (s *repoServer) build(_ context.Context, id string) (*multirepo.Runtime, er
 	}, nil
 }
 
-// call answers a tool call routed by `project` with repository id's tools.
+// call answers a tool call routed by `project` with the tools of key, a
+// repository's runtime for the caller's scope (runtimeKey).
 // It holds id's runtime without taking one of id's call slots: the call
 // already holds a slot of the repository it came in on, and waiting for a
 // second one while holding the first lets calls routed both ways between
 // two busy repositories wait on each other.
-func (s *repoServer) call(ctx context.Context, id, tool string, args json.RawMessage) (devmcp.CallResult, error) {
-	rt, release, err := s.pool.Hold(ctx, id)
+func (s *repoServer) call(ctx context.Context, key, tool string, args json.RawMessage) (devmcp.CallResult, error) {
+	rt, release, err := s.pool.Hold(ctx, key)
 	if err != nil {
 		return devmcp.CallResult{}, err
 	}
@@ -266,7 +348,7 @@ func (s *repoServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			acquire = s.pool.Acquire
 		}
 	}
-	rt, release, err := acquire(r.Context(), id)
+	rt, release, err := acquire(r.Context(), s.runtimeKey(id, scopeOf(r.Context())))
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -395,7 +477,7 @@ func reposFromFile(home, path string) ([]servedRepo, error) {
 }
 
 // serveAll is `serve --http --all` and `serve --http --repos FILE`.
-func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts httpServeOptions, reposFile string, reuseToken, syncRepos bool, out io.Writer) error {
+func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts httpServeOptions, reposFile, tokensFile string, reuseToken, syncRepos bool, out io.Writer) error {
 	if err := checkListenAddr(httpOpts.Addr, httpOpts.AllowRemote); err != nil {
 		return err
 	}
@@ -418,25 +500,37 @@ func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts 
 	}
 	defer rs.Close()
 
-	dir := filepath.Join(home, multirepo.GlobalRegistryDir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tokenPath := filepath.Join(dir, "serve-all-token")
-	token, generated, reused, err := resolveTokenOrReuse(tokenPath, reuseToken)
-	if err != nil {
-		return err
-	}
-	tokenFrom := "from " + mcpTokenEnv
-	if reused {
-		tokenFrom = "reused from " + tokenPath
-	} else if generated {
-		if err := writeTokenFile(tokenPath, token); err != nil {
+	var tokenFrom string
+	if tokensFile != "" {
+		team, stop, err := serveAllTeam(ctx, g, tokensFile, httpOpts.Addr, out)
+		if err != nil {
 			return err
 		}
-		tokenFrom = "new for this run, in " + tokenPath + " (set " + mcpTokenEnv + " to keep one)"
+		defer stop()
+		httpOpts.Team = team
+		tokenFrom = describeTokens(tokensFile, team.cur.Load().tokens)
+	} else {
+		dir := filepath.Join(home, multirepo.GlobalRegistryDir)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		tokenPath := filepath.Join(dir, "serve-all-token")
+		token, generated, reused, err := resolveTokenOrReuse(tokenPath, reuseToken)
+		if err != nil {
+			return err
+		}
+		tokenFrom = "from " + mcpTokenEnv
+		if reused {
+			tokenFrom = "reused from " + tokenPath
+		} else if generated {
+			if err := writeTokenFile(tokenPath, token); err != nil {
+				return err
+			}
+			tokenFrom = "new for this run, in " + tokenPath + " (set " + mcpTokenEnv + " to keep one)"
+		}
+		httpOpts.Token = token
 	}
-	httpOpts.Token, httpOpts.Repos = token, rs
+	httpOpts.Repos = rs
 	if syncRepos {
 		interval := g.Config().SyncIntervalDuration()
 		if interval == 0 && os.Getenv(syncSecretEnv) == "" {
@@ -460,6 +554,37 @@ func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts 
 	return serveHTTP(ctx, nil, nil, httpOpts, g.Log(), out, tokenFrom)
 }
 
+// serveAllTeam reads the tokens file of a server of several repositories and
+// keeps it current, as serveTeam does for one project. Each token's repos
+// decide which repositories it sees; the repository server builds its tools.
+func serveAllTeam(ctx context.Context, g *Global, tokensFile, addr string, errOut io.Writer) (*teamAccess, func(), error) {
+	tokens, warnings, err := loadTokensFile(tokensFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	if w := teamListenWarning(addr); w != "" {
+		warnings = append(warnings, w)
+	}
+	if strings.TrimSpace(os.Getenv(mcpTokenEnv)) != "" {
+		warnings = append(warnings, mcpTokenEnv+" is set and ignored: with --tokens-file only the tokens in the file are accepted")
+	}
+	for _, w := range warnings {
+		warnLine(errOut, "warning: ", w)
+	}
+	info := restapi.Info{Version: Version}
+	team, closeTeam, err := buildTeamAccess(ctx, nil, tokens, info)
+	if err != nil {
+		return nil, nil, err
+	}
+	reload := make(chan os.Signal, 1)
+	notifyReload(reload)
+	go reloadTokensOn(ctx, reload, g, team, nil, tokensFile, info)
+	return team, func() {
+		signal.Stop(reload)
+		closeTeam()
+	}, nil
+}
+
 // checkServeAllFlags refuses what a server of several repositories does not
 // do.
 func checkServeAllFlags(httpAddr string, all bool, reposFile, tokensFile, estateFile string, pathTokenRemote, watch, listTools bool) error {
@@ -468,8 +593,6 @@ func checkServeAllFlags(httpAddr string, all bool, reposFile, tokensFile, estate
 		return errors.New("--all and --repos both choose the repositories; give one")
 	case httpAddr == "":
 		return errors.New("--all and --repos apply only with --http")
-	case tokensFile != "":
-		return errors.New("--tokens-file cannot be used with --all or --repos: its tokens are scoped by tool, not by repository, so each would reach every repository")
 	case estateFile != "":
 		return errors.New("--estate cannot be used with --all or --repos: the estate is the served repositories")
 	case pathTokenRemote:

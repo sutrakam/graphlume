@@ -389,6 +389,30 @@ func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions
 				authorized = bearerOK()
 			}
 			next = observe.Serve().Handler()
+		case opts.SyncHook != nil && strings.HasPrefix(path, reposync.HookPrefix):
+			next, authorized = opts.SyncHook, true
+		case opts.Repos != nil:
+			if path != reposPath && !strings.HasPrefix(path, repoPrefix) {
+				http.NotFound(w, r)
+				return
+			}
+			// Only the bearer header: a token in a path would be one in
+			// every proxy's access log, and a server of many repositories
+			// is the one most likely to sit behind a proxy.
+			if team == nil {
+				next, authorized = opts.Repos, bearerOK()
+				break
+			}
+			// With a tokens file the identity rides on the request: the
+			// repository server reads its repos and scope from it.
+			var who *teamPrincipal
+			r, who = team.authenticate(r)
+			if ok, wait := team.admit(r, who); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+			next, authorized = opts.Repos, who != nil
 		case team != nil:
 			// Shared mode. The routes are the same three; what differs is
 			// that a token is read from the Authorization header and nowhere
@@ -414,6 +438,10 @@ func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions
 				http.Error(w, "too many requests", http.StatusTooManyRequests)
 				return
 			}
+			if who != nil && who.backend.hidden {
+				http.NotFound(w, r)
+				return
+			}
 			if !isMCPPathToken {
 				if who != nil {
 					authorized = true
@@ -423,17 +451,6 @@ func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions
 					}
 				}
 			}
-		case opts.SyncHook != nil && strings.HasPrefix(path, reposync.HookPrefix):
-			next, authorized = opts.SyncHook, true
-		case opts.Repos != nil:
-			if path != reposPath && !strings.HasPrefix(path, repoPrefix) {
-				http.NotFound(w, r)
-				return
-			}
-			// Only the bearer header: a token in a path would be one in
-			// every proxy's access log, and a server of many repositories
-			// is the one most likely to sit behind a proxy.
-			next, authorized = opts.Repos, bearerOK()
 		case path == mcpPath:
 			next, authorized = mcp, bearerOK()
 		case strings.HasPrefix(path, mcpPath+"/"):
