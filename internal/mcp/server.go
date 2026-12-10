@@ -1492,8 +1492,9 @@ func addProjectArg[In any](t *sdk.Tool) {
 	}
 	schema.Properties[projectArg] = &jsonschema.Schema{
 		Type: "string",
-		Description: "Which project to answer for, when the client opened several: a root's path or its folder name. " +
-			"Omit it for the first indexed root. The estate tool's action 'roots' lists them.",
+		Description: "Which project to answer for. On a server that serves several repositories, a served repository's id " +
+			"(omit it for the repository of the endpoint you are connected to); when the client opened several folders, " +
+			"a root's path or its folder name (omit it for the first indexed root). The estate tool's action 'roots' lists them.",
 	}
 	t.InputSchema = schema
 }

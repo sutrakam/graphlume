@@ -48,7 +48,7 @@ func (s *Server) RouteRepos(r RepoRouter) {
 			if !ok || call.Params == nil {
 				return next(ctx, method, req)
 			}
-			want := ProjectOf(call.Params.Arguments)
+			want := projectOf(call.Params.Arguments)
 			if want == "" || want == r.Self {
 				return next(ctx, method, req)
 			}
@@ -60,7 +60,7 @@ func (s *Server) RouteRepos(r RepoRouter) {
 					"Pass one of them as project, or omit project to ask "+r.Self+".")
 				return res, err
 			}
-			out, err := r.Call(ctx, want, call.Params.Name, WithoutProject(call.Params.Arguments))
+			out, err := r.Call(ctx, want, call.Params.Name, withoutProject(call.Params.Arguments))
 			if err != nil {
 				res, _, ferr := failFrom(err, "repository %s could not answer %s: %v", want, call.Params.Name, err)
 				return res, ferr
@@ -80,8 +80,8 @@ func routedResult(out CallResult) *sdk.CallToolResult {
 	return res
 }
 
-// ProjectOf is a call's `project` argument, trimmed; empty when there is none.
-func ProjectOf(args json.RawMessage) string {
+// projectOf is a call's `project` argument, trimmed; empty when there is none.
+func projectOf(args json.RawMessage) string {
 	if len(args) == 0 {
 		return ""
 	}
@@ -94,9 +94,9 @@ func ProjectOf(args json.RawMessage) string {
 	return strings.TrimSpace(a.Project)
 }
 
-// WithoutProject drops `project` from a call's arguments, for a server that
+// withoutProject drops `project` from a call's arguments, for a server that
 // answers the call itself.
-func WithoutProject(args json.RawMessage) json.RawMessage {
+func withoutProject(args json.RawMessage) json.RawMessage {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(args, &m) != nil || m == nil {
 		return args

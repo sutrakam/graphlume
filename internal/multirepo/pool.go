@@ -790,7 +790,21 @@ func (p *Pool) Acquire(ctx context.Context, repo string) (*Runtime, func(), erro
 		return nil, nil, err
 	}
 	var once sync.Once
-	return e.rt, func() { once.Do(func() { p.release(repo, e) }) }, nil
+	return e.rt, func() { once.Do(func() { p.release(repo, e, true) }) }, nil
+}
+
+// Hold returns repo's runtime like [Pool.Acquire], building it on first use,
+// but takes no call slot: the runtime stays open until the returned release
+// (calling it again does nothing), and repo's calls are not limited by it.
+// It suits a long-lived holder that is not itself a call, such as a
+// session's open stream, which would otherwise use up repo's slots.
+func (p *Pool) Hold(ctx context.Context, repo string) (*Runtime, func(), error) {
+	e, err := p.entry(ctx, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	var once sync.Once
+	return e.rt, func() { once.Do(func() { p.release(repo, e, false) }) }, nil
 }
 
 // takeCall reserves one of repo's call slots, waiting for a free one.
@@ -911,12 +925,14 @@ func (p *Pool) evictLocked() []*Runtime {
 	return victims
 }
 
-func (p *Pool) release(repo string, e *runtimeEntry) {
+func (p *Pool) release(repo string, e *runtimeEntry, call bool) {
 	p.mu.Lock()
 	if e.refs > 0 {
 		e.refs--
 	}
-	p.freeCallLocked(repo)
+	if call {
+		p.freeCallLocked(repo)
+	}
 	var victims []*Runtime
 	if p.entries[repo] == e {
 		victims = p.evictLocked()

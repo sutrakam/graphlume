@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 )
@@ -21,6 +23,14 @@ import (
 // serveAllFixture serves two indexed repositories, alpha and beta, the way
 // `serve --http --all` does, and returns the test server's base URL.
 func serveAllFixture(t *testing.T) string {
+	t.Helper()
+	url, _ := serveAllFixtureWith(t, multirepo.RuntimePoolConfig{})
+	return url
+}
+
+// serveAllFixtureWith is serveAllFixture with the runtime pool bounded by
+// cfg; it also returns the repository server.
+func serveAllFixtureWith(t *testing.T, cfg multirepo.RuntimePoolConfig) (string, *repoServer) {
 	t.Helper()
 	a, b := twoProjects(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -30,7 +40,7 @@ func serveAllFixture(t *testing.T) string {
 		{ID: "beta", Root: b, DBPath: projectIndexPath(b)},
 		{ID: "alpha", Root: a, DBPath: projectIndexPath(a)},
 	}
-	rs, err := newRepoServer(ctx, g, agentServerOptions{Profile: config.MCPFull}, repos, multirepo.RuntimePoolConfig{}, false)
+	rs, err := newRepoServer(ctx, g, agentServerOptions{Profile: config.MCPFull}, repos, cfg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +48,7 @@ func serveAllFixture(t *testing.T) string {
 	h := newHTTPHandler(nil, nil, httpServeOptions{Token: testToken, Repos: rs}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
-	return ts.URL
+	return ts.URL, rs
 }
 
 var allBearer = map[string]string{"Authorization": "Bearer " + testToken}
@@ -190,5 +200,114 @@ func TestEstateAcrossServedRepos(t *testing.T) {
 	}
 	if strings.Contains(roots, filepath.Join("src", "alphaproj")) {
 		t.Errorf("estate roots shows a path on the server's disk:\n%s", roots)
+	}
+}
+
+// callWithin calls tool on cs and fails the test if no answer comes within
+// d, instead of waiting for the test's own timeout.
+func callWithin(t *testing.T, cs *sdk.ClientSession, d time.Duration, tool string, args map[string]any) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	var text strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*sdk.TextContent); ok {
+			text.WriteString(tc.Text)
+		}
+	}
+	return text.String()
+}
+
+// An open session holds no call slot: a client keeps a stream open for the
+// whole session, so with more sessions than MaxCallsPerRepo open on one
+// repository, a further session, the REST API and a call routed from
+// another repository still answer.
+func TestServeAllSessionsHoldNoCallSlot(t *testing.T) {
+	const slots = 2
+	base, rs := serveAllFixtureWith(t, multirepo.RuntimePoolConfig{MaxCallsPerRepo: slots})
+	for range slots + 1 {
+		cs, err := connect(t, base+"/r/alpha/mcp", allBearer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		if text := callWithin(t, cs, 20*time.Second, "overview", nil); !strings.Contains(text, "alpha —") {
+			t.Fatalf("overview on a new alpha session:\n%s", text)
+		}
+	}
+	// Give each session's stream time to open, so a slot it took would show.
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline) && rs.pool.Calls("alpha") < slots; {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := rs.pool.Calls("alpha"); n != 0 {
+		t.Errorf("idle alpha sessions hold %d call slots, want 0", n)
+	}
+
+	cs, err := connect(t, base+"/r/alpha/mcp", allBearer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	if text := callWithin(t, cs, 10*time.Second, "overview", nil); !strings.Contains(text, "alpha —") {
+		t.Errorf("overview on one more alpha session:\n%s", text)
+	}
+	other, err := connect(t, base+"/r/beta/mcp", allBearer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	if text := callWithin(t, other, 10*time.Second, "overview", map[string]any{"project": "alpha"}); !strings.Contains(text, "alpha —") {
+		t.Errorf("overview routed from beta to alpha:\n%s", text)
+	}
+	if code, body := restDo(t, http.MethodPost, base+"/r/alpha/api/v1/tools/overview", `{}`, allBearer); code != http.StatusOK {
+		t.Errorf("REST overview on alpha: %d\n%s", code, body)
+	}
+}
+
+// A runtime with a session's stream open is not closed under the byte
+// budget; once closed, the old session id is unknown (404, the protocol's
+// sign to start a new session) and a new session answers.
+func TestServeAllEvictionEndsSessions(t *testing.T) {
+	base, rs := serveAllFixtureWith(t, multirepo.RuntimePoolConfig{MaxBytes: 1})
+	cs, err := connect(t, base+"/r/alpha/mcp", allBearer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	_ = callWithin(t, cs, 20*time.Second, "overview", nil)
+	// Using beta makes alpha the least recently used runtime.
+	if code, body := restDo(t, http.MethodPost, base+"/r/beta/api/v1/tools/overview", `{}`, allBearer); code != http.StatusOK {
+		t.Fatalf("REST overview on beta: %d\n%s", code, body)
+	}
+	if text := callWithin(t, cs, 10*time.Second, "overview", nil); !strings.Contains(text, "alpha —") {
+		t.Errorf("alpha's session after beta was used:\n%s", text)
+	}
+
+	id := cs.ID()
+	_ = cs.Close()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && rs.pool.Len() > 1; {
+		_, _ = restDo(t, http.MethodPost, base+"/r/beta/api/v1/tools/overview", `{}`, allBearer)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if rs.pool.Len() != 1 {
+		t.Fatalf("alpha's runtime is still open after its session closed: %d runtimes", rs.pool.Len())
+	}
+	req := `{"jsonrpc":"2.0","id":9,"method":"tools/list"}`
+	hdr := map[string]string{"Authorization": "Bearer " + testToken, "Mcp-Session-Id": id,
+		"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+	if code, body := restDo(t, http.MethodPost, base+"/r/alpha/mcp", req, hdr); code != http.StatusNotFound {
+		t.Errorf("a session id from before alpha was closed: %d, want 404\n%s", code, body)
+	}
+	again, err := connect(t, base+"/r/alpha/mcp", allBearer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	if text := callWithin(t, again, 20*time.Second, "overview", nil); !strings.Contains(text, "alpha —") {
+		t.Errorf("a new alpha session:\n%s", text)
 	}
 }

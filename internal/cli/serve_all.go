@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -211,8 +212,12 @@ func (s *repoServer) build(_ context.Context, id string) (*multirepo.Runtime, er
 }
 
 // call answers a tool call routed by `project` with repository id's tools.
+// It holds id's runtime without taking one of id's call slots: the call
+// already holds a slot of the repository it came in on, and waiting for a
+// second one while holding the first lets calls routed both ways between
+// two busy repositories wait on each other.
 func (s *repoServer) call(ctx context.Context, id, tool string, args json.RawMessage) (devmcp.CallResult, error) {
-	rt, release, err := s.pool.Acquire(ctx, id)
+	rt, release, err := s.pool.Hold(ctx, id)
 	if err != nil {
 		return devmcp.CallResult{}, err
 	}
@@ -235,7 +240,26 @@ func (s *repoServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	rt, release, err := s.pool.Acquire(r.Context(), id)
+	// Only tool work takes one of the repository's call slots. A protocol
+	// session keeps a stream open for as long as it lasts, so a slot held by
+	// every request would let a few connected clients use up the
+	// repository's slots; those requests only hold the runtime, which also
+	// keeps it from being closed while the stream is open.
+	acquire := s.pool.Hold
+	if isAPI {
+		acquire = s.pool.Acquire
+	} else if r.Method == http.MethodPost {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, restapi.MaxBodyBytes))
+		if err != nil {
+			http.Error(w, "request body too large or unreadable", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if callsTool(body) {
+			acquire = s.pool.Acquire
+		}
+	}
+	rt, release, err := acquire(r.Context(), id)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -251,6 +275,23 @@ func (s *repoServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		next = run.mcp
 	}
 	http.StripPrefix(repoPrefix+id, next).ServeHTTP(w, r)
+}
+
+// callsTool reports whether a protocol message body (one message or a batch)
+// calls a tool.
+func callsTool(body []byte) bool {
+	type message struct {
+		Method string `json:"method"`
+	}
+	var batch []message
+	if err := json.Unmarshal(body, &batch); err != nil {
+		var one message
+		if json.Unmarshal(body, &one) != nil {
+			return false
+		}
+		batch = []message{one}
+	}
+	return slices.ContainsFunc(batch, func(m message) bool { return m.Method == "tools/call" })
 }
 
 // servedRepoInfo is one entry of /repos.
