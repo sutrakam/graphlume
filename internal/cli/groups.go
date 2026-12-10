@@ -68,16 +68,16 @@ func commandGroupOf() map[string]string {
 		"impact": groupChange, "pr-impact": groupChange, "plan-change": groupChange, "rename": groupChange,
 		"move":   groupChange,
 		"owners": groupChange, "compile": groupChange, "verify": groupChange,
-		"diff": groupChange, "minimize-diff": groupChange, "handoff": groupChange, "partition": groupChange, "guard": groupChange,
+		"diff": groupChange, "affected": groupChange, "minimize-diff": groupChange, "handoff": groupChange, "partition": groupChange, "guard": groupChange,
 
 		// Check the repository and the index.
 		"status": groupHealth, "doctor": groupHealth, "ps": groupHealth, "reload": groupHealth, "bundle": groupHealth, "languages": groupHealth,
 		"blindspots": groupHealth, "edge": groupHealth, "lesson": groupHealth, "invariant": groupHealth, "dead-code": groupHealth, "deprecated": groupHealth, "hotspots": groupHealth,
 		"bus-factor": groupHealth, "arch": groupHealth, "policy": groupHealth, "accuracy": groupHealth, "bench": groupHealth,
-		"vulns": groupHealth, "coverage": groupHealth,
+		"vulns": groupHealth, "coverage": groupHealth, "du": groupHealth, "gc": groupHealth,
 
 		// Serve agents and integrate.
-		"serve": groupServe, "tool": groupServe, "stats": groupServe, "audit": groupServe, "ui": groupServe,
+		"serve": groupServe, "tool": groupServe, "stats": groupServe, "audit": groupServe, "ui": groupServe, "view": groupServe,
 		"system": groupServe, "trace": groupServe, "traces": groupServe, "export": groupServe, "pack": groupServe,
 		"docs": groupServe, "docs-check": groupHealth, "report": groupServe, "sbom": groupServe, "ci": groupServe,
 		"workspace": groupServe, "discover": groupServe, "gain": groupServe,
