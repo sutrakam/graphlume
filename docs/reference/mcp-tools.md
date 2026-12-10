@@ -47,7 +47,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
 | `references` | minimal (default) | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
 | `callers` | minimal (default) | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
-| `tests` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
+| `tests` | standard | `changed`, `count_only`, `cursor`, `files`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path`, `symbol` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
 | `impact` | standard | `symbol`, `count_only`, `cursor`, `enumerate`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
 | `rename` | standard | `name` (required), `new_name` (required), `apply`, `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `plan_token` | Plan a symbol rename. |
@@ -273,9 +273,10 @@ Find the tests covering a symbol, and which signal found each one — a proven c
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `symbol` | string | yes | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. |
+| `changed` | string | no | Instead of one symbol: 'WORKTREE' finds the tests that reach any symbol in the files git reports changed in the working tree (tracked files only). |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
+| `files` | array | no | Instead of one symbol: files (repo-relative) whose symbols' tests to find. The answer lists each test that reaches any symbol defined in them once, strongest evidence first. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
@@ -283,6 +284,7 @@ Find the tests covering a symbol, and which signal found each one — a proven c
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `symbol` | string | no | The symbol whose tests to find, e.g. 'updateStatus'. Required unless files or changed is given. |
 
 ### `impact`
 

@@ -312,15 +312,13 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			return frontdoorNeeds(action, "name must not be empty", "Pass name: the symbol whose tests to find")
 		}
 		return s.findTests(ctx, req, testsArgs{
-			targetArgs: targetArgs{
-				Symbol:            name,
-				Path:              args.Path,
-				lineArg:           lineArg{Line: args.Line},
-				minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
-				hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
-				pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
-			},
-			MaxDepth: args.MaxDepth,
+			Symbol:            name,
+			Path:              args.Path,
+			lineArg:           lineArg{Line: args.Line},
+			minConfidenceArg:  minConfidenceArg{MinConfidence: args.MinConfidence},
+			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+			pageArg:           pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
+			MaxDepth:          args.MaxDepth,
 		})
 
 	case "diff":

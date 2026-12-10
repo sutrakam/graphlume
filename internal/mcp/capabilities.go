@@ -45,8 +45,19 @@ type planArgs struct {
 }
 
 // testsArgs is targetArgs with the depth tests walks to.
+//
+// Symbol names one symbol; Files or Changed name the files whose symbols' tests
+// are wanted instead, so Symbol is optional in the schema.
 type testsArgs struct {
-	targetArgs
+	Symbol  string   `json:"symbol,omitempty" jsonschema:"The symbol whose tests to find, e.g. 'updateStatus'. Required unless files or changed is given."`
+	Path    string   `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
+	Files   []string `json:"files,omitempty" jsonschema:"Instead of one symbol: files (repo-relative) whose symbols' tests to find. The answer lists each test that reaches any symbol defined in them once, strongest evidence first."`
+	Changed string   `json:"changed,omitempty" jsonschema:"Instead of one symbol: 'WORKTREE' finds the tests that reach any symbol in the files git reports changed in the working tree (tracked files only)."`
+	lineArg
+
+	minConfidenceArg
+	hubDegreeLimitArg
+	pageArg
 	MaxDepth int `json:"max_depth,omitempty" jsonschema:"Most calls between a test and the symbol, 1 to 8. 1 lists the tests that call it directly; 2 adds tests that call a function that calls it. Default 4."`
 }
 
@@ -887,6 +898,9 @@ func testsMissingFrom(unfiltered, filtered []tests.TestHit) int {
 }
 
 func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args testsArgs) (*sdk.CallToolResult, *Response, error) {
+	if len(args.Files) > 0 || args.Changed != "" {
+		return s.findTestsForFiles(ctx, req, args)
+	}
 	if strings.TrimSpace(args.Symbol) == "" {
 		return failWith("invalid_argument",
 			"Pass a non-empty symbol name, then call tests again.",
