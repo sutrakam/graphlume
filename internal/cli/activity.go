@@ -49,6 +49,7 @@ var activityMessages = map[string][]string{
 	"bundle":          {"Collecting index health and configuration...", "Removing paths and secrets from the report..."},
 	"export":          {"Reading the code graph...", "Writing the interchange file..."},
 	"pack":            {"Walking the repository...", "Screening files for secrets...", "Building the prompt pack..."},
+	"docs-check":      {"Reading the index...", "Checking the documents against it..."},
 	"docs":            {"Reading the index...", "Writing the architecture documents..."},
 	"sbom":            {"Reading declared dependencies...", "Writing the CycloneDX document..."},
 	"vulns":           {"Reading declared dependencies...", "Matching them against the advisories..."},

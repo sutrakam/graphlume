@@ -4647,6 +4647,19 @@ file's commits over the last 500, only when the history can be read; then by
 file and line. A symbol not examined within the budget is counted, never
 queued, and "no test found" is not "untested": the caveat is printed with it.
 
+### `docs-check`
+
+Reads the Markdown files in the index (READMEs, docs, ADRs, the files that
+instruct agents) and reports each backticked reference that matches nothing:
+a code-shaped name (`getUser`, `UserStore`, `get_user`, `pkg.Name`) with no
+definition, and a repository path that is neither a file nor a directory. Each
+finding carries `file:line` and, for a name, the closest name the index has
+now. Flags: `--fail-on any|symbol|path` (exit 1 when a finding of that kind
+exists). Plain words, commands, URLs, globs, placeholders and fenced blocks are
+prose and are not judged. A name that is a config key or a column can be
+reported, because the check compares with definitions. It never edits a
+document. `--json` carries `findings`.
+
 ### `coverage import <file>`
 
 ```

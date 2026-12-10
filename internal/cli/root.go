@@ -359,6 +359,7 @@ QUICK START:
 		newMentionsCmd(g),
 		newImplementationsCmd(g),
 		newTestsCmd(g),
+		newDocsCheckCmd(g),
 		newQueryCmd(g),
 		newSBOMCmd(g),
 		newVulnsCmd(g),

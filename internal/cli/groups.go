@@ -79,7 +79,7 @@ func commandGroupOf() map[string]string {
 		// Serve agents and integrate.
 		"serve": groupServe, "tool": groupServe, "stats": groupServe, "audit": groupServe, "ui": groupServe,
 		"system": groupServe, "trace": groupServe, "export": groupServe, "pack": groupServe,
-		"docs": groupServe, "report": groupServe, "sbom": groupServe, "ci": groupServe,
+		"docs": groupServe, "docs-check": groupHealth, "report": groupServe, "sbom": groupServe, "ci": groupServe,
 		"workspace": groupServe, "discover": groupServe, "gain": groupServe,
 	}
 }

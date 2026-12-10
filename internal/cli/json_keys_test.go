@@ -73,7 +73,7 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		return jsonKeyRun{cmd: cmd, args: args}
 	}
 	return []jsonKeyRun{
-		r("accuracy"), r("agent"), r("api"), r("arch"), r("arch adr"), r("blindspots"),
+		r("accuracy"), r("agent"), r("api"), r("arch"), r("arch adr"), r("docs-check"), r("blindspots"),
 		r("bus-factor"), r("callees", "callees", "updateStatus"), r("callers", "callers", "updateStatus"),
 		r("ci check", "ci", "check", "--base", "HEAD"), r("communities"),
 		r("compile", "compile", "change updateStatus"), r("config"), r("config validate", "config", "validate"), r("context", "context", "change updateStatus"),
