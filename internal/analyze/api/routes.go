@@ -67,6 +67,10 @@ const (
 	FrameworkLaravel       Framework = "laravel"
 	FrameworkSymfony       Framework = "symfony"
 	FrameworkPhoenix       Framework = "phoenix"
+	FrameworkSvelteKit     Framework = "sveltekit"
+	FrameworkNuxt          Framework = "nuxt"
+	FrameworkRemix         Framework = "remix"
+	FrameworkTRPC          Framework = "trpc"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -133,7 +137,7 @@ func SupportedFrameworks() []Framework {
 	return []Framework{
 		FrameworkSpring, FrameworkGoHTTP, FrameworkGoChi,
 		FrameworkFastAPI, FrameworkFlask, FrameworkDjango, FrameworkExpress,
-		FrameworkNest, FrameworkNext,
+		FrameworkNest, FrameworkNext, FrameworkSvelteKit, FrameworkNuxt, FrameworkRemix, FrameworkTRPC,
 		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustAxum,
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
@@ -204,7 +208,9 @@ func Extract(path string, src []byte) []Route {
 	case "js":
 		routes := append(extractExpress(lines), extractNest(lines)...)
 		routes = append(routes, extra...)
-		return withPath(append(routes, extractNext(path, lines)...))
+		routes = append(routes, extractNext(path, lines)...)
+		routes = append(routes, extractFSConv(path, lines)...)
+		return withPath(append(routes, extractTRPC(lines)...))
 	}
 	return nil
 }
