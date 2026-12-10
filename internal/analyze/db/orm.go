@@ -26,10 +26,11 @@ import "strings"
 //
 // # Three ecosystems, chosen
 //
-// GORM, JPA/Hibernate and SQLAlchemy. Prisma, Sequelize and ActiveRecord are
-// deliberately absent: each needs its own entity-declaration story (a schema
-// DSL, a migration DSL, a convention with no declaration at all), and three
-// done properly is worth more than six done by keyword.
+// GORM, JPA/Hibernate and SQLAlchemy were the first three. Prisma, Django,
+// EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and
+// Ent followed, each in its own orm_<name>.go, each gated on the framework's
+// own import or base class and each reporting a table only for a model the
+// same file declares.
 //
 // # Where the table name comes from
 //
@@ -89,19 +90,30 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	}
 	lower := strings.ToLower(path)
 	var out []ORMStatement
+	text := string(src)
 	switch {
 	case strings.HasSuffix(lower, ".go"):
-		out = gormStatements(string(src))
+		out = append(gormStatements(text), entStatements(text)...)
 	case strings.HasSuffix(lower, ".java"), strings.HasSuffix(lower, ".kt"), strings.HasSuffix(lower, ".kts"):
-		out = jpaStatements(string(src))
+		out = jpaStatements(text)
 	case strings.HasSuffix(lower, ".py"):
-		out = sqlAlchemyStatements(string(src))
+		out = append(sqlAlchemyStatements(text), djangoStatements(path, text)...)
+	case strings.HasSuffix(lower, ".cs"):
+		out = efCoreStatements(text)
+	case strings.HasSuffix(lower, ".rb"):
+		out = activeRecordStatements(text)
+	case strings.HasSuffix(lower, ".php"):
+		out = eloquentStatements(text)
 	case strings.HasSuffix(lower, ".prisma"):
-		out = prismaSchemaStatements(string(src))
+		out = prismaSchemaStatements(text)
 	case strings.HasSuffix(lower, ".ts"), strings.HasSuffix(lower, ".tsx"),
 		strings.HasSuffix(lower, ".js"), strings.HasSuffix(lower, ".mjs"),
 		strings.HasSuffix(lower, ".cjs"):
-		out = prismaClientStatements(string(src))
+		out = prismaClientStatements(text)
+		out = append(out, typeORMStatements(text)...)
+		out = append(out, sequelizeStatements(text)...)
+		out = append(out, drizzleStatements(text)...)
+		out = append(out, mongooseStatements(text)...)
 	default:
 		return nil
 	}

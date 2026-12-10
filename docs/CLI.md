@@ -2301,7 +2301,7 @@ it" is the one asked before changing a column. `db` pages its list with
 `--limit` and `--offset`, as [`api`](#api) does.
 
 Reads and writes are found in SQL text (including SQL held in a constant or
-written in pieces) and through ORM models: SQLAlchemy, GORM, JPA and Prisma.
+written in pieces) and through ORM models: SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and Ent.
 A SQLAlchemy model imported from another file reaches its table through its
 import path, and a model that two files map to different tables is left
 unbound, not guessed.
