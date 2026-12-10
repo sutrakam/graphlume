@@ -34,30 +34,32 @@ import (
 
 // RenameEdit is one SITE that would have to change. It is not an edit.
 //
-// A file and a line, with no column and no span. edges.evidence_col is
-// stored — every edge insert writes it (internal/registry/writer.go) — and
-// registry.EdgeHit carries it as EvidenceCol, but it is not a column this
-// struct can defend as the identifier's byte offset. A tree-sitter edge
-// records where the whole call expression starts, not the name. A SCIP edge's
-// column is a byte column when the import had the file's stored text to
-// convert a UTF-16 or UTF-32 document with (internal/resolve/scip/columns.go),
-// and stays in the indexer's units when it did not (counted in
-// scip.Stats.ColumnsUnconverted). Either way it is a hint to check, as
-// internal/edit.Locate does, not a span. So the line is handed to the agent
-// to search instead, and doing that badly (a line may contain the identifier
-// several times, or as a substring of a longer name) is how a rename
-// corrupts code.
+// A file and a line, and a column only where one can be defended. The stored
+// edges.evidence_col is not that column: a tree-sitter edge records where the
+// whole call expression starts, not the name, and a SCIP edge's column may be
+// in the indexer's units (UTF-16 or UTF-32) when the file's text was not
+// available to convert it (scip.Stats.ColumnsUnconverted). So Col and EndCol
+// are found by locating the old name in the line itself, and are set only
+// when it occurs once there as a whole identifier. A line holding it several
+// times, or as a substring of a longer name, gets no column and the agent
+// locates the identifier on the line, as internal/edit.Locate does.
 //
-// So the honest shape is the one that is actually backed: GraphLume says WHERE
-// to look and how well it can defend the binding, and the agent locates the
-// identifier on the line. Anything calling this an edit set that can be
-// applied unattended is claiming a span this struct does not have. If the
-// index ever records the name's own span for every edge, add it here and the
-// claim can grow to match.
+// GraphLume says WHERE to look and how well it can defend the binding.
+// Anything calling this an edit set that can be applied unattended is claiming
+// a span this struct does not always have.
 type RenameEdit struct {
 	Path       string `json:"path"`
 	Line       int    `json:"line"`
 	Confidence string `json:"confidence"`
+
+	// Col and EndCol are the 1-based byte columns of the identifier on Line,
+	// the end exclusive. GraphLume finds them by locating the old name in the
+	// line itself (internal/edit.Locate), not from the stored edge column, so
+	// they are set only when the name occurs once as a whole identifier on the
+	// line. Absent (0) when it occurs more than once, not at all, or the file
+	// could not be read: the agent then locates it on the line as before.
+	Col    int `json:"col,omitempty"`
+	EndCol int `json:"end_col,omitempty"`
 
 	// Why explains the binding, so a reviewer can judge a non-exact edit
 	// without opening the file first.
@@ -807,12 +809,14 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 		})
 	}
 
+	edits = append(edits, s.hierarchySites(ctx, lookup.RunID, lookup.Target)...)
+
 	plan := partitionEdits(edits)
 	plan.Definition = &RenameEdit{Path: lookup.Target.FilePath, Line: lookup.Target.StartLine, Confidence: string(model.ConfidenceExact), Why: "the definition"}
 	if page.Offset == 0 {
-		plan.Skipped = s.skippedSites(ctx, lookup.RunID, lookup.Target)
+		plan.Skipped = withoutPlanned(s.skippedSites(ctx, lookup.RunID, lookup.Target), plan)
 	}
-	s.fillSiteText(&plan)
+	s.fillSiteText(&plan, args.Name)
 	resp.Summary = fmt.Sprintf(
 		"Rename %q (%s:%d) to %q: %d proven site(s) to change, %d to review by hand. Each entry is a file and a line; locate the identifier on it. The plan is not complete.",
 		args.Name, lookup.Target.FilePath, lookup.Target.StartLine, args.NewName, len(plan.Apply), len(plan.Review))
@@ -833,6 +837,156 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 	resp.RenamePlan = &plan
 	return s.reply(ctx, req, resp)
+}
+
+// maxHierarchySites bounds how many related declarations one rename adds.
+const maxHierarchySites = 100
+
+// hierarchySites lists the declarations a rename of a method must change with
+// it: the interface or base-class method it implements or overrides, and the
+// sibling implementations of that method. Renaming only one of them leaves the
+// others no longer implementing the contract.
+//
+// A method-level IMPLEMENTS or EXTENDS edge (a compiler recorded it) keeps its
+// own confidence. A relationship known only between the owning types (all a
+// parser-only language has) is capped at high, so those declarations are
+// listed for review and never applied unattended. Best effort: a failed read
+// lists nothing.
+func (s *Server) hierarchySites(ctx context.Context, runID int64, target registry.SymbolCandidate) []RenameEdit {
+	if s.deps.Registry == nil || (target.Kind != "method" && target.Kind != "function") {
+		return nil
+	}
+	reg := s.deps.Registry
+	hier := registry.EdgeFilter{Kinds: hierarchyKinds}
+	seen := map[int64]bool{target.ID: true}
+	var out []RenameEdit
+	add := func(path string, line int, conf, why string) {
+		if len(out) < maxHierarchySites {
+			out = append(out, RenameEdit{Path: path, Line: line, Confidence: conf, Why: why})
+		}
+	}
+	capped := func(c string) string {
+		if model.Confidence(c).Rank() > model.ConfidenceHigh.Rank() {
+			return string(model.ConfidenceHigh)
+		}
+		return c
+	}
+
+	// Contract methods: what the target implements or overrides.
+	type declared struct {
+		sym  registry.SymbolCandidate
+		conf string
+	}
+	var contracts []declared
+	if up, _, err := reg.EdgePage(ctx, runID, target.ID, false, maxHierarchySites, 0, hier); err == nil {
+		for _, e := range up {
+			if e.DstID <= 0 || seen[e.DstID] {
+				continue
+			}
+			if sym, ok, _ := reg.SymbolByID(ctx, runID, e.DstID); ok {
+				seen[e.DstID] = true
+				c := registry.SymbolCandidate{SymbolHit: sym}
+				c.Owner = ownerOf(ctx, reg, runID, sym)
+				contracts = append(contracts, declared{c, e.Confidence})
+			}
+		}
+	}
+	if target.Owner != "" {
+		if supertypes, err := reg.Supertypes(ctx, runID, []string{target.Owner}); err == nil {
+			for _, st := range supertypes[target.Owner] {
+				stName, _, _ := strings.Cut(st, "<")
+				if c, ok := s.methodOf(ctx, runID, stName, target.Name, seen); ok {
+					seen[c.ID] = true
+					contracts = append(contracts, declared{c, capped(string(model.ConfidenceHigh))})
+				}
+			}
+		}
+	}
+	for _, c := range contracts {
+		add(c.sym.FilePath, c.sym.StartLine, c.conf,
+			fmt.Sprintf("declares %s, which %s implements or overrides", c.sym.Name, target.Name))
+	}
+
+	// Siblings: the other implementations of each contract method, and, when
+	// the target is itself the contract, its implementations.
+	roots := append([]declared{{target, string(model.ConfidenceHigh)}}, contracts...)
+	for _, r := range roots {
+		if down, _, err := reg.EdgePage(ctx, runID, r.sym.ID, true, maxHierarchySites, 0, hier); err == nil {
+			for _, e := range down {
+				if seen[e.SrcID] {
+					continue
+				}
+				if sym, ok, _ := reg.SymbolByID(ctx, runID, e.SrcID); ok {
+					seen[e.SrcID] = true
+					add(sym.FilePath, sym.StartLine, e.Confidence,
+						fmt.Sprintf("implements %s, like %s", r.sym.Name, target.Name))
+				}
+			}
+		}
+		if r.sym.Owner == "" {
+			continue
+		}
+		owners, _, err := reg.SymbolCandidatesIn(ctx, runID, r.sym.Owner, r.sym.FilePath, 5)
+		if err != nil {
+			continue
+		}
+		for _, o := range owners {
+			if o.Name != r.sym.Owner || o.FilePath != r.sym.FilePath {
+				continue
+			}
+			subs, err := reg.SubtypeClosure(ctx, runID, o.ID, registry.EdgeFilter{}, false, maxHierarchySites, 0)
+			if err != nil {
+				continue
+			}
+			for _, h := range subs.Hits {
+				if m, ok := s.methodOf(ctx, runID, h.SrcName, target.Name, seen); ok {
+					seen[m.ID] = true
+					add(m.FilePath, m.StartLine, capped(string(h.PathConfidence)),
+						fmt.Sprintf("implements %s through %s", r.sym.Name, h.SrcName))
+				}
+			}
+			break
+		}
+	}
+	return out
+}
+
+// ownerOf names the type whose body encloses sym, from the candidates the
+// registry holds for its name.
+func ownerOf(ctx context.Context, reg *registry.Registry, runID int64, sym registry.SymbolHit) string {
+	cands, _, err := reg.SymbolCandidatesIn(ctx, runID, sym.Name, sym.FilePath, 50)
+	if err != nil {
+		return ""
+	}
+	for _, c := range cands {
+		if c.ID == sym.ID {
+			return c.Owner
+		}
+	}
+	return ""
+}
+
+// withoutPlanned drops from skipped the sites the plan itself changes or
+// lists, so one line is never both edited and said to be left alone.
+func withoutPlanned(skipped []RenameEdit, p RenamePlan) []RenameEdit {
+	type key struct {
+		p string
+		l int
+	}
+	planned := map[key]bool{}
+	for _, e := range append(append([]RenameEdit{}, p.Apply...), p.Review...) {
+		planned[key{e.Path, e.Line}] = true
+	}
+	if p.Definition != nil {
+		planned[key{p.Definition.Path, p.Definition.Line}] = true
+	}
+	out := skipped[:0:0]
+	for _, e := range skipped {
+		if !planned[key{e.Path, e.Line}] {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // sourceName is the name a row gives the symbol a relationship comes from:
@@ -880,13 +1034,15 @@ func (s *Server) skippedSites(ctx context.Context, runID int64, target registry.
 
 // fillSiteText sets the source line of every site in the plan, reading each
 // file once. Lines are redacted and clipped; an environment, key or
-// credential file is never read.
-func (s *Server) fillSiteText(p *RenamePlan) {
+// credential file is never read. When name occurs once as a whole identifier
+// on a site's line, the site also gets its columns.
+func (s *Server) fillSiteText(p *RenamePlan, name string) {
 	root := s.deps.Config.RepoRoot
 	if root == "" {
 		return
 	}
 	files := map[string][]string{}
+	sources := map[string][]byte{}
 	read := func(path string) []string {
 		if lines, ok := files[path]; ok {
 			return lines
@@ -895,6 +1051,7 @@ func (s *Server) fillSiteText(p *RenamePlan) {
 		if path != "" && !security.IsSecretBearingPath(path) {
 			if src, _, err := security.ReadFileContained(root, path); err == nil {
 				lines = strings.Split(string(src), "\n")
+				sources[path] = src
 			}
 		}
 		files[path] = lines
@@ -907,6 +1064,21 @@ func (s *Server) fillSiteText(p *RenamePlan) {
 		}
 		text, _ := security.Redact(strings.TrimRight(lines[e.Line-1], "\r"))
 		e.Text = clip(text, maxSiteTextBytes)
+		if name == "" {
+			return
+		}
+		// Locate with no column hint: one occurrence is the site, several are
+		// ErrAmbiguous and yield none.
+		offs, err := edit.Locate(sources[e.Path], e.Line, name, nil)
+		if err != nil || len(offs) != 1 {
+			return
+		}
+		lineStart := 0
+		for _, l := range lines[:e.Line-1] {
+			lineStart += len(l) + 1
+		}
+		e.Col = offs[0] - lineStart + 1
+		e.EndCol = e.Col + len(name)
 	}
 	for _, list := range [][]RenameEdit{p.Apply, p.Review, p.Skipped} {
 		for i := range list {

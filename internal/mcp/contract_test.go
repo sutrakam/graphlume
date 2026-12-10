@@ -228,6 +228,7 @@ func contractActionCases() map[string]contractCase {
 		"patch":      a("patch", map[string]any{"path": "pkg/service.go", "content": "package pkg\n" + big, "dry_run": true}),
 		"paths":      a("paths", map[string]any{"name": "Caller00", "query": "Service"}),
 		"mentions":   a("mentions", map[string]any{"name": "Service", "limit": 500}),
+		"history":    a("history", map[string]any{"name": "Service", "limit": 500}),
 		"projects": a("projects", nil,
 			map[contractCheck]string{checkPending: exemptProjectsIndex, checkNoIndex: exemptProjectsIndex}),
 		"batch": a("batch", map[string]any{"items": []any{

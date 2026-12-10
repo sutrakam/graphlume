@@ -1279,6 +1279,9 @@ func (r *Response) metadataExtras() string {
 // exact edges were proved. Empty for nil.
 func renderProvenance(p *Provenance) string {
 	var b strings.Builder
+	if p != nil && p.Freshness != "" {
+		b.WriteString("freshness: " + singleLine(p.Freshness) + "\n")
+	}
 	if p != nil && p.Caveat != "" {
 		b.WriteString("provenance: " + singleLine(p.Caveat) + "\n")
 	}

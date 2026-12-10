@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/internal/slice"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -965,6 +966,12 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 			it.DiscoveryMode = DiscoveryModeAgentExpansion
 			it.Confidence = ""
 		}
+		if c.via == admitLexical && lexiconOnly(b.intent, c.lexTerms) {
+			// Found only through words the lexicon supplied: a discovery
+			// mode, never a confidence.
+			it.DiscoveryMode = DiscoveryModeDomainLexicon
+			it.Confidence = ""
+		}
 		items = append(items, it)
 	}
 
@@ -1108,7 +1115,12 @@ func (b *builder) addExcerpts(ctx context.Context, items []Item, chosen []*candi
 		if lines <= 0 {
 			continue
 		}
-		excerpt := clipToChars(sliceLines(text, start, lines), c.bodyChars)
+		// A body over its grant is condensed (control flow kept, plain runs
+		// marked with their line range) before any clipping, so the tail of
+		// the unit is not what gets lost.
+		window := sliceLines(text, start, lines)
+		window = slice.Condense(window, max(start, 1), b.cat.files[fileID].Language, c.bodyChars)
+		excerpt := clipToChars(window, c.bodyChars)
 		if excerpt == "" {
 			continue
 		}

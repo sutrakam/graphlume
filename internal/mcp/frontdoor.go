@@ -13,7 +13,7 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'projects', 'estate', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'history', 'projects', 'estate', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
 
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
@@ -56,7 +56,7 @@ var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "impact", "tests",
 	"diff", "compress_diff", "changes", "implementations", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths",
-	"mentions", "projects", "estate", "batch",
+	"mentions", "history", "projects", "estate", "batch",
 }
 
 // frontdoorActionList is frontdoorActions as a refusal names them.
@@ -530,6 +530,13 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Line:  args.Line,
 			Limit: args.Limit,
 		})
+
+	case "history", "symbol_history", "git_history":
+		name := args.Name
+		if name == "" {
+			name = args.Query
+		}
+		return s.symbolHistoryAnswer(ctx, req, symbolHistoryArgs{Name: name, Path: args.Path, Line: args.Line, Limit: args.Limit})
 
 	default:
 		if editActionName(action) != "" {

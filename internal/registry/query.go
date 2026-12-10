@@ -464,16 +464,11 @@ func (r *Registry) FileContent(ctx context.Context, runID int64, path string) (s
 	return content, nil
 }
 
-// FileExcerpt returns a bounded window of a file's indexed text.
-//
-// Reads the indexed copy (file_blobs) rather than the filesystem, on purpose: the index is
-// the thing the caller asked about, and serving from disk could return content
-// that differs from what was indexed — or a file that has since been replaced
-// by a symlink. It also keeps MCP tools from touching arbitrary paths.
-func (r *Registry) FileExcerpt(ctx context.Context, runID int64, path string, startLine, lines int) (string, error) {
-	if lines <= 0 {
-		lines = 20
-	}
+// fileTextDecoded, when set by a test, is called once per indexed-file decode.
+var fileTextDecoded func(path string)
+
+// indexedText reads and decodes a file's indexed copy.
+func (r *Registry) indexedText(ctx context.Context, runID int64, path string) (string, error) {
 	var content string
 	err := r.db.QueryRowContext(ctx, `
 		SELECT gl_file_blob(fb.zstd, fb.raw_len)
@@ -485,20 +480,84 @@ func (r *Registry) FileExcerpt(ctx context.Context, runID int64, path string, st
 	if err != nil {
 		return "", fmt.Errorf("registry: excerpt for %s: %w", path, err)
 	}
+	if fileTextDecoded != nil {
+		fileTextDecoded(path)
+	}
+	return content, nil
+}
 
-	all := strings.Split(content, "\n")
-	start := startLine - 1
-	if start < 0 {
-		start = 0
+// lineWindow returns lines [startLine, startLine+lines) of text, scanning only
+// as far as the end of the window. A start past the end gives "".
+func lineWindow(text string, startLine, lines int) string {
+	if lines <= 0 {
+		lines = 20
 	}
-	if start >= len(all) {
-		return "", nil
+	if startLine < 1 {
+		startLine = 1
 	}
-	end := start + lines
-	if end > len(all) {
-		end = len(all)
+	pos := 0
+	for n := 1; n < startLine; n++ {
+		k := strings.IndexByte(text[pos:], '\n')
+		if k < 0 {
+			return ""
+		}
+		pos += k + 1
 	}
-	return strings.Join(all[start:end], "\n"), nil
+	end := pos
+	for n := 0; n < lines; n++ {
+		k := strings.IndexByte(text[end:], '\n')
+		if k < 0 {
+			end = len(text)
+			break
+		}
+		end += k
+		if n < lines-1 {
+			end++
+		}
+	}
+	return text[pos:end]
+}
+
+// FileExcerpt returns a bounded window of a file's indexed text.
+//
+// Reads the indexed copy (file_blobs) rather than the filesystem, on purpose: the index is
+// the thing the caller asked about, and serving from disk could return content
+// that differs from what was indexed — or a file that has since been replaced
+// by a symlink. It also keeps MCP tools from touching arbitrary paths.
+func (r *Registry) FileExcerpt(ctx context.Context, runID int64, path string, startLine, lines int) (string, error) {
+	content, err := r.indexedText(ctx, runID, path)
+	if err != nil {
+		return "", err
+	}
+	return lineWindow(content, startLine, lines), nil
+}
+
+// Span is a window of lines in one indexed file.
+type Span struct {
+	Path      string
+	StartLine int
+	Lines     int
+}
+
+// FileExcerpts returns the window of every span, decoding each file once.
+func (r *Registry) FileExcerpts(ctx context.Context, runID int64, spans []Span) (map[Span]string, error) {
+	out := make(map[Span]string, len(spans))
+	texts := make(map[string]string)
+	for _, sp := range spans {
+		if _, done := out[sp]; done {
+			continue
+		}
+		text, ok := texts[sp.Path]
+		if !ok {
+			var err error
+			if text, err = r.indexedText(ctx, runID, sp.Path); err != nil {
+				return nil, err
+			}
+			texts[sp.Path] = text
+		}
+		out[sp] = lineWindow(text, sp.StartLine, sp.Lines)
+	}
+	return out, nil
 }
 
 // qualifiedName is a symbol's name with its owner, taken from its stored

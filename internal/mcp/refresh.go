@@ -112,6 +112,9 @@ func applyRefresh(p *Provenance, o RefreshOutcome) {
 	}
 	p.IndexBusy = o.Busy || o.Pending > 0
 	p.RefreshPending = o.Pending
+	if o.Pending > 0 && p.Freshness == FreshnessCurrent {
+		p.Freshness = FreshnessBehind
+	}
 	switch {
 	case o.HeldOp != "":
 		p.Caveat = fmt.Sprintf("index held: %s in progress. ", o.HeldOp) + p.Caveat

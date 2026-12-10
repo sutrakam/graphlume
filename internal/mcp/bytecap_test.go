@@ -48,7 +48,7 @@ func seedWideServiceNamed(ctx context.Context, reg *registry.Registry, runID int
 		var body strings.Builder
 		body.WriteString("package pkg\nfunc " + name + "() {\n")
 		for l := 0; l < 30; l++ {
-			fmt.Fprintf(&body, "\tService{}.handle(%q, %d) // step %02d of %s\n", name, l, l, name)
+			fmt.Fprintf(&body, "\tif Service{}.handle(%q, %d) {} // step %02d of %s\n", name, l, l, name)
 		}
 		body.WriteString("}\n")
 		sym := model.Symbol{
