@@ -253,6 +253,20 @@ func TestUnknownSymbolFailsUsefully(t *testing.T) {
 	}
 }
 
+func TestSymbolUnknownKindListsValid(t *testing.T) {
+	sess := newTestServer(t, seedPaymentGraph)
+	res := callTool(t, sess, "symbol", map[string]any{"name": "PaymentService", "kind": "klass"})
+	text := resultText(res)
+	if !res.IsError {
+		t.Fatalf("an unknown kind was accepted:\n%s", text)
+	}
+	for _, want := range []string{"klass", "class", "function", "type_alias"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("refusal does not mention %q:\n%s", want, text)
+		}
+	}
+}
+
 func TestEmptyArgumentsRejected(t *testing.T) {
 	sess := newTestServer(t, seedPaymentGraph)
 	for _, tool := range []string{"search", "symbol", "callers"} {

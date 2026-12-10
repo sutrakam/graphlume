@@ -106,6 +106,16 @@ const (
 	KindHeading EntityKind = "heading"
 )
 
+// EntityKinds lists every entity kind, in declaration order.
+func EntityKinds() []EntityKind {
+	return []EntityKind{
+		KindRepository, KindModule, KindDirectory, KindFile, KindPackage, KindClass,
+		KindInterface, KindFunction, KindMethod, KindField, KindConstant, KindVariable,
+		KindTypeAlias, KindEndpoint, KindTable, KindColumn, KindEvent, KindTest,
+		KindConfiguration, KindDependency, KindCommit, KindHeading,
+	}
+}
+
 // EdgeKind enumerates relationship types in the knowledge graph. Spec §8.
 type EdgeKind string
 

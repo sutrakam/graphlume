@@ -1011,6 +1011,22 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			"Pass a non-negative offset, then call symbol again.",
 			"offset must be >= 0")
 	}
+	if k := strings.TrimSpace(args.Kind); k != "" {
+		valid := make([]string, 0, 24)
+		ok := false
+		for _, ek := range model.EntityKinds() {
+			valid = append(valid, string(ek))
+			if string(ek) == k {
+				ok = true
+			}
+		}
+		if !ok {
+			list := strings.Join(valid, ", ")
+			return failWith("invalid_argument",
+				"Pass kind as one of: "+list+", or leave it out, then call symbol again.",
+				"unknown kind %q; valid kinds are %s", k, list)
+		}
+	}
 	minConf, err := parseMinConfidence(args.MinConfidence)
 	if err != nil {
 		return failFrom(err, "%v", err)
