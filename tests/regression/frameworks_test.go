@@ -38,6 +38,7 @@ var frameworkFixtures = map[api.Framework]frameworkFixture{
 	api.FrameworkTRPC:          {"server/router.ts", "import { initTRPC } from '@trpc/server';\nconst t = initTRPC.create();\nexport const r = t.router({\n  ping: t.procedure.query(() => 'ok'),\n});\n"},
 	api.FrameworkCSharpMinimal: {"Program.cs", "var app = builder.Build();\napp.MapGet(\"/health\", HealthCheck);\n"},
 	api.FrameworkRustActix:     {"src/handlers.rs", "use actix_web::{get, Responder};\n\n#[get(\"/api/v1/items\")]\nasync fn list_items() -> impl Responder {\n    \"items\"\n}\n"},
+	api.FrameworkRustRocket:    {"src/main.rs", "use rocket::get;\n\n#[get(\"/hello/<name>\")]\nfn hello(name: &str) -> String {\n    name.to_string()\n}\n"},
 	api.FrameworkRustAxum:      {"src/main.rs", "use axum::{routing::get, Router};\n\nfn app() -> Router {\n    Router::new().route(\"/health\", get(health_check))\n}\n"},
 	api.FrameworkGRPC:          {"proto/users.proto", "syntax = \"proto3\";\n\nservice UserService {\n  rpc GetUser(GetUserRequest) returns (User);\n}\n"},
 	api.FrameworkGraphQL:       {"src/resolvers.js", "const resolvers = {\n  Query: {\n    orders: (parent, args, ctx) => ctx.db.orders(),\n  },\n};\n"},

@@ -71,6 +71,7 @@ const (
 	FrameworkNuxt          Framework = "nuxt"
 	FrameworkRemix         Framework = "remix"
 	FrameworkTRPC          Framework = "trpc"
+	FrameworkRustRocket    Framework = "rust-rocket"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -138,7 +139,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkSpring, FrameworkGoHTTP, FrameworkGoChi,
 		FrameworkFastAPI, FrameworkFlask, FrameworkDjango, FrameworkExpress,
 		FrameworkNest, FrameworkNext, FrameworkSvelteKit, FrameworkNuxt, FrameworkRemix, FrameworkTRPC,
-		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustAxum,
+		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustRocket, FrameworkRustAxum,
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
@@ -1666,7 +1667,12 @@ func extractCSharpMinimal(lines []string) []Route {
 // ---------------------------------------------------------------- Rust (Actix & Axum)
 
 var (
-	rustActixAttr = relazy.New(`^#\[\s*(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
+	// rustAttr reads `#[get("/x")]` and its path-qualified spellings
+	// (`#[actix_web::get("/x")]`, `#[rocket::get("/x")]`); group 1 is the
+	// qualifier, if any.
+	rustActixAttr = relazy.New(`^#\[\s*((?:\w+::)*)(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
+	rustUseRocket = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?rocket\b|^\s*#\[macro_use\]\s*extern\s+crate\s+rocket\b`)
+	rustUseActix  = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?actix_web\b`)
 	rustAxumRoute = relazy.New(`\.route\s*\(\s*"([^"]*)"\s*,\s*`)
 	rustAxumVerb  = relazy.New(`(get|post|put|patch|delete)\s*\(\s*(\w+)`)
 	rustFnDecl    = relazy.New(`(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(`)
@@ -1674,21 +1680,38 @@ var (
 
 func extractRust(lines []string) []Route {
 	var out []Route
+	// The bare `#[get("/x")]` is Rocket's and Actix's alike: the file's `use`
+	// lines say which crate brought the macro in.
+	rocket, actix := false, false
+	for _, l := range lines {
+		rocket = rocket || rustUseRocket.MatchString(l)
+		actix = actix || rustUseActix.MatchString(l)
+	}
 	for i := 0; i < len(lines); i++ {
 		trimmed := strings.TrimSpace(lines[i])
 		if strings.HasPrefix(trimmed, "//") {
 			continue
 		}
-		// Actix macro attribute: #[get("/path")]
+		// Actix and Rocket macro attribute: #[get("/path")]
 		if m := rustActixAttr.FindStringSubmatch(trimmed); m != nil {
-			verb := strings.ToUpper(m[1])
-			routePath := m[2]
+			verb := strings.ToUpper(m[2])
+			routePath := m[3]
 			handler := rustHandlerAfter(lines, i)
+			fw := FrameworkRustActix
+			switch {
+			case strings.HasPrefix(m[1], "rocket::"):
+				fw = FrameworkRustRocket
+			case strings.HasPrefix(m[1], "actix_web::"):
+			case m[1] != "":
+				continue // some other crate's macro
+			case rocket && !actix:
+				fw = FrameworkRustRocket
+			}
 			out = append(out, Route{
 				Method:     verb,
 				Path:       routePath,
 				Handler:    handler,
-				Framework:  FrameworkRustActix,
+				Framework:  fw,
 				Line:       i + 1,
 				Confidence: model.ConfidenceHigh,
 			})
