@@ -26,6 +26,9 @@ type SymbolHit struct {
 	// Signature is the declaration text internal/parse read ("" when none).
 	// Repository content: an MCP answer shows it as source evidence.
 	Signature string `json:"signature"`
+	// Doc is the first paragraph of the symbol's doc comment or docstring,
+	// redacted and at most 300 characters ("" when none). Repository content.
+	Doc string `json:"doc,omitempty"`
 }
 
 // FindSymbolsByName looks up definitions by exact name.
@@ -50,7 +53,7 @@ func (r *Registry) FindSymbolsByNamePaged(ctx context.Context, runID int64, name
 
 	q := `
 		SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line,
-		       s.confidence, s.source, s.exported, COALESCE(s.signature, '')
+		       s.confidence, s.source, s.exported, COALESCE(s.signature, ''), COALESCE(s.doc, '')
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.name = ? AND s.kind <> 'file'`
@@ -79,7 +82,7 @@ func (r *Registry) FindSymbolsByNamePaged(ctx context.Context, runID int64, name
 		var h SymbolHit
 		var exported int
 		if err := rows.Scan(&h.ID, &h.Name, &h.FQN, &h.Kind, &h.FilePath,
-			&h.StartLine, &h.EndLine, &h.Confidence, &h.Source, &exported, &h.Signature); err != nil {
+			&h.StartLine, &h.EndLine, &h.Confidence, &h.Source, &exported, &h.Signature, &h.Doc); err != nil {
 			return nil, err
 		}
 		h.Exported = exported == 1

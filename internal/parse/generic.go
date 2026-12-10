@@ -875,6 +875,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// see the reference case below.
 	var objectDropped map[pySite]bool
 
+	// docLines is src split by line, built when the first definition needs it.
+	var docLines [][]byte
+
 	// Groovy's grammar reads a method written with modifiers and no return type
 	// (`private helper(x) { x }`) and a constructor as a CALL, and the definition
 	// query takes the same identifier as the method's name. A method does not call
@@ -919,6 +922,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			sym := p.toSymbol(tag)
 			if hasSignature(sym.Kind) {
 				sym.Signature = declarationSignature(src, int(tag.NameRange.StartByte))
+				if docLines == nil {
+					docLines = bytes.Split(src, []byte("\n"))
+				}
+				sym.Doc = leadingDoc(p.entry.Name, docLines, sym.Range.Start.Line, int(tag.NameRange.StartPoint.Row)+1)
 			}
 			// Keyed by the line of the NAME, not of the range: an annotation or an
 			// attribute above the declaration starts the range a line or more earlier
