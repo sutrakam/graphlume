@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // maxDocChars bounds the documentation kept per symbol: the first paragraph of
@@ -192,4 +194,74 @@ func firstParagraph(raw []string) string {
 		s = string([]rune(s)[:maxDocChars])
 	}
 	return s
+}
+
+// rationaleMarkers open a comment that records why code is the way it is.
+var rationaleMarkers = []string{"WHY:", "NOTE:", "HACK:", "IMPORTANT:", "RATIONALE:", "TODO:", "FIXME:"}
+
+// maxRationaleChars bounds the rationale kept per symbol, apart from its doc.
+const maxRationaleChars = 300
+
+// rationaleOf returns the comment text on one source line when it is a whole-line
+// comment that opens with a rationale marker, else "".
+func rationaleOf(lang, line string) string {
+	t := strings.TrimSpace(line)
+	switch {
+	case isLineComment(lang, t):
+	case lang == "python" && strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "#!"):
+	default:
+		return ""
+	}
+	t = stripLineMarker(t)
+	for _, m := range rationaleMarkers {
+		if strings.HasPrefix(t, m) {
+			return t
+		}
+	}
+	return ""
+}
+
+// attachRationale appends the marked comments inside each function, method or
+// type body to that symbol's Doc, under the innermost symbol that encloses the
+// comment, so context shows why the code is the way it is next to what it is.
+func attachRationale(lang string, lines [][]byte, syms []model.Symbol) {
+	var owners []int
+	for i := range syms {
+		if hasSignature(syms[i].Kind) && syms[i].Range.End.Line > syms[i].Range.Start.Line {
+			owners = append(owners, i)
+		}
+	}
+	if len(owners) == 0 {
+		return
+	}
+	found := map[int][]string{}
+	for ln := 1; ln <= len(lines); ln++ {
+		note := rationaleOf(lang, string(lines[ln-1]))
+		if note == "" {
+			continue
+		}
+		best := -1
+		for _, i := range owners {
+			r := syms[i].Range
+			if ln <= r.Start.Line || ln > r.End.Line {
+				continue
+			}
+			if best < 0 || r.End.Line-r.Start.Line < syms[best].Range.End.Line-syms[best].Range.Start.Line {
+				best = i
+			}
+		}
+		if best >= 0 {
+			found[best] = append(found[best], note)
+		}
+	}
+	for i, notes := range found {
+		s := strings.ToValidUTF8(strings.Join(notes, " "), "")
+		if utf8.RuneCountInString(s) > maxRationaleChars {
+			s = string([]rune(s)[:maxRationaleChars])
+		}
+		if syms[i].Doc != "" {
+			s = syms[i].Doc + " " + s
+		}
+		syms[i].Doc = s
+	}
 }

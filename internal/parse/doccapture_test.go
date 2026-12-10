@@ -37,3 +37,28 @@ func TestDocCapturedGoTSPythonJava(t *testing.T) {
 		t.Errorf("undocumented doc = %q", got)
 	}
 }
+
+func TestRationaleCommentAttached(t *testing.T) {
+	cases := []struct{ path, src, name, want string }{
+		{"a.go", "package a\n\n// Charge bills.\nfunc Charge() {\n\t// WHY: retries double-bill, so we do not retry\n\tx := 1\n\t_ = x\n}\n\nfunc Other() {\n\t// plain comment\n}\n", "Charge", "WHY: retries double-bill, so we do not retry"},
+		{"a.ts", "export function load() {\n  // HACK: upstream returns strings for ids\n  return 1;\n}\n", "load", "HACK: upstream returns strings for ids"},
+		{"a.py", "def pay(x):\n    # IMPORTANT: amounts are in cents\n    return x\n", "pay", "IMPORTANT: amounts are in cents"},
+	}
+	for _, c := range cases {
+		got := docOf(t, c.path, c.src, c.name)
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%s: doc = %q, want it to contain %q", c.path, got, c.want)
+		}
+	}
+	if got := docOf(t, "a.go", "package a\n\nfunc Other() {\n\t// plain comment\n}\n", "Other"); got != "" {
+		t.Errorf("plain comment attached: %q", got)
+	}
+	// A comment inside a nested function belongs to the innermost symbol only.
+	src := "function outer() {\n  function inner() {\n    // NOTE: inner only\n    return 1;\n  }\n  return inner;\n}\n"
+	if got := docOf(t, "n.ts", src, "outer"); strings.Contains(got, "inner only") {
+		t.Errorf("outer got inner's rationale: %q", got)
+	}
+	if got := docOf(t, "n.ts", src, "inner"); !strings.Contains(got, "NOTE: inner only") {
+		t.Errorf("inner lost rationale: %q", got)
+	}
+}

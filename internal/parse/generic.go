@@ -1085,6 +1085,12 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 		res.References = append(res.References, pytest.refs...)
 	}
 	res.Symbols = mergeClauses(dedupeSymbols(res.Symbols), clauseKeys)
+	if len(res.Symbols) > 0 {
+		if docLines == nil {
+			docLines = bytes.Split(src, []byte("\n"))
+		}
+		attachRationale(p.entry.Name, docLines, res.Symbols)
+	}
 	if len(shapeCands) > 0 {
 		res.Symbols, res.RecoveredByShape = addRecovered(res.Symbols, shapeCands, src)
 		if res.RecoveredByShape > 0 && res.Err != nil {
