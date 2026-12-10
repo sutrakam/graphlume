@@ -38,6 +38,13 @@ type Request struct {
 	// or a file holding one, gets the structural multiplier's working-diff
 	// boost. Nil is no diff: a clean tree, or a caller with no working tree.
 	WorkingDiff []int64
+
+	// Observed is how hot each symbol ran in an imported profile, in (0, 1]
+	// keyed by symbol id (internal/observed.Hotness). It is a ranking
+	// modifier only, as recency is: it moves a candidate the task already
+	// admitted and admits none. Nil is the pack without it, byte-identical
+	// to a build that never had profiles.
+	Observed map[int64]float64
 }
 
 // Item is one unit of context, with the reason it earned its tokens.

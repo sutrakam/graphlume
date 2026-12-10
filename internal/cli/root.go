@@ -307,6 +307,7 @@ QUICK START:
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),
 		newTraceCmd(g),
+		newTracesCmd(g),
 		newCompileCmd(g),
 		newRenameCmd(g),
 		newMoveCmd(g),

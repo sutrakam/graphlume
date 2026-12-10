@@ -156,6 +156,7 @@ var jsonKeySkipped = map[string]string{
 	"hook post-tool":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
 	"hook freshness":        "answers an agent's hook in the agent's own protocol, whose field names the agent fixes",
 	"ps profile":            "needs a running GraphLume process to profile; TestPsProfileHeapWritten covers it, and its keys are pid, kind, path, project",
+	"traces import":         "needs a profile file of its own; TestImportPprofEdges covers it, and its keys are format, tier, calls, edges, unresolved",
 	"serve":                 "speaks MCP on standard input and output",
 	"statusline":            "prints Claude Code's status line from the JSON Claude Code sends on standard input",
 	"watch":                 "runs until stopped",

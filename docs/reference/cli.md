@@ -3590,6 +3590,36 @@ are true at different times.
 
 ---
 
+### `traces import <profile>`
+
+**Answers:** which calls did the program really make, and which code ran hot?
+Reads a profile of a run and records the calls in it as **observed** calls.
+
+| Flag | Effect |
+|---|---|
+| `--format F` | `pprof`, `cprofile` or `cpuprofile`; by default the format is detected from the file |
+
+```
+graphlume traces import cpu.pprof          # go test -cpuprofile, net/http/pprof
+graphlume traces import run.prof           # python -m cProfile -o run.prof app.py
+graphlume traces import app.cpuprofile     # node --cpu-prof app.js
+```
+
+A call whose two ends are each one indexed function or method becomes an
+observed edge; a call with an end the index lacks, or holds more than once, is
+counted and left out rather than guessed. Observed is a tier of its own, shown
+as `observed` and never merged into `exact`, `high`, `medium` or `low`: those
+describe what the source proves, and a profile proves only that one run took
+the path. A path the run did not take is absent, not dead.
+
+The calls are kept in `.graphlume/observed.db` beside the index, so rebuilding
+the index does not lose them. Importing again replaces the earlier profile of
+the same format. `context` ranks symbols the profile saw hot ahead of equally
+matched ones it did not; a profile never admits code the task did not match.
+`--json` prints `format`, `tier`, `calls`, `edges` and `unresolved`.
+
+---
+
 ### `impact`
 
 **Answers:** what does a git range put at risk? Reads the files the range
