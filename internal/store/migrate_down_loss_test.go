@@ -7,7 +7,8 @@ import (
 )
 
 // TestMigrateDownNamesTheDataItDrops pins that stepping back over a migration
-// whose down step drops data the index cannot rebuild (model-written notes)
+// whose down step drops data the index cannot rebuild (model-written and
+// agent notes)
 // is announced before it runs.
 func TestMigrateDownNamesTheDataItDrops(t *testing.T) {
 	ctx := context.Background()
@@ -24,8 +25,8 @@ func TestMigrateDownNamesTheDataItDrops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(losses) != 1 || !strings.Contains(losses[0], "llm_notes") {
-		t.Fatalf("DownLosses = %v, want the llm_notes loss named", losses)
+	if len(losses) != 2 || !strings.Contains(strings.Join(losses, "\n"), "agent_notes") || !strings.Contains(strings.Join(losses, "\n"), "llm_notes") {
+		t.Fatalf("DownLosses = %v, want the agent_notes and llm_notes losses named", losses)
 	}
 	if l, _ := DownLosses(ctx, db.DB, latest); len(l) != 0 {
 		t.Fatalf("no step back, yet losses %v", l)

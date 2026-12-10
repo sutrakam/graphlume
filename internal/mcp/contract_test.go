@@ -233,6 +233,7 @@ func contractActionCases() map[string]contractCase {
 		"skeleton": a("skeleton", map[string]any{"path": contractBigFile},
 			map[contractCheck]string{checkNoIndex: exemptSkeletonNoIndex}),
 		"handoff":      a("handoff", map[string]any{"query": "rename Service"}),
+		"pack":         a("pack", map[string]any{"query": "change how Service handles a call", "symbols": []string{"Service"}}),
 		"endpoints":    a("endpoints", map[string]any{"limit": 500}),
 		"outbound":     a("outbound", map[string]any{"limit": 500}),
 		"tables":       a("tables", map[string]any{"limit": 500}),
