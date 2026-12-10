@@ -13,6 +13,13 @@ import (
 // the 2*JournalSizeLimitBytes bound the soak test asserts.
 const WALGuardThresholdBytes = JournalSizeLimitBytes / 4
 
+// walWriterLimitBytes is the -wal size at which BeginWrite runs the guard's
+// RESTART itself before it begins. The guard goroutine normally resets the log
+// near WALGuardThresholdBytes; this is the backstop for when it cannot keep up
+// (its tick slips on a loaded machine, or it is backing off after readers
+// defeated a RESTART), so the bound holds without depending on scheduling.
+const walWriterLimitBytes = JournalSizeLimitBytes
+
 const (
 	// walGuardInterval is how often the guard looks at the -wal size. It
 	// stays short: TestWALStaysBoundedUnderReaders measured the log peaking
@@ -154,6 +161,30 @@ func (g *walGuard) idleTruncate() bool {
 func (g *walGuard) restart() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.restartLocked()
+}
+
+// beforeWrite is BeginWrite's backstop: past walWriterLimitBytes it runs one
+// RESTART on the caller's goroutine, so commits cannot outrun a guard that
+// fell behind. Skipped while the guard is told to hold off (autocheckpoint
+// off, an open write pass) or its lock is held (a compaction or a caller's
+// checkpoint is already resetting the log). A RESTART that readers defeat
+// still lets the write go ahead; it only cost the writer the busy wait.
+func (g *walGuard) beforeWrite() {
+	if g == nil || g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
+		return
+	}
+	if fi, err := os.Stat(g.db.path + "-wal"); err != nil || fi.Size() < walWriterLimitBytes {
+		return
+	}
+	if !g.mu.TryLock() {
+		return
+	}
+	defer g.mu.Unlock()
+	g.restartLocked()
+}
+
+func (g *walGuard) restartLocked() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), walGuardBusy+5*time.Second)
 	defer cancel()
 	conn, err := g.db.Writer().Conn(ctx)

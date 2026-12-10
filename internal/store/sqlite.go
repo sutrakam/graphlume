@@ -90,12 +90,16 @@ func (d *DB) Path() string { return d.path }
 // A goroutine that holds a write transaction must not open another: with one
 // writer connection the second call waits for the first forever.
 //
+// Past walWriterLimitBytes of -wal it first runs the WAL guard's RESTART
+// checkpoint (walguard.go), so writers cannot grow the log without bound.
+//
 // While a write pass is open (BeginPass), a call with the pass's context
 // joins it as a savepoint; any other call waits for the pass to end, up to
 // the busy timeout, and then fails with ErrPassBusy.
 func (d *DB) BeginWrite(ctx context.Context) (*sql.Tx, error) {
 	var tx *sql.Tx
 	err := d.outsidePass(ctx, func() error {
+		d.guard.beforeWrite()
 		var err error
 		tx, err = d.Writer().BeginTx(ctx, nil)
 		return err
