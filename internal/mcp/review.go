@@ -10,6 +10,7 @@ import (
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // The review view of changes (view=review) answers "what do I read to review
@@ -56,6 +57,44 @@ type reviewHunk struct {
 	newStart, newEnd int
 	header           string
 	lines            []string
+}
+
+// declarationChanged reports whether the change touched a symbol's
+// declaration: the symbol's file was deleted, or a hunk covers its first line.
+// A rename is a fact about the file, not the symbol: a file moved with its
+// contents intact leaves every declaration in it as its callers know it.
+func declarationChanged(kind acquiregit.ChangeKind, rng registry.SymbolHit, hunks []reviewHunk) bool {
+	if kind == acquiregit.ChangeDeleted {
+		return true
+	}
+	if rng.StartLine <= 0 {
+		return false
+	}
+	for _, h := range hunks {
+		if h.newStart <= rng.StartLine && h.newEnd >= rng.StartLine {
+			return true
+		}
+	}
+	return false
+}
+
+// callerVerdict is the row text for a direct caller of a changed symbol, and
+// whether it is a BROKEN CALLER: one whose callee's declaration changed, in a
+// file the range leaves alone, on an edge exact or high. A medium or low edge
+// is a guess at the call, so its caller is listed to verify, never as broken.
+func callerVerdict(callee, path string, conf model.Confidence, declChanged, fileChanged bool) (bool, string) {
+	why := fmt.Sprintf("calls %s", callee)
+	switch {
+	case declChanged && !fileChanged && (conf == model.ConfidenceExact || conf == model.ConfidenceHigh):
+		return true, fmt.Sprintf("BROKEN CALLER: calls %s, whose declaration changed in this range, and %s is not changed in it",
+			callee, path)
+	case declChanged && !fileChanged:
+		return false, fmt.Sprintf("verify: may call %s (%s edge), whose declaration changed in this range, and %s is not changed in it",
+			callee, conf, path)
+	case !fileChanged:
+		why += "; this file is not changed in the range"
+	}
+	return false, why
 }
 
 // parseReviewPatch groups a `git diff --unified=0` patch into hunks by the
@@ -205,15 +244,12 @@ func (s *Server) reviewItems(ctx context.Context, runID int64, rep impact.DiffRe
 	for _, seed := range seeds {
 		rng := ranges[seed.ID]
 		var mine []reviewHunk
-		declChanged := seed.ChangeKind == acquiregit.ChangeDeleted || seed.ChangeKind == acquiregit.ChangeRenamed
 		for _, h := range hunks[rep.IndexRootPrefix+seed.FilePath] {
 			if seed.ChangeKind == acquiregit.ChangeDeleted || (rng.StartLine > 0 && h.newStart <= rng.EndLine && h.newEnd >= rng.StartLine) {
 				mine = append(mine, h)
-				if rng.StartLine > 0 && h.newStart <= rng.StartLine && h.newEnd >= rng.StartLine {
-					declChanged = true
-				}
 			}
 		}
+		declChanged := declarationChanged(seed.ChangeKind, rng, mine)
 		changed = append(changed, Item{
 			Kind: "changed", Name: seed.Name, FQN: seed.FQN, Path: seed.FilePath, Line: rng.StartLine,
 			Why: fmt.Sprintf("%s in this range; %d direct, %d further", seed.ChangeKind,
@@ -229,16 +265,11 @@ func (s *Server) reviewItems(ctx context.Context, runID int64, rep impact.DiffRe
 				continue
 			}
 			seenCaller[key] = true
-			it := Item{Kind: "caller", Name: c.Name, FQN: c.FQN, Path: c.FilePath, Confidence: string(c.Confidence),
-				Why: fmt.Sprintf("calls %s", seed.Name)}
-			switch {
-			case declChanged && !changedFile[c.FilePath]:
-				it.Why = fmt.Sprintf("BROKEN CALLER: calls %s, whose declaration changed in this range, and %s is not changed in it",
-					seed.Name, c.FilePath)
+			isBroken, why := callerVerdict(seed.Name, c.FilePath, c.Confidence, declChanged, changedFile[c.FilePath])
+			it := Item{Kind: "caller", Name: c.Name, FQN: c.FQN, Path: c.FilePath, Confidence: string(c.Confidence), Why: why}
+			if isBroken {
 				broken = append(broken, it)
 				continue
-			case !changedFile[c.FilePath]:
-				it.Why += "; this file is not changed in the range"
 			}
 			callers = append(callers, it)
 		}

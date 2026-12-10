@@ -107,11 +107,21 @@ func contentEtag(action string, args frontdoorArgs, r *Response) string {
 	return hex.EncodeToString(h.Sum(nil)[:12])
 }
 
+// notModifiedSummary is the one wording of a not_modified answer, for both
+// kinds of etag: it leads with not_modified so a reader looks for one word.
+func notModifiedSummary(tag, what string) string {
+	return "not_modified: unchanged since " + tag + ": " + what + " the same, so that answer still holds."
+}
+
 // graphlumeFrontdoor is the registered front door: it dispatches the action,
 // then stamps the etag, or answers not_modified when the caller's etag is
 // still current.
 func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolRequest, args frontdoorArgs) (*sdk.CallToolResult, *Response, error) {
-	if budgetActions[strings.ToLower(strings.TrimSpace(args.Action))] {
+	if act := strings.ToLower(strings.TrimSpace(args.Action)); args.Budget != 0 && !readsBudget(act, args) {
+		return failWith("invalid_argument",
+			"Omit budget, or use it with search, callers, callees, impact, context, pack, handoff or changes view=review.",
+			"action %q reads no budget", act)
+	} else if budgetActions[act] {
 		ctx = withBudget(ctx, args.Budget)
 	}
 	res, r, err := s.frontdoorDispatch(ctx, req, args)
@@ -123,7 +133,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		tag := contentEtag(action, args, r)
 		if args.IfNoneMatch != "" && args.IfNoneMatch == tag {
 			nm := &Response{
-				Summary:       "unchanged since " + tag,
+				Summary:       notModifiedSummary(tag, "the content the answer cites and the arguments are"),
 				IndexRevision: r.IndexRevision,
 				IndexStatus:   r.IndexStatus,
 				Etag:          tag,
@@ -148,7 +158,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 	tag := computeEtag(version, args, r)
 	if args.IfNoneMatch != "" && args.IfNoneMatch == tag {
 		nm := &Response{
-			Summary:       "not_modified: the index and the arguments are unchanged since the answer with this etag, so that answer still holds.",
+			Summary:       notModifiedSummary(tag, "the index and the arguments are"),
 			IndexRevision: r.IndexRevision,
 			IndexStatus:   r.IndexStatus,
 			Etag:          tag,

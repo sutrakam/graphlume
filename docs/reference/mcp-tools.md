@@ -91,7 +91,7 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
 | `prompt` | full | `contract`, `expand`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal`, `from_pr`, `client` | Token-budgeted handoff from the working tree's diff (or a task brief with `from_pr`): changed definitions (deleted first), their callers, tests to run, and every changed file. |
-| `pack` | compact as `action: pack` | `query` (task), `files`, `symbols`, `max_tokens` | Task context filled to a token budget (default 4000, 200 to 20000) in a fixed order: lines the task cites (`file.go:10-20`, read as they are today), declarations of the touched files, exact and high callers and callees (medium after them, low never), then condensed bodies, then the agent notes about those symbols. Ends with a parts table of what was included and cut, and INCOMPLETE when anything was cut. |
+| `pack` | compact as `action: pack` | `query` (task), `files`, `symbols`, `budget` (older name `max_tokens`) | Task context filled to a token budget (default 4000, 200 to 20000) in a fixed order: lines the task cites (`file.go:10-20`, read as they are today), declarations of the touched files, exact and high callers and callees (medium after them, low never), then condensed bodies, then the agent notes about those symbols. Ends with a parts table of what was included and cut, and INCOMPLETE when anything was cut. |
 | `note` | `graphlume_edit` as `action: note` (needs edits allowed) | `name` (required), `path`, `line`, `content` (required, at most 500 characters) | Store what you learned about a symbol for the next agent, against the symbol's stable identity and the digest of its content today. `pack` and `context` show it after the symbol, framed "agent note, unverified", only while the symbol is unchanged; once it changes, moves or is deleted the note is never shown and the next index pass deletes it. At most 20 notes per symbol, oldest dropped. The text is redacted with the stored-text secret filter. |
 | `taint` | full | `files`, `max_call_depth`, `max_states_per_source`, `scope` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full; compact as `action: skeleton` | `path` (required) | Alias of `outline`, kept for one release: the same signature-only view of one file, each answer reporting its measured reduction. Call `outline` in new code. |
@@ -465,7 +465,9 @@ Deep-dive on a symbol in one call: returns its definition with verbatim line-num
 
 Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. Use it to review a branch or a pull request before merging, or to check your own work before you push — pass the base branch and, optionally, the head. Changed symbols are listed first, then the tests that reach them (run those first), then the other code within reach, each with its confidence tier. It reads the index as built: if the index is older than the head of the range, symbols added since are missing and the response says so. To ask about ONE symbol, use impact. Needs a git repository.
 
-Through the single `graphlume` tool, `action=changes` with `kind=review` is the review view: `name` may be left out and `max_tokens` is the budget.
+Through the single `graphlume` tool, `action=changes` with `view=review` is the review view, as on this tool: `name` may be left out and `budget` is the budget. `kind` stays the list filter; `kind=review` is refused.
+
+The review budget bounds the rows (budget × 4 bytes) with the header on top, as `context`'s `max_tokens` does, not the whole answer as `budget` on search, callers, callees, impact and context does: a change analysis carries a header that alone can exceed the 200-token minimum, and a whole-answer cut would drop the changed symbols too. A caller is flagged BROKEN CALLER only on an exact or high edge, when its callee's declaration line changed or its file was deleted (a renamed file alone flags nothing); a medium or low caller in the same position is listed with `verify`.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1002,7 +1004,7 @@ Generate a deterministic, token-budgeted handoff capsule from the working
 tree's git diff and the index, for the next session or the next agent.
 
 On the `compact` profile the `graphlume` front door runs it as
-`action: handoff`, with `name` as `base`, `max_tokens` as `budget` and `query`
+`action: handoff`, with `name` as `base`, `budget` (or its older name `max_tokens`) as `budget` and `query`
 as `goal`; the answer is the same.
 
 - **Changed definitions:** the indexed definitions the diff touches, deleted

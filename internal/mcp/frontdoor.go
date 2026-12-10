@@ -36,7 +36,7 @@ type frontdoorArgs struct {
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum items to return."`
 	Offset         int      `json:"offset,omitempty" jsonschema:"Pagination offset."`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
-	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"Estimated token budget for 'context' (1000 to 64000, default 8000) 'handoff' (100-20000, 1500) or 'pack' (200-20000, 4000)."`
+	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"'context': tokens to gather (1000-64000, 8000)."`
 	HubDegreeLimit int      `json:"hub_degree_limit,omitempty" jsonschema:"Stop graph walks from expanding through symbols with more than this many edges (0 = off)."`
 	DryRun         bool     `json:"dry_run,omitempty" jsonschema:"If true, returns preview and diff without modifying files on disk."`
 	Via            string   `json:"via,omitempty" jsonschema:"Intermediate symbol for path searches."`
@@ -55,7 +55,9 @@ type frontdoorArgs struct {
 
 	At string `json:"at,omitempty" jsonschema:"Lookups and graph walks: answer at this commit or tag."`
 
-	Budget int `json:"budget,omitempty" jsonschema:"Most estimated tokens a search, callers, callees, impact or context answer may use; whole rows are cut from the end."`
+	Budget int `json:"budget,omitempty" jsonschema:"Most tokens the answer may use: search, callers, callees, impact, context, pack, handoff, changes view=review."`
+
+	View string `json:"view,omitempty" jsonschema:"'changes': review."`
 
 	IfNoneMatch string `json:"if_none_match,omitempty" jsonschema:"Read actions: etag of an earlier answer; unchanged index and arguments reply not_modified."`
 }
@@ -368,11 +370,13 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 	case "changes":
 		// name is the base revision and query the head, the way handoff takes
 		// its base in name.
-		// kind=review is the review view: name may then be omitted (the
-		// merge-base with the default branch) and max_tokens is its budget.
-		view, kind, budget := "", args.Kind, 0
+		// view=review is the review view, as on the changes tool: name may
+		// then be omitted (the merge-base with the default branch) and budget
+		// bounds it. kind stays the list filter it is on the changes tool.
+		view := strings.ToLower(strings.TrimSpace(args.View))
 		if strings.EqualFold(strings.TrimSpace(args.Kind), "review") {
-			view, kind, budget = "review", "", args.MaxTokens
+			return frontdoorNeeds(action, "kind=review is not a list of changes; the review view is view=review",
+				"Pass view='review' in place of kind")
 		}
 		if strings.TrimSpace(args.Name) == "" && view == "" {
 			return frontdoorNeeds(action, "name must not be empty", "Pass name: the revision the change starts from, e.g. 'main'; query is the revision it ends at (default HEAD, or WORKTREE or STAGED)")
@@ -382,8 +386,8 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 			Head:          args.Query,
 			MinConfidence: args.MinConfidence,
 			View:          view,
-			Budget:        budget,
-			Kind:          kind,
+			Budget:        args.Budget,
+			Kind:          args.Kind,
 			pageArg:       pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
@@ -423,7 +427,7 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		})
 
 	case "pack":
-		return s.packAction(ctx, req, packArgs{Task: args.Query, Files: args.Files, Symbols: args.Symbols, Budget: args.MaxTokens})
+		return s.packAction(ctx, req, packArgs{Task: args.Query, Files: args.Files, Symbols: args.Symbols, Budget: answerBudget(args)})
 
 	case "handoff":
 		if s.deps.Graph == nil {
@@ -433,7 +437,7 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		}
 		return s.buildHandoff(ctx, req, handoffArgs{
 			Base:   args.Name,
-			Budget: args.MaxTokens,
+			Budget: answerBudget(args),
 			Goal:   args.Query,
 		})
 

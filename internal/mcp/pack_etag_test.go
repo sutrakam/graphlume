@@ -69,7 +69,7 @@ func TestPackUnchangedSinceEtag(t *testing.T) {
 	}
 	args["if_none_match"] = tag
 	text := resultText(callTool(t, fs.sess, "graphlume", args))
-	if !strings.Contains(text, "unchanged since "+tag) {
+	if !strings.Contains(text, "not_modified: unchanged since "+tag) {
 		t.Fatalf("matching if_none_match did not answer unchanged:\n%s", text)
 	}
 	if strings.Contains(text, "func Add") {

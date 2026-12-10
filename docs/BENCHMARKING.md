@@ -989,7 +989,7 @@ saying how it was converted.
 10 fixed tasks on GraphLume's own source (task set:
 `scripts/bench/agent-tokens/tasks.json`, n = 10). Seven are exploration tasks,
 measured against one `pack` answer at a 4000-token budget; three are review
-tasks, measured against one `changes` answer with `kind=review`.
+tasks, measured against one `changes` answer with `view=review`.
 
 The baseline for an exploration task is the output of `git grep -n -E` for the
 symbol the task names, plus the whole file that holds it. The baseline for a

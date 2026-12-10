@@ -19,10 +19,39 @@ import (
 // reader how far to trust what is left, and the cut itself is reported there
 // as INCOMPLETE with the number of rows left out.
 
-// budgetActions are the front-door actions that accept budget.
+// budgetActions are the front-door actions whose budget is applied by
+// cutting rows from the finished answer (cutToBudget).
 var budgetActions = map[string]bool{
 	"search": true, "callers": true, "callees": true, "impact": true,
-	"context": true,
+	"context": true, "task": true, "task_context": true,
+}
+
+// budget is the one front-door name for "most tokens this answer may use".
+// Three actions bound their answer as they build it rather than by cutting
+// rows from it, and read the same budget: pack and handoff fill it, and the
+// review view of changes passes it on to the changes tool, whose argument
+// has the same name. Any other action refuses a budget instead of ignoring
+// it, so a caller never believes an answer was bounded when it was not.
+var assemblyBudgetActions = map[string]bool{"pack": true, "handoff": true}
+
+// readsBudget reports whether the front-door action reads budget.
+func readsBudget(action string, args frontdoorArgs) bool {
+	switch {
+	case budgetActions[action], assemblyBudgetActions[action]:
+		return true
+	case action == "changes":
+		return strings.EqualFold(strings.TrimSpace(args.View), "review")
+	}
+	return false
+}
+
+// answerBudget is the budget pack and handoff fill: budget, or max_tokens,
+// its older name on those two actions, when budget is not given.
+func answerBudget(args frontdoorArgs) int {
+	if args.Budget != 0 {
+		return args.Budget
+	}
+	return args.MaxTokens
 }
 
 type budgetKey struct{}
@@ -46,17 +75,13 @@ func budgetFrom(ctx context.Context) int {
 // after the answer is finished, so a budgeted answer still fits with it.
 const etagLineReserve = 32
 
-// estimateTokens is the size estimate shown at the end of every answer.
-func estimateTokens(bytes int) int {
-	return (bytes + bytesPerTokenEstimate - 1) / bytesPerTokenEstimate
-}
-
-// tokenEstimateLine is the last line of an answer, counting itself.
+// tokenEstimateLine is the size line of an answer's metadata, counting itself
+// and the whole answer it stands in.
 func tokenEstimateLine(bodyBytes int) string {
-	n := estimateTokens(bodyBytes)
+	n := int(EstimateTokens(int64(bodyBytes)))
 	for range 3 {
 		line := fmt.Sprintf("~%d tokens (estimate)\n", n)
-		m := estimateTokens(bodyBytes + len(line))
+		m := int(EstimateTokens(int64(bodyBytes + len(line))))
 		if m == n {
 			return line
 		}

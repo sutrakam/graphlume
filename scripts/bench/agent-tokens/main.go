@@ -92,9 +92,9 @@ func run(bin, project, tfile string, minWins int) error {
 		if err != nil {
 			return fmt.Errorf("%s baseline: %w", t.ID, err)
 		}
-		args := map[string]any{"action": "pack", "query": t.Task, "max_tokens": tf.Budget}
+		args := map[string]any{"action": "pack", "query": t.Task, "budget": tf.Budget}
 		if t.Kind == "review" {
-			args = map[string]any{"action": "changes", "kind": "review", "name": t.Base, "max_tokens": tf.Budget}
+			args = map[string]any{"action": "changes", "view": "review", "name": t.Base, "budget": tf.Budget}
 		}
 		res, err := sess.CallTool(ctx, &sdk.CallToolParams{Name: "graphlume", Arguments: args})
 		if err != nil || res.IsError {

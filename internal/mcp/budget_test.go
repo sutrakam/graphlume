@@ -34,11 +34,20 @@ func TestAnswerReportsTokenEstimate(t *testing.T) {
 		{"action": "symbol", "name": "leaf"},
 	} {
 		text := resultText(callTool(t, fs.sess, "graphlume", args))
-		last := strings.TrimRight(text, "\n")
-		last = last[strings.LastIndex(last, "\n")+1:]
-		m := tokenLineRe.FindStringSubmatch(last)
+		// The estimate is a metadata line, before the first section that
+		// follows SYSTEM METADATA.
+		meta := text
+		if i := strings.Index(text, "\n=== "); i >= 0 {
+			meta = text[:i]
+		}
+		var m []string
+		for _, ln := range strings.Split(meta, "\n") {
+			if m = tokenLineRe.FindStringSubmatch(ln); m != nil {
+				break
+			}
+		}
 		if m == nil {
-			t.Fatalf("%v: answer does not end with the token estimate; last line %q", args["action"], last)
+			t.Fatalf("%v: the metadata carries no token estimate:\n%s", args["action"], text)
 		}
 		n, _ := strconv.Atoi(m[1])
 		if want := (len(text) + 3) / 4; n < want-1 || n > want+1 {
@@ -80,7 +89,7 @@ func TestBudgetCutsByRankNotMidItem(t *testing.T) {
 	if want := strconv.Itoa(len(all)-len(rows)) + " of " + strconv.Itoa(len(all)) + " rows were cut"; !strings.Contains(got, want) {
 		t.Errorf("the count cut is not stated (%q):\n%s", want, got)
 	}
-	if !tokenLineRe.MatchString(strings.TrimRight(got, "\n")[strings.LastIndex(strings.TrimRight(got, "\n"), "\n")+1:]) {
+	if !regexp.MustCompile(`(?m)^~\d+ tokens \(estimate\)$`).MatchString(got) {
 		t.Errorf("a cut answer lost its token estimate:\n%s", got)
 	}
 }

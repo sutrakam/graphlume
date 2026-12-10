@@ -194,6 +194,13 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 		var notes []string
 		items, notes = s.reviewItems(ctx, runID, rep, head)
 		resp.Notes = append(resp.Notes, notes...)
+		// The review budget bounds the rows, through the stated-budget path
+		// (maxBytes, as context's max_tokens does), not the whole answer as
+		// cutToBudget does: a change analysis carries its verdict, notes and
+		// provenance in a header that alone can exceed the 200-token minimum,
+		// and a whole-answer cut would then drop every row, the changed
+		// symbols that lead included. Both count tokens with EstimateTokens'
+		// bytes/4.
 		resp.maxBytes = MaxBytesForTokens(budget)
 		resp.itemCap = len(items)
 	}
