@@ -346,6 +346,7 @@ QUICK START:
 		newReportCmd(),
 		newToolCmd(g),
 		newStatsCmd(g),
+		newAuditCmd(),
 		newDeadCodeCmd(g),
 		newDeprecatedCmd(g),
 		newHotspotsCmd(g),

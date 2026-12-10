@@ -77,7 +77,7 @@ func commandGroupOf() map[string]string {
 		"vulns": groupHealth, "coverage": groupHealth,
 
 		// Serve agents and integrate.
-		"serve": groupServe, "tool": groupServe, "stats": groupServe, "ui": groupServe,
+		"serve": groupServe, "tool": groupServe, "stats": groupServe, "audit": groupServe, "ui": groupServe,
 		"system": groupServe, "trace": groupServe, "export": groupServe, "pack": groupServe,
 		"docs": groupServe, "report": groupServe, "sbom": groupServe, "ci": groupServe,
 		"workspace": groupServe, "discover": groupServe, "gain": groupServe,
