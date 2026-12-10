@@ -62,6 +62,10 @@ const (
 	FrameworkCSharpMinimal Framework = "csharp-minimal"
 	FrameworkRustActix     Framework = "rust-actix"
 	FrameworkRustAxum      Framework = "rust-axum"
+	FrameworkJAXRS         Framework = "jax-rs"
+	FrameworkMicronaut     Framework = "micronaut"
+	FrameworkKtor          Framework = "ktor"
+	FrameworkFastify       Framework = "fastify"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -130,6 +134,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkFastAPI, FrameworkFlask, FrameworkDjango, FrameworkExpress,
 		FrameworkNest, FrameworkNext,
 		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustAxum,
+		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -151,6 +156,9 @@ var httpMethods = map[string]bool{
 // framework's own spelling — an annotation, a router method call — not a bare
 // string that looks like a path.
 func Extract(path string, src []byte) []Route {
+	if strings.HasSuffix(path, ".kt") || strings.HasSuffix(path, ".kts") {
+		return withPath(extractKtor(strings.Split(string(src), "\n")))
+	}
 	lang := languageOf(path)
 	if lang == "" {
 		return nil
@@ -165,7 +173,9 @@ func Extract(path string, src []byte) []Route {
 
 	switch lang {
 	case "java":
-		return withPath(append(extractSpring(lines), extra...))
+		routes := append(extractSpring(lines), extractJAXRS(lines)...)
+		routes = append(routes, extractMicronaut(lines)...)
+		return withPath(append(routes, extra...))
 	case "go":
 		return withPath(append(extractGo(lines), extra...))
 	case "python":
@@ -182,6 +192,7 @@ func Extract(path string, src []byte) []Route {
 		return withPath(extractProto(lines))
 	case "js":
 		routes := append(extractExpress(lines), extractNest(lines)...)
+		routes = append(routes, extractFastify(lines)...)
 		routes = append(routes, extra...)
 		return withPath(append(routes, extractNext(path, lines)...))
 	}
