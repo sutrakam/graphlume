@@ -30,12 +30,24 @@ var (
 	buildString    = regexp.MustCompile(`"([^"\n]*)"`)
 )
 
+// MaxBuildFileBytes is the most of one BUILD or BUILD.bazel file a caller
+// should hand to BuildEdges; a longer file is read up to this size only.
+const MaxBuildFileBytes = 1 << 20
+
 // BuildEdges reads the srcs and deps lists of the rules in a BUILD file's text
 // (pkg is the package directory, slash-separated). It is a lexical scan, never
 // an evaluation: a BUILD file is program text from the repository, so nothing
 // in it is run, and glob() calls and variables are ignored. Output is sorted
 // and de-duplicated.
+//
+// It takes bytes and does no file access: the caller reads BUILD and
+// BUILD.bazel through its root, bounded by MaxBuildFileBytes. No graph or index
+// stage consumes the edges yet (the graph is symbol-based and a BUILD edge
+// joins a file to a target label), so wiring is deferred to a later card.
 func BuildEdges(pkg string, src []byte) []BuildEdge {
+	if len(src) > MaxBuildFileBytes {
+		src = src[:MaxBuildFileBytes]
+	}
 	text := string(src)
 	starts := buildRuleStart.FindAllStringIndex(text, -1)
 	seen := map[BuildEdge]bool{}
