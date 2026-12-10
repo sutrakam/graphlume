@@ -30,10 +30,11 @@ func clientCallLanguage(lang string) bool {
 }
 
 // routeLanguage reports whether route declarations are extracted from source
-// in this language.
+// in this language. Kotlin is read through the same Spring mapping
+// annotations as Java (see internal/analyze/api/routes.go).
 func routeLanguage(lang string) bool {
 	switch lang {
-	case "go", "javascript", "typescript", "tsx", "vue", "svelte", "astro", "java", "python":
+	case "go", "javascript", "typescript", "tsx", "vue", "svelte", "astro", "java", "kotlin", "python":
 		return true
 	}
 	return false
