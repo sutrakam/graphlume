@@ -68,10 +68,13 @@ func javaBuildTool(p Project) string {
 		return "maven"
 	case gradle:
 		return "gradle"
+	case isBazelProject(p):
+		return "bazel"
+	case isSbtProject(p):
+		return "sbt"
 	default:
-		// scip-java also understands Bazel and sbt, which GraphLume does not
-		// detect. Saying nothing lets scip-java decide for itself rather than
-		// being told something wrong.
+		// Saying nothing lets scip-java decide for itself rather than being
+		// told something wrong.
 		return ""
 	}
 }

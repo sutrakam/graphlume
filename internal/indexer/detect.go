@@ -78,6 +78,12 @@ var markerLanguages = map[string]Language{
 	// by name only, like build.gradle: its contents are never read.
 	"settings.gradle":     LangJava,
 	"settings.gradle.kts": LangJava,
+	// Bazel and sbt builds are driven by scip-java too (see javaBuildTool).
+	// Marker names only, never opened.
+	"MODULE.bazel":    LangJava,
+	"WORKSPACE":       LangJava,
+	"WORKSPACE.bazel": LangJava,
+	"build.sbt":       LangJava,
 
 	"tsconfig.json": LangTypeScript,
 	// package.json without a tsconfig.json still gets scip-typescript, which
