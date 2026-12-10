@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -104,6 +105,10 @@ func costSearch(ctx context.Context, q Query, roots []int64, hubLimit int, hk se
 	for h.Len() > 0 {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
+		}
+		if !q.Deadline.IsZero() && !time.Now().Before(q.Deadline) {
+			res.truncate(deadlineReason)
+			return res.done(hubLimit, index), nil
 		}
 		cost := h[0].cost
 		var batch []label

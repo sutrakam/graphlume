@@ -109,7 +109,9 @@ func TestSkeletonRefusesSecretBearingFiles(t *testing.T) {
 	for _, p := range paths {
 		res := callTool(t, fs.sess, "skeleton", map[string]any{"path": p})
 		text := resultText(res)
-		if !res.IsError {
+		// An alias of outline, which answers a credentials file with a
+		// notice instead of an error.
+		if !res.IsError && !strings.Contains(text, "[REDACTED:sensitive-file]") {
 			t.Errorf("skeleton(%q) served a credentials file:\n%s", p, text)
 		}
 		if strings.Contains(text, skeletonCanary) {

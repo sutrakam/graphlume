@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/captest"
@@ -611,4 +612,30 @@ func factor(r Risk, name string) (Factor, bool) {
 		}
 	}
 	return Factor{}, false
+}
+
+// TestImpactReturnsPartialAtDeadline: a walk that runs out of its soft deadline
+// answers with what it reached and says why, rather than failing the call.
+func TestImpactReturnsPartialAtDeadline(t *testing.T) {
+	t.Parallel()
+	deps, runID := captest.Build(t,
+		[]captest.Sym{
+			captest.S(1, "target", "svc/status.go").Export(),
+			captest.S(2, "near", "svc/near.go"),
+			captest.S(3, "mid", "svc/mid.go"),
+		},
+		[]captest.Edge{captest.E(2, 1), captest.E(3, 2)},
+		realisticRefs)
+
+	rep, err := AnalyzeWith(context.Background(), deps, runID, "target",
+		Options{Deadline: time.Now().Add(-time.Millisecond)})
+	if err != nil {
+		t.Fatalf("AnalyzeWith: %v", err)
+	}
+	if !rep.Truncated || !strings.HasPrefix(rep.TruncatedReason, "deadline") {
+		t.Fatalf("Truncated=%v reason=%q, want deadline", rep.Truncated, rep.TruncatedReason)
+	}
+	if rep.TotalImpacted() != 0 {
+		t.Fatalf("impacted = %d, want only what was reached before the deadline", rep.TotalImpacted())
+	}
 }

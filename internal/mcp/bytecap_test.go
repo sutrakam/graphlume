@@ -17,6 +17,12 @@ import (
 // own whose text is long enough that a context pack about the type fills any
 // budget it is given.
 func seedWideService(ctx context.Context, reg *registry.Registry, runID int64) {
+	seedWideServiceNamed(ctx, reg, runID, nil)
+}
+
+// seedWideServiceNamed is seedWideService with some callers under another name:
+// rename maps a caller's name to the one the index holds, nil for none.
+func seedWideServiceNamed(ctx context.Context, reg *registry.Registry, runID int64, rename map[string]string) {
 	w, err := reg.NewWriter(ctx, runID)
 	if err != nil {
 		panic(err)
@@ -34,6 +40,9 @@ func seedWideService(ctx context.Context, reg *registry.Registry, runID int64) {
 	var edges []model.Edge
 	for i := 0; i < 60; i++ {
 		name := fmt.Sprintf("Caller%02d", i)
+		if to, ok := rename[name]; ok {
+			name = to
+		}
 		f := model.File{Path: fmt.Sprintf("pkg/caller%02d.go", i), Language: "go", ContentHash: "h" + name, ParseStatus: "ok"}
 		fid, _ := w.AddFile(ctx, &f)
 		var body strings.Builder

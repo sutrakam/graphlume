@@ -182,7 +182,7 @@ func TestEdgeSkeletonRefusesHostilePaths(t *testing.T) {
 		if err != nil {
 			t.Fatalf("skeleton(%q): protocol error %v", shortPath(p), err)
 		}
-		if !res.IsError {
+		if !res.IsError && !strings.Contains(resultText(res), "[REDACTED:sensitive-file]") {
 			t.Errorf("skeleton(%q) was served:\n%s", shortPath(p), resultText(res))
 		}
 		if txt := resultText(res); strings.Contains(txt, "u:p@h") || strings.Contains(txt, "SECRET=1") || strings.Contains(txt, "root:") {

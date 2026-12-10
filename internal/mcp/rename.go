@@ -182,6 +182,9 @@ type refLookup struct {
 	// Constructions is how many construction sites (INSTANTIATES edges into
 	// the class a constructor builds) were added to a callers answer.
 	Constructions int
+	// ExcludeFiles are the test files left out (exclude_tests), for the
+	// caller's own follow-up counts.
+	ExcludeFiles []string
 }
 
 // referencesFor selects a definition and fetches one page of what points at
@@ -221,7 +224,15 @@ func (s *Server) referencesFor(
 	runID, status, target := sel.RunID, sel.Status, sel.Target
 
 	filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: kinds, Within: q.Within}
-	incoming, total, ierr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, page.Limit, page.Offset, filter)
+	if q.ExcludeTests {
+		var terr error
+		if filter.ExcludeFiles, terr = s.testFiles(ctx, runID); terr != nil {
+			sc, r, _ := failFrom(terr, "listing test files failed: %v", terr)
+			return refLookup{Resp: r, Target: target, RunID: runID, Status: status}, sc
+		}
+	}
+	limit, offset := page.window()
+	incoming, total, ierr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, limit, offset, filter)
 	if ierr != nil {
 		sc, r, _ := failFrom(ierr, "relationship lookup failed: %v", ierr)
 		return refLookup{Resp: r, Target: target, RunID: runID, Status: status}, sc
@@ -246,6 +257,11 @@ func (s *Server) referencesFor(
 			Source:     e.Source,
 			Why:        joinWhy(sites.writtenAs(e.EvidenceFile, e.EvidenceLine), e.Detail),
 		})
+	}
+
+	resp.Items = page.takeAnchor(resp.Items)
+	if q.ExcludeTests {
+		resp.Notes = append(resp.Notes, "Call sites in test files are left out (exclude_tests).")
 	}
 
 	// A constructor's callers are the sites that construct its class: `new
@@ -286,7 +302,7 @@ func (s *Server) referencesFor(
 	var dropped int
 	if minConf != "" && minConf != model.ConfidenceLow {
 		unfiltered, terr := s.deps.Registry.IncomingEdgeCount(ctx, runID, target.ID,
-			registry.EdgeFilter{Kinds: kinds, Within: q.Within}, nil)
+			registry.EdgeFilter{Kinds: kinds, Within: q.Within, ExcludeFiles: filter.ExcludeFiles}, nil)
 		if terr == nil {
 			dropped = unfiltered - total
 		}
@@ -350,7 +366,7 @@ func (s *Server) referencesFor(
 		}
 	}
 
-	return refLookup{Items: resp.Items, Resp: resp, Target: target, RunID: runID, Status: status, Constructions: constructions}, nil
+	return refLookup{Items: resp.Items, Resp: resp, Target: target, RunID: runID, Status: status, Constructions: constructions, ExcludeFiles: filter.ExcludeFiles}, nil
 }
 
 func (s *Server) interfaceDispatchNotes(ctx context.Context, runID int64, target registry.SymbolCandidate) []string {

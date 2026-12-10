@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"sort"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -68,6 +69,11 @@ type Query struct {
 	// than a silent clamp: a caller who wrote 99 meaning 99% has a bug, and
 	// quietly pruning at the maximum degree would hide it.
 	HubPercentile float64
+
+	// Deadline, when set, stops the walk once the time passes: the nodes
+	// reached so far are returned, with Truncated set and TruncatedReason
+	// starting "deadline". Zero means no soft deadline. See SoftDeadline.
+	Deadline time.Time
 
 	// singleFloor is set on the passes floorPasses makes, so they run the
 	// plain walk.

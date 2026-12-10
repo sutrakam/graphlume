@@ -130,6 +130,12 @@ type Deps struct {
 	// registered. See reports.go.
 	Reports ReportRunner
 
+	// MaxStructuredBytes caps the structured result of a report or of
+	// structure. Zero means DefaultMaxStructuredBytes. A report over it is
+	// answered without its structured copy and says so; the text is bounded
+	// separately.
+	MaxStructuredBytes int
+
 	// Semantic answers semantic queries over the index's stored vectors with
 	// the model the user consented to, loaded by the CLI. Nil means semantic
 	// search is off: search defaults to lexical. No tool can set it, enable
@@ -217,6 +223,10 @@ type Server struct {
 	// changes with every write to the run, so a result computed from the
 	// whole index can be reused while it holds (see taint.go).
 	runStamp atomic.Value // string
+
+	// facts memoises the store reads of the provenance and notes block per
+	// (run stamp, data_version); see provmemo.go.
+	facts factsMemo
 
 	// taint serialises taint analyses and keeps the last one.
 	taint taintCache
@@ -307,6 +317,9 @@ type Server struct {
 	// declared maps every tool addTool saw to its argument names, when
 	// deps.declareArgs is set; nil otherwise. See auditvocab.go.
 	declared map[string][]string
+	// toolArgs maps every registered tool to its argument names, for the
+	// name/symbol alias and the schema-error rewrite. See argsMiddleware.
+	toolArgs map[string][]string
 	// ownersWarming is set while a background read of the commit history is
 	// running for structure; see warmOwners.
 	ownersWarming atomic.Bool
@@ -396,8 +409,13 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	}
 
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
-	s := &Server{
-		sdk:            sdk.NewServer(impl, serverOptions(allowed)),
+	var s *Server
+	opts := serverOptions(allowed)
+	opts.CompletionHandler = func(ctx context.Context, req *sdk.CompleteRequest) (*sdk.CompleteResult, error) {
+		return s.completeArgument(ctx, req)
+	}
+	s = &Server{
+		sdk:            sdk.NewServer(impl, opts),
 		deps:           deps,
 		limits:         limits,
 		assembler:      assembler,
@@ -413,6 +431,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		now:            time.Now,
 		cursors:        cursors,
 		declared:       make(map[string][]string),
+		toolArgs:       make(map[string][]string),
 		stdioSession:   stdioSession,
 		siblingEdits:   acquiregit.SiblingWorktreeEdits,
 		escalations:    newEscalationRing(),
@@ -451,7 +470,8 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerResources()
 	s.registerFrontdoor(allowed)
 
-	s.sdk.AddReceivingMiddleware(s.usageMiddleware)
+	// usageMiddleware is outermost so it measures the rewritten result.
+	s.sdk.AddReceivingMiddleware(s.usageMiddleware, s.argsMiddleware)
 	return s, nil
 }
 
@@ -521,9 +541,14 @@ func profileLists() (minimal, standard []string) {
 		"tables",
 		"config",
 		"outline",
-		"diff",
+		"compress_diff",
 		"plan",
 		"blindspots",
+		// What a branch or an uncommitted edit puts at risk, and a type's
+		// hierarchy: the two questions an agent asked of the full profile most
+		// often, so they no longer need a profile change.
+		"changes",
+		"implementations",
 	)
 
 	return minimal, standard
@@ -563,12 +588,12 @@ func ProfileToolCount(p config.MCPProfile) int {
 // profile, so the choice is made once.
 func fullOnlyTools() []string {
 	return []string{
-		"changes",
+		// The old name of compress_diff, kept for one release.
+		"diff",
 		"patch",
 		"owners",
 		"busfactor",
 		"callees",
-		"implementations",
 		"trace",
 		"deadcode",
 		"hotspots",
@@ -650,11 +675,17 @@ func profileTools(p config.MCPProfile) map[string]bool {
 // that forwards output schemas to its model, three quarters of the context the
 // tool list costs. The envelope is documented once, in the docs and in each
 // answer's own text; here it is named, not described. The structured result is
-// unchanged and still validates against this.
+// unchanged and still validates against this. Trust is named so a client sees
+// that answers mark their untrusted fields. Items name the six fields an
+// agent reads, each optional and the object open, so a field not named (fqn,
+// excerpt, relevance) and a strict validator both keep working.
 func compactOutputSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{` +
-		`"summary":{"type":"string"},"items":{"type":"array"},"notes":{"type":"array"},` +
-		`"truncated":{"type":"boolean"},"next_cursor":{"type":"string"},"index_revision":{"type":"integer"}},"required":["summary"]}`)
+		`"summary":{"type":"string"},"items":{"type":"array","items":{"type":"object","properties":{` +
+		`"kind":{"type":"string"},"name":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},` +
+		`"confidence":{"type":"string"},"why":{"type":"string"}}}},"notes":{"type":"array"},` +
+		`"truncated":{"type":"boolean"},"next_cursor":{"type":"string"},"index_revision":{"type":"integer"},` +
+		`"trust":{"type":"object"}},"required":["summary"]}`)
 }
 
 // addTool registers a tool if the active profile allows it.
@@ -675,6 +706,12 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	if allowed != nil && !allowed[t.Name] {
 		return
 	}
+	registered := inputArgNames[In]()
+	if s.deps.Roots != nil && !slices.Contains(registered, projectArg) {
+		registered = append(registered, projectArg)
+		sort.Strings(registered)
+	}
+	s.toolArgs[t.Name] = registered
 	if t.Annotations == nil {
 		t.Annotations = annotationsFor(t.Name)
 	}
@@ -692,12 +729,6 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 			return inner(withRefresh(ctx, s.deps.Refresher.Refresh(ctx)), req, in)
 		}
-	}
-	// Every call records the run it answers from and that run's mutation
-	// sequence, which a paged answer's cursor is bound to; see cursor.go.
-	read := h
-	h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-		return read(withRunRead(ctx), req, in)
 	}
 	sdk.AddTool(s.sdk, t, h)
 	s.tools = append(s.tools, t.Name)
@@ -779,7 +810,6 @@ func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
 	s.capDeps.Freshen(stamp)
 	s.runStamp.Store(stamp)
 	s.rememberRunMeta(run.ID, run.GitRevision, run.StartedUnix, run.FinishedUnix, exactShare)
-	s.noteRunRead(ctx, run.ID)
 	return run.ID, string(run.Status), nil
 }
 
@@ -846,11 +876,44 @@ func (s *Server) guide(ctx context.Context, req *sdk.CallToolRequest, runID int6
 // same one and because a tool that grew its own wording would eventually grow
 // its own isError with it.
 func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, runID int64, status, name string) (*sdk.CallToolResult, *Response, error) {
+	notes := []string{
+		"The index has no definition under that exact name. Try search for a partial " +
+			"match, check the spelling, or confirm the file is indexed — generated, oversized " +
+			"and excluded files are not. Absence here is not proof the symbol does not exist.",
+	}
 	return s.guide(ctx, req, runID, status,
 		fmt.Sprintf("No symbol named %q in the index.", name),
-		"The index has no definition under that exact name. Try search for a partial "+
-			"match, check the spelling, or confirm the file is indexed — generated, oversized "+
-			"and excluded files are not. Absence here is not proof the symbol does not exist.")
+		append(notes, s.nearNameNote(ctx, runID, name))...)
+}
+
+// nearNameBudget bounds the look for near names: the answer is already a miss,
+// and a slow guess must not make it slower.
+const nearNameBudget = 100 * time.Millisecond
+
+// nearNameNote lists up to five indexed names spelled like name, ready to pass
+// back as name, and says they are spelling matches. Silence is also said: no
+// near name is no proof the symbol is absent, and a lookup that ran out of time
+// says its list may be short.
+func (s *Server) nearNameNote(ctx context.Context, runID int64, name string) string {
+	if s.deps.Registry == nil {
+		return "Near names were not looked up."
+	}
+	near, complete, err := s.deps.Registry.NearNames(ctx, runID, name, 5, nearNameBudget)
+	if err != nil {
+		return "Near names could not be looked up: " + err.Error()
+	}
+	if len(near) == 0 {
+		if !complete {
+			return "No near name was found before the lookup ran out of time. Absence of a suggestion is not proof the symbol does not exist."
+		}
+		return "No indexed name is spelled like that. Absence of a suggestion is not proof the symbol does not exist."
+	}
+	out := "Near names, matched by spelling only (not evidence one is what you meant), each ready to pass as name: " +
+		strings.Join(near, ", ") + "."
+	if !complete {
+		out += " The lookup ran out of time, so this list may be short."
+	}
+	return out
 }
 
 // reply packages a Response as an MCP result, bounded and framed.
@@ -896,6 +959,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 			r.captureClause = clause
 		}
 	}
+	// Before Bound, so the note is charged against the output cap.
+	if note := s.changedSinceSent(ctx, req, r.IndexRevision); note != "" {
+		r.Notes = append(r.Notes, note)
+	}
 	if r.Provenance == nil {
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)
 	}
@@ -912,10 +979,19 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	// A cursor is checked before anything is bounded or graded: rows read at
 	// a position the index no longer has are not an answer to send.
 	if p := r.Page; p != nil && p.takesCursor {
-		if err := s.checkCursor(ctx, req, p, r.IndexRevision); err != nil {
+		if err := s.checkCursor(req, p); err != nil {
+			// A cursor whose row is gone is recoverable (read from the first
+			// page), so it is an answer with guidance, not an error. The
+			// guide carries no Page, so it does not come back through here.
+			var ce *cursorError
+			if errors.As(err, &ce) && ce.code == codeAnchorGone {
+				return s.guide(ctx, req, r.IndexRevision, r.IndexStatus,
+					"anchor_gone: the row this cursor continues after is no longer in the answer, so there are no rows on this page.",
+					ce.hint())
+			}
 			return pageFailure(err)
 		}
-		p.mint = s.cursorMinter(ctx, req, r.IndexRevision)
+		p.mint = s.cursorMinter(req)
 	}
 	r.attachWeakConfidenceNote()
 	r.Bound(s.limits)
@@ -942,7 +1018,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	}
 
 	if dedup {
-		s.dedup(req, r, fresh)
+		noteReplaced(ctx, replacedPointer, int64(s.dedup(req, r, fresh)))
 	}
 	// Last, so it counts the files named by the answer as sent.
 	s.noteCitations(ctx, req, r)
@@ -986,20 +1062,32 @@ func (s *Server) stampContentHashes(ctx context.Context, r *Response) {
 // which may be several conversations at once. Withholding source from one of
 // them because another was sent it is the failure dedup.go exists to avoid, so
 // there dedup is off.
-func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) {
-	ss := sessionOf(req)
-	if ss == nil || s.deps.SessionMode == SessionModeStateless {
-		return
+//
+// It returns the rendered bytes the answer lost to pointers, for the usage
+// report; zero when nothing was withheld.
+func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) int {
+	l := s.conversationLedger(req)
+	if l == nil {
+		return 0
 	}
-	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
-		return
-	}
-	l := s.ledgers.forSession(ss)
 	if fresh.Fresh {
 		l.servedFresh(s.deps.Config.ProjectName, r)
-		return
+		return 0
 	}
-	l.apply(s.deps.Config.ProjectName, r)
+	return l.apply(s.deps.Config.ProjectName, r)
+}
+
+// conversationLedger is the ledger of the conversation req belongs to, or nil
+// when it has none: no session, a stateless server, or a front-end session.
+func (s *Server) conversationLedger(req *sdk.CallToolRequest) *sessionLedger {
+	ss := sessionOf(req)
+	if ss == nil || s.deps.SessionMode == SessionModeStateless {
+		return nil
+	}
+	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
+		return nil
+	}
+	return s.ledgers.forSession(ss)
 }
 
 // provenanceFor builds the Provenance envelope for a response reporting
@@ -1043,11 +1131,10 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 		p.LastAutoIndex = autorun.Read(s.deps.MetaDir)
 		var q indexhealth.Queue
 		if runID != 0 && s.deps.Registry != nil {
-			if sel, _, owed, err := s.deps.Registry.ResolveQueueStats(ctx, runID); err == nil {
-				q = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
-			}
-			if n, err := s.deps.Registry.PendingChangeCount(ctx, runID); err == nil {
-				q.Pending = int64(n)
+			f := s.factsFor(ctx, runID)
+			q = f.queue
+			if f.pendingErr == nil {
+				q.Pending = int64(f.pendingN)
 			}
 		}
 		if h := indexhealth.Read(s.deps.MetaDir, filepath.Join(s.deps.MetaDir, "index.db"), runID != 0, q, time.Now()); h.State != indexhealth.StateReady {
@@ -1086,16 +1173,16 @@ func (s *Server) headSHA(ctx context.Context) string {
 // A failed check is reported rather than swallowed: "could not check" and
 // "nothing to check" must not render the same.
 func (s *Server) stagingNote(ctx context.Context, committedID int64) string {
-	staging, err := s.deps.Registry.StagingRun(ctx)
-	if err != nil {
-		return fmt.Sprintf("Could not check whether a newer index is being built: %v.", err)
+	f := s.factsFor(ctx, committedID)
+	if f.stagingErr != nil {
+		return fmt.Sprintf("Could not check whether a newer index is being built: %v.", f.stagingErr)
 	}
-	if staging == nil || staging.ID <= committedID {
+	if f.stagingID == 0 || f.stagingID <= committedID {
 		return ""
 	}
 	return fmt.Sprintf("A newer index (run %d) is being built. This answer is from run %d and may "+
 		"not reflect recent edits; ask again when indexing finishes. If no index is running, "+
-		"a previous one was interrupted.", staging.ID, committedID)
+		"a previous one was interrupted.", f.stagingID, committedID)
 }
 
 // enrichmentNote says, while compiler enrichment runs in the background,
@@ -1129,8 +1216,9 @@ func (s *Server) enrichmentNote() string {
 
 // pendingNote says, while an incremental pass is part way, that the index mixes updated files with files not applied yet, and (clause) names this answer's files among the latter.
 func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (note, clause string) {
-	n, err := s.deps.Registry.PendingChangeCount(ctx, runID)
-	if err != nil || n == 0 {
+	f := s.factsFor(ctx, runID)
+	n := f.pendingN
+	if f.pendingErr != nil || n == 0 {
 		return "", ""
 	}
 	note = fmt.Sprintf("An update of the index is part way through: %d changed file(s) are not applied yet, "+

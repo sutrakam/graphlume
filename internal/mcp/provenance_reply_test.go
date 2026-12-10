@@ -53,7 +53,7 @@ func TestSkeletonReturnsTheWholeSkeletonAndCountsPythonBodies(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "m.py"), []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, resp, err := srv.runSkeleton(context.Background(), nil, skeletonArgs{Path: "m.py"})
+	_, resp, err := srv.skeletonFromTree(context.Background(), nil, skeletonArgs{Path: "m.py"})
 	if err != nil || resp == nil || len(resp.Items) != 1 {
 		t.Fatalf("skeleton: %v %+v", err, resp)
 	}

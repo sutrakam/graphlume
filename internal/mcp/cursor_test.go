@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -64,10 +63,11 @@ func commitNewRun(t *testing.T, reg *registry.Registry, seed func(context.Contex
 	}
 }
 
-// TestCursorInvalidatesOnReindex follows next_cursor through an unchanged
-// index, then refuses it after an in-place update (a mutation_seq bump) and
-// after a re-index (a new run), instead of reading shifted rows.
-func TestCursorInvalidatesOnReindex(t *testing.T) {
+// TestCursorSurvivesUnrelatedEdit follows next_cursor through an unchanged
+// index, then again after an in-place update (a mutation_seq bump) and after a
+// re-index that left the rows as they were: a cursor is keyed on the row it
+// continues after, not on the index's state, so neither refuses it.
+func TestCursorSurvivesUnrelatedEdit(t *testing.T) {
 	fs := newFullServer(t, seedWideService)
 	ctx := context.Background()
 
@@ -91,104 +91,87 @@ func TestCursorInvalidatesOnReindex(t *testing.T) {
 	}
 
 	fs.reg.MarkMutated(ctx, first.wire.IndexRevision)
-	stale := callersOfService(t, fs.sess, map[string]any{"cursor": second.wire.NextCursor})
-	refusedAs(t, stale, codeStaleCursor, "after an in-place update")
-	if !strings.Contains(stale.text, "Call again without cursor") {
-		t.Errorf("the refusal does not say what to do:\n%s", stale.text)
+	third := callersOfService(t, fs.sess, map[string]any{"cursor": second.wire.NextCursor})
+	if third.res.IsError || len(third.names) != 10 || third.names[0] != "Caller20" {
+		t.Errorf("a cursor was refused or misplaced after an unrelated update:\n%s", third.text)
 	}
 
 	fresh := callersOfService(t, fs.sess, nil)
-	if fresh.wire.NextCursor == "" {
-		t.Fatalf("an answer read after the update carries no cursor:\n%s", fresh.text)
-	}
 	commitNewRun(t, fs.reg, seedWideService)
-	refusedAs(t, callersOfService(t, fs.sess, map[string]any{"cursor": fresh.wire.NextCursor}),
-		codeStaleCursor, "after a re-index")
-
-	// The new run pages as the old one did.
-	again := callersOfService(t, fs.sess, nil)
-	if next := callersOfService(t, fs.sess, map[string]any{"cursor": again.wire.NextCursor}); next.res.IsError {
-		t.Errorf("a cursor issued by the new run was refused:\n%s", next.text)
+	after := callersOfService(t, fs.sess, map[string]any{"cursor": fresh.wire.NextCursor})
+	if after.res.IsError || len(after.names) != 10 || after.names[0] != "Caller10" {
+		t.Errorf("a cursor was refused or misplaced after a re-index that kept its rows:\n%s", after.text)
 	}
 }
 
-// TestCursorDetectsMutationAndNewRun holds the check itself to each way the
-// index can move under a cursor: a new run, a mutation since the cursor, a
-// mutation during the call that reads the page, and a call whose run was
-// never identified.
-func TestCursorDetectsMutationAndNewRun(t *testing.T) {
-	fs := newFullServer(t, seedChain)
-	s, reg := fs.srv, fs.reg
-	ctx := context.Background()
-	run, err := reg.CurrentRun(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seq, err := reg.MutationSeq(ctx, run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "callers", Arguments: json.RawMessage(`{"name":"leaf"}`)}}
-	q := questionHash(req)
-	check := func(pos cursorPos, recorded bool) error {
-		c := withRunRead(ctx)
-		if recorded {
-			s.noteRunRead(c, run.ID)
-		}
-		return s.checkCursor(c, req, &Page{cursor: &pos}, run.ID)
-	}
-	code := func(err error) string {
-		var ce *cursorError
-		if errors.As(err, &ce) {
-			return ce.code
-		}
-		return fmt.Sprint(err)
+// TestCursorAnchorRenamed: the row a cursor continues after is renamed by a
+// re-index, so there is nowhere to read on from and the cursor is refused as
+// anchor_gone, with the way out. A different row renamed leaves it alone.
+func TestCursorAnchorRenamed(t *testing.T) {
+	fs := newFullServer(t, seedWideService)
+	first := callersOfService(t, fs.sess, nil)
+	cursor := first.wire.NextCursor
+	if cursor == "" {
+		t.Fatalf("no cursor:\n%s", first.text)
 	}
 
-	if err := check(cursorPos{Offset: 5, RunID: run.ID, MutationSeq: seq, Question: q}, true); err != nil {
-		t.Errorf("a cursor for the current run and sequence was refused: %v", err)
+	// Caller30 is on a page not yet read: the anchor, Caller09, is untouched.
+	commitNewRun(t, fs.reg, func(ctx context.Context, reg *registry.Registry, runID int64) {
+		seedWideServiceNamed(ctx, reg, runID, map[string]string{"Caller30": "Caller30Renamed"})
+	})
+	if next := callersOfService(t, fs.sess, map[string]any{"cursor": cursor}); next.res.IsError || next.names[0] != "Caller10" {
+		t.Errorf("renaming a row elsewhere refused the cursor:\n%s", next.text)
 	}
-	for _, c := range []struct {
-		why string
-		pos cursorPos
-	}{
-		{"an older run", cursorPos{Offset: 5, RunID: run.ID - 1, MutationSeq: seq, Question: q}},
-		{"a newer run", cursorPos{Offset: 5, RunID: run.ID + 1, MutationSeq: seq, Question: q}},
-		{"an earlier mutation", cursorPos{Offset: 5, RunID: run.ID, MutationSeq: seq - 1, Question: q}},
-	} {
-		if err := check(c.pos, true); code(err) != codeStaleCursor {
-			t.Errorf("a cursor from %s: got %v, want %s", c.why, err, codeStaleCursor)
+
+	commitNewRun(t, fs.reg, func(ctx context.Context, reg *registry.Registry, runID int64) {
+		seedWideServiceNamed(ctx, reg, runID, map[string]string{"Caller09": "Caller09Renamed"})
+	})
+	gone := callersOfService(t, fs.sess, map[string]any{"cursor": cursor})
+	// Recoverable, so guidance rather than isError (TestRecoverableConditionsNotIsError).
+	if gone.res.IsError || !strings.Contains(gone.text, codeAnchorGone) || len(gone.wire.Items) != 0 {
+		t.Errorf("after the anchor row was renamed: want anchor_gone guidance, got:\n%s", gone.text)
+	}
+	if !strings.Contains(gone.text, "Call again without cursor") {
+		t.Errorf("the refusal does not say what to do:\n%s", gone.text)
+	}
+}
+
+// TestCursorRelocatesItsAnchor: where the whole answer is held in memory, rows
+// added ahead of the anchor move it, and the next page still starts after it.
+func TestCursorRelocatesItsAnchor(t *testing.T) {
+	mk := func(names ...string) []Item {
+		items := make([]Item, len(names))
+		for i, n := range names {
+			items[i] = Item{Kind: "reached", Name: n, Path: n + ".go", Line: i}
+		}
+		return items
+	}
+	before := mk("a", "b", "c", "d", "e")
+	anchor := itemKey(before[1])
+	// Two rows now sit ahead of b, which a cursor at offset 2 expected at 1.
+	after := []Item{{Kind: "reached", Name: "x", Path: "x.go"}, {Kind: "reached", Name: "y", Path: "y.go"}}
+	after = append(after, before...)
+	for i := range after {
+		if after[i].Name == "b" {
+			after[i].Line = 1
 		}
 	}
-	if err := check(cursorPos{Offset: 5, RunID: run.ID, MutationSeq: seq, Question: q}, false); code(err) != codeStaleCursor {
-		t.Errorf("a cursor checked against a run never identified: got %v, want %s", err, codeStaleCursor)
+	page := &Page{Offset: 2, Limit: 10, cursor: &cursorPos{Offset: 2, Anchor: anchor}}
+	resp := &Response{}
+	paginate(resp, page, after)
+	if !page.anchorOK || page.Offset != 4 || len(resp.Items) != 3 || resp.Items[0].Name != "c" {
+		t.Errorf("the page resumed at offset %d with %d row(s) starting %v, want offset 4 and c, d, e", page.Offset, len(resp.Items), resp.Items)
 	}
 
-	// The index moves after the call identified its run and before the page
-	// is checked: the rows may come from either side of the write.
-	c := withRunRead(ctx)
-	s.noteRunRead(c, run.ID)
-	reg.MarkMutated(ctx, run.ID)
-	pos := cursorPos{Offset: 5, RunID: run.ID, MutationSeq: seq, Question: q}
-	if err := s.checkCursor(c, req, &Page{cursor: &pos}, run.ID); code(err) != codeStaleCursor {
-		t.Errorf("a cursor checked across a write during the call: got %v, want %s", err, codeStaleCursor)
+	gone := &Page{Offset: 2, Limit: 10, cursor: &cursorPos{Offset: 2, Anchor: anchor, Question: questionHash(nil)}}
+	paginate(&Response{}, gone, mk("a", "c", "d"))
+	if gone.anchorOK {
+		t.Error("an anchor that is not in the answer was found")
 	}
-
-	// The cursor minted for a run carries that run and the sequence the call
-	// read, never one read later.
-	c = withRunRead(ctx)
-	s.noteRunRead(c, run.ID)
-	mint := s.cursorMinter(c, req, run.ID)
-	reg.MarkMutated(ctx, run.ID)
-	got, err := s.cursors.open(mint(7))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != (cursorPos{Offset: 7, RunID: run.ID, MutationSeq: seq + 1, Question: q}) {
-		t.Errorf("minted %+v; want offset 7 bound to run %d at sequence %d", got, run.ID, seq+1)
-	}
-	if s.cursorMinter(withRunRead(ctx), req, run.ID) != nil {
-		t.Error("a call that never identified its run minted a cursor")
+	s := &Server{}
+	var ce *cursorError
+	if err := s.checkCursor(nil, gone); !errors.As(err, &ce) || ce.code != codeAnchorGone {
+		t.Errorf("a cursor whose anchor is gone: got %v, want %s", err, codeAnchorGone)
 	}
 }
 
@@ -199,7 +182,7 @@ func TestCursorTamperRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pos := cursorPos{Offset: 50, RunID: 3, MutationSeq: 9, Question: 0xfeedface}
+	pos := cursorPos{Offset: 50, Anchor: 0xabcdef, Question: 0xfeedface}
 	c := k.mint(pos)
 	if len(c) > cursorTextLen {
 		t.Errorf("cursor is %d characters, over the %d its line is charged", len(c), cursorTextLen)

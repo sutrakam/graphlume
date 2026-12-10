@@ -13,7 +13,7 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'projects', or 'estate' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'projects', 'estate', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
 
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
@@ -23,12 +23,14 @@ type frontdoorArgs struct {
 	Path      string `json:"path,omitempty" jsonschema:"File path to disambiguate or scope the query; the file for 'skeleton'."`
 	Line      int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
 
-	Diff    string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
-	Content string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions."`
-	Within  string `json:"within,omitempty" jsonschema:"Path filter for call sites or items in callers, references, endpoints, or tables (e.g. 'src/')."`
-	Kind    string `json:"kind,omitempty" jsonschema:"Optional filter: symbol kind, HTTP method for 'endpoints', blindspot category for 'blindspots', or sub-action for 'estate'."`
-	Match   string `json:"match,omitempty" jsonschema:"For 'symbol': exact (default), prefix or fuzzy name matching."`
-	Status  string `json:"status,omitempty" jsonschema:"Status filter for 'config' listing: undeclared, unread, or declared."`
+	Diff         string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
+	Content      string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions."`
+	Within       string `json:"within,omitempty" jsonschema:"Path filter for call sites or items in callers, references, endpoints, or tables (e.g. 'src/')."`
+	ExcludeTests bool   `json:"exclude_tests,omitempty" jsonschema:"callers, references, impact: leave out test files."`
+	Lang         string `json:"lang,omitempty" jsonschema:"'search': language filter."`
+	Kind         string `json:"kind,omitempty" jsonschema:"Optional filter: symbol kind, HTTP method for 'endpoints', blindspot category for 'blindspots', or sub-action for 'estate'."`
+	Match        string `json:"match,omitempty" jsonschema:"For 'symbol': exact (default), prefix or fuzzy name matching."`
+	Status       string `json:"status,omitempty" jsonschema:"Status filter for 'config' listing: undeclared, unread, or declared."`
 
 	MinConfidence  string   `json:"min_confidence,omitempty" jsonschema:"Confidence floor: exact, high, medium, or low."`
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum items to return."`
@@ -42,6 +44,8 @@ type frontdoorArgs struct {
 	MaxDepth       int      `json:"max_depth,omitempty" jsonschema:"Maximum hops for 'paths' (default 6) or 'tests' (1 to 8, default 4)."`
 	Fresh          bool     `json:"fresh,omitempty" jsonschema:"explore, context, symbol: serve all source in full, even lines already sent."`
 	Expand         []string `json:"expand,omitempty" jsonschema:"For 'search' and 'context': up to 12 identifier names the code may use."`
+
+	Items []batchItem `json:"items,omitempty" jsonschema:"'batch': up to 8 read-only {action, args} items."`
 }
 
 // frontdoorActions are the actions the front door routes, by their primary
@@ -50,9 +54,9 @@ type frontdoorArgs struct {
 // together.
 var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "impact", "tests",
-	"diff", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "tables", "blindspots",
+	"diff", "compress_diff", "changes", "implementations", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths",
-	"mentions", "projects", "estate",
+	"mentions", "projects", "estate", "batch",
 }
 
 // frontdoorActionList is frontdoorActions as a refusal names them.
@@ -140,9 +144,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 
 	case "context", "task", "task_context":
 		if s.deps.Graph == nil {
-			return failWith("unsupported",
-				"Resolve the project graph first with 'graphlume resolve' to enable task context.",
-				"context requires resolved graph")
+			return s.guide(ctx, req, 0, "unresolved",
+				"The project graph is not resolved, so context cannot be answered yet.",
+				"Resolve the project graph first with 'graphlume resolve' to enable task context.")
 		}
 		task := args.Query
 		if task == "" {
@@ -156,6 +160,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Task:                    task,
 			MaxFiles:                args.Limit,
 			MaxTokens:               args.MaxTokens,
+			Within:                  args.Within,
 			pageArg:                 pageArg{Cursor: args.Cursor},
 			contextMinConfidenceArg: contextMinConfidenceArg{MinConfidence: args.MinConfidence},
 			hubDegreeLimitArg:       hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
@@ -171,6 +176,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		return s.searchCode(ctx, req, searchArgs{
 			Query:     q,
 			Limit:     args.Limit,
+			Within:    args.Within,
+			Lang:      args.Lang,
+			Offset:    args.Offset,
 			expandArg: expandArg{Expand: args.Expand},
 		})
 
@@ -210,7 +218,8 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 			},
-			Within: args.Within,
+			Within:       args.Within,
+			ExcludeTests: args.ExcludeTests,
 		})
 
 	case "callees":
@@ -226,6 +235,19 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
+	case "implementations":
+		name := args.Name
+		if name == "" {
+			name = args.Query
+		}
+		return s.findImplementations(ctx, req, implementationArgs{relationArgs: relationArgs{
+			Name:             name,
+			Path:             args.Path,
+			lineArg:          lineArg{Line: args.Line},
+			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
+			pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
+		}})
+
 	case "references", "refs":
 		name := args.Name
 		if name == "" {
@@ -239,14 +261,15 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 			},
-			Within: args.Within,
+			Within:       args.Within,
+			ExcludeTests: args.ExcludeTests,
 		})
 
 	case "impact":
 		if s.deps.Graph == nil {
-			return failWith("unsupported",
-				"Resolve the project graph first with 'graphlume resolve' to enable impact analysis.",
-				"impact requires resolved graph")
+			return s.guide(ctx, req, 0, "unresolved",
+				"The project graph is not resolved, so impact cannot be answered yet.",
+				"Resolve the project graph first with 'graphlume resolve' to enable impact analysis.")
 		}
 		name := args.Name
 		if name == "" {
@@ -276,6 +299,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		return s.impactAnalysis(ctx, req, impactArgs{
 			Symbol:            name,
 			Path:              args.Path,
+			ExcludeTests:      args.ExcludeTests,
 			lineArg:           lineArg{Line: args.Line},
 			MinConfidence:     args.MinConfidence,
 			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
@@ -284,9 +308,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 
 	case "tests":
 		if s.deps.Graph == nil {
-			return failWith("unsupported",
-				"Resolve the project graph first with 'graphlume resolve' to enable test discovery.",
-				"tests requires resolved graph")
+			return s.guide(ctx, req, 0, "unresolved",
+				"The project graph is not resolved, so tests cannot be answered yet.",
+				"Resolve the project graph first with 'graphlume resolve' to enable test discovery.")
 		}
 		name := args.Name
 		if name == "" {
@@ -307,7 +331,21 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			MaxDepth: args.MaxDepth,
 		})
 
-	case "diff":
+	case "changes":
+		// name is the base revision and query the head, the way handoff takes
+		// its base in name.
+		if strings.TrimSpace(args.Name) == "" {
+			return frontdoorNeeds(action, "name must not be empty", "Pass name: the revision the change starts from, e.g. 'main'; query is the revision it ends at (default HEAD, or WORKTREE or STAGED)")
+		}
+		return s.analyzeChange(ctx, req, changeArgs{
+			Base:          args.Name,
+			Head:          args.Query,
+			MinConfidence: args.MinConfidence,
+			Kind:          args.Kind,
+			pageArg:       pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
+		})
+
+	case "diff", "compress_diff":
 		return s.minimizeDiff(ctx, req, minimizeDiffArgs{
 			Diff: args.Diff,
 		})
@@ -330,16 +368,16 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Path: args.Path,
 		})
 
-	case "skeleton":
+	case "skeleton": // the old name of outline
 		return s.runSkeleton(ctx, req, skeletonArgs{
 			Path: args.Path,
 		})
 
 	case "handoff":
 		if s.deps.Graph == nil {
-			return failWith("unsupported",
-				"Resolve the project graph first with 'graphlume resolve' to enable the handoff capsule.",
-				"handoff requires resolved graph")
+			return s.guide(ctx, req, 0, "unresolved",
+				"The project graph is not resolved, so handoff cannot be answered yet.",
+				"Resolve the project graph first with 'graphlume resolve' to enable the handoff capsule.")
 		}
 		return s.buildHandoff(ctx, req, handoffArgs{
 			Base:   args.Name,
@@ -477,6 +515,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Kinds:            kinds,
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 		})
+
+	case "batch":
+		return s.runBatch(ctx, req, args)
 
 	case "mentions", "find_mentions", "doc_mentions":
 		name := args.Name

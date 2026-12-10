@@ -365,6 +365,7 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 
 	if !opts.SkipGraph {
 		res, err := deps.Graph.Traverse(ctx, graph.Query{
+			Deadline:       graph.SoftDeadline(ctx),
 			Roots:          []int64{tgt.SymbolID},
 			Kinds:          graphKinds,
 			MinConfidence:  opts.MinConfidence,
@@ -799,6 +800,7 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, idx *capability.
 		}
 
 		res, err := deps.Graph.Traverse(ctx, graph.Query{
+			Deadline:       graph.SoftDeadline(ctx),
 			Roots:          []int64{d.sym.ID},
 			Kinds:          graphKinds,
 			MinConfidence:  opts.MinConfidence,

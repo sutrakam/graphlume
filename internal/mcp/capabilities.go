@@ -76,6 +76,8 @@ type impactArgs struct {
 	PlannedSymbols []string `json:"planned_symbols,omitempty" jsonschema:"With mode dry_run: the symbols the edit will change, by name or qualified name."`
 	PlannedFiles   []string `json:"planned_files,omitempty" jsonschema:"With mode dry_run: files the edit will change, relative to the project root."`
 
+	ExcludeTests bool `json:"exclude_tests,omitempty" jsonschema:"Leave out direct and indirect callers whose own file is a test file. The risk score and the tests list are still judged on the whole walk."`
+
 	Enumerate bool `json:"enumerate,omitempty" jsonschema:"List every direct site of the symbol at every confidence, in three buckets: compiler_proven (exact), review_required (high, medium) and low_confidence (low, never dropped), with a count per bucket. Paged by limit and offset."`
 
 	hubDegreeLimitArg
@@ -94,6 +96,13 @@ func targetQuery(tool, symbol, path string, line int) symbolQuery {
 func paginate(resp *Response, page *Page, items []Item) {
 	page.Total = len(items)
 	resp.Page = page
+	// A cursor continues after a row, not at a number: when rows came or went
+	// ahead of it the answer resumes after the row, wherever it is now.
+	if c := page.cursor; c != nil && c.Anchor != 0 {
+		if at, ok := relocate(items, c.Anchor, page.Offset-1); ok {
+			page.Offset, page.anchorOK = at+1, true
+		}
+	}
 	resp.Items = items[min(page.Offset, len(items)):]
 }
 
@@ -395,6 +404,10 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	if err != nil {
 		return failFrom(err, "%v", err)
 	}
+	if args.Enumerate && args.ExcludeTests {
+		return failWith("invalid_argument", "Drop exclude_tests, or drop enumerate.",
+			"enumerate lists every direct site, test files included")
+	}
 	if args.Enumerate && (args.MinConfidence != "" || args.HubDegreeLimit != 0) {
 		return failWith("invalid_argument",
 			"Drop min_confidence and hub_degree_limit, or drop enumerate.",
@@ -428,6 +441,21 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 		return failFrom(err, "impact analysis: %v", err)
 	}
 
+	excludedTests := 0
+	if args.ExcludeTests {
+		keep := func(in []impact.Impacted) []impact.Impacted {
+			var out []impact.Impacted
+			for _, d := range in {
+				if capability.IsTestPath(d.FilePath) {
+					excludedTests++
+					continue
+				}
+				out = append(out, d)
+			}
+			return out
+		}
+		rep.Direct, rep.Indirect = keep(rep.Direct), keep(rep.Indirect)
+	}
 	items, reach := impactItems(rep)
 
 	// The gate goes ahead of the risk breakdown, the factors and the unknowns.
@@ -454,11 +482,17 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	paginate(resp, page, items)
 	s.applyCoverage(resp, cov, "impact")
 
+	s.setEpistemic(ctx, resp, runID, []string{rep.Target.Name})
+
 	// What the dispatch rows mean, and what was folded into a stronger claim.
 	// Both are stated once per response rather than once per row: the per-row
 	// claim is on the item's own Why, and repeating the section's meaning 40
 	// times would spend the budget the items need.
 	resp.Notes = append(resp.Notes, reach.notes(rep)...)
+	if args.ExcludeTests {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"exclude_tests left out %d caller(s) defined in test files; the risk score above was computed before that.", excludedTests))
+	}
 	if sites := directSites(rep); sites > len(rep.Direct) {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d direct counts the SYMBOLS that call the target; they make %d call site(s) between them. "+

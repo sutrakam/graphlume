@@ -31,7 +31,7 @@ import (
 
 type changeArgs struct {
 	Base string `json:"base" jsonschema:"The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'."`
-	Head string `json:"head,omitempty" jsonschema:"The revision the change ends at. Default 'HEAD'."`
+	Head string `json:"head,omitempty" jsonschema:"The revision the change ends at. Default 'HEAD'. WORKTREE: also what is edited and not yet committed. STAGED: also what is staged."`
 
 	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to follow: exact, high, medium or low. Default medium. Use 'high' when the result will gate a merge."`
 
@@ -96,13 +96,32 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			"changes compares two git revisions. To ask about one symbol instead, call impact.")
 	}
 
-	rep, err := s.diffs.analyze(ctx, s.headRepo, fmt.Sprintf("%d|%s", runID, minConf), base, head, func(ctx context.Context) (impact.DiffReport, error) {
+	// WORKTREE and STAGED end the range at the working tree or the index
+	// instead of a commit. The index is compared with HEAD, which is where
+	// uncommitted edits start from, and the edited files join the committed
+	// range's. Their answer depends on files git does not hash, so it is not
+	// cached.
+	var source impact.ChangeSource = s.headRepo
+	scope, headRev := fmt.Sprintf("%d|%s", runID, minConf), head
+	cache := s.diffs.analyze
+	worktreeMode := ""
+	switch strings.ToUpper(head) {
+	case "WORKTREE", "STAGED":
+		worktreeMode = strings.ToUpper(head)
+		source = worktreeSource{repo: s.headRepo, staged: worktreeMode == "STAGED"}
+		headRev = "HEAD"
+		cache = func(ctx context.Context, _ *acquiregit.Repo, _, _, _ string,
+			run func(context.Context) (impact.DiffReport, error)) (impact.DiffReport, error) {
+			return run(ctx)
+		}
+	}
+	rep, err := cache(ctx, s.headRepo, scope, base, headRev, func(ctx context.Context) (impact.DiffReport, error) {
 		return impact.AnalyzeDiff(ctx, s.capDeps, runID, impact.DiffRequest{
-			Changes:   s.headRepo,
-			BaseRev:   base,
-			HeadRev:   head,
-			Runs:      s.deps.Registry,
+			Changes:   source,
 			Revisions: s.headRepo,
+			BaseRev:   base,
+			HeadRev:   headRev,
+			Runs:      s.deps.Registry,
 			IndexRoot: resolvedRoot(s.deps.Config.RepoRoot),
 			Options:   impact.Options{MinConfidence: minConf},
 		})
@@ -206,6 +225,25 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 	// arrives as an unbound_references_to_name unknown below.
 	cov := s.coverageFor(ctx, runID, "", "", capability.TargetBinding{}, "what the change reaches")
 	s.applyCoverage(resp, cov, "change analysis")
+	if worktreeMode != "" {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"head=%s includes files edited since HEAD. Which symbols they hold is read from the index, so "+
+				"a symbol added or moved in those edits is not seen until the index catches up.", worktreeMode))
+	}
+	if worktreeMode != "" {
+		// Distinct non-test callers reached, compared with the session's
+		// previous worktree check. Committed ranges are not a trend.
+		reached := map[string]bool{}
+		for _, im := range rep.Impacted {
+			if !im.IsTest {
+				reached[im.FQN+"\x00"+im.FilePath] = true
+			}
+		}
+		key, _ := s.usageKeyOf(req)
+		if line := s.usage.forKey(key).noteReached(int64(len(reached))); line != "" {
+			resp.Notes = append(resp.Notes, line)
+		}
+	}
 	if !rep.RevisionMatchesRange && rep.IndexedRevision != "" {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"The index was built at %.12s, which is not the head of this range. Symbols added or moved "+
@@ -327,4 +365,57 @@ func (c *diffCache) analyze(ctx context.Context, repo *acquiregit.Repo, scope, b
 	c.mu.Unlock()
 	close(e.done)
 	return e.rep, e.err
+}
+
+// worktreeSource is a ChangeSource whose range ends at the working tree or the
+// index: the commits from the base to HEAD, plus the files git reports as
+// edited since HEAD. A file edited on top of a committed change keeps the
+// committed change's kind; a file deleted on disk is a deletion; an untracked
+// file counts as added in the working tree and is absent from STAGED.
+type worktreeSource struct {
+	repo   *acquiregit.Repo
+	staged bool
+}
+
+func (w worktreeSource) ChangedSince(ctx context.Context, from, _ string) ([]acquiregit.Change, error) {
+	out, err := w.repo.ChangedSince(ctx, from, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	st, err := w.repo.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	at := make(map[string]int, len(out))
+	for i, c := range out {
+		at[c.Path] = i
+	}
+	add := func(p string, kind acquiregit.ChangeKind) {
+		if i, ok := at[p]; ok {
+			if kind == acquiregit.ChangeDeleted {
+				out[i].Kind = kind
+			}
+			return
+		}
+		at[p] = len(out)
+		out = append(out, acquiregit.Change{Path: p, Kind: kind})
+	}
+	for _, p := range st.Staged {
+		add(p, acquiregit.ChangeModified)
+	}
+	if !w.staged {
+		for _, p := range st.Modified {
+			add(p, acquiregit.ChangeModified)
+		}
+		for _, p := range st.Untracked {
+			add(p, acquiregit.ChangeAdded)
+		}
+	}
+	for _, p := range st.Deleted {
+		if !w.staged {
+			add(p, acquiregit.ChangeDeleted)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
 }

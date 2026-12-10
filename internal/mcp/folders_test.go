@@ -228,7 +228,7 @@ func TestStructurePagesAndSaysSo(t *testing.T) {
 	if len(first.Folders) != 1 || !first.Truncated || first.NextOffset == nil || first.Total != 3 {
 		t.Fatalf("page 1 = %+v", first)
 	}
-	if !strings.Contains(text, "next page at offset") {
+	if !strings.Contains(text, "next_cursor: ") {
 		t.Errorf("the text does not say there is more:\n%s", text)
 	}
 	second, _, _ := structureCall(t, fs, map[string]any{"limit": 5, "offset": *first.NextOffset, "owners": false})
@@ -280,5 +280,60 @@ func TestCleanFolderNormalisesPaths(t *testing.T) {
 	}
 	if _, ok := cleanFolder("../x"); ok {
 		t.Error("a path above the root was accepted")
+	}
+}
+
+// TestStructureStructuredCapped: structure trims its folder and edge lists to
+// the structured cap and says it did.
+func TestStructureStructuredCapped(t *testing.T) {
+	full, _, _ := structureCall(t, newFullServer(t, seedFolders), map[string]any{"owners": false})
+	raw, _ := json.Marshal(full)
+	capped, text, isErr := structureCall(t, newFullServer(t, seedFolders, withStructuredCap(len(raw)-1)), map[string]any{"owners": false})
+	if isErr {
+		t.Fatalf("structure: %s", text)
+	}
+	if !capped.Truncated {
+		t.Error("Truncated = false under a cap smaller than the answer")
+	}
+	if len(capped.Edges)+len(capped.Folders) >= len(full.Edges)+len(full.Folders) {
+		t.Errorf("nothing was trimmed: %d+%d rows against %d+%d", len(capped.Folders), len(capped.Edges), len(full.Folders), len(full.Edges))
+	}
+}
+
+// TestPagingFieldConsistent: structure pages with next_cursor like every other
+// paged tool, takes it back as cursor, and still reports the deprecated
+// next_offset beside it.
+func TestPagingFieldConsistent(t *testing.T) {
+	fs := newFullServer(t, seedFolders)
+	first, text, isErr := structureCall(t, fs, map[string]any{"owners": false, "limit": 1})
+	if isErr {
+		t.Fatalf("structure: %s", text)
+	}
+	if first.NextCursor == "" {
+		t.Fatalf("a page with folders after it carries no next_cursor: %+v", first)
+	}
+	if first.NextOffset == nil || *first.NextOffset != 1 {
+		t.Errorf("next_offset = %v, want the deprecated alias 1", first.NextOffset)
+	}
+	if !strings.Contains(text, "next_cursor: "+first.NextCursor) {
+		t.Errorf("text does not name the cursor:\n%s", text)
+	}
+	byCursor, text, isErr := structureCall(t, fs, map[string]any{"owners": false, "limit": 1, "cursor": first.NextCursor})
+	if isErr {
+		t.Fatalf("cursor page: %s", text)
+	}
+	byOffset, _, _ := structureCall(t, fs, map[string]any{"owners": false, "limit": 1, "offset": 1})
+	if len(byCursor.Folders) != 1 || len(byOffset.Folders) != 1 || byCursor.Folders[0].Path != byOffset.Folders[0].Path {
+		t.Errorf("cursor page %+v differs from the offset page %+v", byCursor.Folders, byOffset.Folders)
+	}
+	// A cursor continues its own question only.
+	_, text, isErr = structureCall(t, fs, map[string]any{"owners": false, "limit": 1, "depth": 2, "cursor": first.NextCursor})
+	if !isErr || !strings.Contains(text, "invalid_cursor") {
+		t.Errorf("a cursor from another question was not refused:\n%s", text)
+	}
+	// The alias and the cursor agree on the last page: neither is present.
+	last, _, _ := structureCall(t, fs, map[string]any{"owners": false, "limit": 500})
+	if last.NextCursor != "" || last.NextOffset != nil {
+		t.Errorf("last page carries next_cursor=%q next_offset=%v", last.NextCursor, last.NextOffset)
 	}
 }

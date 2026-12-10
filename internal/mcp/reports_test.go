@@ -80,7 +80,8 @@ func withReports(r ReportRunner) fullOption { return func(d *Deps) { d.Reports =
 
 func withRepoRoot(root string) fullOption { return func(d *Deps) { d.Config.RepoRoot = root } }
 
-func reportResult(t *testing.T, fs fullServer, tool string, args map[string]any) (map[string]any, string, bool) {
+// reportEnvelope is the whole structured answer of a report tool.
+func reportEnvelope(t *testing.T, fs fullServer, tool string, args map[string]any) (map[string]any, string, bool) {
 	t.Helper()
 	res := callTool(t, fs.sess, tool, args)
 	var out map[string]any
@@ -89,6 +90,70 @@ func reportResult(t *testing.T, fs fullServer, tool string, args map[string]any)
 		_ = json.Unmarshal(raw, &out)
 	}
 	return out, resultText(res), res.IsError
+}
+
+// reportResult is the command's own report, taken out of the envelope.
+func reportResult(t *testing.T, fs fullServer, tool string, args map[string]any) (map[string]any, string, bool) {
+	t.Helper()
+	env, text, isErr := reportEnvelope(t, fs, tool, args)
+	if env == nil {
+		return nil, text, isErr
+	}
+	wrap, _ := env["report"].(map[string]any)
+	inner, _ := wrap["evidence"].(map[string]any)
+	return inner, text, isErr
+}
+
+func withStructuredCap(n int) fullOption { return func(d *Deps) { d.MaxStructuredBytes = n } }
+
+// TestReportsUseEnvelope: every report answers in the common envelope, the
+// command's own JSON under "report.evidence".
+func TestReportsUseEnvelope(t *testing.T) {
+	f := &fakeReports{out: map[string]ReportOutput{
+		"policy check|json": {Stdout: []byte(`{"errors":0,"passed":true}`)},
+	}}
+	fs := newFullServer(t, seedChain, withReports(f))
+	env, _, isErr := reportEnvelope(t, fs, "policy", map[string]any{})
+	if isErr {
+		t.Fatal("policy failed")
+	}
+	if s, _ := env["summary"].(string); s == "" {
+		t.Errorf("no summary: %v", env)
+	}
+	if v, _ := env["verdict"].(map[string]any); v == nil || v["status"] == nil || v["next_step"] == nil {
+		t.Errorf("no verdict: %v", env["verdict"])
+	}
+	if p, _ := env["page"].(map[string]any); p == nil || p["total"] == nil {
+		t.Errorf("no page: %v", env["page"])
+	}
+	if r, _ := env["report"].(map[string]any)["evidence"].(map[string]any); r == nil || r["passed"] != true {
+		t.Errorf("report = %v, want the command's JSON", env["report"])
+	}
+}
+
+// TestReportStructuredCapped: a report whose JSON is over the structured cap
+// is not carried whole; the answer says so and the text still reads.
+func TestReportStructuredCapped(t *testing.T) {
+	big := `{"violations":["` + strings.Repeat("x", 300<<10) + `"]}`
+	f := &fakeReports{out: map[string]ReportOutput{"policy check|json": {Stdout: []byte(big)}}}
+	fs := newFullServer(t, seedChain, withReports(f))
+	env, text, isErr := reportEnvelope(t, fs, "policy", map[string]any{})
+	if isErr {
+		t.Fatalf("a large report is a capped answer, not a failure:\n%s", text)
+	}
+	if env["report"] != nil || env["truncated"] != true {
+		t.Fatalf("report=%v truncated=%v, want the report withheld and truncated", env["report"] != nil, env["truncated"])
+	}
+	if r, _ := env["truncated_reason"].(string); !strings.Contains(r, "256 KiB") {
+		t.Errorf("truncated_reason = %q, want it to name the 256 KiB cap", r)
+	}
+	// A smaller report is carried whole under a cap that fits it.
+	small := &fakeReports{out: map[string]ReportOutput{"policy check|json": {Stdout: []byte(`{"passed":true}`)}}}
+	fs2 := newFullServer(t, seedChain, withReports(small), withStructuredCap(10))
+	env2, _, _ := reportEnvelope(t, fs2, "policy", map[string]any{})
+	if env2["report"] != nil || env2["truncated"] != true {
+		t.Errorf("a configured cap of 10 bytes did not apply: %v", env2)
+	}
 }
 
 func TestReportToolsAreAbsentWithoutARunner(t *testing.T) {

@@ -163,7 +163,8 @@ func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args
 	}
 
 	filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: []string{string(model.EdgeCalls)}}
-	edges, total, err := s.deps.Registry.EdgePage(ctx, sel.RunID, sel.Target.ID, false, page.Limit, page.Offset, filter)
+	limit, offset := page.window()
+	edges, total, err := s.deps.Registry.EdgePage(ctx, sel.RunID, sel.Target.ID, false, limit, offset, filter)
 	if err != nil {
 		return failFrom(err, "relationship lookup failed: %v", err)
 	}
@@ -177,6 +178,7 @@ func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args
 		Items: outgoingItems(edges),
 		Page:  page,
 	}
+	resp.Items = page.takeAnchor(resp.Items)
 	s.gate(ctx, resp, sel, "callee lookup", aboutCallees)
 	// The gap here has a different shape from callers', so it gets its
 	// own sentence: a call into a library has no definition in this index and
@@ -249,13 +251,14 @@ func (s *Server) findImplementations(ctx context.Context, req *sdk.CallToolReque
 	// They are not the direct ones alone, which would let a base class with a hundred
 	// descendants answer "4 implementing it" for the four that name it.
 	filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: hierarchyKinds}
-	up, upTotal, err := s.deps.Registry.EdgePage(ctx, sel.RunID, target.ID, false, page.Limit, page.Offset, filter)
+	limit, offset := page.window()
+	up, upTotal, err := s.deps.Registry.EdgePage(ctx, sel.RunID, target.ID, false, limit, offset, filter)
 	if err != nil {
 		return failFrom(err, "relationship lookup failed: %v", err)
 	}
 	// Asked for even when the page is already full of supertypes, with a
 	// limit of one, because the counts come back with it.
-	downLimit, downOffset := page.Limit-len(up), max(page.Offset-upTotal, 0)
+	downLimit, downOffset := limit-len(up), max(offset-upTotal, 0)
 	fetchOnlyCounts := downLimit <= 0
 	if fetchOnlyCounts {
 		downLimit = 1
@@ -292,6 +295,7 @@ func (s *Server) findImplementations(ctx context.Context, req *sdk.CallToolReque
 		resp.Items = append(resp.Items, subtypeItem(e, target.Name))
 		proven = proven || e.Confidence == string(model.ConfidenceExact)
 	}
+	resp.Items = page.takeAnchor(resp.Items)
 
 	cov := s.coverageFor(ctx, sel.RunID, target.Language, target.FilePath, capability.TargetBinding{}, aboutHierarchy)
 	cov.requireHierarchy()

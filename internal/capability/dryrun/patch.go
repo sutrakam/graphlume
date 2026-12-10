@@ -71,6 +71,33 @@ func AnalyzePatch(
 	path string,
 	newContent string,
 ) (*Report, error) {
+	return analyzePatch(ctx, reg, g, runID, path, newContent)
+}
+
+// patchSource is the part of the registry a dry run reads. It is read per
+// patched file, never per run: a run holds every symbol of the repository.
+type patchSource interface {
+	DefinitionsInFiles(ctx context.Context, runID int64, paths []string) (map[string]*registry.FileDefinitions, error)
+	SymbolsByIDs(ctx context.Context, runID int64, ids []int64) (map[int64]registry.SymbolHit, error)
+	FileContent(ctx context.Context, runID int64, path string) (string, error)
+}
+
+// pendingCallers are the callers found for one changed or deleted symbol,
+// resolved to names and paths together with all the others.
+type pendingCallers struct {
+	sym     model.Symbol
+	reason  string
+	callers []graph.Neighbour
+}
+
+func analyzePatch(
+	ctx context.Context,
+	reg patchSource,
+	g *graph.Graph,
+	runID int64,
+	path string,
+	newContent string,
+) (*Report, error) {
 	normPath := strings.TrimPrefix(path, "./")
 	parser := parse.NewRegistry().ForFile(normPath)
 	if parser == nil {
@@ -104,34 +131,19 @@ func AnalyzePatch(
 		newSymsByName[s.Name] = s
 	}
 
-	files, err := reg.Files(ctx, runID)
+	defs, err := reg.DefinitionsInFiles(ctx, runID, []string{normPath})
 	if err != nil {
-		return nil, fmt.Errorf("read files: %w", err)
+		return nil, fmt.Errorf("read definitions: %w", err)
 	}
-	fileMap := make(map[int64]string, len(files))
-	var existingFileID int64 = -1
-	for _, f := range files {
-		fileMap[f.ID] = f.Path
-		if f.Path == normPath {
-			existingFileID = f.ID
-		}
-	}
-
-	allSyms, err := reg.Symbols(ctx, runID)
-	if err != nil {
-		return nil, fmt.Errorf("read symbols: %w", err)
-	}
-	symByID := make(map[int64]model.Symbol, len(allSyms))
 	var existingSyms []model.Symbol
-	for _, s := range allSyms {
-		symByID[s.ID] = s
-		if s.FileID == existingFileID {
-			existingSyms = append(existingSyms, s)
-		}
+	existingFile := false
+	if fd := defs[normPath]; fd != nil {
+		existingFile = true
+		existingSyms = fd.Symbols
 	}
 
 	var oldLines []string
-	if existingFileID >= 0 {
+	if existingFile {
 		if old, err := reg.FileContent(ctx, runID, normPath); err == nil {
 			oldLines = strings.Split(old, "\n")
 		}
@@ -140,7 +152,7 @@ func AnalyzePatch(
 	var diffs []SymbolDiff
 	var impactedCallers []CallerImpact
 	var incomplete string
-	visitedCallers := make(map[string]bool)
+	var pending []pendingCallers
 
 	// Check existing symbols against new AST
 	for _, oldSym := range existingSyms {
@@ -158,29 +170,11 @@ func AnalyzePatch(
 				OldSignature: oldSym.Signature,
 				Line:         oldSym.Range.Start.Line,
 			})
-			// Query callers of deleted symbol
 			callers, cerr := callersOf(ctx, g, oldSym.ID, &incomplete)
 			if cerr != nil {
 				return nil, fmt.Errorf("dryrun: callers of %s: %w", oldSym.FQN, cerr)
 			}
-			for _, n := range callers {
-				cSym, ok := symByID[n.SymbolID]
-				if ok {
-					cPath := fileMap[cSym.FileID]
-					key := fmt.Sprintf("%s:%d->%s", cPath, cSym.Range.Start.Line, oldSym.FQN)
-					if !visitedCallers[key] {
-						visitedCallers[key] = true
-						impactedCallers = append(impactedCallers, CallerImpact{
-							CallerName: cSym.Name,
-							CallerPath: cPath,
-							CallerLine: cSym.Range.Start.Line,
-							TargetName: oldSym.Name,
-							TargetFQN:  oldSym.FQN,
-							Reason:     "symbol deleted in proposed edit",
-						})
-					}
-				}
-			}
+			pending = append(pending, pendingCallers{oldSym, "symbol deleted in proposed edit", callers})
 		} else {
 			newSig := newSignatures[newSym.Name]
 			if newSig == "" && newSym.FQN != "" {
@@ -204,30 +198,49 @@ func AnalyzePatch(
 					NewSignature: newSig,
 					Line:         newSym.Range.Start.Line,
 				})
-				// Query callers of modified signature
 				callers, cerr := callersOf(ctx, g, oldSym.ID, &incomplete)
 				if cerr != nil {
 					return nil, fmt.Errorf("dryrun: callers of %s: %w", oldSym.FQN, cerr)
 				}
-				for _, n := range callers {
-					cSym, ok := symByID[n.SymbolID]
-					if ok {
-						cPath := fileMap[cSym.FileID]
-						key := fmt.Sprintf("%s:%d->%s", cPath, cSym.Range.Start.Line, oldSym.FQN)
-						if !visitedCallers[key] {
-							visitedCallers[key] = true
-							impactedCallers = append(impactedCallers, CallerImpact{
-								CallerName: cSym.Name,
-								CallerPath: cPath,
-								CallerLine: cSym.Range.Start.Line,
-								TargetName: oldSym.Name,
-								TargetFQN:  oldSym.FQN,
-								Reason:     reason,
-							})
-						}
-					}
-				}
+				pending = append(pending, pendingCallers{oldSym, reason, callers})
 			}
+		}
+	}
+
+	// One batched read names every caller of every changed symbol.
+	var ids []int64
+	for _, p := range pending {
+		for _, n := range p.callers {
+			ids = append(ids, n.SymbolID)
+		}
+	}
+	var hits map[int64]registry.SymbolHit
+	if len(ids) > 0 {
+		if hits, err = reg.SymbolsByIDs(ctx, runID, ids); err != nil {
+			return nil, fmt.Errorf("dryrun: read callers: %w", err)
+		}
+	}
+	visitedCallers := make(map[string]bool)
+	for _, p := range pending {
+		for _, n := range p.callers {
+			h, ok := hits[n.SymbolID]
+			// A file's synthetic top-level caller is not a named caller.
+			if !ok || h.Kind == string(model.KindFile) {
+				continue
+			}
+			key := fmt.Sprintf("%s:%d->%s", h.FilePath, h.StartLine, p.sym.FQN)
+			if visitedCallers[key] {
+				continue
+			}
+			visitedCallers[key] = true
+			impactedCallers = append(impactedCallers, CallerImpact{
+				CallerName: h.Name,
+				CallerPath: h.FilePath,
+				CallerLine: h.StartLine,
+				TargetName: p.sym.Name,
+				TargetFQN:  p.sym.FQN,
+				Reason:     p.reason,
+			})
 		}
 	}
 
