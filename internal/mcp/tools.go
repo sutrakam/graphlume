@@ -393,7 +393,7 @@ func toolDescriptions() map[string]string {
 			"relationship the index could not bind is not counted, so a folder that shows no inbound calls may still " +
 			"have callers.",
 
-		"overview": "Call this FIRST, before any other GraphLume tool. Reports what the " +
+		"overview": "Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. Reports what the " +
 			"project is, how much of it is indexed, which languages it uses, and how much of the " +
 			"code GraphLume could resolve. The resolution figure is the important one: it tells you " +
 			"whether relationship answers for this repo are trustworthy or mostly inferred. Do not " +

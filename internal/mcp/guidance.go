@@ -58,6 +58,9 @@ func instructionsFor(allowed map[string]bool) string {
 	case has("definition"):
 		first = append(first, "look up one thing with definition")
 	}
+	if has("overview") {
+		first = append(first, "use overview only to orient in a repository you do not know")
+	}
 	if has("callers") {
 		first = append(first, "use callers before changing a signature")
 	}
