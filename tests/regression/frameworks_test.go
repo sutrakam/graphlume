@@ -48,6 +48,14 @@ var frameworkFixtures = map[api.Framework]frameworkFixture{
 	api.FrameworkGraphQL:       {"src/resolvers.js", "const resolvers = {\n  Query: {\n    orders: (parent, args, ctx) => ctx.db.orders(),\n  },\n};\n"},
 	api.FrameworkWebSocket:     {"app/ws.py", "@router.websocket(\"/ws/tasks/{task_id}\")\nasync def task_updates(websocket: WebSocket, task_id: int):\n    await websocket.accept()\n"},
 	api.FrameworkMCP:           {"server/tools.py", "mcp = FastMCP(\"ops\")\n\n@mcp.tool()\ndef restart_service(name: str) -> str:\n    return do_restart(name)\n"},
+	api.FrameworkASPNetMVC:     {"Controllers/OrdersController.cs", "using Microsoft.AspNetCore.Mvc;\n\n[ApiController]\n[Route(\"api/[controller]\")]\npublic class OrdersController : ControllerBase\n{\n    [HttpGet(\"{id}\")]\n    public IActionResult Get(int id) => Ok();\n}\n"},
+	api.FrameworkRails:         {"config/routes.rb", "Rails.application.routes.draw do\n  get '/health', to: 'health#show'\nend\n"},
+	api.FrameworkLaravel:       {"routes/web.php", "<?php\n\nuse Illuminate\\Support\\Facades\\Route;\n\nRoute::get('/users', [UserController::class, 'index']);\n"},
+	api.FrameworkSymfony:       {"src/Controller/ProductController.php", "<?php\n\nnamespace App\\Controller;\n\nclass ProductController extends AbstractController\n{\n    #[Route('/products', name: 'list', methods: ['GET'])]\n    public function list(): Response {}\n}\n"},
+	api.FrameworkPhoenix:       {"lib/my_app_web/router.ex", "defmodule MyAppWeb.Router do\n  use MyAppWeb, :router\n\n  scope \"/api\", MyAppWeb do\n    post \"/login\", SessionController, :create\n  end\nend\n"},
+	api.FrameworkNodeHTTP:      {"server.js", "import http from 'node:http';\nhttp.createServer((req, res) => {\n  if (req.method === 'GET' && req.url === '/health') { res.end('ok'); }\n});\n"},
+	api.FrameworkHono:          {"app.ts", "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/ping', (c) => c.text('pong'));\n"},
+	api.FrameworkExpo:          {"app/users/[id]+api.ts", "export async function GET(request: Request) { return Response.json({}); }\n"},
 }
 
 var discoveryClaim = regexp.MustCompile(`Discovery covers ([a-z0-9, -]+)\.`)
