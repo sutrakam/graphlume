@@ -9,6 +9,7 @@ package openapi
 
 import (
 	"errors"
+	"fmt"
 	"path"
 	"sort"
 	"strings"
@@ -65,7 +66,14 @@ func IsSpecFile(p string) bool {
 // path then verb. A document that is not an OpenAPI or Swagger description
 // (no top-level "openapi" or "swagger" key) is an error, so a stray file named
 // openapi.json that holds something else yields no routes.
-func Parse(data []byte) ([]Operation, error) {
+func Parse(data []byte) (ops []Operation, err error) {
+	// yaml.v3 can panic on malformed input; a hostile or truncated spec in a
+	// repository must not take the indexer down.
+	defer func() {
+		if r := recover(); r != nil {
+			ops, err = nil, fmt.Errorf("openapi: malformed spec: %v", r)
+		}
+	}()
 	if len(data) > MaxBytes {
 		return nil, errors.New("openapi: spec too large")
 	}
@@ -103,9 +111,6 @@ func Parse(data []byte) ([]Operation, error) {
 				op.OperationID = id.Value
 			}
 			out = append(out, op)
-			if len(out) >= MaxOperations {
-				return out, nil
-			}
 		}
 	}
 	sort.SliceStable(out, func(a, b int) bool {
@@ -114,6 +119,11 @@ func Parse(data []byte) ([]Operation, error) {
 		}
 		return out[a].Method < out[b].Method
 	})
+	// Cap after sorting so the survivors are the first by path and verb, not
+	// by file order.
+	if len(out) > MaxOperations {
+		out = out[:MaxOperations]
+	}
 	return out, nil
 }
 

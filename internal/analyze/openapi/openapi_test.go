@@ -1,6 +1,10 @@
 package openapi
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 const specYAML = `openapi: 3.0.0
 paths:
@@ -58,5 +62,26 @@ func TestOperationIDBindsClientToHandler(t *testing.T) {
 	}
 	if got[1].OperationID != "getUser" || got[1].Client.ID != "c1" || got[1].Handler.ID != "h1" {
 		t.Errorf("second = %+v", got[1])
+	}
+}
+
+func TestParseCapKeepsSortedOrder(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("openapi: 3.0.0\npaths:\n")
+	for i := MaxOperations + 5; i >= 0; i-- {
+		fmt.Fprintf(&b, "  /p%06d:\n    get:\n      operationId: o%d\n", i, i)
+	}
+	ops, err := Parse([]byte(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) != MaxOperations || ops[0].Path != "/p000000" || ops[len(ops)-1].Path != fmt.Sprintf("/p%06d", MaxOperations-1) {
+		t.Fatalf("cap not applied after sort: %d %s", len(ops), ops[0].Path)
+	}
+}
+
+func TestParseNoPanicOnHostileInput(t *testing.T) {
+	for _, in := range []string{"openapi: [", "&a [*a]", "{\"openapi\": \"3\", \"paths\": {\"/x\": {\"get\": *x}}", "\x00\xff{"} {
+		_, _ = Parse([]byte(in))
 	}
 }
