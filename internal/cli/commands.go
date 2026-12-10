@@ -1418,6 +1418,9 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 		checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)
 	}
 	checks = append(checks, gitHooksDoctorChecks(cfg.RepoRoot)...)
+	if note := indexer.HostPlatformProofNote(); note != "" {
+		checks = append(checks, check{Name: "compiler proof", Status: "ok", Detail: note})
+	}
 
 	// Index presence.
 	var prec *precisionReport
