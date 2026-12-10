@@ -215,7 +215,7 @@ Locate a symbol's definition by name. Faster and more precise than searching whe
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `name` | string | yes | Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring. |
+| `name` | string | no | Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring. Omit it and pass within and/or kind to list the definitions there, paged. |
 | `kind` | string | no | Optional filter: class, interface, function, method, field, constant, type_alias. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
