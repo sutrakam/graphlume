@@ -302,7 +302,8 @@ type Page struct {
 	// response size limit included, so it can be smaller than Limit.
 	Returned int `json:"returned"`
 
-	// NextOffset is the offset that continues after these rows. Zero when this
+	// NextOffset is the offset that continues after these rows: a deprecated
+	// alias of Response.NextCursor, kept for one release. Zero when this
 	// answer reaches the end.
 	NextOffset int `json:"next_offset,omitempty"`
 

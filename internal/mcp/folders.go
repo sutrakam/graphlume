@@ -72,7 +72,8 @@ type structureArgs struct {
 	Depth             int    `json:"depth,omitempty" jsonschema:"How many folder levels below path to group by. Default 1: the folders directly inside path."`
 	IncludeSubfolders *bool  `json:"include_subfolders,omitempty" jsonschema:"Count everything below a listed folder in that folder's figures. Default true. False counts only the files directly in it."`
 	Limit             int    `json:"limit,omitempty" jsonschema:"Most folders to list. Default 200."`
-	Offset            int    `json:"offset,omitempty" jsonschema:"Folders to skip, for the next page. Use next_offset from the previous answer."`
+	Offset            int    `json:"offset,omitempty" jsonschema:"Folders to skip, for the next page. Prefer cursor."`
+	Cursor            string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
 	Top               int    `json:"top,omitempty" jsonschema:"Rollup: list the folders and files directly inside path, the heaviest N by definitions, and count the rest in one others row. Default 0: the folder view. A map level uses 36."`
 	Owners            *bool  `json:"owners,omitempty" jsonschema:"Name who has recently changed each folder, from git history. Default true. False skips reading history."`
 	minConfidenceArg
@@ -144,13 +145,17 @@ type folderReport struct {
 	Children      []rollupChild `json:"children,omitempty"`
 	Others        *rollupOthers `json:"others,omitempty"`
 	TotalChildren int           `json:"total_children,omitempty"`
-	NextOffset    *int          `json:"next_offset,omitempty"`
-	Total         int           `json:"total_folders"`
-	MinConfidence string        `json:"min_confidence"`
-	IndexRevision int64         `json:"index_revision"`
-	IndexStatus   string        `json:"index_status,omitempty"`
-	Provenance    *Provenance   `json:"provenance,omitempty"`
-	Notes         []string      `json:"notes,omitempty"`
+	// NextCursor continues a paged answer: pass it back as cursor.
+	NextCursor string `json:"next_cursor,omitempty"`
+	// NextOffset is the same position as an offset. Deprecated alias of
+	// NextCursor, kept for one release.
+	NextOffset    *int        `json:"next_offset,omitempty"`
+	Total         int         `json:"total_folders"`
+	MinConfidence string      `json:"min_confidence"`
+	IndexRevision int64       `json:"index_revision"`
+	IndexStatus   string      `json:"index_status,omitempty"`
+	Provenance    *Provenance `json:"provenance,omitempty"`
+	Notes         []string    `json:"notes,omitempty"`
 
 	// state is the index state Notes and Provenance were filled from; the
 	// text puts its notes in SYSTEM METADATA and its lead on the first line.
@@ -348,12 +353,27 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 		IndexRevision: runID,
 		IndexStatus:   status,
 	}
-	start := min(args.Offset, len(all))
+	offset := args.Offset
+	if args.Cursor != "" {
+		if args.Offset > 0 {
+			return failAs[folderReport](pageFailure(invalidCursor("pass cursor or offset, not both (got offset=%d)", args.Offset)))
+		}
+		pos, err := s.cursors.open(args.Cursor)
+		if err == nil && pos.Question != questionHash(req) {
+			err = invalidCursor("this cursor was issued for a different question; a cursor continues only the call that returned it")
+		}
+		if err != nil {
+			return failAs[folderReport](pageFailure(invalidCursor("%v", err)))
+		}
+		offset = pos.Offset
+	}
+	start := min(offset, len(all))
 	end := min(start+limit, len(all))
 	if end < len(all) {
 		rep.Truncated = true
 		next := end
 		rep.NextOffset = &next
+		rep.NextCursor = s.cursors.mint(cursorPos{Offset: next, Question: questionHash(req)})
 	}
 	page := all[start:end]
 	inPage := map[string]bool{}
@@ -743,7 +763,7 @@ func renderStructure(r *folderReport, floor model.Confidence) (summary, body str
 	var sum strings.Builder
 	fmt.Fprintf(&sum, "%d folder(s) in %s", r.Total, r.Root)
 	if r.Truncated && r.NextOffset != nil {
-		fmt.Fprintf(&sum, ", %d listed, next page at offset %d", len(r.Folders), *r.NextOffset)
+		fmt.Fprintf(&sum, ", %d listed, next_cursor: %s", len(r.Folders), r.NextCursor)
 	}
 	fmt.Fprintf(&sum, " (\".\" is the repository root). Relationships at confidence %s or better.", floor)
 
