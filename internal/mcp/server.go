@@ -405,8 +405,13 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	}
 
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
-	s := &Server{
-		sdk:            sdk.NewServer(impl, serverOptions(allowed)),
+	var s *Server
+	opts := serverOptions(allowed)
+	opts.CompletionHandler = func(ctx context.Context, req *sdk.CompleteRequest) (*sdk.CompleteResult, error) {
+		return s.completeArgument(ctx, req)
+	}
+	s = &Server{
+		sdk:            sdk.NewServer(impl, opts),
 		deps:           deps,
 		limits:         limits,
 		assembler:      assembler,
