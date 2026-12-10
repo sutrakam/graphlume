@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
@@ -44,6 +46,9 @@ type agentServerOptions struct {
 	FillDeps bool
 	// AllowEdits permits write modifications to source files on disk.
 	AllowEdits bool
+	// AuditGate receives the audit log's readiness check when the server
+	// opens it under audit.compliance; `serve` hands it to the HTTP handler.
+	AuditGate *auditGate
 	// ToolProfile narrows the tools to a subagent set (scout or analysis);
 	// see mcp.ToolProfileNames. Empty keeps the profile's tools.
 	ToolProfile string
@@ -199,10 +204,47 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		auditPath = filepath.Join(cfg.RepoRoot, auditPath)
 	}
 	if auditPath != "" {
-		w, err := auditfile.Open(auditPath, auditOptions(cfg))
+		aopts := auditOptions(cfg)
+		if key, err := auditChainKey(); err == nil {
+			aopts.ChainKey = key
+		} else {
+			g.Log().Warn("audit log: the seals of rotated files will not be signed", "error", err)
+		}
+		if (cfg.AuditSyslog != "" || cfg.AuditOTLPEndpoint != "") && download.Offline() {
+			cleanup()
+			return nil, nil, errors.New("audit.syslog and audit.otlp_endpoint send audit lines over the network, which " + download.OfflineEnv + " forbids; unset one or the other")
+		}
+		for _, mk := range []func() (auditfile.Sink, error){
+			func() (auditfile.Sink, error) {
+				if cfg.AuditSyslog == "" {
+					return nil, nil
+				}
+				return auditfile.NewSyslogSink(cfg.AuditSyslog, "graphlume")
+			},
+			func() (auditfile.Sink, error) {
+				if cfg.AuditOTLPEndpoint == "" {
+					return nil, nil
+				}
+				return auditfile.NewOTLPSink(cfg.AuditOTLPEndpoint, "graphlume")
+			},
+		} {
+			sink, err := mk()
+			if err != nil {
+				cleanup()
+				return nil, nil, fmt.Errorf("audit: %w", err)
+			}
+			if sink != nil {
+				aopts.Sinks = append(aopts.Sinks, sink)
+				closers = append(closers, func() { _ = sink.Close() })
+			}
+		}
+		w, err := auditfile.Open(auditPath, aopts)
 		if err != nil {
 			cleanup()
 			return nil, nil, err
+		}
+		if cfg.AuditCompliance && opts.AuditGate != nil {
+			opts.AuditGate.set(w.Ready)
 		}
 		// Lines go through one writer goroutine that takes the lock once per
 		// burst; closing it writes what is queued and records the drops.
@@ -255,7 +297,34 @@ func auditOptions(cfg config.Config) auditfile.Options {
 		MaxBytes:   int64(cfg.AuditMaxMB) << 20,
 		MaxBackups: cfg.AuditMaxBackups,
 		MaxAge:     time.Duration(cfg.AuditRetentionDays) * 24 * time.Hour,
+		Chain:      true,
+		Compliance: cfg.AuditCompliance,
 	}
+}
+
+// auditGate carries the audit writer's readiness check from the place that
+// opens the log to the HTTP handler, which exists later. Until the log is
+// opened under audit.compliance, Ready is nil.
+type auditGate struct {
+	mu    sync.Mutex
+	ready func() error
+}
+
+func (g *auditGate) set(f func() error) {
+	g.mu.Lock()
+	g.ready = f
+	g.mu.Unlock()
+}
+
+// Ready is nil when no compliance log is open or the log can be written.
+func (g *auditGate) Ready() error {
+	g.mu.Lock()
+	f := g.ready
+	g.mu.Unlock()
+	if f == nil {
+		return nil
+	}
+	return f()
 }
 
 // bindsReferences reports whether the index binds cross-file references for a

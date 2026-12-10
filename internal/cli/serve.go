@@ -160,7 +160,9 @@ someone other than you.`,
 			}
 
 			dbPath := g.DBPath()
+			gate := &auditGate{}
 			serverOpts := agentServerOptions{
+				AuditGate:   gate,
 				AuditPath:   auditLog,
 				CheckEdits:  checkEdits,
 				FillDeps:    true,
@@ -273,6 +275,7 @@ someone other than you.`,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
 					Stateless:    stateless,
+					AuditReady:   gate.Ready,
 				}, tokensFile)
 			}
 
@@ -326,6 +329,7 @@ someone other than you.`,
 					PathToken:     pathToken,
 					PathTokenFile: pathTokenFile,
 					Stateless:     stateless,
+					AuditReady:    gate.Ready,
 				}, g.Log(), cmd.ErrOrStderr(), tokenFrom)
 			}
 

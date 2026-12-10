@@ -604,7 +604,20 @@ type AuditUserConfig struct {
 	// RetentionDays removes rotated files rotated longer ago than this.
 	// Unset or 0 keeps them however old.
 	RetentionDays int `yaml:"retention_days,omitempty"`
+	// Compliance turns on the regulated mode: retention_days below 365 is
+	// refused, and a server answers 503 while the log cannot be written.
+	Compliance bool `yaml:"compliance,omitempty"`
+	// Syslog, "udp://host:514" or "tcp://host:6514", also sends every audit
+	// line there as an RFC 5424 message.
+	Syslog string `yaml:"syslog,omitempty"`
+	// OTLPEndpoint, an OTLP/HTTP collector such as http://host:4318, also
+	// receives every audit line as a log record.
+	OTLPEndpoint string `yaml:"otlp_endpoint,omitempty"`
 }
+
+// MinComplianceRetentionDays is the shortest audit.retention_days that
+// audit.compliance accepts.
+const MinComplianceRetentionDays = 365
 
 // DefaultAuditMaxMB is the audit log's rotation size when the user sets none.
 // Rotation alone removes nothing: max_backups and retention_days are off
@@ -917,6 +930,11 @@ type Config struct {
 	AuditMaxMB         int
 	AuditMaxBackups    int
 	AuditRetentionDays int
+	// AuditCompliance, AuditSyslog and AuditOTLPEndpoint are the rest of
+	// the audit: block; see AuditUserConfig.
+	AuditCompliance   bool
+	AuditSyslog       string
+	AuditOTLPEndpoint string
 
 	// Freshness is the user's freshness: block, as written.
 	Freshness FreshnessUserConfig
@@ -1454,6 +1472,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	cfg.AuditMaxBackups = uc.Audit.MaxBackups
 	cfg.AuditRetentionDays = uc.Audit.RetentionDays
+	cfg.AuditCompliance = uc.Audit.Compliance
+	cfg.AuditSyslog = strings.TrimSpace(uc.Audit.Syslog)
+	cfg.AuditOTLPEndpoint = strings.TrimSpace(uc.Audit.OTLPEndpoint)
 	if uc.Accuracy.Mode != "" {
 		cfg.Accuracy = uc.Accuracy.Mode
 	}
@@ -1806,6 +1827,9 @@ func (c Config) Validate() error {
 	}
 	if c.AuditRetentionDays < 0 || c.AuditRetentionDays > MaxAuditRetentionDays {
 		return fmt.Errorf("audit.retention_days %d: want 0..%d (0 keeps rotated files however old)", c.AuditRetentionDays, MaxAuditRetentionDays)
+	}
+	if c.AuditCompliance && c.AuditRetentionDays != 0 && c.AuditRetentionDays < MinComplianceRetentionDays {
+		return fmt.Errorf("audit.retention_days %d: audit.compliance needs at least %d days (or 0 to keep rotated files)", c.AuditRetentionDays, MinComplianceRetentionDays)
 	}
 	// Zero is "not set" for a Config built by hand (tests, embedders); Load
 	// always fills the default in.
