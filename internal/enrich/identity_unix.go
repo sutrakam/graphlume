@@ -3,24 +3,19 @@
 package enrich
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/proc"
 )
 
-// Alive reports whether a process with pid exists (signal 0 delivers
-// nothing; EPERM means it exists but belongs to someone else).
-func Alive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
+// Alive reports whether pid may still run, by the one rule every package
+// that judges a recorded pid uses (proc.Alive).
+func Alive(pid int) bool { return proc.Alive(pid) }
 
 // commandLine returns the command line of pid, as ps prints it.
 var commandLine = func(pid int) (string, error) {

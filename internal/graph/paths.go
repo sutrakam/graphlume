@@ -160,8 +160,10 @@ func (g *Graph) PathsMatchingVia(
 		if err != nil {
 			return nil, err
 		}
-		hops = func(ctx context.Context, frontier []int64, kinds []model.EdgeKind, dir edgeDir, visit func(hop) error) error {
-			return c.forEachHop(ctx, frontier, kinds, minConf, dir, visit)
+		if c != nil {
+			hops = func(ctx context.Context, frontier []int64, kinds []model.EdgeKind, dir edgeDir, visit func(hop) error) error {
+				return c.forEachHop(ctx, frontier, kinds, minConf, dir, visit)
+			}
 		}
 	}
 

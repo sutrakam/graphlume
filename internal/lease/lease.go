@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/satyendrakumarsingh/graphlume/internal/proc"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
@@ -102,7 +103,7 @@ func holderDead(dir string) bool {
 	if err != nil || pid <= 0 || pid == os.Getpid() {
 		return false
 	}
-	return !processAlive(pid)
+	return !proc.Alive(pid)
 }
 
 func (l *Lease) try() {

@@ -189,7 +189,9 @@ func (g *Graph) Traverse(ctx context.Context, q Query) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		return c.Traverse(ctx, q)
+		if c != nil {
+			return c.Traverse(ctx, q)
+		}
 	}
 
 	// Resolved once per traversal, and only when asked for: hubLimit returns

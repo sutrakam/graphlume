@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/satyendrakumarsingh/graphlume/internal/proc"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
@@ -236,7 +237,7 @@ func ownerAlive(root string, pid int) bool {
 	if !privateDir(filepath.Join(root, ownersDir)) {
 		// No owners directory to trust: the pid alone decides, as when
 		// the lock file is gone.
-		return processAlive(pid)
+		return proc.Alive(pid)
 	}
 	lockPath := filepath.Join(root, ownersDir, strconv.Itoa(pid)+".lock")
 	l, err := lockfile.TryLockExisting(lockPath)
@@ -250,7 +251,7 @@ func ownerAlive(root string, pid int) bool {
 		_ = os.Remove(lockPath)
 		return false
 	case errors.Is(err, os.ErrNotExist):
-		return processAlive(pid)
+		return proc.Alive(pid)
 	default:
 		return true
 	}

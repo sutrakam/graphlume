@@ -315,12 +315,12 @@ type loadedEdge struct {
 // placed into outEdges and inEdges; the records are then dropped. The transient cost is
 // 12 bytes per edge instead of a second read of the table.
 func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
-	tx, err := g.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	// Under a call's snapshot the load reads that snapshot (store.ReadTx).
+	tx, end, err := g.db.ReadTx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("csr: begin tx for run %d: %w", runID, err)
 	}
-	// Read-only transaction: Rollback is the normal release, its error is moot.
-	defer func() { _ = tx.Rollback() }()
+	defer end()
 
 	// Pre-size from the run's edge and symbol counts: growing the map and
 	// slices from a guess rehashes and copies them several times on a large

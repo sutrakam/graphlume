@@ -222,6 +222,11 @@ type Response struct {
 	// has not applied yet; lead puts it in the first line. See pendingNote.
 	pendingClause string
 
+	// staleClause names the files of this answer whose text on disk is not
+	// what was indexed, found when the edit check could not catch up; lead
+	// opens the answer UNRELIABLE with it. See fileStateNotes.
+	staleClause string
+
 	// captureReads names the families (config.CaptureFields, CaptureIO) this
 	// answer is read from; captureClause, set by respond, names those the run
 	// left out (index.capture), which lead puts in the first line. See
@@ -472,6 +477,14 @@ func (r *Response) lead() string {
 			word = leadIncomplete
 		}
 		clauses = append(clauses, clause)
+	}
+	if r.staleClause != "" {
+		// What the answer shows of these files is no longer there: that
+		// outranks every weaker word but UNKNOWN.
+		if word != leadUnknown {
+			word = leadUnreliable
+		}
+		clauses = append(clauses, r.staleClause)
 	}
 	if r.pendingClause != "" {
 		if word == "" {

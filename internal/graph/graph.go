@@ -189,6 +189,12 @@ func (g *Graph) Warm(ctx context.Context) error {
 // csrFor returns the CSR snapshot a traversal of runID answers from: the
 // generation at the run's current mutation sequence, or, while the update
 // pass builds that one (Advance), the published generation before it.
+//
+// Inside a call's snapshot (store.InSnapshot) only the generation at the
+// snapshot's own sequence answers: one built before or after it would mix
+// two states of the index in one answer with the call's SQL reads. csrFor
+// then returns nil and the caller traverses through SQL, which reads the
+// snapshot.
 func (g *Graph) csrFor(ctx context.Context, runID int64) (*CSRGraph, error) {
 	// A committed run is written in place (resolve, incremental index,
 	// compiler enrichment), and every pass that changes its edges moves
@@ -202,6 +208,9 @@ func (g *Graph) csrFor(ctx context.Context, runID int64) (*CSRGraph, error) {
 	gen, err := g.csrs.At(ctx, runID, seq)
 	if err != nil {
 		return nil, err
+	}
+	if store.InSnapshot(ctx) && (gen.Run != runID || gen.Seq != seq) {
+		return nil, nil
 	}
 	return gen.Value, nil
 }

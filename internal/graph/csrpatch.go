@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/snapshot"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -42,7 +43,7 @@ func (s csrSource) Patch(ctx context.Context, base *CSRGraph, run int64, files [
 }
 
 // loadNodeFiles reads the file of every node's symbol, indexed like nodeToID.
-func loadNodeFiles(ctx context.Context, tx *sql.Tx, runID int64, idToNode map[int64]int32) ([]int64, error) {
+func loadNodeFiles(ctx context.Context, tx store.Reader, runID int64, idToNode map[int64]int32) ([]int64, error) {
 	nodeFile := make([]int64, len(idToNode))
 	rows, err := tx.QueryContext(ctx, `SELECT id, file_id FROM symbols WHERE index_run_id = ?`, runID)
 	if err != nil {

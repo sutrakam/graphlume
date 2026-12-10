@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/proc"
 )
 
 // tasklist reports the image name for pid, or "" when there is no such process.
@@ -22,8 +24,9 @@ var tasklist = func(pid int) string {
 	return strings.Trim(strings.SplitN(line, ",", 2)[0], `"`)
 }
 
-// Alive reports whether a process with pid exists.
-func Alive(pid int) bool { return pid > 0 && tasklist(pid) != "" }
+// Alive reports whether pid may still run, by the one rule every package
+// that judges a recorded pid uses (proc.Alive).
+func Alive(pid int) bool { return proc.Alive(pid) }
 
 // Owned reports whether pid is a GraphLume process. Windows offers no cheap
 // command-line read without extra APIs, so the image name is the check.

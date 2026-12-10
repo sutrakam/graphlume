@@ -2,7 +2,6 @@ package registry
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 )
 
@@ -21,12 +20,11 @@ const MaxPatchFiles = 500
 // pruned, a writer marked the run changed everywhere, or more than
 // MaxPatchFiles files changed.
 func (r *Registry) ChangedFilesSince(ctx context.Context, runID, since int64) (files []int64, ok bool, err error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, end, err := r.db.ReadTx(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("registry: changed files: begin: %w", err)
 	}
-	// Read-only transaction: Rollback is the normal release, its error is moot.
-	defer func() { _ = tx.Rollback() }()
+	defer end()
 
 	// Both reads in one transaction: a prune between them cannot hide rows.
 	var seq int64
