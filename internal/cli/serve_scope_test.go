@@ -334,3 +334,54 @@ func TestTokenPathScopeFilters(t *testing.T) {
 		t.Errorf("counts not recomputed: total %d, returned %d, items %d", got.Page.Total, got.Page.Returned, len(got.Items))
 	}
 }
+
+// Nothing in an answer to a paths-scoped token names a file outside its
+// paths: not the rows, not the summary or notes a tool wrote, not the
+// stable_context, boundary or other blocks that list files. A tool that
+// pages in the store gives no total, since it counted rows the token may
+// not read.
+func TestTokenPathScopeLeaksNoOtherFile(t *testing.T) {
+	url, tok := oneProjectFixture(t,
+		tokenLine{Name: "whole", Profile: "full"},
+		tokenLine{Name: "narrow", Profile: "full", Paths: []string{"svc/re*.go"}},
+	)
+	calls := []struct{ tool, body string }{
+		{"trace", `{"from":"Settle","to":"Refund"}`},
+		{"context", `{"task":"settle a payment and save it"}`},
+		{"callers", `{"name":"Save","limit":1}`},
+		{"search", `{"query":"Save"}`},
+	}
+	for _, c := range calls {
+		code, all := restDo(t, http.MethodPost, url+"/api/v1/tools/"+c.tool, c.body, bearerOf(tok["whole"]))
+		if code != http.StatusOK || !strings.Contains(all, "payment.go") {
+			t.Fatalf("%s: the unscoped token should be told about svc/payment.go: %d\n%s", c.tool, code, all)
+		}
+		code, got := restDo(t, http.MethodPost, url+"/api/v1/tools/"+c.tool, c.body, bearerOf(tok["narrow"]))
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.tool, code, got)
+		}
+		for _, f := range []string{"payment.go", "unrelated.go"} {
+			if strings.Contains(got, f) {
+				t.Errorf("%s: the scoped token is told about %s:\n%s", c.tool, f, got)
+			}
+		}
+	}
+
+	// callers pages in the store: one row of two, counted over the whole
+	// repository.
+	_, got := restDo(t, http.MethodPost, url+"/api/v1/tools/callers", `{"name":"Save","limit":1}`, bearerOf(tok["narrow"]))
+	var env struct {
+		Result struct {
+			Page *struct {
+				Total         int  `json:"total"`
+				TotalWithheld bool `json:"total_withheld"`
+			} `json:"page"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(got), &env); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, got)
+	}
+	if p := env.Result.Page; p == nil || !p.TotalWithheld || p.Total != 0 {
+		t.Errorf("callers under a path scope: page %+v, want the total withheld\n%s", p, got)
+	}
+}

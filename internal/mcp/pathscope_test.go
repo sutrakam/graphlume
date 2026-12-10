@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/redirect"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
 )
 
 var svcOnly = []string{"svc/**"}
@@ -136,5 +139,74 @@ func TestPathScopeNarrowsPlans(t *testing.T) {
 	}
 	if strings.Contains(r.Summary, "4") {
 		t.Errorf("summary still counts the whole plan: %q", r.Summary)
+	}
+}
+
+// Every block of an answer that names files is narrowed, and the tool's own
+// summary and notes are withheld when they name a file outside the paths,
+// even when no row was dropped.
+func TestPathScopeNarrowsEveryFileBlock(t *testing.T) {
+	r := &Response{
+		Summary: "No route found from A (lib/a.go:3) to B (lib/b.go:9) within 6 hop(s).",
+		Notes:   []string{"This is not proof that none exists.", "unbound call to x at lib/c.go:4"},
+		Causes:  []string{"lib/a.go is generated", "svc/x.go is generated"},
+		Stable: &StableContext{
+			DoNotRead: []string{"lib/vendor.go (vendored)"}, DoNotReadTotal: 1, Text: "lib/vendor.go",
+		},
+		Boundary: &BoundaryReport{Sites: []DispatchSite{
+			{Path: "lib/c.go", Call: "x", Candidates: []string{"x (lib/d.go:1)"}, CandidateCount: 1},
+			{Path: "svc/c.go", Call: "y", Candidates: []string{"y (lib/d.go:2)", "y (svc/d.go:2)"}, CandidateCount: 4},
+		}, NotFollowed: 5},
+		Flow:      &FlowVerdict{Verdict: "not_found", Gaps: []string{"unbound call to x at lib/c.go:4 in A"}},
+		Redirects: []redirect.Redirect{{From: "svc/gen.go", To: "lib/src.proto"}, {From: "svc/gen.go", To: "svc/src.proto"}},
+		StackTrace: &tracelookup.Report{Sections: []tracelookup.Section{{Frames: []tracelookup.Frame{
+			{Status: tracelookup.StatusOwned, Path: "lib/a.go", Symbol: "A", Why: "lib/a.go matched"},
+			{Status: tracelookup.StatusAmbiguous, Candidates: []string{"lib/a.go", "svc/a.go"}, CandidateCount: 2},
+			{Status: tracelookup.StatusOwned, Path: "svc/b.go", Tests: []tracelookup.Test{{Path: "lib/b_test.go"}, {Path: "svc/b_test.go"}}},
+		}}}, Owned: 2, Ambiguous: 1, Notes: []string{"lib/a.go is near the top"}},
+		Handoff: &HandoffCapsule{
+			ChangedFiles:     []string{"lib/a.go", "svc/a.go"},
+			ChangedSymbols:   []HandoffSymbol{{Name: "A", File: "lib/a.go"}, {Name: "S", File: "svc/a.go"}},
+			ExactCallers:     []HandoffCaller{{Name: "C", File: "lib/c.go", Of: "S"}},
+			RecommendedTests: []string{"lib/a_test.go"},
+			Caveats:          []string{"lib/a.go is not indexed"},
+			Stable:           &StableContext{DoNotRead: []string{"lib/big.json (oversized)"}, DoNotReadTotal: 1},
+		},
+		SiblingWorktrees: &SiblingWorktreeAdvisory{Overlaps: []acquiregit.SiblingOverlap{{File: "lib/a.go"}, {File: "svc/a.go"}}},
+		Escalation:       &EscalationAdvisory{Triggers: []EscalationTrigger{{Kind: "hotspot", Files: []string{"lib/a.go", "svc/a.go"}, Reason: "touches lib/a.go"}}},
+	}
+	r.narrowToPaths(svcOnly)
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), "lib/") {
+		t.Errorf("the answer names a file outside svc/**:\n%s", b)
+	}
+	if !strings.Contains(string(b), "not proof that none exists") {
+		t.Errorf("a note naming no file was withheld:\n%s", b)
+	}
+	if r.Boundary == nil || len(r.Boundary.Sites) != 1 || r.Boundary.Sites[0].CandidateCount != 1 {
+		t.Errorf("boundary: %+v", r.Boundary)
+	}
+	st := r.StackTrace
+	if st.Owned != 1 || st.Ambiguous != 0 || st.Unmatched != 2 {
+		t.Errorf("stack trace counts: owned %d ambiguous %d unmatched %d, want 1 0 2", st.Owned, st.Ambiguous, st.Unmatched)
+	}
+	if len(r.Redirects) != 1 || len(r.Handoff.ChangedSymbols) != 1 || r.Handoff.Stable != nil || r.Stable != nil {
+		t.Errorf("redirects %v, handoff %+v, stable %+v", r.Redirects, r.Handoff, r.Stable)
+	}
+}
+
+// pathLikeTokens are what the text check reads as files; prose and
+// qualified names are not.
+func TestPathScopeTextCheck(t *testing.T) {
+	for s, want := range map[string]bool{
+		"Found 3 result(s).":                    true,
+		"see svc/a.go:12 and svc/b.go.":         true,
+		"see lib/a.go:12.":                      false,
+		"main.go is generated":                  false,
+		"calls graph.Query on the 2.5 release.": true,
+	} {
+		if got := textInScope(svcOnly, s); got != want {
+			t.Errorf("textInScope(%q) = %v, want %v", s, got, want)
+		}
 	}
 }
