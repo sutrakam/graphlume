@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/power"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/watch"
@@ -146,6 +147,11 @@ type watchOpts struct {
 	// freeBytes, when set, replaces the free-space reading of the index's
 	// volume. A test seam.
 	freeBytes func(dir string) (uint64, error)
+	// power, when set, replaces the machine's battery and thermal reading
+	// that watch.max_defer consults: a test seam.
+	power power.Source
+	// clock, when set, replaces the real clock for watch.max_defer.
+	clock watch.Clock
 }
 
 // diskFullResumeBytes is the free space on the index's volume at which a
@@ -552,6 +558,32 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		}
 	}()
 
+	// On low battery or under thermal pressure a refresh waits, at most
+	// watch.max_defer; the edits are noted in reindex.pending meanwhile, and
+	// the ticker brings the index up to date when the wait ends.
+	var psrc power.Source = power.System()
+	if opts.power != nil {
+		psrc = opts.power
+	}
+	deferral := &watch.Deferral{Source: psrc, Clock: opts.clock, Max: cfg.Watch.MaxDeferDuration()}
+	deferNoted := false
+	// held reports whether the refresh waits now, saying why once per wait.
+	held := func() bool {
+		hold, why, until := deferral.Hold()
+		if !hold {
+			deferNoted = false
+			return false
+		}
+		markPending(metaDir)
+		if !deferNoted {
+			deferNoted = true
+			msg := fmt.Sprintf("index refresh deferred: %s; it runs by %s at the latest (watch.max_defer)", why, until.Format("15:04:05"))
+			log.Info(msg)
+			say(msg)
+		}
+		return true
+	}
+
 	pendingPath := filepath.Join(filepath.Dir(lockPath), "reindex.pending")
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
@@ -576,7 +608,8 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 				}
 			}
 			if _, opInProgress := git.OperationInProgress(cfg.RepoRoot); !opInProgress {
-				if _, err := os.Stat(pendingPath); err == nil {
+				if _, err := os.Stat(pendingPath); err == nil && !held() {
+					deferral.Done()
 					stats, err := update("a git hook or rebase left reindex.pending")
 					if moved := stopOnSchema(err); moved != nil {
 						return moved
@@ -623,6 +656,10 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 				markPending(filepath.Dir(dbPath))
 				continue
 			}
+			if held() {
+				continue
+			}
+			deferral.Done()
 			start := time.Now()
 
 			// Re-diff rather than trusting the event batch. Events say a path

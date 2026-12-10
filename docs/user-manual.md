@@ -2169,6 +2169,8 @@ freshness:                      # how processes share an index
   writer_lease: true            # bool. One serve per repository writes the index; the others read
   fair_lock: true               # bool. Writers waiting for reindex.lock take it in priority order
   max_watch_dirs: 0             # most directories watch and serve watch; 0 keeps 8192
+watch:
+  max_defer: 10m                # longest a refresh waits on battery below 20% or thermal pressure; 0 never waits
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders
     roots: [services/orders, libs/money]
@@ -2208,6 +2210,7 @@ index:
 | `accuracy.indexers.pass_env` | empty | Environment variables passed to indexers and language servers beyond the built-in allow-list (PATH, HOME, USER, locale, temporary directories, proxy and CA settings, toolchain locations). `GRAPHLUME_*`, `*_TOKEN`, `*_SECRET*`, `*_PASSWORD`, `AWS_*`, `AZURE_*` and `GOOGLE_*` are never passed, whatever this lists. User config only |
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |
 | `freshness.max_watch_dirs` | `0` (8192) | The most directories `watch`, and the watcher `serve` runs, will place a watch on; past it the watcher refuses to start with `watched directory limit exceeded`. Raise it only after raising the OS budget it protects (`fs.inotify.max_user_watches` on Linux, the open-file limit on macOS). 1 to 1,000,000; 0 keeps the default. User config only |
+| `watch.max_defer` | `10m` | The longest `watch` (and the watcher `serve` runs) holds back an index refresh while the machine is on battery below 20% or under thermal pressure. The watcher says why it is waiting, and refreshes once the wait ends or the machine recovers. A duration such as `10m`; `0` never waits. User config only |
 | `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |
 | `storage.fdatasync` | `false` | Commits sync with `fdatasync(2)` instead of `fsync(2)` on Linux, FreeBSD, illumos and NetBSD: as durable, often faster. A seccomp profile that allows `fsync` but not `fdatasync` would fail every commit. |
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |

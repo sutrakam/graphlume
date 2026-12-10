@@ -564,6 +564,9 @@ type UserConfig struct {
 	// Freshness opts in to the process-model changes; see FreshnessUserConfig.
 	Freshness FreshnessUserConfig `yaml:"freshness,omitempty"`
 
+	// Watch is the watch: block. USER CONFIG ONLY; see WatchUserConfig.
+	Watch WatchUserConfig `yaml:"watch,omitempty"`
+
 	// The keys below are the ones .graphlume.yml may also set. Here they
 	// are the user's own choice, and the repository layer cannot override
 	// or raise them: see clampRepoLayer.
@@ -966,6 +969,8 @@ type Config struct {
 
 	// Freshness is the user's freshness: block, as written.
 	Freshness FreshnessUserConfig
+	// Watch is the user's watch: block, as written.
+	Watch WatchUserConfig
 	// RepoEstate is estate: from .graphlume.yml, relative to RepoRoot and
 	// lexically inside it. Untrusted: resolve it with symlinks before use.
 	RepoEstate string
@@ -1506,6 +1511,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 	cfg.Storage = uc.Storage
 	cfg.IndexLocation = strings.TrimSpace(uc.Index.Location)
 	cfg.Freshness = uc.Freshness
+	cfg.Watch = uc.Watch
 	if uc.AllowEdits {
 		cfg.AllowEdits = true
 	}
@@ -1864,6 +1870,9 @@ func (c Config) Validate() error {
 	}
 	if m := c.Freshness.MaxWatchDirs; m < 0 || m > MaxMaxWatchDirs {
 		return fmt.Errorf("freshness.max_watch_dirs %d: want 1..%d (0 keeps the default)", m, MaxMaxWatchDirs)
+	}
+	if err := c.Watch.validate(); err != nil {
+		return err
 	}
 	if c.UIIdleExit != "" {
 		if d, err := time.ParseDuration(c.UIIdleExit); err != nil || d < 0 {
