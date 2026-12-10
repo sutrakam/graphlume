@@ -27,7 +27,7 @@ func goTypesJSON(mode config.AccuracyMode, o pipeline.GoTypesOutcome) map[string
 		"goroot": c.Goroot, "modules": c.Modules, "packages": c.Packages,
 		"packages_complete": c.Complete, "packages_with_errors": c.WithErrors,
 		"packages_with_stubbed_imports": c.WithStubs, "packages_skipped_parse": c.SkippedParse,
-		"files_checked": c.FilesChecked, "files_excluded_by_build_constraints": c.FilesRejected,
+		"files_checked": c.FilesChecked, "unchecked_for_host_config": len(o.Unchecked), "files_excluded_by_build_constraints": c.FilesRejected,
 		"missing_imports": c.MissingCount, "first_missing_imports": firstStrings(c.MissingImports, 8),
 		"calls_proven": c.Calls, "constructions_proven": c.Constructs,
 		"edges_raised_to_exact": o.Import.Edges.Upgraded, "edges_new": o.Import.Edges.Inserted,

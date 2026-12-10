@@ -258,7 +258,7 @@ servers that evaluate project build files).`,
 					stopGo = whileRunning(ui, "Type-checking Go packages")
 				}
 				endGo := phasetrace.Begin("resolve", "go/types")
-				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot, Workers: workers})
+				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot, Workers: workers, GOOS: cfg.GoGOOS, Tags: cfg.GoBuildTags})
 				endGo()
 				stopGo()
 				if ctx.Err() != nil {

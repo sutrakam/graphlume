@@ -240,6 +240,18 @@ type RepoConfig struct {
 		// value cannot hold the write lock and the WAL past those bounds.
 		AtomicPassFiles  *int   `yaml:"atomic_pass_files"`
 		AtomicPassBudget string `yaml:"atomic_pass_budget"`
+
+		// GoBuildTags and GoGOOS name extra build configurations the Go type
+		// check also loads, besides the host's: each listed GOOS (and the
+		// tags, if any) is checked as another variant, and a file that only
+		// builds there then carries compiler-proved edges too. Files no
+		// variant accepts are listed as unchecked in answers.
+		//
+		// SAFE IN UNTRUSTED CONFIG: they only choose which source files the
+		// checker parses (never run), validated as plain identifiers, and the
+		// number of variants is capped (MaxGoVariants).
+		GoBuildTags []string `yaml:"go_build_tags"`
+		GoGOOS      []string `yaml:"go_goos"`
 	} `yaml:"index"`
 
 	// Engine switches on behaviour that ships off for one release before it
@@ -781,7 +793,11 @@ type Config struct {
 	// AtomicPassFiles is index.atomic_pass_files (default
 	// DefaultAtomicPassFiles); AtomicPassBudget is index.atomic_pass_budget,
 	// read with AtomicPassBudgetDuration.
-	AtomicPassFiles  int
+	AtomicPassFiles int
+	// GoBuildTags is index.go_build_tags and GoGOOS is index.go_goos: the
+	// extra build configurations the Go type check loads.
+	GoBuildTags      []string
+	GoGOOS           []string
 	AtomicPassBudget string
 
 	MaxFiles      int
@@ -1544,6 +1560,12 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	if rc.Index.IncrementalEngine != "" {
 		cfg.IncrementalEngine = rc.Index.IncrementalEngine
 	}
+	if len(rc.Index.GoBuildTags) > 0 {
+		cfg.GoBuildTags = append([]string(nil), rc.Index.GoBuildTags...)
+	}
+	if len(rc.Index.GoGOOS) > 0 {
+		cfg.GoGOOS = append([]string(nil), rc.Index.GoGOOS...)
+	}
 	if rc.Index.AtomicPassFiles != nil {
 		cfg.AtomicPassFiles = min(*rc.Index.AtomicPassFiles, MaxAtomicPassFiles)
 	}
@@ -1626,6 +1648,12 @@ func (c Config) Validate() error {
 	case "", "v1", "v2":
 	default:
 		return fmt.Errorf("index.incremental_engine %q: want v1 or v2", c.IncrementalEngine)
+	}
+	if err := validateGoVariants("index.go_build_tags", c.GoBuildTags); err != nil {
+		return err
+	}
+	if err := validateGoVariants("index.go_goos", c.GoGOOS); err != nil {
+		return err
 	}
 	if c.AtomicPassFiles < 0 {
 		return fmt.Errorf("index.atomic_pass_files %d: want 0 (off) or more", c.AtomicPassFiles)
@@ -1832,3 +1860,27 @@ const (
 	// EnrichmentForeground makes resolve run them itself, as before.
 	EnrichmentForeground EnrichmentMode = "foreground"
 )
+
+// MaxGoVariants caps how many entries index.go_build_tags and index.go_goos
+// may list: each GOOS is another type-check pass.
+const MaxGoVariants = 8
+
+// validateGoVariants accepts only plain identifiers (letters, digits, '_',
+// '.'), so a value cannot smuggle a constraint expression or a path.
+func validateGoVariants(key string, vals []string) error {
+	if len(vals) > MaxGoVariants {
+		return fmt.Errorf("%s has %d entries, over the %d limit", key, len(vals), MaxGoVariants)
+	}
+	for _, v := range vals {
+		ok := v != ""
+		for _, r := range v {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '.') {
+				ok = false
+			}
+		}
+		if !ok {
+			return fmt.Errorf("%s %q: want a plain name such as linux or integration", key, v)
+		}
+	}
+	return nil
+}

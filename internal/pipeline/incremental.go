@@ -405,6 +405,9 @@ type IncrementalOptions struct {
 	// limits the type check after a Go edit to the packages it can change;
 	// anything else checks every Go package.
 	GoTypesScope string
+	// GoVariants are the extra build configurations the type check loads
+	// (index.go_goos, index.go_build_tags).
+	GoVariants GoVariants
 	// GoTypes keeps the type checker's dependency packages from one pass to
 	// the next; a long-lived process (watch, serve) passes the same one to
 	// every pass. Nil checks each pass from the export-data cache.
@@ -839,7 +842,7 @@ func Incremental(
 					stats.ScopedClientCalls++
 				}
 			}
-			typed, sessionHits, err := settleOwedChecked(ctx, reg, runID, opts.Root, opts.GoTypes, owedNow, goFiles, wide)
+			typed, sessionHits, err := settleOwedChecked(ctx, reg, runID, opts.Root, opts.GoTypes, opts.GoVariants, owedNow, goFiles, wide)
 			if err != nil {
 				return stats, err
 			}
@@ -1072,6 +1075,8 @@ type RefreshOptions struct {
 	Engine Engine
 	// GoTypesScope is passed to Incremental; see IncrementalOptions.GoTypesScope.
 	GoTypesScope string
+	// GoVariants is passed to Incremental; see IncrementalOptions.GoVariants.
+	GoVariants GoVariants
 	// GoTypes is passed to Incremental; see IncrementalOptions.GoTypes.
 	GoTypes *gotypes.Session
 	// Atomic publishes a small pass whole, as one write transaction; see
@@ -1141,7 +1146,7 @@ func Refresh(
 	}
 	incOpts := IncrementalOptions{
 		Parsers: opts.Parsers, ParseCache: opts.ParseCache, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
-		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope,
+		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope, GoVariants: opts.GoVariants,
 		GoTypes: opts.GoTypes, ShouldYield: opts.ShouldYield,
 	}
 	began := time.Now()

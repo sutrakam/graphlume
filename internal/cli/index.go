@@ -879,6 +879,7 @@ func refreshIndex(
 		Budget:       g.refreshBudget,
 		Engine:       pipeline.EngineFrom(g.Config().IncrementalEngine),
 		GoTypesScope: g.Config().GoTypesScope,
+		GoVariants:   pipeline.GoVariants{GOOS: g.Config().GoGOOS, Tags: g.Config().GoBuildTags},
 		GoTypes:      goTypesSession(),
 		ParseCache:   parseCacheFor(g),
 		// Both callers (index, watch) hold the index lock here.

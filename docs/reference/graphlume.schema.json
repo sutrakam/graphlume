@@ -201,6 +201,18 @@
           },
           "type": "array"
         },
+        "go_build_tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "go_goos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "include": {
           "items": {
             "type": "string"

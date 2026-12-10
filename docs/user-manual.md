@@ -1856,6 +1856,12 @@ index:
   atomic_pass_budget: 2s        # duration. Default 2s. A pass past twice this
                                 #   commits what it has and goes on in slices.
                                 #   At most 10s; a longer one reads as 10s
+  go_goos: [windows]            # list, up to 8. Extra GOOS values the Go type check
+                                #   also loads; a file that only builds there gets
+                                #   compiler-proved edges. Default: the host only
+  go_build_tags: [integration]  # list, up to 8. Extra build tags for those
+                                #   variants. Files no variant accepts are listed
+                                #   as unchecked in answers
 
 engine:                         # behaviour that ships off for one release
   edge_correctness: false       # bool. Fewer exact claims, fewer test matches

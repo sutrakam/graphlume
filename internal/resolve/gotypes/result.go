@@ -147,6 +147,11 @@ type Result struct {
 	// Unjudged is what the run could not speak for because a package did not
 	// parse.
 	Unjudged Unjudged
+	// Unchecked are the repo-relative files that no checked build
+	// configuration accepted: the host's, plus any index.go_goos and
+	// index.go_build_tags variants. They carry no compiler-proved facts and
+	// keep their heuristic edges, so an answer that reads them says so.
+	Unchecked []string
 }
 
 // Unjudged is what a type check could not judge because a file of a package
