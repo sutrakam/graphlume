@@ -116,3 +116,22 @@ func TestGoTemplateRefs(t *testing.T) {
 		}
 	}
 }
+
+func TestHandlebarsRefs(t *testing.T) {
+	src := "<h1>{{title}}</h1>\n{{#each items}}{{formatDate created \"x.Str\"}}{{/each}}\n{{!-- user.Hidden --}}{{> footer}}{{user.name}}\n"
+	res := parseAsIndexed(t, "views/page.hbs", src)
+	got := map[string][2]int{}
+	for _, r := range res.References {
+		got[r.Name] = [2]int{r.Range.Start.Line, r.Range.Start.Col}
+	}
+	for name, at := range map[string][2]int{"title": {1, 6}, "each": {2, 3}, "items": {2, 8}, "formatDate": {2, 17}, "created": {2, 28}, "user": {3, 36}} {
+		if got[name] != at {
+			t.Errorf("reference %s at %v, want %v (all: %v)", name, got[name], at, got)
+		}
+	}
+	for _, name := range []string{"Hidden", "Str", "footer", "name"} {
+		if _, ok := got[name]; ok {
+			t.Errorf("%s is a comment, string, partial or later path segment", name)
+		}
+	}
+}
