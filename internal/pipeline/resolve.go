@@ -207,6 +207,7 @@ func Resolve(
 		MinConfidence: opts.MinConfidence,
 		Layout:        layout,
 		NativeBridge:  nativeBridge(opts.RepoRoot, paths),
+		CallableFlow:  callableFlow(opts.RepoRoot),
 		OnImportTargets: func(fileID int64, targets []int64, wide bool) {
 			targetRows = append(targetRows, registry.FileImportTargets{FileID: fileID, Targets: targets, Wide: wide})
 		},

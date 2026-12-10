@@ -82,6 +82,22 @@ type Options struct {
 	// (analyze/bridges). Each answer becomes a medium-confidence CALLS edge
 	// from the function making the call. Nil adds none.
 	NativeBridge func(fr registry.FileRefs) []NativeLink
+
+	// CallableFlow, when set, is asked about each file for the calls made
+	// through a parameter, variable or field that a function of the same file
+	// reaches as a value (resolve/callableflow). Each answer becomes a
+	// medium-confidence CALLS edge from the function making the call. Nil adds
+	// none.
+	CallableFlow func(fr registry.FileRefs) []CallableSite
+}
+
+// CallableSite is one call made through a parameter, variable or field: the
+// call's line, and the name and definition line of a function of the same
+// file that may reach it.
+type CallableSite struct {
+	Line       int
+	Target     string
+	TargetLine int
 }
 
 // NativeLink is one JS/TS call into a native module: the call's line, and the
@@ -1043,7 +1059,106 @@ func (r *Resolver) ResolveFile(
 	if err != nil {
 		return nil, nil, err
 	}
+	edges = r.callableFlowEdges(fr, edges, outcomes)
 	return edges, outcomes, nil
+}
+
+// callableFlowEdges appends the edges from calls made through a parameter,
+// variable or field to the functions of the same file that reach them as
+// values. Only a line holding a call the name-based pass left unbound
+// (unresolved and not shown external, or ambiguous) is considered: a call it
+// bound needs no second answer, and a file with no such call is not analysed
+// at all, which is what keeps the second parse off most files. A site whose
+// function is not a symbol of the file, or whose call has no enclosing caller,
+// makes no edge.
+func (r *Resolver) callableFlowEdges(fr registry.FileRefs, edges []model.Edge, outcomes []registry.RefOutcome) []model.Edge {
+	if r.opts.CallableFlow == nil || !model.ConfidenceMedium.AtLeast(r.opts.MinConfidence) {
+		return edges
+	}
+	unbound := unboundCallLines(fr, outcomes)
+	if len(unbound) == 0 {
+		return edges
+	}
+	sites := r.opts.CallableFlow(fr)
+	type flowKey struct {
+		src, dst int64
+		line     int
+	}
+	seen := map[flowKey]bool{}
+	for _, s := range sites {
+		if !unbound[s.Line] {
+			continue
+		}
+		src, ok := callerOf(fr, s.Line)
+		if !ok {
+			continue
+		}
+		dst := definedAt(fr.Symbols, s.Target, s.TargetLine)
+		if dst == 0 {
+			continue
+		}
+		k := flowKey{src, dst, s.Line}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		edges = append(edges, model.Edge{
+			SrcID: src, DstID: dst, Kind: model.EdgeCalls,
+			Confidence: model.ConfidenceMedium,
+			Evidence: model.Evidence{
+				FilePath: fr.Path,
+				Range:    model.Range{Start: model.Position{Line: s.Line}, End: model.Position{Line: s.Line}},
+				Source:   model.SourceSourceCode,
+				Detail:   "function value reaches this call through a parameter, variable or field",
+			},
+		})
+	}
+	return edges
+}
+
+// unboundCallLines is the set of lines holding a call reference the
+// name-based pass left unresolved (and not shown external) or ambiguous.
+func unboundCallLines(fr registry.FileRefs, outcomes []registry.RefOutcome) map[int]bool {
+	if len(outcomes) == 0 {
+		return nil
+	}
+	byID := make(map[int64]registry.RefOutcome, len(outcomes))
+	for _, o := range outcomes {
+		byID[o.RefID] = o
+	}
+	var lines map[int]bool
+	for _, ref := range fr.Refs {
+		if edgeKindFor(ref.Kind) != model.EdgeCalls {
+			continue
+		}
+		o, ok := byID[ref.ID]
+		if !ok {
+			continue
+		}
+		if (o.Resolution == registry.ResolutionUnresolved && !o.External) || o.Resolution == registry.ResolutionAmbiguous {
+			if lines == nil {
+				lines = map[int]bool{}
+			}
+			lines[ref.Line] = true
+		}
+	}
+	return lines
+}
+
+// definedAt is the symbol of the file named name whose span holds line, the
+// innermost when several do; 0 when none does.
+func definedAt(symbols []registry.EnclosingSymbol, name string, line int) int64 {
+	var id int64
+	span := -1
+	for _, s := range symbols {
+		if s.Name != name || line < s.StartLine || line > s.EndLine {
+			continue
+		}
+		if w := s.EndLine - s.StartLine; span < 0 || w < span {
+			id, span = s.ID, w
+		}
+	}
+	return id
 }
 
 // bridgeEdges appends the native-module edges of a JS/TS file. A link whose
