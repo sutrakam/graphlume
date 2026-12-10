@@ -76,19 +76,26 @@ type hubProject struct {
 func hubProjectFor(g *Global) hubProject {
 	root := g.Config().RepoRoot
 	out := hubProject{ID: filepath.Base(multirepo.CanonicalPath(root))}
-	if _, err := os.Stat(g.DBPath()); err == nil {
-		out.Indexed = true
+	dbPath := g.DBPath()
+	markIndexed := func() {
+		if _, err := os.Stat(dbPath); err == nil {
+			out.Indexed = true
+		}
 	}
 	home, err := hubHome()
 	if err != nil {
+		markIndexed()
 		return out
 	}
 	if ps, err := hubCatalog(home).Load(); err == nil {
 		if p, ok := findByRoot(ps, root); ok {
+			dbPath = hubCatalog(home).IndexFor(p)
+			markIndexed()
 			out.ID, out.Registered, out.Attached = p.ID, true, p.Attached
 			return out
 		}
 	}
+	markIndexed()
 	if reg, err := multirepo.LoadGlobalRegistry(home); err == nil {
 		out.ID = registrationID(reg.Projects, root)
 	}
@@ -233,16 +240,20 @@ func loginURL(page, token string) string {
 // to the hub and returns it.
 func ensureAttached(ctx stdctx.Context, g *Global, home string) (uihub.Project, error) {
 	root := g.Config().RepoRoot
-	dbPath := g.DBPath()
-	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return uihub.Project{}, fmt.Errorf("no index at %s — run 'graphlume init' and 'graphlume index' first", dbPath)
-	}
 	cat := hubCatalog(home)
 	ps, err := cat.Load()
 	if err != nil {
 		return uihub.Project{}, err
 	}
 	p, ok := findByRoot(ps, root)
+	// A registered project's index is where the registry recorded it.
+	dbPath := g.DBPath()
+	if ok {
+		dbPath = cat.IndexFor(p)
+	}
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return uihub.Project{}, fmt.Errorf("no index at %s — run 'graphlume init' and 'graphlume index' first", dbPath)
+	}
 	if !ok {
 		// The same repository, moved: offer to keep its ID and attachment
 		// rather than register a second project.
@@ -293,11 +304,22 @@ func ensureAttached(ctx stdctx.Context, g *Global, home string) (uihub.Project, 
 // it. The semantic model is shared with parent when consent and restrictions
 // are the same, so several open projects never load several copies of it.
 func projectGlobal(parent *Global, root string) (*Global, error) {
-	if multirepo.CanonicalPath(root) == multirepo.CanonicalPath(parent.cfg.RepoRoot) {
+	return projectGlobalDB(parent, root, "")
+}
+
+// projectGlobalDB is projectGlobal reading the index at dbPath (the registry's
+// recorded DBPath) when that is not the default location; "" means default.
+func projectGlobalDB(parent *Global, root, dbPath string) (*Global, error) {
+	if multirepo.CanonicalPath(root) == multirepo.CanonicalPath(parent.cfg.RepoRoot) &&
+		(dbPath == "" || dbPath == parent.DBPath()) {
 		return parent, nil
 	}
+	if dbPath == projectIndexPath(root) {
+		dbPath = ""
+	}
 	pg := &Global{
-		JSON: parent.JSON, Verbose: parent.Verbose, Quiet: parent.Quiet, Project: root,
+		dbOverride: dbPath,
+		JSON:       parent.JSON, Verbose: parent.Verbose, Quiet: parent.Quiet, Project: root,
 		log: parent.log, osPolicy: parent.osPolicy, watchWorkers: parent.watchWorkers,
 	}
 	cfg, err := config.LoadWith(root, config.LoadOptions{OSPolicy: pg.loadOSPolicy()})
@@ -323,7 +345,7 @@ func projectGlobal(parent *Global, root string) (*Global, error) {
 // for a tool it does not call, and Health needs the full-profile tools).
 func portalRuntime(parent *Global) uihub.Builder {
 	return func(ctx stdctx.Context, p uihub.Project) (http.Handler, func(), error) {
-		pg, err := projectGlobal(parent, p.Path)
+		pg, err := projectGlobalDB(parent, p.Path, p.DBPath)
 		if err != nil {
 			return nil, nil, err
 		}

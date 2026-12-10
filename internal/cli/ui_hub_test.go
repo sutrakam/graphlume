@@ -295,3 +295,29 @@ func TestHubLogRotatedNotTruncated(t *testing.T) {
 		t.Error("more than 3 backups kept")
 	}
 }
+
+// The portal runtime opens the index the registry recorded, not the default
+// location under the root.
+func TestPortalRuntimeOpensTheRecordedDBPath(t *testing.T) {
+	root := isolate(t)
+	custom := filepath.Join(t.TempDir(), "moved", "index.db")
+	pg, err := projectGlobalDB(&Global{Quiet: true}, root, custom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pg.DBPath() != custom {
+		t.Fatalf("DBPath = %q, want %q", pg.DBPath(), custom)
+	}
+	def, err := projectGlobalDB(&Global{Quiet: true}, root, "")
+	if err != nil || def.DBPath() == custom {
+		t.Fatalf("empty DBPath must keep the default: %v %q", err, def.DBPath())
+	}
+	_, closeFn, err := portalRuntime(&Global{Quiet: true})(stdctx.Background(), uihub.Project{ID: "a", Path: root, DBPath: custom})
+	if err == nil {
+		closeFn()
+		t.Fatal("the runtime opened without an index at the recorded path")
+	}
+	if !strings.Contains(err.Error(), custom) {
+		t.Errorf("error %q does not name the recorded path %s", err, custom)
+	}
+}

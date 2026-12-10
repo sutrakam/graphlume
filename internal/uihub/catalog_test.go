@@ -331,3 +331,13 @@ func TestCatalogUsesDBPath(t *testing.T) {
 		t.Errorf("IndexFor = %q, want %q", got, custom)
 	}
 }
+
+// Without a recorded DBPath the index is at the default location.
+func TestCatalogIndexForDefault(t *testing.T) {
+	t.Parallel()
+	c := Catalog{Home: t.TempDir(), IndexPath: testIndexPath}
+	p := Project{Path: "/some/root"}
+	if got, want := c.IndexFor(p), testIndexPath("/some/root"); got != want {
+		t.Errorf("IndexFor = %q, want %q", got, want)
+	}
+}
