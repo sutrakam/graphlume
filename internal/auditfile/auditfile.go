@@ -68,6 +68,12 @@ type Options struct {
 	// LockWait is how long a line waits for the lock. Zero means
 	// DefaultLockWait.
 	LockWait time.Duration
+	// Chain links every JSON line to the one before it and seals each file
+	// at rotation (see chain.go), so Verify can tell an edited, removed or
+	// missing piece of the log.
+	Chain bool
+	// ChainKey signs the seals. Empty leaves them unsigned.
+	ChainKey []byte
 
 	// now is the clock, for tests. Nil means time.Now.
 	now func() time.Time
@@ -285,26 +291,57 @@ func (w *Writer) writeLocked(p []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	out := p
+	if w.opts.Chain {
+		if out, err = w.chained(p); err != nil {
+			_ = f.Close()
+			return 0, err
+		}
+	}
 	if w.opts.MaxBytes > 0 {
-		if fi, err := f.Stat(); err == nil && fi.Size() > 0 && fi.Size()+int64(len(p)) > w.opts.MaxBytes {
+		if fi, err := f.Stat(); err == nil && fi.Size() > 0 && fi.Size()+int64(len(out)) > w.opts.MaxBytes {
 			_ = f.Close()
 			// A rotation that fails (a reader on Windows holding the file
 			// open refuses the rename) leaves the line to go to the current
-			// file: an oversized log is better than a lost record.
-			if w.rotate() == nil {
+			// file: an oversized log is better than a lost record. A seal
+			// written before a failed rename stays in the file, and the
+			// chain goes on through it.
+			sealed := !w.opts.Chain || w.seal() == nil
+			if sealed && w.rotate() == nil {
 				w.prune()
 			}
 			if f, err = openLog(w.path); err != nil {
 				return 0, err
 			}
+			if w.opts.Chain {
+				if out, err = w.chained(p); err != nil {
+					_ = f.Close()
+					return 0, err
+				}
+			}
 		}
 	}
-	n, werr := f.Write(p)
+	n, werr := f.Write(out)
 	cerr := f.Close()
 	if err := errors.Join(werr, cerr); err != nil {
-		return n, fmt.Errorf("write audit log %s: %w", w.path, err)
+		return min(n, len(p)), fmt.Errorf("write audit log %s: %w", w.path, err)
 	}
-	return n, nil
+	return len(p), nil
+}
+
+// chained is p linked into the chain at the log's current end. A log that
+// ends in a line a writer never finished gets a newline first, so the first
+// new line is not glued to it. The caller holds the lock.
+func (w *Writer) chained(p []byte) ([]byte, error) {
+	link, err := w.chainHead()
+	if err != nil {
+		return nil, fmt.Errorf("audit log chain %s: %w", w.path, err)
+	}
+	out := chainLines(p, link)
+	if len(p) > 0 && p[0] != '\n' && tornTail(w.path) {
+		out = append([]byte{'\n'}, out...)
+	}
+	return out, nil
 }
 
 // rotate renames the log to a backup named for the rotation time. The next

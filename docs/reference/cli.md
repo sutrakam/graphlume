@@ -180,6 +180,7 @@ An error that is not otherwise classified is 3. The gates:
 | Command | Codes |
 |---|---|
 | [`verify`](#verify) | 0 `pass`, 0 `advisory`, 1 `fail`, 3 `unverified` |
+| [`audit verify`](#audit-verify) | 0 `ok` or `unchained`, 1 `broken` |
 | [`arch --fail-on`](#arch) | 1 when a violation at or above that severity exists |
 | [`bench --fail-on-regression`](#bench) | 1 when any case fails |
 | [`docs --check`](#docs) | 1 when the committed documents have drifted |
@@ -3315,6 +3316,32 @@ Concepts: mcp, redaction, responses, secret, add; action: add. …
 ```
 
 Pipe `--json` into `verify`.
+
+### `audit verify`
+
+**Answers:** is the audit log complete and unedited? The server's audit log
+(`.graphlume/audit.jsonl`) is a hash chain: every line carries `chain_v` (the
+chain format, `1`) and `prev`, the sha256 of the line before it. When the log
+rotates, the old file ends in a seal line (`"event":"audit_chain_seal"`) that
+holds the sha256 of the file before it, signed with a key derived from this
+machine's index-trust key, and the new file's first line points to the seal
+and names the rotated file (`prev_file`).
+
+`audit verify` walks the chain through the rotated files, oldest first, and
+the live log. An edited, removed or inserted line is reported at the line
+after it; a rotated file that was edited after its seal, or that lost its
+seal, is reported at the seal; a missing rotated file is named, with the
+files the chain breaks between. When the oldest files were removed by
+retention, the report says where the chain starts. A log written before the
+chain existed is `unchained`, not `broken`. Lines removed from the end of the
+live log leave nothing after them to notice until the log rotates.
+
+| Flag | Effect |
+|---|---|
+| `--dir DIR` | the directory holding `audit.jsonl` and its rotated files (default the project's `.graphlume`) |
+
+`--json` prints the status, the files read, the counts of chained and
+unchained lines, the seals checked and every break.
 
 ### `verify`
 

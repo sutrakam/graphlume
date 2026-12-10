@@ -199,7 +199,13 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		auditPath = filepath.Join(cfg.RepoRoot, auditPath)
 	}
 	if auditPath != "" {
-		w, err := auditfile.Open(auditPath, auditOptions(cfg))
+		aopts := auditOptions(cfg)
+		if key, err := auditChainKey(); err == nil {
+			aopts.ChainKey = key
+		} else {
+			g.Log().Warn("audit log: the seals of rotated files will not be signed", "error", err)
+		}
+		w, err := auditfile.Open(auditPath, aopts)
 		if err != nil {
 			cleanup()
 			return nil, nil, err
@@ -255,6 +261,7 @@ func auditOptions(cfg config.Config) auditfile.Options {
 		MaxBytes:   int64(cfg.AuditMaxMB) << 20,
 		MaxBackups: cfg.AuditMaxBackups,
 		MaxAge:     time.Duration(cfg.AuditRetentionDays) * 24 * time.Hour,
+		Chain:      true,
 	}
 }
 

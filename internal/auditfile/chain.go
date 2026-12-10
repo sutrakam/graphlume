@@ -1,0 +1,425 @@
+package auditfile
+
+// The audit log's hash chain.
+//
+// With Options.Chain set, every JSON line the writer appends carries
+// "chain_v" (the chain format, 1) and "prev": the hex sha256 of the line
+// before it in the log, as written and without its newline. Editing a line
+// changes its hash, so the line after it no longer points to it; removing
+// one leaves the line after it pointing to a line that is gone.
+//
+// Rotation seals the file: before the rename, a seal line is appended whose
+// "file_sha256" is the hash of everything before it and whose "sig" is an
+// HMAC of that hash under Options.ChainKey. The new file's first line points
+// to the seal ("prev") and names the file it is in ("prev_file"), so a
+// rotated file that goes missing is named by the file after it.
+//
+// The chain covers what is in the files. Lines removed from the end of the
+// live log leave nothing after them to notice; once the log rotates, the seal
+// covers them.
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+// ChainVersion is the chain format the writer produces and Verify reads.
+const ChainVersion = 1
+
+// SealEvent is the "event" of the line that seals a rotated file.
+const SealEvent = "audit_chain_seal"
+
+// sealSigPrefix names the signature's algorithm in the seal's "sig".
+const sealSigPrefix = "hmac-sha256:"
+
+// lineHash is the chain's hash of one line, without its newline.
+func lineHash(line []byte) string {
+	s := sha256.Sum256(line)
+	return hex.EncodeToString(s[:])
+}
+
+// sealSig is the seal's signature over the file's hash and the seal's own
+// link, so neither can be swapped without the key.
+func sealSig(key []byte, fileHash, prev string) string {
+	m := hmac.New(sha256.New, key)
+	_, _ = io.WriteString(m, "graphlume audit seal v1\n"+fileHash+"\n"+prev)
+	return sealSigPrefix + hex.EncodeToString(m.Sum(nil))
+}
+
+// chainLink is what the next line written points to.
+type chainLink struct {
+	prev     string // hash of the line before; empty at the start of a chain
+	prevFile string // set on a file's first line: the rotated file before it
+}
+
+// chainHead is the link for the next line of the log: the last line of the
+// log, or, when the log is empty, the last line of the newest rotated file.
+// The caller holds the lock.
+func (w *Writer) chainHead() (chainLink, error) {
+	line, ok, err := lastLine(w.path)
+	if err != nil {
+		return chainLink{}, err
+	}
+	if ok {
+		return chainLink{prev: lineHash(line)}, nil
+	}
+	bs := w.backups()
+	if len(bs) == 0 {
+		return chainLink{}, nil
+	}
+	newest := bs[len(bs)-1].path
+	line, ok, err = lastLine(newest)
+	if err != nil || !ok {
+		return chainLink{}, err
+	}
+	return chainLink{prev: lineHash(line), prevFile: filepath.Base(newest)}, nil
+}
+
+// chainLines returns p with a link added to each JSON object line. A line
+// that is not a JSON object is written as it is; it still counts as the line
+// the next one points to.
+func chainLines(p []byte, link chainLink) []byte {
+	segs := bytes.Split(p, []byte("\n"))
+	out := make([]byte, 0, len(p)+len(segs)*96)
+	for i, seg := range segs {
+		if i > 0 {
+			out = append(out, '\n')
+		}
+		if len(seg) == 0 {
+			continue
+		}
+		if len(seg) >= 2 && seg[0] == '{' && seg[len(seg)-1] == '}' {
+			seg = linkLine(seg, link)
+		}
+		out = append(out, seg...)
+		link = chainLink{prev: lineHash(seg)}
+	}
+	return out
+}
+
+// linkLine puts the chain fields first in a JSON object line.
+func linkLine(obj []byte, link chainLink) []byte {
+	var b bytes.Buffer
+	b.WriteString(`{"chain_v":` + strconv.Itoa(ChainVersion) + `,"prev":"` + link.prev + `"`)
+	if link.prevFile != "" {
+		pf, _ := json.Marshal(link.prevFile)
+		b.WriteString(`,"prev_file":`)
+		b.Write(pf)
+	}
+	rest := obj[1:]
+	if len(bytes.TrimSpace(rest)) > 1 { // not "{}"
+		b.WriteByte(',')
+	}
+	b.Write(rest)
+	return b.Bytes()
+}
+
+// seal appends the seal line to the log before it is rotated. The caller
+// holds the lock.
+func (w *Writer) seal() error {
+	f, err := os.Open(filepath.Clean(w.path))
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	fileHash := hex.EncodeToString(h.Sum(nil))
+	link, err := w.chainHead()
+	if err != nil {
+		return err
+	}
+	seal := map[string]any{"event": SealEvent, "file_sha256": fileHash}
+	if len(w.opts.ChainKey) > 0 {
+		seal["sig"] = sealSig(w.opts.ChainKey, fileHash, link.prev)
+	}
+	body, err := json.Marshal(seal)
+	if err != nil {
+		return err
+	}
+	line := linkLine(body, link)
+	if tornTail(w.path) {
+		line = append([]byte{'\n'}, line...)
+	}
+	out, err := openLog(w.path)
+	if err != nil {
+		return err
+	}
+	_, werr := out.Write(append(line, '\n'))
+	return errors.Join(werr, out.Close())
+}
+
+// lastLine is the log's last non-empty line, without its newline; ok is false
+// for a log that is empty or missing.
+func lastLine(path string) (line []byte, ok bool, err error) {
+	f, err := os.Open(filepath.Clean(path))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	const chunk = 4096
+	var tail []byte
+	for off := fi.Size(); off > 0; {
+		n := int64(chunk)
+		if off < n {
+			n = off
+		}
+		off -= n
+		buf := make([]byte, n)
+		if _, err := f.ReadAt(buf, off); err != nil {
+			return nil, false, err
+		}
+		tail = append(buf, tail...)
+		trimmed := bytes.TrimRight(tail, "\n")
+		if i := bytes.LastIndexByte(trimmed, '\n'); i >= 0 {
+			return trimmed[i+1:], true, nil
+		}
+		if off == 0 && len(trimmed) > 0 {
+			return trimmed, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// ChainStatus is Verify's verdict.
+type ChainStatus string
+
+const (
+	// ChainOK: every chained line links to the one before it and every seal
+	// holds.
+	ChainOK ChainStatus = "ok"
+	// ChainUnchained: the log has no chained line; it was written before the
+	// chain existed. Nothing can be said about tampering either way.
+	ChainUnchained ChainStatus = "unchained"
+	// ChainBroken: a link, a seal or a file is wrong or missing.
+	ChainBroken ChainStatus = "broken"
+)
+
+// ChainProblem is one place the chain does not hold.
+type ChainProblem struct {
+	File    string `json:"file"`              // the file it is in (base name)
+	Line    int    `json:"line"`              // 1-based; 0 for the file as a whole
+	Missing string `json:"missing,omitempty"` // a rotated file the chain needs that is not there
+	Message string `json:"message"`
+}
+
+// VerifiedFile is one file Verify read.
+type VerifiedFile struct {
+	Name   string `json:"name"`
+	Lines  int    `json:"lines"`
+	Sealed bool   `json:"sealed"`
+}
+
+// VerifyReport is what Verify found.
+type VerifyReport struct {
+	Files     []VerifiedFile `json:"files"`
+	Chained   int            `json:"chained_lines"`
+	Unchained int            `json:"unchained_lines"`
+	// Unreadable lines are not JSON: a writer that stopped mid-line. The next
+	// line's link still covers them.
+	Unreadable int `json:"unreadable_lines,omitempty"`
+	// SealsChecked is how many seal signatures were checked against the key;
+	// UnsignedSeals have none to check.
+	SealsChecked  int `json:"seals_checked"`
+	UnsignedSeals int `json:"unsigned_seals,omitempty"`
+	// StartsAfter is the rotated file the oldest file present points back to
+	// when it is gone: removed by retention, or deleted.
+	StartsAfter string         `json:"starts_after,omitempty"`
+	Problems    []ChainProblem `json:"problems,omitempty"`
+}
+
+// Status is the verdict.
+func (r VerifyReport) Status() ChainStatus {
+	switch {
+	case len(r.Problems) > 0:
+		return ChainBroken
+	case r.Chained == 0:
+		return ChainUnchained
+	}
+	return ChainOK
+}
+
+// chainFields are the chain's fields of a line.
+type chainFields struct {
+	ChainV   *int    `json:"chain_v"`
+	Prev     *string `json:"prev"`
+	PrevFile string  `json:"prev_file"`
+	Event    string  `json:"event"`
+	FileHash string  `json:"file_sha256"`
+	Sig      string  `json:"sig"`
+}
+
+// Verify walks the chain through the log at path and its rotated files,
+// oldest first. key checks the seals' signatures; nil leaves them unchecked.
+func Verify(path string, key []byte) (VerifyReport, error) {
+	w := &Writer{path: path}
+	var files []string
+	for _, b := range w.backups() {
+		files = append(files, b.path)
+	}
+	live := true
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		live = false
+	} else if err != nil {
+		return VerifyReport{}, err
+	}
+	if live {
+		files = append(files, path)
+	}
+	if len(files) == 0 {
+		return VerifyReport{}, fmt.Errorf("audit log %s: %w", path, os.ErrNotExist)
+	}
+	v := &verifier{key: key, present: map[string]bool{}}
+	for _, f := range files {
+		v.present[filepath.Base(f)] = true
+	}
+	for i, f := range files {
+		if err := v.file(f, live && i == len(files)-1); err != nil {
+			return VerifyReport{}, err
+		}
+	}
+	return v.rep, nil
+}
+
+type verifier struct {
+	key      []byte
+	present  map[string]bool
+	rep      VerifyReport
+	last     string // hash of the line before
+	lastFile string // base name of the file read before
+	started  bool   // a chained line has been read
+}
+
+func (v *verifier) problem(file string, line int, missing, msg string) {
+	v.rep.Problems = append(v.rep.Problems, ChainProblem{File: file, Line: line, Missing: missing, Message: msg})
+}
+
+// file walks one file. A rotated file (not live) must end in its seal.
+func (v *verifier) file(path string, live bool) error {
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	name := filepath.Base(path)
+	vf := VerifiedFile{Name: name}
+	r := bufio.NewReader(f)
+	h := sha256.New() // the file's bytes before the current line
+	n, chainedInFile, lastWasSeal := 0, false, false
+	for {
+		raw, rerr := r.ReadBytes('\n')
+		if len(raw) > 0 {
+			line := bytes.TrimSuffix(raw, []byte("\n"))
+			n++
+			if len(line) > 0 {
+				lastWasSeal = false
+				var cf chainFields
+				switch {
+				case json.Unmarshal(line, &cf) != nil:
+					v.rep.Unreadable++
+				case cf.ChainV == nil:
+					v.rep.Unchained++
+				default:
+					chainedInFile = true
+					v.rep.Chained++
+					v.link(name, n, vf.Lines == 0, cf)
+					v.started = true
+					if cf.Event == SealEvent {
+						lastWasSeal = true
+						vf.Sealed = true
+						v.checkSeal(name, n, cf, hex.EncodeToString(h.Sum(nil)))
+					}
+				}
+				vf.Lines++
+				v.last = lineHash(line)
+			}
+			h.Write(raw)
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+	if !live && chainedInFile && !lastWasSeal {
+		v.problem(name, n, "", name+" was rotated but does not end in its seal: lines were removed from its end, or the seal was")
+	}
+	v.rep.Files = append(v.rep.Files, vf)
+	v.lastFile = name
+	return nil
+}
+
+// link checks one chained line's link to the line before it.
+func (v *verifier) link(file string, n int, first bool, cf chainFields) {
+	if cf.ChainV != nil && *cf.ChainV != ChainVersion {
+		v.problem(file, n, "", "chain version "+strconv.Itoa(*cf.ChainV)+" is not one this GraphLume reads")
+		return
+	}
+	prev := derefPrev(cf)
+	if first && cf.PrevFile != "" && cf.PrevFile != v.lastFile {
+		switch {
+		case v.present[cf.PrevFile]:
+			v.problem(file, n, "", fmt.Sprintf("%s:%d points back to %s, which is not the file before it", file, n, cf.PrevFile))
+		case v.lastFile == "":
+			// The oldest file present starts after one that is gone.
+			v.rep.StartsAfter = cf.PrevFile
+		default:
+			v.problem(file, n, cf.PrevFile, fmt.Sprintf("%s is missing: the chain breaks between %s and %s:%d, which points back to it",
+				cf.PrevFile, v.lastFile, file, n))
+		}
+		return
+	}
+	if !v.started && v.lastFile == "" && v.last == "" && prev == "" {
+		return // the start of the chain
+	}
+	// Otherwise the line points to the one before it, which may be an older,
+	// unchained line the chain starts after.
+	if prev != v.last {
+		v.problem(file, n, "", fmt.Sprintf("%s:%d does not point to the line before it: a line was edited, removed or inserted before it", file, n))
+	}
+}
+
+// checkSeal checks a seal's file hash and, with a key, its signature.
+func (v *verifier) checkSeal(file string, n int, cf chainFields, before string) {
+	if cf.FileHash != before {
+		v.problem(file, n, "", fmt.Sprintf("the seal at %s:%d does not match the file's contents before it: the file was changed after it was sealed", file, n))
+	}
+	switch {
+	case cf.Sig == "":
+		v.rep.UnsignedSeals++
+	case v.key == nil:
+	case hmac.Equal([]byte(cf.Sig), []byte(sealSig(v.key, cf.FileHash, derefPrev(cf)))):
+		v.rep.SealsChecked++
+	default:
+		v.problem(file, n, "", fmt.Sprintf("the seal at %s:%d is not signed with this machine's audit key", file, n))
+	}
+}
+
+// derefPrev is the line's "prev"; empty when it has none.
+func derefPrev(cf chainFields) string {
+	if cf.Prev == nil {
+		return ""
+	}
+	return *cf.Prev
+}
