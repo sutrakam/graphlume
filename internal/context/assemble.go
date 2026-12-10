@@ -966,6 +966,12 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 			it.DiscoveryMode = DiscoveryModeAgentExpansion
 			it.Confidence = ""
 		}
+		if c.via == admitLexical && lexiconOnly(b.intent, c.lexTerms) {
+			// Found only through words the lexicon supplied: a discovery
+			// mode, never a confidence.
+			it.DiscoveryMode = DiscoveryModeDomainLexicon
+			it.Confidence = ""
+		}
 		items = append(items, it)
 	}
 
