@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"slices"
+	"strconv"
 	"testing"
 	"testing/fstest"
 
@@ -66,18 +67,16 @@ func TestReindexDeletesEdgesEvidencedBeforeTheirFile(t *testing.T) {
 // migrationsUpTo is the embedded migrations up to and including version max.
 func migrationsUpTo(t *testing.T, max int) fs.FS {
 	t.Helper()
-	ms, err := store.LoadMigrations()
-	if err != nil {
-		t.Fatal(err)
-	}
 	embedded := store.EmbeddedMigrations()
 	entries, err := fs.ReadDir(embedded, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := fstest.MapFS{}
-	for i, e := range entries {
-		if ms[i].Version > max {
+	for _, e := range entries {
+		// The file name starts with the four-digit version; a .down.sql file
+		// goes with its version.
+		if v, err := strconv.Atoi(e.Name()[:4]); err != nil || v > max {
 			continue
 		}
 		body, err := fs.ReadFile(embedded, e.Name())

@@ -21,27 +21,35 @@ func TestMigrateDownRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	latest, _ := LatestVersion()
-	if !tableExists(t, db, "graph_change_log") {
-		t.Fatal("graph_change_log missing before the down step")
+	for _, tb := range []string{"graph_change_log", "llm_notes"} {
+		if !tableExists(t, db, tb) {
+			t.Fatalf("%s missing before the down step", tb)
+		}
 	}
-	reverted, err := MigrateDown(ctx, db.DB, latest-1)
+	// Two steps back: the newest migration (llm_notes), then the one before
+	// it (graph_change_log).
+	reverted, err := MigrateDown(ctx, db.DB, latest-2)
 	if err != nil {
 		t.Fatalf("MigrateDown: %v", err)
 	}
-	if len(reverted) != 1 || reverted[0] != latest {
-		t.Fatalf("reverted %v, want [%d]", reverted, latest)
+	if len(reverted) != 2 || reverted[0] != latest || reverted[1] != latest-1 {
+		t.Fatalf("reverted %v, want [%d %d]", reverted, latest, latest-1)
 	}
-	if v, _ := SchemaVersion(ctx, db.DB); v != latest-1 {
-		t.Fatalf("version after down = %d, want %d", v, latest-1)
+	if v, _ := SchemaVersion(ctx, db.DB); v != latest-2 {
+		t.Fatalf("version after down = %d, want %d", v, latest-2)
 	}
-	if tableExists(t, db, "graph_change_log") {
-		t.Fatal("down step left graph_change_log behind")
+	for _, tb := range []string{"graph_change_log", "llm_notes"} {
+		if tableExists(t, db, tb) {
+			t.Fatalf("down step left %s behind", tb)
+		}
 	}
-	if applied, err := Migrate(ctx, db.DB, fixedClock()); err != nil || len(applied) != 1 {
-		t.Fatalf("re-migrate applied %v (%v), want one", applied, err)
+	if applied, err := Migrate(ctx, db.DB, fixedClock()); err != nil || len(applied) != 2 {
+		t.Fatalf("re-migrate applied %v (%v), want two", applied, err)
 	}
-	if !tableExists(t, db, "graph_change_log") {
-		t.Fatal("re-migrate did not restore graph_change_log")
+	for _, tb := range []string{"graph_change_log", "llm_notes"} {
+		if !tableExists(t, db, tb) {
+			t.Fatalf("re-migrate did not restore %s", tb)
+		}
 	}
 }
 

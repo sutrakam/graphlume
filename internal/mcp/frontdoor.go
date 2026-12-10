@@ -94,7 +94,8 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 			Description: "Change code by symbol: replace_body (swap a symbol's body), insert_after (add code after a symbol) " +
 				"safe_delete (remove a symbol nothing depends on), edit_symbol (replace a body, refused if the result does not parse) " +
 				"or batch_edit (several such edits, all or none). Writes to disk unless dry_run is true; the index " +
-				"catches up with the edit before the next answer.",
+				"catches up with the edit before the next answer. annotate stores a summary or remark you wrote about a symbol " +
+				"(content, kind, model); it changes no file, and answers show it labelled llm, never as a proved fact.",
 		}, s.graphlumeEdit)
 	}
 }
@@ -721,7 +722,7 @@ func diffFilePaths(diff string) []string {
 }
 
 type editArgs struct {
-	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol' or 'batch_edit'."`
+	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit' or 'annotate'."`
 	Name    string          `json:"name,omitempty" jsonschema:"The symbol to edit."`
 	Query   string          `json:"query,omitempty" jsonschema:"Alias of name."`
 	Path    string          `json:"path,omitempty" jsonschema:"File path to disambiguate the symbol."`
@@ -729,6 +730,8 @@ type editArgs struct {
 	Content string          `json:"content,omitempty" jsonschema:"The new body for 'replace_body', or the code to insert for 'insert_after'."`
 	Edits   []batchEditItem `json:"edits,omitempty" jsonschema:"For 'batch_edit': the symbols to change, each {name, path, line, content}. Applied together or not at all."`
 	DryRun  bool            `json:"dry_run,omitempty" jsonschema:"If true, returns the diff without modifying files on disk."`
+	Kind    string          `json:"kind,omitempty" jsonschema:"'annotate': 'summary' (default) or 'remark'."`
+	Model   string          `json:"model,omitempty" jsonschema:"'annotate': the name of the model that wrote the content."`
 }
 
 // editActionName returns the primary name of a write action, or "".
@@ -744,6 +747,8 @@ func editActionName(action string) string {
 		return "edit_symbol"
 	case "batch_edit":
 		return "batch_edit"
+	case "annotate":
+		return "annotate"
 	}
 	return ""
 }
@@ -774,6 +779,8 @@ func (s *Server) graphlumeEdit(ctx context.Context, req *sdk.CallToolRequest, ar
 		return s.editSymbol(ctx, req, batchEditItem{Name: name, Path: args.Path, Line: args.Line, Content: args.Content}, args.DryRun)
 	case "batch_edit":
 		return s.batchEdit(ctx, req, args.Edits, args.DryRun)
+	case "annotate":
+		return s.annotateSymbol(ctx, req, annotateArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind, Model: args.Model})
 	}
-	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol' or 'batch_edit'.", "unknown action: %s", action)
+	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit' or 'annotate'.", "unknown action: %s", action)
 }
