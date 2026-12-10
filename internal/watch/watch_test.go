@@ -852,3 +852,35 @@ func TestWatcherSkipsGitignoredDirs(t *testing.T) {
 		t.Fatalf("registered %d dirs, want < 20 (gitignored gen/ was not pruned)", got)
 	}
 }
+
+// A directory created while the queue was overflowing never produced a
+// reported event. The overflow must trigger a re-walk that registers it and
+// marks its files for a check.
+func TestOverflowReRegistersNewDirs(t *testing.T) {
+	h := newHarness(t, Options{})
+	h.write("fresh/sub/a.go", "package sub")
+
+	select {
+	case h.backend.errs <- fsnotify.ErrEventOverflow:
+	case <-time.After(failAfter):
+		t.Fatal("loop did not accept the backend error")
+	}
+	if err := h.expectError(); err == nil {
+		t.Fatal("overflow was not reported")
+	}
+
+	added := h.backend.addedPaths()
+	for _, want := range []string{h.abs("fresh"), h.abs("fresh/sub")} {
+		if !contains(added, want) {
+			t.Errorf("no watch added for %s after overflow; added=%v", want, added)
+		}
+	}
+	h.advance(h.debounce)
+	var got []string
+	for _, c := range h.expectBatch() {
+		got = append(got, c.Path)
+	}
+	if !contains(got, "fresh/sub/a.go") {
+		t.Errorf("file in the new directory was not marked for a check: %v", got)
+	}
+}
