@@ -403,6 +403,8 @@ var (
 		string(model.EdgeTestedBy): model.EdgeTestedBy, string(model.EdgeConfigures): model.EdgeConfigures,
 		string(model.EdgeTracesTo): model.EdgeTracesTo, string(model.EdgeViolates): model.EdgeViolates,
 		string(model.EdgeOwnedBy): model.EdgeOwnedBy, string(model.EdgeChangedBy): model.EdgeChangedBy,
+		string(model.EdgeDeploys): model.EdgeDeploys, string(model.EdgeBuilds): model.EdgeBuilds,
+		string(model.EdgeProvisions): model.EdgeProvisions, string(model.EdgeTriggers): model.EdgeTriggers,
 	}
 	confidences = map[string]model.Confidence{
 		string(model.ConfidenceExact):  model.ConfidenceExact,

@@ -146,6 +146,14 @@ const (
 	EdgeViolates     EdgeKind = "VIOLATES"
 	EdgeOwnedBy      EdgeKind = "OWNED_BY"
 	EdgeChangedBy    EdgeKind = "CHANGED_BY"
+	// Deployment relationships read from infrastructure files. A Service
+	// DEPLOYS its workload, a workload DEPLOYS an image, a Dockerfile stage
+	// BUILDS an image, a CI job PROVISIONS terraform resources and a workflow
+	// event or an earlier job TRIGGERS a job. CONFIGURED_BY keeps its meaning.
+	EdgeDeploys    EdgeKind = "DEPLOYS"
+	EdgeBuilds     EdgeKind = "BUILDS"
+	EdgeProvisions EdgeKind = "PROVISIONS"
+	EdgeTriggers   EdgeKind = "TRIGGERS"
 )
 
 // Position is a 1-indexed line and 0-indexed byte column in a file.

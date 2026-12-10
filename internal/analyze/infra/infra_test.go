@@ -418,8 +418,13 @@ func TestMalformedYAMLIsReportedNotSkipped(t *testing.T) {
 
 func TestPlainYAMLIsNotAManifest(t *testing.T) {
 	src := "jobs:\n  build:\n    steps:\n      - run: make test\n"
-	if f, ok := Parse(".github/workflows/ci.yaml", []byte(src)); ok {
-		t.Fatalf("a CI workflow is not a deployment manifest: %+v", f)
+	// Card 15.33: a workflow under .github/workflows is read, for the jobs that
+	// build, deploy and provision. Any other YAML with a jobs: key is not.
+	if f, ok := Parse("ci/pipeline.yaml", []byte(src)); ok {
+		t.Fatalf("a YAML file outside .github/workflows is not a deployment manifest: %+v", f)
+	}
+	if f, ok := Parse(".github/workflows/ci.yaml", []byte(src)); !ok || f.Format != FormatWorkflow {
+		t.Fatalf("a CI workflow is read as one: %+v", f)
 	}
 }
 
