@@ -123,7 +123,7 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			HeadRev:   headRev,
 			Runs:      s.deps.Registry,
 			IndexRoot: resolvedRoot(s.deps.Config.RepoRoot),
-			Options:   impact.Options{MinConfidence: minConf},
+			Options:   impact.Options{MinConfidence: minConf, OnLevel: levelProgress(ctx, req, "changes")},
 		})
 	})
 	if err != nil {
@@ -266,6 +266,7 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 	if rep.Truncated {
 		resp.markTruncated(rep.TruncatedReason)
 	}
+	s.attachCodeowners(resp, rep.ChangedFiles)
 	return s.reply(ctx, req, resp)
 }
 

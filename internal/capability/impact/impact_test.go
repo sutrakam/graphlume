@@ -639,3 +639,30 @@ func TestImpactReturnsPartialAtDeadline(t *testing.T) {
 		t.Fatalf("impacted = %d, want only what was reached before the deadline", rep.TotalImpacted())
 	}
 }
+
+// A walk cancelled between hops stops there: it returns the context error and
+// never starts the next hop.
+func TestImpactHonoursCancel(t *testing.T) {
+	t.Parallel()
+	deps, runID := captest.Build(t,
+		[]captest.Sym{
+			captest.S(1, "target", "a.go").Export(), captest.S(2, "c1", "b.go"),
+			captest.S(3, "c2", "c.go"), captest.S(4, "c3", "d.go"), captest.S(5, "c4", "e.go"),
+		},
+		[]captest.Edge{captest.E(2, 1), captest.E(3, 2), captest.E(4, 3), captest.E(5, 4)},
+		realisticRefs)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var levels []int
+	_, err := AnalyzeWith(ctx, deps, runID, "target", Options{OnLevel: func(depth, _ int) {
+		levels = append(levels, depth)
+		cancel()
+	}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(levels) != 1 {
+		t.Fatalf("levels walked after cancel = %v, want exactly one", levels)
+	}
+}

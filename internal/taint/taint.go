@@ -153,6 +153,10 @@ type Options struct {
 	MaxStatesPerSource int
 	// MaxSources caps the entry points walked. Default 1000.
 	MaxSources int
+	// OnLevel, when set, is called after each level of the reads Walk makes
+	// (the callers of a changed file, then the calls from the entry points)
+	// with the level just finished and the definitions held so far.
+	OnLevel func(level, nodes int)
 }
 
 // Report is the findings and what the analysis could not see.
@@ -268,7 +272,7 @@ func Walk(ctx context.Context, g Graph, rules []Rule, opts Options, scope Scope)
 	whole := len(scope.Changed) == 0
 	if !whole {
 		changed := sortedUnique(scope.Changed)
-		aff, err := affectedEntries(ctx, g, changed, opts.MaxCallDepth)
+		aff, err := affectedEntries(ctx, g, changed, opts.MaxCallDepth, opts.OnLevel)
 		if err != nil {
 			return Report{}, err
 		}
@@ -313,7 +317,7 @@ func Walk(ctx context.Context, g Graph, rules []Rule, opts Options, scope Scope)
 	}
 	rep.Sources = len(sources)
 
-	sg, err := load(ctx, g, sources, opts.MaxCallDepth, SinkNames(rules))
+	sg, err := load(ctx, g, sources, opts.MaxCallDepth, SinkNames(rules), opts.OnLevel)
 	if err != nil {
 		return Report{}, err
 	}

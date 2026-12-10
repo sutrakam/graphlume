@@ -204,6 +204,12 @@ func (r *Registry) replaceFileTx(
 	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
+	// Callers in other files whose callee this write renames or removes: their
+	// embedded text lists the callee's name (see EmbeddingSource.Callees).
+	staleCallers, err := callersOfGoneNames(ctx, tx, meta, runID, file.Path, symbols)
+	if err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+	}
 	st, err := prepareWriterStmts(ctx, tx)
 	if err != nil {
 		return err
@@ -283,6 +289,10 @@ func (r *Registry) replaceFileTx(
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
 	if err := noteVectorChange(ctx, tx, meta, runID, removedVectors, addedVectors); err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+	}
+	// After the note above: it records the meta this read starts from.
+	if err := dropChangedVectors(ctx, tx, staleCallers); err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
 

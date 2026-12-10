@@ -605,3 +605,95 @@ func safeDisplayName(s string) string {
 	}
 	return strings.TrimSpace(b.String())
 }
+
+// outboundArgs are the arguments of the front door's 'outbound' action.
+type outboundArgs struct {
+	// Kind keeps calls whose verb or client convention equals it
+	// (case-insensitive): "POST", "grpc", "graphql", "fetch".
+	Kind string
+	// Query keeps calls whose target or calling symbol contains it.
+	Query string
+	// Within keeps calls made from files under this folder.
+	Within string
+	pageArg
+}
+
+// findOutboundCalls lists the HTTP, gRPC and GraphQL calls this repository
+// makes to other services, bound or not. The staged call rows are the source,
+// not the edges, so a call to a service this repository does not own (which
+// has no edge) is still listed: that is the question this answers.
+func (s *Server) findOutboundCalls(ctx context.Context, req *sdk.CallToolRequest, args outboundArgs) (*sdk.CallToolResult, *Response, error) {
+	page, err := s.page(args.pageArg, "outbound call(s)")
+	if err != nil {
+		return pageFailure(err)
+	}
+	runID, status, err := s.currentRun(ctx)
+	if err != nil {
+		return s.noRun(ctx, req, err)
+	}
+	calls, err := s.deps.Registry.ClientCallReport(ctx, runID)
+	if err != nil {
+		return failFrom(err, "outbound call report: %v", err)
+	}
+
+	kind := strings.ToLower(strings.TrimSpace(args.Kind))
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+	testCalls := 0
+	live := make([]registry.ClientCallUsage, 0, len(calls))
+	for _, c := range calls {
+		if capability.IsTestPath(c.FilePath) {
+			testCalls++
+			continue
+		}
+		if kind != "" && strings.ToLower(c.Method) != kind && strings.ToLower(c.Client) != kind {
+			continue
+		}
+		if w := strings.TrimSpace(args.Within); w != "" && !pathWithin(c.FilePath, w) {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(c.Path), q) && !strings.Contains(strings.ToLower(c.Caller), q) {
+			continue
+		}
+		live = append(live, c)
+	}
+
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       fmt.Sprintf("%d outbound call(s) to other services.", len(live)),
+	}
+	items := make([]Item, 0, len(live))
+	unbound := 0
+	for _, c := range live {
+		name := strings.TrimSpace(c.Method + " " + c.Path)
+		if c.Dynamic {
+			name += " (target built at run time)"
+		}
+		why := "via " + c.Client
+		if c.Caller != "" {
+			why += " from " + c.Caller
+		}
+		if c.Endpoint != "" {
+			why += " · answered by " + c.Endpoint + " in this repository"
+		} else {
+			unbound++
+		}
+		items = append(items, Item{Kind: "outbound_call", Name: name, Path: c.FilePath, Line: c.Line, Why: why})
+	}
+	paginate(resp, page, items)
+
+	if len(live) == 0 {
+		resp.Notes = append(resp.Notes, "No outbound calls found. HTTP, gRPC and GraphQL client calls are "+
+			"recognised by their library's call shape; a client built any other way reports nothing here, "+
+			"which is a coverage limit, not a finding about the code.")
+	} else if unbound > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d call(s) are not answered by a route in this repository: they leave it for another service. "+
+				"Use the estate's links to see which member answers them.", unbound))
+	}
+	if testCalls > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d further call(s) are made from test files and excluded.", testCalls))
+	}
+	return s.reply(ctx, req, resp)
+}

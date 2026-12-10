@@ -13,6 +13,14 @@ type searchGraphArgs struct {
 	Limit int    `json:"limit,omitempty" jsonschema:"Maximum rows to return (default: 50, maximum: 200)."`
 }
 
+// graphErrorHint names the tables and columns a graph query can use, so an agent
+// that misspelled one corrects it without another round trip to find the schema.
+const graphErrorHint = "Correct the query using the text under SOURCE EVIDENCE, then call graph again. " +
+	"Tables and columns: symbols(id, file_id, kind, name, fqn, start_line, end_line, exported, confidence, source); " +
+	"edges_v(src_id, dst_id, kind, confidence, source, evidence_file, evidence_line); " +
+	"files(id, path, language, parse_status); file_edges(src_file_id, dst_file_id, kind, confidence, n); " +
+	"file_symbols(file_id, n); symbol_references(file_id, name, kind, receiver, start_line, resolved_symbol_id, resolution); table_accesses(file_id, table_name, access, verb, src_symbol_id); client_calls(file_id, method, path, client, src_symbol_id, start_line)."
+
 func (s *Server) registerSearchGraph(allowed map[string]bool) {
 	if allowed != nil && !allowed["graph"] {
 		return
@@ -45,7 +53,7 @@ func (s *Server) searchGraph(ctx context.Context, req *sdk.CallToolRequest, args
 	}
 	res, err := s.deps.Registry.QueryGraph(ctx, q, limit)
 	if err != nil {
-		return failEcho("bad_request", "Correct the query using the text under SOURCE EVIDENCE, then call graph again.",
+		return failEcho("invalid_argument", graphErrorHint,
 			"Query rejected or failed"+errEvidenceTail, err.Error())
 	}
 

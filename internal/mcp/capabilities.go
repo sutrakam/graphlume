@@ -445,7 +445,8 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	// a "NOT VISIBLE (below_confidence_floor)" unknown rendered below. Saying
 	// it twice would spend the item budget on a repeat.
 	rep, err := impact.AnalyzeTarget(ctx, s.capDeps, runID, capability.TargetFromCandidate(args.Symbol, sel.Target),
-		impact.Options{MinConfidence: minConf, HubDegreeLimit: args.HubDegreeLimit, CheckValueUse: true})
+		impact.Options{MinConfidence: minConf, HubDegreeLimit: args.HubDegreeLimit, CheckValueUse: true,
+			OnLevel: levelProgress(ctx, req, "impact")})
 	if err != nil {
 		// A traversal that errored produced no report, and an agent must not
 		// read that as "nothing depends on this symbol".

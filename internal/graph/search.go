@@ -188,6 +188,9 @@ func costSearch(ctx context.Context, q Query, roots []int64, hubLimit int, hk se
 		if kept > 0 && hk.afterLevel != nil {
 			hk.afterLevel(deepest + 1)
 		}
+		if kept > 0 && q.OnLevel != nil {
+			q.OnLevel(deepest+1, len(res.Nodes))
+		}
 	}
 
 	// Nodes at the depth limit were never expanded, so whatever lies beyond

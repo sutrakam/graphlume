@@ -29,7 +29,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 1,000 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, history, projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 1,000 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, mentions, history, projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
 | `full` | 54: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `owners`, `callees`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 53 without an estate |
@@ -50,7 +50,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `tests` | standard | `changed`, `count_only`, `cursor`, `files`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path`, `symbol` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
 | `impact` | standard | `symbol`, `count_only`, `cursor`, `enumerate`, `exclude_tests`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
-| `rename` | standard | `name` (required), `new_name` (required), `apply`, `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `plan_token` | Plan a symbol rename. |
+| `rename` | standard | `name` (required), `new_name` (required), `allow_heuristic`, `apply`, `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `plan_token` | Plan a symbol rename. |
 | `endpoints` | standard | `count_only`, `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
 | `tables` | standard | `count_only`, `cursor`, `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
 | `config` | standard | `count_only`, `cursor`, `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
@@ -328,6 +328,7 @@ Plan a symbol rename. Returns the edit SITES — a file and a line each, with no
 |---|---|---|---|
 | `name` | string | yes | Symbol to rename. |
 | `new_name` | string | yes | The replacement identifier. Used only to render the plan; nothing is written. |
+| `allow_heuristic` | boolean | no | Also write the review-half sites (bound by a heuristic, not proven). Set it on the preview to include them in the plan_token and again on apply; without it only proven sites are written and a token that includes heuristic sites is refused. |
 | `apply` | boolean | no | Write the previewed edits. Requires plan_token from a preview of this rename; needs editing enabled. |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // The storage side of opt-in semantic search (migration 0002). The registry
@@ -21,6 +23,8 @@ import (
 const (
 	embeddingSignatureChars = 512
 	embeddingDocChars       = 1024
+	// EmbeddingCallees is how many callee names a symbol's text carries.
+	EmbeddingCallees = 3
 )
 
 // EmbeddingSource is one symbol's input to the embedding writer.
@@ -34,6 +38,9 @@ type EmbeddingSource struct {
 	Path      string
 	Line      int
 	Exported  bool
+	// Callees are the names of up to EmbeddingCallees symbols this one calls
+	// with exact or high confidence, by name.
+	Callees []string
 }
 
 // StoredEmbedding is one row of symbol_embeddings.
@@ -174,6 +181,55 @@ func (t *EmbeddingTx) sources(ctx context.Context, runID int64, kinds []string, 
 			return nil, fmt.Errorf("registry: scan embedding source: %w", err)
 		}
 		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	_ = rows.Close()
+	ids := make([]int64, len(out))
+	for i := range out {
+		ids[i] = out[i].SymbolID
+	}
+	callees, err := calleeNames(ctx, t.tx, runID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Callees = callees[out[i].SymbolID]
+	}
+	return out, nil
+}
+
+// calleeNames returns, for each of ids, the names of up to EmbeddingCallees
+// symbols it calls with exact or high confidence, the first by name. These
+// are part of a symbol's embedded text.
+func calleeNames(ctx context.Context, q queryer, runID int64, ids []int64) (map[int64][]string, error) {
+	out := map[int64][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT src_id, name FROM (
+		  SELECT src_id, name, ROW_NUMBER() OVER (PARTITION BY src_id ORDER BY name) AS rn FROM (
+		    SELECT DISTINCT x.src_id AS src_id, d.name AS name
+		      FROM edges_v x JOIN symbols d ON d.id = x.dst_id
+		     WHERE x.index_run_id = ? AND x.kind = ? AND x.confidence IN (?, ?) AND x.dst_id <> x.src_id
+		       AND x.src_id IN (SELECT value FROM json_each(?))))
+		 WHERE rn <= ?
+		 ORDER BY src_id, name`,
+		runID, string(model.EdgeCalls), string(model.ConfidenceExact), string(model.ConfidenceHigh),
+		jsonIDs(ids), EmbeddingCallees)
+	if err != nil {
+		return nil, fmt.Errorf("registry: embedding callees: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("registry: scan embedding callee: %w", err)
+		}
+		out[id] = append(out[id], name)
 	}
 	return out, rows.Err()
 }

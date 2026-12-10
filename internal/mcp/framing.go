@@ -101,6 +101,13 @@ type Response struct {
 	// follows, or when the index this answer was read from is not known.
 	NextCursor string `json:"next_cursor,omitempty"`
 
+	// Codeowners and RequiredReviewers are what the repository's CODEOWNERS
+	// file names for the files the answer is about; absent when there is no
+	// such file or it names nobody for them. RequiredReviewers leaves out
+	// owners that only an optional section names.
+	Codeowners        []string `json:"codeowners,omitempty"`
+	RequiredReviewers []string `json:"required_reviewers,omitempty"`
+
 	// Notes carry caveats — unresolved references, skipped files, low
 	// confidence. Surfacing limits is a product requirement, not politeness.
 	Notes []string `json:"notes,omitempty"`

@@ -221,6 +221,7 @@ func contractActionCases() map[string]contractCase {
 			map[contractCheck]string{checkNoIndex: exemptSkeletonNoIndex}),
 		"handoff":    a("handoff", map[string]any{"query": "rename Service"}),
 		"endpoints":  a("endpoints", map[string]any{"limit": 500}),
+		"outbound":   a("outbound", map[string]any{"limit": 500}),
 		"tables":     a("tables", map[string]any{"limit": 500}),
 		"blindspots": a("blindspots", map[string]any{"limit": 500}),
 		"plan":       a("plan", map[string]any{"name": "Service", "limit": 500}),
