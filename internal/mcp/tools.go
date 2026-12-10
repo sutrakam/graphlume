@@ -1506,6 +1506,10 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 		}
 	}
 
+	if callersOnly {
+		s.lexicalCallers(ctx, resp, runID, target, lookup.ExcludeFiles)
+	}
+
 	// notCalls is informational only — how many further relationships point at
 	// this symbol without being calls — so it is a COUNT(*), not a row fetch:
 	// fetching rows at the same s.limits.MaxItems cap used above would make

@@ -167,6 +167,10 @@ type Response struct {
 	// them (Page.Total counts sites). Present on callers answers only.
 	CallerCounts *CallerCounts `json:"caller_counts,omitempty"`
 
+	// LexicalCandidates are call-looking lines of a callers answer that the
+	// index holds no edge for, found by text alone. Callers answers only.
+	LexicalCandidates []LexicalCandidate `json:"lexical_candidates,omitempty"`
+
 	// Basis says how ONE specific numeric claim in this response was arrived
 	// at. It is a single label, not a per-field map, so it cannot describe a
 	// response that carries more than one kind of number with more than one
