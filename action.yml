@@ -67,6 +67,14 @@ inputs:
     description: 'auto (default): the installer verifies the GraphLume release signature when cosign or a signed-in gh is available, and warns when neither is. require: install cosign first and fail unless the signature verifies.'
     required: false
     default: 'auto'
+  select-tests-base:
+    description: 'A branch name (for example origin/main). When set, "graphlume tests --select" writes the tests this change needs to graphlume-out/selected-tests.json. The selection rules are read from the merge base with that branch, so the pull request cannot weaken them; tests with uncertain coverage are always selected. Needs enough fetch depth to find the merge base.'
+    required: false
+    default: ''
+  select-tests-evidence:
+    description: 'Path to a coverage map measured at the merge base (used by select-tests-base). It is used only when its commit is the merge base and its SHA-256 digest matches.'
+    required: false
+    default: ''
 
 outputs:
   sarif-path:
@@ -180,6 +188,18 @@ runs:
       # doctor exits 1 for a warning, which names its remedy, and 2 for a
       # failed check; only a failed check fails the step.
       run: graphlume doctor --verify-index || [ "$?" -eq 1 ]
+
+    - name: Select Tests
+      if: inputs.select-tests-base != ''
+      shell: bash
+      env:
+        SELECT_BASE: ${{ inputs.select-tests-base }}
+        SELECT_EVIDENCE: ${{ inputs.select-tests-evidence }}
+      run: |
+        mkdir -p graphlume-out
+        set -- tests --select --base "$SELECT_BASE"
+        if [ -n "$SELECT_EVIDENCE" ]; then set -- "$@" --evidence "$SELECT_EVIDENCE"; fi
+        graphlume --json "$@" > graphlume-out/selected-tests.json
 
     - name: Export Index Snapshot
       if: inputs.upload-index == 'true'

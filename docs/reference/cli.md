@@ -4615,7 +4615,21 @@ counted on the first line and is not a row.
 ### `tests <symbol>`
 
 Lists the tests that reach a symbol and how each was found. Flags:
-`--min-confidence`, `--path`, `--gaps`. Agent tool: `tests`.
+`--min-confidence`, `--path`, `--gaps`, `--select`, `--base`, `--evidence`.
+Agent tool: `tests`.
+
+`tests --select --base <ref>` takes no symbol. It picks the tests a CI run
+should execute for the commits since the merge base with `<ref>`, and says why
+for each (`always`, `test changed`, `covers a changed file`, `uncertain`). The
+rules in `.graphlume-select.yml` (`always:` globs of test files, `skip_changes:`
+globs of changed files that select nothing) are read from the merge base, never
+from the working tree, so a pull request cannot weaken them. `--evidence <file>`
+is a JSON coverage map (`commit`, `sha256`, `tests`: test id `file::name` to the
+files it covered); it is used only when `commit` is the merge base and `sha256`
+(over the commit and the map) matches, and is otherwise rejected with the reason.
+A test the evidence does not cover is uncertain and is always selected; with no
+usable evidence every test is. The GitHub Action exposes this as
+`select-tests-base` and `select-tests-evidence`.
 
 The `SIGNAL` column, strongest first:
 
