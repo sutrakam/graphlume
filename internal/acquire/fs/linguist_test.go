@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"context"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -70,5 +71,36 @@ func TestLinguistAbsentGitattributes(t *testing.T) {
 	}
 	if gen, ven := w.LinguistClass("vendor/z.go"); gen || ven {
 		t.Errorf("LinguistClass with no .gitattributes = %v, %v; want false, false", gen, ven)
+	}
+}
+
+// TestLinguistMarksDiscoveredFiles checks the walk itself carries the answer:
+// a marked file comes out of Walk with Generated or Vendored set.
+func TestLinguistMarksDiscoveredFiles(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		".gitattributes": "gen/** linguist-generated\next/** linguist-vendored\n",
+		"gen/a.go":       "package gen\n",
+		"ext/b.go":       "package v\n",
+		"main.go":        "package main\n",
+	})
+	w, err := NewWalker(root, config.Defaults())
+	if err != nil {
+		t.Fatalf("NewWalker: %v", err)
+	}
+	found, err := w.Walk(context.Background())
+	if err != nil {
+		t.Fatalf("Walk: %v", err)
+	}
+	got := map[string][2]bool{}
+	for _, d := range found {
+		got[d.Path] = [2]bool{d.Generated, d.Vendored}
+	}
+	want := map[string][2]bool{"gen/a.go": {true, false}, "ext/b.go": {false, true}, "main.go": {false, false}}
+	for p, v := range want {
+		if got[p] != v {
+			t.Errorf("%s: generated/vendored = %v, want %v", p, got[p], v)
+		}
 	}
 }

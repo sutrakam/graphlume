@@ -118,6 +118,12 @@ type Discovered struct {
 	// head only, and ContentHash is empty until the reader hashes the bytes
 	// it parsed (pipeline.adoptReadHash). Never set on a skipped file.
 	HashDeferred bool `json:"-"`
+
+	// Generated and Vendored are the root .gitattributes' linguist-generated
+	// and linguist-vendored answers for this path (see LinguistClass). Never
+	// set on a skipped file.
+	Generated bool `json:"-"`
+	Vendored  bool `json:"-"`
 }
 
 // Option adjusts a Walker. The knobs here are operational rather than
@@ -933,6 +939,9 @@ func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, sibling
 		d.setDetection(w.detector.Detect(rel, *head, siblings))
 	} else {
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
+	}
+	if !d.Skipped {
+		d.Generated, d.Vendored = w.LinguistClass(rel)
 	}
 	return d
 }

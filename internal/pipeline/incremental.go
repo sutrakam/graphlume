@@ -1374,7 +1374,9 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 
 	hash, rawLen := fs.HashBytes(src), int64(len(src))
 	src, offsets := decodeText(src)
+	gen, ven := walker.LinguistClass(relPath)
 	facts := FileFacts{
+		Marked: gen || ven,
 		File: model.File{
 			Path:        relPath,
 			SizeBytes:   info.Size(),

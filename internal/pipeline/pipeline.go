@@ -31,7 +31,10 @@ import (
 
 // FileFacts is everything one file contributed to the index.
 type FileFacts struct {
-	File       model.File
+	File model.File
+	// Marked is true when the repository's .gitattributes says the file is
+	// generated or vendored (linguist-generated, linguist-vendored).
+	Marked     bool
 	Symbols    []model.Symbol
 	References []parse.Reference
 	Imports    []parse.Import
@@ -892,6 +895,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 			ParseStatus: string(parse.StatusOK),
 			DetectedBy:  d.DetectedBy,
 		},
+		Marked: d.Generated || d.Vendored,
 	}
 
 	// Discovery already decided to skip (binary, oversized, symlink). The file
