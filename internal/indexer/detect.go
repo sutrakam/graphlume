@@ -176,6 +176,12 @@ func detect(ctx context.Context, repoRoot string) ([]Project, map[Language]int, 
 // for (index.exclude): the index has none of their files, so a project or a
 // source file there is nothing a compiler indexer should be planned for.
 func detectExcluding(ctx context.Context, repoRoot string, excluded func(rel string, isDir bool) bool) ([]Project, map[Language]int, error) {
+	return detectFolding(ctx, repoRoot, excluded, 0)
+}
+
+// detectFolding is detectExcluding with an explicit cap on the modules folded
+// under one build root (0 means DefaultMaxFoldModules).
+func detectFolding(ctx context.Context, repoRoot string, excluded func(rel string, isDir bool) bool, maxFold int) ([]Project, map[Language]int, error) {
 	info, err := os.Stat(repoRoot)
 	if err != nil {
 		return nil, nil, errs.Wrap(errs.KindNotFound, "indexer.Detect", err)
@@ -249,7 +255,7 @@ func detectExcluding(ctx context.Context, repoRoot string, excluded func(rel str
 		base := path.Base(rel)
 		lang, ok := markerLanguages[base]
 		if !ok {
-			if strings.HasSuffix(base, ".csproj") || strings.HasSuffix(base, ".sln") {
+			if strings.HasSuffix(base, ".csproj") || strings.HasSuffix(base, ".sln") || strings.HasSuffix(base, ".slnx") {
 				lang, ok = LangCSharp, true
 			} else if strings.HasSuffix(base, ".gemspec") {
 				lang, ok = LangRuby, true
@@ -347,6 +353,7 @@ func detectExcluding(ctx context.Context, repoRoot string, excluded func(rel str
 		}
 	}
 	projects = foldNestedCPP(projects)
+	projects = foldBuildRoots(repoRoot, projects, maxFold)
 	sort.Slice(projects, func(i, j int) bool {
 		if projects[i].Dir != projects[j].Dir {
 			return projects[i].Dir < projects[j].Dir
@@ -439,7 +446,7 @@ func hasUnclaimedSource(dir string, sourceDirs []string, found map[string]map[La
 // onlySolutions reports whether every marker is a .sln file.
 func onlySolutions(markers []string) bool {
 	for _, m := range markers {
-		if !strings.HasSuffix(m, ".sln") {
+		if !strings.HasSuffix(m, ".sln") && !strings.HasSuffix(m, ".slnx") {
 			return false
 		}
 	}

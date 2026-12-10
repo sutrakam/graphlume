@@ -2097,6 +2097,7 @@ accuracy:
     mount_local_artifacts: false # bool. Give a containerised build the host's ~/.m2
     max_parallel: 2             # int. Compiler indexers run at once (default: half the CPUs, 2 to 4)
     node_heap_mb: 0             # int. Node heap for scip-typescript / scip-python (0 = tool default)
+    max_fold_modules: 200       # int. Modules of one Maven, Gradle or solution build folded into its root run
     pass_env: []                # list. Extra variables passed to indexers and language servers
     container_memory: 4g        # docker --memory for every indexer container
     container_cpus: "2"         # docker --cpus for every indexer container
@@ -2186,6 +2187,7 @@ index:
 | `accuracy.calibrated_tiers` | `false` | Gives each resolver edge the tier its rule measured against compiler truth in this release's calibration table instead of the rule's built-in tier. Compiler-proved edges never change. Turning it on can move edges between `high`, `medium` and `low`, so `--min-confidence` answers can change. User config only |
 | `accuracy.indexers.max_parallel` | half the CPUs, at least 2 and at most 4 (1 on a one-CPU machine) | How many compiler indexers run at the same time during `resolve`. Above 1, installs still happen one at a time and results keep plan order. Each scip-typescript or scip-python run holds its own Node heap, so raise this only with memory to spare |
 | `accuracy.indexers.node_heap_mb` | unset | Node heap size, in MB, for the Node-based indexers |
+| `accuracy.indexers.max_fold_modules` | `200` | How many modules of one Maven reactor, Gradle multi-project build or .sln/.slnx solution are folded into the root's single indexer run. Modules past the cap stay separate runs |
 | `accuracy.indexers.pass_env` | empty | Environment variables passed to indexers and language servers beyond the built-in allow-list (PATH, HOME, USER, locale, temporary directories, proxy and CA settings, toolchain locations). `GRAPHLUME_*`, `*_TOKEN`, `*_SECRET*`, `*_PASSWORD`, `AWS_*`, `AZURE_*` and `GOOGLE_*` are never passed, whatever this lists. User config only |
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |
 | `freshness.max_watch_dirs` | `0` (8192) | The most directories `watch`, and the watcher `serve` runs, will place a watch on; past it the watcher refuses to start with `watched directory limit exceeded`. Raise it only after raising the OS budget it protects (`fs.inotify.max_user_watches` on Linux, the open-file limit on macOS). 1 to 1,000,000; 0 keeps the default. User config only |
