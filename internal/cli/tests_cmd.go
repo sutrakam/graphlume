@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -118,10 +119,28 @@ func matchesAny(globs []string, p string) bool {
 	return false
 }
 
+// readEvidenceFile reads at most selectEvidenceMaxBytes (looping over short
+// reads); a longer file is an error, not a silently truncated one.
+func readEvidenceFile(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // operator-supplied evidence path
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, selectEvidenceMaxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > selectEvidenceMaxBytes {
+		return nil, fmt.Errorf("larger than %d bytes", selectEvidenceMaxBytes)
+	}
+	return raw, nil
+}
+
 // checkEvidence says whether the evidence at path may be used for a selection
 // against mergeBase, and why not when it may not.
 func checkEvidence(path, mergeBase string) (*selectionEvidence, string) {
-	raw, err := readBounded(path, selectEvidenceMaxBytes)
+	raw, err := readEvidenceFile(path)
 	if err != nil {
 		return nil, "cannot read the evidence file: " + err.Error()
 	}
@@ -142,10 +161,13 @@ func runTestsSelect(cmd *cobra.Command, g *Global, base, evidencePath string) er
 	if base == "" {
 		return exitUsage(errors.New("--select needs --base <ref>: the branch the change is compared with"))
 	}
+	if strings.HasPrefix(base, "-") {
+		return exitUsage(fmt.Errorf("--base %q is not a ref", base))
+	}
 	ctx := cmd.Context()
 	root := g.Config().RepoRoot
 
-	out, err := gitOut(cmd, root, "merge-base", base, "HEAD")
+	out, err := gitOut(cmd, root, "merge-base", "--end-of-options", base, "HEAD")
 	mergeBase := strings.TrimSpace(string(out))
 	if err != nil || !fullRevision.MatchString(mergeBase) {
 		return fmt.Errorf("no merge base of %q and HEAD: fetch enough history", base)
@@ -154,7 +176,7 @@ func runTestsSelect(cmd *cobra.Command, g *Global, base, evidencePath string) er
 	if err != nil {
 		return err
 	}
-	diff, err := gitOut(cmd, root, "diff", "--name-only", "-z", mergeBase, "HEAD")
+	diff, err := gitOut(cmd, root, "diff", "--name-only", "--no-renames", "-z", mergeBase, "HEAD")
 	if err != nil {
 		return fmt.Errorf("list the changed files: %w", err)
 	}

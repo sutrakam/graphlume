@@ -140,3 +140,33 @@ func TestUncertainTestsAlwaysSelected(t *testing.T) {
 		t.Fatalf("evidence of another commit was trusted: %+v", rep)
 	}
 }
+
+// A moved source file changes the coverage of the tests that covered its old
+// path: the old path must count as changed, so those tests are not skipped.
+func TestSelectionRenamedFileCountsOldPath(t *testing.T) {
+	parallelTest(t)
+	root, base := selectProject(t)
+	gitRun(t, root, "checkout", "-q", base, "--", "a/a.go") // identical content, so git sees a pure rename
+	gitRun(t, root, "mv", "a/a.go", "a/z.go")
+	gitRun(t, root, "commit", "-q", "-am", "move a")
+	if out, err := run(t, root, "index"); err != nil {
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	ev := writeEvidence(t, base, map[string][]string{
+		"a/a_test.go::Testa": {"a/a.go"},
+		"b/b_test.go::Testb": {"b/b.go"},
+		"c/c_test.go::Testc": {"c/c.go"},
+	}, false)
+	rep := runSelect(t, root, "--evidence", ev)
+	if rep.reasonOf("a/a_test.go::Testa") != "covers a changed file" {
+		t.Fatalf("a test covering the moved file's old path was not selected: %+v skipped %v", rep.Selected, rep.Skipped)
+	}
+}
+
+func TestSelectionRejectsOptionLikeBase(t *testing.T) {
+	parallelTest(t)
+	root, _ := selectProject(t)
+	if out, err := run(t, root, "tests", "--select", "--base", "--output=x"); err == nil {
+		t.Fatalf("an option-like --base was accepted:\n%s", out)
+	}
+}
