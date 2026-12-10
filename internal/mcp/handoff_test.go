@@ -582,3 +582,37 @@ func TestHandoffDiskHashesNeverReadThroughASymlink(t *testing.T) {
 		t.Errorf("link.go hashed through its link as %s, want it left out", h)
 	}
 }
+
+// TestHandoffFromPRBrief: from_pr turns the capsule into a task brief in the
+// target client's format, with the findings and the graph context in it.
+func TestHandoffFromPRBrief(t *testing.T) {
+	srv := newHandoffServer(t)
+	refs := map[string]string{"HEAD": builtSHA, builtSHA: builtSHA, "refs/pull/42/head": "2222222222222222222222222222222222222222"}
+
+	var against string
+	_, text := runHandoff(t, srv, handoffArgs{FromPR: "42", Client: "cursor"}, fakeGit(refs, editMiddle, &against))
+	if against != "2222222222222222222222222222222222222222" {
+		t.Fatalf("diffed against %q, want the PR's head ref", against)
+	}
+	for _, want := range []string{"alwaysApply: false", "# Task brief", "## Findings", "svc/flow.go", "line_mapping_unaligned", "## Graph context", "## Tests to run"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("cursor brief lacks %q:\n%s", want, text)
+		}
+	}
+
+	_, text = runHandoff(t, srv, handoffArgs{FromPR: "diff", Client: "codex"}, fakeGit(refs, editMiddle, nil))
+	if !strings.Contains(text, "# Task brief") || strings.Contains(text, "alwaysApply") || !strings.Contains(text, "AGENTS.md") {
+		t.Fatalf("codex brief:\n%s", text)
+	}
+	_, text = runHandoff(t, srv, handoffArgs{FromPR: "diff"}, fakeGit(refs, editMiddle, nil))
+	if !strings.Contains(text, "Claude Code") || !strings.Contains(text, "modified middle") {
+		t.Fatalf("default client is Claude Code:\n%s", text)
+	}
+
+	for _, bad := range []handoffArgs{{FromPR: "abc"}, {FromPR: "diff", Client: "vim"}, {FromPR: "42", Base: "HEAD"}, {Client: "cursor"}} {
+		res, _, err := srv.buildHandoffWith(context.Background(), nil, bad, fakeGit(refs, editMiddle, nil))
+		if err != nil || res == nil || !res.IsError {
+			t.Fatalf("%+v must be refused as invalid_argument (res %v, err %v)", bad, res, err)
+		}
+	}
+}

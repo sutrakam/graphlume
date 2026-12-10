@@ -88,7 +88,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `rundiff` | full | `from`, `to` | Compare two runs recorded in this index: definitions, relationships, routes and tables that changed. |
 | `stats` | full | none | Report what the current session has used: calls, failures, answer sizes, time, and the cost of the tool definitions. |
 | `prompt` | full | `contract`, `expand`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
-| `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
+| `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal`, `from_pr`, `client` | Token-budgeted handoff from the working tree's diff (or a task brief with `from_pr`): changed definitions (deleted first), their callers, tests to run, and every changed file. |
 | `taint` | full | `files`, `max_call_depth`, `max_states_per_source`, `scope` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
 | `skeleton` | full; compact as `action: skeleton` | `path` (required) | Alias of `outline`, kept for one release: the same signature-only view of one file, each answer reporting its measured reduction. Call `outline` in new code. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
@@ -1057,6 +1057,8 @@ A loop, an error streak or a changed file among the change hotspots adds an
 | `base` | string | no | Git revision to compare the working tree against. Default: the revision the index was built at; `HEAD` when the index has none. A revision git cannot resolve is refused (`invalid_argument`) |
 | `budget` | integer | no | Estimated token budget for the text, 100 to 20000. Default 1500 |
 | `goal` | string | no | Short description of the session goal, shown in the header |
+| `from_pr` | string | no | Render a task brief (findings, graph context, tests) instead of a capsule: a pull request number (diffed against `refs/pull/<n>/head`, which must be fetched; not with `base`) or `diff` for the working tree |
+| `client` | string | no | Brief format with `from_pr`: `claude-code` (default), `cursor` or `codex` |
 
 ### `taint`
 
