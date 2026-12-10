@@ -81,6 +81,71 @@ func TestDetectSingleLanguage(t *testing.T) {
 	}
 }
 
+// TestSettingsGradleMarker: a settings.gradle(.kts) file alone marks a Gradle
+// build root, the same way build.gradle(.kts) does, so a multi-project build
+// whose root has no build script is still detected as Java.
+func TestSettingsGradleMarker(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  []string
+	}{
+		{
+			name:  "settings.gradle alone",
+			files: map[string]string{"settings.gradle": "rootProject.name = 'app'\n"},
+			want:  []string{"java:."},
+		},
+		{
+			name:  "settings.gradle.kts alone",
+			files: map[string]string{"settings.gradle.kts": "rootProject.name = \"app\"\n"},
+			want:  []string{"java:."},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Detect(context.Background(), writeRepo(t, tc.files))
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			if !reflect.DeepEqual(projectDirs(got), tc.want) {
+				t.Fatalf("got %v, want %v", projectDirs(got), tc.want)
+			}
+		})
+	}
+}
+
+// TestSlnxAccepted: the XML-based .slnx solution format is a C# marker exactly
+// like .sln, and a .slnx that names only non-C# sources is not C#.
+func TestSlnxAccepted(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  []string
+	}{
+		{
+			name:  "slnx with csharp sources",
+			files: map[string]string{"Solution.slnx": "<Solution/>", "src/Program.cs": ""},
+			want:  []string{"csharp:."},
+		},
+		{
+			name:  "slnx without csharp",
+			files: map[string]string{"Solution.slnx": "<Solution/>", "main.cpp": ""},
+			want:  []string{},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Detect(context.Background(), writeRepo(t, tc.files))
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			if !reflect.DeepEqual(projectDirs(got), tc.want) {
+				t.Fatalf("got %v, want %v", projectDirs(got), tc.want)
+			}
+		})
+	}
+}
+
 // TestDetectMonorepo is the case the plan shape exists for: several projects,
 // each with its own sub-root, in one repository.
 func TestDetectMonorepo(t *testing.T) {

@@ -74,6 +74,10 @@ var markerLanguages = map[string]Language{
 	"pom.xml":          LangJava,
 	"build.gradle":     LangJava,
 	"build.gradle.kts": LangJava,
+	// settings.gradle names the root of a multi-project build. It is a marker
+	// by name only, like build.gradle: its contents are never read.
+	"settings.gradle":     LangJava,
+	"settings.gradle.kts": LangJava,
 
 	"tsconfig.json": LangTypeScript,
 	// package.json without a tsconfig.json still gets scip-typescript, which
