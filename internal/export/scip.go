@@ -137,8 +137,14 @@ func WriteSCIP(ctx context.Context, w io.Writer, in SCIPInput) (SCIPStats, error
 		st.Definitions++
 	}
 
+	fileIDs := make(map[int64]bool)
+	for i := range in.Symbols {
+		if in.Symbols[i].Kind == model.KindFile {
+			fileIDs[in.Symbols[i].ID] = true
+		}
+	}
 	for _, e := range in.Edges {
-		src, okSrc := in.symbolOrFile(byID, e.SrcID)
+		src, okSrc := symbolOrFile(byID, fileIDs, e.SrcID)
 		dst, okDst := byID[e.DstID]
 		if !okSrc || !okDst {
 			st.Dropped++
@@ -237,14 +243,12 @@ func WriteSCIP(ctx context.Context, w io.Writer, in SCIPInput) (SCIPStats, error
 
 // symbolOrFile resolves an edge's source: a definition, or nil for a file-level
 // source (an edge from outside every definition), which has no symbol string.
-func (in SCIPInput) symbolOrFile(byID map[int64]*model.Symbol, id int64) (*model.Symbol, bool) {
+func symbolOrFile(byID map[int64]*model.Symbol, fileIDs map[int64]bool, id int64) (*model.Symbol, bool) {
 	if s, ok := byID[id]; ok {
 		return s, true
 	}
-	for i := range in.Symbols {
-		if in.Symbols[i].ID == id && in.Symbols[i].Kind == model.KindFile {
-			return nil, true
-		}
+	if fileIDs[id] {
+		return nil, true
 	}
 	return nil, false
 }

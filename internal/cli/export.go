@@ -303,7 +303,8 @@ func (c secretCut) apply(st exportStats) exportStats {
 	return st
 }
 
-// loadExportGraph reads the committed run into the shape internal/export takes.
+// loadExportRows returns the committed run's raw rows (file paths, symbols,
+// edges) plus the count of what the secret-path cut removed.
 func loadExportRows(ctx stdctx.Context, s *session, includeSecret bool) (map[int64]string, []model.Symbol, []model.Edge, secretCut, error) {
 	files, err := s.reg.Files(ctx, s.runID)
 	if err != nil {
@@ -338,6 +339,7 @@ func loadExportRows(ctx stdctx.Context, s *session, includeSecret bool) (map[int
 	return paths, symbols, edges, cut, nil
 }
 
+// loadExportGraph reads the committed run into the shape internal/export takes.
 func loadExportGraph(ctx stdctx.Context, s *session, floor model.Confidence, includeSecret bool) (metrics.Graph, exportStats, error) {
 	paths, symbols, edges, cut, err := loadExportRows(ctx, s, includeSecret)
 	if err != nil {
