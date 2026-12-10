@@ -82,7 +82,7 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("diff", "diff", "--from", "1", "--to", "1"), r("discover"), r("docs"), r("doctor"), r("enrich"), r("enrich status"),
 		r("events"), r("explore", "explore", "updateStatus"), r("export", "export", "--format", "json"), r("gain"),
 		r("guard diff"), r("handoff"), r("hooks status"), r("hotspots"),
-		r("impact", "impact", "--base", "HEAD"), r("implementations", "implementations", "TransactionService"),
+		r("affected", "affected", "--base", "HEAD"), r("impact", "impact", "--base", "HEAD"), r("implementations", "implementations", "TransactionService"),
 		r("indexers list"), r("indexers pins"), r("infra"), r("invariant list"), r("invariant review"),
 		r("languages"), r("lesson report"), r("licenses"),
 		r("mentions", "mentions", "updateStatus"), r("minimize-diff", "minimize-diff", in.patch),

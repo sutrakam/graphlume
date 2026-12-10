@@ -289,6 +289,7 @@ QUICK START:
 		newWhoCmd(g),
 		newImpactCmd(g),
 		newPRImpactCmd(g),
+		newAffectedCmd(g),
 		newInfraCmd(g),
 		newSystemCmd(g),
 		newWorkspaceCmd(g),
