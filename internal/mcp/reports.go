@@ -79,8 +79,9 @@ func (s *Server) structuredCap() int {
 
 // reportOut is the structured answer of a report tool, in the envelope every
 // answer has: the one-line summary, GraphLume's verdict on it, where it sits in
-// the whole (page), and the command's own JSON under "report", untouched. A
-// report over the structured cap is withheld and the answer says so.
+// the whole (page), and the command's own JSON under "report.evidence",
+// untouched and marked untrusted. A report over the structured cap is withheld
+// and the answer says so.
 type reportOut struct {
 	summary string
 	verdict *Verdict
@@ -95,17 +96,28 @@ type reportDoc struct {
 	Page            *Page           `json:"page"`
 	Truncated       bool            `json:"truncated,omitempty"`
 	TruncatedReason string          `json:"truncated_reason,omitempty"`
-	Report          json.RawMessage `json:"report,omitempty"`
+	Report          *reportEvidence `json:"report,omitempty"`
+	Trust           *Trust          `json:"trust"`
+}
+
+// reportEvidence holds the command's own JSON. Its strings come from the
+// repository (file names, manifest fields, comments), so it is marked as
+// evidence rather than merged into GraphLume's envelope.
+type reportEvidence struct {
+	Evidence  json.RawMessage `json:"evidence"`
+	Untrusted bool            `json:"untrusted"`
 }
 
 func (r *reportOut) MarshalJSON() ([]byte, error) {
 	env := reportDoc{Summary: r.summary, Verdict: r.verdict, Page: r.page,
-		Truncated: r.reason != "", TruncatedReason: r.reason}
+		Truncated: r.reason != "", TruncatedReason: r.reason,
+		Trust: &Trust{UntrustedFields: []string{"report.evidence"}, Preamble: structuredPreamble}}
 	if r.reason == "" {
-		env.Report = r.raw
-		if len(env.Report) == 0 {
-			env.Report = json.RawMessage("{}")
+		raw := r.raw
+		if len(raw) == 0 {
+			raw = json.RawMessage("{}")
 		}
+		env.Report = &reportEvidence{Evidence: raw, Untrusted: true}
 	}
 	return json.Marshal(env)
 }

@@ -99,14 +99,15 @@ func reportResult(t *testing.T, fs fullServer, tool string, args map[string]any)
 	if env == nil {
 		return nil, text, isErr
 	}
-	inner, _ := env["report"].(map[string]any)
+	wrap, _ := env["report"].(map[string]any)
+	inner, _ := wrap["evidence"].(map[string]any)
 	return inner, text, isErr
 }
 
 func withStructuredCap(n int) fullOption { return func(d *Deps) { d.MaxStructuredBytes = n } }
 
 // TestReportsUseEnvelope: every report answers in the common envelope, the
-// command's own JSON under "report".
+// command's own JSON under "report.evidence".
 func TestReportsUseEnvelope(t *testing.T) {
 	f := &fakeReports{out: map[string]ReportOutput{
 		"policy check|json": {Stdout: []byte(`{"errors":0,"passed":true}`)},
@@ -125,7 +126,7 @@ func TestReportsUseEnvelope(t *testing.T) {
 	if p, _ := env["page"].(map[string]any); p == nil || p["total"] == nil {
 		t.Errorf("no page: %v", env["page"])
 	}
-	if r, _ := env["report"].(map[string]any); r == nil || r["passed"] != true {
+	if r, _ := env["report"].(map[string]any)["evidence"].(map[string]any); r == nil || r["passed"] != true {
 		t.Errorf("report = %v, want the command's JSON", env["report"])
 	}
 }

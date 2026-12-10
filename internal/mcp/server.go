@@ -671,7 +671,8 @@ func profileTools(p config.MCPProfile) map[string]bool {
 // that forwards output schemas to its model, three quarters of the context the
 // tool list costs. The envelope is documented once, in the docs and in each
 // answer's own text; here it is named, not described. The structured result is
-// unchanged and still validates against this. Items name the six fields an
+// unchanged and still validates against this. Trust is named so a client sees
+// that answers mark their untrusted fields. Items name the six fields an
 // agent reads, each optional and the object open, so a field not named (fqn,
 // excerpt, relevance) and a strict validator both keep working.
 func compactOutputSchema() json.RawMessage {
@@ -679,7 +680,8 @@ func compactOutputSchema() json.RawMessage {
 		`"summary":{"type":"string"},"items":{"type":"array","items":{"type":"object","properties":{` +
 		`"kind":{"type":"string"},"name":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},` +
 		`"confidence":{"type":"string"},"why":{"type":"string"}}}},"notes":{"type":"array"},` +
-		`"truncated":{"type":"boolean"},"next_cursor":{"type":"string"},"index_revision":{"type":"integer"}},"required":["summary"]}`)
+		`"truncated":{"type":"boolean"},"next_cursor":{"type":"string"},"index_revision":{"type":"integer"},` +
+		`"trust":{"type":"object"}},"required":["summary"]}`)
 }
 
 // addTool registers a tool if the active profile allows it.
