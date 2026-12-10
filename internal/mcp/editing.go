@@ -85,62 +85,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range")
 	}
 
-	startIdx := target.StartLine - 1
-	endIdx := target.EndLine - 1
-
-	var newText string
-	if preserve {
-		// 1. Go AST accurate parsing if Go file
-		if strings.HasSuffix(target.FilePath, ".go") {
-			openOff, closeOff, ok := findGoBodyOffsets(originalText, target.StartLine)
-			if ok {
-				pre := originalText[:openOff+1]
-				post := originalText[closeOff:]
-				newText = pre + "\n" + args.NewBody + "\n" + post
-			}
-		}
-		// 2. Python body preservation
-		if newText == "" && strings.HasSuffix(target.FilePath, ".py") {
-			newText = replacePythonBody(lines, startIdx, endIdx, args.NewBody)
-		}
-		// 3. General brace matching with balanced parens/brackets
-		if newText == "" {
-			spanText := strings.Join(lines[startIdx:endIdx+1], "\n")
-			openBrace, closeBrace, ok := findBodyBraces(spanText)
-			if ok {
-				pre := spanText[:openBrace+1]
-				post := spanText[closeBrace:]
-				newSpan := pre + "\n" + args.NewBody + "\n" + post
-
-				var b strings.Builder
-				for i := 0; i < startIdx; i++ {
-					b.WriteString(lines[i])
-					b.WriteString("\n")
-				}
-				b.WriteString(newSpan)
-				if endIdx+1 < len(lines) {
-					b.WriteString("\n")
-					b.WriteString(strings.Join(lines[endIdx+1:], "\n"))
-				}
-				newText = b.String()
-			}
-		}
-	}
-
-	if newText == "" {
-		// Whole span replacement fallback
-		var b strings.Builder
-		for i := 0; i < startIdx; i++ {
-			b.WriteString(lines[i])
-			b.WriteString("\n")
-		}
-		b.WriteString(args.NewBody)
-		if endIdx+1 < len(lines) {
-			b.WriteString("\n")
-			b.WriteString(strings.Join(lines[endIdx+1:], "\n"))
-		}
-		newText = b.String()
-	}
+	newText := spliceSymbolBody(originalText, target.FilePath, target.StartLine, target.EndLine, args.NewBody, preserve)
 
 	diffPreview := generateUnifiedDiff(target.FilePath, originalText, newText)
 
@@ -187,6 +132,70 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		Why: "replaced_body", Excerpt: diffPreview,
 	})
 	return s.reply(ctx, req, resp)
+}
+
+// spliceSymbolBody returns originalText with the symbol on startLine..endLine
+// given newBody: only the inner body when preserve is set and the body can be
+// found, the whole span otherwise.
+func spliceSymbolBody(originalText, filePath string, startLine, endLine int, newBody string, preserve bool) string {
+	lines := strings.Split(originalText, "\n")
+	startIdx := startLine - 1
+	endIdx := endLine - 1
+
+	var newText string
+	if preserve {
+		// 1. Go AST accurate parsing if Go file
+		if strings.HasSuffix(filePath, ".go") {
+			openOff, closeOff, ok := findGoBodyOffsets(originalText, startLine)
+			if ok {
+				pre := originalText[:openOff+1]
+				post := originalText[closeOff:]
+				newText = pre + "\n" + newBody + "\n" + post
+			}
+		}
+		// 2. Python body preservation
+		if newText == "" && strings.HasSuffix(filePath, ".py") {
+			newText = replacePythonBody(lines, startIdx, endIdx, newBody)
+		}
+		// 3. General brace matching with balanced parens/brackets
+		if newText == "" {
+			spanText := strings.Join(lines[startIdx:endIdx+1], "\n")
+			openBrace, closeBrace, ok := findBodyBraces(spanText)
+			if ok {
+				pre := spanText[:openBrace+1]
+				post := spanText[closeBrace:]
+				newSpan := pre + "\n" + newBody + "\n" + post
+
+				var b strings.Builder
+				for i := 0; i < startIdx; i++ {
+					b.WriteString(lines[i])
+					b.WriteString("\n")
+				}
+				b.WriteString(newSpan)
+				if endIdx+1 < len(lines) {
+					b.WriteString("\n")
+					b.WriteString(strings.Join(lines[endIdx+1:], "\n"))
+				}
+				newText = b.String()
+			}
+		}
+	}
+
+	if newText == "" {
+		// Whole span replacement fallback
+		var b strings.Builder
+		for i := 0; i < startIdx; i++ {
+			b.WriteString(lines[i])
+			b.WriteString("\n")
+		}
+		b.WriteString(newBody)
+		if endIdx+1 < len(lines) {
+			b.WriteString("\n")
+			b.WriteString(strings.Join(lines[endIdx+1:], "\n"))
+		}
+		newText = b.String()
+	}
+	return newText
 }
 
 func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest, args insertAfterSymbolArgs) (*sdk.CallToolResult, *Response, error) {

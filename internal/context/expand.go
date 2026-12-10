@@ -44,6 +44,7 @@ func expand(ctx context.Context, g Graph, seeds []seed, b Budget, th Thresholds)
 	}
 
 	res, err := g.Traverse(ctx, graph.Query{
+		Deadline:       graph.SoftDeadline(ctx),
 		Roots:          roots,
 		MaxDepth:       b.MaxGraphDepth,
 		MaxNodes:       th.MaxGraphNodes,

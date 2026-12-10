@@ -175,3 +175,20 @@ func TestTaskContextInvalidMinConfidence(t *testing.T) {
 		t.Errorf("expected 'unknown confidence' error message, got:\n%s", res)
 	}
 }
+
+// TestContextWithin: within keeps only the pack's items under that path, and
+// says what it left out.
+func TestContextWithin(t *testing.T) {
+	fs := newFullServer(t, seedChain)
+	all, _ := answer(t, fs.sess, "context", map[string]any{"task": "change how entry works"})
+	if !strings.Contains(all, "svc/flow.go") || !strings.Contains(all, "svc/store.go") {
+		t.Skipf("the fixture pack does not span both files:\n%s", all)
+	}
+	in, _ := answer(t, fs.sess, "context", map[string]any{"task": "change how entry works", "within": "svc/store.go"})
+	if strings.Contains(in, "svc/flow.go") || !strings.Contains(in, "svc/store.go") {
+		t.Errorf("within=svc/store.go did not narrow the pack to that file:\n%s", in)
+	}
+	if !strings.Contains(in, "within") {
+		t.Errorf("the answer does not say items were left out by within:\n%s", in)
+	}
+}

@@ -45,8 +45,8 @@ const searchFanIn = search.MaxPerSignal
 // A result found only by meaning is tagged discovery_mode=semantic_seed and
 // carries no confidence: similarity is a lead, not a relationship.
 func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode, query, match string,
-	limit int, rewritten, expand []string) (*Response, error) {
-	fan := limit + 1
+	limit int, rewritten, expand []string, win searchWindow) (*Response, error) {
+	fan := win.fetch(limit)
 	if mode == searchHybrid {
 		fan = max(fan, searchFanIn)
 	}
@@ -82,10 +82,9 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 				DiscoveryMode: devctx.DiscoveryModeSemanticSeed,
 			})
 		}
-		more := len(resp.Items) > limit
-		if more {
-			resp.Items = resp.Items[:limit]
-		}
+		var more bool
+		resp.Items, more = pageWindow(filterWindow(ctx, s, runID, win, resp.Items, func(it Item) string { return it.Path }),
+			win.offset, limit)
 		resp.Summary = fmt.Sprintf("%d symbol(s) near %q by meaning.", len(resp.Items), query)
 		if more {
 			resp.Summary = fmt.Sprintf("The %d symbol(s) nearest %q by meaning; more are near.", len(resp.Items), query)
@@ -122,10 +121,8 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 	}
 	files := fileLists{query: query, semantic: true, lexical: matches, meaning: meaning, expansion: exp,
 		near: s.workingDiff(ctx, runID).files}.fuse()
-	more := len(files) > limit
-	if more {
-		files = files[:limit]
-	}
+	files, more := pageWindow(filterWindow(ctx, s, runID, win, files, func(f ExpandedFile) string { return f.Path }),
+		win.offset, limit)
 	for _, f := range files {
 		resp.Items = append(resp.Items, f.item())
 	}

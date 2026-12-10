@@ -33,6 +33,7 @@ const maxRenameGrants = 64
 type renameGrant struct {
 	name, newName string
 	edits         []edit.FileEdit // WantHash is the hash the preview saw
+	heuristic     bool            // the plan includes sites a compiler did not prove
 	expires       time.Time
 	mac           []byte
 }
@@ -56,7 +57,7 @@ func newRenameGrants() (*renameGrants, error) {
 // order, its hash and the lines edited.
 func (g *renameGrants) planMAC(id string, gr renameGrant) []byte {
 	m := hmac.New(sha256.New, g.key)
-	fmt.Fprintf(m, "%s\x00%s\x00%s\x00%d\x00", id, gr.name, gr.newName, gr.expires.UnixNano())
+	fmt.Fprintf(m, "%s\x00%s\x00%s\x00%d\x00%t\x00", id, gr.name, gr.newName, gr.expires.UnixNano(), gr.heuristic)
 	files := append([]edit.FileEdit(nil), gr.edits...)
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	for _, f := range files {
@@ -104,6 +105,11 @@ func (g *renameGrants) mint(gr renameGrant, now time.Time) (string, error) {
 var (
 	errRenameTokenUnknown = errors.New("plan_token is not one this server issued, or was already used")
 	errRenameTokenExpired = errors.New("plan_token expired")
+	// errRenameHeuristic: the plan holds sites no compiler proved and the
+	// apply did not set allow_heuristic.
+	errRenameHeuristic = errors.New("the plan includes non-exact sites; apply needs allow_heuristic=true")
+	// errRenameDelta: the files, once written, differ from the plan.
+	errRenameDelta = errors.New("the applied rename differs from the planned one")
 )
 
 // redeem checks token and spends it: a second call with the same token finds
@@ -147,7 +153,7 @@ func (s *Server) clock() time.Time {
 // grantRename prepares the previewed sites for an apply and, when every file
 // still holds what it held and every site can be located, returns the token
 // that applies exactly them. note says why there is no token.
-func (s *Server) grantRename(ctx context.Context, name, newName string, sites []RenameEdit) (token, note string) {
+func (s *Server) grantRename(ctx context.Context, name, newName string, sites []RenameEdit, heuristic bool) (token, note string) {
 	if !s.deps.Config.AllowEdits {
 		return "", "Read-only: this preview cannot be applied. Editing is off for this server or token."
 	}
@@ -187,7 +193,7 @@ func (s *Server) grantRename(ctx context.Context, name, newName string, sites []
 		}
 		return "", "No plan_token: this preview cannot be applied as planned (" + why + "); rename those lines by hand."
 	}
-	tok, err := s.grants().mint(renameGrant{name: name, newName: newName, edits: edits}, s.clock())
+	tok, err := s.grants().mint(renameGrant{name: name, newName: newName, edits: edits, heuristic: heuristic}, s.clock())
 	if err != nil {
 		return "", "No plan_token: " + err.Error()
 	}
@@ -196,7 +202,7 @@ func (s *Server) grantRename(ctx context.Context, name, newName string, sites []
 
 // applyRenameToken writes the edits a token's preview showed: each file is
 // re-checked against the hash the preview saw, and nothing else is edited.
-func (s *Server) applyRenameToken(ctx context.Context, token string) (files []string, err error) {
+func (s *Server) applyRenameToken(ctx context.Context, token string, allowHeuristic bool) (files []string, err error) {
 	if !s.deps.Config.AllowEdits {
 		return nil, errRenameReadOnly
 	}
@@ -206,6 +212,9 @@ func (s *Server) applyRenameToken(ctx context.Context, token string) (files []st
 	gr, err := s.grants().redeem(token, s.clock())
 	if err != nil {
 		return nil, err
+	}
+	if gr.heuristic && !allowHeuristic {
+		return nil, errRenameHeuristic
 	}
 	ed := edit.New(s.deps.Config.RepoRoot)
 	prepared, problems, err := ed.Prepare(ctx, gr.edits)
@@ -219,7 +228,34 @@ func (s *Server) applyRenameToken(ctx context.Context, token string) (files []st
 		}
 		return nil, fmt.Errorf("%s:%d: %s", pr.Path, pr.Line, pr.Reason)
 	}
-	if err := ed.Commit(ctx, prepared); err != nil {
+	// The graph delta of a rename is the planned lines and no others. Check
+	// it while the root is locked; a mismatch restores every file.
+	before := map[string][]byte{}
+	for _, fe := range gr.edits {
+		f, _, lerr := ed.Load(fe.Path)
+		if lerr != nil {
+			return nil, lerr
+		}
+		before[fe.Path] = f.Data
+	}
+	check := func(context.Context) error {
+		after := map[string][]byte{}
+		for _, fe := range gr.edits {
+			f, prob, lerr := ed.Load(fe.Path)
+			if lerr != nil {
+				return lerr
+			}
+			if prob != nil {
+				return fmt.Errorf("%s: %s", prob.Path, prob.Reason)
+			}
+			after[fe.Path] = f.Data
+		}
+		if diff := renamePostcheck(before, after, gr); len(diff) > 0 {
+			return fmt.Errorf("%w: %s", errRenameDelta, strings.Join(diff, "; "))
+		}
+		return nil
+	}
+	if err := ed.CommitChecked(ctx, prepared, check); err != nil {
 		return nil, err
 	}
 	for _, p := range prepared {
@@ -230,3 +266,36 @@ func (s *Server) applyRenameToken(ctx context.Context, token string) (files []st
 }
 
 var errRenameReadOnly = errors.New("editing is disabled")
+
+// renamePostcheck is the check of a written rename; a test replaces it.
+var renamePostcheck = renameDelta
+
+// renameDelta compares the files before and after an apply with the plan and
+// returns every difference: a planned line that still holds the old name or
+// lacks the new one, an unplanned line that changed, or a changed line count.
+func renameDelta(before, after map[string][]byte, gr renameGrant) []string {
+	var diff []string
+	for _, fe := range gr.edits {
+		b := strings.Split(string(before[fe.Path]), "\n")
+		a := strings.Split(string(after[fe.Path]), "\n")
+		if len(a) != len(b) {
+			diff = append(diff, fmt.Sprintf("%s: line count %d, planned %d", fe.Path, len(a), len(b)))
+			continue
+		}
+		for i := range b {
+			planned := fe.Lines[i+1] != nil
+			if !planned {
+				if a[i] != b[i] {
+					diff = append(diff, fmt.Sprintf("%s:%d changed but was not planned", fe.Path, i+1))
+				}
+				continue
+			}
+			if len(edit.Occurrences([]byte(a[i]), gr.name)) >= len(edit.Occurrences([]byte(b[i]), gr.name)) ||
+				len(edit.Occurrences([]byte(a[i]), gr.newName)) <= len(edit.Occurrences([]byte(b[i]), gr.newName)) {
+				diff = append(diff, fmt.Sprintf("%s:%d was planned but not renamed", fe.Path, i+1))
+			}
+		}
+	}
+	sort.Strings(diff)
+	return diff
+}

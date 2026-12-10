@@ -27,16 +27,18 @@ import (
 var minConfidenceSurface = map[string]bool{
 	// Confidence-bearing: every item is a definition or a relationship with a
 	// tier attached, so a floor selects a real subset.
-	"symbol":     true,
-	"definition": true,
-	"references": true,
-	"callers":    true,
-	"rename":     true,
-	"context":    true,
-	"tests":      true,
-	"impact":     true,
-	"plan":       true,
-	"explore":    true,
+	"symbol":          true,
+	"definition":      true,
+	"references":      true,
+	"callers":         true,
+	"rename":          true,
+	"context":         true,
+	"tests":           true,
+	"impact":          true,
+	"changes":         true,
+	"implementations": true,
+	"plan":            true,
+	"explore":         true,
 
 	// Not confidence-bearing:
 	//   overview / coverage — counts and rates about
@@ -49,22 +51,23 @@ var minConfidenceSurface = map[string]bool{
 	//     already reported as the run-time-assembled statement count, which is
 	//     a different axis from binding confidence.
 	//   config — a declaration site and a reader count; no tier.
-	"overview":   false,
-	"coverage":   false,
-	"search":     false,
-	"endpoints":  false,
-	"tables":     false,
-	"config":     false,
-	"outline":    false,
-	"diff":       false,
-	"blindspots": false,
-	"prompt":     false,
-	"handoff":    false,
-	"taint":      false,
-	"skeleton":   false,
-	"precheck":   false,
-	"scope":      false,
-	"stacktrace": false,
+	"overview":      false,
+	"coverage":      false,
+	"search":        false,
+	"endpoints":     false,
+	"tables":        false,
+	"config":        false,
+	"outline":       false,
+	"diff":          false,
+	"compress_diff": false,
+	"blindspots":    false,
+	"prompt":        false,
+	"handoff":       false,
+	"taint":         false,
+	"skeleton":      false,
+	"precheck":      false,
+	"scope":         false,
+	"stacktrace":    false,
 }
 
 // minimalArgsFor is the smallest valid argument set for each tool, so a call
@@ -75,31 +78,34 @@ var minimalArgsFor = map[string]map[string]any{
 	"symbol":   {"name": "Login"},
 	// Two definitions share the name Login in this fixture, and no tool
 	// answers for one of several: the path selects auth's.
-	"definition": {"name": "Login"},
-	"references": {"name": "Login", "path": "auth/Login.java"},
-	"callers":    {"name": "Login", "path": "auth/Login.java"},
-	"rename":     {"name": "Login", "new_name": "SignIn", "path": "auth/Login.java"},
-	"endpoints":  {},
-	"tables":     {},
-	"config":     {"key": "DATABASE_URL"},
-	"coverage":   {},
-	"outline":    {"path": "pkg/model/symbol.go"},
-	"diff":       {"diff": "--- a/foo.go\n+++ b/foo.go\n@@ -1,3 +1,3 @@\n-old\n+new\n"},
-	"context":    {"task": "change the login flow"},
+	"definition":    {"name": "Login"},
+	"references":    {"name": "Login", "path": "auth/Login.java"},
+	"callers":       {"name": "Login", "path": "auth/Login.java"},
+	"rename":        {"name": "Login", "new_name": "SignIn", "path": "auth/Login.java"},
+	"endpoints":     {},
+	"tables":        {},
+	"config":        {"key": "DATABASE_URL"},
+	"coverage":      {},
+	"outline":       {"path": "pkg/model/symbol.go"},
+	"diff":          {"diff": "--- a/foo.go\n+++ b/foo.go\n@@ -1,3 +1,3 @@\n-old\n+new\n"},
+	"compress_diff": {"diff": "--- a/foo.go\n+++ b/foo.go\n@@ -1,3 +1,3 @@\n-old\n+new\n"},
+	"context":       {"task": "change the login flow"},
 	// Fully qualified: two definitions share the bare name in this
 	// fixture, and the capability tools refuse to guess between them.
-	"impact":     {"symbol": "auth.Login"},
-	"tests":      {"symbol": "auth.Login"},
-	"plan":       {"symbol": "auth.Login"},
-	"explore":    {"name": "Login", "path": "auth/Login.java"},
-	"blindspots": {},
-	"prompt":     {"task": "fix auth"},
-	"handoff":    {},
-	"taint":      {},
-	"skeleton":   {"path": "pkg/model/symbol.go"},
-	"precheck":   {"file_path": "foo.go", "proposed_content": "package foo"},
-	"scope":      {"task": "fix auth"},
-	"stacktrace": {"trace": "goroutine 1 [running]:\nauth.Login()\n\t/app/auth/Login.go:1 +0x1\n"},
+	"impact":          {"symbol": "auth.Login"},
+	"tests":           {"symbol": "auth.Login"},
+	"plan":            {"symbol": "auth.Login"},
+	"explore":         {"name": "Login", "path": "auth/Login.java"},
+	"blindspots":      {},
+	"changes":         {"base": "HEAD"},
+	"implementations": {"name": "Login", "path": "auth/Login.java"},
+	"prompt":          {"task": "fix auth"},
+	"handoff":         {},
+	"taint":           {},
+	"skeleton":        {"path": "pkg/model/symbol.go"},
+	"precheck":        {"file_path": "foo.go", "proposed_content": "package foo"},
+	"scope":           {"task": "fix auth"},
+	"stacktrace":      {"trace": "goroutine 1 [running]:\nauth.Login()\n\t/app/auth/Login.go:1 +0x1\n"},
 }
 
 func argsFor(t *testing.T, name string, extra map[string]any) map[string]any {
@@ -175,7 +181,7 @@ func advertisedMinConfidence(t *testing.T, sess *sdk.ClientSession) map[string]b
 // parseMinConfidence's, so the message content — not just error-or-not — is
 // what this asserts.
 func TestMinConfidenceIsAdvertisedExactlyWhereItIsAccepted(t *testing.T) {
-	sess := newGraphTestServer(t, seedMixedConfidence)
+	sess := newGraphTestServerAt(t, t.TempDir(), seedMixedConfidence)
 	advertised := advertisedMinConfidence(t, sess)
 
 	var names []string
@@ -523,7 +529,8 @@ func TestMinConfidenceParameterDescriptions(t *testing.T) {
 		}
 		// impact, context and plan default to medium, and each says so in its
 		// own schema description (checked by their dedicated tests).
-		if tool.Name == "impact" || tool.Name == "context" || tool.Name == "plan" {
+		// changes defaults to medium and says so too.
+		if tool.Name == "impact" || tool.Name == "context" || tool.Name == "plan" || tool.Name == "changes" {
 			continue
 		}
 		if prop.Description != wantDesc {

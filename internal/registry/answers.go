@@ -487,6 +487,10 @@ func (r *Registry) IncomingSourceCount(ctx context.Context, runID, symbolID int6
 		where += w
 		args = append(args, wargs...)
 	}
+	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
+		where += x
+		args = append(args, xargs...)
+	}
 	var n int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT e.src_id) FROM edges_v e WHERE `+where, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count sources for symbol %d: %w", symbolID, err)
@@ -530,6 +534,10 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 	if w, wargs := withinSQL(filter.Within); w != "" {
 		where += w
 		args = append(args, wargs...)
+	}
+	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
+		where += x
+		args = append(args, xargs...)
 	}
 
 	var total int
@@ -780,4 +788,63 @@ func (r *Registry) UnresolvedCallCount(ctx context.Context, runID int64, name st
 		return 0, fmt.Errorf("registry: unresolved calls named %q: %w", name, err)
 	}
 	return n, nil
+}
+
+// MemberGap is how many calls of one member name the index could not attribute
+// to a definition: Unresolved bound to nothing, Ambiguous to more than one
+// overload. Both are calls whose caller an exact answer about the name would
+// have to list.
+type MemberGap struct {
+	Name       string
+	Unresolved int64
+	Ambiguous  int64
+}
+
+// Total is every call of the name left unattributed.
+func (g MemberGap) Total() int64 { return g.Unresolved + g.Ambiguous }
+
+// maxMemberGapNames bounds one lookup; callers pass a handful of names.
+const maxMemberGapNames = 200
+
+// UnresolvedMembers reads the unresolved_members view for the given names. A
+// name with no unattributed call is absent from the result, so an empty map
+// means every call of those names was attributed.
+func (r *Registry) UnresolvedMembers(ctx context.Context, runID int64, names []string) (map[string]MemberGap, error) {
+	if len(names) > maxMemberGapNames {
+		names = names[:maxMemberGapNames]
+	}
+	out := map[string]MemberGap{}
+	if len(names) == 0 {
+		return out, nil
+	}
+	args := []any{runID}
+	marks := make([]string, len(names))
+	for i, n := range names {
+		marks[i] = "?"
+		args = append(args, n)
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT name, resolution, COUNT(*) FROM unresolved_members
+		  WHERE index_run_id = ? AND name IN (`+strings.Join(marks, ",")+`)
+		  GROUP BY name, resolution`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("registry: unresolved members: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, res string
+		var n int64
+		if err := rows.Scan(&name, &res, &n); err != nil {
+			return nil, fmt.Errorf("registry: unresolved members: %w", err)
+		}
+		g := out[name]
+		g.Name = name
+		if res == "ambiguous" {
+			g.Ambiguous += n
+		} else {
+			g.Unresolved += n
+		}
+		out[name] = g
+	}
+	return out, rows.Err()
 }

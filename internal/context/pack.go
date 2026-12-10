@@ -26,6 +26,12 @@ type Request struct {
 	// without them, byte-identical to a build that never had them.
 	Expand []string
 
+	// Seeds are symbol ids the caller named outright. They start the walk as
+	// name-grade seeds whatever the task's words say, so the pack is built
+	// around them. Ids the run does not hold are ignored; the caller resolves
+	// names to ids and refuses ambiguity before it gets here.
+	Seeds []int64
+
 	// WorkingDiff are the definitions the working-tree diff changes and
 	// those one resolved CALLS edge from them, as the handoff tool maps the
 	// diff onto this index. Where fusion orders seed candidates, one in it,

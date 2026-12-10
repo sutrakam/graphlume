@@ -193,7 +193,7 @@ func TestScopedGuidanceNamesOnlyToolsInScope(t *testing.T) {
 
 	// A profile's text is the fixed one: scoping must not have reworded it.
 	const lookups = "Start a task with context; look up one thing with symbol or definition; " +
-		"use callers before changing a signature."
+		"use overview only to orient in a repository you do not know; use callers before changing a signature."
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
 		if !strings.Contains(serverInstructions(p), lookups) {
 			t.Errorf("%s: the profile's instructions changed:\n%s", p, serverInstructions(p))

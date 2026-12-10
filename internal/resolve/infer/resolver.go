@@ -2348,6 +2348,8 @@ func edgeKindFor(refKind string) model.EdgeKind {
 		return model.EdgeImplements
 	case strings.Contains(refKind, "extend"), strings.Contains(refKind, "inherit"):
 		return model.EdgeExtends
+	case strings.HasSuffix(refKind, "reference.write"):
+		return model.EdgeWrites
 	case strings.EqualFold(refKind, "documents"):
 		return model.EdgeDocuments
 	default:

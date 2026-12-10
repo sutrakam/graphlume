@@ -49,11 +49,12 @@ func TestRelationshipToolsWarnAboutEmptyResults(t *testing.T) {
 	}
 }
 
-func TestOverviewToolIsMarkedAsTheStartingPoint(t *testing.T) {
+// TestOverviewToolIsMarkedForOrientation: overview is not the first call of a
+// task (context is); it orients an agent in a repository it does not know.
+func TestOverviewToolIsMarkedForOrientation(t *testing.T) {
 	desc := toolDescriptions()["overview"]
-	if !strings.Contains(strings.ToLower(desc), "first") &&
-		!strings.Contains(strings.ToLower(desc), "start here") {
-		t.Errorf("overview must tell the agent to call it first, got %q", desc)
+	if !strings.Contains(desc, "ORIENT") {
+		t.Errorf("overview must say it is for orientation, got %q", desc)
 	}
 }
 
@@ -111,17 +112,25 @@ func TestEveryRegisteredToolHasADescription(t *testing.T) {
 	}
 }
 
-// TestOnlyOverviewSaysCallThisFirst: audit W-2. overview said "Call this
-// FIRST, before any other GraphLume tool" and context "CALL THIS FIRST when
-// you are about to change code"; an agent spends a turn choosing.
-func TestOnlyOverviewSaysCallThisFirst(t *testing.T) {
+// TestCallFirstWordingConsistent: tool descriptions and the server
+// instructions give one rule. Start a task with context; overview is for
+// orientation. No tool claims to be first.
+func TestCallFirstWordingConsistent(t *testing.T) {
 	first := regexp.MustCompile(`(?i)call this first`)
 	for name, desc := range toolDescriptions() {
-		if name != "overview" && first.MatchString(desc) {
-			t.Errorf("%s also claims to be first: %.80q", name, desc)
+		if first.MatchString(desc) {
+			t.Errorf("%s claims to be first: %.80q", name, desc)
 		}
 	}
-	if !strings.HasPrefix(toolDescriptions()["context"], "Call this BEFORE EDITING") {
-		t.Errorf("context must say when it comes: %.80q", toolDescriptions()["context"])
+	descs := toolDescriptions()
+	if !strings.HasPrefix(descs["context"], "Call this BEFORE EDITING") {
+		t.Errorf("context must say when it comes: %.80q", descs["context"])
+	}
+	if o := descs["overview"]; !strings.Contains(o, "ORIENT") || !strings.Contains(o, "context") {
+		t.Errorf("overview must say it orients and name context for starting a task: %.120q", o)
+	}
+	ins := instructionsFor(nil)
+	if !strings.Contains(strings.ToLower(ins), "start a task with context") || !strings.Contains(ins, "overview only to orient") {
+		t.Errorf("instructions do not give the same rule: %q", ins)
 	}
 }

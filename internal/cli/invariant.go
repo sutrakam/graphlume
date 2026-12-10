@@ -100,6 +100,9 @@ func newInvariantAddCmd(g *Global) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if kind == registry.TargetSymbol && status == registry.StatusApproved {
+				_ = reg.AnchorInvariant(ctx, cfg.RepoRoot, inv.ID)
+			}
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), inv)
 			}
@@ -146,6 +149,7 @@ func newInvariantApproveCmd(g *Global) *cobra.Command {
 			if err := reg.ApproveInvariant(ctx, args[0], currentHumanActor(), astHash); err != nil {
 				return err
 			}
+			_ = reg.AnchorInvariant(ctx, cfg.RepoRoot, args[0])
 			inv, _ = reg.GetInvariant(ctx, args[0])
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), inv)
@@ -212,6 +216,7 @@ func newInvariantReviewCmd(g *Global) *cobra.Command {
 				if err := reg.ApproveInvariant(ctx, approveID, currentHumanActor(), astHash); err != nil {
 					return err
 				}
+				_ = reg.AnchorInvariant(ctx, cfg.RepoRoot, approveID)
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "approved %s\n", approveID)
 				return nil
 			}

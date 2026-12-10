@@ -106,7 +106,7 @@ func BenchmarkTaintDiffScoped(b *testing.B) {
 			var rep taint.Report
 			for i := 0; i < b.N; i++ {
 				var fail *sdk.CallToolResult
-				rep, fail = srv.analyzeTaint(context.Background(), runID, taintArgs{}, tc.scope)
+				rep, fail = srv.analyzeTaint(context.Background(), nil, runID, taintArgs{}, tc.scope)
 				if fail != nil {
 					b.Fatalf("taint failed: %v", fail.Content)
 				}

@@ -31,6 +31,13 @@ func newGraphTestServer(t *testing.T, seed func(context.Context, *registry.Regis
 // for tests of tools that read files relative to it.
 func newGraphTestServerAt(t *testing.T, repoRoot string, seed func(context.Context, *registry.Registry, int64)) *sdk.ClientSession {
 	t.Helper()
+	return newGraphTestServerClient(t, repoRoot, seed, nil)
+}
+
+// newGraphTestServerClient is newGraphTestServerAt with client options, for
+// tests that observe server-to-client notifications.
+func newGraphTestServerClient(t *testing.T, repoRoot string, seed func(context.Context, *registry.Registry, int64), opts *sdk.ClientOptions) *sdk.ClientSession {
+	t.Helper()
 	ctx := context.Background()
 
 	db, err := store.OpenMemory(ctx)
@@ -66,7 +73,7 @@ func newGraphTestServerAt(t *testing.T, repoRoot string, seed func(context.Conte
 	clientT, serverT := sdk.NewInMemoryTransports()
 	go func() { _ = srv.Run(context.Background(), serverT) }()
 
-	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil)
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, opts)
 	sess, err := client.Connect(ctx, clientT, nil)
 	if err != nil {
 		t.Fatalf("connect: %v", err)

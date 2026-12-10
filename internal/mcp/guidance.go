@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -57,6 +58,9 @@ func instructionsFor(allowed map[string]bool) string {
 		first = append(first, "look up one thing with symbol")
 	case has("definition"):
 		first = append(first, "look up one thing with definition")
+	}
+	if has("overview") {
+		first = append(first, "use overview only to orient in a repository you do not know")
 	}
 	if has("callers") {
 		first = append(first, "use callers before changing a signature")
@@ -337,4 +341,63 @@ func optional(prefix, v string) string {
 		return ""
 	}
 	return prefix + v
+}
+
+// maxCompletions bounds the values a completion request returns.
+const maxCompletions = 20
+
+// completeArgument answers a client's completion request for a prompt
+// argument that names symbols (symbol, or the comma-separated symbols): the
+// definitions whose name starts with what was typed, from the committed index,
+// at most maxCompletions distinct names. A list completes its last name and
+// keeps the ones before it. Any other argument, an empty prefix or a project
+// with no index completes to nothing, never to an error.
+func (s *Server) completeArgument(ctx context.Context, req *sdk.CompleteRequest) (*sdk.CompleteResult, error) {
+	none := &sdk.CompleteResult{Completion: sdk.CompletionResultDetails{Values: []string{}}}
+	if req == nil || req.Params == nil || req.Params.Ref == nil || req.Params.Ref.Type != "ref/prompt" {
+		return none, nil
+	}
+	arg := req.Params.Argument.Name
+	if arg != "symbol" && arg != "symbols" {
+		return none, nil
+	}
+	known := false
+	for _, spec := range promptSpecs() {
+		if spec.name == req.Params.Ref.Name && slices.ContainsFunc(spec.args, func(a *sdk.PromptArgument) bool { return a.Name == arg }) {
+			known = true
+		}
+	}
+	if !known || s.deps.Registry == nil {
+		return none, nil
+	}
+	head, last := "", req.Params.Argument.Value
+	if arg == "symbols" {
+		if i := strings.LastIndex(last, ","); i >= 0 {
+			head, last = last[:i+1]+" ", last[i+1:]
+		}
+	}
+	last = strings.TrimSpace(last)
+	if last == "" {
+		return none, nil
+	}
+	runID, _, err := s.currentRun(ctx)
+	if err != nil {
+		return none, nil
+	}
+	// Several definitions can share a name, so read more rows than are shown.
+	hits, _, err := s.deps.Registry.SymbolsByPrefix(ctx, runID, last, "", "", maxCompletions*4, 0)
+	if err != nil {
+		return none, nil
+	}
+	values := make([]string, 0, maxCompletions)
+	for _, h := range hits {
+		v := head + h.Name
+		if !slices.Contains(values, v) {
+			values = append(values, v)
+		}
+		if len(values) == maxCompletions {
+			break
+		}
+	}
+	return &sdk.CompleteResult{Completion: sdk.CompletionResultDetails{Values: values}}, nil
 }

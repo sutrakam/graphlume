@@ -118,6 +118,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
@@ -183,6 +184,11 @@ var DefaultKinds = []model.EdgeKind{
 
 // Options bounds one analysis.
 type Options struct {
+	// OnLevel, when set, is called after each hop of the caller walk with the
+	// depth reached and the nodes found so far, so a caller can report
+	// progress. The walk itself stops on ctx cancellation.
+	OnLevel func(depth, nodes int)
+
 	// MaxDepth is how many hops out from the target to walk. <= 0 uses
 	// DefaultMaxDepth.
 	MaxDepth int
@@ -236,6 +242,11 @@ type Options struct {
 	// caller analysing many symbols in one request (a diff, a ranking) does not
 	// pay for it once per symbol. The tools that answer about one symbol set it.
 	CheckValueUse bool
+
+	// Deadline is when the walk stops and reports what it reached, with
+	// Report.TruncatedReason starting "deadline". Zero takes graph.SoftDeadline
+	// of the call's context, which is DeadlineMargin before its timeout.
+	Deadline time.Time
 }
 
 func (o Options) withDefaults() Options {
@@ -610,6 +621,10 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 	// could disagree with itself: a node reachable at both depth 1 and depth 3
 	// must appear exactly once, at its shallowest depth, and only a single
 	// visited set guarantees that.
+	deadline := opts.Deadline
+	if deadline.IsZero() {
+		deadline = graph.SoftDeadline(ctx)
+	}
 	var res graph.Result
 	if len(callerKinds) > 0 {
 		// Empty Kinds means "all kinds" to internal/graph, so a caller who asked
@@ -622,6 +637,8 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 			MaxDepth:       opts.MaxDepth,
 			MaxNodes:       opts.MaxNodes,
 			HubDegreeLimit: opts.HubDegreeLimit,
+			Deadline:       deadline,
+			OnLevel:        opts.OnLevel,
 			// Incoming: changing a symbol affects the things that USE it, not the
 			// things it uses.
 			Direction: graph.Incoming,
@@ -962,6 +979,7 @@ func expandDispatch(
 	}
 
 	res, err := deps.Graph.Traverse(ctx, graph.Query{
+		Deadline:       graph.SoftDeadline(ctx),
 		Roots:          roots,
 		Kinds:          opts.Kinds,
 		MinConfidence:  opts.MinConfidence,

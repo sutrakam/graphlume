@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -268,7 +267,6 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	s.gate(ctx, resp, sel, "explore", aboutCallers)
 
 	resp.Notes = append(resp.Notes, fmt.Sprintf("Centrality: %s.", centralityDesc))
-	resp.Notes = append(resp.Notes, fmt.Sprintf("Visual: run 'graphlume ui' and open the symbol page for %s (the portal's #/s/%s) for its blast radius.", target.Name, url.PathEscape(target.Name)))
 
 	if callerTotal == 0 && served > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(

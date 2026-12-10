@@ -3,6 +3,7 @@ package mcp
 import (
 	stdctx "context"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +22,7 @@ import (
 type taskContextArgs struct {
 	Task string `json:"task,omitempty" jsonschema:"Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. Omit it to get up to 8 suggested questions to start from."`
 
-	MaxFiles int `json:"max_files,omitempty" jsonschema:"Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow."`
+	MaxFiles int `json:"max_files,omitempty" jsonschema:"Cap on returned items (default 20); limit is an alias. max_tokens wins over both when given. Raise only if the default answer is genuinely too narrow."`
 
 	// MaxTokens is the budget the pack is assembled for. Without it every pack
 	// was built for the default 8,000 whatever the caller planned to spend, so
@@ -29,6 +30,8 @@ type taskContextArgs struct {
 	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes."`
 
 	pageArg
+
+	Within string `json:"within,omitempty" jsonschema:"Only items under this path (a directory or one file), e.g. 'src/'."`
 
 	// The floor applies to the PACK, not to the traversal. internal/context
 	// deliberately walks every edge and discounts weak ones during ranking
@@ -47,7 +50,12 @@ type taskContextArgs struct {
 
 	freshArg
 	expandArg
+
+	Seeds []string `json:"seeds,omitempty" jsonschema:"Symbols to build the pack around, each a symbol id or a name or qualified name such as 'billing.Process'. They start the walk whatever the task says. A name that matches more than one definition is refused with its candidates: re-send the id or a qualified name. At most 10."`
 }
+
+// maxContextSeeds bounds how many explicit seeds one call resolves.
+const maxContextSeeds = 10
 
 // registerTaskContext adds context when the context engine is wired.
 //
@@ -80,6 +88,10 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if err != nil {
 		return s.noRun(ctx, call, err)
 	}
+	seedIDs, sc, scResp := s.resolveContextSeeds(ctx, call, runID, args.Seeds)
+	if sc != nil || scResp != nil {
+		return sc, scResp, nil
+	}
 	// Read alongside the pack: which of its files a sibling worktree edits.
 	siblings := s.startSiblingCheck(ctx)
 
@@ -102,18 +114,14 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// Validated here as well as in the assembler, so the cache key below
 	// holds what is searched, in one order, however the caller wrote it.
 	expand, _ := devctx.ValidateExpand(args.Task, args.Expand)
-	req := devctx.Request{Task: args.Task, Semantic: s.deps.PackSemantic, Expand: args.Expand}
+	req := devctx.Request{Task: args.Task, Semantic: s.deps.PackSemantic, Expand: args.Expand, Seeds: seedIDs}
 	// Only a pack that fuses seed candidates weighs the working diff, so
 	// only one that can (semantic hits or expand terms) reads it.
 	if req.Semantic != nil || len(expand) > 0 {
 		req.WorkingDiff = s.workingDiff(ctx, runID).symbols
 	}
-	if args.MaxTokens > 0 {
-		req.Budget = budgetForTokens(args.MaxTokens)
-	}
-	if args.MaxFiles > 0 {
-		req.Budget.MaxFiles = min(args.MaxFiles, s.limits.MaxItems)
-	}
+	var sizeNote string
+	req.Budget, sizeNote = contextBudget(args, s.limits.MaxItems)
 	// Not clamped, unlike MaxFiles: this value can only make the walk SMALLER,
 	// so a pathological figure costs nothing to honour. Budget.withDefaults
 	// leaves an unset value at zero, which is "no pruning".
@@ -125,7 +133,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// so an incremental re-index is never answered from memory.
 	key := ""
 	if fp, ferr := s.deps.Registry.CatalogueFingerprint(ctx, runID); ferr == nil {
-		key = fmt.Sprintf("%d|%v|%q|%+v|semantic=%t|expand=%q|diff=%v", runID, fp, args.Task, req.Budget, req.Semantic != nil, expand, req.WorkingDiff)
+		key = fmt.Sprintf("%d|%v|%q|%+v|semantic=%t|expand=%q|diff=%v|seeds=%v", runID, fp, args.Task, req.Budget, req.Semantic != nil, expand, req.WorkingDiff, seedIDs)
 	}
 	pack, err := s.packs.get(key, func() (devctx.Pack, error) {
 		return s.assembler.Assemble(ctx, s.deps.Registry, s.deps.Graph, runID, req)
@@ -155,6 +163,20 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		pack.TokenEstimate = pack.EstimateTokens()
 	}
 
+	// Like the floor, applied to the finished pack and priced afterwards.
+	outside := 0
+	if args.Within != "" {
+		kept := make([]devctx.Item, 0, len(pack.Items))
+		for _, it := range pack.Items {
+			if matchesWithinPath(it.Path, args.Within) {
+				kept = append(kept, it)
+			}
+		}
+		outside = len(pack.Items) - len(kept)
+		pack.Items = kept
+		pack.TokenEstimate = pack.EstimateTokens()
+	}
+
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
@@ -175,8 +197,15 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if pack.Interpretation != "" {
 		resp.Notes = append(resp.Notes, "Understood as: "+pack.Interpretation)
 	}
+	if sizeNote != "" {
+		resp.Notes = append(resp.Notes, sizeNote)
+	}
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
+	}
+	if outside > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"Limited to %q by within: %d item(s) elsewhere in the repository were left out.", args.Within, outside))
 	}
 
 	// The pack keeps the assembler's RELEVANCE order. It used to be re-sorted
@@ -250,6 +279,15 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	resp.Notes = append(resp.Notes, pack.Notes...)
 	applySiblingAdvisory(resp, siblings(), focus)
 
+	// Exact only when every call of the names the pack cites was attributed.
+	var citedNames []string
+	for _, it := range pack.Items {
+		if it.Kind == "function" || it.Kind == "method" {
+			citedNames = append(citedNames, it.Name)
+		}
+	}
+	s.setEpistemic(ctx, resp, runID, citedNames)
+
 	// The pack is found by walking the graph, so it is as complete as the
 	// graph is. Judged over the run, since a task is not about one symbol.
 	cov := s.coverageFor(ctx, runID, "", "", capability.TargetBinding{}, aboutContext)
@@ -276,6 +314,29 @@ func packTokens(b devctx.Budget) int {
 		return b.MaxTokensEstimate
 	}
 	return devctx.DefaultMaxTokensEstimate
+}
+
+// contextBudget resolves the three size knobs of context into one budget.
+// limit is an alias of max_files (max_files wins when both are given), and
+// max_tokens wins over both: a token budget sizes the pack by what it costs,
+// so an item cap passed beside it is set aside, and the note says so.
+func contextBudget(args taskContextArgs, maxItems int) (devctx.Budget, string) {
+	files := args.MaxFiles
+	if files == 0 {
+		files = args.Limit
+	}
+	if args.MaxTokens > 0 {
+		note := ""
+		if files > 0 {
+			note = fmt.Sprintf("max_tokens %d sized this pack; the item cap of %d (max_files or limit) was not applied. max_tokens wins when both are given.", args.MaxTokens, files)
+		}
+		return budgetForTokens(args.MaxTokens), note
+	}
+	var b devctx.Budget
+	if files > 0 {
+		b.MaxFiles = min(files, maxItems)
+	}
+	return b, ""
 }
 
 // budgetForTokens is the pack budget for a caller's token figure. The token
@@ -385,4 +446,41 @@ func clonePack(p devctx.Pack) devctx.Pack {
 	p.Excluded = append([]devctx.Exclusion(nil), p.Excluded...)
 	p.Notes = append([]string(nil), p.Notes...)
 	return p
+}
+
+// resolveContextSeeds turns the caller's seeds into symbol ids. A seed is an id
+// or a name; a name that does not come down to one definition refuses the whole
+// call with the candidates, never a guess, and so does one that is not indexed.
+// A non-nil result is the finished answer to hand back.
+func (s *Server) resolveContextSeeds(ctx stdctx.Context, call *sdk.CallToolRequest, runID int64, seeds []string) ([]int64, *sdk.CallToolResult, *Response) {
+	if len(seeds) == 0 {
+		return nil, nil, nil
+	}
+	if len(seeds) > maxContextSeeds {
+		sc, r, _ := failWith("invalid_argument", fmt.Sprintf("Pass at most %d seeds.", maxContextSeeds),
+			"seeds has %d entries", len(seeds))
+		return nil, sc, r
+	}
+	var ids []int64
+	for _, raw := range seeds {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			sc, r, _ := failWith("invalid_argument", "Pass each seed as a symbol id or a name, or drop it.", "seeds holds an empty entry")
+			return nil, sc, r
+		}
+		if id, err := strconv.ParseInt(name, 10, 64); err == nil {
+			if _, ok, herr := s.deps.Registry.SymbolByID(ctx, runID, id); herr == nil && ok {
+				ids = append(ids, id)
+				continue
+			}
+		}
+		sel, sc, r := s.selectSymbol(ctx, call, symbolQuery{
+			Tool: "context", Param: "seeds", PathParam: "within", LineParam: "line", ByID: true, Name: name,
+		})
+		if sc != nil || r != nil {
+			return nil, sc, r
+		}
+		ids = append(ids, sel.Target.ID)
+	}
+	return ids, nil, nil
 }

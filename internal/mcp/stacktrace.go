@@ -14,6 +14,10 @@ import (
 
 type stacktraceArgs struct {
 	Trace string `json:"trace" jsonschema:"The stack trace as the runtime printed it: a Go panic or goroutine dump, a Java or Kotlin exception (Caused by and ... N more included), a Python traceback or a V8 (Node.js, Chrome) stack. At most 256 KB; paste from the first exception line."`
+
+	// ranked (the front door's traceback) ranks the owned frames as
+	// suspects by recent change and test coverage.
+	ranked bool
 }
 
 func (s *Server) registerStackTrace(allowed map[string]bool) {
@@ -62,6 +66,9 @@ func (s *Server) runStackTrace(ctx context.Context, req *sdk.CallToolRequest, ar
 			}
 			resp.Items = append(resp.Items, stackFrameItem(f, string(f.Status)+"_frame"))
 		}
+	}
+	if args.ranked {
+		s.rankSuspects(ctx, runID, resp, rep)
 	}
 	return s.reply(ctx, req, resp)
 }

@@ -87,7 +87,7 @@ func (s *Server) runTaint(ctx context.Context, call *sdk.CallToolRequest, args t
 	rep, ok := s.taint.get(key)
 	if !ok {
 		var fail *sdk.CallToolResult
-		if rep, fail = s.analyzeTaint(ctx, runID, args, taint.Scope{Changed: changed}); fail != nil {
+		if rep, fail = s.analyzeTaint(ctx, call, runID, args, taint.Scope{Changed: changed}); fail != nil {
 			return fail, nil, nil
 		}
 		s.taint.put(key, rep)
@@ -173,10 +173,11 @@ func (c *taintCache) put(key string, rep taint.Report) {
 }
 
 // analyzeTaint walks the run, reading only what the walk reaches.
-func (s *Server) analyzeTaint(ctx context.Context, runID int64, args taintArgs, scope taint.Scope) (taint.Report, *sdk.CallToolResult) {
+func (s *Server) analyzeTaint(ctx context.Context, call *sdk.CallToolRequest, runID int64, args taintArgs, scope taint.Scope) (taint.Report, *sdk.CallToolResult) {
 	rep, err := taint.Walk(ctx, taintGraph{reg: s.deps.Registry, runID: runID}, taint.DefaultRules(), taint.Options{
 		MaxCallDepth:       args.MaxCallDepth,
 		MaxStatesPerSource: args.MaxStatesPerSource,
+		OnLevel:            levelProgress(ctx, call, "taint"),
 	}, scope)
 	if err == nil {
 		err = ctx.Err() // a walk cut short by the caller is partial: never kept

@@ -45,6 +45,10 @@ type pathArgs struct {
 	Exclude  []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from paths."`
 	Kinds    []string `json:"kinds,omitempty" jsonschema:"Edge kinds to traverse (e.g. ['calls'])."`
 	minConfidenceArg
+
+	// verdict (flow_verdict) answers FOUND, NO_FLOW or UNKNOWN instead of
+	// only listing routes.
+	verdict bool
 }
 
 type deadCodeArgs struct {
@@ -163,7 +167,8 @@ func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args
 	}
 
 	filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: []string{string(model.EdgeCalls)}}
-	edges, total, err := s.deps.Registry.EdgePage(ctx, sel.RunID, sel.Target.ID, false, page.Limit, page.Offset, filter)
+	limit, offset := page.window()
+	edges, total, err := s.deps.Registry.EdgePage(ctx, sel.RunID, sel.Target.ID, false, limit, offset, filter)
 	if err != nil {
 		return failFrom(err, "relationship lookup failed: %v", err)
 	}
@@ -177,6 +182,7 @@ func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args
 		Items: outgoingItems(edges),
 		Page:  page,
 	}
+	resp.Items = page.takeAnchor(resp.Items)
 	s.gate(ctx, resp, sel, "callee lookup", aboutCallees)
 	// The gap here has a different shape from callers', so it gets its
 	// own sentence: a call into a library has no definition in this index and
@@ -249,13 +255,14 @@ func (s *Server) findImplementations(ctx context.Context, req *sdk.CallToolReque
 	// They are not the direct ones alone, which would let a base class with a hundred
 	// descendants answer "4 implementing it" for the four that name it.
 	filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: hierarchyKinds}
-	up, upTotal, err := s.deps.Registry.EdgePage(ctx, sel.RunID, target.ID, false, page.Limit, page.Offset, filter)
+	limit, offset := page.window()
+	up, upTotal, err := s.deps.Registry.EdgePage(ctx, sel.RunID, target.ID, false, limit, offset, filter)
 	if err != nil {
 		return failFrom(err, "relationship lookup failed: %v", err)
 	}
 	// Asked for even when the page is already full of supertypes, with a
 	// limit of one, because the counts come back with it.
-	downLimit, downOffset := page.Limit-len(up), max(page.Offset-upTotal, 0)
+	downLimit, downOffset := limit-len(up), max(offset-upTotal, 0)
 	fetchOnlyCounts := downLimit <= 0
 	if fetchOnlyCounts {
 		downLimit = 1
@@ -292,6 +299,7 @@ func (s *Server) findImplementations(ctx context.Context, req *sdk.CallToolReque
 		resp.Items = append(resp.Items, subtypeItem(e, target.Name))
 		proven = proven || e.Confidence == string(model.ConfidenceExact)
 	}
+	resp.Items = page.takeAnchor(resp.Items)
 
 	cov := s.coverageFor(ctx, sel.RunID, target.Language, target.FilePath, capability.TargetBinding{}, aboutHierarchy)
 	cov.requireHierarchy()
@@ -622,10 +630,43 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 	}
 	minConf := model.Confidence(args.MinConfidence)
 
-	paths, err := s.deps.Graph.PathsThrough(ctx, from.Target.ID, waypoints, to.Target.ID, maxTracedPaths, depth, kinds, minConf, excludeFunc)
-	if err != nil {
-		return failFrom(err, "path search failed: %v", err)
+	var (
+		paths   [][]int64
+		summary RouteSummary
+		stubs   map[int64]string
+	)
+	if len(waypoints) == 0 {
+		set, err := s.deps.Graph.PathsCounted(ctx, from.Target.ID, to.Target.ID, routePool, depth, kinds, minConf, excludeFunc)
+		if err != nil {
+			return failFrom(err, "path search failed: %v", err)
+		}
+		var ranked []rankedRoute
+		ranked, stubs = s.rankRoutes(ctx, from.RunID, set.Paths)
+		for i, r := range ranked {
+			if i >= maxTracedPaths {
+				break
+			}
+			paths = append(paths, r.path)
+		}
+		if len(ranked) > 0 {
+			summary.Confidence = string(ranked[0].weakC)
+		}
+		summary.Routes, summary.Capped = set.Total, set.Capped
+	} else {
+		var err error
+		paths, err = s.deps.Graph.PathsThrough(ctx, from.Target.ID, waypoints, to.Target.ID, maxTracedPaths, depth, kinds, minConf, excludeFunc)
+		if err != nil {
+			return failFrom(err, "path search failed: %v", err)
+		}
+		// A search through waypoints lists the first routes its legs join;
+		// it has no count of the rest, so a full list may be a cut one.
+		summary.Routes, summary.Capped = len(paths), len(paths) >= maxTracedPaths
+		var ranked []rankedRoute
+		if ranked, stubs = s.rankRoutes(ctx, from.RunID, paths); len(ranked) > 0 {
+			summary.Confidence = string(ranked[0].weakC)
+		}
 	}
+	summary.Shown = len(paths)
 
 	resp := &Response{IndexRevision: from.RunID, IndexStatus: from.Status}
 	// A route is only as good as the weaker of its two ends: a path into a
@@ -644,15 +685,35 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 				"index bound, so one unresolved call or a callback anywhere "+
 				"along the way breaks it. Try callers on the destination and callees on "+
 				"the start to see where the two halves stop.")
+		if rep := s.boundaryReport(ctx, from.RunID, from.Target.ID, depth, kinds, minConf); rep != nil {
+			resp.Boundary = rep
+			resp.Notes = append(resp.Notes, boundaryNotes(rep)...)
+		}
 	} else {
 		hops := len(paths[0]) - 1
 		resp.Summary = fmt.Sprintf("%d shortest route(s) from %s (%s:%d) to %s (%s:%d), %d hop(s) each.",
 			len(paths), from.Target.Name, from.Target.FilePath, from.Target.StartLine,
 			to.Target.Name, to.Target.FilePath, to.Target.StartLine, hops)
+		if summary.Routes > len(paths) {
+			resp.Summary += fmt.Sprintf(" %d tied in all; the cleanest and strongest are listed.", summary.Routes)
+		} else if summary.Routes > 1 {
+			resp.Summary += fmt.Sprintf(" %d tied.", summary.Routes)
+		}
 		for pi, p := range paths {
 			for hi := 0; hi+1 < len(p); hi++ {
-				resp.Items = append(resp.Items, s.hopItem(ctx, from.RunID, p[hi], p[hi+1], pi+1, hi+1, len(p)-1))
+				it := s.hopItem(ctx, from.RunID, p[hi], p[hi+1], pi+1, hi+1, len(p)-1)
+				if name, ok := stubs[p[hi+1]]; ok && hi+2 < len(p) {
+					it.Why += "; " + name + " has no source of its own (a stub), so this route ranks below clean ones"
+				}
+				resp.Items = append(resp.Items, it)
 			}
+		}
+		resp.Route = &summary
+		if summary.Capped {
+			resp.Notes = append(resp.Notes, "The search reached a limit (capped): there may be more tied routes than counted.")
+		}
+		if summary.Confidence != "" {
+			resp.Notes = append(resp.Notes, fmt.Sprintf("Route confidence is %s: the weakest hop of the strongest tied route.", summary.Confidence))
 		}
 		resp.Notes = append(resp.Notes,
 			"Only SHORTEST routes are shown. Longer routes between the same two symbols may exist "+
@@ -663,6 +724,9 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 		if n != "" {
 			resp.Notes = append(resp.Notes, n)
 		}
+	}
+	if args.verdict {
+		applyFlowVerdict(resp, len(paths) > 0, depth, summary.Capped)
 	}
 	return s.reply(ctx, req, resp)
 }
@@ -967,7 +1031,7 @@ func (s *Server) findHotspots(ctx context.Context, req *sdk.CallToolRequest, arg
 		CommitWindow: args.Commits,
 		PathPrefix:   strings.TrimSpace(args.Path),
 		IncludeTests: args.IncludeTests,
-	}, 0)
+	}, 0, stepProgress(ctx, req, "hotspots", "item(s)"))
 	if err != nil {
 		return failFrom(err, "hotspot ranking: %v", err)
 	}

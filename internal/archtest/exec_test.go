@@ -29,6 +29,7 @@ var execAllow = allowList{
 	"internal/cli.execSetupRunner.Run": "argv[0] comes from indexer.SetupItems' compile-time tables, resolved with LookPath",
 	"internal/cli.spawnEnricherAt":     "this graphlume binary (os.Executable), re-run with fixed arguments",
 	"internal/cli.spawnEmbedder":       "this graphlume binary (os.Executable), re-run with fixed arguments",
+	"internal/cli.runIndexChild":       "this graphlume binary (os.Executable), re-run as `index` with fixed arguments",
 	"internal/cli.spawnHub":            "this graphlume binary (os.Executable), started with arguments built here",
 	"internal/cli.ghClient.run":        "gh as exec.LookPath(\"gh\") found it; arguments are fixed API paths",
 	"internal/deps.runGo":              "the go command the caller named (default \"go\"), resolved with exec.LookPath",

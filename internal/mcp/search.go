@@ -11,12 +11,16 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
 type searchArgs struct {
-	Query string `json:"query" jsonschema:"Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side."`
-	Limit int    `json:"limit,omitempty" jsonschema:"Most files to return. Default 20, maximum 200."`
-	Mode  string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning, test files included) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."`
+	Query  string `json:"query" jsonschema:"Search terms. Matches identifiers and code text; camelCase identifiers are searchable by their parts, so 'callback' finds handleCallback. Punctuation separates words: 'errors.New' finds those two side by side."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Most files to return. Default 20, maximum 200."`
+	Within string `json:"within,omitempty" jsonschema:"Only files under this path (a directory or one file), e.g. 'src/'."`
+	Lang   string `json:"lang,omitempty" jsonschema:"Only files in this language, e.g. 'go' or 'python'."`
+	Offset int    `json:"offset,omitempty" jsonschema:"Files to skip, for the next page. The answer says when more match."`
+	Mode   string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning, test files included) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."`
 
 	expandArg
 }
@@ -205,10 +209,15 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		return failWith("invalid_argument", "Pass mode as lexical, hybrid or semantic, or omit it.",
 			"mode %q is not one of lexical, hybrid, semantic", args.Mode)
 	}
+	if args.Offset < 0 {
+		return failWith("invalid_argument", "Pass offset as zero or a positive number, or omit it.",
+			"offset must not be negative")
+	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
 		return s.noRun(ctx, req, err)
 	}
+	win := searchWindow{within: args.Within, lang: strings.ToLower(strings.TrimSpace(args.Lang)), offset: args.Offset}
 
 	limit := args.Limit
 	if limit == 0 {
@@ -237,7 +246,7 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	expand, expandNotes := devctx.ValidateExpand(query, args.Expand)
 	mode, modeNote := s.searchMode(args.Mode)
 	if mode != searchLexical {
-		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten, expand)
+		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten, expand, win)
 		if err == nil {
 			if embedNote := s.embeddingJobNote(); embedNote != "" {
 				resp.Notes = append(resp.Notes, embedNote)
@@ -263,20 +272,18 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 
 	if len(expand) > 0 {
-		return s.searchLexicalExpanded(ctx, req, runID, status, args.Query, match, expand, limit,
+		return s.searchLexicalExpanded(ctx, req, runID, status, args.Query, match, expand, limit, win,
 			append(append([]string{modeNote}, expandNotes...), clipNote), rewritten)
 	}
 
 	// One more than asked for, so "there are more" is known and not guessed
 	// from a full page.
-	matches, err := s.deps.Registry.SearchFiles(ctx, match, limit+1)
+	matches, err := s.deps.Registry.SearchFiles(ctx, match, win.fetch(limit))
 	if err != nil {
 		return searchFailure(args.Query, err)
 	}
-	more := len(matches) > limit
-	if more {
-		matches = matches[:limit]
-	}
+	matches, more := pageWindow(filterWindow(ctx, s, runID, win, matches, func(m registry.FileMatch) string { return m.Path }),
+		win.offset, limit)
 
 	resp := &Response{
 		IndexRevision: runID,
@@ -289,12 +296,22 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		resp.markTruncated(fmt.Sprintf("showing the %d best-matching files and more match; "+
 			"add a term to narrow it, or raise limit (maximum %d)", len(matches), s.maxPage()))
 	}
+	phrases := searchPhrases(args.Query)
 	for _, m := range matches {
-		resp.Items = append(resp.Items, Item{
+		it := Item{
 			Kind: "file",
 			Path: m.Path,
 			Why:  "full-text match",
-		})
+		}
+		// The lines that matched, from the text the index holds: what an
+		// agent would otherwise open the file to find.
+		if text, ok, err := s.deps.Registry.FileText(ctx, runID, m.Path); err == nil && ok {
+			if hits := matchingLines(text, phrases, searchLinesPerFile); len(hits) > 0 {
+				it.Line = hits[0].line
+				it.Excerpt = linesExcerpt(hits)
+			}
+		}
+		resp.Items = append(resp.Items, it)
 	}
 	if modeNote != "" {
 		resp.Notes = append(resp.Notes, modeNote)
@@ -315,11 +332,13 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 
 // searchLexicalExpanded is the lexical answer fused with the expand terms.
 func (s *Server) searchLexicalExpanded(ctx context.Context, req *sdk.CallToolRequest, runID int64, status, query, match string,
-	expand []string, limit int, notes, rewritten []string) (*sdk.CallToolResult, *Response, error) {
-	files, more, err := SearchExpanded(ctx, s.deps.Registry, query, match, expand, s.workingDiff(ctx, runID).files, limit)
+	expand []string, limit int, win searchWindow, notes, rewritten []string) (*sdk.CallToolResult, *Response, error) {
+	files, _, err := SearchExpanded(ctx, s.deps.Registry, query, match, expand, s.workingDiff(ctx, runID).files, searchFanIn*2)
 	if err != nil {
 		return searchFailure(query, err)
 	}
+	files, more := pageWindow(filterWindow(ctx, s, runID, win, files, func(f ExpandedFile) string { return f.Path }),
+		win.offset, limit)
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
@@ -385,4 +404,55 @@ func quotedList(items []string) string {
 		out += fmt.Sprintf(" and %d more", rest)
 	}
 	return out
+}
+
+// searchWindow is the part of the ranked files a search answers: the files
+// under within, in language lang, from offset on.
+type searchWindow struct {
+	within, lang string
+	offset       int
+}
+
+// fetch is how many ranked files to ask the index for: the whole fan-in when
+// files are filtered out afterwards, else just the page and one more.
+func (w searchWindow) fetch(limit int) int {
+	if w.within != "" || w.lang != "" {
+		return searchFanIn
+	}
+	return w.offset + limit + 1
+}
+
+// filterWindow keeps the items whose path is under within and whose file is
+// in lang, in their ranked order.
+func filterWindow[T any](ctx context.Context, s *Server, runID int64, w searchWindow, items []T, path func(T) string) []T {
+	if w.within == "" && w.lang == "" {
+		return items
+	}
+	var out []T
+	for _, it := range items {
+		p := path(it)
+		if !matchesWithinPath(p, w.within) {
+			continue
+		}
+		if w.lang != "" {
+			f, err := s.deps.Registry.FileByPath(ctx, runID, p)
+			if err != nil || strings.ToLower(f.Language) != w.lang {
+				continue
+			}
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// pageWindow is items[offset:offset+limit] and whether more follow.
+func pageWindow[T any](items []T, offset, limit int) ([]T, bool) {
+	if offset >= len(items) {
+		return nil, false
+	}
+	items = items[offset:]
+	if len(items) > limit {
+		return items[:limit], true
+	}
+	return items, false
 }

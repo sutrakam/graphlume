@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -119,5 +120,97 @@ func TestTestsKeepsItsRowsWhenTheRunCommandIsLong(t *testing.T) {
 		if strings.HasPrefix(n, "Run: ") && (len(n) > 1024 || !strings.Contains(n, "test_plan.commands[0]")) {
 			t.Errorf("run note of %d bytes does not point at test_plan: %.200s", len(n), n)
 		}
+	}
+}
+
+// seedTwoTestedFiles is Save (store/store.go) and Load (store/load.go), each
+// called by its own test, plus a third file nothing calls.
+func seedTwoTestedFiles(ctx context.Context, reg *registry.Registry, runID int64) {
+	w, err := reg.NewWriter(ctx, runID)
+	if err != nil {
+		panic(err)
+	}
+	add := func(path string) int64 {
+		f := model.File{Path: path, Language: "go", ContentHash: path, ParseStatus: "ok"}
+		id, _ := w.AddFile(ctx, &f)
+		return id
+	}
+	sym := func(fileID int64, name string, line int) int64 {
+		s := model.Symbol{
+			FileID: fileID, Kind: model.KindFunction, Name: name, FQN: "store." + name, Exported: true,
+			Range:      model.Range{Start: model.Position{Line: line}, End: model.Position{Line: line + 2}},
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+		}
+		id, _ := w.AddSymbol(ctx, &s)
+		return id
+	}
+	srcID, loadFile, tstID := add("store/store.go"), add("store/load.go"), add("store/store_test.go")
+	save, load := sym(srcID, "Save", 3), sym(loadFile, "Load", 3)
+	tSave, tLoad := sym(tstID, "TestSaveWrites", 3), sym(tstID, "TestLoadReads", 10)
+	_ = w.Flush(ctx)
+	_ = w.Close()
+	edge := func(src, dst int64, line int) model.Edge {
+		return model.Edge{SrcID: src, DstID: dst, Kind: model.EdgeCalls, Confidence: model.ConfidenceHigh,
+			Evidence: model.Evidence{FilePath: "store/store_test.go", Range: model.Range{Start: model.Position{Line: line}},
+				Source: model.SourceSourceCode, Detail: "same package"}}
+	}
+	_, _ = reg.AddResolvedEdges(ctx, runID, []model.Edge{edge(tSave, save, 4), edge(tLoad, load, 11)})
+}
+
+// TestTestsForChangedFiles: tests takes files=[...] or changed=WORKTREE and
+// lists the tests that reach any symbol in them, once each.
+func TestTestsForChangedFiles(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/shop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sess := newGraphTestServerAt(t, root, seedTwoTestedFiles)
+
+	text, res := answer(t, sess, "tests", map[string]any{"files": []string{"store/store.go"}, "min_confidence": "high"})
+	if res.IsError {
+		t.Fatalf("tests failed:\n%s", text)
+	}
+	if !strings.Contains(text, "TestSaveWrites") || strings.Contains(text, "TestLoadReads") {
+		t.Errorf("files=[store/store.go] must list only Save's test:\n%s", text)
+	}
+
+	text, _ = answer(t, sess, "tests", map[string]any{"files": []string{"store/store.go", "store/load.go"}, "min_confidence": "high"})
+	if strings.Count(text, "TestSaveWrites") < 1 || strings.Count(text, "TestLoadReads") < 1 {
+		t.Errorf("two files must list both tests:\n%s", text)
+	}
+
+	// changed=WORKTREE reads the working tree's changed files.
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "store"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"store/store.go", "store/load.go"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("package store\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-q", "-m", "init")
+	if err := os.WriteFile(filepath.Join(root, "store/load.go"), []byte("package store\n\nfunc Load() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text, res = answer(t, sess, "tests", map[string]any{"changed": "WORKTREE", "min_confidence": "high"})
+	if res.IsError {
+		t.Fatalf("tests changed=WORKTREE failed:\n%s", text)
+	}
+	if !strings.Contains(text, "TestLoadReads") || strings.Contains(text, "TestSaveWrites") {
+		t.Errorf("changed=WORKTREE must list only the changed file's test:\n%s", text)
+	}
+
+	text, res = answer(t, sess, "tests", map[string]any{"changed": "HEAD~9"})
+	if !res.IsError {
+		t.Errorf("an unknown changed value must be refused:\n%s", text)
 	}
 }

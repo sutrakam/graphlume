@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -644,5 +645,113 @@ func TestEmbedOnlyMissingFastPath(t *testing.T) {
 	}
 	if st, err = EmbedRun(ctx, reg, run, opts); err != nil || st.Read != 0 {
 		t.Fatalf("the pass after that: %+v %v; want the fast pass again", st, err)
+	}
+}
+
+// TestEmbeddingTextIncludesRoute: an endpoint's text carries its method and
+// path as written, so a question that names the route finds it.
+func TestEmbeddingTextIncludesRoute(t *testing.T) {
+	got := EmbeddingText(registry.EmbeddingSource{
+		Kind: "endpoint", Name: "POST /v1/charge", FQN: "web/routes.go:POST /v1/charge", Path: "web/routes.go",
+	})
+	if !strings.Contains(got, "route POST /v1/charge") {
+		t.Fatalf("EmbeddingText = %q, want the route method and path", got)
+	}
+	if fn := EmbeddingText(registry.EmbeddingSource{Kind: "function", Name: "Charge", FQN: "a.go:Charge", Path: "a.go"}); strings.Contains(fn, "route") {
+		t.Errorf("a function's text mentions a route: %q", fn)
+	}
+}
+
+// TestEmbeddingTextCalleesSortedAndCapped: at most three callee names, the
+// first three by name, whatever order the source lists them in.
+func TestEmbeddingTextCalleesSortedAndCapped(t *testing.T) {
+	src := registry.EmbeddingSource{Kind: "function", Name: "settle", FQN: "a.go:settle", Path: "a.go",
+		Callees: []string{"zeta", "chargeCard", "alpha", "beta", "omega"}}
+	got := EmbeddingText(src)
+	want := "settle calls alpha beta charge card"
+	if got != want {
+		t.Fatalf("EmbeddingText =\n %q\nwant\n %q", got, want)
+	}
+	src.Callees = []string{"omega", "beta", "alpha", "chargeCard", "zeta"}
+	if EmbeddingText(src) != got {
+		t.Error("the text depends on the order the callees were listed in")
+	}
+}
+
+// TestRecipeBumpReembedsOnce: vectors recorded under the previous recipe are
+// read and re-hashed by one full pass; the pass after that is the fast one.
+func TestRecipeBumpReembedsOnce(t *testing.T) {
+	ctx := context.Background()
+	reg, db, run := seedSymbols(t, paymentSymbols())
+	opts := EmbedOptions{Model: tinyModel(t), ModelSHA256: "sha-tiny"}
+	if _, err := EmbedRun(ctx, reg, run, opts); err != nil {
+		t.Fatal(err)
+	}
+	kinds := embeddableKindNames()
+	sort.Strings(kinds)
+	if _, err := db.ExecContext(ctx, `UPDATE semantic_meta SET v = ? WHERE k = 'text_recipe'`, "1:"+strings.Join(kinds, ",")); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := VectorsCurrent(ctx, reg, run, opts); ok {
+		t.Error("vectors made under recipe 1 are reported current")
+	}
+	if st, err := EmbedRun(ctx, reg, run, opts); err != nil || st.Read != 4 {
+		t.Fatalf("the pass after the bump: %+v %v; want the full pass", st, err)
+	}
+	if st, err := EmbedRun(ctx, reg, run, opts); err != nil || st.Read != 0 {
+		t.Fatalf("the pass after that: %+v %v; want the fast pass", st, err)
+	}
+}
+
+// TestCalleeRenameReembedsCaller: renaming a function in one file changes
+// the text of its callers in other files, so the file's replacement drops
+// their vectors and the next pass embeds them again.
+func TestCalleeRenameReembedsCaller(t *testing.T) {
+	ctx := context.Background()
+	reg, db, run := seedSymbols(t, []symSeed{
+		{path: "a/caller.go", kind: "function", name: "Settle", fqn: "a/caller.go:Settle", line: 3},
+		{path: "b/callee.go", kind: "function", name: "ChargeCard", fqn: "b/callee.go:ChargeCard", line: 3},
+		{path: "b/other.go", kind: "function", name: "Unrelated", fqn: "b/other.go:Unrelated", line: 3},
+	})
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
+		VALUES (?, ?, ?, ?, ?, 'compiler')`,
+		run, symbolID(t, db, "a/caller.go:Settle"), symbolID(t, db, "b/callee.go:ChargeCard"),
+		string(model.EdgeCalls), string(model.ConfidenceExact)); err != nil {
+		t.Fatal(err)
+	}
+	emb := &countingEmbedder{Embedder: tinyModel(t)}
+	opts := EmbedOptions{Model: emb, ModelSHA256: "sha-tiny"}
+	if _, err := EmbedRun(ctx, reg, run, opts); err != nil {
+		t.Fatal(err)
+	}
+	var withCallee bool
+	for _, txt := range emb.texts {
+		if strings.HasPrefix(txt, "settle") && strings.Contains(txt, "calls charge card") {
+			withCallee = true
+		}
+	}
+	if !withCallee {
+		t.Fatalf("the caller was embedded without its callee: %q", emb.texts)
+	}
+
+	file := &model.File{Path: "b/callee.go", Language: "go", ContentHash: "h2", ParseStatus: "ok"}
+	if err := reg.ReplaceFile(ctx, run, file, []model.Symbol{{
+		ID: -1, Kind: model.KindFunction, Name: "TakePayment", FQN: "b/callee.go:TakePayment",
+		Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+	}}, nil, registry.AllowCommittedRun()); err != nil {
+		t.Fatal(err)
+	}
+	emb.texts = nil
+	if _, err := EmbedRun(ctx, reg, run, opts); err != nil {
+		t.Fatal(err)
+	}
+	var caller, unrelated bool
+	for _, txt := range emb.texts {
+		caller = caller || strings.HasPrefix(txt, "settle")
+		unrelated = unrelated || strings.HasPrefix(txt, "unrelated")
+	}
+	if !caller || unrelated {
+		t.Fatalf("after the rename the pass embedded %q; want the caller (and the new symbol) but not the unrelated function", emb.texts)
 	}
 }

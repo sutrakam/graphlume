@@ -70,13 +70,13 @@ index 1234567..89abcdef 100644
 `
 
 	res, err := sess.CallTool(ctx, &sdk.CallToolParams{
-		Name: "diff",
+		Name: "compress_diff",
 		Arguments: map[string]any{
 			"diff": rawDiff,
 		},
 	})
 	if err != nil {
-		t.Fatalf("call diff: %v", err)
+		t.Fatalf("call compress_diff: %v", err)
 	}
 
 	text := resultText(res)

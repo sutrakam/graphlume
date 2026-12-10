@@ -31,6 +31,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -86,6 +87,10 @@ type Registry struct {
 
 	// adj caches the edges EdgesFrom and EdgesInto read; see adjacency.go.
 	adj adjacencyCache
+
+	// dvConn is the connection DataVersion reads on; see dataversion.go.
+	dvMu   sync.Mutex
+	dvConn *sql.Conn
 }
 
 // Option configures a Registry at construction.
