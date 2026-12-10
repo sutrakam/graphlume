@@ -157,6 +157,9 @@ func (s *Server) doNotRead(ctx context.Context, runID int64, focus []string) ([]
 			}
 		}
 	}
+	// Under a path scope the list and its total are of the files the caller
+	// may read: the rest are not named, and not counted.
+	infos = keepIn(s.deps.PathScope, infos, func(f slice.FileInfo) string { return f.Path })
 	shown, total := slice.DoNotRead(infos, stableDoNotReadLimit)
 	return shown, total, nil
 }
@@ -187,20 +190,30 @@ func (s *Server) hotspotAdvisories(ctx context.Context, runID int64, paths []str
 	for _, p := range paths {
 		want[p] = true
 	}
+	// Under a path scope a hotspot outside it is not named, nor ranked
+	// against: the rank would count files the caller may not read.
+	scope := s.deps.PathScope
 	var out, files []string
 	for i, h := range rep.Hotspots {
-		if !want[h.Path] {
+		if !want[h.Path] || !inPathScope(scope, h.Path) {
 			continue
 		}
 		files = append(files, h.Path)
 		line := fmt.Sprintf("hotspot: %s changed in %d of the last %d commit(s), rank %d of the top %d",
 			h.Path, h.Commits, rep.CommitsRead, i+1, len(rep.Hotspots))
+		if len(scope) > 0 {
+			line = fmt.Sprintf("hotspot: %s changed in %d of the last %d commit(s)", h.Path, h.Commits, rep.CommitsRead)
+		}
 		if len(h.ChangesWith) > 0 {
 			var with []string
 			for _, p := range h.ChangesWith {
-				with = append(with, path.Base(p.Path))
+				if inPathScope(scope, p.Path) {
+					with = append(with, path.Base(p.Path))
+				}
 			}
-			line += "; changes with " + strings.Join(with, ", ")
+			if len(with) > 0 {
+				line += "; changes with " + strings.Join(with, ", ")
+			}
 		}
 		out = append(out, line)
 	}

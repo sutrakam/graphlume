@@ -681,6 +681,12 @@ type Runtime struct {
 	Bytes int64
 	// Close frees the runtime. May be nil.
 	Close func()
+	// Stale reports that what the runtime was built over has been replaced
+	// (a new index generation swapped in, see store.SwapStaging). May be nil.
+	// The pool asks on each acquire; a stale runtime is taken out of the pool
+	// so later acquires build the new generation, while callers that hold
+	// the old one finish on it and it closes at their last release.
+	Stale func() bool
 }
 
 // RuntimeBuilder makes one repository's runtime on its first acquire.
@@ -790,7 +796,21 @@ func (p *Pool) Acquire(ctx context.Context, repo string) (*Runtime, func(), erro
 		return nil, nil, err
 	}
 	var once sync.Once
-	return e.rt, func() { once.Do(func() { p.release(repo, e) }) }, nil
+	return e.rt, func() { once.Do(func() { p.release(repo, e, true) }) }, nil
+}
+
+// Hold returns repo's runtime like [Pool.Acquire], building it on first use,
+// but takes no call slot: the runtime stays open until the returned release
+// (calling it again does nothing), and repo's calls are not limited by it.
+// It suits a long-lived holder that is not itself a call, such as a
+// session's open stream, which would otherwise use up repo's slots.
+func (p *Pool) Hold(ctx context.Context, repo string) (*Runtime, func(), error) {
+	e, err := p.entry(ctx, repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	var once sync.Once
+	return e.rt, func() { once.Do(func() { p.release(repo, e, false) }) }, nil
 }
 
 // takeCall reserves one of repo's call slots, waiting for a free one.
@@ -839,7 +859,12 @@ func (p *Pool) entry(ctx context.Context, repo string) (*runtimeEntry, error) {
 			e.refs++
 			p.lru.MoveToFront(e.elem)
 			p.mu.Unlock()
-			return e, nil
+			// Asked outside the lock: it may read the disk.
+			if e.rt.Stale == nil || !e.rt.Stale() {
+				return e, nil
+			}
+			p.retire(repo, e)
+			continue
 		}
 		if f, ok := p.flights[repo]; ok {
 			p.mu.Unlock()
@@ -890,6 +915,27 @@ func (p *Pool) entry(ctx context.Context, repo string) (*runtimeEntry, error) {
 	}
 }
 
+// retire takes a stale runtime out of the pool and drops the reference
+// entry took on it; it closes now if nobody else holds it, otherwise at its
+// last release (release closes a runtime no longer in entries at zero refs).
+func (p *Pool) retire(repo string, e *runtimeEntry) {
+	p.mu.Lock()
+	if p.entries[repo] == e {
+		delete(p.entries, repo)
+		p.lru.Remove(e.elem)
+		p.bytes -= e.rt.Bytes
+	}
+	if e.refs > 0 {
+		e.refs--
+	}
+	var victims []*Runtime
+	if e.refs == 0 {
+		victims = []*Runtime{e.rt}
+	}
+	p.mu.Unlock()
+	closeRuntimes(victims)
+}
+
 // evictLocked removes unused runtimes, least recently used first, until the
 // estimates fit MaxBytes or only runtimes in use remain.
 //
@@ -911,17 +957,20 @@ func (p *Pool) evictLocked() []*Runtime {
 	return victims
 }
 
-func (p *Pool) release(repo string, e *runtimeEntry) {
+func (p *Pool) release(repo string, e *runtimeEntry, call bool) {
 	p.mu.Lock()
 	if e.refs > 0 {
 		e.refs--
 	}
-	p.freeCallLocked(repo)
+	if call {
+		p.freeCallLocked(repo)
+	}
 	var victims []*Runtime
 	if p.entries[repo] == e {
 		victims = p.evictLocked()
 	} else if e.refs == 0 {
-		// The pool closed while this runtime was in use.
+		// The pool closed, or a new generation replaced this runtime, while
+		// it was in use.
 		victims = []*Runtime{e.rt}
 	}
 	p.mu.Unlock()

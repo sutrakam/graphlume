@@ -2135,6 +2135,8 @@ semantic:                       # written by `graphlume semantic enable`; see se
   declined_sha256: ""
 serve:
   stateless: false              # bool. serve --http keeps no sessions (as --stateless)
+sync:
+  interval: 5m                  # duration. serve --all --sync fetches and updates each repository this often (0 = only on a push webhook)
 ui:
   idle_exit: 8h                 # duration. The portal hub exits after this long with no request (0 = never)
 pull:
@@ -2143,6 +2145,9 @@ audit:
   max_mb: 100                   # rotate the audit log past this size
   max_backups: 0                # rotated files kept (0 keeps them all)
   retention_days: 0             # remove rotated files older than this (0 keeps them)
+  compliance: false             # bool. Needs retention_days 0 or >= 365; a server answers 503 while the log cannot be written
+  syslog: ""                    # udp://host:514 or tcp://host:6514: also send each audit line as RFC 5424 (see docs/audit-fields.md)
+  otlp_endpoint: ""             # http://host:4318: also send each audit line to an OTLP/HTTP collector as a log record
 restrictions:                   # the same keys as in .graphlume.yml; may tighten the OS policy and environment, never relax them
   allow_network_downloads: true
   allow_repo_build: true

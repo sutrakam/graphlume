@@ -180,6 +180,7 @@ An error that is not otherwise classified is 3. The gates:
 | Command | Codes |
 |---|---|
 | [`verify`](#verify) | 0 `pass`, 0 `advisory`, 1 `fail`, 3 `unverified` |
+| [`audit verify`](#audit-verify) | 0 `ok` or `unchained`, 1 `broken` |
 | [`arch --fail-on`](#arch) | 1 when a violation at or above that severity exists |
 | [`bench --fail-on-regression`](#bench) | 1 when any case fails |
 | [`docs --check`](#docs) | 1 when the committed documents have drifted |
@@ -3316,6 +3317,32 @@ Concepts: mcp, redaction, responses, secret, add; action: add. …
 
 Pipe `--json` into `verify`.
 
+### `audit verify`
+
+**Answers:** is the audit log complete and unedited? The server's audit log
+(`.graphlume/audit.jsonl`) is a hash chain: every line carries `chain_v` (the
+chain format, `1`) and `prev`, the sha256 of the line before it. When the log
+rotates, the old file ends in a seal line (`"event":"audit_chain_seal"`) that
+holds the sha256 of the file before it, signed with a key derived from this
+machine's index-trust key, and the new file's first line points to the seal
+and names the rotated file (`prev_file`).
+
+`audit verify` walks the chain through the rotated files, oldest first, and
+the live log. An edited, removed or inserted line is reported at the line
+after it; a rotated file that was edited after its seal, or that lost its
+seal, is reported at the seal; a missing rotated file is named, with the
+files the chain breaks between. When the oldest files were removed by
+retention, the report says where the chain starts. A log written before the
+chain existed is `unchained`, not `broken`. Lines removed from the end of the
+live log leave nothing after them to notice until the log rotates.
+
+| Flag | Effect |
+|---|---|
+| `--dir DIR` | the directory holding `audit.jsonl` and its rotated files (default the project's `.graphlume`) |
+
+`--json` prints the status, the files read, the counts of chained and
+unchained lines, the seals checked and every break.
+
 ### `verify`
 
 **Answers:** what did the change do, and did it honour its contract? It is not
@@ -4884,6 +4911,9 @@ no index is named in the answers along with `graphlume init --all`.
 | `--allowed-host name` | with `--http`, also accept this `Host`/`Origin` hostname, such as a tunnel's (repeatable) |
 | `--allow-path-token-remote` | with `--http`, also answer `/mcp/<path token>` for a request that came through a tunnel or proxy. The path token is new each run, separate from the bearer token, and written to `.graphlume/mcp-path-token`. Without it the `/mcp/<token>` form answers only requests made on this machine. Not valid with `--tokens-file` |
 | `--tokens-file FILE` | with `--http`, accept the named, scoped tokens in this file instead of one token; see [`serve create-token`](#serve-create-token) |
+| `--all` | with `--http`, serve every repository in the registry from one listener: each answers at `/r/<id>/mcp` and `/r/<id>/api/v1` and is opened on its first request, and `/repos` lists the ids. Every tool takes an optional `project` (another served id), and on the `full` profile the `estate` tool answers across all of them. The token is taken only as `Authorization: Bearer`; without `--tokens-file` it comes from `$GRAPHLUME_MCP_TOKEN` or is generated into `~/.graphlume/serve-all-token`. One audit log serves every repository, and its lines and the metrics name each repository by its id. With `--tokens-file`, each token sees only the repositories its `repos` name; any other answers 404, as one that is not served. Not valid with `--estate`, `--watch` or `--allow-path-token-remote` |
+| `--repos FILE` | with `--http`, serve the repositories this file lists as `--all` does: one registry id or repository root per line (relative to the file), blank lines and `#` comments skipped |
+| `--sync` | with `--all` or `--repos`, keep each repository current with its remote: every `sync.interval` (user config, default `5m`; `0` syncs only on a push) and on a push webhook at `/hooks/sync/<id>`, the server runs `git fetch`, fast-forwards the checked-out branch to its upstream, updates a copy of the index in `<index>.staging` and swaps it in; calls in flight finish on the old index. The webhook exists only when `$GRAPHLUME_SYNC_SECRET` is set and accepts a push signed with it (`X-Hub-Signature-256` or `X-GraphLume-Signature-256`, `sha256=` HMAC of the body) or carrying it in `X-Gitlab-Token`; it does not take the bearer token. A delivery already received (the same `X-GitHub-Delivery`, `X-Gitlab-Event-UUID` or `X-GraphLume-Delivery` id, or the same body under `X-Hub-Signature-256`), at any repository's path, is answered 200 and starts no sync. Pushes during a sync fold into one more sync; `/readyz` answers 503 while no served repository has an index or a repository's last sync failed |
 | `--stateless` | with `--http`, keep no sessions, so clients can negotiate MCP 2026-07-28; the default is stateful (2025-11-25). `serve.stateless: true` in user config sets it too, and the flag wins. See [protocols](guides/protocols.md#stateless-http) |
 | `--audit-log FILE` | append one JSON line per tool call (default: `$GRAPHLUME_AUDIT_LOG`); records the call, never the answer. Rotated at `audit.max_mb` in user config, under a lock every writing process shares; see [rotating it](guides/protocols.md#rotating-it) |
 | `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check (except `handoff`, which reads the working tree itself, and `prompt`, whose grounding answers inside its own time budget from the index as it stands); `--check-edits=false` turns it off |
@@ -5013,12 +5043,28 @@ no index. It refuses what the server would refuse (a duplicate name, a tool the
 profile does not expose, a tokens file that is already malformed) and an expiry
 that has already passed.
 
+A line may also narrow a token by repository and by path:
+`"repos":["payments-*","web"]` (ids or globs) limits a `serve --all` server to
+those repositories, and any other is answered 404, exactly as one that is not
+served, from `/repos`, `project`, the `estate` tool and the projects list
+alike; `"paths":["svc/**"]` narrows every answer to files those globs match,
+after the query, with its counts taken over what is left (rename and test
+plans included). Where a page was counted over the whole repository, the
+answer gives no total (`total_withheld`) and paging still reaches every
+readable row. The tools whose answer covers the whole repository in its own
+form (`structure` and the reports: `policy`, `arch`, `deps`, `licenses`,
+`vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff`) are
+not offered to a token with `paths`, and a line that names one in `tools` is
+refused. `/metrics` names every token and repository, so it answers only an
+`admin` token with neither `repos` nor `paths`. On a one-project
+server a token whose `repos` do not match the project's name gets 404 on
+every route.
+
 With `--tokens-file`, `serve` takes a token only as `Authorization: Bearer`, a
 tool outside a token's scope does not exist for it, `GRAPHLUME_MCP_TOKEN` is
 ignored, and the file is read at start and again on `graphlume reload` (SIGHUP on Unix), and within 5 seconds of any change to the file: a revoked token is refused on its next request. A malformed
 file stops the server at start; on a reload it leaves the tokens as they were. Running it behind a reverse proxy, and what
-shared mode does not do (no SSO, no per-repository permissions, no user
-directory): [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team).
+shared mode does not do (no SSO, no user directory): [sharing one index with a team](guides/protocols.md#sharing-one-index-with-a-team).
 
 ### `serve list-tokens` and `serve revoke-token`
 

@@ -434,6 +434,12 @@ type Page struct {
 	// Total is how many rows exist. Counted, never inferred from a full page.
 	Total int `json:"total"`
 
+	// TotalWithheld is set, and Total is 0, when the caller may read only
+	// some paths of the repository and the total was counted over all of
+	// it: there is no count of the readable rows to give. Paging still
+	// reaches every readable row; a page can hold fewer than Limit.
+	TotalWithheld bool `json:"total_withheld,omitempty"`
+
 	// Returned is how many rows this answer carries after every bound, the
 	// response size limit included, so it can be smaller than Limit.
 	Returned int `json:"returned"`
@@ -467,7 +473,21 @@ type Page struct {
 	// then pages by offset alone. See cursor.go.
 	takesCursor bool
 	cursor      *cursorPos
-	mint        func(offset int, anchor uint64) string
+
+	// scope is the caller's path scope (Deps.PathScope). paginate filters
+	// by it before it counts, so Total and the offsets are of readable rows
+	// (scopeExact); scopeDropped is how many it left out. A page counted in
+	// the store cannot be refiltered: narrowToPaths withholds its total and
+	// keeps, in rawIdx, where each readable row sat among this page's rows
+	// (rawLen of them, of rawTotal), so paging continues in the store's
+	// offsets.
+	scope        []string
+	scopeExact   bool
+	scopeDropped int
+	rawIdx       []int
+	rawLen       int
+	rawTotal     int
+	mint         func(offset int, anchor uint64) string
 
 	// anchorOK is set once the row the cursor continues after has been found
 	// again in this answer, by paginate or takeAnchor.
@@ -520,8 +540,15 @@ func (r *Response) syncPage() {
 		r.Truncated = p.held
 		return
 	}
-	end := p.Offset + p.Returned
-	if end < p.Total {
+	end, total := p.Offset+p.Returned, p.Total
+	if p.TotalWithheld {
+		// Offsets are the store's, hidden rows included.
+		end, total = p.Offset+p.rawLen, p.rawTotal
+		if p.Returned < len(p.rawIdx) {
+			end = p.Offset + p.rawIdx[p.Returned]
+		}
+	}
+	if end < total {
 		p.NextOffset = end
 		kept = append([]string{pageSentence(p)}, kept...)
 		if p.mint != nil {
@@ -547,6 +574,11 @@ func pageSentence(p *Page) string {
 	if noun == "" {
 		noun = "row(s)"
 	}
+	if p.TotalWithheld {
+		return fmt.Sprintf("%s%d %s from offset %d, and more may follow (no total is given to a token limited to some paths, "+
+			"so a page can hold fewer rows than the limit, even none). Pass offset=%d to read on",
+			pageReasonPrefix, p.Returned, noun, p.Offset, p.NextOffset)
+	}
 	if p.Returned == 0 {
 		if p.Offset < p.Total {
 			// The rows exist; what was said around them took the room.
@@ -569,6 +601,9 @@ func pageSentence(p *Page) string {
 // rowsWithheld reports whether rows exist that this answer does not carry, and
 // says how many in a clause for the first line.
 func (r *Response) rowsWithheld() (string, bool) {
+	if p := r.Page; p != nil && p.NextOffset > 0 && p.TotalWithheld {
+		return fmt.Sprintf("%d row(s) from offset %d are shown and more may follow", p.Returned, p.Offset), true
+	}
 	if p := r.Page; p != nil && p.NextOffset > 0 {
 		return fmt.Sprintf("rows %d-%d of %d are shown", p.Offset+1, p.Offset+p.Returned, p.Total), true
 	}

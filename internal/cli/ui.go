@@ -314,7 +314,22 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 			release()
 		}
 	}()
+	// The hub audits its tool calls at its own door, one log for every
+	// project it serves (GRAPHLUME_AUDIT_LOG, as for serve); the projects'
+	// servers keep none of their own, so a call is not recorded twice.
+	// Under audit.compliance the hub, like serve, answers 503 while its log
+	// cannot be written.
+	hubGate := &auditGate{}
+	hubAudit, closeAudit, err := openAuditLog(g, g.Config(), "", hubGate)
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	if closeAudit != nil {
+		defer closeAudit()
+	}
 	handler := uihub.Handler(uihub.Options{
+		Audit:   hubAudit,
 		Catalog: cat, Live: live, Runtimes: rts,
 		HomeProject: proj.ID, Version: Version, Token: token,
 		Addr:     func() string { return bound },
@@ -356,7 +371,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	}
 
 	httpSrv := &http.Server{
-		Handler: activity.Wrap(handler),
+		Handler: activity.Wrap(failClosedOnAudit(handler, hubGate.Ready)),
 		// A local server still gets scanned, and an idle half-open connection
 		// should not be able to hold a slot forever (docs/development.md §4.4).
 		ReadHeaderTimeout: 5 * time.Second,

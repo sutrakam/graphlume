@@ -279,6 +279,7 @@ QUICK START:
 		newArchCmd(g),
 		newDocsCmd(g),
 		newVerifyCmd(g),
+		newAuditCmd(g),
 		newDiffCmd(g),
 		newAgentCmd(g),
 		newInstallCmd(g),

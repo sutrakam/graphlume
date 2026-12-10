@@ -201,6 +201,9 @@ type EstateService struct {
 	members []EstateMember
 	pool    *HotStorePool
 	version string
+	// view is set on an estate made by Only: it shares its parent's pool,
+	// which its parent closes.
+	view bool
 }
 
 // NewEstateService builds the service over members, which the caller has
@@ -227,8 +230,30 @@ func (s *EstateService) Members() []EstateMember {
 	return append([]EstateMember(nil), s.members...)
 }
 
-// Close closes every member index the service opened.
-func (s *EstateService) Close() error { return s.pool.Close() }
+// Close closes every member index the service opened. On a view made by
+// Only it does nothing: the parent owns the indexes.
+func (s *EstateService) Close() error {
+	if s.view {
+		return nil
+	}
+	return s.pool.Close()
+}
+
+// Only is the estate of the members named, sharing this one's open indexes.
+// A member it leaves out is not in any answer, list or hint the view gives.
+func (s *EstateService) Only(names []string) *EstateService {
+	keep := make(map[string]bool, len(names))
+	for _, n := range names {
+		keep[n] = true
+	}
+	var members []EstateMember
+	for _, m := range s.members {
+		if keep[m.Name] {
+			members = append(members, m)
+		}
+	}
+	return &EstateService{members: members, pool: s.pool, version: s.version, view: true}
+}
 
 // open acquires every member. A member that cannot be opened is returned as
 // unavailable with the reason, never as an error: the rest still answer.

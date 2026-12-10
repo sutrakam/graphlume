@@ -10,16 +10,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/satyendrakumarsingh/graphlume/internal/ratelimit"
 )
 
 // ---------------------------------------------------------------- tokens file
@@ -36,6 +40,11 @@ import (
 // and never rewrites the ones already there.
 //
 //	{"name":"ci","sha256":"<64 hex>","profile":"minimal","tools":["callers"],"expires":"2027-01-31"}
+//	{"name":"pay","sha256":"<64 hex>","profile":"full","repos":["payments-*"],"paths":["svc/**"]}
+//
+// repos narrows a server of several repositories to the ids or globs named:
+// any other repository is answered with a 404, as one that does not exist.
+// paths narrows every answer to the files the globs match, after the query.
 //
 // It holds the SHA-256 of each token and never a token. Tokens are 256 random
 // bits (`graphlume serve create-token` makes them), so an unsalted hash is not
@@ -77,6 +86,17 @@ type tokenLine struct {
 	Tools   []string `json:"tools,omitempty"`
 	Expires string   `json:"expires,omitempty"`
 	Role    string   `json:"role,omitempty"`
+	// Rate is the sustained request rate, "10/s", "600/m" or "36000/h"; Burst
+	// is how many requests may arrive at once. Both leave the token unlimited
+	// when absent.
+	Rate  string `json:"rate,omitempty"`
+	Burst int    `json:"burst,omitempty"`
+	// Repos narrows a server of several repositories (serve --all) to these
+	// ids or globs; Paths narrows every answer to files matching these globs
+	// ("**" spans directories). Absent, the token reaches every repository
+	// and every path.
+	Repos []string `json:"repos,omitempty"`
+	Paths []string `json:"paths,omitempty"`
 }
 
 // Token roles. A role decides what a token may do beyond calling its tools;
@@ -109,21 +129,53 @@ type tokenEntry struct {
 	Expires time.Time
 	// Role is viewer, editor or admin; viewer when the line names none.
 	Role string
+	// Limit is the token's own request bucket; zero means unlimited.
+	Limit ratelimit.Limit
+	// Repos are the repository ids or globs the token reaches, sorted;
+	// empty means all. Paths are the file globs its answers are narrowed
+	// to, sorted; empty means all.
+	Repos []string
+	Paths []string
+}
+
+// seesEverything reports whether the token is an admin's that no repos or
+// paths narrow: the one kind that may read what names every token and
+// repository (/metrics).
+func (e *tokenEntry) seesEverything() bool {
+	return e != nil && e.Role == roleAdmin && len(e.Repos) == 0 && len(e.Paths) == 0
+}
+
+// seesRepo reports whether the token reaches the repository id. A repository
+// it does not reach is answered as one that does not exist.
+func (e *tokenEntry) seesRepo(id string) bool {
+	if len(e.Repos) == 0 {
+		return true
+	}
+	for _, g := range e.Repos {
+		if ok, _ := path.Match(g, id); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // permissions is what the token's role allows beyond its tools.
 func (e *tokenEntry) permissions() devmcp.Permissions {
 	return devmcp.Permissions{
-		AllowEdits:      e.Role == roleEditor || e.Role == roleAdmin,
-		ListAllProjects: e.Role == roleAdmin,
+		AllowEdits: e.Role == roleEditor || e.Role == roleAdmin,
+		// Every registered project is more than a token narrowed to some
+		// repositories may know of.
+		ListAllProjects: e.Role == roleAdmin && len(e.Repos) == 0,
 		Role:            e.Role,
+		Paths:           e.Paths,
 	}
 }
 
 // scopeKey identifies the entry's scope, so entries with the same profile and
 // allow-list share one tool server.
 func (e *tokenEntry) scopeKey() string {
-	return e.Role + "\x00" + string(e.Profile) + "\x00" + strings.Join(e.Tools, "\x00")
+	return e.Role + "\x00" + string(e.Profile) + "\x00" + strings.Join(e.Tools, "\x00") +
+		"\x01" + strings.Join(e.Repos, "\x00") + "\x01" + strings.Join(e.Paths, "\x00")
 }
 
 // describeScope is the scope in words, for start-up output.
@@ -131,6 +183,12 @@ func (e *tokenEntry) describeScope() string {
 	s := "role " + e.Role + ", profile " + string(e.Profile)
 	if len(e.Tools) > 0 {
 		s += ", only " + strings.Join(e.Tools, ", ")
+	}
+	if len(e.Repos) > 0 {
+		s += ", repositories " + strings.Join(e.Repos, ", ")
+	}
+	if len(e.Paths) > 0 {
+		s += ", paths " + strings.Join(e.Paths, ", ")
 	}
 	if e.Expires.IsZero() {
 		return s + ", no expiry"
@@ -142,6 +200,9 @@ func (e *tokenEntry) describeScope() string {
 type tokenSet struct {
 	entries []tokenEntry
 	now     func() time.Time
+	// digest is the SHA-256 (hex) of the file as read, for the audit log's
+	// config_change line; never the content.
+	digest string
 }
 
 // lookup returns the entry a presented token belongs to, or nil.
@@ -175,6 +236,19 @@ func (ts *tokenSet) lookup(presented string) *tokenEntry {
 	return e
 }
 
+// byName returns the entry with that name, or nil.
+func (ts *tokenSet) byName(name string) *tokenEntry {
+	if ts == nil {
+		return nil
+	}
+	for i := range ts.entries {
+		if ts.entries[i].Name == name {
+			return &ts.entries[i]
+		}
+	}
+	return nil
+}
+
 // loadTokensFile reads and checks a tokens file. warnings are for the operator
 // and never stop the server; an error always does.
 func loadTokensFile(path string) (ts *tokenSet, warnings []string, err error) {
@@ -205,7 +279,8 @@ func loadTokensFile(path string) (ts *tokenSet, warnings []string, err error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("tokens file %s: %w", path, err)
 	}
-	ts = &tokenSet{entries: entries, now: time.Now}
+	sum := sha256.Sum256(data)
+	ts = &tokenSet{entries: entries, now: time.Now, digest: hex.EncodeToString(sum[:])}
 
 	if w := tokensFileModeWarning(path, fi.Mode()); w != "" {
 		warnings = append(warnings, w)
@@ -288,10 +363,10 @@ func parseTokenLine(line []byte) (tokenEntry, error) {
 		// The decoder's own message is passed on only when it names a field,
 		// which is safe; a syntax error could quote the line.
 		if msg := err.Error(); strings.Contains(msg, "unknown field") {
-			return tokenEntry{}, fmt.Errorf("%s; the fields are name, sha256, profile, tools and expires",
+			return tokenEntry{}, fmt.Errorf("%s; the fields are name, sha256, profile, tools, role, expires, rate, burst, repos and paths",
 				strings.TrimPrefix(msg, "json: "))
 		}
-		return tokenEntry{}, errors.New("not a JSON object with the fields name, sha256, profile, tools and expires")
+		return tokenEntry{}, errors.New("not a JSON object with the fields name, sha256, profile, tools, role, expires, rate, burst, repos and paths")
 	}
 	if dec.More() {
 		return tokenEntry{}, errors.New("more than one JSON value on the line; write one entry per line")
@@ -348,6 +423,29 @@ func checkTokenLine(raw tokenLine) (tokenEntry, error) {
 	if !validRole(e.Role) {
 		return e, fmt.Errorf("token %q: role must be viewer, editor or admin", raw.Name)
 	}
+	switch {
+	case raw.Rate == "" && raw.Burst != 0:
+		return e, fmt.Errorf("token %q: burst needs a rate, as in \"rate\":\"10/s\"", raw.Name)
+	case raw.Burst < 0:
+		return e, fmt.Errorf("token %q: burst must be 1 or more", raw.Name)
+	case raw.Rate != "":
+		per, err := ratelimit.ParseRate(raw.Rate)
+		if err != nil {
+			return e, fmt.Errorf("token %q: %w", raw.Name, err)
+		}
+		burst := raw.Burst
+		if burst == 0 {
+			// Four seconds of the sustained rate, at least one request.
+			burst = max(1, int(math.Ceil(per*4)))
+		}
+		e.Limit = ratelimit.Limit{PerSecond: per, Burst: burst}
+	}
+	if e.Repos, err = checkScopeGlobs(raw.Name, "repos", raw.Repos); err != nil {
+		return e, err
+	}
+	if e.Paths, err = checkScopeGlobs(raw.Name, "paths", raw.Paths); err != nil {
+		return e, err
+	}
 	if raw.Expires != "" {
 		at, err := parseTokenExpiry(raw.Expires)
 		if err != nil {
@@ -356,6 +454,31 @@ func checkTokenLine(raw tokenLine) (tokenEntry, error) {
 		e.Expires = at
 	}
 	return e, nil
+}
+
+// checkScopeGlobs checks a repos or paths list: present means at least one
+// well-formed glob, because an empty list that meant "all" would widen a
+// scope by deleting its last entry. Duplicates are dropped and the rest
+// sorted, so the same scope has one key.
+func checkScopeGlobs(name, field string, globs []string) ([]string, error) {
+	if globs == nil {
+		return nil, nil
+	}
+	if len(globs) == 0 {
+		return nil, fmt.Errorf("token %q: %s is empty, which would allow nothing; leave it out to allow all", name, field)
+	}
+	var out []string
+	for _, g := range globs {
+		g = strings.TrimSpace(g)
+		if _, err := path.Match(g, ""); err != nil || g == "" || strings.HasPrefix(g, "/") {
+			return nil, fmt.Errorf("token %q: %s holds a value that is not a glob such as svc/** or api-*", name, field)
+		}
+		if !slices.Contains(out, g) {
+			out = append(out, g)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // parseTokenExpiry reads an expiry as a date or as a timestamp.

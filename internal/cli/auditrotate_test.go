@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 )
 
@@ -40,8 +41,14 @@ func TestToolCallAuditLogRotatesAtUserMaxMB(t *testing.T) {
 	if len(rotated) != 1 {
 		t.Fatalf("rotated files = %v, want one", rotated)
 	}
-	if got := readFileT(t, rotated[0]); got != full {
-		t.Errorf("the rotated file holds %d bytes, want the %d the log held", len(got), len(full))
+	// The rotated file keeps what the log held, then the seal the audit
+	// chain adds at rotation.
+	got := readFileT(t, rotated[0])
+	if !strings.HasPrefix(got, full) {
+		t.Errorf("the rotated file holds %d bytes, want the %d the log held first", len(got), len(full))
+	}
+	if seal := strings.TrimPrefix(got, full); strings.Count(seal, "\n") != 1 || !strings.Contains(seal, `"event":"`+auditfile.SealEvent+`"`) {
+		t.Errorf("after the log's lines the rotated file holds %q, want one seal line", seal)
 	}
 	current := strings.Split(strings.TrimSpace(readFileT(t, logPath)), "\n")
 	if len(current) != 1 || !strings.Contains(current[0], `"tool":"search"`) {

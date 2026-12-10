@@ -49,6 +49,9 @@ const lockPollMax = 10 * time.Millisecond
 // backups sort by name in the order they were rotated.
 const backupStamp = "20060102T150405.000000000Z"
 
+// MinComplianceRetention is the shortest MaxAge a compliance log accepts.
+const MinComplianceRetention = 365 * 24 * time.Hour
+
 // ErrLockTimeout is returned by Write for a line dropped because another
 // process held the lock for longer than LockWait.
 var ErrLockTimeout = errors.New("audit log: the lock was busy; the line was dropped")
@@ -68,6 +71,20 @@ type Options struct {
 	// LockWait is how long a line waits for the lock. Zero means
 	// DefaultLockWait.
 	LockWait time.Duration
+	// Chain links every JSON line to the one before it and seals each file
+	// at rotation (see chain.go), so Verify can tell an edited, removed or
+	// missing piece of the log.
+	Chain bool
+	// ChainKey signs the seals. Empty leaves them unsigned.
+	ChainKey []byte
+	// Sinks receive every line after it was written to the log (syslog,
+	// OTLP; see export_syslog.go and export_otlp.go). The log file stays
+	// the record: a sink that cannot deliver drops the line.
+	Sinks []Sink
+	// Compliance is the regulated mode: MaxAge below MinComplianceRetention
+	// is refused by Open, and the server answers 503 while Ready reports the
+	// log cannot be written, rather than answering without a record.
+	Compliance bool
 
 	// now is the clock, for tests. Nil means time.Now.
 	now func() time.Time
@@ -83,7 +100,8 @@ type Writer struct {
 	lockPath string
 	opts     Options
 	dropped  atomic.Uint64
-	recorded uint64 // drops already added to the .dropped file; guarded by mu
+	failedAt atomic.Int64 // unix nanos of the last failed write; 0 after a write succeeded
+	recorded uint64       // drops already added to the .dropped file; guarded by mu
 }
 
 // Open returns a writer for the log at path, creating its directory and the
@@ -91,6 +109,9 @@ type Writer struct {
 // reported now rather than lost one line at a time. Rotated files past the
 // limits are removed.
 func Open(path string, opts Options) (*Writer, error) {
+	if opts.Compliance && opts.MaxAge > 0 && opts.MaxAge < MinComplianceRetention {
+		return nil, fmt.Errorf("audit log: compliance keeps rotated files at least 365 days; a retention of %s is refused", opts.MaxAge)
+	}
 	if opts.LockWait <= 0 {
 		opts.LockWait = DefaultLockWait
 	}
@@ -146,7 +167,49 @@ func (w *Writer) Write(p []byte) (int, error) {
 	}
 	defer func() { _ = lock.Unlock() }()
 	w.recordDropped()
-	return w.writeLocked(p)
+	n, err := w.writeLocked(p)
+	w.noteWrite(err)
+	if err == nil {
+		w.emit(p)
+	}
+	return n, err
+}
+
+// Ready reports whether the log can take a line now: nil when it opens for
+// appending and no write failed in the last few seconds. A compliance server
+// answers 503 while it is not nil. It writes nothing and does not take the lock.
+func (w *Writer) Ready() error {
+	f, err := openLog(w.path)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("audit log %s: %w", w.path, err)
+	}
+	if at := w.failedAt.Load(); at != 0 && w.opts.now().Sub(time.Unix(0, at)) < failedHold {
+		return fmt.Errorf("audit log %s: a write failed %s ago", w.path, w.opts.now().Sub(time.Unix(0, at)).Round(time.Millisecond))
+	}
+	return nil
+}
+
+// failedHold is how long a failed write keeps Ready failing even when the log
+// opens again (a full disk opens fine and fails on write); after it the next
+// request probes afresh.
+const failedHold = 5 * time.Second
+
+func (w *Writer) noteWrite(err error) {
+	if err != nil {
+		w.failedAt.Store(w.opts.now().UnixNano())
+	} else {
+		w.failedAt.Store(0)
+	}
+}
+
+// emit hands written lines to the sinks.
+func (w *Writer) emit(p []byte) {
+	for _, s := range w.opts.Sinks {
+		s.Emit(p)
+	}
 }
 
 // WriteBatch appends p, which holds one or more whole lines, under one lock
@@ -177,8 +240,11 @@ func (w *Writer) WriteBatch(p []byte) (int, error) {
 		p = append([]byte{'\n'}, p...)
 	}
 	n, err := w.writeLocked(p)
+	w.noteWrite(err)
 	if err != nil {
 		w.dropped.Add(lines)
+	} else {
+		w.emit(p)
 	}
 	return n, err
 }
@@ -285,26 +351,57 @@ func (w *Writer) writeLocked(p []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	out := p
+	if w.opts.Chain {
+		if out, err = w.chained(p); err != nil {
+			_ = f.Close()
+			return 0, err
+		}
+	}
 	if w.opts.MaxBytes > 0 {
-		if fi, err := f.Stat(); err == nil && fi.Size() > 0 && fi.Size()+int64(len(p)) > w.opts.MaxBytes {
+		if fi, err := f.Stat(); err == nil && fi.Size() > 0 && fi.Size()+int64(len(out)) > w.opts.MaxBytes {
 			_ = f.Close()
 			// A rotation that fails (a reader on Windows holding the file
 			// open refuses the rename) leaves the line to go to the current
-			// file: an oversized log is better than a lost record.
-			if w.rotate() == nil {
+			// file: an oversized log is better than a lost record. A seal
+			// written before a failed rename stays in the file, and the
+			// chain goes on through it.
+			sealed := !w.opts.Chain || w.seal() == nil
+			if sealed && w.rotate() == nil {
 				w.prune()
 			}
 			if f, err = openLog(w.path); err != nil {
 				return 0, err
 			}
+			if w.opts.Chain {
+				if out, err = w.chained(p); err != nil {
+					_ = f.Close()
+					return 0, err
+				}
+			}
 		}
 	}
-	n, werr := f.Write(p)
+	n, werr := f.Write(out)
 	cerr := f.Close()
 	if err := errors.Join(werr, cerr); err != nil {
-		return n, fmt.Errorf("write audit log %s: %w", w.path, err)
+		return min(n, len(p)), fmt.Errorf("write audit log %s: %w", w.path, err)
 	}
-	return n, nil
+	return len(p), nil
+}
+
+// chained is p linked into the chain at the log's current end. A log that
+// ends in a line a writer never finished gets a newline first, so the first
+// new line is not glued to it. The caller holds the lock.
+func (w *Writer) chained(p []byte) ([]byte, error) {
+	link, err := w.chainHead()
+	if err != nil {
+		return nil, fmt.Errorf("audit log chain %s: %w", w.path, err)
+	}
+	out := chainLines(p, link)
+	if len(p) > 0 && p[0] != '\n' && tornTail(w.path) {
+		out = append([]byte{'\n'}, out...)
+	}
+	return out, nil
 }
 
 // rotate renames the log to a backup named for the rotation time. The next

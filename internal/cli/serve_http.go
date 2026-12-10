@@ -13,12 +13,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
+	"github.com/satyendrakumarsingh/graphlume/internal/ratelimit"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	reposync "github.com/satyendrakumarsingh/graphlume/internal/sync"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -61,6 +66,26 @@ type httpServeOptions struct {
 	// Team, when set, replaces the single token with the named, scoped tokens
 	// of a tokens file. See serve_team.go.
 	Team *teamAccess
+
+	// AuditReady, when set, is asked before every request but the health
+	// probe; an error answers 503. serve sets it under audit.compliance.
+	AuditReady func() error
+
+	// Repos, when set, serves several repositories (serve --all): /repos
+	// and everything under /r/ go to it, behind the same Host, Origin and
+	// bearer-token checks, and there is no /mcp or /api/v1 of one project.
+	// See serve_all.go.
+	Repos http.Handler
+
+	// SyncHook, when set, receives push webhooks at reposync.HookPrefix
+	// (serve --all --sync). It authenticates each push by its own secret,
+	// so it is not behind the bearer token a hosting service cannot send.
+	SyncHook http.Handler
+
+	// Ready reports when the index the server answers from was last built. An
+	// error means it cannot answer yet. Nil: /readyz answers ready without an
+	// age. It backs the readiness probe of an orchestrator.
+	Ready func(ctx context.Context) (time.Time, error)
 }
 
 // checkListenAddr refuses to listen beyond this machine unless the caller
@@ -202,6 +227,39 @@ func newHTTPMCPHandler(srv *sdk.Server, opts httpServeOptions, logger *slog.Logg
 // being handed the credential that reads the index.
 const healthPath = "/healthz"
 
+// metricsPath is the Prometheus scrape endpoint (observe.ServeMetrics).
+const metricsPath = "/metrics"
+
+// readyPath answers readiness probes, also without a token. Unlike /healthz it
+// asks whether an index is there to answer from, and says how old it is. It
+// reports the age and nothing else: no project, path or error text.
+const readyPath = "/readyz"
+
+func serveReady(w http.ResponseWriter, r *http.Request, ready func(context.Context) (time.Time, error)) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if ready == nil {
+		_, _ = io.WriteString(w, `{"status":"ready"}`+"\n")
+		return
+	}
+	at, err := ready(r.Context())
+	if err != nil || at.IsZero() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"status":"not_ready"}`+"\n")
+		return
+	}
+	age := int64(time.Since(at).Seconds())
+	if age < 0 {
+		age = 0
+	}
+	_, _ = fmt.Fprintf(w, `{"status":"ready","indexed_at":%q,"age_seconds":%d}`+"\n", at.UTC().Format(time.RFC3339), age)
+}
+
 // newHTTPHandler is newHTTPMCPHandler plus the REST API.
 //
 // api is mounted at restapi.BasePath behind the SAME guard as the MCP
@@ -218,6 +276,29 @@ const healthPath = "/healthz"
 // run first; api is not used, because each token has a REST handler of its own
 // over the tools in its scope.
 func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, logger *slog.Logger) http.Handler {
+	return failClosedOnAudit(newHTTPHandlerBase(srv, api, opts, logger), opts.AuditReady)
+}
+
+// failClosedOnAudit answers 503 to everything but the health probe while ready
+// reports the audit log cannot be written (audit.compliance): no answer may go
+// out without its record. A nil ready passes everything through.
+func failClosedOnAudit(next http.Handler, ready func() error) http.Handler {
+	if ready == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != healthPath {
+			if err := ready(); err != nil {
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "audit log unavailable; refusing to answer without a record (audit.compliance)", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions, logger *slog.Logger) http.Handler {
 	allowed := map[string]bool{}
 	for _, h := range opts.AllowedHosts {
 		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
@@ -295,6 +376,56 @@ func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, lo
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = io.WriteString(w, `{"status":"ok"}`+"\n")
 			return
+		case path == readyPath:
+			serveReady(w, r, opts.Ready)
+			return
+		case path == metricsPath:
+			// Operator metrics: behind the same token as everything else,
+			// because repo ids and token names are not for anonymous eyes.
+			// With a tokens file, only an admin token that reaches every
+			// repository and every path: the labels name every token and
+			// every served repository, which a narrower token may not learn.
+			if team != nil {
+				var who *teamPrincipal
+				r, who = team.authenticate(r)
+				if ok, wait := team.admit(r, who); !ok {
+					w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+					http.Error(w, "too many requests", http.StatusTooManyRequests)
+					return
+				}
+				if who != nil && !who.entry.seesEverything() {
+					http.Error(w, "forbidden: /metrics needs an admin token with no repos or paths", http.StatusForbidden)
+					return
+				}
+				authorized = who != nil
+			} else {
+				authorized = bearerOK()
+			}
+			next = observe.Serve().Handler()
+		case opts.SyncHook != nil && strings.HasPrefix(path, reposync.HookPrefix):
+			next, authorized = opts.SyncHook, true
+		case opts.Repos != nil:
+			if path != reposPath && !strings.HasPrefix(path, repoPrefix) {
+				http.NotFound(w, r)
+				return
+			}
+			// Only the bearer header: a token in a path would be one in
+			// every proxy's access log, and a server of many repositories
+			// is the one most likely to sit behind a proxy.
+			if team == nil {
+				next, authorized = opts.Repos, bearerOK()
+				break
+			}
+			// With a tokens file the identity rides on the request: the
+			// repository server reads its repos and scope from it.
+			var who *teamPrincipal
+			r, who = team.authenticate(r)
+			if ok, wait := team.admit(r, who); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+			next, authorized = opts.Repos, who != nil
 		case team != nil:
 			// Shared mode. The routes are the same three; what differs is
 			// that a token is read from the Authorization header and nowhere
@@ -308,9 +439,24 @@ func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, lo
 			}
 			// /mcp/<token> is never authorized here, whatever follows the
 			// slash: see serve_team.go for why the path form is off.
+			var who *teamPrincipal
 			if !isMCPPathToken {
-				var who *teamPrincipal
-				if r, who = team.authenticate(r); who != nil {
+				r, who = team.authenticate(r)
+			}
+			// Every request is counted before it does any work: against the
+			// token's own bucket, or against its client address when no
+			// token was accepted. One caller's loop empties its own bucket.
+			if ok, wait := team.admit(r, who); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+			if who != nil && who.backend.hidden {
+				http.NotFound(w, r)
+				return
+			}
+			if !isMCPPathToken {
+				if who != nil {
 					authorized = true
 					next = mcp
 					if isAPI {
@@ -399,18 +545,28 @@ func serveHTTP(ctx context.Context, srv *sdk.Server, api http.Handler, opts http
 
 	base := "http://" + ln.Addr().String()
 	endpoint := base + mcpPath
-	_, _ = fmt.Fprintf(out, "MCP over HTTP: %s\n", endpoint)
-	if api != nil || opts.Team != nil {
+	switch {
+	case opts.Repos != nil:
+		_, _ = fmt.Fprintf(out, "Repositories:  %s%s lists them; each serves MCP at %s%s<id>%s and REST at %s%s<id>%s\n",
+			base, reposPath, base, repoPrefix, mcpPath, base, repoPrefix, restapi.BasePath)
+	default:
+		_, _ = fmt.Fprintf(out, "MCP over HTTP: %s\n", endpoint)
+	}
+	if opts.Repos == nil && (api != nil || opts.Team != nil) {
 		_, _ = fmt.Fprintf(out, "REST API:      %s%s  (OpenAPI: %s%s/openapi.json)\n",
 			base, restapi.BasePath, base, restapi.BasePath)
 	}
 	if opts.Stateless {
 		_, _ = fmt.Fprintln(out, "Sessions: none (stateless). Clients may negotiate MCP 2026-07-28; each request stands alone.")
 	}
-	if opts.Team != nil {
+	switch {
+	case opts.Repos != nil:
+		_, _ = fmt.Fprintf(out, "Token: %s\n", tokenFrom)
+		_, _ = fmt.Fprintln(out, "Send it as 'Authorization: Bearer <token>'; a server of several repositories takes it nowhere else.")
+	case opts.Team != nil:
 		_, _ = fmt.Fprintf(out, "Tokens: %s\n", tokenFrom)
 		_, _ = fmt.Fprintln(out, "Send a token as 'Authorization: Bearer <token>'. The /mcp/<token> path form is off with --tokens-file.")
-	} else {
+	default:
 		_, _ = fmt.Fprintf(out, "Token: %s\n", tokenFrom)
 		switch {
 		case opts.PathToken != "":
@@ -436,5 +592,28 @@ func serveHTTP(ctx context.Context, srv *sdk.Server, api http.Handler, opts http
 			return nil
 		}
 		return fmt.Errorf("http server: %w", err)
+	}
+}
+
+// indexFreshness reads when the newest committed index run finished. It opens the
+// database for each probe, so an index built after the server started counts.
+func indexFreshness(dbPath string) func(context.Context) (time.Time, error) {
+	return func(ctx context.Context) (time.Time, error) {
+		if _, err := os.Stat(dbPath); err != nil {
+			return time.Time{}, err
+		}
+		db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+		if err != nil {
+			return time.Time{}, err
+		}
+		defer func() { _ = db.Close() }()
+		var finished int64
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(finished_unix), 0) FROM index_runs WHERE committed = 1`).Scan(&finished); err != nil {
+			return time.Time{}, err
+		}
+		if finished == 0 {
+			return time.Time{}, errors.New("no finished index run")
+		}
+		return time.Unix(finished, 0), nil
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -121,6 +122,10 @@ func watchLoop(ctx context.Context, g *Global, debounce time.Duration, out, errO
 
 // watchOpts tunes one watchLoop. The zero value is the plain `watch`.
 type watchOpts struct {
+	// repo is the repo label of the watcher's metrics. Empty: the base name
+	// of the project root, as the tool server of one project labels its
+	// calls.
+	repo string
 	// idle, when positive, is how long a repository may see no change before
 	// its writer connection and walker caches are let go; the next change
 	// opens them again. `watch --all` sets it so a dozen quiet repositories
@@ -190,6 +195,13 @@ func (l *lazyIgnore) held() bool {
 func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, errOut io.Writer, opts watchOpts) error {
 	cfg := g.Config()
 	log := g.Log()
+	metricsRepo := opts.repo
+	if metricsRepo == "" && cfg.RepoRoot != "" {
+		metricsRepo = filepath.Base(cfg.RepoRoot)
+	}
+	if metricsRepo == "" {
+		metricsRepo = "default"
+	}
 
 	dbPath := g.DBPath()
 	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
@@ -647,6 +659,7 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 				log.Debug("filesystem events produced no content change", "events", len(batch))
 				continue
 			}
+			observe.Serve().WatchUpdate(metricsRepo, time.Since(start))
 			log.Info("index updated",
 				"added", stats.Added,
 				"modified", stats.Modified,

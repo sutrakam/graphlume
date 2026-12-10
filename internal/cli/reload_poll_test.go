@@ -48,7 +48,7 @@ func TestTokenFileReloadedOnChange(t *testing.T) {
 	tokenPollInterval = 20 * time.Millisecond
 	defer func() { tokenPollInterval = prev }()
 	never := make(chan os.Signal)
-	go reloadTokensOn(ctx, never, g, team, base, path, info)
+	go reloadTokensOn(ctx, never, g, team, base, nil, path, info)
 
 	accepts := func(tok string) bool {
 		r := httptest.NewRequest("GET", "/", nil)

@@ -35,6 +35,7 @@ type teamFixture struct {
 	tokens map[string]string // by name: wide, narrow, twin, single, expired
 	audit  string            // audit log path
 	clock  *atomic.Int64     // unix seconds the token set believes it is
+	team   *teamAccess
 }
 
 func (f *teamFixture) bearer(name string) map[string]string {
@@ -70,6 +71,15 @@ func teamTestServer(t *testing.T, allowedHosts ...string) *teamFixture {
 	add("twin", "minimal", "") // the same scope as narrow, a different token
 	add("single", "standard", "", "callers")
 	add("expired", "full", "2001-01-01")
+	// Two tokens with a small bucket each, for the rate-limit tests.
+	for _, name := range []string{"capped", "bystander"} {
+		f.tokens[name] = mustToken(t)
+		b, err := json.Marshal(tokenLine{Name: name, SHA256: hashToken(f.tokens[name]), Profile: "minimal", Rate: "1/s", Burst: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(b))
+	}
 	add("brief", "full", time.Unix(f.clock.Load(), 0).Add(time.Hour).UTC().Format(time.RFC3339))
 
 	tokens, _, err := loadTokensFile(writeTokensFile(t, 0o600, lines...))
@@ -93,6 +103,8 @@ func teamTestServer(t *testing.T, allowedHosts ...string) *teamFixture {
 		t.Fatalf("build team access: %v", err)
 	}
 	t.Cleanup(closeTeam)
+	f.team = team
+	team.limiter.SetClock(func() time.Time { return time.Unix(f.clock.Load(), 0) })
 
 	h := newHTTPHandler(base.SDK(), nil, httpServeOptions{Team: team, AllowedHosts: allowedHosts},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -763,5 +775,99 @@ func TestSingleTokenServerIsUnchangedWithoutATokensFile(t *testing.T) {
 	if status, _ := restDo(t, http.MethodGet, ts.URL+restapi.BasePath+"/tools", "",
 		map[string]string{"Authorization": "Bearer " + mustToken(t)}); status != http.StatusUnauthorized {
 		t.Errorf("a team-style token was accepted by a single-token server: %d", status)
+	}
+}
+
+func rateGet(t *testing.T, f *teamFixture, headers map[string]string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, f.url+restapi.BasePath+"/tools", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp
+}
+
+func TestRateLimit429RetryAfter(t *testing.T) {
+	parallelTest(t)
+	f := teamTestServer(t)
+	for i := 0; i < 2; i++ {
+		if r := rateGet(t, f, f.bearer("capped")); r.StatusCode != http.StatusOK {
+			t.Fatalf("request %d inside the burst = %d", i, r.StatusCode)
+		}
+	}
+	r := rateGet(t, f, f.bearer("capped"))
+	if r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("request over the burst = %d, want 429", r.StatusCode)
+	}
+	if got := r.Header.Get("Retry-After"); got != "1" {
+		t.Fatalf("Retry-After = %q, want 1", got)
+	}
+	f.clock.Add(1) // one second refills one token at 1/s
+	if r := rateGet(t, f, f.bearer("capped")); r.StatusCode != http.StatusOK {
+		t.Fatalf("after the wait = %d, want 200", r.StatusCode)
+	}
+	// A token with no rate is not limited.
+	for i := 0; i < 60; i++ {
+		if r := rateGet(t, f, f.bearer("wide")); r.StatusCode != http.StatusOK {
+			t.Fatalf("unlimited token refused at request %d: %d", i, r.StatusCode)
+		}
+	}
+}
+
+func TestOneTokenCannotStarveAnother(t *testing.T) {
+	parallelTest(t)
+	f := teamTestServer(t)
+	for i := 0; i < 10; i++ {
+		rateGet(t, f, f.bearer("capped"))
+	}
+	if r := rateGet(t, f, f.bearer("capped")); r.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("the looping token = %d, want 429", r.StatusCode)
+	}
+	for i := 0; i < 2; i++ {
+		if r := rateGet(t, f, f.bearer("bystander")); r.StatusCode != http.StatusOK {
+			t.Fatalf("another token's request %d = %d, want 200", i, r.StatusCode)
+		}
+	}
+}
+
+func TestRateLimitByClientAddressWithoutToken(t *testing.T) {
+	parallelTest(t)
+	f := teamTestServer(t)
+	var last int
+	for i := 0; i < anonymousLimit.Burst+1; i++ {
+		last = rateGet(t, f, nil).StatusCode
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("request %d without a token = %d, want 429", anonymousLimit.Burst+1, last)
+	}
+	// A valid token from the same address is not charged to the address.
+	if r := rateGet(t, f, f.bearer("bystander")); r.StatusCode != http.StatusOK {
+		t.Fatalf("valid token from a limited address = %d", r.StatusCode)
+	}
+}
+
+func TestTokenLineRateIsChecked(t *testing.T) {
+	parallelTest(t)
+	h := hashToken("x")
+	for _, bad := range []tokenLine{
+		{Name: "a", SHA256: h, Profile: "minimal", Rate: "fast"},
+		{Name: "a", SHA256: h, Profile: "minimal", Burst: 5},
+		{Name: "a", SHA256: h, Profile: "minimal", Rate: "10/s", Burst: -1},
+	} {
+		if _, err := checkTokenLine(bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	e, err := checkTokenLine(tokenLine{Name: "a", SHA256: h, Profile: "minimal", Rate: "10/s"})
+	if err != nil || e.Limit.PerSecond != 10 || e.Limit.Burst != 40 {
+		t.Fatalf("default burst: %+v, %v", e.Limit, err)
 	}
 }

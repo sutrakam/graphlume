@@ -534,6 +534,9 @@ type UserConfig struct {
 	// Serve configures `graphlume serve`.
 	Serve ServeUserConfig `yaml:"serve,omitempty"`
 
+	// Sync is the sync: block for `serve --all --sync`; see SyncUserConfig.
+	Sync SyncUserConfig `yaml:"sync,omitempty"`
+
 	// Pull configures `index pull` and `scip pull`.
 	Pull PullUserConfig `yaml:"pull,omitempty"`
 
@@ -604,7 +607,20 @@ type AuditUserConfig struct {
 	// RetentionDays removes rotated files rotated longer ago than this.
 	// Unset or 0 keeps them however old.
 	RetentionDays int `yaml:"retention_days,omitempty"`
+	// Compliance turns on the regulated mode: retention_days below 365 is
+	// refused, and a server answers 503 while the log cannot be written.
+	Compliance bool `yaml:"compliance,omitempty"`
+	// Syslog, "udp://host:514" or "tcp://host:6514", also sends every audit
+	// line there as an RFC 5424 message.
+	Syslog string `yaml:"syslog,omitempty"`
+	// OTLPEndpoint, an OTLP/HTTP collector such as http://host:4318, also
+	// receives every audit line as a log record.
+	OTLPEndpoint string `yaml:"otlp_endpoint,omitempty"`
 }
+
+// MinComplianceRetentionDays is the shortest audit.retention_days that
+// audit.compliance accepts.
+const MinComplianceRetentionDays = 365
 
 // DefaultAuditMaxMB is the audit log's rotation size when the user sets none.
 // Rotation alone removes nothing: max_backups and retention_days are off
@@ -645,6 +661,22 @@ type ServeUserConfig struct {
 	// wins over it. It has no effect on stdio.
 	Stateless bool `yaml:"stateless,omitempty"`
 }
+
+// SyncUserConfig is the sync: block of user config. USER CONFIG ONLY: it
+// paces a server of many repositories on this machine.
+type SyncUserConfig struct {
+	// Interval is how often `serve --all --sync` fetches every repository
+	// and updates its index, as a Go duration such as "5m". Unset means
+	// DefaultSyncInterval; "0" syncs only on a push webhook.
+	Interval string `yaml:"interval,omitempty"`
+}
+
+// DefaultSyncInterval is sync.interval when the user sets none.
+const DefaultSyncInterval = 5 * time.Minute
+
+// MinSyncInterval is the shortest sync.interval accepted: a shorter one
+// would have the server fetching more than it answers.
+const MinSyncInterval = 10 * time.Second
 
 // PullUserConfig is the user-scoped pull: block.
 //
@@ -911,12 +943,20 @@ type Config struct {
 	// UIIdleExit is ui.idle_exit from user config, as written. Read it
 	// through UIIdleExitDuration. User config only.
 	UIIdleExit string
+	// SyncInterval is sync.interval from user config, as written. Read it
+	// through SyncIntervalDuration. User config only.
+	SyncInterval string
 
 	// AuditMaxMB, AuditMaxBackups and AuditRetentionDays are the audit:
 	// block of user config. User config only.
 	AuditMaxMB         int
 	AuditMaxBackups    int
 	AuditRetentionDays int
+	// AuditCompliance, AuditSyslog and AuditOTLPEndpoint are the rest of
+	// the audit: block; see AuditUserConfig.
+	AuditCompliance   bool
+	AuditSyslog       string
+	AuditOTLPEndpoint string
 
 	// Freshness is the user's freshness: block, as written.
 	Freshness FreshnessUserConfig
@@ -1061,6 +1101,20 @@ func (c Config) AtomicPassBudgetDuration() time.Duration {
 		return DefaultAtomicPassBudget
 	}
 	return min(d, MaxAtomicPassBudget)
+}
+
+// SyncIntervalDuration is how often serve --all --sync syncs each
+// repository: DefaultSyncInterval when unset, 0 meaning only on a push. A
+// value Validate would refuse also yields the default.
+func (c Config) SyncIntervalDuration() time.Duration {
+	if c.SyncInterval == "" {
+		return DefaultSyncInterval
+	}
+	d, err := time.ParseDuration(c.SyncInterval)
+	if err != nil || d < 0 || (d > 0 && d < MinSyncInterval) {
+		return DefaultSyncInterval
+	}
+	return d
 }
 
 // UIIdleExitDuration is how long the hub may serve with no request before it
@@ -1447,6 +1501,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 	cfg.ServeStateless = uc.Serve.Stateless
 	cfg.PullWorkflow = strings.TrimSpace(uc.Pull.Workflow)
 	cfg.UIIdleExit = strings.TrimSpace(uc.UI.IdleExit)
+	cfg.SyncInterval = strings.TrimSpace(uc.Sync.Interval)
 	// Applied when set at all, so a negative value reaches Validate and is
 	// refused instead of being quietly replaced by the default.
 	if uc.Audit.MaxMB != 0 {
@@ -1454,6 +1509,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	cfg.AuditMaxBackups = uc.Audit.MaxBackups
 	cfg.AuditRetentionDays = uc.Audit.RetentionDays
+	cfg.AuditCompliance = uc.Audit.Compliance
+	cfg.AuditSyslog = strings.TrimSpace(uc.Audit.Syslog)
+	cfg.AuditOTLPEndpoint = strings.TrimSpace(uc.Audit.OTLPEndpoint)
 	if uc.Accuracy.Mode != "" {
 		cfg.Accuracy = uc.Accuracy.Mode
 	}
@@ -1798,6 +1856,11 @@ func (c Config) Validate() error {
 			return fmt.Errorf("ui.idle_exit %q: want a duration such as 8h, or 0 to never exit", c.UIIdleExit)
 		}
 	}
+	if c.SyncInterval != "" {
+		if d, err := time.ParseDuration(c.SyncInterval); err != nil || d < 0 || (d > 0 && d < MinSyncInterval) {
+			return fmt.Errorf("sync.interval %q: want a duration of at least %s such as 5m, or 0 to sync only on a push", c.SyncInterval, MinSyncInterval)
+		}
+	}
 	if c.AuditMaxMB < 0 || c.AuditMaxMB > MaxAuditMaxMB {
 		return fmt.Errorf("audit.max_mb %d: want 1..%d", c.AuditMaxMB, MaxAuditMaxMB)
 	}
@@ -1806,6 +1869,9 @@ func (c Config) Validate() error {
 	}
 	if c.AuditRetentionDays < 0 || c.AuditRetentionDays > MaxAuditRetentionDays {
 		return fmt.Errorf("audit.retention_days %d: want 0..%d (0 keeps rotated files however old)", c.AuditRetentionDays, MaxAuditRetentionDays)
+	}
+	if c.AuditCompliance && c.AuditRetentionDays != 0 && c.AuditRetentionDays < MinComplianceRetentionDays {
+		return fmt.Errorf("audit.retention_days %d: audit.compliance needs at least %d days (or 0 to keep rotated files)", c.AuditRetentionDays, MinComplianceRetentionDays)
 	}
 	// Zero is "not set" for a Config built by hand (tests, embedders); Load
 	// always fills the default in.

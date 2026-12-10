@@ -99,6 +99,17 @@ type Deps struct {
 	// current project only.
 	ListAllProjects bool
 
+	// RepoID is the id this repository is served under on a server of
+	// several (serve --all: /r/<id>, the `project` argument). Audit lines and
+	// metrics name the repository by it; empty, they use the base name of
+	// the root.
+	RepoID string
+
+	// PathScope, when not empty, narrows every answer to the files these
+	// '/'-separated globs match: a shared server's token scoped by paths.
+	// See pathscope.go.
+	PathScope []string
+
 	// EditRole names the caller's role when that role, and not the server's
 	// configuration, is why edits are refused (a viewer token on a shared
 	// server started with --allow-edits). Empty otherwise. Only the refusal
@@ -515,6 +526,9 @@ func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
 	}
 }
 
+// Audit is the server's audit log, nil when none is kept.
+func (s *Server) Audit() *AuditLog { return s.deps.Audit }
+
 // Tools lists the registered tool names. For `graphlume serve --list-tools` and
 // for tests asserting a profile's surface.
 func (s *Server) Tools() []string { return append([]string(nil), s.tools...) }
@@ -744,6 +758,9 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 		s.declared[t.Name] = names
 	}
 	if allowed != nil && !allowed[t.Name] {
+		return
+	}
+	if len(s.deps.PathScope) > 0 && wholeRepositoryTool(t.Name) {
 		return
 	}
 	registered := inputArgNames[In]()
@@ -1019,6 +1036,10 @@ func (s *Server) replyDeduped(ctx context.Context, req *sdk.CallToolRequest, r *
 
 // respond is reply and replyDeduped.
 func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Response, dedup bool, fresh freshArg) (*sdk.CallToolResult, *Response, error) {
+	// First, before any note is written from the answer's files and before
+	// anything is counted, bounded or graded: what the caller may not see
+	// must not shape the answer it gets.
+	r.narrowToPaths(s.deps.PathScope)
 	if r.IndexRevision > 0 {
 		if note := s.stagingNote(ctx, r.IndexRevision); note != "" {
 			r.Notes = append(r.Notes, note)
@@ -1492,8 +1513,9 @@ func addProjectArg[In any](t *sdk.Tool) {
 	}
 	schema.Properties[projectArg] = &jsonschema.Schema{
 		Type: "string",
-		Description: "Which project to answer for, when the client opened several: a root's path or its folder name. " +
-			"Omit it for the first indexed root. The estate tool's action 'roots' lists them.",
+		Description: "Which project to answer for. On a server that serves several repositories, a served repository's id " +
+			"(omit it for the repository of the endpoint you are connected to); when the client opened several folders, " +
+			"a root's path or its folder name (omit it for the first indexed root). The estate tool's action 'roots' lists them.",
 	}
 	t.InputSchema = schema
 }

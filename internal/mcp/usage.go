@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -805,12 +806,22 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		key, _ := s.usageKeyOf(call)
 		s.usage.forKey(key).record(counted)
 		s.recordEscalation(ctx, call, m)
+		observe.Serve().Call(metricsRepo(s.repoName()), counted.tool, s.tokenNameOf(call), elapsed, m.outcome != outcomeOK)
 
 		if log := s.deps.Audit; log != nil {
 			log.Record(s.auditEvent(call, m, scratch))
 		}
 		return res, err
 	}
+}
+
+// metricsRepo is the repo label of a server's metrics: "default" for a
+// server that has no name for its repository.
+func metricsRepo(name string) string {
+	if name == "" {
+		return "default"
+	}
+	return name
 }
 
 // structuredSize is the size of a result's structured copy. The SDK has

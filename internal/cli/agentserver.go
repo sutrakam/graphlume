@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
@@ -16,6 +16,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
@@ -44,6 +45,20 @@ type agentServerOptions struct {
 	FillDeps bool
 	// AllowEdits permits write modifications to source files on disk.
 	AllowEdits bool
+	// NoAudit keeps this server from opening an audit log: the caller records
+	// its calls itself (the portal hub, which audits at its own door).
+	NoAudit bool
+	// Audit, when set, is the audit log this server records into, opened
+	// and closed by the caller: serve --all opens one for every repository's
+	// servers, so N repositories and M token scopes do not each hold a
+	// writer and their own network sinks. It wins over AuditPath.
+	Audit *devmcp.AuditLog
+	// RepoID is the id the repository is served under (serve --all); see
+	// mcp.Deps.RepoID.
+	RepoID string
+	// AuditGate receives the audit log's readiness check when the server
+	// opens it under audit.compliance; `serve` hands it to the HTTP handler.
+	AuditGate *auditGate
 	// ToolProfile narrows the tools to a subagent set (scout or analysis);
 	// see mcp.ToolProfileNames. Empty keeps the profile's tools.
 	ToolProfile string
@@ -72,6 +87,10 @@ type agentServerOptions struct {
 	// Limits overrides the tool limits; the zero value keeps the defaults.
 	// Only the line a CLI command prints above its own table sets it.
 	Limits devmcp.Limits
+	// SharedEstate, when set, is the estate tool's estate in place of an
+	// estate file: serve --all gives every repository's server the one
+	// estate of all served repositories. The caller closes it.
+	SharedEstate *multirepo.EstateService
 	// noReopen is set on the server indexReopener opens for a replaced
 	// index, which must not watch for replacements itself.
 	noReopen bool
@@ -167,7 +186,14 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 			}
 		}
 	}
-	estate, err := openServeEstate(cfg, opts.Estate)
+	var estate *multirepo.EstateService
+	if opts.SharedEstate != nil {
+		// serve --all: one estate over every served repository, which the
+		// caller owns and closes.
+		deps.Estate = opts.SharedEstate
+	} else {
+		estate, err = openServeEstate(cfg, opts.Estate)
+	}
 	if err != nil {
 		if !opts.EstateOptional {
 			cleanup()
@@ -189,40 +215,20 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	// lessons) are the commands of those names, run in this process.
 	deps.Reports = newReportRunner(cfg.RepoRoot)
 
-	auditPath := opts.AuditPath
-	if auditPath == "" {
-		auditPath = strings.TrimSpace(os.Getenv(auditLogEnv))
-	}
-	if auditPath != "" && !filepath.IsAbs(auditPath) && cfg.RepoRoot != "" {
-		// A relative path is the project's: a committed .mcp.json names
-		// .graphlume/audit.jsonl, whatever directory the agent starts in.
-		auditPath = filepath.Join(cfg.RepoRoot, auditPath)
-	}
-	if auditPath != "" {
-		w, err := auditfile.Open(auditPath, auditOptions(cfg))
+	deps.RepoID = opts.RepoID
+	switch {
+	case opts.Audit != nil:
+		deps.Audit = opts.Audit
+	case !opts.NoAudit:
+		log, closeAudit, err := openAuditLog(g, cfg, opts.AuditPath, opts.AuditGate)
 		if err != nil {
 			cleanup()
 			return nil, nil, err
 		}
-		// Lines go through one writer goroutine that takes the lock once per
-		// burst; closing it writes what is queued and records the drops.
-		bw := auditfile.NewBatcher(w)
-		closers = append(closers, func() {
-			_ = bw.Close()
-			if n := w.Dropped(); n > 0 {
-				g.Log().Warn("audit log: lines dropped because another process held the log's lock for longer than the wait",
-					"path", auditPath, "dropped", n, "wait", auditfile.DefaultLockWait)
-			}
-		})
-		deps.Audit = devmcp.NewAuditLog(bw)
-		// The argument hash is salted per user and the salt persists, so a
-		// user's logs compare across restarts. Without it the log still
-		// records no arguments; only the hashes stop matching across runs.
-		if salt, err := loadAuditSalt(); err == nil {
-			deps.Audit.SetSalt(salt)
-		} else {
-			g.Log().Warn("audit log: the argument hash salt could not be kept; hashes will not compare across restarts", "error", err)
+		if closeAudit != nil {
+			closers = append(closers, closeAudit)
 		}
+		deps.Audit = log
 	}
 
 	srv, err := devmcp.New(deps)
@@ -255,7 +261,34 @@ func auditOptions(cfg config.Config) auditfile.Options {
 		MaxBytes:   int64(cfg.AuditMaxMB) << 20,
 		MaxBackups: cfg.AuditMaxBackups,
 		MaxAge:     time.Duration(cfg.AuditRetentionDays) * 24 * time.Hour,
+		Chain:      true,
+		Compliance: cfg.AuditCompliance,
 	}
+}
+
+// auditGate carries the audit writer's readiness check from the place that
+// opens the log to the HTTP handler, which exists later. Until the log is
+// opened under audit.compliance, Ready is nil.
+type auditGate struct {
+	mu    sync.Mutex
+	ready func() error
+}
+
+func (g *auditGate) set(f func() error) {
+	g.mu.Lock()
+	g.ready = f
+	g.mu.Unlock()
+}
+
+// Ready is nil when no compliance log is open or the log can be written.
+func (g *auditGate) Ready() error {
+	g.mu.Lock()
+	f := g.ready
+	g.mu.Unlock()
+	if f == nil {
+		return nil
+	}
+	return f()
 }
 
 // bindsReferences reports whether the index binds cross-file references for a

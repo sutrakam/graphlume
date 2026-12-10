@@ -17,6 +17,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/satyendrakumarsingh/graphlume/internal/ratelimit"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -54,6 +55,11 @@ import (
 type teamAccess struct {
 	cur atomic.Pointer[teamSnapshot]
 
+	// limiter holds one request bucket per token name and per client address.
+	// It outlives snapshots, so a reload does not hand every token a fresh
+	// burst.
+	limiter *ratelimit.Limiter
+
 	mu      sync.Mutex
 	closers []func() // every snapshot's, closed at shutdown
 }
@@ -63,16 +69,23 @@ type teamSnapshot struct {
 	backends map[string]*teamBackend // by token name
 }
 
-// teamBackend is the tool surface one token reaches.
+// teamBackend is the tool surface one token reaches. On a server of several
+// repositories it is empty: the repository server builds each token's tools
+// from its entry (serve_all.go).
 type teamBackend struct {
 	mcp *sdk.Server
 	api http.Handler
+	// hidden is set on a one-project server for a token whose repos do not
+	// name the project: every route answers it 404, as for a server that
+	// has no such project.
+	hidden bool
 }
 
 // teamPrincipal is an authenticated request's identity.
 type teamPrincipal struct {
 	name    string
 	backend *teamBackend
+	entry   *tokenEntry
 }
 
 type teamPrincipalKey struct{}
@@ -103,8 +116,34 @@ func (t *teamAccess) authenticate(r *http.Request) (*http.Request, *teamPrincipa
 		// only safe answer if it ever is not.
 		return r, nil
 	}
-	p := &teamPrincipal{name: entry.Name, backend: backend}
+	p := &teamPrincipal{name: entry.Name, backend: backend, entry: entry}
 	return r.WithContext(context.WithValue(r.Context(), teamPrincipalKey{}, p)), p
+}
+
+// anonymousLimit bounds requests that carry no valid token, per client
+// address, so a guessing loop cannot run at wire speed and one address cannot
+// crowd out the rest. It is not configurable: those callers have no entry in
+// the tokens file to configure it on.
+var anonymousLimit = ratelimit.Limit{PerSecond: 10, Burst: 40}
+
+// admit takes one request from the caller's bucket: the token's own when the
+// request is authenticated (a token with no rate is unlimited), the client
+// address's when it is not. The address is the connection's peer, never a
+// forwarded-for header, which the caller writes. Refused, it returns how long
+// to wait.
+func (t *teamAccess) admit(r *http.Request, who *teamPrincipal) (bool, time.Duration) {
+	if who != nil {
+		var lim ratelimit.Limit
+		if e := t.cur.Load().tokens.byName(who.name); e != nil {
+			lim = e.Limit
+		}
+		return t.limiter.Allow("token:"+who.name, lim)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return t.limiter.Allow("ip:"+host, anonymousLimit)
 }
 
 // serverFor picks the tool server for a new MCP session: the one built for the
@@ -129,12 +168,27 @@ func (t *teamAccess) serverFor(r *http.Request) *sdk.Server {
 // attached and ignores the token string, so there is exactly one place a
 // token is checked.
 func (t *teamAccess) bindSessions(next http.Handler) http.Handler {
-	verifier := func(ctx context.Context, _ string, _ *http.Request) (*auth.TokenInfo, error) {
+	return bindTeamSessions(next)
+}
+
+// bindTeamSessions is bindSessions for a handler that is not the team's own:
+// serve --all's per-repository MCP endpoints, whose requests authenticate
+// already put the principal on.
+func bindTeamSessions(next http.Handler) http.Handler {
+	verifier := func(ctx context.Context, _ string, r *http.Request) (*auth.TokenInfo, error) {
 		p := teamPrincipalFrom(ctx)
 		if p == nil {
 			return nil, auth.ErrInvalidToken
 		}
-		return &auth.TokenInfo{UserID: p.name}, nil
+		info := &auth.TokenInfo{UserID: p.name}
+		if r != nil {
+			host, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				host = r.RemoteAddr
+			}
+			info.Extra = map[string]any{"remote_addr": host}
+		}
+		return info, nil
 	}
 	// Expiry is enforced by authenticate on every request; the SDK's own
 	// expiry check would answer an expired token differently from an unknown
@@ -143,9 +197,11 @@ func (t *teamAccess) bindSessions(next http.Handler) http.Handler {
 }
 
 // buildTeamAccess builds one tool server per distinct scope and one REST
-// handler per token. The returned function closes what it opened.
+// handler per token. The returned function closes what it opened. With no
+// base server (serve --all) it only checks tokens: the repository server
+// builds the tools of each token's scope.
 func buildTeamAccess(ctx context.Context, base *devmcp.Server, tokens *tokenSet, info restapi.Info) (*teamAccess, func(), error) {
-	t := &teamAccess{}
+	t := &teamAccess{limiter: ratelimit.New()}
 	if err := t.load(ctx, base, tokens, info); err != nil {
 		return nil, nil, err
 	}
@@ -178,6 +234,15 @@ func (t *teamAccess) load(ctx context.Context, base *devmcp.Server, tokens *toke
 	scoped := map[string]*devmcp.Server{}
 	for i := range tokens.entries {
 		e := &tokens.entries[i]
+		if base == nil {
+			// A server of several repositories: no tool server here.
+			snap.backends[e.Name] = &teamBackend{}
+			continue
+		}
+		if !e.seesRepo(info.Project) {
+			snap.backends[e.Name] = &teamBackend{hidden: true}
+			continue
+		}
 		srv, ok := scoped[e.scopeKey()]
 		if !ok {
 			var err error
@@ -245,7 +310,7 @@ func serveTeam(ctx context.Context, cmd *cobra.Command, g *Global, base *devmcp.
 	reload := make(chan os.Signal, 1)
 	notifyReload(reload)
 	defer signal.Stop(reload)
-	go reloadTokensOn(ctx, reload, g, team, base, tokensFile, info)
+	go reloadTokensOn(ctx, reload, g, team, base, nil, tokensFile, info)
 
 	g.Log().Info("serving a shared index over HTTP", "project", cfg.ProjectName, "tokens", len(tokens.entries))
 	opts.Team = team
@@ -278,7 +343,13 @@ func stampTokenFile(path string) tokenFileStamp {
 // removed and expired ones are refused on their next request. A file that no
 // longer parses, or a token whose scope cannot be built, leaves the tokens as
 // they were and says why in the log.
-func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *teamAccess, base *devmcp.Server, path string, info restapi.Info) {
+//
+// audit receives the config_change line of a file whose tokens changed; nil
+// takes base's log. serve --all has no base server and passes its own log.
+func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *teamAccess, base *devmcp.Server, audit *devmcp.AuditLog, path string, info restapi.Info) {
+	if audit == nil && base != nil {
+		audit = base.Audit()
+	}
 	seen := stampTokenFile(path)
 	tick := time.NewTicker(tokenPollInterval)
 	defer tick.Stop()
@@ -295,6 +366,10 @@ func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *t
 			}
 			seen = cur
 		}
+		oldDigest := ""
+		if cur := team.cur.Load(); cur != nil && cur.tokens != nil {
+			oldDigest = cur.tokens.digest
+		}
 		tokens, warnings, err := loadTokensFile(path)
 		if err == nil {
 			err = team.load(ctx, base, tokens, info)
@@ -305,6 +380,9 @@ func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *t
 		}
 		for _, w := range warnings {
 			g.Log().Warn("reload: " + w)
+		}
+		if tokens.digest != oldDigest {
+			audit.RecordConfigChange("tokens_file", oldDigest, tokens.digest)
 		}
 		g.Log().Info("reload: tokens file read again", "file", path, "tokens", len(tokens.entries))
 	}

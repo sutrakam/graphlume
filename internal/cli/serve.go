@@ -35,7 +35,10 @@ func newServeCmd(g *Global) *cobra.Command {
 		estateFile           string
 		stateless            bool
 		reuseToken           bool
+		syncRepos            bool
 		allowPathTokenRemote bool
+		serveAllRepos        bool
+		reposFile            string
 	)
 
 	cmd := &cobra.Command{
@@ -114,6 +117,20 @@ are not reflected.
 With --watch the server also keeps the index current between questions, as
 'graphlume watch' does. Nothing is printed: stdout is the MCP transport.
 
+With --all it serves every repository in the registry from one listener
+instead of one project, or with --repos FILE the repositories that file lists
+(one registry id or repository root per line). Each repository answers at
+/r/<id>/mcp and /r/<id>/api/v1 and is opened on its first request; /repos
+lists the ids. Every tool takes an optional project argument naming another
+served repository, and the estate tool (full profile) answers across all of
+them. Only an Authorization bearer header is accepted. Without
+--tokens-file the one token comes from GRAPHLUME_MCP_TOKEN or is generated
+into ~/.graphlume/serve-all-token; with it, each named token's repos decide
+which repositories it sees and its paths narrow every answer. /metrics needs
+an admin token with no repos or paths.
+
+    graphlume serve --http 127.0.0.1:7788 --all --profile full
+
 With --estate the full profile also exposes the estate tool, which answers
 what 'graphlume system' answers across a multi-repository estate: HTTP route
 links, shared tables and Go module links between members, and callers and
@@ -151,6 +168,9 @@ someone other than you.`,
 			if httpAddr == "" && allowPathTokenRemote {
 				return errors.New("--allow-path-token-remote applies only with --http")
 			}
+			if syncRepos && !serveAllRepos && reposFile == "" {
+				return errors.New("--sync applies only with --all or --repos")
+			}
 			if tokensFile != "" && allowPathTokenRemote {
 				return errors.New("--allow-path-token-remote cannot be used with --tokens-file: a shared server reads tokens from the Authorization header only")
 			}
@@ -158,9 +178,38 @@ someone other than you.`,
 			if !cmd.Flags().Changed("stateless") {
 				stateless = cfg.ServeStateless
 			}
+			if serveAllRepos || reposFile != "" {
+				if err := checkServeAllFlags(httpAddr, serveAllRepos, reposFile, tokensFile, estateFile, allowPathTokenRemote, watchTree, listTools); err != nil {
+					return err
+				}
+				opts := agentServerOptions{
+					AuditPath:   auditLog,
+					CheckEdits:  checkEdits,
+					FillDeps:    true,
+					AllowEdits:  allowEdits,
+					ReadOnly:    readOnly,
+					ToolProfile: toolProfile,
+					SessionMode: serveSessionMode(httpAddr, stateless),
+				}
+				if profileFlag != "" {
+					if err := checkProfileFlag(profileFlag); err != nil {
+						return err
+					}
+					opts.Profile = config.MCPProfile(profileFlag)
+				}
+				defer registerProcess(g, "serve", httpAddr, "")()
+				return serveAll(ctx, g, opts, httpServeOptions{
+					Addr:         httpAddr,
+					AllowRemote:  allowRemote,
+					AllowedHosts: allowedHosts,
+					Stateless:    stateless,
+				}, reposFile, tokensFile, reuseToken, syncRepos, cmd.ErrOrStderr())
+			}
 
 			dbPath := g.DBPath()
+			gate := &auditGate{}
 			serverOpts := agentServerOptions{
+				AuditGate:   gate,
 				AuditPath:   auditLog,
 				CheckEdits:  checkEdits,
 				FillDeps:    true,
@@ -273,6 +322,8 @@ someone other than you.`,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
 					Stateless:    stateless,
+					AuditReady:   gate.Ready,
+					Ready:        indexFreshness(dbPath),
 				}, tokensFile)
 			}
 
@@ -326,6 +377,8 @@ someone other than you.`,
 					PathToken:     pathToken,
 					PathTokenFile: pathTokenFile,
 					Stateless:     stateless,
+					AuditReady:    gate.Ready,
+					Ready:         indexFreshness(dbPath),
 				}, g.Log(), cmd.ErrOrStderr(), tokenFrom)
 			}
 
@@ -389,6 +442,12 @@ someone other than you.`,
 	cmd.Flags().StringVar(&toolProfile, "tool-profile", "", devmcp.ToolProfileFlagUsage)
 	cmd.Flags().StringVar(&estateFile, "estate", "",
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
+	cmd.Flags().BoolVar(&serveAllRepos, "all", false,
+		"with --http, serve every repository in the registry, each at /r/<id>/mcp and /r/<id>/api/v1, opened when first asked")
+	cmd.Flags().BoolVar(&syncRepos, "sync", false,
+		"with --all or --repos, fetch each repository every sync.interval and on a push webhook at /hooks/sync/<id> (signed with "+syncSecretEnv+"), and swap in its updated index")
+	cmd.Flags().StringVar(&reposFile, "repos", "",
+		"with --http, serve the repositories listed in this file (one registry id or repository root per line) as --all does")
 	cmd.AddCommand(newServeCreateTokenCmd(g))
 	cmd.AddCommand(newServeListTokensCmd(g), newServeRevokeTokenCmd(g))
 	addWorkspaceFlag(cmd, g)

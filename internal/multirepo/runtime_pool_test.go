@@ -221,3 +221,54 @@ func TestEstimateIndexBytesIsCapped(t *testing.T) {
 		t.Fatalf("estimate %d for a %d-byte index, want the cap %d", got, maxIndexResidentBytes*4, maxIndexResidentBytes)
 	}
 }
+
+// Hold keeps a runtime open without taking a call slot: holders beyond
+// MaxCallsPerRepo do not stop a call, and a held runtime is not evicted.
+func TestPoolHoldTakesNoCallSlot(t *testing.T) {
+	b := &sizedBuilder{sizes: map[string]int64{"a": 60, "b": 60}, open: map[string]bool{}}
+	p := NewPool(RuntimePoolConfig{MaxBytes: 100, MaxCallsPerRepo: 1}, b.build)
+	defer p.Close()
+	ctx := context.Background()
+
+	var holds []func()
+	for range 3 {
+		_, release, err := p.Hold(ctx, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		holds = append(holds, release)
+	}
+	if n := p.Calls("a"); n != 0 {
+		t.Errorf("holds took %d call slots, want 0", n)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, release, err := p.Acquire(callCtx, "a")
+	if err != nil {
+		t.Fatalf("a call while a is held: %v", err)
+	}
+	release()
+
+	_, release, err = p.Acquire(ctx, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if !b.isOpen("a") {
+		t.Error("a held runtime was evicted")
+	}
+	for _, r := range holds {
+		r()
+	}
+	holds[0]() // a second release does nothing
+	if _, release, err = p.Acquire(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if b.isOpen("a") {
+		t.Error("a runtime no longer held stayed open over the budget")
+	}
+	if n := p.Calls("a"); n != 0 {
+		t.Errorf("released holds left %d call slots taken", n)
+	}
+}

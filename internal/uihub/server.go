@@ -1,18 +1,22 @@
 package uihub
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
+	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/portal"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
@@ -52,6 +56,11 @@ type Options struct {
 	// opening a runtime (the page's freshness poll); nil falls back to the
 	// index file's size and modification time.
 	Revision func(ctx context.Context, p Project) string
+	// Audit, when set, receives one record per tool call the hub answers
+	// (POST /p/<id>/api/v1/tools/<name>), written by the same auditor the REST
+	// API's calls go through: tool, outcome and argument shape, never values.
+	// Nil records nothing.
+	Audit *mcp.AuditLog
 	// Stop ends the hub process; nil leaves POST /api/v1/hub/stop answering 404.
 	Stop func()
 }
@@ -312,6 +321,40 @@ type schemaMismatch interface {
 }
 
 func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path string) {
+	name, isCall := strings.CutPrefix(path, restapi.BasePath+"/tools/")
+	if s.Audit == nil || !isCall || name == "" || strings.Contains(name, "/") || r.Method != http.MethodPost {
+		s.serveProject(w, r, id, path)
+		return
+	}
+	var args []byte
+	if r.Body != nil {
+		args, _ = io.ReadAll(io.LimitReader(r.Body, restapi.MaxBodyBytes+1))
+		_ = r.Body.Close()
+		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(args), http.NoBody))
+	}
+	if len(args) > restapi.MaxBodyBytes {
+		args = args[:restapi.MaxBodyBytes]
+	}
+	started := time.Now()
+	rec := &startedWriter{ResponseWriter: w}
+	defer func() {
+		outcome := "ok"
+		if rec.code >= 400 {
+			outcome = "tool_error"
+		}
+		s.Audit.Record(mcp.AuditEvent{
+			Time:       started.UTC().Format(time.RFC3339),
+			Transport:  "portal",
+			Tool:       name,
+			Repo:       id,
+			DurationMS: time.Since(started).Milliseconds(),
+			Outcome:    outcome,
+		}.WithArguments(args))
+	}()
+	s.serveProject(rec, r, id, path)
+}
+
+func (s *server) serveProject(w http.ResponseWriter, r *http.Request, id, path string) {
 	p, ok := s.Live.Lookup(id)
 	if !ok {
 		if _, registered := s.Live.Registered(id); registered {
@@ -404,10 +447,12 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 type startedWriter struct {
 	http.ResponseWriter
 	started bool
+	code    int // the status sent; 0 until a header is written (an implicit 200)
 }
 
 func (w *startedWriter) WriteHeader(code int) {
 	w.started = true
+	w.code = code
 	w.ResponseWriter.WriteHeader(code)
 }
 
