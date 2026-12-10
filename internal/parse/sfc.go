@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
 	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path/filepath"
 	"strings"
@@ -105,7 +106,7 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 	// A lone carriage return is a line break, as the script's own parser reads
 	// it (see normalizeLoneCR). Normalised once here, the block offsets, the
 	// component's own lines and the template's agree with the script's.
-	src = normalizeLoneCR(src)
+	src = langdetect.BlankBOM(normalizeLoneCR(src))
 
 	blocks := scriptBlocks(src)
 	if p.language == "astro" {

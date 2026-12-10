@@ -593,6 +593,9 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 		skip(res, model.ParseReasonTooLarge, tooLargeDetail(int64(len(src)), int64(limit)))
 		return res, nil
 	}
+	// A byte order mark is not text of any language: blank it in place (same
+	// length, so offsets hold) before any grammar reads it.
+	src = langdetect.BlankBOM(src)
 	src = normalizeLoneCR(src)
 	if norm := sourceNormalizers[p.entry.Name]; norm != nil {
 		// A same-length rewrite of text the grammar cannot read, made before
