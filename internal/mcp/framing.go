@@ -330,7 +330,11 @@ type Page struct {
 	// then pages by offset alone. See cursor.go.
 	takesCursor bool
 	cursor      *cursorPos
-	mint        func(offset int) string
+	mint        func(offset int, anchor uint64) string
+
+	// anchorOK is set once the row the cursor continues after has been found
+	// again in this answer, by paginate or takeAnchor.
+	anchorOK bool
 }
 
 // DefaultMaxPageItems is the most rows one answer returns, whatever `limit`
@@ -384,7 +388,11 @@ func (r *Response) syncPage() {
 		p.NextOffset = end
 		kept = append([]string{pageSentence(p)}, kept...)
 		if p.mint != nil {
-			r.NextCursor = p.mint(end)
+			var anchor uint64
+			if p.Returned > 0 {
+				anchor = itemKey(r.Items[p.Returned-1])
+			}
+			r.NextCursor = p.mint(end, anchor)
 		}
 	}
 	r.TruncatedReason = strings.Join(kept, "; ")
@@ -393,7 +401,7 @@ func (r *Response) syncPage() {
 
 // nextCursorUse follows the cursor on its line, so a model reading the text
 // knows what to do with it.
-const nextCursorUse = " (pass it as cursor to read on; it is refused once the index changes)"
+const nextCursorUse = " (pass it as cursor to read on; it is refused only if the row it continues after is gone)"
 
 // pageSentence says which rows are shown, how many are not, and the exact
 // argument that reads on. It contains no "; " — syncPage splits on that.

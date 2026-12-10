@@ -94,6 +94,13 @@ func targetQuery(tool, symbol, path string, line int) symbolQuery {
 func paginate(resp *Response, page *Page, items []Item) {
 	page.Total = len(items)
 	resp.Page = page
+	// A cursor continues after a row, not at a number: when rows came or went
+	// ahead of it the answer resumes after the row, wherever it is now.
+	if c := page.cursor; c != nil && c.Anchor != 0 {
+		if at, ok := relocate(items, c.Anchor, page.Offset-1); ok {
+			page.Offset, page.anchorOK = at+1, true
+		}
+	}
 	resp.Items = items[min(page.Offset, len(items)):]
 }
 

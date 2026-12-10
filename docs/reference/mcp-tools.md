@@ -1512,17 +1512,17 @@ An answer that does not carry every row says how many exist and what to pass nex
 
 ```text
 truncated: showing rows 1-50 of 125 caller(s), so 75 are not shown here. Pass offset=50 to read on (limit accepts up to 200)
-next_cursor: AWQCBtGr8pSloI6KwwGxFCc4cFV9qgAkZHc_SqdF (pass it as cursor to read on; it is refused once the index changes)
+next_cursor: AWQCBtGr8pSloI6KwwGxFCc4cFV9qgAkZHc_SqdF (pass it as cursor to read on; it is refused only if the row it continues after is gone)
 ```
 
-`next_cursor` (also a field of the structured answer) carries the next offset, the index run the rows were read from and that run's mutation sequence, under an HMAC with a key the server makes when it starts. Pass it back as `cursor` with the same other arguments. An offset reads whatever the index holds when the next page is asked for, so a re-index or an incremental update in between skips or repeats rows without a word; a cursor is refused instead:
+`next_cursor` (also a field of the structured answer) carries the next offset and the row it continues after (the last row of the page: its kind, name, path and line), under an HMAC with a key the server makes when it starts. Pass it back as `cursor` with the same other arguments. An offset reads whatever the index holds when the next page is asked for, so a re-index or an incremental update in between skips or repeats rows without a word. A cursor resumes after its row instead: an edit that does not touch the rows being paged, or a re-index that keeps them, does not refuse it, and where the whole answer is held in memory rows added or removed ahead of the row do not matter. It is refused only when the row is gone:
 
 | Error code | When | What to do |
 |---|---|---|
-| `stale_cursor` | The index was rebuilt (a new run) or updated in place (its mutation sequence moved) since the cursor was issued, or while the page was being read | Call again without `cursor`, from the first page |
+| `anchor_gone` | The row the cursor continues after is no longer in the answer: it was removed or renamed, or, for an answer paged in the store (`callers`, `references`, `rename`, `callees`, `implementations`), rows ahead of it moved it | Call again without `cursor`, from the first page |
 | `invalid_cursor` | The cursor was altered, was issued by another server (or before a restart), belongs to a call with other arguments, or came with `offset` | Pass `next_cursor` exactly as given with the same arguments, or call again without it |
 
-Both are tool errors (`isError` with the code in the text), as every malformed argument is, not JSON-RPC errors. An answer whose index run cannot be identified carries no `next_cursor` and pages by `offset` alone; so does every `estate` answer, which is read from other repositories' indexes.
+Both are tool errors (`isError` with the code in the text), as every malformed argument is, not JSON-RPC errors. 
 
 An answer is also limited in size, so a page can hold fewer rows than `limit`. The limit is 24 KB of rendered text, except on `context`: its rows are held to `max_tokens` × 4 bytes (32,000 at the default 8,000 tokens), with GraphLume's own notes and metadata on top. A row is never cut to fit; the last ones are left for the next page. `page.returned` and `page.next_offset` say how many it holds. `search`, `deadcode`, `hotspots` and `owners` take `limit` with their own defaults and no `offset`; `structure` and `busfactor` page with an `offset` of their own and carry no cursor.
 

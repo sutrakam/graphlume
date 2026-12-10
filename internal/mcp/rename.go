@@ -221,7 +221,8 @@ func (s *Server) referencesFor(
 	runID, status, target := sel.RunID, sel.Status, sel.Target
 
 	filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: kinds, Within: q.Within}
-	incoming, total, ierr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, page.Limit, page.Offset, filter)
+	limit, offset := page.window()
+	incoming, total, ierr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, limit, offset, filter)
 	if ierr != nil {
 		sc, r, _ := failFrom(ierr, "relationship lookup failed: %v", ierr)
 		return refLookup{Resp: r, Target: target, RunID: runID, Status: status}, sc
@@ -247,6 +248,8 @@ func (s *Server) referencesFor(
 			Why:        joinWhy(sites.writtenAs(e.EvidenceFile, e.EvidenceLine), e.Detail),
 		})
 	}
+
+	resp.Items = page.takeAnchor(resp.Items)
 
 	// A constructor's callers are the sites that construct its class: `new
 	// X()` is recorded as INSTANTIATES to the class, not CALLS to the
