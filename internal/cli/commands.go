@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"io"
 	"os"
 	"os/exec"
@@ -123,6 +124,7 @@ func writeIfAbsent(path, content string) error {
 
 func newStatusCmd(g *Global) *cobra.Command {
 	var failIfStale string
+	var showMetrics bool
 	var last statusReport
 	render := func(cmd *cobra.Command, g *Global, st statusReport, hint string) error {
 		last = st
@@ -137,6 +139,9 @@ search, and how current the index is. This is also what 'graphlume enrich status
 
 All figures are read from the registry. Nothing is estimated.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if showMetrics {
+				return statusMetrics(cmd, g)
+			}
 			if err := statusRun(cmd, g, render); err != nil {
 				return err
 			}
@@ -148,7 +153,23 @@ All figures are read from the registry. Nothing is estimated.`,
 	}
 	cmd.Flags().StringVar(&failIfStale, "fail-if-stale", "", "exit 1 when the index is behind HEAD, or older than DURATION when one is given")
 	cmd.Flags().Lookup("fail-if-stale").NoOptDefVal = "head"
+	cmd.Flags().BoolVar(&showMetrics, "metrics", false, "print the call, latency, error and watch metrics that local graphlume processes recorded (the text a shared server serves on /metrics)")
 	return cmd
+}
+
+// statusMetrics prints the snapshot a local MCP server or watcher keeps next to
+// the index. It reads no index, so it works while one is being rebuilt.
+func statusMetrics(cmd *cobra.Command, g *Global) error {
+	b, ok, err := observe.ReadSnapshot(filepath.Dir(g.DBPath()))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), "No metrics recorded yet. They appear once 'graphlume serve' has answered a call or 'graphlume watch' has applied an update.")
+		return err
+	}
+	_, err = cmd.OutOrStdout().Write(b)
+	return err
 }
 
 func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Global, statusReport, string) error) error {

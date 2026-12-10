@@ -1216,6 +1216,11 @@ exits 1 when the index is behind `HEAD`, is absent, empty or on another schema,
 or, when a DURATION such as `24h` is given, was last indexed longer ago than
 that. A DURATION that does not parse exits 2.
 
+`--metrics` prints the call, latency, error and watch figures (calls, errors and
+latency per tool, watch updates and lag) that local `graphlume serve` and
+`graphlume watch` processes recorded. It is the same text a shared server serves
+on `/metrics`; it prints a note instead when nothing has been recorded yet.
+
 ```
 $ graphlume status
 Project:        nj

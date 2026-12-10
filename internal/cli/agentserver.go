@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 	"os"
 	"path/filepath"
 	"sync"
@@ -238,6 +239,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		deps.Audit = log
 	}
 
+	observe.Serve().SnapshotInto(filepath.Dir(g.DBPath()))
 	srv, err := devmcp.New(deps)
 	if err != nil {
 		cleanup()

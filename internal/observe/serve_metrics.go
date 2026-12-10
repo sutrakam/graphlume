@@ -52,6 +52,8 @@ type ServeMetrics struct {
 	mu    sync.Mutex
 	calls map[callKey]*callStat
 	watch map[string]*watchStat
+
+	snap snapshotState
 }
 
 // NewServeMetrics returns an empty set.
@@ -71,6 +73,7 @@ func (m *ServeMetrics) Call(repo, tool, token string, d time.Duration, failed bo
 	if m == nil {
 		return
 	}
+	defer m.snapshotSoon()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := callKey{repo, tool, token}
@@ -106,6 +109,7 @@ func (m *ServeMetrics) WatchUpdate(repo string, lag time.Duration) {
 	if m == nil {
 		return
 	}
+	defer m.snapshotSoon()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.watch[repo]
