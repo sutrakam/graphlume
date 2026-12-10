@@ -31,7 +31,7 @@ func (r *Registry) PythonMountFiles(ctx context.Context, runID int64) ([]FileTex
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
 		 ORDER BY f.path`,
-		`content : "include router" OR content : "register blueprint"`, runID)
+		`content : "include router" OR content : "register blueprint" OR (content : "urlpatterns" AND content : "include")`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: python mount files: %w", err)
 	}

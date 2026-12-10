@@ -438,6 +438,9 @@ type UserConfig struct {
 			Timeout     string      `yaml:"timeout"`
 			MaxParallel int         `yaml:"max_parallel"`
 			NodeHeapMB  int         `yaml:"node_heap_mb"`
+			// MaxFoldModules caps how many modules of one Maven, Gradle or
+			// solution build are folded into its root run (default 200).
+			MaxFoldModules int `yaml:"max_fold_modules"`
 			// PassEnv names environment variables passed to indexers and
 			// language servers beyond the built-in allow-list (see
 			// internal/childenv). Credentials (*_TOKEN, *_SECRET*,
@@ -830,6 +833,8 @@ type Config struct {
 	IndexerTimeout             time.Duration
 	IndexerMaxParallel         int
 	IndexerNodeHeapMB          int
+	// IndexerMaxFoldModules is accuracy.indexers.max_fold_modules (0 = 200).
+	IndexerMaxFoldModules int
 	// IndexerPassEnv is accuracy.indexers.pass_env. User config only.
 	IndexerPassEnv []string
 	// IndexerContainerMemory and IndexerContainerCPUs are
@@ -1433,6 +1438,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	if uc.Accuracy.Indexers.MaxParallel > 0 {
 		cfg.IndexerMaxParallel = uc.Accuracy.Indexers.MaxParallel
+	}
+	if uc.Accuracy.Indexers.MaxFoldModules > 0 {
+		cfg.IndexerMaxFoldModules = uc.Accuracy.Indexers.MaxFoldModules
 	}
 	if uc.Accuracy.Indexers.NodeHeapMB > 0 {
 		cfg.IndexerNodeHeapMB = uc.Accuracy.Indexers.NodeHeapMB

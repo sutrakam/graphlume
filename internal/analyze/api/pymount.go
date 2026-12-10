@@ -29,7 +29,15 @@ type PyMount struct {
 	// Prefix is the call's prefix= or url_prefix=, "" when there is none.
 	Prefix string
 	Line   int
+	// Module is set for a Django include("app.urls"): the mount names the
+	// urlconf module whose routes it serves, not a router variable, and Child
+	// is empty. Parent is DjangoURLPatterns.
+	Module string
 }
+
+// DjangoURLPatterns stands for a urlconf's own list of routes, as the router
+// that its entries are declared on and that an include() mounts.
+const DjangoURLPatterns = "urlpatterns"
 
 // PyRouters is what one Python file says about its routers.
 type PyRouters struct {
@@ -63,12 +71,14 @@ type PyImport struct {
 }
 
 var (
-	pyMountStart  = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\s*\(`)
-	pyMountChild  = relazy.New(`(?:include_router|register_blueprint)\s*\(\s*(?:router\s*=\s*|blueprint\s*=\s*)?([A-Za-z_][\w.]*)`)
-	pyMountPrefix = relazy.New(`\b(?:url_)?prefix\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	pyFromImport  = relazy.New(`^from\s+(\.*[\w.]*)\s+import\s+(.+)$`)
-	pyPlainImport = relazy.New(`^import\s+(.+)$`)
-	pyImportItem  = relazy.New(`^([\w.]+)(?:\s+as\s+(\w+))?$`)
+	pyMountStart = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\s*\(`)
+	// path("api/", include("app.urls")): Django's mount, by dotted module.
+	pyDjangoInclude = relazy.New(`^(?:re_)?path\s*\(\s*r?["']([^"']*)["']\s*,\s*include\s*\(\s*["']([\w.]+)["']`)
+	pyMountChild    = relazy.New(`(?:include_router|register_blueprint)\s*\(\s*(?:router\s*=\s*|blueprint\s*=\s*)?([A-Za-z_][\w.]*)`)
+	pyMountPrefix   = relazy.New(`\b(?:url_)?prefix\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	pyFromImport    = relazy.New(`^from\s+(\.*[\w.]*)\s+import\s+(.+)$`)
+	pyPlainImport   = relazy.New(`^import\s+(.+)$`)
+	pyImportItem    = relazy.New(`^([\w.]+)(?:\s+as\s+(\w+))?$`)
 )
 
 // PythonRouters reads one Python file's routers, mounts and imports.
@@ -103,6 +113,16 @@ func pythonRoutersOf(lines []string) (out PyRouters) {
 			continue
 		}
 		if strings.HasPrefix(t, "#") {
+			continue
+		}
+		if m := pyDjangoInclude.FindStringSubmatch(t); m != nil {
+			out.Mounts = append(out.Mounts, PyMount{
+				Parent: DjangoURLPatterns, Module: m[2], Prefix: strings.TrimPrefix(m[1], "^"), Line: i + 1,
+			})
+			continue
+		}
+		if djangoPath.MatchString(t) || drfRegister.MatchString(t) {
+			out.Receivers[i+1] = DjangoURLPatterns
 			continue
 		}
 		m := pyMountStart.FindStringSubmatch(t)

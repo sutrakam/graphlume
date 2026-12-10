@@ -264,7 +264,7 @@ Follow a change past the function boundary into routes, data, events and deploym
 | Command | Answers |
 |---|---|
 | `api` | Which endpoints this service exposes (HTTP, gRPC, GraphQL, WebSocket and MCP tools), and the handler behind each |
-| `db` | Which code reads and writes each database table, through raw SQL and through ORM models (SQLAlchemy, GORM, JPA and Prisma; SQLAlchemy models are resolved across files) |
+| `db` | Which code reads and writes each database table, through raw SQL and through ORM models (SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and Ent; SQLAlchemy models are resolved across files) |
 | `events` | Which topics the code publishes to or consumes from: Kafka, RabbitMQ, SQS, SNS, Pub/Sub, ActiveMQ, MQTT, Redis, NATS, Socket.IO, Celery, BullMQ, Temporal |
 | `config` | Where each configuration key is declared and what reads it |
 | `infra` | The services, ports and settings in Dockerfiles, Compose, Kubernetes, Helm and Terraform |

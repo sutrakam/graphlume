@@ -582,7 +582,7 @@ All are pure functions over `(path, src)`, run on the bytes already read. Attrib
 **db** is a SQL *recogniser*, not a parser (`db/sql.go:1-33`):
 - Access modes: READ, WRITE, READ_WRITE, DDL, UNKNOWN.
 - `.sql` files are split on top-level semicolons with quote and comment tracking (`statements.go:58-63`). Prose extensions are skipped (`:34-39`). Files over 4 MiB are not scanned (`statements.go:22`).
-- ORM support covers GORM, JPA and SQLAlchemy. Convention-derived table names get `Certain=false` (`db/orm.go:27-48`); `orm_prisma.go` also exists. ORM limits are 2 MiB and 400 Ki tokens (`db/lex.go:51,56`).
+- ORM support covers GORM, JPA, SQLAlchemy, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and Ent (one `orm_<name>.go` each). Convention-derived table names get `Certain=false` (`db/orm.go:27-48`); `orm_prisma.go` also exists. ORM limits are 2 MiB and 400 Ki tokens (`db/lex.go:51,56`).
 - `CREATE TABLE` declares the table symbol; other statements produce accesses (`analyze.go:243-272`). Column facts are produced too (`:263-270`). Module-level SQL constants credit the functions that use them (`:274-279`, `:596`).
 
 **config** (`config/config.go:1-30`):
