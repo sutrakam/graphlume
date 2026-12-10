@@ -265,3 +265,49 @@ func attachRationale(lang string, lines [][]byte, syms []model.Symbol) {
 		syms[i].Doc = s
 	}
 }
+
+// deprecationPrefixes open an annotation, attribute or decorator line that marks
+// the declaration below it deprecated.
+var deprecationPrefixes = []string{"@Deprecated", "@deprecated", "@warnings.deprecated", "@typing_extensions.deprecated", "@typing.deprecated", "#[deprecated"}
+
+// isDeprecated reports whether the declaration whose range starts on startLine
+// (1-based) and whose name sits on nameLine carries a deprecation marker: on
+// its own header lines, on the annotation lines above it, or in the doc
+// comment above those (Go `Deprecated:` paragraph, JSDoc/Javadoc `@deprecated`).
+func isDeprecated(lang string, lines [][]byte, startLine, nameLine int) bool {
+	if startLine < 1 || startLine > len(lines) {
+		return false
+	}
+	if nameLine < startLine {
+		nameLine = startLine
+	}
+	for ln := startLine; ln <= nameLine && ln <= len(lines) && ln-startLine < 20; ln++ {
+		if deprecationLine(strings.TrimSpace(string(lines[ln-1]))) {
+			return true
+		}
+	}
+	for i := startLine - 2; i >= 0 && startLine-2-i < maxDocScanLines; i-- {
+		t := strings.TrimSpace(string(lines[i]))
+		if !strings.HasPrefix(t, "@") && !strings.HasPrefix(t, "#[") && !strings.HasPrefix(t, "[") {
+			break
+		}
+		if deprecationLine(t) {
+			return true
+		}
+	}
+	for _, l := range commentAbove(lang, lines, startLine) {
+		if strings.HasPrefix(l, "Deprecated:") || strings.HasPrefix(l, "@deprecated") {
+			return true
+		}
+	}
+	return false
+}
+
+func deprecationLine(t string) bool {
+	for _, p := range deprecationPrefixes {
+		if strings.HasPrefix(t, p) {
+			return true
+		}
+	}
+	return strings.HasPrefix(t, "[") && strings.Contains(t, "Obsolete")
+}

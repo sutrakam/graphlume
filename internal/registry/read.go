@@ -181,7 +181,7 @@ func (r *Registry) Symbols(ctx context.Context, runID int64) ([]model.Symbol, er
 		SELECT s.id, s.file_id, s.kind, s.name, s.fqn,
 		       s.start_line, s.start_col, s.end_line, s.end_col,
 		       COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source,
-		       s.param_count
+		       s.param_count, s.flags
 		  FROM symbols s JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind <> 'file'
 		 ORDER BY f.path, s.start_line, s.fqn`, runID)
@@ -194,12 +194,13 @@ func (r *Registry) Symbols(ctx context.Context, runID int64) ([]model.Symbol, er
 	for rows.Next() {
 		var s model.Symbol
 		var kind, conf, src string
-		var exported, params int
+		var exported, params, flags int
 		if err := rows.Scan(&s.ID, &s.FileID, &kind, &s.Name, &s.FQN,
 			&s.Range.Start.Line, &s.Range.Start.Col, &s.Range.End.Line, &s.Range.End.Col,
-			&s.Signature, &s.Doc, &exported, &conf, &src, &params); err != nil {
+			&s.Signature, &s.Doc, &exported, &conf, &src, &params, &flags); err != nil {
 			return nil, fmt.Errorf("registry: list symbols: scan: %w", err)
 		}
+		s.Deprecated = flags&model.SymbolFlagDeprecated != 0
 		// The stored value is the Arity encoding itself (zero = unknown).
 		s.ParamCount = model.Arity(params)
 		s.Kind = model.EntityKind(kind)

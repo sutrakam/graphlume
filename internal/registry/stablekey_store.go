@@ -56,6 +56,7 @@ func applySymbolFlags(s *model.Symbol, flags int) {
 	s.Singleton, s.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
 	s.RefImpl = flags&model.SymbolFlagRefImpl != 0
 	s.Fixture = flags&model.SymbolFlagFixture != 0
+	s.Deprecated = flags&model.SymbolFlagDeprecated != 0
 }
 
 // BackfillStableKeys gives every symbol of a file written before stable keys

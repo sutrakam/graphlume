@@ -300,6 +300,12 @@ type Symbol struct {
 	// parameter of the same name is bound to. Bit 32 of symbols.flags.
 	Fixture bool `json:"fixture,omitempty"`
 
+	// Deprecated is true for a definition its author marked deprecated: a Go
+	// `Deprecated:` doc paragraph, `@Deprecated`, JSDoc/TSDoc `@deprecated`,
+	// C# `[Obsolete]`, Rust `#[deprecated]`, Python `warnings.deprecated`.
+	// False is "no marker read". Bit 64 of symbols.flags.
+	Deprecated bool `json:"deprecated,omitempty"`
+
 	// Conditional is true for a definition that exists in some builds and not
 	// in others. Rust: under a `#[cfg(...)]` attribute, on itself or on an
 	// item that encloses it. C and C++: a function definition written inside a
@@ -526,6 +532,9 @@ const (
 	SymbolFlagSingleton = 16
 	// SymbolFlagFixture: a Python function decorated `@pytest.fixture`.
 	SymbolFlagFixture = 32
+	// SymbolFlagDeprecated: the definition carries its language's deprecation
+	// marker (see Symbol.Deprecated).
+	SymbolFlagDeprecated = 64
 )
 
 // Flags is the symbol's bit set as the index stores it.
@@ -548,6 +557,9 @@ func (s Symbol) Flags() int {
 	}
 	if s.Fixture {
 		f |= SymbolFlagFixture
+	}
+	if s.Deprecated {
+		f |= SymbolFlagDeprecated
 	}
 	return f
 }

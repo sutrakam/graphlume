@@ -62,3 +62,40 @@ func TestRationaleCommentAttached(t *testing.T) {
 		t.Errorf("inner lost rationale: %q", got)
 	}
 }
+
+func deprecatedOf(t *testing.T, path, src, name string) bool {
+	t.Helper()
+	res := parse(t, path, src)
+	for _, s := range res.Symbols {
+		if s.Name == name {
+			return s.Deprecated
+		}
+	}
+	t.Fatalf("%s: no symbol %q", path, name)
+	return false
+}
+
+func TestDeprecatedMarkersPerLanguage(t *testing.T) {
+	cases := []struct {
+		path, src, name string
+		want            bool
+	}{
+		{"a.go", "package a\n\n// Old does x.\n//\n// Deprecated: use New.\nfunc Old() {}\n\n// New does x.\nfunc New() {}\n", "Old", true},
+		{"a.go", "package a\n\n// New does x.\nfunc New() {}\n", "New", false},
+		{"A.java", "class A {\n  @Deprecated\n  public void old() {}\n  public void fresh() {}\n}\n", "old", true},
+		{"A.java", "class A {\n  @Deprecated\n  public void old() {}\n  public void fresh() {}\n}\n", "fresh", false},
+		{"a.ts", "/**\n * Loads.\n * @deprecated use loadV2\n */\nexport function load() {}\n\nexport function loadV2() {}\n", "load", true},
+		{"a.ts", "/**\n * Loads.\n * @deprecated use loadV2\n */\nexport function load() {}\n\nexport function loadV2() {}\n", "loadV2", false},
+		{"A.cs", "class A {\n  [Obsolete(\"use New\")]\n  public void Old() {}\n  public void New() {}\n}\n", "Old", true},
+		{"A.cs", "class A {\n  [Obsolete(\"use New\")]\n  public void Old() {}\n  public void New() {}\n}\n", "New", false},
+		{"a.rs", "#[deprecated(since = \"1.0\")]\npub fn old() {}\n\npub fn fresh() {}\n", "old", true},
+		{"a.rs", "#[deprecated(since = \"1.0\")]\npub fn old() {}\n\npub fn fresh() {}\n", "fresh", false},
+		{"a.py", "import warnings\n\n@warnings.deprecated(\"use new\")\ndef old():\n    pass\n\ndef fresh():\n    pass\n", "old", true},
+		{"a.py", "import warnings\n\n@warnings.deprecated(\"use new\")\ndef old():\n    pass\n\ndef fresh():\n    pass\n", "fresh", false},
+	}
+	for _, c := range cases {
+		if got := deprecatedOf(t, c.path, c.src, c.name); got != c.want {
+			t.Errorf("%s %s: deprecated = %v, want %v", c.path, c.name, got, c.want)
+		}
+	}
+}

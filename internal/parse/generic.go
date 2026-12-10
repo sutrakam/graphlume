@@ -946,6 +946,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			sym.Private, sym.Trait = f&model.SymbolFlagPrivate != 0, f&model.SymbolFlagTrait != 0
 			sym.Singleton, sym.Conditional, sym.RefImpl = f&model.SymbolFlagSingleton != 0, f&model.SymbolFlagConditional != 0, f&model.SymbolFlagRefImpl != 0
 			sym.Fixture = f&model.SymbolFlagFixture != 0
+			if docLines == nil {
+				docLines = bytes.Split(src, []byte("\n"))
+			}
+			sym.Deprecated = isDeprecated(p.entry.Name, docLines, sym.Range.Start.Line, int(tag.NameRange.StartPoint.Row)+1)
 			if py != nil {
 				// A nested definition is qualified by what encloses it, so that
 				// two classes' `save` are two names. Module-level definitions

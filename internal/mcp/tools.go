@@ -708,6 +708,12 @@ func toolDescriptions() map[string]string {
 			"route handler or event consumer is never 'likely'. Pass include_test_only to also get, " +
 			"as a separate section that is never 'likely', definitions whose only callers are tests.",
 
+		"deprecated": "List the definitions their authors marked deprecated (a Go 'Deprecated:' paragraph, " +
+			"@Deprecated, JSDoc @deprecated, C# [Obsolete], Rust #[deprecated], Python warnings.deprecated) " +
+			"and, under each, the callers the index still holds, graded by confidence tier. Use it to plan a " +
+			"migration off an old API or to check that nothing new started using one. A use the index cannot " +
+			"bind (reflection, another repository) is not listed, so no caller shown does not mean none exists.",
+
 		"hotspots": "Rank files by how often they change against how much code they hold, from " +
 			"recent git history, and list for each the files that are usually committed with it. Use " +
 			"it to decide where a refactor pays back, to see where review attention should go, and — " +

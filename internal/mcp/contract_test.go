@@ -160,6 +160,7 @@ func contractToolCases() map[string]contractCase {
 		"implementations": {args: map[string]any{"name": "Service", "limit": 500}},
 		"trace":           {args: map[string]any{"from": "Caller00", "to": "Service"}},
 		"deadcode":        {args: map[string]any{"include_exported": true, "limit": 500}},
+		"deprecated":      {args: map[string]any{"limit": 500}},
 		"hotspots":        {args: map[string]any{"limit": 500}},
 		"structure":       {args: map[string]any{"limit": 500}},
 		"changes":         {args: map[string]any{"base": "HEAD~1", "limit": 500}},

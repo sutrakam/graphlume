@@ -60,6 +60,10 @@ const (
 	RuleMaxOutDegree   = "max_out_degree"
 	RuleForbidEdge     = "forbid_edge"
 	RuleAcyclic        = "acyclic_packages"
+
+	// RuleNoNewDeprecatedCallers fails on a call to a definition its author marked
+	// deprecated, written in a changed file.
+	RuleNoNewDeprecatedCallers = "no_new_deprecated_callers"
 )
 
 // MaxRulesPerList bounds the entries of a list-valued rule (forbid_edge):
@@ -96,6 +100,21 @@ type Policy struct {
 	// ForbidEdge is a list: each entry forbids one kind of dependency.
 	ForbidEdge []ForbidEdge     `yaml:"forbid_edge" json:"forbid_edge,omitempty"`
 	Acyclic    *AcyclicPackages `yaml:"acyclic_packages" json:"acyclic_packages,omitempty"`
+	// NoNewDeprecatedCallers fails when a changed file reaches a deprecated definition.
+	NoNewDeprecatedCallers *NoNewDeprecatedCallers `yaml:"no_new_deprecated_callers" json:"no_new_deprecated_callers,omitempty"`
+}
+
+// NoNewDeprecatedCallers fails on every dependency from a changed file to a
+// definition marked deprecated (Go `Deprecated:`, `@Deprecated`, `@deprecated`,
+// `[Obsolete]`, `#[deprecated]`, `warnings.deprecated`). It works at file
+// granularity, like no_new_cycles: a deprecated call already present in a file
+// the change touches is reported too, since only one index exists.
+type NoNewDeprecatedCallers struct {
+	// Scope limits the calling files considered to those matching this glob, or
+	// under this directory. Default: every file.
+	Scope         string   `yaml:"scope" json:"scope,omitempty"`
+	MinConfidence string   `yaml:"min_confidence" json:"min_confidence,omitempty"`
+	Severity      Severity `yaml:"severity" json:"severity,omitempty"`
 }
 
 // ForbidEdge fails when a dependency runs from a file matching From to a
@@ -191,7 +210,7 @@ type Contracts struct {
 // Empty reports whether no rule is configured.
 func (p Policy) Empty() bool {
 	return p.MaxBlastRadius == nil && p.NoNewCycles == nil && p.Architecture == nil && p.Contracts == nil &&
-		p.MaxOutDegree == nil && len(p.ForbidEdge) == 0 && p.Acyclic == nil
+		p.MaxOutDegree == nil && len(p.ForbidEdge) == 0 && p.Acyclic == nil && p.NoNewDeprecatedCallers == nil
 }
 
 // Configured lists the configured rule types in catalogue order.
@@ -217,6 +236,9 @@ func (p Policy) Configured() []string {
 	}
 	if p.Acyclic != nil {
 		out = append(out, RuleAcyclic)
+	}
+	if p.NoNewDeprecatedCallers != nil {
+		out = append(out, RuleNoNewDeprecatedCallers)
 	}
 	return out
 }
@@ -341,6 +363,16 @@ func (p Policy) Validate() error {
 		problems = confidenceProblem(problems, "policy.acyclic_packages", r.MinConfidence)
 	}
 
+	if r := p.NoNewDeprecatedCallers; r != nil {
+		sev(RuleNoNewDeprecatedCallers, r.Severity)
+		if strings.TrimSpace(r.Scope) != "" {
+			if msg := arch.PatternProblem(r.Scope); msg != "" {
+				problems = append(problems, fmt.Sprintf("policy.no_new_deprecated_callers.scope %q: %s", r.Scope, msg))
+			}
+		}
+		problems = confidenceProblem(problems, "policy.no_new_deprecated_callers", r.MinConfidence)
+	}
+
 	if len(problems) == 0 {
 		return nil
 	}
@@ -440,6 +472,11 @@ func Catalogue() []RuleInfo {
 			Name: RuleAcyclic, ID: "graphlume.policy.acyclic-packages",
 			Summary: "fails on every dependency cycle between packages (directories) in the index, one violation per cycle with its path, whether or not the change touches it",
 			Example: "acyclic_packages:\n  scope: internal/**       # default: every package\n  min_confidence: medium   # exact | high | medium | low (default medium)",
+		},
+		{
+			Name: RuleNoNewDeprecatedCallers, ID: "graphlume.policy.no-new-deprecated-callers",
+			Summary: "fails on every dependency from a changed file to a definition its author marked deprecated, at the file and line of the call, counting edges at or above min_confidence; a deprecated call already in a changed file is reported too, since only one index exists",
+			Example: "no_new_deprecated_callers:\n  scope: internal/**       # calling files; default: every file\n  min_confidence: medium   # exact | high | medium | low (default medium)",
 		},
 	}
 }

@@ -343,6 +343,7 @@ QUICK START:
 		newToolCmd(g),
 		newStatsCmd(g),
 		newDeadCodeCmd(g),
+		newDeprecatedCmd(g),
 		newHotspotsCmd(g),
 		newBusFactorCmd(g),
 		newCommunitiesCmd(g),

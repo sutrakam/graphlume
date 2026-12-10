@@ -43,6 +43,7 @@ var validToolNames = map[string]bool{
 	"implementations": true,
 	"trace":           true,
 	"deadcode":        true,
+	"deprecated":      true,
 	"hotspots":        true,
 	"communities":     true,
 	"graph":           true,

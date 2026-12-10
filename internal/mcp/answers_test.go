@@ -140,6 +140,7 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"compress_diff":   {"diff": "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"},
 		"blindspots":      {},
 		"deadcode":        {"min_certainty": "possible"},
+		"deprecated":      {},
 		"hotspots":        {},
 		"busfactor":       {},
 		"communities":     {},

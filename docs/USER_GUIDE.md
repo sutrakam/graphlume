@@ -280,14 +280,14 @@ To serve a project other than the agent's working directory, add `"--project", "
 
 ### Choose a profile
 
-A profile decides how many tools, and how much tool schema, enter the agent's context. There are 54 tools in all (55 with an estate, which adds `estate`).
+A profile decides how many tools, and how much tool schema, enter the agent's context. There are 55 tools in all (56 with an estate, which adds `estate`).
 
 | Profile | Tools | Use it when |
 |---|---:|---|
 | `compact` | 1 | Context is tight. A single front-door tool of about 980 tokens routes the common questions, `skeleton` and `handoff` included. The rest, such as `changes`, `owners`, `hotspots`, `coverage` and the reports, need `standard` or `full`; asking the front door for one names the profile that has it |
 | `minimal` | 8 | You want the core reads: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21 | The agent also edits code: adds `impact`, `tests`, `plan`, `rename`, `blindspots`, `changes`, `implementations` and the API, database and config tools |
-| `full` | 54 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 14,780 tokens of schema) |
+| `full` | 55 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 14,780 tokens of schema) |
 
 
 `graphlume serve` uses `minimal` unless told otherwise, and `init --all`, `setup` and `install` register `minimal` too. To change it, pass `--profile` in the registration, or set it for the project:
@@ -336,7 +336,7 @@ For each agent's details, see [Coding agents](guides/coding-agents.md).
 |---|---|
 | `minimal` | `context` · `overview` · `search` · `symbol` · `definition` · `references` · `callers` · `explore` |
 | `standard` | `impact` · `tests` · `plan` · `rename` · `blindspots` · `endpoints` · `tables` · `config` · `outline` · `diff` · `coverage` |
-| `full` | `callees` · `implementations` · `trace` · `changes` · `patch` · `owners` · `hotspots` · `deadcode` · `busfactor` · `communities` · `structure` · `tour` · `arch` · `adr` · `policy` · `deps` · `licenses` · `vulns` · `sbom` · `events` · `graph` · `lessons` · `stats` · `scope` · `prompt` · `handoff` · `skeleton` · `precheck` · `taint` · `stacktrace` |
+| `full` | `callees` · `implementations` · `trace` · `changes` · `patch` · `owners` · `hotspots` · `deadcode` · `deprecated` · `busfactor` · `communities` · `structure` · `tour` · `arch` · `adr` · `policy` · `deps` · `licenses` · `vulns` · `sbom` · `events` · `graph` · `lessons` · `stats` · `scope` · `prompt` · `handoff` · `skeleton` · `precheck` · `taint` · `stacktrace` |
 
 With `graphlume serve --estate FILE`, the `full` profile also exposes `estate`, which answers callers and impact across several repositories. Each tool's arguments: `graphlume tool describe <tool>`, or the [MCP tools reference](reference/mcp-tools.md).
 
