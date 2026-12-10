@@ -1037,6 +1037,7 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 		}
 	}
 	p := ProvenanceFor(builtAtSHA, s.headSHA(ctx), ageSeconds)
+	s.classifyDivergence(ctx, p)
 	p.LastResolvedAt = resolvedAt
 	p.ExactShare = exactShare
 	if s.deps.MetaDir != "" {
@@ -1061,6 +1062,22 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 		applyRefresh(p, o)
 	}
 	return p
+}
+
+// classifyDivergence refines a "behind" freshness: when the build commit is
+// not an ancestor of HEAD the index describes another line of history, so it
+// is "diverged". A commit that cannot be read leaves the answer "unknown".
+func (s *Server) classifyDivergence(ctx context.Context, p *Provenance) {
+	if p.Freshness != FreshnessBehind || s.headRepo == nil {
+		return
+	}
+	ok, err := s.headRepo.IsAncestor(ctx, p.BuiltAtSHA, p.HeadSHA)
+	switch {
+	case err != nil:
+		p.Freshness = FreshnessUnknown
+	case !ok:
+		p.Freshness = FreshnessDiverged
+	}
 }
 
 // headSHA returns the repository's current HEAD, read fresh via go-git

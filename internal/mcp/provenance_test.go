@@ -68,3 +68,25 @@ func TestProvenanceCarriesAge(t *testing.T) {
 		t.Errorf("AgeSeconds = %d, want 4242", p.AgeSeconds)
 	}
 }
+
+func TestFreshnessStates(t *testing.T) {
+	cases := []struct{ built, head, want string }{
+		{"abc123", "abc123", FreshnessCurrent},
+		{"abc123", "def456", FreshnessBehind},
+		{"", "def456", FreshnessUnknown},
+		{"abc123", "", FreshnessUnknown},
+	}
+	for _, c := range cases {
+		if got := ProvenanceFor(c.built, c.head, 0).Freshness; got != c.want {
+			t.Errorf("built %q head %q: freshness %q, want %q", c.built, c.head, got, c.want)
+		}
+	}
+	p := ProvenanceFor("a", "a", 0)
+	applyRefresh(p, RefreshOutcome{Pending: 2})
+	if p.Freshness != FreshnessBehind {
+		t.Errorf("pending re-index must read behind, got %q", p.Freshness)
+	}
+	if got := renderProvenance(ProvenanceFor("a", "a", 0)); !strings.Contains(got, "freshness: current\n") {
+		t.Errorf("header lacks freshness line: %q", got)
+	}
+}
