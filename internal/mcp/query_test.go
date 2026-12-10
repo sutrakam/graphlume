@@ -93,3 +93,18 @@ func TestGraphToolStructuredRows(t *testing.T) {
 		t.Fatalf("Rows = %v, want [[entry \"A | B\"]]", got.Rows)
 	}
 }
+
+// TestGraphErrorHasHint: a rejected query is an invalid_argument whose hint
+// names the tables and columns the query may use.
+func TestGraphErrorHasHint(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
+	text, res := answer(t, fs.sess, "graph", map[string]any{"query": "SELECT nope FROM no_such_table"})
+	if !res.IsError {
+		t.Fatalf("a bad query must be an error:\n%s", text)
+	}
+	for _, want := range []string{"error_code: invalid_argument", "symbols(", "edges_v(", "evidence_file"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("graph error lacks %q:\n%s", want, text)
+		}
+	}
+}
