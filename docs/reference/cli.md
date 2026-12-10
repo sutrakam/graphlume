@@ -1389,6 +1389,12 @@ and reports pending migrations with exit 0. No `--fail-on` value applies
 migrations: `--check` is the read-only mode, `--fail-on` only the gate on it.
 The same holds for `docs --check` and `licenses --check` (`--fail-on drift`).
 
+`migrate --down --to N` steps the schema back to version N, undoing the newest
+migrations first, each in its own transaction. Only migrations that ship a down
+step can be crossed; if one on the way has none, the command changes nothing
+and names it. An index newer than the build is refused, never stepped down. See
+[compatibility](../compatibility.md).
+
 ### `blindspots`
 
 **Answers:** where is this index blind? It lists unresolved calls, untested
