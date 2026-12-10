@@ -121,7 +121,12 @@ async function callOnce(tool, args, signal) {
     throw err;
   }
   const body = await res.json();
-  return { tool, args, text: body.text, failed: body.is_error, ...(body.result || {}) };
+  // Report tools answer in the common envelope: the command's own fields are
+  // report.evidence. The page reads them at the top, as it always did.
+  const result = body.result || {};
+  const evidence = result.report && result.report.evidence;
+  const flat = evidence && typeof evidence === 'object' && !Array.isArray(evidence) ? evidence : {};
+  return { tool, args, text: body.text, failed: body.is_error, ...flat, ...result };
 }
 
 /* ask is call, remembered for as long as the reader stays on one page. A tab
