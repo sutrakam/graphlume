@@ -175,28 +175,79 @@ func TestGCDryRunDefault(t *testing.T) {
 }
 
 func TestGCSkipsLeasedIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		dropPID bool
+	}{{"pid recorded", false}, {"pid file missing", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newGCFixture(t)
+			l := lease.New(f.liveMeta, time.Hour)
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { l.Run(ctx); close(done) }()
+			t.Cleanup(func() { cancel(); <-done })
+			deadline := time.Now().Add(5 * time.Second)
+			for !l.IsLeader() {
+				if time.Now().After(deadline) {
+					t.Fatal("never took the lease")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if tc.dropPID {
+				// The lock is held but its pid was never recorded.
+				if err := os.Remove(filepath.Join(f.liveMeta, writerLeaseFile+".pid")); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			out := runStorageCmd(t, newGCCmd(&Global{}), "--apply")
+			if _, err := os.Stat(f.setAside); err != nil {
+				t.Fatalf("gc removed a set-aside copy beside a leased index:\n%s", out)
+			}
+			if !strings.Contains(out, "lease") {
+				t.Errorf("gc does not say why it skipped the leased index:\n%s", out)
+			}
+			if _, err := os.Stat(f.orphanCache); !os.IsNotExist(err) {
+				t.Errorf("gc skipped an unleased orphan cache too")
+			}
+		})
+	}
+}
+
+// A compiler cache's age is its newest file anywhere under it, and only
+// cache-key directories are offered at all.
+func TestGCCompilerCacheAge(t *testing.T) {
 	f := newGCFixture(t)
-	l := lease.New(f.liveMeta, time.Hour)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { l.Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
-	deadline := time.Now().Add(5 * time.Second)
-	for !l.IsLeader() {
-		if time.Now().After(deadline) {
-			t.Fatal("never took the lease")
+	old := time.Now().Add(-60 * 24 * time.Hour)
+	stale := filepath.Join(f.orphanCache, "index.scip")
+	nested := filepath.Join(f.orphanCache, "sub", "part.bin")
+	writeBytes(t, nested, 5)
+	for _, p := range []string{stale, filepath.Dir(nested), f.orphanCache} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(5 * time.Millisecond)
+	}
+	other := filepath.Join(filepath.Dir(f.orphanCache), "not-a-cache-key")
+	writeBytes(t, filepath.Join(other, "x"), 5)
+	for _, p := range []string{filepath.Join(other, "x"), other} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	out := runStorageCmd(t, newGCCmd(&Global{}), "--apply")
-	if _, err := os.Stat(f.setAside); err != nil {
-		t.Fatalf("gc removed a set-aside copy beside a leased index:\n%s", out)
+	out := runStorageCmd(t, newGCCmd(&Global{}), "--apply", "--older-than", "720h")
+	if _, err := os.Stat(f.orphanCache); err != nil {
+		t.Fatalf("--older-than 720h removed a cache with a file written just now:\n%s", out)
 	}
-	if !strings.Contains(out, "lease") {
-		t.Errorf("gc does not say why it skipped the leased index:\n%s", out)
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("gc removed a directory that is not a cache key:\n%s", out)
 	}
+
+	if err := os.Chtimes(nested, old, old); err != nil {
+		t.Fatal(err)
+	}
+	out = runStorageCmd(t, newGCCmd(&Global{}), "--apply", "--older-than", "720h")
 	if _, err := os.Stat(f.orphanCache); !os.IsNotExist(err) {
-		t.Errorf("gc skipped an unleased orphan cache too")
+		t.Errorf("--older-than 720h kept a cache whose files are all old:\n%s", out)
 	}
 }

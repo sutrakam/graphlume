@@ -34,15 +34,23 @@ type gcReport struct {
 	Errors  []string  `json:"errors,omitempty"`
 }
 
-// leaseHolder is the pid holding the writer lease of the index in dir.
-func leaseHolder(dir string) (int, bool) {
+// leaseHeld reports whether the writer lease of the index in dir is held,
+// and why, in words. Held is decided by the lock alone; the recorded pid
+// only words the reason, since a holder may not have written it yet.
+func leaseHeld(dir string) (string, bool) {
 	if dir == "" {
-		return 0, false
+		return "", false
 	}
 	if _, err := os.Stat(filepath.Join(dir, writerLeaseFile)); err != nil {
-		return 0, false
+		return "", false
 	}
-	return lease.Holder(dir)
+	if !lease.Held(dir) {
+		return "", false
+	}
+	if pid, ok := lease.Holder(dir); ok {
+		return fmt.Sprintf("its index's writer lease is held by pid %d", pid), true
+	}
+	return "its index's writer lease is held by another process", true
 }
 
 // collectGarbage decides, and with apply removes, what gc reclaims.
@@ -56,8 +64,8 @@ func collectGarbage(ctx context.Context, home string, now time.Time, olderThan t
 		if olderThan > 0 && !it.ModTime.IsZero() && now.Sub(it.ModTime) < olderThan {
 			continue
 		}
-		if pid, ok := leaseHolder(it.LeaseDir); ok {
-			e.Reason = fmt.Sprintf("its index's writer lease is held by pid %d", pid)
+		if reason, held := leaseHeld(it.LeaseDir); held {
+			e.Reason = reason
 			rep.Skipped = append(rep.Skipped, e)
 			continue
 		}

@@ -147,9 +147,18 @@ func compilerCacheItems(projects []multirepo.ProjectEntry) []storageItem {
 			live[pipeline.CompilerCacheKey(p.RootPath)] = true
 		}
 	}
-	items := subdirItems(catCompilerCache, base)
-	for i := range items {
-		items[i].Reclaim = !live[filepath.Base(items[i].Path)]
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil
+	}
+	var items []storageItem
+	for _, e := range entries {
+		if !e.IsDir() || !pipeline.IsCompilerCacheKey(e.Name()) {
+			continue
+		}
+		p := filepath.Join(base, e.Name())
+		newest, size := pipeline.CompilerCacheUsage(p)
+		items = append(items, storageItem{Category: catCompilerCache, Path: p, Bytes: size, ModTime: newest, Reclaim: !live[e.Name()]})
 	}
 	return items
 }

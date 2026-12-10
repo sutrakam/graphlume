@@ -36,25 +36,11 @@ func PruneCompilerCache(keep map[string]bool, maxAge time.Duration, force bool) 
 	}
 	cutoff := time.Now().Add(-maxAge)
 	for _, e := range entries {
-		if !e.IsDir() || keep[e.Name()] || len(e.Name()) != 16 {
+		if !e.IsDir() || keep[e.Name()] || !IsCompilerCacheKey(e.Name()) {
 			continue
 		}
 		dir := filepath.Join(base, e.Name())
-		newest, size := time.Time{}, int64(0)
-		_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, werr error) error {
-			if werr != nil {
-				return nil //nolint:nilerr // an unreadable entry only makes the cache look older
-			}
-			if info, ierr := d.Info(); ierr == nil {
-				if info.ModTime().After(newest) {
-					newest = info.ModTime()
-				}
-				if !d.IsDir() {
-					size += info.Size()
-				}
-			}
-			return nil
-		})
+		newest, size := CompilerCacheUsage(dir)
 		if newest.After(cutoff) {
 			continue
 		}
@@ -69,6 +55,32 @@ func PruneCompilerCache(keep map[string]bool, maxAge time.Duration, force bool) 
 		_ = os.Chtimes(stamp, now, now)
 	}
 	return removed, freed, nil
+}
+
+// IsCompilerCacheKey reports whether name has the shape of a directory
+// CompilerCacheKey makes; other directories under the cache base are not
+// caches and are left alone.
+func IsCompilerCacheKey(name string) bool { return len(name) == 16 }
+
+// CompilerCacheUsage is the newest modification time of anything under dir
+// and the bytes of its files. Writing into an existing file or a nested
+// directory leaves dir's own time unchanged, so age is judged by this.
+func CompilerCacheUsage(dir string) (newest time.Time, size int64) {
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return nil //nolint:nilerr // an unreadable entry only makes the cache look older
+		}
+		if info, ierr := d.Info(); ierr == nil {
+			if info.ModTime().After(newest) {
+				newest = info.ModTime()
+			}
+			if !d.IsDir() {
+				size += info.Size()
+			}
+		}
+		return nil
+	})
+	return newest, size
 }
 
 // CompilerCacheKey is the directory name CompilerCacheDir uses for root
