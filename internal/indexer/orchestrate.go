@@ -15,6 +15,7 @@ import (
 	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
@@ -1196,7 +1197,7 @@ func pruneOutput(dir string, keep []Execution) error {
 	}
 	var failures []error
 	for _, e := range entries {
-		if kept[e.Name()] {
+		if kept[e.Name()] || e.Name() == janitor.OwnerFile {
 			continue
 		}
 		if rmErr := os.RemoveAll(filepath.Join(dir, e.Name())); rmErr != nil {

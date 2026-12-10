@@ -4167,12 +4167,15 @@ row shows:
 
 `graphlume workspace prune` drops every registry entry whose project folder no
 longer exists (the `missing` rows above); a folder that cannot be read for
-another reason is kept, and nothing on disk is deleted. A folder on a drive that
-is not mounted looks missing too, so prune lists what it would drop and asks
-first; without a terminal it refuses (exit 2) unless `--yes` is given. An entry
-whose parent folder is missing as well is marked as a possible unmounted drive.
-`--dry-run` lists what would be dropped and changes nothing; `--json` reports
-`dry_run` and `pruned`.
+another reason is kept, and nothing in a project folder is deleted. A folder on
+a drive that is not mounted looks missing too, so prune lists what it would drop
+and asks first; without a terminal it refuses (exit 2) unless `--yes` is given.
+An entry whose parent folder is missing as well is marked as a possible
+unmounted drive. Prune also removes the temporary directories a killed GraphLume
+run left behind: each names its owner process, and one is removed only when that
+process is gone and the directory is over an hour old (`init`, `index` and
+`watch` do the same as they start). `--dry-run` lists what would be dropped and
+changes nothing; `--json` reports `dry_run`, `pruned` and `temp_removed`.
 
 `graphlume workspace detect` says what shape the project root has: one
 repository, an explicit `.graphlume/workspace.yaml`, a directory of

@@ -16,6 +16,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
@@ -852,11 +853,11 @@ func (p *Provisioner) timeout() time.Duration {
 // `toolchain` directive) and `npm` in a repository reads its .npmrc, which can
 // redirect the registry to an attacker's host. A temp directory has neither.
 func scratchDir(purpose string) (string, func(), error) {
-	dir, err := os.MkdirTemp("", "graphlume-provision-"+purpose+"-")
+	dir, cleanup, err := janitor.MkdirTemp("", "graphlume-provision-"+purpose+"-")
 	if err != nil {
 		return "", func() {}, fmt.Errorf("indexer: create scratch dir: %w", err)
 	}
-	return dir, func() { _ = os.RemoveAll(dir) }, nil
+	return dir, cleanup, nil
 }
 
 func (p *Provisioner) goInstall(ctx context.Context, pin Pin) (Installed, error) {

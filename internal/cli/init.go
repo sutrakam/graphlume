@@ -97,6 +97,7 @@ func newInitCmd(g *Global) *cobra.Command {
    symbol searches from the index (when --claude is passed). It changes how Claude Code's tool
    calls run, so --all does not imply it. 'graphlume clean --agents' takes it out.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			sweepAbandonedTemp()
 			if err := validateMemoryFlags(workers, memLimit); err != nil {
 				return err
 			}

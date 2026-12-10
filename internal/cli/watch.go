@@ -66,6 +66,7 @@ initialise or use others. Updates across them share the machine's background
 slots, so a pull in ten repositories is applied a few at a time. The rest stay
 current through their git hooks and an agent's edit check.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			sweepAbandonedTemp()
 			if err := validateMemoryFlags(workers, memLimit); err != nil {
 				return err
 			}
