@@ -186,9 +186,11 @@ func (s *Server) shapeCheckAction(ctx context.Context, req *sdk.CallToolRequest,
 	}
 	resp.Summary = fmt.Sprintf("%d field read(s) with no matching response field across %d route(s).", mismatches, len(routes))
 	if unknown > 0 {
-		note := fmt.Sprintf("%d route(s) are UNKNOWN: their response shape is not in the text.", unknown)
+		note := fmt.Sprintf("%d route(s) are unchecked: their response shape is not in the text.", unknown)
 		if mismatches == 0 {
-			resp.Summary = "UNKNOWN: " + note + " " + resp.Summary
+			// Nothing found and nothing checkable is not a clean pass: the
+			// lead says so, and the verdict is graded from the same level.
+			resp.Reliability = &Reliability{Level: ReliabilityNone, Lead: note}
 		} else {
 			resp.Summary += " " + note
 		}

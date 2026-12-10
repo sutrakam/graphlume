@@ -172,6 +172,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	// server only reads it: no tool can enable it or fetch a model.
 	deps.Semantic = g.semanticRuntime().searcher(deps.Registry)
 	deps.PackSemantic = g.packSemantic(deps.Registry, false)
+	deps.Observed = func(ctx context.Context, runID int64) map[int64]float64 {
+		return observedHotnessFor(ctx, g, deps.Registry, runID)
+	}
 	deps.Dependencies = depsService(cfg, deps.Registry, opts.FillDeps)
 	closers = append(closers, deps.Dependencies.Close)
 	if opts.CheckEdits {

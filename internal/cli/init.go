@@ -867,14 +867,9 @@ func setAsideIfCorrupt(ctx context.Context, primary string) (string, error) {
 	if !damaged {
 		return "", nil
 	}
-	backup := primary + ".damaged-" + time.Now().UTC().Format(setAsideStamp)
-	if err := os.Rename(primary, backup); err != nil {
+	backup, err := store.SetAside(primary, "damaged", time.Now())
+	if err != nil {
 		return "", fmt.Errorf("move the damaged index aside: %w", err)
-	}
-	for _, ext := range []string{"-wal", "-shm"} {
-		if _, err := os.Stat(primary + ext); err == nil {
-			_ = os.Rename(primary+ext, backup+ext)
-		}
 	}
 	pruneSetAside(primary, time.Now())
 	return backup, nil

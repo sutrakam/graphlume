@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -99,6 +98,10 @@ func (s *repoServer) analyzePR(ctx context.Context, pr githubapp.PullRequest) (g
 	if err != nil {
 		return githubapp.Result{}, err
 	}
+	head := pr.HeadSHA
+	if head == "" {
+		head = ref
+	}
 	base := pr.BaseSHA
 	if base == "" {
 		base = resolveDefaultBase(ctx, git)
@@ -111,24 +114,22 @@ func (s *repoServer) analyzePR(ctx context.Context, pr githubapp.PullRequest) (g
 	defer sess.close()
 	deps := capability.NewDeps(sess.reg, graph.NewForRun(sess.db, sess.runID))
 	rep, err := impact.AnalyzeDiff(ctx, deps, sess.runID, impact.DiffRequest{
-		Changes: git, BaseRev: base, HeadRev: pr.HeadSHA, Runs: sess.reg, Revisions: git,
+		Changes: git, BaseRev: base, HeadRev: head, Runs: sess.reg, Revisions: git,
 		IndexRoot: canonicalRoot(repo.Root),
 		Options:   impact.Options{MinConfidence: impact.DefaultMinConfidence},
 	})
 	if err != nil {
-		return githubapp.Result{}, fmt.Errorf("analyze diff between %s and %s: %w", base, pr.HeadSHA, err)
+		return githubapp.Result{}, fmt.Errorf("analyze diff between %s and %s: %w", base, head, err)
 	}
-	verdict, _, err := prVerdict(ctx, g, sess, git, base, pr.HeadSHA, "", rep)
+	// The verdict and the annotations read the pull request's head commit,
+	// fetched into ref, never the served clone's checkout; guard runs once.
+	verdict, _, gf, err := prVerdict(ctx, g, sess, git, base, head, "", rep, 0)
 	if err != nil {
 		return githubapp.Result{}, err
 	}
 	res := githubapp.Result{Verdict: githubapp.Verdict{Verdict: verdict.Verdict, Reasons: verdict.Reasons}}
-	if !rep.RevisionMatchesRange {
-		res.Details = "The index was built at " + rep.IndexedRevision + ", not at this pull request's base or head, so the impact is approximate."
-	}
-	gf, _, gerr := collectGuardFindings(ctx, g, base, 5)
-	if gerr != nil && !errors.Is(gerr, context.Canceled) {
-		return res, nil // the verdict stands; the annotations are an extra
+	if why := approximateImpact(rep); why != "" {
+		res.Details = "The impact is approximate: " + why + "."
 	}
 	for _, f := range gf {
 		level := "warning"

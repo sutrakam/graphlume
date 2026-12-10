@@ -7,6 +7,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/observed"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 
 	"github.com/spf13/cobra"
@@ -136,6 +137,12 @@ code the profile saw hot ahead of code it did not.`,
 // for the context ranking. No imported profile is nil, not an error: the
 // ranking then is exactly what it was.
 func observedHotness(ctx stdctx.Context, g *Global, s *session) map[int64]float64 {
+	return observedHotnessFor(ctx, g, s.reg, s.runID)
+}
+
+// observedHotnessFor is observedHotness over a registry and run, the form the
+// MCP server's context packs read it in.
+func observedHotnessFor(ctx stdctx.Context, g *Global, reg *registry.Registry, runID int64) map[int64]float64 {
 	calls, err := observed.Load(ctx, observed.DBPath(g.DBPath()))
 	if err != nil {
 		g.Log().Warn("observed profile not used for ranking", "error", err)
@@ -144,11 +151,11 @@ func observedHotness(ctx stdctx.Context, g *Global, s *session) map[int64]float6
 	if len(calls) == 0 {
 		return nil
 	}
-	files, err := s.reg.Files(ctx, s.runID)
+	files, err := reg.Files(ctx, runID)
 	if err != nil {
 		return nil
 	}
-	syms, err := s.reg.Symbols(ctx, s.runID)
+	syms, err := reg.Symbols(ctx, runID)
 	if err != nil {
 		return nil
 	}

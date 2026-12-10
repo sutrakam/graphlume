@@ -183,6 +183,11 @@ type Deps struct {
 	// that surface stays experimental.
 	PackSemantic devctx.SemanticSearcher
 
+	// Observed returns the observed-profile hotness of the run's symbols
+	// (graphlume traces import), which context packs rank by, as the CLI's
+	// context does; nil, or a nil map, ranks without it.
+	Observed func(ctx context.Context, runID int64) map[int64]float64
+
 	// Dependencies answers the dependency tool and the dependency
 	// signatures context attaches, from .graphlume/deps.db. `serve` supplies
 	// one that fills deps.db lazily, in the background and outside the

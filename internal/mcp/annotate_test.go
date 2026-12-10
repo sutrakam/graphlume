@@ -38,3 +38,16 @@ func TestAnnotateActionStoresLabelledNote(t *testing.T) {
 		t.Errorf("empty note not refused: %s", empty)
 	}
 }
+
+// TestSymbolAnswerShowsTheNoteLabelledLLM pins the promise annotate makes:
+// the note is read back in the symbol answer, labelled llm.
+func TestSymbolAnswerShowsTheNoteLabelledLLM(t *testing.T) {
+	_, fs := listedToolNames(t, withProfile(config.MCPCompact), func(d *Deps) { d.Config.AllowEdits = true })
+	callTool(t, fs.sess, "graphlume_edit", map[string]any{
+		"action": "annotate", "name": "entry", "content": "adds two numbers", "model": "test-model",
+	})
+	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "symbol", "name": "entry"}))
+	if !strings.Contains(text, "adds two numbers") || !strings.Contains(text, "llm") {
+		t.Fatalf("symbol answer does not show the llm note:\n%s", text)
+	}
+}

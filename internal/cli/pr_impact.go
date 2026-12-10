@@ -14,6 +14,7 @@ import (
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
+	"github.com/satyendrakumarsingh/graphlume/internal/diffguard"
 	"github.com/satyendrakumarsingh/graphlume/internal/estate"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
@@ -86,17 +87,17 @@ dashboard in GitHub-ready Markdown or JSON, with an overall verdict
 				return fmt.Errorf("pr-impact: analyze diff between %s and %s: %w", base, head, err)
 			}
 
-			verdict, pol, err := prVerdict(ctx, g, s, repo, base, head, verifyPath, rep)
-			if err != nil {
-				return err
-			}
-
 			var down []estate.DownstreamRepo
 			if membersPath != "" {
 				down, err = prDownstream(cmd, root, asMember, rep.ChangedFiles)
 				if err != nil {
 					return err
 				}
+			}
+
+			verdict, pol, _, err := prVerdict(ctx, g, s, repo, base, head, verifyPath, rep, len(down))
+			if err != nil {
+				return err
 			}
 
 			if g.JSON {
@@ -185,28 +186,56 @@ func verdictExit(v report.Verdict) error {
 	}
 }
 
-// prVerdict gathers policy, guard and verify and computes the verdict.
-func prVerdict(ctx context.Context, g *Global, s *session, repo *acquiregit.Repo, base, head, verifyPath string, rep impact.DiffReport) (report.Verdict, *report.PolicyResult, error) {
+// guardHead is the head revision guard reads: "" (the working tree) for the
+// default HEAD, so uncommitted edits are checked as before, and the named
+// revision otherwise, read from git rather than from the checkout.
+func guardHead(head string) string {
+	if head == "" || head == "HEAD" {
+		return ""
+	}
+	return head
+}
+
+// approximateImpact says why an impact report is approximate, or "" when the
+// index was built at one end of the analysed range.
+func approximateImpact(rep impact.DiffReport) string {
+	if rep.RevisionMatchesRange {
+		return ""
+	}
+	if rep.IndexedRevision == "" {
+		return "the index's build revision is unknown"
+	}
+	return "the index was built at " + rep.IndexedRevision + ", not at this change's base or head"
+}
+
+// prVerdict gathers policy, guard and verify and computes the verdict. Guard
+// reads head from git unless it is HEAD (see guardHead); downstream counts
+// the estate members a touched contract reaches. The guard findings are
+// returned so a caller that annotates them does not run guard again.
+func prVerdict(ctx context.Context, g *Global, s *session, repo *acquiregit.Repo, base, head, verifyPath string, rep impact.DiffReport, downstream int) (report.Verdict, *report.PolicyResult, []diffguard.Finding, error) {
 	root := g.Config().RepoRoot
 	cfg, err := loadReviewConfig(root)
 	if err != nil {
-		return report.Verdict{}, nil, err
+		return report.Verdict{}, nil, nil, err
 	}
-	in := report.VerdictInput{Config: cfg, ChangedFiles: rep.ChangedFiles}
+	in := report.VerdictInput{
+		Config: cfg, ChangedFiles: rep.ChangedFiles,
+		ApproximateImpact: approximateImpact(rep), DownstreamRepos: downstream,
+	}
 
 	var pol *report.PolicyResult
 	if !g.Config().Policy.Empty() {
 		res, err := evaluatePolicy(ctx, g, s, repo, base, head, &precomputed{diff: &rep, diffFloor: impact.DefaultMinConfidence})
 		if err != nil {
-			return report.Verdict{}, nil, fmt.Errorf("pr-impact: policy: %w", err)
+			return report.Verdict{}, nil, nil, fmt.Errorf("pr-impact: policy: %w", err)
 		}
 		pol = policyForPR(&res)
 		in.Policy = pol
 	}
 
-	gf, _, err := collectGuardFindings(ctx, g, base, 5)
+	gf, _, err := collectGuardFindings(ctx, g, base, guardHead(head), 5)
 	if err != nil {
-		return report.Verdict{}, nil, fmt.Errorf("pr-impact: %w", err)
+		return report.Verdict{}, nil, nil, fmt.Errorf("pr-impact: %w", err)
 	}
 	for _, f := range gf {
 		in.Guard = append(in.Guard, report.GuardFinding{RuleID: f.RuleID, Severity: f.Severity, Message: f.Message, Path: f.FilePath, Line: f.Line})
@@ -215,10 +244,10 @@ func prVerdict(ctx context.Context, g *Global, s *session, repo *acquiregit.Repo
 	if verifyPath != "" {
 		in.Verify = &report.VerifyInput{}
 		if err := readJSONFile(verifyPath, "disposition", in.Verify); err != nil {
-			return report.Verdict{}, nil, err
+			return report.Verdict{}, nil, nil, err
 		}
 	}
-	return report.ComputeVerdict(in), pol, nil
+	return report.ComputeVerdict(in), pol, gf, nil
 }
 
 // prDownstream reads the estate named by --members and lists the member

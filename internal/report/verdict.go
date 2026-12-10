@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/compat"
 )
 
 // Verdict values: the one-word answer a pull request gets.
@@ -92,6 +94,16 @@ type VerdictInput struct {
 	Verify       *VerifyInput
 	ChangedFiles []string
 	Config       ReviewConfig
+	// ApproximateImpact, when set, says why the impact is approximate (the
+	// index was built at neither end of the range). The change goes to
+	// REVIEW: the absence of findings rests on an index of other code.
+	ApproximateImpact string
+	// Compat is the compatibility verdict when compat ran; BREAKING and
+	// RISKY go to REVIEW. Empty means compat did not run.
+	Compat compat.Verdict
+	// DownstreamRepos counts the estate members that depend on a contract
+	// the change touches; any goes to REVIEW.
+	DownstreamRepos int
 }
 
 // ComputeVerdict decides BLOCK, REVIEW or APPROVE. A BLOCK reason always
@@ -145,6 +157,16 @@ func ComputeVerdict(in VerdictInput) Verdict {
 		}
 	}
 
+	if in.ApproximateImpact != "" {
+		review = append(review, "impact: approximate, "+in.ApproximateImpact)
+	}
+	if r := compatReason(in.Compat); r != "" {
+		review = append(review, r)
+	}
+	if in.DownstreamRepos > 0 {
+		review = append(review, fmt.Sprintf("downstream: %d repositor(ies) depend on a contract this change touches", in.DownstreamRepos))
+	}
+
 	if len(block) > 0 {
 		return Verdict{Verdict: VerdictBlock, Reasons: append(block, review...)}
 	}
@@ -162,6 +184,35 @@ func ComputeVerdict(in VerdictInput) Verdict {
 		reasons = append(reasons, "not checked: verify was not run")
 	}
 	return Verdict{Verdict: VerdictApprove, Reasons: reasons}
+}
+
+// compatReason is the REVIEW reason a compatibility verdict gives, or "".
+func compatReason(v compat.Verdict) string {
+	switch v {
+	case compat.Breaking, compat.Risky:
+		return "compat: " + string(v) + " change for the code that depends on it"
+	}
+	return ""
+}
+
+// ApplyCompat folds a compat report read beside a saved verdict into it: an
+// APPROVE next to a BREAKING or RISKY compat card becomes REVIEW, so the
+// comment never leads with APPROVE over a break. BLOCK and REVIEW keep their
+// word and gain the reason.
+func ApplyCompat(v Verdict, c *compat.Report) Verdict {
+	if c == nil {
+		return v
+	}
+	r := compatReason(c.Verdict)
+	if r == "" {
+		return v
+	}
+	out := Verdict{Verdict: v.Verdict, Reasons: append([]string{r}, v.Reasons...)}
+	if out.Verdict == VerdictApprove {
+		out.Verdict = VerdictReview
+		out.Reasons = []string{r}
+	}
+	return out
 }
 
 func boolInt(b bool) int {

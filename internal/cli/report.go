@@ -76,8 +76,8 @@ func (in *reportInputs) bind(cmd *cobra.Command, withChange bool) {
 
 func (in *reportInputs) load() (report.PRInput, error) {
 	var pr report.PRInput
-	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" && in.verifyPath == "" && in.hotspotsPath == "" && in.compatPath == "" {
-		return pr, errors.New("pass at least one of --impact, --verify, --hotspots, --compat, --blindspots, --arch")
+	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" && in.verifyPath == "" && in.hotspotsPath == "" && in.compatPath == "" && in.verdictPath == "" {
+		return pr, errors.New("pass at least one of --impact, --verify, --verdict, --hotspots, --compat, --blindspots, --arch")
 	}
 	if in.impactPath != "" {
 		// impact --json prints impact-summary/2 (seeds under files), --detail
@@ -119,6 +119,11 @@ func (in *reportInputs) load() (report.PRInput, error) {
 		if err := readJSONFile(in.compatPath, "verdict", pr.Compat); err != nil {
 			return pr, err
 		}
+	}
+	if pr.Verdict != nil && pr.Compat != nil {
+		// The saved verdict did not see compat: a break withholds APPROVE.
+		v := report.ApplyCompat(*pr.Verdict, pr.Compat)
+		pr.Verdict = &v
 	}
 	if in.missedPath != "" {
 		pr.Missed = &missed.Report{}

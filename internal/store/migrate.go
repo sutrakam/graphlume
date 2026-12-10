@@ -65,6 +65,23 @@ type Migration struct {
 	// migration cannot be undone (it dropped or rewrote data); MigrateDown
 	// refuses to cross such a migration. It is not part of Checksum.
 	DownSQL string
+	// DownLoses names what the down step drops that no re-index rebuilds,
+	// from a "-- loses: ..." line in the down step; "" when it loses only
+	// what indexing makes again.
+	DownLoses string
+}
+
+// downLossMarker opens the down-step comment line that names lost data.
+const downLossMarker = "-- loses:"
+
+// downLoses reads the "-- loses:" line of a down step.
+func downLoses(down string) string {
+	for _, line := range strings.Split(down, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), downLossMarker); ok {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
 }
 
 // LoadMigrations reads and orders the embedded migrations.
@@ -115,11 +132,12 @@ func LoadMigrations() ([]Migration, error) {
 		}
 		sum := sha256.Sum256(body)
 		out = append(out, Migration{
-			Version:  version,
-			Name:     name,
-			SQL:      string(body),
-			Checksum: hex.EncodeToString(sum[:]),
-			DownSQL:  downs[base],
+			Version:   version,
+			Name:      name,
+			SQL:       string(body),
+			Checksum:  hex.EncodeToString(sum[:]),
+			DownSQL:   downs[base],
+			DownLoses: downLoses(downs[base]),
 		})
 		delete(downs, base)
 	}
@@ -579,6 +597,28 @@ func MigrateDown(ctx context.Context, db *sql.DB, to int) (reverted []int, err e
 		reverted = append(reverted, m.Version)
 	}
 	return reverted, nil
+}
+
+// DownLosses lists, for MigrateDown to the same version, what each step back
+// drops that no re-index rebuilds, newest first, so a caller can say so
+// before anything is dropped.
+func DownLosses(ctx context.Context, db *sql.DB, to int) ([]string, error) {
+	found, err := SchemaVersion(ctx, writerOf(db))
+	if err != nil {
+		return nil, err
+	}
+	migrations, err := LoadMigrations()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for i := len(migrations) - 1; i >= 0; i-- {
+		m := migrations[i]
+		if m.Version > to && m.Version <= found && m.DownLoses != "" {
+			out = append(out, fmt.Sprintf("%04d_%s: %s", m.Version, m.Name, m.DownLoses))
+		}
+	}
+	return out, nil
 }
 
 func revertOne(ctx context.Context, w *sql.DB, m Migration) error {

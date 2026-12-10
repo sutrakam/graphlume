@@ -1,6 +1,9 @@
 package githubapp
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // maxAnnotations is how many annotations one check-run request may carry.
 const maxAnnotations = 50
@@ -57,7 +60,7 @@ func CheckRunFromVerdict(name, headSHA string, v Verdict, annotations []Annotati
 		b.WriteString("\n- " + r)
 	}
 	if len(annotations) > maxAnnotations {
-		b.WriteString("\n\n" + itoa(len(annotations)-maxAnnotations) + " more finding(s) are not annotated.")
+		b.WriteString("\n\n" + strconv.Itoa(len(annotations)-maxAnnotations) + " more finding(s) are not annotated.")
 		annotations = annotations[:maxAnnotations]
 	}
 	if details != "" {
@@ -78,15 +81,4 @@ func CheckRunFromVerdict(name, headSHA string, v Verdict, annotations []Annotati
 		Name: name, HeadSHA: headSHA, Status: "completed", Conclusion: conclusion,
 		Output: CheckRunOutput{Title: "GraphLume: " + v.Verdict, Summary: b.String(), Annotations: annotations},
 	}
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var d []byte
-	for ; n > 0; n /= 10 {
-		d = append([]byte{byte('0' + n%10)}, d...)
-	}
-	return string(d)
 }

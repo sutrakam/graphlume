@@ -80,13 +80,14 @@ func (s *Server) pdgFunction(ctx context.Context, req *sdk.CallToolRequest, args
 		return nil, nil, res, err
 	}
 	if !ok {
-		resp.Summary = "The index holds no text for this file (skipped as too large or binary, or redacted), so its graph cannot be built."
+		resp.Reliability = &Reliability{Level: ReliabilityNone,
+			Lead: "The index holds no text for this file (skipped as too large or binary, or redacted), so its graph cannot be built."}
 		return nil, resp, nil, nil
 	}
 	file, err := pdg.Analyze(ctx, f.Language, []byte(text), pdg.Options{Budget: rec.Budget})
 	if err != nil {
 		if errors.Is(err, pdg.ErrTooLarge) {
-			resp.Summary = "The file is too large to analyse, so no graph is built for it."
+			resp.Reliability = &Reliability{Level: ReliabilityNone, Lead: "The file is too large to analyse, so no graph is built for it."}
 			return nil, resp, nil, nil
 		}
 		res, _, err := failFrom(err, "%s: %v", action, err)
@@ -98,7 +99,8 @@ func (s *Server) pdgFunction(ctx context.Context, req *sdk.CallToolRequest, args
 		return nil, resp, nil, nil
 	}
 	if fn.Skipped {
-		resp.Summary = fmt.Sprintf("UNKNOWN: the function holding line %d is past the per-function budget and was skipped whole (%s); no partial graph is answered.", args.Line, pdg.SkippedMark)
+		resp.Reliability = &Reliability{Level: ReliabilityNone,
+			Lead: fmt.Sprintf("The function holding line %d is past the per-function budget and was skipped whole (%s); no partial graph is answered.", args.Line, pdg.SkippedMark)}
 		resp.Items = append(resp.Items, Item{Kind: pdg.SkippedMark, Name: fn.Name, Path: p, Line: fn.Line, Why: fn.SkipReason})
 		return nil, resp, nil, nil
 	}

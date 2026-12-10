@@ -352,14 +352,9 @@ func admitLegacyIndex(ctx stdctx.Context, path string) error {
 // dated name beside it and returns that name. Older set-aside copies are
 // pruned (pruneSetAside): the newest, this one, is kept for a week.
 func setAsideForeignIndex(path string) (string, error) {
-	aside := path + ".untrusted-" + time.Now().UTC().Format(setAsideStamp)
-	if err := os.Rename(path, aside); err != nil {
+	aside, err := store.SetAside(path, "untrusted", time.Now())
+	if err != nil {
 		return "", fmt.Errorf("set the untrusted index aside: %w", err)
-	}
-	for _, ext := range []string{"-wal", "-shm"} {
-		if _, err := os.Lstat(path + ext); err == nil {
-			_ = os.Rename(path+ext, aside+ext)
-		}
 	}
 	pruneSetAside(path, time.Now())
 	return aside, nil

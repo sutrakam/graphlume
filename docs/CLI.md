@@ -347,6 +347,7 @@ indexes and resolves the project so it is queryable at once.
 | `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients |
 | `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full`; any other name is refused with `invalid_argument` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
+| `--skills` | also install the GraphLume agent skills (explore, impact, refactor, debug, pr-review) into `.claude/skills`, `.cursor/rules` and `.factory/skills` |
 | `--session-hook` | also add a Claude Code SessionStart hook to `.claude/settings.json` (after a compaction it also prints a capsule of at most 1.5 KB: changed symbols, exact callers at risk, tests to run first; it reads the index, never indexes, and gives up after 2 seconds); `doctor --claude` checks it and `clean --agents` takes it out |
 | `-y`, `--yes` | accepted so scripts can pass the same flag to every command; `setup` never prompts |
 | `--no-index` | skip the first index and resolve |
@@ -2910,6 +2911,8 @@ git could not be run. The goal takes at most an eighth of the budget.
 | `--base <rev>` | revision to diff against (default: the one the index was built at, else `HEAD`); a revision git cannot resolve is refused, exit 1 |
 | `--budget N` | estimated token budget for the text (bytes/4), 100 to 20000 (default 1500); any other value is refused, exit 1 |
 | `--goal <text>` | a goal line for the capsule's header |
+| `--from-pr <n>` | render a task brief from a pull request number, or `diff` for the working tree, instead of the capsule |
+| `--client <name>` | brief format with `--from-pr`: `claude-code` (default), `cursor` or `codex` |
 
 `--json` carries the complete lists under `handoff`; the text is cut to the
 budget and says how many entries each section left out.
@@ -3784,6 +3787,8 @@ the impact as GitHub-ready Markdown, or JSON with `--json`.
 | `--head <rev>` | head revision (default `HEAD`) |
 | `--out <file>` | write the Markdown to a file instead of standard output |
 | `--verify <file>` | output of `graphlume --json verify`, read by the verdict |
+| `--members <file>` | estate file: lists the member repositories whose contracts (routes, shared tables) this change touches, with owners from their CODEOWNERS; any such repository sends the verdict to `REVIEW` |
+| `--as <name>` | this repository's name in the estate file (default: the root directory's name) |
 
 The output starts with an overall verdict, `BLOCK`, `REVIEW` or `APPROVE`,
 with its reasons, computed from `policy`, `guard` and the verify findings.
@@ -3791,13 +3796,38 @@ with its reasons, computed from `policy`, `guard` and the verify findings.
 and tests is `APPROVE` ("no code impact"). The thresholds are in
 `.graphlume/review.yml`: `block_on_policy_errors` (true), `block_on_guard`
 (true), `block_verify_facts` (1; 0 turns it off), `review_verify_leads` (1; 0
-turns it off) and `review_on_warnings` (true). `report pr --verdict <file>`
+turns it off) and `review_on_warnings` (true). An impact the index cannot
+place at either end of the range (it was built at another commit) is
+approximate and goes to `REVIEW`, never `APPROVE`. With no `--head`, guard
+reads the working tree; with one, it reads that commit's files from git, as the
+GitHub App does for a pull request's head. `report pr --verdict <file>`
 shows the verdict in the pull-request comment; the Action's `verdict` output
 and its last step fail the job on `BLOCK`.
 
 The risk level is `low`, `moderate`, `high` or `unknown`, and `none` when the
 range changes no file: there is nothing to be at risk, which is a different
 answer from a low score. `ci check` and `report pr` say the same.
+
+### `affected`
+
+**Answers:** which workspace members does a range of commits put at risk? It
+finds the changed symbols of the range, the workspace member each one lives in
+(Go modules, npm/pnpm/yarn workspaces, Maven/Gradle modules, Cargo crates),
+and every member that depends on one of those, directly or through others.
+Each member carries the reason it is listed and its tier: the weakest edge on
+the strongest path from a changed member. A member with a dependency the
+manifests do not resolve is listed at the low tier whenever something outside
+it changed, because the change cannot be proven not to reach it.
+
+| Flag | Effect |
+|---|---|
+| `--base <rev>` | the revision to compare from (required) |
+| `--head <rev>` | the revision to compare to (default `HEAD`) |
+
+```
+graphlume affected --base origin/main
+graphlume affected --base HEAD~3 --json
+```
 
 ### `who`
 
@@ -3864,6 +3894,8 @@ the same checks. A range that changes no file has risk level `none`.
 | `--impact FILE` | output of `graphlume --json impact` |
 | `--verify FILE` | output of `graphlume --json verify` |
 | `--hotspots FILE` | output of `graphlume --json hotspots` |
+| `--verdict FILE` | output of `graphlume --json pr-impact`; its verdict leads the comment, and it is an input on its own |
+| `--compat FILE` | output of `graphlume --json compat`; a `BREAKING` or `RISKY` result turns a saved `APPROVE` verdict into `REVIEW` |
 | `--arch FILE` | output of `graphlume --json arch` |
 | `--blindspots FILE` | output of `graphlume --json blindspots` |
 | `--max-rows N` | rows per table before the rest are counted (default 20) |

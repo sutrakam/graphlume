@@ -2,13 +2,13 @@ package report
 
 import (
 	"fmt"
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
+	"github.com/satyendrakumarsingh/graphlume/internal/compat"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 

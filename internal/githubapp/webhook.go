@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -51,6 +52,64 @@ type Receiver struct {
 	// Spawn runs a job off the request, since GitHub expects an answer within
 	// ten seconds and an analysis takes longer. Nil: a goroutine.
 	Spawn func(job func())
+
+	// The queue: one worker per repository runs its analyses one at a time
+	// (each fetches into the same served clone), and a delivery for a pull
+	// request that is still waiting replaces the waiting one, so a burst of
+	// pushes is analysed once, at the newest head.
+	mu      sync.Mutex
+	pending map[string]map[int]PullRequest
+	busy    map[string]bool
+}
+
+// enqueue queues pr behind its repository's running analysis, replacing a
+// queued one for the same pull request, and starts the repository's worker
+// when none runs.
+func (rc *Receiver) enqueue(pr PullRequest) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if rc.pending == nil {
+		rc.pending, rc.busy = map[string]map[int]PullRequest{}, map[string]bool{}
+	}
+	if rc.pending[pr.Repo] == nil {
+		rc.pending[pr.Repo] = map[int]PullRequest{}
+	}
+	rc.pending[pr.Repo][pr.Number] = pr
+	if rc.busy[pr.Repo] {
+		return
+	}
+	rc.busy[pr.Repo] = true
+	spawn := rc.Spawn
+	if spawn == nil {
+		spawn = func(job func()) { go job() }
+	}
+	spawn(func() { rc.drain(pr.Repo) })
+}
+
+// drain runs repo's queued analyses one at a time until none is left.
+func (rc *Receiver) drain(repo string) {
+	for {
+		rc.mu.Lock()
+		var next PullRequest
+		found := false
+		for n, pr := range rc.pending[repo] {
+			next, found = pr, true
+			delete(rc.pending[repo], n)
+			break
+		}
+		if !found {
+			delete(rc.pending, repo)
+			rc.busy[repo] = false
+			rc.mu.Unlock()
+			return
+		}
+		rc.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), analyzeTimeout)
+		if err := rc.Report(ctx, next); err != nil && rc.Logf != nil {
+			rc.Logf("github app: %s#%d: %v", next.Repo, next.Number, err)
+		}
+		cancel()
+	}
 }
 
 // Valid reports whether signature ("sha256=<hex>") is the HMAC-SHA256 of body
@@ -134,17 +193,7 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "incomplete pull_request event", http.StatusBadRequest)
 		return
 	}
-	spawn := rc.Spawn
-	if spawn == nil {
-		spawn = func(job func()) { go job() }
-	}
-	spawn(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), analyzeTimeout)
-		defer cancel()
-		if err := rc.Report(ctx, pr); err != nil && rc.Logf != nil {
-			rc.Logf("github app: %s#%d: %v", pr.Repo, pr.Number, err)
-		}
-	})
+	rc.enqueue(pr)
 	w.WriteHeader(http.StatusAccepted)
 }
 

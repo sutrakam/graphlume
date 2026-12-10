@@ -2817,6 +2817,13 @@ docs/compatibility.md for which builds read which schema versions.`,
 			}
 			if down {
 				to, _ := cmd.Flags().GetInt("to")
+				losses, err := store.DownLosses(ctx, db.DB, to)
+				if err != nil {
+					return fmt.Errorf("step schema back: %w", err)
+				}
+				for _, l := range losses {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: stepping back drops data a re-index does not rebuild: %s\n", l)
+				}
 				reverted, err := store.MigrateDown(ctx, db.DB, to)
 				if err != nil {
 					return fmt.Errorf("step schema back: %w", err)

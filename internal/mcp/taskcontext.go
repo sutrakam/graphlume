@@ -3,6 +3,8 @@ package mcp
 import (
 	stdctx "context"
 	"fmt"
+	"hash/fnv"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -114,7 +116,8 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// Validated here as well as in the assembler, so the cache key below
 	// holds what is searched, in one order, however the caller wrote it.
 	expand, _ := devctx.ValidateExpand(args.Task, args.Expand)
-	req := devctx.Request{Task: args.Task, Semantic: s.deps.PackSemantic, Expand: args.Expand, Seeds: seedIDs}
+	req := devctx.Request{Task: args.Task, Semantic: s.deps.PackSemantic, Expand: args.Expand, Seeds: seedIDs,
+		Observed: s.observed(ctx, runID)}
 	// Only a pack that fuses seed candidates weighs the working diff, so
 	// only one that can (semantic hits or expand terms) reads it.
 	if req.Semantic != nil || len(expand) > 0 {
@@ -133,7 +136,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// so an incremental re-index is never answered from memory.
 	key := ""
 	if fp, ferr := s.deps.Registry.CatalogueFingerprint(ctx, runID); ferr == nil {
-		key = fmt.Sprintf("%d|%v|%q|%+v|semantic=%t|expand=%q|diff=%v|seeds=%v", runID, fp, args.Task, req.Budget, req.Semantic != nil, expand, req.WorkingDiff, seedIDs)
+		key = fmt.Sprintf("%d|%v|%q|%+v|semantic=%t|expand=%q|diff=%v|seeds=%v|observed=%s", runID, fp, args.Task, req.Budget, req.Semantic != nil, expand, req.WorkingDiff, seedIDs, observedKey(req.Observed))
 	}
 	pack, err := s.packs.get(key, func() (devctx.Pack, error) {
 		return s.assembler.Assemble(ctx, s.deps.Registry, s.deps.Graph, runID, req)
@@ -483,4 +486,31 @@ func (s *Server) resolveContextSeeds(ctx stdctx.Context, call *sdk.CallToolReque
 		ids = append(ids, sel.Target.ID)
 	}
 	return ids, nil, nil
+}
+
+// observed is the observed-profile hotness context packs rank by, the same
+// the CLI's context reads, so one question gets one pack over either.
+func (s *Server) observed(ctx stdctx.Context, runID int64) map[int64]float64 {
+	if s.deps.Observed == nil {
+		return nil
+	}
+	return s.deps.Observed(ctx, runID)
+}
+
+// observedKey fingerprints a hotness map for the pack cache key, so a
+// profile imported between two calls is not answered from memory.
+func observedKey(h map[int64]float64) string {
+	if len(h) == 0 {
+		return ""
+	}
+	ids := make([]int64, 0, len(h))
+	for id := range h {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	f := fnv.New64a()
+	for _, id := range ids {
+		fmt.Fprintf(f, "%d=%g;", id, h[id])
+	}
+	return strconv.FormatUint(f.Sum64(), 16)
 }

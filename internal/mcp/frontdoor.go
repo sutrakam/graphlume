@@ -97,7 +97,7 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 				"safe_delete (remove a symbol nothing depends on), edit_symbol (replace a body, refused if the result does not parse) " +
 				"or batch_edit (several such edits, all or none). Writes to disk unless dry_run is true; the index " +
 				"catches up with the edit before the next answer. annotate stores a summary or remark you wrote about a symbol " +
-				"(content, kind, model); it changes no file, and answers show it labelled llm, never as a proved fact.",
+				"(content, kind, model); it changes no file, and the symbol answer shows it labelled llm, never as a proved fact.",
 		}, s.graphlumeEdit)
 	}
 }

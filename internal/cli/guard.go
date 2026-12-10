@@ -66,7 +66,7 @@ Exits 2 if any blocking finding is detected.`,
 				return fmt.Errorf("--format %q: want text, json, or sarif", format)
 			}
 
-			findings, checked, err := collectGuardFindings(ctx, g, base, threshold)
+			findings, checked, err := collectGuardFindings(ctx, g, base, "", threshold)
 			if err != nil {
 				return err
 			}
@@ -233,14 +233,22 @@ func checkIndexBlastRadius(ctx context.Context, dbPath string, modifiedFiles map
 // collectGuardFindings runs the structural checks over every changed file
 // against base and returns the findings and the number of files checked. It
 // is shared by `guard diff` and `pr-impact`, so the verdict reads the same
-// findings the guard command prints.
-func collectGuardFindings(ctx context.Context, g *Global, base string, threshold int) ([]diffguard.Finding, int, error) {
+// findings the guard command prints. head "" checks the working tree; a
+// revision checks that commit's blobs, so a pull request fetched into a ref
+// is checked as committed, whatever the checkout holds.
+func collectGuardFindings(ctx context.Context, g *Global, base, head string, threshold int) ([]diffguard.Finding, int, error) {
 	cfg := g.Config()
 	root := cfg.RepoRoot
 	if root == "" {
 		root = "."
 	}
-	entries, err := acquiregit.ChangedPaths(ctx, root, base)
+	var entries []acquiregit.StatusEntry
+	var err error
+	if head == "" {
+		entries, err = acquiregit.ChangedPaths(ctx, root, base)
+	} else {
+		entries, err = acquiregit.ChangedPathsBetween(ctx, root, base, head)
+	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("guard diff: %w", err)
 	}
@@ -268,10 +276,22 @@ func collectGuardFindings(ctx context.Context, g *Global, base string, threshold
 	}
 	defer func() { _ = rootDir.Close() }()
 
+	var headBlobs map[string][]byte
+	if head != "" {
+		if headBlobs, err = acquiregit.BlobsAt(ctx, root, head, paths); err != nil {
+			return nil, 0, fmt.Errorf("guard diff: read %s: %w", head, err)
+		}
+	}
+
 	var findings []diffguard.Finding
 	for _, p := range paths {
-		headBytes, err := rootDir.ReadFile(filepath.FromSlash(p))
-		if err != nil {
+		var headBytes []byte
+		if head != "" {
+			var ok bool
+			if headBytes, ok = headBlobs[p]; !ok {
+				continue
+			}
+		} else if headBytes, err = rootDir.ReadFile(filepath.FromSlash(p)); err != nil {
 			continue
 		}
 		baseBytes := baseBlobs[p]

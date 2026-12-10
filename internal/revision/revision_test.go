@@ -207,8 +207,8 @@ func TestAtRevisionCleansUp(t *testing.T) {
 	if err := ix.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	if left, _ := os.ReadDir(tmp); len(left) != 0 {
-		t.Errorf("Close left %d entries in the temporary directory", len(left))
+	if left := buildDirs(t, tmp); len(left) != 0 {
+		t.Errorf("Close left %v in the temporary directory", left)
 	}
 
 	failing := func(context.Context, string) (string, error) { return "", errors.New("parser exploded") }
@@ -218,7 +218,26 @@ func TestAtRevisionCleansUp(t *testing.T) {
 	if wt := git(t, root, "worktree", "list", "--porcelain"); strings.Count(wt, "worktree ") != 1 {
 		t.Errorf("a failed build left a worktree registered:\n%s", wt)
 	}
-	if left, _ := os.ReadDir(tmp); len(left) != 0 {
-		t.Errorf("a failed build left %d entries in the temporary directory", len(left))
+	if left := buildDirs(t, tmp); len(left) != 0 {
+		t.Errorf("a failed build left %v in the temporary directory", left)
 	}
+}
+
+// buildDirs lists the --at build directories under tmp. The janitor's
+// per-user owners directory beside them is shared by every claimed temporary
+// directory and is not a build's to remove.
+func buildDirs(t *testing.T, tmp string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "graphlume-owners-") {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	return out
 }

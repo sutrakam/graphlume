@@ -7,11 +7,12 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
-// setAsideStamp is the UTC time in the name of an index init or the trust
-// check moved aside: index.db.damaged-20261210T120000Z.
-const setAsideStamp = "20060102T150405Z"
+// setAsideStamp is the stamp store.SetAside names a set-aside copy with.
+const setAsideStamp = store.SetAsideStamp
 
 // setAsideKeep is how long the newest set-aside copy is kept. Each can be as
 // large as the index, so older ones are deleted rather than left to pile up.

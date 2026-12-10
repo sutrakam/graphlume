@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -19,8 +20,26 @@ import (
 // part way built.
 const RebuildingFile = "index-rebuilding.status"
 
-// setAsideStamp is the UTC time in the name of a set-aside index.
-const setAsideStamp = "20060102T150405Z"
+// SetAsideStamp is the UTC time in the name of a set-aside index:
+// index.db.damaged-20261210T120000Z.
+const SetAsideStamp = "20060102T150405Z"
+
+// SetAside moves the index at path, with its -wal and -shm files, to
+// <path>.<kind>-<stamp> beside it and returns that name. Nothing is deleted.
+// It is the one set-aside every caller (the open check, init, the trust
+// check) uses, so their copies are named alike and pruned alike.
+func SetAside(path, kind string, now time.Time) (string, error) {
+	backup := path + "." + kind + "-" + now.UTC().Format(SetAsideStamp)
+	if err := os.Rename(path, backup); err != nil {
+		return "", err
+	}
+	for _, ext := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(path + ext); err == nil {
+			_ = os.Rename(path+ext, backup+ext)
+		}
+	}
+	return backup, nil
+}
 
 var sqliteHeader = []byte("SQLite format 3\x00")
 
@@ -76,19 +95,61 @@ func CheckIndexFile(ctx context.Context, path string, now time.Time) (Verdict, s
 	if isForeignSQLite(ctx, path) {
 		return IndexForeign, "", nil
 	}
-	backup := path + ".damaged-" + now.UTC().Format(setAsideStamp)
-	if err := os.Rename(path, backup); err != nil {
+	backup, err := SetAside(path, "damaged", now)
+	if err != nil {
 		return IndexAbsent, "", fmt.Errorf("move the damaged index aside: %w", err)
-	}
-	for _, ext := range []string{"-wal", "-shm"} {
-		if _, err := os.Stat(path + ext); err == nil {
-			_ = os.Rename(path+ext, backup+ext)
-		}
 	}
 	body := fmt.Sprintf("timestamp=%s\nbackup=%s\ndetail=%s\n", now.UTC().Format(time.RFC3339),
 		filepath.Base(backup), strings.ReplaceAll(detail, "\n", " "))
 	_ = os.WriteFile(filepath.Join(filepath.Dir(path), RebuildingFile), []byte(body), 0o600)
 	return IndexSetAside, backup, nil
+}
+
+// HeaderSuspect is an O(1) look at the index file: its SQLite header, page
+// size and length. It says whether the file is suspect, and why, so a caller
+// on a hot path (a server starting) runs the full quick check (O(index size))
+// at once only when this finds something, and otherwise later or not at all.
+// A file it passes may still hold a damaged page; one it flags may still be
+// sound (a crash left a journal to replay), which the quick check decides.
+func HeaderSuspect(path string) (bool, string) {
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return true, err.Error()
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return true, err.Error()
+	}
+	head := make([]byte, 100)
+	if _, err := io.ReadFull(f, head); err != nil {
+		return true, "the file is shorter than a SQLite header"
+	}
+	if !bytes.Equal(head[:len(sqliteHeader)], sqliteHeader) {
+		return true, "the file does not start with a SQLite header"
+	}
+	pageSize := int64(binary.BigEndian.Uint16(head[16:18]))
+	if pageSize == 1 {
+		pageSize = 65536
+	}
+	if pageSize < 512 || pageSize > 65536 || pageSize&(pageSize-1) != 0 {
+		return true, fmt.Sprintf("the header names an invalid page size %d", pageSize)
+	}
+	size := fi.Size()
+	if size%pageSize != 0 {
+		return true, fmt.Sprintf("the file's %d bytes are not a whole number of %d-byte pages", size, pageSize)
+	}
+	pages := int64(binary.BigEndian.Uint32(head[28:32]))
+	counter, validFor := binary.BigEndian.Uint32(head[24:28]), binary.BigEndian.Uint32(head[92:96])
+	if pages > 0 && counter == validFor && !nonEmptyFile(path+"-wal") && pages*pageSize != size {
+		return true, fmt.Sprintf("the header counts %d pages, the file holds %d", pages, size/pageSize)
+	}
+	return false, ""
+}
+
+func nonEmptyFile(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Size() > 0
 }
 
 // quickCheckFile returns "" when the file reads and passes quick_check, and

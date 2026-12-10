@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
+	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -124,7 +125,10 @@ func resolve(ctx context.Context, root, rev string) (string, error) {
 // build checks commit out into a temporary worktree, indexes it with
 // opt.Build, moves the index out and removes the worktree, whatever happened.
 func (ix *Index) build(ctx context.Context, root string, opt Options) (err error) {
-	dir, err := os.MkdirTemp(opt.TempDir, "graphlume-at-"+short(ix.Commit)+"-")
+	// Claimed for this process, so a janitor sweep (init, index, watch)
+	// removes it, and the worktree registration it left, only once this
+	// process is gone: a killed build does not leak a full index.
+	dir, _, err := janitor.MkdirTemp(opt.TempDir, "graphlume-at-"+short(ix.Commit)+"-")
 	if err != nil {
 		return fmt.Errorf("make a temporary directory for %s: %w", short(ix.Commit), err)
 	}

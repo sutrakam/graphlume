@@ -8,6 +8,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/compat"
 	"github.com/satyendrakumarsingh/graphlume/internal/diffgraph"
 	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 	"github.com/satyendrakumarsingh/graphlume/internal/snapcompare"
@@ -35,7 +36,8 @@ func (s *Server) compareAnswer(ctx context.Context, req *sdk.CallToolRequest, ba
 		// Not a failure: the two commits were never indexed here. Say so
 		// instead of answering "nothing changed".
 		return s.reply(ctx, req, &Response{
-			Summary: fmt.Sprintf("Cannot compare %s and %s: the shared store holds no index for one of them.", base, head),
+			Reliability: &Reliability{Level: ReliabilityNone,
+				Lead: fmt.Sprintf("Cannot compare %s and %s: the shared store holds no index for one of them.", base, head)},
 			Notes: []string{"Index each commit first ('graphlume index' at that commit commits its index to the shared store). " +
 				"This is not evidence that nothing changed."},
 		})
@@ -97,7 +99,8 @@ func (s *Server) compatAnswer(ctx context.Context, req *sdk.CallToolRequest, bas
 	rep, err := snapcompare.Contracts(ctx, snapcompare.StoreFinder(root), base, head)
 	if errors.Is(err, sharedstore.ErrNoSnapshot) || errors.Is(err, sharedstore.ErrNoStore) {
 		return s.reply(ctx, req, &Response{
-			Summary: fmt.Sprintf("Cannot classify %s..%s: the shared store holds no index for one of them.", base, head),
+			Reliability: &Reliability{Level: ReliabilityNone,
+				Lead: fmt.Sprintf("Cannot classify %s..%s: the shared store holds no index for one of them.", base, head)},
 			Notes: []string{"Index each commit first ('graphlume index' at that commit commits its index to the shared store). " +
 				"This is not evidence that the change is compatible."},
 		})
@@ -105,8 +108,25 @@ func (s *Server) compatAnswer(ctx context.Context, req *sdk.CallToolRequest, bas
 	if err != nil {
 		return failFrom(err, "compat %s..%s failed: %v", base, head, err)
 	}
-	resp := &Response{Summary: fmt.Sprintf("%s between %s and %s: %d breaking, %d risky, %d safe.",
-		rep.Verdict, base, head, rep.Breaking, rep.Risky, rep.Safe)}
+	return s.reply(ctx, req, compatResponse(rep, base, head))
+}
+
+// compatIndexOnlyLead is why an index-only compat answer is INCOMPLETE: the
+// protobuf and SQL schema rules read file text an index does not keep.
+const compatIndexOnlyLead = "the protobuf and SQL schema rules did not run, because they read file text an index does not keep"
+
+// compatResponse frames a compat report read from two indexes. A break or a
+// risk it found is named; the absence of one is not called SAFE, since the
+// rules for protobuf and SQL schemas never ran.
+func compatResponse(rep compat.Report, base, head string) *Response {
+	resp := &Response{Reliability: &Reliability{Level: ReliabilityIncomplete, Lead: compatIndexOnlyLead}}
+	if rep.Verdict == compat.Safe || rep.Verdict == "" {
+		resp.Summary = fmt.Sprintf("No breaking or risky change to routes or signatures between %s and %s (%d compatible). "+
+			"Run 'graphlume compat --base %s' for the protobuf and SQL schema rules.", base, head, rep.Safe, base)
+	} else {
+		resp.Summary = fmt.Sprintf("%s between %s and %s: %d breaking, %d risky, %d safe.",
+			rep.Verdict, base, head, rep.Breaking, rep.Risky, rep.Safe)
+	}
 	for _, c := range rep.Changes {
 		why := fmt.Sprintf("%s: %s", c.Verdict, c.Message)
 		if len(c.Readers) > 0 {
@@ -115,5 +135,5 @@ func (s *Server) compatAnswer(ctx context.Context, req *sdk.CallToolRequest, bas
 		resp.Items = append(resp.Items, Item{Kind: string(c.Verdict), Name: c.Subject, Path: c.Path, Why: why})
 	}
 	resp.Notes = append(resp.Notes, rep.Notes...)
-	return s.reply(ctx, req, resp)
+	return resp
 }

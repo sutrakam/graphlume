@@ -123,7 +123,7 @@ func TestShapeCheckUnknownLeadsAnswer(t *testing.T) {
 	}
 	fs := newFullServer(t, seed, withProfile(config.MCPCompact))
 	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "shape_check", "name": "GET /users"}))
-	if !strings.Contains(text, "\nUNKNOWN: ") {
+	if !strings.HasPrefix(firstLine(text), "UNKNOWN — ") {
 		t.Errorf("an unchecked answer must start with UNKNOWN:\n%s", text)
 	}
 }

@@ -63,6 +63,41 @@ func (s *Server) annotateSymbol(ctx context.Context, req *sdk.CallToolRequest, a
 		IndexStatus:   sel.Status,
 		Summary: fmt.Sprintf("Stored a %s for %s (%s), provenance %s.",
 			n.Kind, sel.Target.Name, sel.Target.Kind, registry.LLMProvenance),
-		Notes: []string{"The note is model-written. Answers show it labelled llm; it is not an edge and the index did not prove it."},
+		Notes: []string{"The note is model-written. The symbol answer shows it labelled llm; it is not an edge and the index did not prove it. It follows the symbol across re-indexes of this index, but not across a rebuild of a damaged index that was set aside."},
 	})
+}
+
+// maxLLMNoteSymbols bounds how many shown definitions have their model-written
+// notes looked up in one answer.
+const maxLLMNoteSymbols = 5
+
+// llmNotes are the notes annotate stored for the first shown definitions,
+// each labelled with its provenance: a model wrote it, the index did not
+// prove it. A note follows a symbol's stable key, so it survives a re-index
+// of the same index file; a damaged index that is set aside takes its notes
+// with it.
+func (s *Server) llmNotes(ctx context.Context, runID int64, syms []registry.SymbolHit) []string {
+	var out []string
+	for i, sym := range syms {
+		if i == maxLLMNoteSymbols {
+			break
+		}
+		key, err := s.deps.Registry.SymbolStableKey(ctx, runID, sym.ID)
+		if err != nil || key == "" {
+			continue
+		}
+		notes, err := s.deps.Registry.LLMNotesFor(ctx, key)
+		if err != nil {
+			continue
+		}
+		for _, n := range notes {
+			by := ""
+			if n.Model != "" {
+				by = ", written by " + n.Model
+			}
+			out = append(out, fmt.Sprintf("[%s %s of %s%s; not proved by the index] %s",
+				registry.LLMProvenance, n.Kind, sym.Name, by, n.Text))
+		}
+	}
+	return out
 }
