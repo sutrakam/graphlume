@@ -286,6 +286,11 @@ type Symbol struct {
 	// all it can say. Bit 16 of symbols.flags.
 	Singleton bool `json:"singleton,omitempty"`
 
+	// Fixture is true for a Python function decorated `@pytest.fixture` (or
+	// `@fixture`, `@pytest_asyncio.fixture`): the definition a test function's
+	// parameter of the same name is bound to. Bit 32 of symbols.flags.
+	Fixture bool `json:"fixture,omitempty"`
+
 	// Conditional is true for a definition that exists in some builds and not
 	// in others. Rust: under a `#[cfg(...)]` attribute, on itself or on an
 	// item that encloses it. C and C++: a function definition written inside a
@@ -510,6 +515,8 @@ const (
 	SymbolFlagRefImpl = 8
 	// SymbolFlagSingleton: a Ruby method defined on the class or module itself.
 	SymbolFlagSingleton = 16
+	// SymbolFlagFixture: a Python function decorated `@pytest.fixture`.
+	SymbolFlagFixture = 32
 )
 
 // Flags is the symbol's bit set as the index stores it.
@@ -529,6 +536,9 @@ func (s Symbol) Flags() int {
 	}
 	if s.Singleton {
 		f |= SymbolFlagSingleton
+	}
+	if s.Fixture {
+		f |= SymbolFlagFixture
 	}
 	return f
 }

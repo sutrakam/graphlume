@@ -674,6 +674,21 @@ func (r *Resolver) ResolveFile(
 		// tried, and what they cost.
 		cands := symbols[ref.Name]
 
+		// A test function's parameter names the fixture it asks for: no call
+		// exists, and none of the rules below apply (pytestfixture.go).
+		if isFixtureUse(ref.Kind) {
+			d := resolveFixture(fr, ref, cands)
+			switch {
+			case d.verdict == verdictBound && d.best.confidence.AtLeast(r.opts.MinConfidence):
+				bind(ref, d.best)
+			case d.verdict == verdictAmbiguous:
+				ambiguous(ref)
+			default:
+				unresolved(ref, false)
+			}
+			return
+		}
+
 		// A use of a name the file imported under another name is bound through
 		// that import and by no other rule. See renamed.go.
 		if d, handled := r.viaRenamedImport(spec, fr, imports, ref, symbols); handled {
