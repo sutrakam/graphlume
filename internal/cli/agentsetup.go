@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -292,6 +293,13 @@ func runAgentGuidance(cmd *cobra.Command, g *Global) error {
 	// Markdown file, and anything that is not the block itself becomes litter
 	// in someone's CLAUDE.md.
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s", agentGuidance)
+	// The SessionStart hook runs this with the event on standard input. After
+	// a compaction the agent has lost what it changed, so a bounded capsule
+	// follows the guidance; any other start prints the guidance alone.
+	start := time.Now()
+	if sessionStartSource(cmd.InOrStdin(), capsuleDeadline) == "compact" {
+		_, _ = fmt.Fprint(cmd.OutOrStdout(), compactCapsule(cmd.Context(), g, capsuleDeadline-time.Since(start)))
+	}
 	return nil
 }
 

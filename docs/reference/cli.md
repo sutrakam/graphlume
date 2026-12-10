@@ -346,7 +346,7 @@ indexes and resolves the project so it is queryable at once.
 | `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients |
 | `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full`; any other name is refused with `invalid_argument` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
-| `--session-hook` | also add a Claude Code SessionStart hook to `.claude/settings.json`; `doctor --claude` checks it and `clean --agents` takes it out |
+| `--session-hook` | also add a Claude Code SessionStart hook to `.claude/settings.json` (after a compaction it also prints a capsule of at most 1.5 KB: changed symbols, exact callers at risk, tests to run first; it reads the index, never indexes, and gives up after 2 seconds); `doctor --claude` checks it and `clean --agents` takes it out |
 | `-y`, `--yes` | accepted so scripts can pass the same flag to every command; `setup` never prompts |
 | `--no-index` | skip the first index and resolve |
 | `--no-rules` | do not write the guidance files |
