@@ -269,6 +269,15 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	resp.Notes = append(resp.Notes, pack.Notes...)
 	applySiblingAdvisory(resp, siblings(), focus)
 
+	// Exact only when every call of the names the pack cites was attributed.
+	var citedNames []string
+	for _, it := range pack.Items {
+		if it.Kind == "function" || it.Kind == "method" {
+			citedNames = append(citedNames, it.Name)
+		}
+	}
+	s.setEpistemic(ctx, resp, runID, citedNames)
+
 	// The pack is found by walking the graph, so it is as complete as the
 	// graph is. Judged over the run, since a task is not about one symbol.
 	cov := s.coverageFor(ctx, runID, "", "", capability.TargetBinding{}, aboutContext)

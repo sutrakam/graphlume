@@ -162,6 +162,14 @@ type Response struct {
 	// no such claim.
 	Basis Basis `json:"basis,omitempty"`
 
+	// Epistemic says how far an answer about a symbol can be trusted to be
+	// complete, on impact and context: "exact" when every call of the names the
+	// answer is about was attributed to a definition, "lower-bound" when some
+	// were not and the answer may be missing callers. Causes lists why, one
+	// line each. Both are omitted where no such claim is made.
+	Epistemic string   `json:"epistemic,omitempty"`
+	Causes    []string `json:"causes,omitempty"`
+
 	// SessionStats is the usage report of stats, and is present
 	// only on that tool's response. It mixes counted figures (calls, bytes)
 	// with estimated ones (tokens), which one Basis label cannot describe, so

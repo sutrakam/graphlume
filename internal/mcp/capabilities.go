@@ -482,6 +482,8 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	paginate(resp, page, items)
 	s.applyCoverage(resp, cov, "impact")
 
+	s.setEpistemic(ctx, resp, runID, []string{rep.Target.Name})
+
 	// What the dispatch rows mean, and what was folded into a stronger claim.
 	// Both are stated once per response rather than once per row: the per-row
 	// claim is on the item's own Why, and repeating the section's meaning 40

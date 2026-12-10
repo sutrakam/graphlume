@@ -282,6 +282,7 @@ var oracleIgnoredTables = map[string]string{
 	"file_symbols_v":      "a view of the committed run over its table, for the graph tool; derived, so its rows are already hashed through the table's own section",
 	"committed_edges_v":   "a view of the committed run over its table, for the graph tool; derived, so its rows are already hashed through the table's own section",
 	"unresolved_names":    "a view over symbol_references (unresolved, non-external calls); derived, so its rows are already hashed through the references section",
+	"unresolved_members":  "a view over symbol_references (unresolved or ambiguous, non-external calls on a receiver); derived, so its rows are already hashed through the references section",
 	"run_file_stats":      "each file's share of run_language_stats, which is its sum; the shares are rows of file ids and the sum is compared",
 	"run_stats_dirty":     "a work queue the figures refresh drains; its rows are not facts",
 	"pending_changes":     "the changed files an incremental pass has not applied yet; empty once a pass finishes, bookkeeping, not a repository fact",
