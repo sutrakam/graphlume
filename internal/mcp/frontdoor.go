@@ -361,14 +361,22 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 	case "changes":
 		// name is the base revision and query the head, the way handoff takes
 		// its base in name.
-		if strings.TrimSpace(args.Name) == "" {
+		// kind=review is the review view: name may then be omitted (the
+		// merge-base with the default branch) and max_tokens is its budget.
+		view, kind, budget := "", args.Kind, 0
+		if strings.EqualFold(strings.TrimSpace(args.Kind), "review") {
+			view, kind, budget = "review", "", args.MaxTokens
+		}
+		if strings.TrimSpace(args.Name) == "" && view == "" {
 			return frontdoorNeeds(action, "name must not be empty", "Pass name: the revision the change starts from, e.g. 'main'; query is the revision it ends at (default HEAD, or WORKTREE or STAGED)")
 		}
 		return s.analyzeChange(ctx, req, changeArgs{
 			Base:          args.Name,
 			Head:          args.Query,
 			MinConfidence: args.MinConfidence,
-			Kind:          args.Kind,
+			View:          view,
+			Budget:        budget,
+			Kind:          kind,
 			pageArg:       pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 		})
 
