@@ -234,3 +234,22 @@ func TestCursorTamperRejected(t *testing.T) {
 		t.Errorf("the untouched cursor was refused:\n%s", next.text)
 	}
 }
+
+// TestCursorAnchorSurvivesLineShift: an edit above the anchor row moves its
+// line; the row is still there, so the cursor continues from it.
+func TestCursorAnchorSurvivesLineShift(t *testing.T) {
+	items := []Item{
+		{Kind: "caller", Name: "a", Path: "svc/a.go", Line: 10},
+		{Kind: "caller", Name: "b", Path: "svc/b.go", Line: 20},
+		{Kind: "caller", Name: "c", Path: "svc/c.go", Line: 30},
+	}
+	anchor := itemKey(items[0])
+	shifted := append([]Item(nil), items...)
+	shifted[0].Line += 3
+	page := &Page{Offset: 1, Limit: 10, cursor: &cursorPos{Offset: 1, Anchor: anchor}}
+	resp := &Response{}
+	paginate(resp, page, shifted)
+	if !page.anchorOK || len(resp.Items) != 2 || resp.Items[0].Name != "b" {
+		t.Fatalf("a line shift above the anchor broke the cursor: anchorOK=%v items=%v", page.anchorOK, resp.Items)
+	}
+}

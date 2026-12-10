@@ -1507,7 +1507,7 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 	}
 
 	if callersOnly {
-		s.lexicalCallers(ctx, resp, runID, target, lookup.ExcludeFiles)
+		s.lexicalCallers(ctx, resp, runID, target, lookup.ExcludeFiles, args.Within, args.Cursor == "" && args.Offset <= 0)
 	}
 
 	// notCalls is informational only — how many further relationships point at

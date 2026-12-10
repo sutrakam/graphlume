@@ -6,7 +6,7 @@ package mcp
 // holds when the next page is asked for. Add a caller between two calls and
 // offset=50 silently skips a row or shows one twice. A cursor carries the
 // position AND the row it continues after, the anchor (a hash of that row's
-// stable key: kind, name, path and line), and the question it belongs to,
+// stable key: kind, name and path), and the question it belongs to,
 // under an HMAC with a key this server made for itself.
 //
 // THE INDEX'S MUTATION SEQUENCE IS NOT IN IT. It changes on every edit the
@@ -202,10 +202,16 @@ func questionHash(req *sdk.CallToolRequest) uint64 {
 }
 
 // itemKey is the stable key of a row, hashed: what it is (kind), what it is
-// called, where it is. It is the part of a row that survives the bounds an
-// answer is cut to (names and paths are clipped, and the clipped form is what
-// the next cursor is made from, so only a prefix is compared) and does not
-// change when other rows come or go.
+// called, which file it is in. It is the part of a row that survives the
+// bounds an answer is cut to (names and paths are clipped, and the clipped
+// form is what the next cursor is made from, so only a prefix is compared)
+// and does not change when other rows come or go.
+//
+// The line is left out on purpose: an edit above the row moves it without
+// removing it, and a key that held the line turned such a cursor into
+// anchor_gone. Rows that share a key (two call sites of one caller in one
+// file) are told apart by position: relocate takes the one nearest where the
+// cursor expected it.
 func itemKey(it Item) uint64 {
 	prefix := func(s string) string { return s[:min(len(s), 64)] }
 	h := sha256.New()
@@ -213,9 +219,6 @@ func itemKey(it Item) uint64 {
 		h.Write([]byte(f))
 		h.Write([]byte{0})
 	}
-	var line [8]byte
-	binary.BigEndian.PutUint64(line[:], uint64(it.Line))
-	h.Write(line[:])
 	if k := binary.BigEndian.Uint64(h.Sum(nil)); k != 0 {
 		return k
 	}

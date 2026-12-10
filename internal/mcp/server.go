@@ -990,8 +990,11 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 			r.captureClause = clause
 		}
 	}
+	if r.IndexRevision > 0 && r.indexVersion == "" {
+		r.indexVersion = s.indexVersion(ctx, r.IndexRevision)
+	}
 	// Before Bound, so the note is charged against the output cap.
-	if note := s.changedSinceSent(ctx, req, r.IndexRevision); note != "" {
+	if note := s.changedSinceSent(ctx, req, r.IndexRevision, r.indexVersion); note != "" {
 		r.Notes = append(r.Notes, note)
 	}
 	if r.Provenance == nil {
@@ -1037,6 +1040,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	for {
 		before := len(r.Items)
 		r.gradeSelf()
+		r.reconcileEpistemic()
 		r.attachWeakConfidenceNote()
 		// THE FIRST LINE. An answer the index cannot stand behind says so
 		// before it says anything else; see Response.lead.

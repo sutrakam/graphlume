@@ -1,4 +1,4 @@
--- 0037_committed_views: the graph tool reads these. Each is its table
+-- 0038_committed_views: the graph tool reads these. Each is its table
 -- restricted to the committed run, so a query made while an index run is
 -- still being written sees the last finished index and never the rows of the
 -- run in progress. committed_edges_v is edges_v (kind, source and evidence

@@ -1,4 +1,4 @@
--- 0039_note_anchors: a second anchor for human notes (invariants), so a note
+-- 0040_note_anchors: a second anchor for human notes (invariants), so a note
 -- survives a rename or a move of the code it is about (gap CG9).
 --
 -- anchored_ast_hash covers the signature and body including the symbol's own

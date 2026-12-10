@@ -143,6 +143,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		SessionMode:     opts.SessionMode,
 		Limits:          opts.Limits,
 		Roots:           opts.RootsView.depsFunc(),
+		Indexer:         serveIndexer(opts, cfg.RepoRoot),
 	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.

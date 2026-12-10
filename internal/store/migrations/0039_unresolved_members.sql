@@ -1,4 +1,4 @@
--- 0038_unresolved_members: member calls on a receiver that bound to nothing, or
+-- 0039_unresolved_members: member calls on a receiver that bound to nothing, or
 -- to more than one overload (gap GX5).
 --
 -- One row per call that names a member of some receiver (svc.Charge()) and whose

@@ -87,3 +87,35 @@ func TestCallersLexicalAgrees(t *testing.T) {
 		t.Errorf("agreement not said: %q", r.Notes)
 	}
 }
+
+func TestCallersLexicalHonoursWithinAndFirstPage(t *testing.T) {
+	root := lexicalRepo(t, "package p\n\nfunc Other() {\n\tRender()\n}\n")
+	fs := serverFor(t, lexicalIndex, withRepoRoot(root))
+	_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render", "within": "lib.go"})
+	if r := wireResponse(t, res); len(r.LexicalCandidates) != 0 {
+		t.Errorf("within=lib.go still scanned caller.go: %+v", r.LexicalCandidates)
+	}
+	_, res = answer(t, fs.sess, "callers", map[string]any{"name": "Render", "offset": 1})
+	if r := wireResponse(t, res); len(r.LexicalCandidates) != 0 {
+		t.Errorf("a later page ran the lexical scan again: %+v", r.LexicalCandidates)
+	}
+}
+
+// The lexical candidates come from the working tree, not the index: an etag
+// for callers must move when they do.
+func TestCallersEtagFollowsLexicalCandidates(t *testing.T) {
+	root := lexicalRepo(t, "package p\n\nfunc Other() {\n}\n")
+	fs := serverFor(t, lexicalIndex, withRepoRoot(root), withProfile("compact"))
+	args := map[string]any{"action": "callers", "name": "Render"}
+	tag := etagOf(t, etagCall(t, fs, args))
+	if tag == "" {
+		t.Fatal("callers answer carries no etag")
+	}
+	if err := os.WriteFile(filepath.Join(root, "caller.go"), []byte("package p\n\nfunc Other() {\n\tRender()\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args["if_none_match"] = tag
+	if text := resultText(etagCall(t, fs, args)); strings.Contains(text, "not_modified") {
+		t.Fatalf("not_modified answered although the lexical candidates changed:\n%s", text)
+	}
+}

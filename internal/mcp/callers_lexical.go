@@ -43,12 +43,33 @@ func lexicalFamilyOf(language string) map[string]bool {
 	return nil
 }
 
+// lexicalDeadlineKey carries a deadline shared by every lexical scan of one
+// call: a batch of several callers items spends one lexicalBudget between
+// them, not one each.
+type lexicalDeadlineKey struct{}
+
+// withLexicalBudget returns ctx carrying one lexical scan deadline from now,
+// unless it carries one already.
+func withLexicalBudget(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(lexicalDeadlineKey{}).(time.Time); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, lexicalDeadlineKey{}, time.Now().Add(lexicalBudget))
+}
+
 // lexicalCallers scans the files of the target's language family for
 // word-bounded `name(` lines and adds those with no recorded edge to
 // resp.LexicalCandidates; when there are none it says the scan agrees. The
-// scan stops at lexicalBudget or lexicalMaxMatches and says so.
-func (s *Server) lexicalCallers(ctx context.Context, resp *Response, runID int64, target registry.SymbolCandidate, excluded []string) {
-	if s.deps.Registry == nil || s.deps.Config.RepoRoot == "" {
+// scan stops at lexicalBudget (shared by a whole batch, see
+// withLexicalBudget) or lexicalMaxMatches and says so.
+//
+// Only the first page scans: a later page continues the rows, and the
+// candidates were given with the first. within narrows the scan as it narrows
+// the rows. The edges recorded into the target are read only for the files
+// holding a call-looking line, so a target with thousands of callers does not
+// load them all to check a handful of lines.
+func (s *Server) lexicalCallers(ctx context.Context, resp *Response, runID int64, target registry.SymbolCandidate, excluded []string, within string, firstPage bool) {
+	if !firstPage || s.deps.Registry == nil || s.deps.Config.RepoRoot == "" {
 		return
 	}
 	fam := lexicalFamilyOf(target.Language)
@@ -59,38 +80,64 @@ func (s *Server) lexicalCallers(ctx context.Context, resp *Response, runID int64
 	if err != nil {
 		return
 	}
-	// Every line the index holds an edge for, of any kind: a recorded
-	// reference is not a missed call.
-	known := map[string]bool{}
-	total := 0
-	if _, n, cerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, 1, 0, registry.EdgeFilter{}); cerr == nil {
-		total = n
-	} else {
-		return
-	}
-	if total > 0 {
-		edges, _, eerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, total, 0, registry.EdgeFilter{})
-		if eerr != nil {
-			return
-		}
-		for _, e := range edges {
-			known[fmt.Sprintf("%s:%d", e.EvidenceFile, e.EvidenceLine)] = true
-		}
-	}
 	skip := map[string]bool{}
 	for _, f := range excluded {
 		skip[f] = true
 	}
+	w := strings.TrimPrefix(strings.TrimSpace(within), "./")
+	inWithin := func(p string) bool {
+		switch {
+		case w == "":
+			return true
+		case strings.HasSuffix(w, "/"):
+			return strings.HasPrefix(p, w)
+		}
+		return p == w || strings.HasPrefix(p, w+"/")
+	}
 
 	var paths []string
 	for _, f := range files {
-		if fam[f.Language] && !skip[f.Path] {
+		if fam[f.Language] && !skip[f.Path] && inWithin(f.Path) {
 			paths = append(paths, f.Path)
 		}
 	}
 	sort.Strings(paths)
 
 	deadline := time.Now().Add(lexicalBudget)
+	if shared, ok := ctx.Value(lexicalDeadlineKey{}).(time.Time); ok && shared.Before(deadline) {
+		deadline = shared
+	}
+	// knownIn reads, once per file, the lines of that file the index holds an
+	// edge into the target for, of any kind: a recorded reference is not a
+	// missed call. ok is false when the read failed.
+	knownCache := map[string]map[int]bool{}
+	knownIn := func(p string) (map[int]bool, bool) {
+		if k, done := knownCache[p]; done {
+			return k, k != nil
+		}
+		filter := registry.EdgeFilter{Within: p}
+		_, n, cerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, 1, 0, filter)
+		if cerr != nil {
+			knownCache[p] = nil
+			return nil, false
+		}
+		k := map[int]bool{}
+		if n > 0 {
+			edges, _, eerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, n, 0, filter)
+			if eerr != nil {
+				knownCache[p] = nil
+				return nil, false
+			}
+			for _, e := range edges {
+				if e.EvidenceFile == p {
+					k[e.EvidenceLine] = true
+				}
+			}
+		}
+		knownCache[p] = k
+		return k, true
+	}
+
 	var found []LexicalCandidate
 	scanned, stopped := 0, ""
 scan:
@@ -106,10 +153,17 @@ scan:
 		scanned++
 		for i, line := range strings.Split(string(f.Src), "\n") {
 			n := i + 1
-			if known[fmt.Sprintf("%s:%d", p, n)] || (p == target.FilePath && n == target.StartLine) {
+			if p == target.FilePath && n == target.StartLine {
 				continue
 			}
 			if !isCallLine(line, target.Name) {
+				continue
+			}
+			known, ok := knownIn(p)
+			if !ok {
+				return
+			}
+			if known[n] {
 				continue
 			}
 			if len(found) >= lexicalMaxMatches {

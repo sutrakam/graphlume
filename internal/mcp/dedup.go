@@ -143,6 +143,11 @@ type servedRange struct {
 	// hash moved (see changedSince).
 	revision int64
 	fileHash string
+
+	// version is the index version (Server.indexVersion) the range was last
+	// proven against. An in-place incremental update keeps the revision and
+	// moves the version, so the re-check keys on the version.
+	version string
 }
 
 // sessionLedger records what one conversation already holds.
@@ -283,7 +288,7 @@ func (l *sessionLedger) deliver(project string, r *Response, mayWithhold bool) i
 		saving int
 	}
 	served := func(c candidate) servedRange {
-		return servedRange{fingerprint: c.fp, call: call, revision: r.IndexRevision, fileHash: r.Items[c.idx].ContentHash}
+		return servedRange{fingerprint: c.fp, call: call, revision: r.IndexRevision, version: r.indexVersion, fileHash: r.Items[c.idx].ContentHash}
 	}
 	var withhold, record []candidate
 
@@ -379,8 +384,16 @@ type rangeCheck struct {
 	fileHash string
 }
 
-// dueForCheck lists project's ranges proven at a revision older than rev.
-func (l *sessionLedger) dueForCheck(project string, rev int64) []rangeCheck {
+// stale reports whether a range proven at (revision, version) is due a
+// re-check at (rev, ver): an older revision always is, and so is the same
+// revision at another version, which is what an in-place update leaves.
+func stale(v servedRange, rev int64, ver string) bool {
+	return v.revision < rev || (v.revision == rev && ver != "" && v.version != ver)
+}
+
+// dueForCheck lists project's ranges proven at an index state other than
+// (rev, ver).
+func (l *sessionLedger) dueForCheck(project string, rev int64, ver string) []rangeCheck {
 	if l == nil || rev <= 0 {
 		return nil
 	}
@@ -388,7 +401,7 @@ func (l *sessionLedger) dueForCheck(project string, rev int64) []rangeCheck {
 	defer l.mu.Unlock()
 	var out []rangeCheck
 	for k, v := range l.seen {
-		if k.project == project && v.revision < rev {
+		if k.project == project && stale(v, rev, ver) {
 			out = append(out, rangeCheck{key: k, fp: v.fingerprint, fileHash: v.fileHash})
 		}
 	}
@@ -400,15 +413,15 @@ func (l *sessionLedger) dueForCheck(project string, rev int64) []rangeCheck {
 // full next time. A range redelivered meanwhile (another fingerprint) is
 // left alone. It returns the changed keys it dropped, sorted; a concurrent
 // call that settled them first gets none, which keeps the report single.
-func (l *sessionLedger) settle(rev int64, same []rangeCheck, sameHash map[string]string, changed []rangeCheck) []rangeKey {
+func (l *sessionLedger) settle(rev int64, ver string, same []rangeCheck, sameHash map[string]string, changed []rangeCheck) []rangeKey {
 	if l == nil {
 		return nil
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, c := range same {
-		if v, ok := l.seen[c.key]; ok && v.fingerprint == c.fp && v.revision < rev {
-			v.revision = rev
+		if v, ok := l.seen[c.key]; ok && v.fingerprint == c.fp && stale(v, rev, ver) {
+			v.revision, v.version = rev, ver
 			v.fileHash = sameHash[c.key.path]
 			l.seen[c.key] = v
 		}
@@ -449,8 +462,8 @@ func changedNote(keys []rangeKey, maxPath int) string {
 		changedMark, len(keys), strings.Join(parts, ", "), more)
 }
 
-// changedSinceSent re-checks, at revision rev, the ranges this conversation
-// was sent at older revisions, and returns the note naming those that changed.
+// changedSinceSent re-checks, at revision rev and index version ver, the
+// ranges this conversation was sent at another index state, and returns the note naming those that changed.
 //
 // Only refreshed files are re-read: one hash lookup per distinct path, and a
 // range is re-fingerprinted only when its file's content hash moved. The new
@@ -458,12 +471,12 @@ func changedNote(keys []rangeKey, maxPath int) string {
 // did, so the comparison is between like and like. A file the index no longer
 // holds has changed; a lookup that fails proves nothing either way, so the
 // range is left to the next revision's check.
-func (s *Server) changedSinceSent(ctx context.Context, req *sdk.CallToolRequest, rev int64) string {
+func (s *Server) changedSinceSent(ctx context.Context, req *sdk.CallToolRequest, rev int64, ver string) string {
 	if rev <= 0 || s.deps.Registry == nil {
 		return ""
 	}
 	l := s.conversationLedger(req)
-	due := l.dueForCheck(s.deps.Config.ProjectName, rev)
+	due := l.dueForCheck(s.deps.Config.ProjectName, rev, ver)
 	if len(due) == 0 {
 		return ""
 	}
@@ -512,7 +525,7 @@ func (s *Server) changedSinceSent(ctx context.Context, req *sdk.CallToolRequest,
 			changed = append(changed, c)
 		}
 	}
-	return changedNote(l.settle(rev, same, hashes, changed), s.limits.MaxPathBytes)
+	return changedNote(l.settle(rev, ver, same, hashes, changed), s.limits.MaxPathBytes)
 }
 
 // changedMark opens the changed-since-sent note.

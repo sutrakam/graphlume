@@ -60,3 +60,22 @@ func (s *Server) setEpistemic(ctx stdctx.Context, r *Response, runID int64, name
 		}
 	}
 }
+
+// reconcileEpistemic keeps the epistemic claim no stronger than the coverage
+// grade. "exact" says every call of the names was attributed, which an
+// answer the index grades UNVERIFIED, UNRELIABLE or UNKNOWN cannot promise:
+// it becomes a lower bound, with the grade as its cause. Idempotent.
+func (r *Response) reconcileEpistemic() {
+	if r.Epistemic != epistemicExact || r.Reliability == nil {
+		return
+	}
+	if r.Reliability.Level.rank() > ReliabilityUnverified.rank() {
+		return
+	}
+	r.Epistemic = epistemicLowerBound
+	r.Causes = append(r.Causes, fmt.Sprintf(
+		"the index's coverage for this answer is graded %s, so every call being attributed cannot be claimed", r.Reliability.Level))
+}
+
+// lowerBoundClause is the first-line clause of a lower-bound answer.
+const lowerBoundClause = "some calls could not be attributed, so callers may be missing (epistemic: lower-bound)"
