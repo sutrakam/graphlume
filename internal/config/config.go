@@ -434,6 +434,10 @@ type UserConfig struct {
 			// container (docker --memory and --cpus). Empty means 4g and 2.
 			ContainerMemory string `yaml:"container_memory"`
 			ContainerCPUs   string `yaml:"container_cpus"`
+			// JVMCacheMax bounds the JVM home's Maven, Gradle and coursier
+			// caches (container_workcopy): `workspace prune` removes the
+			// least recently used artifacts until they fit. Empty means 5g.
+			JVMCacheMax string `yaml:"jvm_cache_max"`
 
 			// MountLocalArtifacts lets a containerised build read and write the
 			// invoking user's local artifact cache (~/.m2).
@@ -815,6 +819,8 @@ type Config struct {
 	// accuracy.indexers.container_memory and container_cpus. User config only.
 	IndexerContainerMemory string
 	IndexerContainerCPUs   string
+	// IndexerJVMCacheMax is accuracy.indexers.jvm_cache_max. User config only.
+	IndexerJVMCacheMax string
 
 	// W6 keys; see UserConfig.Accuracy.Indexers. User config only.
 	IndexerNPMInstall        string
@@ -1005,6 +1011,7 @@ func Defaults() Config {
 		// and DefaultContainerCPUs hold the same values).
 		IndexerContainerMemory: "4g",
 		IndexerContainerCPUs:   "2",
+		IndexerJVMCacheMax:     "5g",
 		// Prompt grounding is opt-in: off until the user config, a flag or
 		// the environment turns it on.
 		PromptGrounding: PromptGroundingConfig{
@@ -1395,6 +1402,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if v := strings.TrimSpace(uc.Accuracy.Indexers.ContainerCPUs); v != "" {
 		cfg.IndexerContainerCPUs = v
 	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.JVMCacheMax); v != "" {
+		cfg.IndexerJVMCacheMax = v
+	}
 	if v := strings.TrimSpace(uc.Accuracy.Indexers.NPMInstall); v != "" {
 		cfg.IndexerNPMInstall = v
 	}
@@ -1595,6 +1605,9 @@ func (c Config) Validate() error {
 	}
 	if c.IndexerContainerMemory != "" && !containerMemoryRE.MatchString(c.IndexerContainerMemory) {
 		return fmt.Errorf("accuracy.indexers.container_memory %q: want a size such as 4g or 512m", c.IndexerContainerMemory)
+	}
+	if c.IndexerJVMCacheMax != "" && !containerMemoryRE.MatchString(c.IndexerJVMCacheMax) {
+		return fmt.Errorf("accuracy.indexers.jvm_cache_max %q: want a size such as 5g or 512m", c.IndexerJVMCacheMax)
 	}
 	if c.IndexerContainerCPUs != "" && !containerCPUsRE.MatchString(c.IndexerContainerCPUs) {
 		return fmt.Errorf("accuracy.indexers.container_cpus %q: want a number such as 2 or 1.5", c.IndexerContainerCPUs)

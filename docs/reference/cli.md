@@ -4174,8 +4174,12 @@ An entry whose parent folder is missing as well is marked as a possible
 unmounted drive. Prune also removes the temporary directories a killed GraphLume
 run left behind: each names its owner process, and one is removed only when that
 process is gone and the directory is over an hour old (`init`, `index` and
-`watch` do the same as they start). `--dry-run` lists what would be dropped and
-changes nothing; `--json` reports `dry_run`, `pruned` and `temp_removed`.
+`watch` do the same as they start). It also bounds the JVM home that
+containerised Java builds keep their Maven, Gradle and coursier caches in: an
+artifact unused for 60 days is removed, then the least recently used until the
+caches fit `accuracy.indexers.jvm_cache_max` (default `5g`). `--dry-run` lists
+what would be dropped and changes nothing; `--json` reports `dry_run`,
+`pruned`, `temp_removed` and `jvm_cache_removed`.
 
 `graphlume workspace detect` says what shape the project root has: one
 repository, an explicit `.graphlume/workspace.yaml`, a directory of
