@@ -81,6 +81,14 @@ type Response struct {
 	// what that comparison does not cover.
 	Provenance *Provenance `json:"provenance,omitempty"`
 
+	// Etag names this answer: a hash of the index generation and the
+	// arguments. Send it back as if_none_match; while neither has changed the
+	// reply is NotModified. Absent on actions whose answer depends on more
+	// than the index.
+	Etag string `json:"etag,omitempty"`
+	// NotModified says the answer the caller already holds is still current.
+	NotModified bool `json:"not_modified,omitempty"`
+
 	// Items are the results. Each carries its own provenance.
 	Items []Item `json:"items,omitempty"`
 
@@ -1574,6 +1582,9 @@ func (r *Response) RenderText() string {
 	fmt.Fprintf(&b, "index_revision: %d  status: %s\n", r.IndexRevision, singleLine(r.IndexStatus))
 	if r.Outcome != "" {
 		fmt.Fprintf(&b, "outcome: %s\n", singleLine(r.Outcome))
+	}
+	if r.Etag != "" {
+		fmt.Fprintf(&b, "etag: %s\n", singleLine(r.Etag))
 	}
 	if r.Truncated {
 		fmt.Fprintf(&b, "truncated: %s\n", singleLine(r.TruncatedReason))

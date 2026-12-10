@@ -79,7 +79,7 @@ func (s *Server) runBatch(ctx context.Context, req *sdk.CallToolRequest, args fr
 		if sub.Limit <= 0 {
 			sub.Limit = share
 		}
-		res, r, err := s.graphlumeFrontdoor(ctx, req, sub)
+		res, r, err := s.frontdoorDispatch(ctx, req, sub)
 		subs[i] = batchResult{action: acts[i], res: res, resp: r, err: err}
 	}
 	out := mergeBatch(subs)
