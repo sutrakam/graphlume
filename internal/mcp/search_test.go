@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -201,5 +202,82 @@ func TestClipSearchQuery(t *testing.T) {
 	match, _ := ftsQuery(strings.Repeat("word ", 100<<10/5))
 	if n := strings.Count(match, `"word"`); n > maxSearchQueryBytes/5+1 {
 		t.Errorf("ftsQuery of a 100 KB query has %d terms", n)
+	}
+}
+
+// TestSearchReturnsLines: a matching file comes with the lines that matched,
+// at most three, each with its line number.
+func TestSearchReturnsLines(t *testing.T) {
+	seed := func(ctx context.Context, reg *registry.Registry, runID int64) {
+		w, err := reg.NewWriter(ctx, runID)
+		if err != nil {
+			panic(err)
+		}
+		text := "package pay\n\nfunc a() {}\nfunc Charge() {}\n// Charge once\nfunc b() {}\nx := Charge(1)\ny := Charge(2)\n"
+		f := model.File{Path: "pay/charge.go", Language: "go", ContentHash: "h", ParseStatus: "ok"}
+		id, err := w.AddFile(ctx, &f)
+		if err != nil {
+			panic(err)
+		}
+		if err := w.IndexFileText(ctx, id, f.Path, text); err != nil {
+			panic(err)
+		}
+		_ = w.Flush(ctx)
+		_ = w.Close()
+	}
+	sess := newTestServer(t, seed)
+	text, res := answer(t, sess, "search", map[string]any{"query": "Charge"})
+	if res.IsError {
+		t.Fatal(text)
+	}
+	for _, want := range []string{"4: func Charge() {}", "5: // Charge once", "7: x := Charge(1)"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("answer lacks line %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "8: y := Charge(2)") {
+		t.Errorf("a fourth matching line was returned:\n%s", text)
+	}
+	if strings.Contains(text, "3: func a()") {
+		t.Errorf("a line that does not match was returned:\n%s", text)
+	}
+}
+
+// TestDefaultAnswersWithinBound: files with many long matching lines still
+// answer within the byte bound, with no more than the default number of files
+// and three lines under each.
+func TestDefaultAnswersWithinBound(t *testing.T) {
+	seed := func(ctx context.Context, reg *registry.Registry, runID int64) {
+		w, err := reg.NewWriter(ctx, runID)
+		if err != nil {
+			panic(err)
+		}
+		long := "widget " + strings.Repeat("padding ", 60) + "\n"
+		for i := 0; i < 40; i++ {
+			f := model.File{Path: fmt.Sprintf("pkg/f%02d.go", i), Language: "go", ContentHash: fmt.Sprintf("h%d", i), ParseStatus: "ok"}
+			id, err := w.AddFile(ctx, &f)
+			if err != nil {
+				panic(err)
+			}
+			if err := w.IndexFileText(ctx, id, f.Path, strings.Repeat(long, 30)); err != nil {
+				panic(err)
+			}
+		}
+		_ = w.Flush(ctx)
+		_ = w.Close()
+	}
+	sess := newTestServer(t, seed)
+	text, res := answer(t, sess, "search", map[string]any{"query": "widget"})
+	if res.IsError {
+		t.Fatal(text)
+	}
+	if len(text) > DefaultLimits().MaxTotalBytes {
+		t.Errorf("the default answer is %d bytes, over the %d bound", len(text), DefaultLimits().MaxTotalBytes)
+	}
+	if n := strings.Count(text, "- file  "); n > defaultSearchItems {
+		t.Errorf("%d files, want at most %d", n, defaultSearchItems)
+	}
+	if n := strings.Count(text, ": widget "); n > 3*defaultSearchItems {
+		t.Errorf("%d lines, want at most 3 per file", n)
 	}
 }

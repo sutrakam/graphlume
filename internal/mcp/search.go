@@ -289,12 +289,22 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		resp.markTruncated(fmt.Sprintf("showing the %d best-matching files and more match; "+
 			"add a term to narrow it, or raise limit (maximum %d)", len(matches), s.maxPage()))
 	}
+	phrases := searchPhrases(args.Query)
 	for _, m := range matches {
-		resp.Items = append(resp.Items, Item{
+		it := Item{
 			Kind: "file",
 			Path: m.Path,
 			Why:  "full-text match",
-		})
+		}
+		// The lines that matched, from the text the index holds: what an
+		// agent would otherwise open the file to find.
+		if text, ok, err := s.deps.Registry.FileText(ctx, runID, m.Path); err == nil && ok {
+			if hits := matchingLines(text, phrases, searchLinesPerFile); len(hits) > 0 {
+				it.Line = hits[0].line
+				it.Excerpt = linesExcerpt(hits)
+			}
+		}
+		resp.Items = append(resp.Items, it)
 	}
 	if modeNote != "" {
 		resp.Notes = append(resp.Notes, modeNote)
