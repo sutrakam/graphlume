@@ -1,0 +1,11 @@
+name: public-endpoint-auth
+summary: No public endpoint without auth. Public handlers reach the service layer only through the auth middleware, never directly.
+params:
+  public: "internal/api/public/**"
+  service: "internal/service/**"
+forbid_edge:
+  - name: no public endpoint without auth
+    from: "{{public}}"
+    to: "{{service}}"
+    kinds: [CALLS]
+    min_confidence: high
