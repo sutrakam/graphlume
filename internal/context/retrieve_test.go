@@ -41,3 +41,22 @@ func TestLexicalSeedPicksTheSymbolTheTaskNames(t *testing.T) {
 			got[0].symbolID, c.symbols[got[0].symbolID].Name, c.symbols[got[0].symbolID].Name)
 	}
 }
+
+// TestQueryFormsReachInflections: the full-text tables index code words and no
+// longer stem, so the search itself must ask for a term's inflected forms. A
+// task that says "payment" has to find a comment that says "payments", or the
+// lexical gate never sees the one-term decoy it exists to keep out.
+func TestQueryFormsReachInflections(t *testing.T) {
+	got := queryForms(Term{Text: "payment"})
+	for _, want := range []string{`"payment"`, `"payments"`} {
+		if !contains(got, want) {
+			t.Errorf("queryForms(payment) = %v, missing %s", got, want)
+		}
+	}
+	got = queryForms(Term{Text: "processing", Stem: "process"})
+	for _, want := range []string{`"processing"`, `"process"`, `"processes"`, `"processed"`} {
+		if !contains(got, want) {
+			t.Errorf("queryForms(processing) = %v, missing %s", got, want)
+		}
+	}
+}

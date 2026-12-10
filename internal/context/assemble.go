@@ -1120,7 +1120,7 @@ func (b *builder) addExcerpts(ctx context.Context, items []Item, chosen []*candi
 		// marked with their line range) before any clipping, so the tail of
 		// the unit is not what gets lost.
 		window := sliceLines(text, start, lines)
-		window = slice.Condense(window, max(start, 1), b.cat.files[fileID].Language, c.bodyChars)
+		window = condenseBody(window, max(start, 1), b.cat.files[fileID].Language, c.bodyChars)
 		excerpt := clipToChars(window, c.bodyChars)
 		if excerpt == "" {
 			continue
@@ -1478,6 +1478,10 @@ func isAnnotationOrComment(t string) bool {
 	}
 	return false
 }
+
+// condenseBody is slice.Condense; a variable so the allocator's tests can
+// measure plain clipping, which condensing would otherwise hide.
+var condenseBody = slice.Condense
 
 // withExplicitSeeds puts the caller's own seeds ahead of the ones found from
 // the task. They carry the top name score, so the unit they sit in is shown

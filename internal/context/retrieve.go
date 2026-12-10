@@ -142,20 +142,44 @@ func searchLexical(ctx context.Context, reg Registry, in Intent, th Thresholds) 
 // can change the meaning of the query or make it a syntax error. Everything
 // outside [a-z0-9_] is dropped first, so nothing a caller writes can reach the
 // FTS parser as syntax.
+//
+// The full-text tables tokenize code words and do not stem (migration 0027),
+// so "payment" no longer finds "payments" by itself. The search asks for the
+// common English inflections of the term's base (its stem, or the word when it
+// has none) instead: -s, -es, -ed and -ing. Each is one more indexed lookup,
+// and a form that occurs nowhere costs nothing but the query.
 func queryForms(t Term) []string {
 	var out []string
-	for _, w := range []string{t.Text, t.Stem} {
+	add := func(w string) {
 		clean := sanitiseFTS(w)
 		if clean == "" {
-			continue
+			return
 		}
 		q := `"` + clean + `"`
 		if !contains(out, q) {
 			out = append(out, q)
 		}
 	}
+	add(t.Text)
+	add(t.Stem)
+	base := t.Stem
+	if base == "" {
+		base = t.Text
+	}
+	if len(sanitiseFTS(base)) >= minInflectedBase {
+		for _, suffix := range inflectionSuffixes {
+			add(base + suffix)
+		}
+	}
 	return out
 }
+
+// inflectionSuffixes are the endings queryForms adds to a term's base.
+var inflectionSuffixes = []string{"s", "es", "ed", "ing"}
+
+// minInflectedBase keeps inflection off very short bases, where an added
+// ending is more often a different word than a form of the same one.
+const minInflectedBase = 4
 
 func sanitiseFTS(w string) string {
 	var b strings.Builder
