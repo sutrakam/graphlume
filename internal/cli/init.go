@@ -327,7 +327,11 @@ func newInitCmd(g *Global) *cobra.Command {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Scoped to workspace %q; later commands use it too (graphlume init --workspace \"\" to undo).\n", g.Workspace)
 				}
 			}
-			registerThisProject(ctx, g, cfg, dir, primary, version)
+			// A temporary checkout (--at) is removed once it is indexed, so
+			// it gets no registry entry.
+			if !g.ephemeral {
+				registerThisProject(ctx, g, cfg, dir, primary, version)
+			}
 
 			var hookDid []string
 			if withClaude {
@@ -408,7 +412,9 @@ func newInitCmd(g *Global) *cobra.Command {
 			// One reader for every question init asks, so an answer typed
 			// ahead is not lost to the first reader's buffer.
 			in := bufio.NewReader(cmd.InOrStdin())
-			wantIndexers := (!existed || force || cmd.Flags().Changed("indexers")) &&
+			// A temporary checkout's build (--at) writes to no one, so it
+			// asks nothing: a question would wait unseen.
+			wantIndexers := !g.ephemeral && (!existed || force || cmd.Flags().Changed("indexers")) &&
 				(withIndexers || (withIndex && setupInteractive()))
 			wantIndexers = wantIndexers && (!g.JSON || assumeYes)
 			if wantIndexers {

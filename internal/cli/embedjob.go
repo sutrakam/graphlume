@@ -164,7 +164,7 @@ func removeEmbedJob(path string) { _ = os.Remove(path) }
 // backgroundEmbedding decides whether init leaves the embedding job to a
 // detached process: at a person's terminal, as the compiler enrichment.
 func backgroundEmbedding(g *Global) bool {
-	return !g.JSON && setupInteractive() && !inCIOrContainer() && !onNetworkFS(g)
+	return !g.JSON && !g.ephemeral && setupInteractive() && !inCIOrContainer() && !onNetworkFS(g)
 }
 
 // startEmbeddingJob runs the job after init published the graph: detached

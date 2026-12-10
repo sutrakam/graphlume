@@ -90,6 +90,7 @@ func (g *Global) buildAtRevision(ctx context.Context, tree string) (string, erro
 	root := newRoot(child)
 	root.SetOut(io.Discard)
 	root.SetErr(io.Discard)
+	root.SetIn(strings.NewReader(""))
 	root.SetArgs([]string{"--project", tree, "--quiet", "init", "--index"})
 	if err := root.ExecuteContext(ctx); err != nil {
 		return "", err
@@ -99,16 +100,32 @@ func (g *Global) buildAtRevision(ctx context.Context, tree string) (string, erro
 
 // openRevisionFor is the MCP server's way to open a revision's index for a
 // call that passes at: the shared store's kept index, or, unless the server is
-// read-only, a temporary one built like --at builds it.
+// read-only, a temporary one built like --at builds it. A server builds one
+// revision at a time, so concurrent calls cannot multiply full index builds.
 func (g *Global) openRevisionFor(cfg config.Config) func(context.Context, string) (*revision.Index, error) {
 	if cfg.RepoRoot == "" {
 		return nil
 	}
 	opt := revision.Options{}
 	if !cfg.ReadOnly {
-		opt.Build = g.buildAtRevision
+		opt.Build = oneBuildAtATime(g.buildAtRevision)
 	}
 	return func(ctx context.Context, rev string) (*revision.Index, error) {
 		return revision.Open(ctx, cfg.RepoRoot, rev, opt)
+	}
+}
+
+// oneBuildAtATime lets one call of build run at a time; a call waiting its
+// turn gives up when its context ends.
+func oneBuildAtATime(build revision.Builder) revision.Builder {
+	sem := make(chan struct{}, 1)
+	return func(ctx context.Context, tree string) (string, error) {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		defer func() { <-sem }()
+		return build(ctx, tree)
 	}
 }
