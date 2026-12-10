@@ -953,6 +953,10 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 			r.captureClause = clause
 		}
 	}
+	// Before Bound, so the note is charged against the output cap.
+	if note := s.changedSinceSent(ctx, req, r.IndexRevision); note != "" {
+		r.Notes = append(r.Notes, note)
+	}
 	if r.Provenance == nil {
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)
 	}
@@ -1053,19 +1057,28 @@ func (s *Server) stampContentHashes(ctx context.Context, r *Response) {
 // them because another was sent it is the failure dedup.go exists to avoid, so
 // there dedup is off.
 func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) {
-	ss := sessionOf(req)
-	if ss == nil || s.deps.SessionMode == SessionModeStateless {
+	l := s.conversationLedger(req)
+	if l == nil {
 		return
 	}
-	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
-		return
-	}
-	l := s.ledgers.forSession(ss)
 	if fresh.Fresh {
 		l.servedFresh(s.deps.Config.ProjectName, r)
 		return
 	}
 	l.apply(s.deps.Config.ProjectName, r)
+}
+
+// conversationLedger is the ledger of the conversation req belongs to, or nil
+// when it has none: no session, a stateless server, or a front-end session.
+func (s *Server) conversationLedger(req *sdk.CallToolRequest) *sessionLedger {
+	ss := sessionOf(req)
+	if ss == nil || s.deps.SessionMode == SessionModeStateless {
+		return nil
+	}
+	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
+		return nil
+	}
+	return s.ledgers.forSession(ss)
 }
 
 // provenanceFor builds the Provenance envelope for a response reporting

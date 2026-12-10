@@ -1,10 +1,16 @@
 package mcp
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -130,6 +136,13 @@ type servedRange struct {
 	// call is the sequence number of the call that last delivered or
 	// re-affirmed this range, for the maxCallsRetained window.
 	call int64
+
+	// revision is the index revision the range was last proven against, and
+	// fileHash the index's content hash of the whole file then. A later
+	// answer at a newer revision re-checks the range only when the file's
+	// hash moved (see changedSince).
+	revision int64
+	fileHash string
 }
 
 // sessionLedger records what one conversation already holds.
@@ -267,6 +280,9 @@ func (l *sessionLedger) deliver(project string, r *Response, mayWithhold bool) {
 		fp     [32]byte
 		saving int
 	}
+	served := func(c candidate) servedRange {
+		return servedRange{fingerprint: c.fp, call: call, revision: r.IndexRevision, fileHash: r.Items[c.idx].ContentHash}
+	}
 	var withhold, record []candidate
 
 	for i := range r.Items {
@@ -323,15 +339,172 @@ func (l *sessionLedger) deliver(project string, r *Response, mayWithhold bool) {
 		r.Items[c.idx].Elided = elidedPointer(c.key)
 		l.withheld++
 		l.saved += int64(c.saving)
-		l.put(c.key, servedRange{fingerprint: c.fp, call: call}, false)
+		l.put(c.key, served(c), false)
 	}
 	if len(withhold) > 0 {
 		r.Notes = appendOnce(r.Notes, dedupNote(len(withhold)))
 	}
 	for _, c := range record {
-		l.put(c.key, servedRange{fingerprint: c.fp, call: call}, true)
+		l.put(c.key, served(c), true)
 	}
 }
+
+// ---------------------------------------------------------- changed since sent
+//
+// THE OTHER HALF OF HOLDING A COPY. The ledger knows what this conversation
+// was sent; when the index moves on, some of those lines may no longer be
+// what the code says. The agent will reason from its copy unless told, so an
+// answer at a newer revision says which earlier ranges changed — once per
+// change, a handful at most, and only for files whose content hash moved.
+
+// maxChangedListed bounds the ranges one note names; the rest are counted.
+const maxChangedListed = 5
+
+// rangeCheck is one delivered range due a re-check at a newer revision.
+type rangeCheck struct {
+	key      rangeKey
+	fp       [32]byte
+	fileHash string
+}
+
+// dueForCheck lists project's ranges proven at a revision older than rev.
+func (l *sessionLedger) dueForCheck(project string, rev int64) []rangeCheck {
+	if l == nil || rev <= 0 {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []rangeCheck
+	for k, v := range l.seen {
+		if k.project == project && v.revision < rev {
+			out = append(out, rangeCheck{key: k, fp: v.fingerprint, fileHash: v.fileHash})
+		}
+	}
+	return out
+}
+
+// settle records a re-check's result: an unchanged range is now proven at
+// rev, and a changed one is dropped, so it is reported once and served in
+// full next time. A range redelivered meanwhile (another fingerprint) is
+// left alone. It returns the changed keys it dropped, sorted; a concurrent
+// call that settled them first gets none, which keeps the report single.
+func (l *sessionLedger) settle(rev int64, same []rangeCheck, sameHash map[string]string, changed []rangeCheck) []rangeKey {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, c := range same {
+		if v, ok := l.seen[c.key]; ok && v.fingerprint == c.fp && v.revision < rev {
+			v.revision = rev
+			v.fileHash = sameHash[c.key.path]
+			l.seen[c.key] = v
+		}
+	}
+	var dropped []rangeKey
+	for _, c := range changed {
+		if v, ok := l.seen[c.key]; ok && v.fingerprint == c.fp {
+			delete(l.seen, c.key)
+			dropped = append(dropped, c.key)
+		}
+	}
+	sort.Slice(dropped, func(i, j int) bool {
+		a, b := dropped[i], dropped[j]
+		if a.path != b.path {
+			return a.path < b.path
+		}
+		return a.start < b.start
+	})
+	return dropped
+}
+
+// changedNote names up to maxChangedListed changed ranges and counts the rest.
+func changedNote(keys []rangeKey, maxPath int) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	shown := keys[:min(len(keys), maxChangedListed)]
+	parts := make([]string, len(shown))
+	for i, k := range shown {
+		parts[i] = fmt.Sprintf("%s:%d-%d", clip(k.path, maxPath), k.start, k.end)
+	}
+	more := ""
+	if rest := len(keys) - len(shown); rest > 0 {
+		more = fmt.Sprintf(" and %d more", rest)
+	}
+	return fmt.Sprintf("%s: %d source range(s) this session was sent earlier now differ in the index: %s%s. "+
+		"The earlier copy is stale; the next answer covering them serves them in full.",
+		changedMark, len(keys), strings.Join(parts, ", "), more)
+}
+
+// changedSinceSent re-checks, at revision rev, the ranges this conversation
+// was sent at older revisions, and returns the note naming those that changed.
+//
+// Only refreshed files are re-read: one hash lookup per distinct path, and a
+// range is re-fingerprinted only when its file's content hash moved. The new
+// lines pass through the same redaction and excerpt bound the delivered copy
+// did, so the comparison is between like and like. A file the index no longer
+// holds has changed; a lookup that fails proves nothing either way, so the
+// range is left to the next revision's check.
+func (s *Server) changedSinceSent(ctx context.Context, req *sdk.CallToolRequest, rev int64) string {
+	if rev <= 0 || s.deps.Registry == nil {
+		return ""
+	}
+	l := s.conversationLedger(req)
+	due := l.dueForCheck(s.deps.Config.ProjectName, rev)
+	if len(due) == 0 {
+		return ""
+	}
+	type fileNow struct {
+		hash string
+		gone bool
+		err  bool
+	}
+	files := map[string]fileNow{}
+	hashes := map[string]string{}
+	var same, changed []rangeCheck
+	for _, c := range due {
+		fn, ok := files[c.key.path]
+		if !ok {
+			f, err := s.deps.Registry.FileByPath(ctx, rev, c.key.path)
+			switch {
+			case errors.Is(err, registry.ErrNotFound):
+				fn.gone = true
+			case err != nil || f == nil:
+				fn.err = true
+			default:
+				fn.hash = f.ContentHash
+				hashes[c.key.path] = f.ContentHash
+			}
+			files[c.key.path] = fn
+		}
+		switch {
+		case fn.err:
+			continue
+		case fn.gone:
+			changed = append(changed, c)
+			continue
+		case c.fileHash != "" && fn.hash == c.fileHash:
+			same = append(same, c)
+			continue
+		}
+		text, err := s.deps.Registry.FileExcerpt(ctx, rev, c.key.path, c.key.start, c.key.end-c.key.start+1)
+		if err != nil {
+			continue
+		}
+		text, _ = security.Redact(text)
+		text = boundExcerpt(text, s.limits)
+		if sha256.Sum256([]byte(c.key.path+"\x00"+text)) == c.fp {
+			same = append(same, c)
+		} else {
+			changed = append(changed, c)
+		}
+	}
+	return changedNote(l.settle(rev, same, hashes, changed), s.limits.MaxPathBytes)
+}
+
+// changedMark opens the changed-since-sent note.
+const changedMark = "changed since sent"
 
 // put records a range, evicting to stay inside the caps. Caller holds l.mu.
 func (l *sessionLedger) put(k rangeKey, v servedRange, counted bool) {
