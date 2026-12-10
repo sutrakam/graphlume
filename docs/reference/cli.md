@@ -625,8 +625,10 @@ repository's Actions artifacts (default: the `origin` remote), downloads it with
   `run` field names the run that was used.
 - **Other sources.** `--from` takes the artifact zip from an `https://` URL (a
   presigned S3 URL works; `s3://` itself is refused because no SDK is built in)
-  or from `gitlab:GROUP/PROJECT[@REF]` (a public project's job artifact, from
-  `--job`, default `graphlume-index`). Those sources record no digest, so
+  or from `gitlab:GROUP/PROJECT[@REF]` (a job artifact, from `--job`, default
+  `graphlume-index`; no `gh` is needed, and a private project is read with the
+  token in `GRAPHLUME_GITLAB_TOKEN`, sent to the GitLab instance only and never
+  to a host a redirect leads to). Those sources record no digest, so
   `--digest sha256:HEX` is required and a zip that differs is not installed.
   The index passes the same checks as any pulled index, is recorded as not
   attested, and every request is a line in the network ledger.
