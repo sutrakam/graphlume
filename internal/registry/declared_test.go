@@ -138,3 +138,42 @@ func TestDeclaredNotesReadOnly(t *testing.T) {
 		t.Fatalf("DeclaredNotes wrote: %d edges", len(edges))
 	}
 }
+
+// TestDisputeLiftedRestoresEdges: taking a dispute out of links.yml brings the
+// hidden edges back on the next pass, claim for claim, without a re-resolve,
+// and a hidden edge does not count toward the resolver's precision.
+func TestDisputeLiftedRestoresEdges(t *testing.T) {
+	ctx := context.Background()
+	r, run, ids := declaredFixture(t)
+	if _, err := r.BindDeclaredEdges(ctx, run, declared.File{Disputed: []declared.Dispute{
+		{From: "a.go:Dispatch", To: "b.go:Handler", Reason: "dead branch"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// A second pass with the dispute still in place keeps it hidden.
+	if _, err := r.BindDeclaredEdges(ctx, run, declared.File{Disputed: []declared.Dispute{
+		{From: "a.go:Dispatch", To: "b.go:Handler", Reason: "dead branch"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if edges, _ := r.EdgesFrom(ctx, run, []int64{ids["a.go:Dispatch"]}, model.EdgeReferences); len(edges) != 0 {
+		t.Fatalf("disputed edge answered on the second pass: %v", edges)
+	}
+	if _, err := r.BindDeclaredEdges(ctx, run, declared.File{}); err != nil {
+		t.Fatal(err)
+	}
+	r.MarkMutated(ctx, run) // as the pipeline does when its passes are done
+	edges, err := r.EdgesFrom(ctx, run, []int64{ids["a.go:Dispatch"]}, model.EdgeReferences)
+	if err != nil || len(edges) != 1 {
+		t.Fatalf("edge not restored after the dispute was lifted: %v %v", edges, err)
+	}
+	e := edges[0]
+	if e.Confidence != model.ConfidenceMedium || e.Evidence.Source != model.SourceSourceCode ||
+		e.Evidence.FilePath != "a.go" || e.Evidence.Range.Start.Line != 3 {
+		t.Fatalf("restored edge differs from the original: %+v", e)
+	}
+	var left int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edge_withdrawals`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("withdrawals left behind: %d %v", left, err)
+	}
+}

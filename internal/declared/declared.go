@@ -47,47 +47,78 @@ type Dispute struct {
 type File struct {
 	Links    []Link    `yaml:"links"`
 	Disputed []Dispute `yaml:"disputed"`
+
+	// Invalid names each entry LoadForIndex left out, and why. It is never
+	// written back: Marshal renders only the entries.
+	Invalid []string `yaml:"-"`
 }
 
-// Parse validates and returns the file's entries.
+// Parse validates and returns the file's entries. Any bad entry fails the
+// whole file: it is what a command that rewrites the file needs, so it never
+// drops an entry it could not read.
 func Parse(data []byte) (File, error) {
-	var f File
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
-		return File{}, fmt.Errorf("%s: %w", Path, err)
+	f, err := decode(data)
+	if err != nil {
+		return File{}, err
 	}
-	for i := range f.Links {
-		l := &f.Links[i]
-		l.Kind = strings.ToUpper(strings.TrimSpace(l.Kind))
-		if strings.TrimSpace(l.From) == "" || strings.TrimSpace(l.To) == "" {
-			return File{}, fmt.Errorf("%s: link %d needs both from and to", Path, i+1)
-		}
-		if !knownKind(l.Kind) {
-			return File{}, fmt.Errorf("%s: link %d (%s -> %s): kind %q is not an edge kind", Path, i+1, l.From, l.To, l.Kind)
-		}
-		if strings.TrimSpace(l.Reason) == "" {
-			return File{}, fmt.Errorf("%s: link %d (%s -> %s) needs a reason", Path, i+1, l.From, l.To)
-		}
-	}
-	for i, d := range f.Disputed {
-		if strings.TrimSpace(d.From) == "" || strings.TrimSpace(d.To) == "" {
-			return File{}, fmt.Errorf("%s: disputed %d needs both from and to", Path, i+1)
-		}
+	if len(f.Invalid) > 0 {
+		return File{}, errors.New(f.Invalid[0])
 	}
 	return f, nil
 }
 
-func knownKind(k string) bool {
-	switch model.EdgeKind(k) {
-	case model.EdgeContains, model.EdgeImports, model.EdgeReferences, model.EdgeCalls,
-		model.EdgeDocuments, model.EdgeInstantiates, model.EdgeExtends, model.EdgeImplements,
-		model.EdgeDependsOn, model.EdgeExposes, model.EdgeReads, model.EdgeWrites,
-		model.EdgePublishes, model.EdgeConsumes, model.EdgeTestedBy, model.EdgeConfigures,
-		model.EdgeTracesTo:
-		return true
+// decode reads the file and sorts its entries: the valid ones stay in Links
+// and Disputed, each invalid one becomes a line in Invalid. Only a file that
+// is not YAML of this shape at all is an error.
+func decode(data []byte) (File, error) {
+	var raw File
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
+		return File{}, fmt.Errorf("%s: %w", Path, err)
 	}
-	return false
+	var f File
+	for i, l := range raw.Links {
+		l.Kind = strings.ToUpper(strings.TrimSpace(l.Kind))
+		switch {
+		case strings.TrimSpace(l.From) == "" || strings.TrimSpace(l.To) == "":
+			f.Invalid = append(f.Invalid, fmt.Sprintf("%s: link %d needs both from and to", Path, i+1))
+		case !model.EdgeKind(l.Kind).Known():
+			f.Invalid = append(f.Invalid, fmt.Sprintf("%s: link %d (%s -> %s): kind %q is not an edge kind", Path, i+1, l.From, l.To, l.Kind))
+		case strings.TrimSpace(l.Reason) == "":
+			f.Invalid = append(f.Invalid, fmt.Sprintf("%s: link %d (%s -> %s) needs a reason", Path, i+1, l.From, l.To))
+		default:
+			f.Links = append(f.Links, l)
+		}
+	}
+	for i, d := range raw.Disputed {
+		if strings.TrimSpace(d.From) == "" || strings.TrimSpace(d.To) == "" {
+			f.Invalid = append(f.Invalid, fmt.Sprintf("%s: disputed %d needs both from and to", Path, i+1))
+			continue
+		}
+		f.Disputed = append(f.Disputed, d)
+	}
+	return f, nil
+}
+
+// LoadForIndex reads root/.graphlume/links.yml for indexing and answers. It
+// never fails: the file is committed with the repository, so a bad entry
+// (or a file that cannot be read at all) must not stop a clone from being
+// indexed. Each entry it leaves out is named in Invalid, which the answers
+// carry as a note.
+func LoadForIndex(root string) File {
+	data, err := security.ReadRegularFile(root+"/"+Path, maxBytes)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return File{}
+		}
+		return File{Invalid: []string{fmt.Sprintf("%s: not read: %v", Path, err)}}
+	}
+	f, err := decode(data)
+	if err != nil {
+		return File{Invalid: []string{err.Error() + " (no entry of the file was applied)"}}
+	}
+	return f
 }
 
 // Load reads root/.graphlume/links.yml. A missing file is an empty File.

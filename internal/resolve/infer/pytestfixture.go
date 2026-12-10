@@ -13,8 +13,9 @@ import (
 // A pytest test function does not call its fixtures. It declares a parameter of
 // the fixture's name and the runner supplies the value, so no call site
 // exists for any rule here to bind. The parser writes the parameter as a
-// reference of kind fixtureUseKind (parse/pytestfixture.go) and marks every
-// definition decorated `@pytest.fixture` (model.Symbol.Fixture).
+// reference of kind model.RefKindFixture (parse/pytestfixture.go) and marks
+// every definition decorated `@pytest.fixture`: its symbol's Fixture is set
+// (stored as the flag model.SymbolFlagFixture).
 //
 // A fixture is in scope for a test where pytest looks for it: in the test's own
 // module, or in the `conftest.py` of the test's directory or of any directory
@@ -28,9 +29,8 @@ import (
 // `@pytest.mark.parametrize`, and a class-scoped fixture of another class of the
 // same module: all three leave the reference unresolved or bound to the module's
 // own, and that is why the binding is medium and not high.
-const fixtureUseKind = "reference.fixture"
 
-func isFixtureUse(refKind string) bool { return strings.HasSuffix(refKind, fixtureUseKind) }
+func isFixtureUse(refKind string) bool { return strings.HasSuffix(refKind, model.RefKindFixture) }
 
 // fixtureDistance is how far up from the test's own file a fixture's file is
 // in scope: 0 for the same file, 1 for the conftest.py of its directory, 2 for

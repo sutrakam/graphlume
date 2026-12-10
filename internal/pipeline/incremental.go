@@ -1458,6 +1458,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		facts.Infra, facts.HasInfra = infra.Parse(relPath, src)
 	}
 	offsets.Remap(res)
+	offsets.Remap(&parse.Result{Symbols: facts.Analysis.Symbols}) // as the full path does
 	applyCapture(walker, &facts)
 	return facts, nil
 }

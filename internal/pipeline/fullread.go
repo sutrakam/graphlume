@@ -70,11 +70,19 @@ func decodeText(src []byte) ([]byte, *parse.OffsetMap) {
 // kept for search and its definitions read by a line scan (parse.ScanDefinitions).
 // The same on the full and the incremental path, so a re-indexed file cannot
 // differ from a full index.
+//
+// The size reported is the file's on disk (File.SizeBytes), which is what the
+// limit was checked against: src may be the decoded text of a UTF-16 file,
+// shorter than the file.
 func markOversized(facts *FileFacts, src []byte, limit int64) {
+	size := facts.File.SizeBytes
+	if size <= 0 {
+		size = int64(len(src))
+	}
 	facts.File.ParseStatus = string(parse.StatusSkipped)
 	facts.File.ParseError = model.FormatParseError(model.ParseReasonOversized, fmt.Sprintf(
 		"%d bytes, over the %d byte limit (index.max_file_bytes): text is searchable and definitions are read by a line scan, not a parse",
-		len(src), limit))
+		size, limit))
 	facts.Content = src
 	facts.Symbols = parse.ScanDefinitions(facts.File.Path, facts.File.Language, src)
 }

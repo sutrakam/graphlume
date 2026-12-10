@@ -1026,8 +1026,12 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 	}
 	// Positions go back to the file's own bytes last: the analysis above
-	// read the decoded text and the symbols in its coordinates.
+	// read the decoded text and the symbols in its coordinates. The
+	// analysis's own definitions (endpoints, tables, keys) are remapped with
+	// them so both name the same columns; its other facts (calls, accesses,
+	// the generated header) carry lines only, which decoding keeps.
 	offsets.Remap(res)
+	offsets.Remap(&parse.Result{Symbols: facts.Analysis.Symbols})
 	applyCapture(r.walker, &facts)
 
 	if res.Status == parse.StatusFailed {

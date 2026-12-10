@@ -245,11 +245,38 @@ func createAuditSalt(dir, p string) ([]byte, error) {
 	if err := errors.Join(werr, serr, cerr, os.Chmod(tmp, 0o600)); err != nil {
 		return nil, fmt.Errorf("write the audit salt: %w", err)
 	}
-	if err := os.Link(tmp, p); err != nil {
+	if err := linkAuditSalt(tmp, p); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("publish the audit salt: %w", err)
+		// A filesystem without hard links (some FUSE, SMB and exFAT
+		// mounts) refuses the link with ENOTSUP or EPERM. Publish by an
+		// exclusive create instead: a reader may then see the file short
+		// for a moment, which readAuditSalt waits out (errSaltShort).
+		return publishAuditSaltExcl(p, salt, err)
+	}
+	return salt, nil
+}
+
+// linkAuditSalt is os.Link; a test replaces it to stand for a filesystem
+// without hard links.
+var linkAuditSalt = os.Link
+
+// publishAuditSaltExcl writes salt to p with O_EXCL, the publication used
+// where hard links are not supported. linkErr is why the link was refused.
+func publishAuditSaltExcl(p string, salt []byte, linkErr error) ([]byte, error) {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a fixed name in the user's config directory
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("publish the audit salt: %w", errors.Join(linkErr, err))
+	}
+	_, werr := f.Write(salt)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		return nil, fmt.Errorf("write the audit salt: %w", err)
 	}
 	return salt, nil
 }

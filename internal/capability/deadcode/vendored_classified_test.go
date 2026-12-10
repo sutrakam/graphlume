@@ -19,4 +19,7 @@ func TestVendoredClassified(t *testing.T) {
 	if isExpectedUncalled("function", "unusedHelper", "internal/pay/a.go") {
 		t.Error("a first-party definition with no caller must still be reported")
 	}
+	if isExpectedUncalled("function", "unusedHelper", "pkg/external/client.go") {
+		t.Error("a first-party package named external is not vendored code")
+	}
 }

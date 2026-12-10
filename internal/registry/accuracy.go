@@ -262,7 +262,7 @@ heur AS (
 withdrawn AS (
     SELECT w.evidence_file AS f, w.evidence_line AS l, w.dst_id, w.kind AS ekind, w.confidence AS confidence
       FROM edge_withdrawals w
-     WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code'),
+     WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%'),
 pairs AS (
     SELECT t.f AS f, t.l AS l, t.lang AS lang,
            (CASE WHEN ` + sameAnswer + ` THEN 1 ELSE 0 END) AS correct,
@@ -421,7 +421,7 @@ func (r *Registry) accuracyCoverage(ctx context.Context, runID int64) (AccuracyC
 		       WHERE e.index_run_id = ?1 AND e.kind IN ('CALLS', 'INSTANTIATES')
 		         AND ` + resolverSource + ` = 'source_code')
 		   + (SELECT COUNT(*) FROM edge_withdrawals w
-		       WHERE w.index_run_id = ?1 AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code')`},
+		       WHERE w.index_run_id = ?1 AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%')`},
 		{&cov.CompilerFacts, `SELECT COUNT(*) FROM edges_v
 		   WHERE index_run_id = ? AND source = 'compiler'`},
 		{&cov.UnambiguousLines, `SELECT COUNT(*) FROM (
@@ -486,7 +486,7 @@ func (r *Registry) accuracyLanguages(ctx context.Context, runID int64) ([]Langua
 		    FROM edge_withdrawals w
 		    JOIN symbols s ON s.id = w.src_id
 		    JOIN files f ON f.id = s.file_id
-		   WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code'
+		   WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%'
 		   GROUP BY lang`,
 			func(l *LanguageCoverage, a, _ int64) { l.HeuristicEdges += a }},
 	}

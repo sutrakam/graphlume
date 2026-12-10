@@ -15,19 +15,17 @@ import (
 // reads the two facts the resolver needs (internal/resolve/infer/pytestfixture.go):
 //
 //   - a function decorated `@pytest.fixture`, `@fixture` or
-//     `@pytest_asyncio.fixture`, with or without arguments, is a fixture, and its
-//     symbol carries model.SymbolFlagFixture;
+//     `@pytest_asyncio.fixture`, with or without arguments, is a fixture: its
+//     symbol's Fixture is set (stored as the flag model.SymbolFlagFixture);
 //   - each parameter of a function named `test*` or of a fixture is a use of the
-//     fixture of that name, written as a reference of kind reference.fixture at
-//     the parameter. A fixture may itself ask for others.
+//     fixture of that name, written as a reference of kind model.RefKindFixture
+//     at the parameter. A fixture may itself ask for others.
 //
 // A parameter is not a use when pytest would not supply it: `self` and `cls`, one
 // with a default, a starred one, or a name an `@pytest.mark.parametrize` on the
 // function provides. Names are read from its first string argument only; a
 // list of names or a keyword form is left as a use, and the resolver binds it
 // only if a fixture of that name is in scope.
-
-const fixtureRefKind = "reference.fixture"
 
 type fixtureFacts struct {
 	// defs holds the start byte of the name of each fixture definition.
@@ -120,7 +118,7 @@ func (w *fixtureWalker) function(fn *ts.Node) {
 		}
 		start, end := id.StartPoint(), id.EndPoint()
 		w.facts.refs = append(w.facts.refs, Reference{
-			Name: s, Kind: fixtureRefKind, ReceiverKind: model.ReceiverBare,
+			Name: s, Kind: model.RefKindFixture, ReceiverKind: model.ReceiverBare,
 			Range: model.Range{
 				Start: model.Position{Line: int(start.Row) + 1, Col: int(start.Column)},
 				End:   model.Position{Line: int(end.Row) + 1, Col: int(end.Column)},

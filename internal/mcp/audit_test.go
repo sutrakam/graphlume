@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -381,5 +382,25 @@ func TestAuditSaltWaitsForAWriterStillWriting(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("got a salt other than the one the first writer finished")
+	}
+}
+
+// TestAuditSaltWithoutHardLinks: on a config directory whose filesystem has
+// no hard links, the salt is still created (by an exclusive create), so the
+// server starts, and a second load reads the same salt.
+func TestAuditSaltWithoutHardLinks(t *testing.T) {
+	old := linkAuditSalt
+	linkAuditSalt = func(oldname, newname string) error {
+		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.ENOTSUP}
+	}
+	t.Cleanup(func() { linkAuditSalt = old })
+	dir := filepath.Join(t.TempDir(), "graphlume")
+	salt, err := LoadOrCreateAuditSalt(dir)
+	if err != nil || len(salt) != 32 {
+		t.Fatalf("LoadOrCreateAuditSalt without hard links: %v (%d bytes)", err, len(salt))
+	}
+	again, err := LoadOrCreateAuditSalt(dir)
+	if err != nil || !bytes.Equal(again, salt) {
+		t.Fatalf("the salt changed between loads (%v)", err)
 	}
 }

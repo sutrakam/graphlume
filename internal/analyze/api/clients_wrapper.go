@@ -24,6 +24,14 @@ var jsWrapperDef = relazy.New(`^(?:export\s+)?(?:async\s+)?(?:function\s+([a-zA-
 // FetchWrapperConsumers returns the calls made through fetch wrappers in one
 // JS/TS file and the number of consumers whose target could not be read.
 func FetchWrapperConsumers(src []byte) (calls []Call, unverified int) {
+	calls, unread := fetchWrapperConsumers(src)
+	return calls, len(unread)
+}
+
+// fetchWrapperConsumers is FetchWrapperConsumers with each consumer whose
+// target could not be read kept as a call: Dynamic, with no path invented,
+// as ExtractCalls keeps `fetch(url)`.
+func fetchWrapperConsumers(src []byte) (calls, unread []Call) {
 	lines := strings.Split(string(src), "\n")
 	wrappers := map[string]int{} // name -> definition line
 	for i, line := range lines {
@@ -45,7 +53,7 @@ func FetchWrapperConsumers(src []byte) (calls []Call, unverified int) {
 		}
 	}
 	if len(wrappers) == 0 {
-		return nil, 0
+		return nil, nil
 	}
 	names := make([]string, 0, len(wrappers))
 	for n := range wrappers {
@@ -62,14 +70,14 @@ func FetchWrapperConsumers(src []byte) (calls []Call, unverified int) {
 		}
 		rest := line[loc[1]:]
 		lit, dyn := literalArg(rest)
+		method, _ := fetchMethod(lines, i, rest)
 		if lit == "" {
-			unverified++
+			unread = append(unread, newCall(method, "", true, ClientFetch, i+1))
 			continue
 		}
-		method, _ := fetchMethod(lines, i, rest)
 		c := newCall(method, lit, dyn, ClientFetch, i+1)
 		c.Confidence = model.ConfidenceMedium
 		calls = append(calls, c)
 	}
-	return calls, unverified
+	return calls, unread
 }

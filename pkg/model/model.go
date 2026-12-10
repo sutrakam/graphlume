@@ -156,6 +156,28 @@ const (
 	EdgeTriggers   EdgeKind = "TRIGGERS"
 )
 
+// EdgeKinds is every edge kind this build writes, in declaration order. It is
+// the one list readers build their own tables from (the graph's interning,
+// the kinds links.yml may declare), so a kind added above is known
+// everywhere at once.
+var EdgeKinds = []EdgeKind{
+	EdgeContains, EdgeImports, EdgeReferences, EdgeCalls, EdgeDocuments,
+	EdgeInstantiates, EdgeExtends, EdgeImplements, EdgeDependsOn, EdgeExposes,
+	EdgeReads, EdgeWrites, EdgePublishes, EdgeConsumes, EdgeTestedBy,
+	EdgeConfigures, EdgeTracesTo, EdgeViolates, EdgeOwnedBy, EdgeChangedBy,
+	EdgeDeploys, EdgeBuilds, EdgeProvisions, EdgeTriggers,
+}
+
+// Known reports whether k is one of EdgeKinds.
+func (k EdgeKind) Known() bool {
+	for _, x := range EdgeKinds {
+		if x == k {
+			return true
+		}
+	}
+	return false
+}
+
 // Position is a 1-indexed line and 0-indexed byte column in a file.
 type Position struct {
 	Line int `json:"line"`
@@ -536,6 +558,12 @@ const (
 	// marker (see Symbol.Deprecated).
 	SymbolFlagDeprecated = 64
 )
+
+// RefKindFixture is the reference kind of a pytest fixture use: a parameter
+// of a test or of a fixture that names the fixture pytest supplies. The
+// parser writes it (internal/parse/pytestfixture.go) and the resolver binds it
+// (internal/resolve/infer/pytestfixture.go); one constant so the two agree.
+const RefKindFixture = "reference.fixture"
 
 // Flags is the symbol's bit set as the index stores it.
 func (s Symbol) Flags() int {

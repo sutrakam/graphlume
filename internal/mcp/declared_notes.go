@@ -15,10 +15,7 @@ func (s *Server) declaredNotes(ctx context.Context, runID int64) []string {
 	if root == "" {
 		return nil
 	}
-	f, err := declared.Load(root)
-	if err != nil {
-		return []string{"declared links were not read: " + err.Error()}
-	}
+	f := declared.LoadForIndex(root)
 	notes, err := s.deps.Registry.DeclaredNotes(ctx, runID, f)
 	if err != nil {
 		return nil

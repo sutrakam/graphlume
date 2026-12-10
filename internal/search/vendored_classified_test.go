@@ -20,7 +20,10 @@ func TestVendoredClassified(t *testing.T) {
 			t.Errorf("%s is not ranked lower", p)
 		}
 	}
-	for _, p := range []string{"externals/a.go", "pkg/external_api.go", "pkg/extern_util.go", "bower.json"} {
+	// external/ and extern/ name third-party code only at the repository
+	// root: deeper down they are ordinary first-party package names.
+	for _, p := range []string{"externals/a.go", "pkg/external_api.go", "pkg/extern_util.go", "bower.json",
+		"pkg/external/client.go", "src/extern/glue.c"} {
 		if VendoredPath(p) {
 			t.Errorf("%s is classified vendored", p)
 		}

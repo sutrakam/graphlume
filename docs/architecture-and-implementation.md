@@ -1766,7 +1766,7 @@ Code: capability/impact/impact.go.
 1. Split `opts.Kinds` into caller kinds and subtype kinds (IMPLEMENTS/EXTENDS) (790). Defaults are depth 3, 2000 nodes, 200 evidence-bearing direct callers, floor medium (133-162).
 2. Run one incoming `graph.Traverse` over the caller kinds. Depth 1 goes to Direct and depth ≥2 to Indirect, in cost-first order with no re-sort (614-678). A node ID with no symbol row is kept as `symbol#N` rather than dropped (650-657).
 3. `expandDispatch` (854) lists implementers in a separate `Dispatch` list. It never puts them in Direct, and it merges its truncation into the report's.
-4. `collectUnknowns` (1127) emits these kinds (355-404): dynamic_dispatch, unexpanded_frontier, unresolved_references, below_confidence_floor, unbound name, name elsewhere, stale_index, unindexed_changes, path_space.
+4. `collectUnknowns` (1127) emits these kinds (355-404): dynamic_dispatch, unexpanded_frontier, unresolved_references, below_confidence_floor, unbound name, name elsewhere, stale_index, unindexed_changes, vendored_changes, path_space.
 5. `countHiddenByFloor` (1229) re-walks without the floor to count what the floor hid. This roughly doubles cost (documented at 81-92).
 6. Risk score (risk.go:102-121), in points:
    - exported: 25

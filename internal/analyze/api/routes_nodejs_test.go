@@ -93,3 +93,23 @@ api(` + "`/orders/${id}`" + `, { method: 'POST' });
 		t.Fatalf("calls = %+v", calls)
 	}
 }
+
+// TestUnverifiedConsumersKeptAsUnresolvedCalls: a wrapper consumer whose
+// target cannot be read is still a request. ExtractCalls keeps it as a call
+// with an unresolved target, as it keeps `fetch(url)`, so the coverage of
+// the file's calls counts it instead of losing it.
+func TestUnverifiedConsumersKeptAsUnresolvedCalls(t *testing.T) {
+	src := `const api = (path, opts) => fetch(BASE + path, opts);
+api('/users');
+api(target);
+`
+	var dyn []Call
+	for _, c := range ExtractCalls("web/client.ts", []byte(src)) {
+		if c.Dynamic && c.Path == "" && c.Line == 3 {
+			dyn = append(dyn, c)
+		}
+	}
+	if len(dyn) != 1 || dyn[0].Client != ClientFetch {
+		t.Fatalf("unresolved wrapper calls = %+v, want the one on line 3", dyn)
+	}
+}
