@@ -137,6 +137,14 @@ type AuditEvent struct {
 	sessionHeader string
 }
 
+// WithArguments returns the event carrying a call's arguments as sent, so
+// Record can keep their shape and hash and nothing else. For a front end that
+// records its own calls (the portal hub); the server records the rest.
+func (e AuditEvent) WithArguments(args json.RawMessage) AuditEvent {
+	e.rawArgs = args
+	return e
+}
+
 // AuditArg is one top-level argument of a call, without its value.
 type AuditArg struct {
 	Name  string `json:"name"`

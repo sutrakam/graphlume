@@ -314,7 +314,19 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 			release()
 		}
 	}()
+	// The hub audits its tool calls at its own door, one log for every
+	// project it serves (GRAPHLUME_AUDIT_LOG, as for serve); the projects'
+	// servers keep none of their own, so a call is not recorded twice.
+	hubAudit, closeAudit, err := openAuditLog(g, g.Config(), "", nil)
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	if closeAudit != nil {
+		defer closeAudit()
+	}
 	handler := uihub.Handler(uihub.Options{
+		Audit:   hubAudit,
 		Catalog: cat, Live: live, Runtimes: rts,
 		HomeProject: proj.ID, Version: Version, Token: token,
 		Addr:     func() string { return bound },

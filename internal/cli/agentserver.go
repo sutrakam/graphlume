@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
@@ -47,6 +45,9 @@ type agentServerOptions struct {
 	FillDeps bool
 	// AllowEdits permits write modifications to source files on disk.
 	AllowEdits bool
+	// NoAudit keeps this server from opening an audit log: the caller records
+	// its calls itself (the portal hub, which audits at its own door).
+	NoAudit bool
 	// AuditGate receives the audit log's readiness check when the server
 	// opens it under audit.compliance; `serve` hands it to the HTTP handler.
 	AuditGate *auditGate
@@ -206,77 +207,16 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	// lessons) are the commands of those names, run in this process.
 	deps.Reports = newReportRunner(cfg.RepoRoot)
 
-	auditPath := opts.AuditPath
-	if auditPath == "" {
-		auditPath = strings.TrimSpace(os.Getenv(auditLogEnv))
-	}
-	if auditPath != "" && !filepath.IsAbs(auditPath) && cfg.RepoRoot != "" {
-		// A relative path is the project's: a committed .mcp.json names
-		// .graphlume/audit.jsonl, whatever directory the agent starts in.
-		auditPath = filepath.Join(cfg.RepoRoot, auditPath)
-	}
-	if auditPath != "" {
-		aopts := auditOptions(cfg)
-		if key, err := auditChainKey(); err == nil {
-			aopts.ChainKey = key
-		} else {
-			g.Log().Warn("audit log: the seals of rotated files will not be signed", "error", err)
-		}
-		if (cfg.AuditSyslog != "" || cfg.AuditOTLPEndpoint != "") && download.Offline() {
-			cleanup()
-			return nil, nil, errors.New("audit.syslog and audit.otlp_endpoint send audit lines over the network, which " + download.OfflineEnv + " forbids; unset one or the other")
-		}
-		for _, mk := range []func() (auditfile.Sink, error){
-			func() (auditfile.Sink, error) {
-				if cfg.AuditSyslog == "" {
-					return nil, nil
-				}
-				return auditfile.NewSyslogSink(cfg.AuditSyslog, "graphlume")
-			},
-			func() (auditfile.Sink, error) {
-				if cfg.AuditOTLPEndpoint == "" {
-					return nil, nil
-				}
-				return auditfile.NewOTLPSink(cfg.AuditOTLPEndpoint, "graphlume")
-			},
-		} {
-			sink, err := mk()
-			if err != nil {
-				cleanup()
-				return nil, nil, fmt.Errorf("audit: %w", err)
-			}
-			if sink != nil {
-				aopts.Sinks = append(aopts.Sinks, sink)
-				closers = append(closers, func() { _ = sink.Close() })
-			}
-		}
-		w, err := auditfile.Open(auditPath, aopts)
+	if !opts.NoAudit {
+		log, closeAudit, err := openAuditLog(g, cfg, opts.AuditPath, opts.AuditGate)
 		if err != nil {
 			cleanup()
 			return nil, nil, err
 		}
-		if cfg.AuditCompliance && opts.AuditGate != nil {
-			opts.AuditGate.set(w.Ready)
+		if closeAudit != nil {
+			closers = append(closers, closeAudit)
 		}
-		// Lines go through one writer goroutine that takes the lock once per
-		// burst; closing it writes what is queued and records the drops.
-		bw := auditfile.NewBatcher(w)
-		closers = append(closers, func() {
-			_ = bw.Close()
-			if n := w.Dropped(); n > 0 {
-				g.Log().Warn("audit log: lines dropped because another process held the log's lock for longer than the wait",
-					"path", auditPath, "dropped", n, "wait", auditfile.DefaultLockWait)
-			}
-		})
-		deps.Audit = devmcp.NewAuditLog(bw)
-		// The argument hash is salted per user and the salt persists, so a
-		// user's logs compare across restarts. Without it the log still
-		// records no arguments; only the hashes stop matching across runs.
-		if salt, err := loadAuditSalt(); err == nil {
-			deps.Audit.SetSalt(salt)
-		} else {
-			g.Log().Warn("audit log: the argument hash salt could not be kept; hashes will not compare across restarts", "error", err)
-		}
+		deps.Audit = log
 	}
 
 	srv, err := devmcp.New(deps)
