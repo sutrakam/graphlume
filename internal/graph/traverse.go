@@ -69,6 +69,11 @@ type Query struct {
 	// quietly pruning at the maximum degree would hide it.
 	HubPercentile float64
 
+	// OnLevel, when set, runs after each expanded level with the depth just
+	// reached and the nodes found so far. It lets a caller report progress; it
+	// must not block, and the walk's result does not depend on it.
+	OnLevel func(depth, nodes int)
+
 	// singleFloor is set on the passes floorPasses makes, so they run the
 	// plain walk.
 	singleFloor bool

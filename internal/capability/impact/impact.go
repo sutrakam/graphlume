@@ -183,6 +183,11 @@ var DefaultKinds = []model.EdgeKind{
 
 // Options bounds one analysis.
 type Options struct {
+	// OnLevel, when set, is called after each hop of the caller walk with the
+	// depth reached and the nodes found so far, so a caller can report
+	// progress. The walk itself stops on ctx cancellation.
+	OnLevel func(depth, nodes int)
+
 	// MaxDepth is how many hops out from the target to walk. <= 0 uses
 	// DefaultMaxDepth.
 	MaxDepth int
@@ -622,6 +627,7 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 			MaxDepth:       opts.MaxDepth,
 			MaxNodes:       opts.MaxNodes,
 			HubDegreeLimit: opts.HubDegreeLimit,
+			OnLevel:        opts.OnLevel,
 			// Incoming: changing a symbol affects the things that USE it, not the
 			// things it uses.
 			Direction: graph.Incoming,
