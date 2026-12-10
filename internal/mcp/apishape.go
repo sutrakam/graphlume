@@ -186,7 +186,12 @@ func (s *Server) shapeCheckAction(ctx context.Context, req *sdk.CallToolRequest,
 	}
 	resp.Summary = fmt.Sprintf("%d field read(s) with no matching response field across %d route(s).", mismatches, len(routes))
 	if unknown > 0 {
-		resp.Summary += fmt.Sprintf(" %d route(s) are UNKNOWN: their response shape is not in the text.", unknown)
+		note := fmt.Sprintf("%d route(s) are UNKNOWN: their response shape is not in the text.", unknown)
+		if mismatches == 0 {
+			resp.Summary = "UNKNOWN: " + note + " " + resp.Summary
+		} else {
+			resp.Summary += " " + note
+		}
 	}
 	resp.Notes = append(resp.Notes,
 		"Fields are compared as written in source: the handler's struct tags or object literal against property reads on the value each consumer's request produced. Nested fields, spread values and reads through helper functions are not followed, so a clean result is not proof the shapes agree.")
@@ -215,7 +220,8 @@ func (s *Server) apiImpactAction(ctx context.Context, req *sdk.CallToolRequest, 
 		if rc.tests > 0 {
 			why += fmt.Sprintf("; %d more in test files, not listed", rc.tests)
 		}
-		resp.Items = append(resp.Items, Item{Kind: "route", Name: e.Signature, Path: e.FilePath, Line: e.Line, Why: why})
+		resp.Items = append(resp.Items, Item{Kind: "route", Name: e.Signature, Path: e.FilePath, Line: e.Line,
+			Confidence: string(model.ConfidenceMedium), Why: why})
 		for _, c := range rc.consumers {
 			total++
 			who := c.Caller
@@ -223,7 +229,7 @@ func (s *Server) apiImpactAction(ctx context.Context, req *sdk.CallToolRequest, 
 				who = "top level"
 			}
 			resp.Items = append(resp.Items, Item{Kind: "consumer", Name: who, Path: filepath.ToSlash(c.FilePath), Line: c.Line,
-				Why: fmt.Sprintf("calls %s %s via %s (%s)", c.Method, c.Path, c.Client, c.Binding)})
+				Confidence: string(model.ConfidenceMedium), Why: fmt.Sprintf("calls %s %s via %s (%s)", c.Method, c.Path, c.Client, c.Binding)})
 		}
 	}
 	resp.Summary = fmt.Sprintf("%d route(s) match; a change to them reaches %d consumer(s) in this repository.", len(routes), total)

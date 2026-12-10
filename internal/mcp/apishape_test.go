@@ -34,6 +34,25 @@ const apiClientSrc = `export async function load() {
 // seedAPIShape: GET /users served by ListUsers (which sends id, name, email)
 // and one consumer in web/client.ts that reads fullName and email.
 func seedAPIShape(ctx context.Context, reg *registry.Registry, runID int64) {
+	seedAPIShapeSrc(ctx, reg, runID, apiRoutesSrc)
+}
+
+const apiOpaqueSrc = `package api
+
+//
+//
+//
+//
+//
+//
+
+func ListUsers(w http.ResponseWriter, r *http.Request) {
+	v := load(r)
+	json.NewEncoder(w).Encode(v)
+}
+`
+
+func seedAPIShapeSrc(ctx context.Context, reg *registry.Registry, runID int64, routesSrc string) {
 	w, err := reg.NewWriter(ctx, runID)
 	if err != nil {
 		panic(err)
@@ -42,7 +61,7 @@ func seedAPIShape(ctx context.Context, reg *registry.Registry, runID int64) {
 	apiID, _ := w.AddFile(ctx, &api)
 	web := model.File{Path: "web/client.ts", Language: "typescript", ContentHash: "a2", ParseStatus: "ok", SizeBytes: 200}
 	webID, _ := w.AddFile(ctx, &web)
-	_ = w.IndexFileText(ctx, apiID, api.Path, apiRoutesSrc)
+	_ = w.IndexFileText(ctx, apiID, api.Path, routesSrc)
 	_ = w.IndexFileText(ctx, webID, web.Path, apiClientSrc)
 	add := func(fileID int64, kind model.EntityKind, name, fqn string, line, end int) int64 {
 		s := model.Symbol{FileID: fileID, Kind: kind, Name: name, FQN: fqn,
@@ -95,5 +114,16 @@ func TestShapeCheckUnknownRoute(t *testing.T) {
 	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "shape_check", "name": "/nope"}))
 	if !strings.Contains(text, "No route matching") {
 		t.Errorf("want a no-route answer:\n%s", text)
+	}
+}
+
+func TestShapeCheckUnknownLeadsAnswer(t *testing.T) {
+	seed := func(ctx context.Context, reg *registry.Registry, runID int64) {
+		seedAPIShapeSrc(ctx, reg, runID, apiOpaqueSrc)
+	}
+	fs := newFullServer(t, seed, withProfile(config.MCPCompact))
+	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "shape_check", "name": "GET /users"}))
+	if !strings.Contains(text, "\nUNKNOWN: ") {
+		t.Errorf("an unchecked answer must start with UNKNOWN:\n%s", text)
 	}
 }
