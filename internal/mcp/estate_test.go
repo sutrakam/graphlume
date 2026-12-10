@@ -34,6 +34,13 @@ func (f *fakeEstate) Unreadable(context.Context) map[string]string {
 	return map[string]string{"gone": "no index at /estate/gone/.graphlume/index.db"}
 }
 
+func (f *fakeEstate) Find(context.Context, string, int) ([]multirepo.Fused, map[string]string, error) {
+	return multirepo.FuseRRF([]multirepo.RankedList{
+		{Member: "lib", Keys: []string{"lib.go:Do", "x.go:Do"}},
+		{Member: "app", Keys: []string{"app.go:Do"}},
+	}, multirepo.RRFK), map[string]string{"gone": "no index"}, nil
+}
+
 func (f *fakeEstate) Links(context.Context) (*multirepo.Report, error) { return f.links, nil }
 
 // pickOrRefuse resolves symbol against a member list the way the service

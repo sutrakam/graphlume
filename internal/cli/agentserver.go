@@ -12,6 +12,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	estatecs "github.com/satyendrakumarsingh/graphlume/internal/estate"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hashcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
@@ -132,6 +133,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 
 	dbPath := g.DBPath()
+	checkIndexOnOpen(ctx, g, dbPath)
 	openedInfo, statErr := os.Stat(dbPath)
 	if errors.Is(statErr, os.ErrNotExist) {
 		return nil, nil, errNoIndex(dbPath)
@@ -205,6 +207,11 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	if estate != nil {
 		deps.Estate = estate
 		closers = append(closers, func() { _ = estate.Close() })
+	}
+	if deps.Estate != nil {
+		if home, herr := os.UserHomeDir(); herr == nil {
+			deps.Changesets = estatecs.Open(filepath.Join(home, multirepo.GlobalRegistryDir, "changesets"))
+		}
 	}
 	if h := openHistory(g); h.repo != nil {
 		deps.History = hotspotHistory{h}

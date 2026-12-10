@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/edit"
 )
 
@@ -34,8 +35,12 @@ type renameGrant struct {
 	name, newName string
 	edits         []edit.FileEdit // WantHash is the hash the preview saw
 	heuristic     bool            // the plan includes sites a compiler did not prove
-	expires       time.Time
-	mac           []byte
+	// rewrites, when set, make this a pattern rewrite's grant: whole-file
+	// contents planned by the pattern action, not a rename. A rename apply
+	// refuses such a token and a pattern apply refuses any other.
+	rewrites []rewriteGrant
+	expires  time.Time
+	mac      []byte
 }
 
 // renameGrants is the server's memory of the previews it handed a token for.
@@ -58,6 +63,9 @@ func newRenameGrants() (*renameGrants, error) {
 func (g *renameGrants) planMAC(id string, gr renameGrant) []byte {
 	m := hmac.New(sha256.New, g.key)
 	fmt.Fprintf(m, "%s\x00%s\x00%s\x00%d\x00%t\x00", id, gr.name, gr.newName, gr.expires.UnixNano(), gr.heuristic)
+	for _, rw := range gr.rewrites {
+		fmt.Fprintf(m, "rewrite\x00%s\x00%s\x00%s\x00", rw.Path, rw.WantHash, afs.HashBytes(rw.After))
+	}
 	files := append([]edit.FileEdit(nil), gr.edits...)
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	for _, f := range files {
@@ -212,6 +220,9 @@ func (s *Server) applyRenameToken(ctx context.Context, token string, allowHeuris
 	gr, err := s.grants().redeem(token, s.clock())
 	if err != nil {
 		return nil, err
+	}
+	if gr.rewrites != nil {
+		return nil, errRenameTokenUnknown
 	}
 	if gr.heuristic && !allowHeuristic {
 		return nil, errRenameHeuristic

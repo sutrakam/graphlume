@@ -13,7 +13,7 @@ import (
 // implementations and compress_diff were named in its action list (980 before) and the batch action's items argument joined it (1026 before) and history joined it (1096 before) and writers joined it (1099 before) and outbound joined it (1102 before) and index, status, async and job joined it (1140 before) and flow_verdict and traceback joined its action list (1188 before). It is the bound,
 // with no allowance: the front door exists to be small, and any growth is a
 // decision to re-measure, write down here and in the docs, not drift.
-const compactSchemaTokens = 1195
+const compactSchemaTokens = 1215
 
 // TestProfileSchemaTokenBudget holds the compact profile to one tool and to
 // its measured schema cost. Every exposed schema rides on every request an

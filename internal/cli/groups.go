@@ -58,7 +58,7 @@ func commandGroupOf() map[string]string {
 		// Ask the graph.
 		"context": groupAsk, "search": groupAsk, "symbol": groupAsk, "explore": groupAsk,
 		"references": groupAsk, "callers": groupAsk, "callees": groupAsk, "why": groupAsk,
-		"implementations": groupAsk, "path": groupAsk, "tour": groupAsk, "mentions": groupAsk, "tests": groupAsk,
+		"implementations": groupAsk, "path": groupAsk, "tour": groupAsk, "mentions": groupAsk, "pattern": groupAsk, "tests": groupAsk,
 		"outline": groupAsk, "api": groupAsk, "db": groupAsk,
 		"config": groupAsk, "deps": groupAsk, "events": groupAsk, "infra": groupAsk,
 		"communities": groupAsk, "wiki": groupAsk, "query": groupAsk, "prompt": groupAsk, "scope": groupAsk,

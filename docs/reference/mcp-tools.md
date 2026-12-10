@@ -29,7 +29,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 1,000 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 1,000 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
 | `full` | 56: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `preview_edit`, `owners`, `callees`, `trace`, `deadcode`, `deprecated`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 55 without an estate |
@@ -50,7 +50,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `tests` | standard | `changed`, `count_only`, `cursor`, `files`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path`, `symbol` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
 | `impact` | standard | `symbol`, `count_only`, `cursor`, `enumerate`, `exclude_tests`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
-| `rename` | standard | `name` (required), `new_name` (required), `allow_heuristic`, `apply`, `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `plan_token` | Plan a symbol rename. |
+| `rename` | standard | `name` (required), `new_name` (required), `allow_heuristic`, `apply`, `count_only`, `cursor`, `estate`, `limit`, `line`, `member`, `min_confidence`, `offset`, `path`, `plan_token` | Plan a symbol rename. |
 | `endpoints` | standard | `count_only`, `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
 | `tables` | standard | `count_only`, `cursor`, `limit`, `offset`, `query`, `table`, `within` | Report which code reads and which code writes each database table, with per-table read/write counts. |
 | `config` | standard | `count_only`, `cursor`, `key`, `limit`, `offset`, `query`, `status` | Look up one configuration key by name: where it is declared and how many places read it, joined into a single mismatch check; without a key, list every key a page at a time. |
@@ -66,7 +66,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
 | `callees` | full | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
 | `implementations` | standard | `name` (required), `count_only`, `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
-| `trace` | full | `from` (required), `to` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `min_confidence`, `through`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
+| `trace` | full | `from` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `member`, `min_confidence`, `through`, `to`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
 | `deadcode` | full | `include_exported`, `include_test_only`, `limit`, `min_certainty`, `path` | List definitions that nothing in the index calls or references, graded by how far that can be trusted. |
 | `deprecated` | full | `limit`, `min_confidence`, `path` | List the definitions their authors marked deprecated (a Go 'Deprecated:' paragraph, @Deprecated, JSDoc @deprecated, C# [Obsolete], Rust #[deprecated], Python warnings.deprecated) and, under each, the callers the index still holds, graded by confidence tier. Use it to plan a migration off an old API or to check that nothing new started using one. A use the index cannot bind (reflection, another repository) is not listed, so no caller shown does not mean none exists. |
 | `hotspots` | full | `commits`, `include_tests`, `limit`, `path` | Rank files by how often they change against how much code they hold, from recent git history, and list for each the files that are usually committed with it. |
@@ -331,6 +331,8 @@ Plan a symbol rename. Returns the edit SITES — a file and a line each, with no
 |---|---|---|---|
 | `name` | string | yes | Symbol to rename. |
 | `new_name` | string | yes | The replacement identifier. Used only to render the plan; nothing is written. |
+| `estate` | boolean | no | Plan the rename across the estate: one plan per other repository that calls the symbol through a Go module link, found through the estate tool. Needs member. With apply=true (and editing enabled) each repository gets a local branch and a patch; nothing is checked out and nothing is pushed. The estate tool's action 'changesets' tracks them. |
+| `member` | string | no | For estate: the estate member that defines the symbol, as named in the estate file. |
 | `allow_heuristic` | boolean | no | Also write the review-half sites (bound by a heuristic, not proven). Set it on the preview to include them in the plan_token and again on apply; without it only proven sites are written and a token that includes heuristic sites is refused. |
 | `apply` | boolean | no | Write the previewed edits. Requires plan_token from a preview of this rename; needs editing enabled. |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
@@ -539,12 +541,13 @@ Find how one symbol reaches another: the shortest chains of calls and references
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `from` | string | yes | Symbol the path starts at, e.g. 'handleCallback'. |
-| `to` | string | yes | Symbol the path should reach, e.g. 'saveTransaction'. |
+| `to` | string | no | Symbol the path should reach, e.g. 'saveTransaction'. Required unless member is set. |
 | `exclude` | array | no | Symbol names to exclude from paths. |
 | `from_line` | integer | no | Line the 'from' definition starts on. |
 | `from_path` | string | no | File or directory of the 'from' definition, when several symbols share the name. |
 | `kinds` | array | no | Edge kinds to traverse (e.g. ['calls']). |
 | `max_depth` | integer | no | Longest route to look for, in hops. Default 6. Raise it only if the answer was 'no route found' and you expect a long one. |
+| `member` | string | no | Trace across repositories: the estate member that holds 'from'. Follows its HTTP calls to the routes and handlers they reach in other members, and on from those handlers. 'to' then only narrows the answer to routes ending at that handler. Needs an estate. |
 | `min_confidence` | string | no | Confidence floor: exact, high, medium, or low. |
 | `through` | array | no | Further symbols the path must pass through, in order, after 'via' (at most 3; each must name one definition). |
 | `to_line` | integer | no | Line the 'to' definition starts on. |

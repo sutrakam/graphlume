@@ -24,12 +24,14 @@ import (
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	depsdb "github.com/satyendrakumarsingh/graphlume/internal/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/estate"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
@@ -134,6 +136,10 @@ type Deps struct {
 	// (serve --estate, estate: in user config, or an estate: in .graphlume.yml
 	// that resolves inside the repository).
 	Estate EstateService
+
+	// Changesets records the local branches and patches an estate rename
+	// writes. Nil means estate renames can be previewed but not written.
+	Changesets *estate.Changesets
 
 	// Roots lists the project roots this server answers for when the client
 	// named several (see estate's action 'roots'). Nil means it serves one
@@ -1058,6 +1064,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 			r.captureClause = clause
 		}
 	}
+	s.rebuildingClause(r)
 	if r.IndexRevision > 0 && r.indexVersion == "" {
 		r.indexVersion = s.indexVersion(ctx, r.IndexRevision)
 	}
@@ -1540,4 +1547,18 @@ func annotationsFor(name string) *sdk.ToolAnnotations {
 	}
 	destructive := false
 	return &sdk.ToolAnnotations{Title: title, ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: &closed}
+}
+
+// rebuildingClause makes the answer open UNRELIABLE while the index is being
+// built again after a damaged one was set aside (store.CheckIndexFile): what
+// the index holds is a part-built replacement.
+func (s *Server) rebuildingClause(r *Response) {
+	if s.deps.MetaDir == "" || store.ReadRebuilding(s.deps.MetaDir) == nil {
+		return
+	}
+	clause := store.RebuildingLead + " (the index file was damaged and was set aside; a new one is being built, so this answer may be missing code that is indexed once it finishes)"
+	if r.staleClause != "" {
+		clause += "; " + r.staleClause
+	}
+	r.staleClause = clause
 }

@@ -164,6 +164,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			MCPProfile:   string(cfg.MCPProfile),
 			Capabilities: cfg.Capabilities,
 			SetAside:     listSetAside(dbPath),
+			Rebuilding:   store.ReadRebuilding(filepath.Dir(dbPath)),
 		}
 
 		fi, err := os.Stat(dbPath)
@@ -504,6 +505,9 @@ type statusReport struct {
 	// it ended. A hook's run has no terminal, so a failure is reported here or
 	// nowhere. Absent when no automatic pass has run.
 	LastAutoIndex *autorun.Run `json:"last_auto_index,omitempty"`
+	// Rebuilding is set while a damaged index that was set aside is being
+	// built again; answers open with UNRELIABLE until it is done.
+	Rebuilding *store.Rebuilding `json:"rebuilding,omitempty"`
 	// SelfHealed is the last time a background writer found the index
 	// damaged, set it aside and built a new one. Absent when that never
 	// happened.
@@ -619,6 +623,10 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 		}
 	} else {
 		_, _ = fmt.Fprintf(w, "Index:\t%s\n", stateValue(cmd.OutOrStdout(), strings.ToUpper(st.IndexStatus)))
+	}
+	if r := st.Rebuilding; r != nil {
+		_, _ = fmt.Fprintf(w, "Rebuilding:\tUNRELIABLE: %s; the damaged index was set aside as %s at %s (%s)\n",
+			store.RebuildingLead, r.Backup, r.At, r.Detail)
 	}
 	if st.SchemaVersion > 0 {
 		_, _ = fmt.Fprintf(w, "Schema:\tv%d\n", st.SchemaVersion)
