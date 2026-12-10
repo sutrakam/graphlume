@@ -911,6 +911,12 @@ var importQueries = map[string]string{
 (import_directive (string) @path)
 `,
 
+	// Protocol Buffers: `import "a/b.proto";`, `import public "a/b.proto";` and
+	// `import weak "a/b.proto";`. protoImport (lang_proto.go) rewrites the path.
+	"proto": `
+(import (string) @path)
+`,
+
 	// Lua: `require("a.b")`, `require "a.b"` and `local m = require("a.b")`. The
 	// path is the dotted name as written, which the resolver reads as the
 	// segments of a file (a/b.lua or a/b/init.lua) under some source root; the
