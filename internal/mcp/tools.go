@@ -725,12 +725,13 @@ func toolDescriptions() map[string]string {
 			"index could not bind; the response says how many those are. No communities found is not " +
 			"proof the files are unrelated.",
 
-		"graph": "Execute a guarded, read-only SQL query against the repository's code graph " +
+		"graph": "Execute a guarded, read-only SQL query against the repository's code graph. " +
 			"Query the committed-run views, which hold the last finished index and never the rows of a run still being written: " +
 			"symbols_v (id, file_id, kind, name, fqn, start_line), files_v (id, path, language), " +
 			"committed_edges_v (src_id, dst_id, kind, confidence, source, evidence_file, evidence_line), " +
 			"references_v (file_id, name, kind, receiver, start_line), file_edges_v and file_symbols_v. " +
-			"The bare tables hold every run, a run in progress included. " +
+			"The bare tables hold every run, a run in progress included; http_routes and data_access (API routes and " +
+			"database access) have no committed view and are read as bare tables. " +
 			"file_edges_v holds the edges between files already summed, one row per src_file_id, dst_file_id, " +
 			"kind and confidence with the count n, and file_symbols_v each file's definition count n; group " +
 			"those by path to compare directories, which stays fast on a large index where grouping edges does not. " +
