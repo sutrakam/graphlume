@@ -1846,6 +1846,16 @@ index:
                                 #   leads INCOMPLETE
   incremental_engine: v1        # v1 | v2. v2: stable symbol ids and bounded
                                 #   re-resolution on an incremental pass; off for one release
+  atomic_pass_files: 200        # int. Default 200. An incremental pass over at most
+                                #   this many changed files, estimated to fit
+                                #   atomic_pass_budget, commits as one transaction:
+                                #   readers see the index before it or after it.
+                                #   Larger passes apply in slices and answers say
+                                #   "index updating: N of M files". 0 turns it off.
+                                #   At most 1000; a larger value reads as 1000
+  atomic_pass_budget: 2s        # duration. Default 2s. A pass past twice this
+                                #   commits what it has and goes on in slices.
+                                #   At most 10s; a longer one reads as 10s
 
 engine:                         # behaviour that ships off for one release
   edge_correctness: false       # bool. Fewer exact claims, fewer test matches

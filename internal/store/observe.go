@@ -80,9 +80,12 @@ func observeConfigFromEnv(get func(string) string) observeConfig {
 // observer of another pool on the same file (the writer pool and the reader
 // pool share one, so crash points count both pools' boundaries together);
 // nil makes a new one.
-func openSQL(dsn, path string, obs *observer) (*sql.DB, *observer, error) {
+//
+// wrap, when not nil, wraps the connector last (outside the measurement
+// connector): the write-pass connector (writepass.go).
+func openSQL(dsn, path string, obs *observer, wrap func(driver.Connector) driver.Connector) (*sql.DB, *observer, error) {
 	cfg := loadObserveConfig()
-	if !cfg.enabled() {
+	if !cfg.enabled() && wrap == nil {
 		db, err := sql.Open("sqlite", dsn)
 		return db, nil, err
 	}
@@ -90,10 +93,16 @@ func openSQL(dsn, path string, obs *observer) (*sql.DB, *observer, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if obs == nil {
-		obs = newObserver(cfg, path)
+	if cfg.enabled() {
+		if obs == nil {
+			obs = newObserver(cfg, path)
+		}
+		base = &observedConnector{base: base, obs: obs}
 	}
-	return sql.OpenDB(&observedConnector{base: base, obs: obs}), obs, nil
+	if wrap != nil {
+		base = wrap(base)
+	}
+	return sql.OpenDB(base), obs, nil
 }
 
 // observer is the per-DB measurement state.
@@ -187,7 +196,7 @@ func (o *observer) record(site, kind string, began time.Time, err error) {
 const storePkg = "github.com/satyendrakumarsingh/graphlume/internal/store."
 
 // callerSite names the first function outside database/sql, the driver, the
-// runtime and this connector (and DB.BeginWrite, which only picks the pool):
+// runtime, this connector and the write-pass one (and DB.BeginWrite, which only picks the pool):
 // the code that asked for the statement or transaction. "registry.(*Writer).Close", not a full import path.
 func callerSite() string {
 	site, _ := callerFrame()
@@ -205,7 +214,8 @@ func callerFrame() (site, file string) {
 		skip := strings.HasPrefix(fn, "database/sql.") || strings.HasPrefix(fn, "modernc.org/") ||
 			strings.HasPrefix(fn, "runtime.") ||
 			strings.HasPrefix(fn, storePkg+"(*observed") || strings.HasPrefix(fn, storePkg+"(*observer)") ||
-			strings.HasPrefix(fn, storePkg+"callerSite") || fn == storePkg+"(*DB).BeginWrite"
+			strings.HasPrefix(fn, storePkg+"(*pass") || strings.HasPrefix(fn, storePkg+"(*savepointTx)") ||
+			strings.HasPrefix(fn, storePkg+"callerSite") || writeEntry(fn)
 		if !skip && fn != "" {
 			return shortFunc(fn), f.File
 		}
@@ -213,6 +223,17 @@ func callerFrame() (site, file string) {
 			return "unknown", ""
 		}
 	}
+}
+
+// writeEntry reports whether fn is one of the store's own write entry points
+// (or a closure of one), which callerFrame looks past to their caller.
+func writeEntry(fn string) bool {
+	for _, m := range []string{"BeginWrite", "ExecWrite", "ScanWrite", "outsidePass"} {
+		if fn == storePkg+"(*DB)."+m || strings.HasPrefix(fn, storePkg+"(*DB)."+m+".") {
+			return true
+		}
+	}
+	return false
 }
 
 func shortFunc(fn string) string {

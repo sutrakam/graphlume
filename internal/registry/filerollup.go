@@ -57,7 +57,7 @@ func (r *Registry) RefreshFileRollup(ctx context.Context, runID int64) error {
 // RefreshFileRollup when it finishes; if it never finishes, the next update
 // sums the run whole.
 func (r *Registry) MarkFileRollupStale(ctx context.Context, runID int64) error {
-	if _, err := r.db.Writer().ExecContext(ctx,
+	if _, err := r.db.ExecWrite(ctx,
 		`INSERT OR IGNORE INTO file_rollup_dirty (index_run_id, file_id) VALUES (?, 0)`, runID); err != nil {
 		return fmt.Errorf("registry: file rollup: mark stale: %w", err)
 	}

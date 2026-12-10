@@ -214,7 +214,7 @@ func (r *Registry) RefreshRunHealth(ctx context.Context, runID int64) error {
 	if abandoned > 0 {
 		status = model.StatusDegraded
 	}
-	if _, err := r.db.Writer().ExecContext(ctx,
+	if _, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET status = ?, parse_failures = ?
 		  WHERE id = ? AND status IN ('ready','degraded')`,
 		string(status), abandoned, runID); err != nil {

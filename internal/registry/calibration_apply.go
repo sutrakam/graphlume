@@ -60,7 +60,7 @@ func (r *Registry) ApplyCalibrationBy(ctx context.Context, runID int64, override
 			chunk := details[start:min(start+400, len(details))]
 			args := append([]any{o.Tier, runID}, chunk...)
 			args = append(args, o.Tier, runID, o.Language)
-			res, err := r.db.Writer().ExecContext(ctx, `
+			res, err := r.db.ExecWrite(ctx, `
 			UPDATE edges SET confidence = ?
 			 WHERE index_run_id = ?
 			   AND source_id = `+store.SourceID("'source_code'")+` AND prior_source = ''

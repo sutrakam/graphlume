@@ -1460,7 +1460,7 @@ func redactCandidateSymbolText(ctx context.Context, path string) error {
 // installIndex renames the file alone.
 func checkpointRedactedCandidate(ctx context.Context, db *store.DB) error {
 	var busy, logFrames, checkpointed int
-	if err := db.Writer().QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+	if err := db.ScanWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`, nil, &busy, &logFrames, &checkpointed); err != nil {
 		return fmt.Errorf("checkpoint the redacted index: %w", err)
 	}
 	if busy != 0 {

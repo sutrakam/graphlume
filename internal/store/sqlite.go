@@ -69,6 +69,9 @@ type DB struct {
 	// a deliberately deferred checkpoint (a bulk build) which the guard
 	// respects.
 	autocheckpointOff atomic.Bool
+	// hub is the write-pass state (writepass.go); nil without a separate
+	// writer, where BeginPass is refused.
+	hub *passHub
 }
 
 // Path reports the on-disk location, or "" for in-memory stores.
@@ -82,8 +85,18 @@ func (d *DB) Path() string { return d.path }
 //
 // A goroutine that holds a write transaction must not open another: with one
 // writer connection the second call waits for the first forever.
+//
+// While a write pass is open (BeginPass), a call with the pass's context
+// joins it as a savepoint; any other call waits for the pass to end, up to
+// the busy timeout, and then fails with ErrPassBusy.
 func (d *DB) BeginWrite(ctx context.Context) (*sql.Tx, error) {
-	return d.Writer().BeginTx(ctx, nil)
+	var tx *sql.Tx
+	err := d.outsidePass(ctx, func() error {
+		var err error
+		tx, err = d.Writer().BeginTx(ctx, nil)
+		return err
+	})
+	return tx, err
 }
 
 // writers maps the reader pool of each open store that has a separate writer
@@ -119,7 +132,7 @@ const DefaultAutocheckpointPages = 1000
 // (the one connection of the writer pool, which is never recycled, so the
 // setting stays with it until set again). 0 turns automatic checkpoints off.
 func (d *DB) SetWriterAutocheckpoint(ctx context.Context, pages int) error {
-	_, err := d.Writer().ExecContext(ctx, "PRAGMA wal_autocheckpoint = "+itoa(pages))
+	_, err := d.ExecWrite(ctx, "PRAGMA wal_autocheckpoint = "+itoa(pages))
 	if err == nil {
 		d.autocheckpointOff.Store(pages == 0)
 	}
@@ -215,7 +228,8 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// The writer pool goes through openSQL as the reader pool does: every
 		// write transaction runs on it, so the measurement connector (crash
 		// points, transaction statistics) has to see it.
-		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil)
+		hub := &passHub{}
+		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil, hub.connector(true))
 		if err != nil {
 			return nil, fmt.Errorf("open sqlite writer: %w", err)
 		}
@@ -227,7 +241,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			return nil, err
 		}
 		readerDSN, _ := buildReaderPoolDSN(opts)
-		db, _, err := openSQL(readerDSN, path, obs)
+		db, _, err := openSQL(readerDSN, path, obs, hub.connector(false))
 		if err != nil {
 			_ = w.Close()
 			return nil, fmt.Errorf("open sqlite: %w", err)
@@ -256,7 +270,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			}
 		}
 		makePrivate(path)
-		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}
+		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs, hub: hub}
 		d.guard = startWALGuard(d)
 		writers.Store(db, w)
 		return d, nil
@@ -268,7 +282,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// pool's do.
 		dsn += "&_txlock=immediate"
 	}
-	db, obs, err := openSQL(dsn, path, nil)
+	db, obs, err := openSQL(dsn, path, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

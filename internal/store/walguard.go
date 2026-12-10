@@ -93,7 +93,9 @@ func (g *walGuard) run() {
 			return
 		case <-t.C:
 		}
-		if g.db.autocheckpointOff.Load() {
+		// An open write pass holds the write transaction the RESTART would
+		// need; the pass's own end checkpoints (CheckpointPassive).
+		if g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
 			continue
 		}
 		fi, err := os.Stat(g.db.path + "-wal")

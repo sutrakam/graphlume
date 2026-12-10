@@ -3,6 +3,8 @@ package registry
 import (
 	"context"
 	"fmt"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // In-place updates to the committed run.
@@ -33,6 +35,12 @@ import (
 //   concurrently may see some updated and some not. The graph stays
 //   internally valid throughout; it simply reflects a moment in the middle of
 //   the pass.
+//
+// A pass small enough to publish whole keeps cross-file consistency too: it
+// runs in one write pass (BeginPass, store.WritePass), so its per-file
+// transactions are savepoints of one transaction and readers see the run
+// before the pass or after it. Only a larger pass, applied in slices, is seen
+// part way, and then its pending set says so (PendingProgress).
 //
 // That trade is acceptable here because the index describes a working tree
 // that is itself being edited. A developer who saves a file while an agent is
@@ -122,7 +130,7 @@ func (r *Registry) RestatFiles(ctx context.Context, runID int64, stats []FileSta
 // Call it only after a pass succeeds. A pass that stopped part-way has not
 // looked at every file, and moving the anchor would say that it had.
 func (r *Registry) MarkUpdated(ctx context.Context, runID, passStartedUnix int64) error {
-	res, err := r.db.Writer().ExecContext(ctx,
+	res, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET started_unix = ?, finished_unix = ? WHERE id = ? AND committed = 1`,
 		passStartedUnix, r.now(), runID)
 	if err != nil {
@@ -141,5 +149,21 @@ func (r *Registry) MarkUpdated(ctx context.Context, runID, passStartedUnix int64
 // what the run held before. A canceled context still marks it: whatever the
 // pass wrote before stopping is in the run.
 func (r *Registry) MarkMutated(ctx context.Context, runID int64) {
-	_, _ = r.db.Writer().ExecContext(context.WithoutCancel(ctx), `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID)
+	_, _ = r.db.ExecWrite(context.WithoutCancel(ctx), `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID)
+}
+
+// BeginPass opens one write transaction that the registry's writes under the
+// returned context join, and whose reads see what it has written: an
+// incremental pass published whole. The caller must already hold the index
+// lock (lock order: index lock, then the write lock) and ends the pass with
+// Commit or Rollback. store.ErrNoWritePass when the store has no separate
+// writer connection.
+func (r *Registry) BeginPass(ctx context.Context) (context.Context, *store.WritePass, error) {
+	return r.db.BeginPass(ctx)
+}
+
+// CheckpointPassive copies the write-ahead log back into the index file as
+// far as no reader still needs it, waiting for no one (store.DB.CheckpointPassive).
+func (r *Registry) CheckpointPassive(ctx context.Context) error {
+	return r.db.CheckpointPassive(ctx)
 }

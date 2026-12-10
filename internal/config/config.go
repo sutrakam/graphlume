@@ -225,6 +225,21 @@ type RepoConfig struct {
 		// build would leave; v2 only does less work to get there. It decides
 		// nothing about what is read, run or answered.
 		IncrementalEngine string `yaml:"incremental_engine"`
+
+		// AtomicPassFiles and AtomicPassBudget bound the incremental pass
+		// that is published whole, as one write transaction, so a reader
+		// never sees it part way (pipeline.AtomicPass): at most this many
+		// changed files, whose estimated work fits the budget (a duration
+		// such as 2s). Larger passes are applied in slices. 0 files turns it
+		// off.
+		//
+		// SAFE IN UNTRUSTED CONFIG: either way the index ends the same; they
+		// decide only whether a pass commits once or in steps, and a pass
+		// over twice the budget commits and goes on in steps. Both are
+		// capped (MaxAtomicPassFiles, MaxAtomicPassBudget), so a checked-in
+		// value cannot hold the write lock and the WAL past those bounds.
+		AtomicPassFiles  *int   `yaml:"atomic_pass_files"`
+		AtomicPassBudget string `yaml:"atomic_pass_budget"`
 	} `yaml:"index"`
 
 	// Engine switches on behaviour that ships off for one release before it
@@ -763,6 +778,12 @@ type Config struct {
 	// IncrementalEngine is index.incremental_engine: "v1" or "v2".
 	IncrementalEngine string
 
+	// AtomicPassFiles is index.atomic_pass_files (default
+	// DefaultAtomicPassFiles); AtomicPassBudget is index.atomic_pass_budget,
+	// read with AtomicPassBudgetDuration.
+	AtomicPassFiles  int
+	AtomicPassBudget string
+
 	MaxFiles      int
 	MaxSymbols    int
 	MaxLines      int
@@ -960,6 +981,37 @@ func DefaultBuildOutputExcludes() []string {
 	}
 }
 
+// DefaultAtomicPassFiles and DefaultAtomicPassBudget are the limits of an
+// incremental pass published whole (index.atomic_pass_files,
+// index.atomic_pass_budget).
+const (
+	DefaultAtomicPassFiles  = 200
+	DefaultAtomicPassBudget = 2 * time.Second
+)
+
+// MaxAtomicPassFiles and MaxAtomicPassBudget cap index.atomic_pass_files and
+// index.atomic_pass_budget: a larger value is read as the cap. They bound how
+// long one pass holds the write lock, which writers in other processes wait
+// on, and keeps the WAL from being reset.
+const (
+	MaxAtomicPassFiles  = 1000
+	MaxAtomicPassBudget = 10 * time.Second
+)
+
+// AtomicPassBudgetDuration is index.atomic_pass_budget: DefaultAtomicPassBudget
+// when unset, or when Validate would refuse the value, and at most
+// MaxAtomicPassBudget.
+func (c Config) AtomicPassBudgetDuration() time.Duration {
+	if c.AtomicPassBudget == "" {
+		return DefaultAtomicPassBudget
+	}
+	d, err := time.ParseDuration(c.AtomicPassBudget)
+	if err != nil || d <= 0 {
+		return DefaultAtomicPassBudget
+	}
+	return min(d, MaxAtomicPassBudget)
+}
+
 // UIIdleExitDuration is how long the hub may serve with no request before it
 // exits: DefaultUIIdleExit when unset, 0 meaning never. A value Validate would
 // refuse also yields the default.
@@ -989,6 +1041,7 @@ func Defaults() Config {
 		MaxFileBytes:       DefaultMaxFileBytes,
 		AutoCompact:        true,
 		IncrementalEngine:  "v1",
+		AtomicPassFiles:    DefaultAtomicPassFiles,
 		MaxFiles:           20,
 		MaxSymbols:         100,
 		MaxLines:           5000,
@@ -1491,6 +1544,12 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	if rc.Index.IncrementalEngine != "" {
 		cfg.IncrementalEngine = rc.Index.IncrementalEngine
 	}
+	if rc.Index.AtomicPassFiles != nil {
+		cfg.AtomicPassFiles = min(*rc.Index.AtomicPassFiles, MaxAtomicPassFiles)
+	}
+	if s := strings.TrimSpace(rc.Index.AtomicPassBudget); s != "" {
+		cfg.AtomicPassBudget = s
+	}
 	if rc.Engine.EdgeCorrectness != nil {
 		cfg.EdgeCorrectness = *rc.Engine.EdgeCorrectness
 	}
@@ -1567,6 +1626,14 @@ func (c Config) Validate() error {
 	case "", "v1", "v2":
 	default:
 		return fmt.Errorf("index.incremental_engine %q: want v1 or v2", c.IncrementalEngine)
+	}
+	if c.AtomicPassFiles < 0 {
+		return fmt.Errorf("index.atomic_pass_files %d: want 0 (off) or more", c.AtomicPassFiles)
+	}
+	if c.AtomicPassBudget != "" {
+		if d, err := time.ParseDuration(c.AtomicPassBudget); err != nil || d <= 0 {
+			return fmt.Errorf("index.atomic_pass_budget %q: want a duration such as 2s", c.AtomicPassBudget)
+		}
 	}
 	// semantic.max_symbols is not checked here: a bad value turns semantic
 	// search off with one diagnostic (SemanticConsent.CapProblem) and must

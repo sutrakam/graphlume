@@ -147,7 +147,7 @@ func (l *Ledger) Add(ctx context.Context, r Row) error {
 	if r.ExitCode != nil {
 		exit = sql.NullInt64{Int64: int64(*r.ExitCode), Valid: true}
 	}
-	_, err := l.db.Writer().ExecContext(ctx, `INSERT INTO hook_rewrites
+	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_rewrites
 		(session_id, ts, tool_name, orig_cmd_hash, route_target, raw_bytes, compressed_bytes, exit_code, tee_path)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session(r.Session), r.Time.Unix(), r.Tool, r.Hash, r.Route, r.Raw, r.Compressed, exit, r.TeePath)
@@ -158,7 +158,7 @@ func (l *Ledger) Add(ctx context.Context, r Row) error {
 func (l *Ledger) Prune(ctx context.Context, now time.Time) error {
 	cut := now.AddDate(0, 0, -KeepDays).Unix()
 	for _, q := range []string{`DELETE FROM hook_rewrites WHERE ts < ?`, `DELETE FROM hook_focus WHERE ts < ?`, `DELETE FROM hook_reads WHERE ts < ?`, `DELETE FROM hook_searches WHERE ts < ?`} {
-		if _, err := l.db.Writer().ExecContext(ctx, q, cut); err != nil && !missingTable(err) {
+		if _, err := l.db.ExecWrite(ctx, q, cut); err != nil && !missingTable(err) {
 			return err
 		}
 	}

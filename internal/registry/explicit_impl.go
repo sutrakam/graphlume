@@ -24,7 +24,7 @@ import (
 // The edge is as strong as the type-level edge it rests on, never `exact`
 // (nothing here is compiler output). It returns the number of edges added.
 func (r *Registry) LinkExplicitImplementations(ctx context.Context, runID int64) (int, error) {
-	res, err := r.db.Writer().ExecContext(ctx, `
+	res, err := r.db.ExecWrite(ctx, `
 		INSERT OR IGNORE INTO edges
 		       (index_run_id, src_id, dst_id, kind_id, confidence,
 		        evidence_file_id, evidence_line, evidence_col, source_id, detail)

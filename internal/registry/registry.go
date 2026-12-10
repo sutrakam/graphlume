@@ -150,7 +150,7 @@ func (r *Registry) BeginRun(ctx context.Context, accuracyMode, gitRev string) (*
 	}
 
 	started := r.now()
-	res, err := r.db.Writer().ExecContext(ctx,
+	res, err := r.db.ExecWrite(ctx,
 		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version, redactor_version)
 		 VALUES ('indexing', 0, ?1, ?2, ?3, ?4,
 		         min(?5, COALESCE((SELECT redactor_version FROM index_runs WHERE committed = 1), ?5)))`,
@@ -234,7 +234,7 @@ func (r *Registry) AddRecoveredPanics(ctx context.Context, runID, n int64) error
 	if n <= 0 {
 		return nil
 	}
-	if _, err := r.db.Writer().ExecContext(ctx,
+	if _, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET recovered_panics = COALESCE(recovered_panics, 0) + ? WHERE id = ?`,
 		n, runID); err != nil {
 		return fmt.Errorf("registry: add recovered panics to run %d: %w", runID, err)
@@ -552,7 +552,7 @@ func (r *Registry) ReclaimAbandoned(ctx context.Context) ([]int64, error) {
 	}
 	// A compiler import that died between StageProof and its apply left its
 	// batch; with no other writer open, every staged batch is such a one.
-	if _, err := r.db.Writer().ExecContext(ctx, `DELETE FROM proof_staging`); err != nil {
+	if _, err := r.db.ExecWrite(ctx, `DELETE FROM proof_staging`); err != nil {
 		return nil, fmt.Errorf("registry: reclaim: staged proof: %w", err)
 	}
 	return ids, nil
@@ -716,7 +716,7 @@ func nullHash(h int64) any {
 // part-way would claim the current build's rules for files the current build
 // never touched.
 func (r *Registry) StampProducer(ctx context.Context, runID int64, version string) error {
-	_, err := r.db.Writer().ExecContext(ctx,
+	_, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET producer_version = ? WHERE id = ?`, version, runID)
 	if err != nil {
 		return fmt.Errorf("registry: stamp producer on run %d: %w", runID, err)
@@ -742,7 +742,7 @@ func (r *Registry) StampProducer(ctx context.Context, runID int64, version strin
 // Called only after a pass completes, for the same reason as StampProducer: a
 // run that failed part-way must not claim a revision it did not finish indexing.
 func (r *Registry) StampGitRevision(ctx context.Context, runID int64, rev string) error {
-	_, err := r.db.Writer().ExecContext(ctx,
+	_, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET git_revision = ? WHERE id = ?`, nullString(rev), runID)
 	if err != nil {
 		return fmt.Errorf("registry: stamp git revision on run %d: %w", runID, err)

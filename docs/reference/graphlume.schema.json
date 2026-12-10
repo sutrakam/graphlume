@@ -180,6 +180,12 @@
     "index": {
       "additionalProperties": false,
       "properties": {
+        "atomic_pass_budget": {
+          "type": "string"
+        },
+        "atomic_pass_files": {
+          "type": "integer"
+        },
         "auto_compact": {
           "type": "boolean"
         },

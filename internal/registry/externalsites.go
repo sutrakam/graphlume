@@ -12,7 +12,7 @@ func (r *Registry) ReplaceExternalSites(ctx context.Context, fileIDs []int64, si
 	if len(fileIDs) == 0 {
 		return nil
 	}
-	tx, err := r.db.Writer().BeginTx(ctx, nil)
+	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("registry: external sites: %w", err)
 	}

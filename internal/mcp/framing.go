@@ -76,6 +76,12 @@ type Response struct {
 	IndexRevision int64  `json:"index_revision"`
 	IndexStatus   string `json:"index_status"`
 
+	// IndexUpdating is "index updating: N of M files" while an incremental
+	// pass applied in slices is part way (registry.PassProgress), and empty
+	// otherwise: a small pass is published whole and never seen part way.
+	// Additive and optional; set only in Server.respond.
+	IndexUpdating string `json:"index_updating,omitempty"`
+
 	// Provenance says what the index was built from and, more importantly,
 	// what that comparison does not cover.
 	Provenance *Provenance `json:"provenance,omitempty"`

@@ -143,7 +143,7 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 	tb.Helper()
 	ctx := context.Background()
 
-	res, err := db.Writer().ExecContext(ctx,
+	res, err := db.ExecWrite(ctx,
 		`INSERT INTO index_runs (status, committed, started_unix) VALUES ('ready', 1, 0)`)
 	if err != nil {
 		tb.Fatalf("insert run: %v", err)
@@ -289,7 +289,7 @@ func insertFiles(tb testing.TB, db *store.DB, runID int64, paths []string, parti
 				"1 error node and 0 missing tokens, first at line 1; "+
 					"definitions inside the regions the parser could not read may be missing")
 		}
-		r, err := db.Writer().ExecContext(ctx,
+		r, err := db.ExecWrite(ctx,
 			`INSERT INTO files (index_run_id, path, language, content_hash, parse_status, parse_error) VALUES (?,?,?,?,?,?)`,
 			runID, p, langOf(p), "hash-"+p, status, reason)
 		if err != nil {
