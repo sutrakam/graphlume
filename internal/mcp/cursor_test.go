@@ -127,7 +127,10 @@ func TestCursorAnchorRenamed(t *testing.T) {
 		seedWideServiceNamed(ctx, reg, runID, map[string]string{"Caller09": "Caller09Renamed"})
 	})
 	gone := callersOfService(t, fs.sess, map[string]any{"cursor": cursor})
-	refusedAs(t, gone, codeAnchorGone, "after the anchor row was renamed")
+	// Recoverable, so guidance rather than isError (TestRecoverableConditionsNotIsError).
+	if gone.res.IsError || !strings.Contains(gone.text, codeAnchorGone) || len(gone.wire.Items) != 0 {
+		t.Errorf("after the anchor row was renamed: want anchor_gone guidance, got:\n%s", gone.text)
+	}
 	if !strings.Contains(gone.text, "Call again without cursor") {
 		t.Errorf("the refusal does not say what to do:\n%s", gone.text)
 	}

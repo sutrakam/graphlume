@@ -911,6 +911,15 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	// a position the index no longer has are not an answer to send.
 	if p := r.Page; p != nil && p.takesCursor {
 		if err := s.checkCursor(req, p); err != nil {
+			// A cursor whose row is gone is recoverable (read from the first
+			// page), so it is an answer with guidance, not an error. The
+			// guide carries no Page, so it does not come back through here.
+			var ce *cursorError
+			if errors.As(err, &ce) && ce.code == codeAnchorGone {
+				return s.guide(ctx, req, r.IndexRevision, r.IndexStatus,
+					"anchor_gone: the row this cursor continues after is no longer in the answer, so there are no rows on this page.",
+					ce.hint())
+			}
 			return pageFailure(err)
 		}
 		p.mint = s.cursorMinter(req)

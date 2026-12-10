@@ -142,9 +142,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 
 	case "context", "task", "task_context":
 		if s.deps.Graph == nil {
-			return failWith("unsupported",
-				"Resolve the project graph first with 'graphlume resolve' to enable task context.",
-				"context requires resolved graph")
+			return s.guide(ctx, req, 0, "unresolved",
+				"The project graph is not resolved, so context cannot be answered yet.",
+				"Resolve the project graph first with 'graphlume resolve' to enable task context.")
 		}
 		task := args.Query
 		if task == "" {
@@ -265,9 +265,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 
 	case "impact":
 		if s.deps.Graph == nil {
-			return failWith("unsupported",
-				"Resolve the project graph first with 'graphlume resolve' to enable impact analysis.",
-				"impact requires resolved graph")
+			return s.guide(ctx, req, 0, "unresolved",
+				"The project graph is not resolved, so impact cannot be answered yet.",
+				"Resolve the project graph first with 'graphlume resolve' to enable impact analysis.")
 		}
 		name := args.Name
 		if name == "" {
@@ -306,9 +306,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 
 	case "tests":
 		if s.deps.Graph == nil {
-			return failWith("unsupported",
-				"Resolve the project graph first with 'graphlume resolve' to enable test discovery.",
-				"tests requires resolved graph")
+			return s.guide(ctx, req, 0, "unresolved",
+				"The project graph is not resolved, so tests cannot be answered yet.",
+				"Resolve the project graph first with 'graphlume resolve' to enable test discovery.")
 		}
 		name := args.Name
 		if name == "" {
@@ -373,9 +373,9 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 
 	case "handoff":
 		if s.deps.Graph == nil {
-			return failWith("unsupported",
-				"Resolve the project graph first with 'graphlume resolve' to enable the handoff capsule.",
-				"handoff requires resolved graph")
+			return s.guide(ctx, req, 0, "unresolved",
+				"The project graph is not resolved, so handoff cannot be answered yet.",
+				"Resolve the project graph first with 'graphlume resolve' to enable the handoff capsule.")
 		}
 		return s.buildHandoff(ctx, req, handoffArgs{
 			Base:   args.Name,
