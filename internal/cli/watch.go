@@ -311,6 +311,11 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		Debounce: debounce,
 		Context:  ctx,
 		Progress: progress,
+		Notice: func(msg string) {
+			if !g.JSON && !g.Quiet {
+				fmt.Fprintln(errOut, msg)
+			}
+		},
 		// Zero keeps watch.DefaultMaxWatchDirs; a user who has raised the OS
 		// limit it guards raises this with freshness.max_watch_dirs.
 		MaxWatchDirs: cfg.Freshness.MaxWatchDirs,
