@@ -158,6 +158,8 @@ func ExtractCalls(path string, src []byte) []Call {
 		calls = append(calls, extractProtocolCalls(lang, string(src), lines)...)
 	case "js":
 		calls = extractJSClient(lines)
+		wrapped, _ := FetchWrapperConsumers(src)
+		calls = append(calls, wrapped...)
 		calls = append(calls, extractRuleClients("jscore", lines)...)
 		calls = append(calls, extractProtocolCalls(lang, string(src), lines)...)
 	default:

@@ -76,6 +76,9 @@ const (
 	FrameworkMicronaut     Framework = "micronaut"
 	FrameworkKtor          Framework = "ktor"
 	FrameworkFastify       Framework = "fastify"
+	FrameworkNodeHTTP      Framework = "node-http"
+	FrameworkHono          Framework = "hono"
+	FrameworkExpo          Framework = "expo"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -146,6 +149,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustRocket, FrameworkRustAxum,
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
+		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -219,8 +223,17 @@ func Extract(path string, src []byte) []Route {
 			return withPath(extractPhoenix(lines))
 		}
 	case "js":
-		routes := append(extractExpress(lines), extractNest(lines)...)
+		var routes []Route
+		if hono := extractHono(lines); hono != nil {
+			// A Hono app shares Express's call shapes; its routes are labelled
+			// Hono, not reported twice.
+			routes = append(hono, extractNest(lines)...)
+		} else {
+			routes = append(extractExpress(lines), extractNest(lines)...)
+		}
 		routes = append(routes, extractFastify(lines)...)
+		routes = append(routes, extractNodeHTTP(lines)...)
+		routes = append(routes, extractExpo(path, lines)...)
 		routes = append(routes, extra...)
 		routes = append(routes, extractNext(path, lines)...)
 		routes = append(routes, extractFSConv(path, lines)...)
