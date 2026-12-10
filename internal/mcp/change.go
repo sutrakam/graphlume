@@ -230,6 +230,20 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			"head=%s includes files edited since HEAD. Which symbols they hold is read from the index, so "+
 				"a symbol added or moved in those edits is not seen until the index catches up.", worktreeMode))
 	}
+	if worktreeMode != "" {
+		// Distinct non-test callers reached, compared with the session's
+		// previous worktree check. Committed ranges are not a trend.
+		reached := map[string]bool{}
+		for _, im := range rep.Impacted {
+			if !im.IsTest {
+				reached[im.FQN+"\x00"+im.FilePath] = true
+			}
+		}
+		key, _ := s.usageKeyOf(req)
+		if line := s.usage.forKey(key).noteReached(int64(len(reached))); line != "" {
+			resp.Notes = append(resp.Notes, line)
+		}
+	}
 	if !rep.RevisionMatchesRange && rep.IndexedRevision != "" {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"The index was built at %.12s, which is not the head of this range. Symbols added or moved "+

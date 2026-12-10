@@ -284,6 +284,29 @@ type sessionUsage struct {
 	empty, searchAfter, retryAfter int64
 
 	replaced replacedCount
+
+	// reached is how many distinct callers the session's latest worktree
+	// check reached, and haveReached says there was one. In memory only.
+	reached     int64
+	haveReached bool
+}
+
+// noteReached records how many callers a worktree check reached and, when that
+// is more than the session's previous worktree check reached, returns the one
+// line that says so with both counts. Empty on the first check, when the count
+// is the same or smaller, and for a call with no session.
+func (u *sessionUsage) noteReached(n int64) string {
+	if u == nil {
+		return ""
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	prev, had := u.reached, u.haveReached
+	u.reached, u.haveReached = n, true
+	if !had || n <= prev {
+		return ""
+	}
+	return fmt.Sprintf("Callers reached grew from %d to %d since your previous worktree check in this session.", prev, n)
 }
 
 func newSessionUsage() *sessionUsage {
