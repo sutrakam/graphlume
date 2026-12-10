@@ -43,6 +43,8 @@ type PRInput struct {
 	// `graphlume --json hotspots`; either nil renders as not run.
 	Verify   *VerifyInput     `json:"verify"`
 	Hotspots *hotspots.Report `json:"hotspots"`
+	// Verdict is the overall BLOCK, REVIEW or APPROVE; nil renders nothing.
+	Verdict *Verdict `json:"verdict"`
 	// MaxRows bounds the comment's tables; it is not part of the report.
 	MaxRows int `json:"-"`
 }
@@ -74,6 +76,9 @@ func RenderPR(in PRInput) string {
 	}
 	var b strings.Builder
 	b.WriteString(PRMarker + "\n## GraphLume change-safety report\n\n")
+	if in.Verdict != nil {
+		b.WriteString(in.Verdict.Markdown())
+	}
 	if in.Impact != nil && !in.Impact.RevisionMatchesRange {
 		fmt.Fprintf(&b, "> **Stale index.** The index was built at %s, which is neither end of %s..%s. "+
 			"The results below describe that revision.\n\n",

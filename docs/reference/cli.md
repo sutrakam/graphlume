@@ -3695,6 +3695,17 @@ the impact as GitHub-ready Markdown, or JSON with `--json`.
 | `--base <rev>` | base revision (default: `origin/main`, `main` or `master`) |
 | `--head <rev>` | head revision (default `HEAD`) |
 | `--out <file>` | write the Markdown to a file instead of standard output |
+| `--verify <file>` | output of `graphlume --json verify`, read by the verdict |
+
+The output starts with an overall verdict, `BLOCK`, `REVIEW` or `APPROVE`,
+with its reasons, computed from `policy`, `guard` and the verify findings.
+`BLOCK` exits 1; the others exit 0. A change that touches only documentation
+and tests is `APPROVE` ("no code impact"). The thresholds are in
+`.graphlume/review.yml`: `block_on_policy_errors` (true), `block_on_guard`
+(true), `block_verify_facts` (1; 0 turns it off), `review_verify_leads` (1; 0
+turns it off) and `review_on_warnings` (true). `report pr --verdict <file>`
+shows the verdict in the pull-request comment; the Action's `verdict` output
+and its last step fail the job on `BLOCK`.
 
 The risk level is `low`, `moderate`, `high` or `unknown`, and `none` when the
 range changes no file: there is nothing to be at risk, which is a different

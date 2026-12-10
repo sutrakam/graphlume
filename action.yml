@@ -76,6 +76,10 @@ outputs:
     description: 'Path to the generated PR report file'
     value: ${{ inputs.pr-report-out }}
 
+  verdict:
+    description: 'The overall verdict for a pull request: BLOCK, REVIEW or APPROVE (empty outside pull requests). BLOCK fails the job, so the check-run conclusion is failure; thresholds are in .graphlume/review.yml'
+    value: ${{ steps.verdict.outputs.verdict }}
+
 runs:
   using: 'composite'
   steps:
@@ -259,6 +263,28 @@ runs:
         fi
         graphlume --json hotspots > graphlume-out/hotspots.json || rm -f graphlume-out/hotspots.json
 
+    - name: Compute the Verdict
+      id: verdict
+      if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        # pr-impact exits 1 for BLOCK and 0 otherwise; the report and the
+        # comment are still produced, and the last step fails the job.
+        if [ -n "$BASE_REF" ]; then
+          args=(--base "origin/$BASE_REF")
+          if [ -f graphlume-out/verify.json ]; then
+            args+=(--verify graphlume-out/verify.json)
+          fi
+          graphlume --json pr-impact "${args[@]}" > graphlume-out/verdict.json || true
+          if grep -q '"verdict"' graphlume-out/verdict.json; then
+            echo "verdict=$(grep -o '"verdict": *"[A-Z]*"' graphlume-out/verdict.json | tail -n 1 | grep -o '[A-Z]*"$' | tr -d '"')" >> "$GITHUB_OUTPUT"
+          else
+            rm -f graphlume-out/verdict.json
+          fi
+        fi
+
     - name: Render PR and SARIF Reports
       shell: bash
       env:
@@ -268,7 +294,7 @@ runs:
         mkdir -p "$(dirname "$SARIF_OUT")" "$(dirname "$PR_OUT")"
         graphlume report sarif --arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$SARIF_OUT"
         args=(--arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$PR_OUT")
-        for input in impact verify hotspots; do
+        for input in impact verify hotspots verdict; do
           if [ -f "graphlume-out/$input.json" ]; then
             args+=("--$input" "graphlume-out/$input.json")
           fi
@@ -310,3 +336,10 @@ runs:
       env:
         FAIL_ON: ${{ inputs.fail-on }}
       run: graphlume blindspots --fail-on "$FAIL_ON"
+
+    - name: Enforce the Verdict
+      if: github.event_name == 'pull_request' && steps.verdict.outputs.verdict == 'BLOCK'
+      shell: bash
+      run: |
+        echo "::error::GraphLume verdict BLOCK; see the pull request report for the reasons"
+        exit 1

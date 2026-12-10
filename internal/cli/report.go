@@ -55,6 +55,7 @@ An input you do not pass is reported as "not run", never as zero findings.`,
 type reportInputs struct {
 	impactPath, missedPath, archPath string
 	verifyPath, hotspotsPath         string
+	verdictPath                      string
 }
 
 // bind registers the input flags. The change inputs (impact, verify,
@@ -63,6 +64,7 @@ func (in *reportInputs) bind(cmd *cobra.Command, withChange bool) {
 	if withChange {
 		cmd.Flags().StringVar(&in.impactPath, "impact", "", "output of 'graphlume --json impact'")
 		cmd.Flags().StringVar(&in.verifyPath, "verify", "", "output of 'graphlume --json verify'")
+		cmd.Flags().StringVar(&in.verdictPath, "verdict", "", "output of 'graphlume --json pr-impact' (its verdict is shown at the top)")
 		cmd.Flags().StringVar(&in.hotspotsPath, "hotspots", "", "output of 'graphlume --json hotspots'")
 	}
 	cmd.Flags().StringVar(&in.missedPath, "blindspots", "", "output of 'graphlume --json blindspots'")
@@ -93,6 +95,15 @@ func (in *reportInputs) load() (report.PRInput, error) {
 		if err := readJSONFile(in.verifyPath, "disposition", pr.Verify); err != nil {
 			return pr, err
 		}
+	}
+	if in.verdictPath != "" {
+		var wrapped struct {
+			Verdict report.Verdict `json:"verdict"`
+		}
+		if err := readJSONFile(in.verdictPath, "verdict", &wrapped); err != nil {
+			return pr, err
+		}
+		pr.Verdict = &wrapped.Verdict
 	}
 	if in.hotspotsPath != "" {
 		pr.Hotspots = &hotspots.Report{}
