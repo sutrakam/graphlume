@@ -113,3 +113,28 @@ func TestDeclaredEdgeConflictLabelled(t *testing.T) {
 		t.Fatalf("conflicts %v", st.Conflicts)
 	}
 }
+
+func TestDeclaredNotesReadOnly(t *testing.T) {
+	ctx := context.Background()
+	r, run, ids := declaredFixture(t)
+	f := declared.File{
+		Links: []declared.Link{
+			{From: "a.go:Dispatch", To: "b.go:Handler", Kind: "CALLS", Reason: "plugin table"},
+			{From: "a.go:Dispatch", To: "b.go:Removed", Kind: "CALLS", Reason: "gone"},
+		},
+		Disputed: []declared.Dispute{{From: "a.go:Dispatch", To: "b.go:Handler", Reason: "dead branch"}},
+	}
+	notes, err := r.DeclaredNotes(ctx, run, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(notes, "\n")
+	for _, want := range []string{"disputed, hidden from answers", "dead branch", "stale declared link", "b.go:Removed", "conflict", "REFERENCES"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("notes lack %q: %s", want, all)
+		}
+	}
+	if edges, _ := r.EdgesFrom(ctx, run, []int64{ids["a.go:Dispatch"]}, model.EdgeReferences); len(edges) != 1 {
+		t.Fatalf("DeclaredNotes wrote: %d edges", len(edges))
+	}
+}

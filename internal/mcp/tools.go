@@ -1562,6 +1562,8 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 		}
 	}
 
+	resp.Notes = append(resp.Notes, s.declaredNotes(ctx, runID)...)
+
 	// Verdict is NOT set here. Server.reply grades every response once, after
 	// bounding — see Response.Verdict.
 	return s.reply(ctx, req, resp)

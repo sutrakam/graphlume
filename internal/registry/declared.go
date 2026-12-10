@@ -42,6 +42,60 @@ func (s DeclaredStats) DisputedNote() string {
 	return "disputed, hidden from answers: " + strings.Join(parts, "; ")
 }
 
+// Notes is every line an answer should carry about the declared links: the
+// disputed pairs hidden from it, each stale link, and each declared edge that
+// disagrees with an indexed one. Empty when there is nothing to say.
+func (s DeclaredStats) Notes() []string {
+	var out []string
+	if n := s.DisputedNote(); n != "" {
+		out = append(out, n)
+	}
+	for _, st := range s.Stale {
+		out = append(out, fmt.Sprintf("stale declared link %s -> %s (%s): %s", st.Link.From, st.Link.To, st.Link.Kind, st.Why))
+	}
+	for _, c := range s.Conflicts {
+		out = append(out, "declared edge conflict: "+c)
+	}
+	return out
+}
+
+// DeclaredNotes reads the notes for links.yml against the run without writing
+// anything, so an answer can carry them long after the pass that bound the
+// edges. A dispute counts only while both its ends are still indexed.
+func (r *Registry) DeclaredNotes(ctx context.Context, runID int64, f declared.File) ([]string, error) {
+	var st DeclaredStats
+	for _, d := range f.Disputed {
+		from, to, err := r.declaredEnds(ctx, runID, d.From, d.To)
+		if err != nil {
+			return nil, err
+		}
+		if from != 0 && to != 0 {
+			st.Disputed = append(st.Disputed, DeclaredDispute{From: d.From, To: d.To, Reason: d.Reason})
+		}
+	}
+	for _, l := range f.Links {
+		from, to, err := r.declaredEnds(ctx, runID, l.From, l.To)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case from == 0:
+			st.Stale = append(st.Stale, DeclaredStale{Link: l, Why: fmt.Sprintf("no symbol %s in the index", l.From)})
+		case to == 0:
+			st.Stale = append(st.Stale, DeclaredStale{Link: l, Why: fmt.Sprintf("no symbol %s in the index", l.To)})
+		default:
+			others, err := r.otherKindsBetween(ctx, runID, from, to, l.Kind)
+			if err != nil {
+				return nil, err
+			}
+			for _, k := range others {
+				st.Conflicts = append(st.Conflicts, fmt.Sprintf("declared %s %s -> %s conflicts with an indexed %s edge", l.Kind, l.From, l.To, k))
+			}
+		}
+	}
+	return st.Notes(), nil
+}
+
 // BindDeclaredEdges turns .graphlume/links.yml into edges of the run.
 //
 // It rebuilds every declared edge on each pass, so an entry removed from the
