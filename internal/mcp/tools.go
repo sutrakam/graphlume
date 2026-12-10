@@ -1332,6 +1332,12 @@ func (s *Server) findCallers(ctx context.Context, req *sdk.CallToolRequest, args
 	return s.relationshipQuery(ctx, req, args, true)
 }
 
+// findWriters answers "who writes this field or variable": the assignment
+// sites recorded as WRITES edges. A read is not listed; references has those.
+func (s *Server) findWriters(ctx context.Context, req *sdk.CallToolRequest, args siteArgs) (*sdk.CallToolResult, *Response, error) {
+	return s.relationshipQueryOf(ctx, req, args, false, "writers", "writer", []string{"WRITES"})
+}
+
 // relationshipQuery answers both references and callers.
 //
 // Shared because the honesty requirement is identical for both, and it is the
@@ -1340,8 +1346,12 @@ func (s *Server) findCallers(ctx context.Context, req *sdk.CallToolRequest, args
 // agent told "no callers" will happily delete a method. So an empty result
 // always carries what the index did with the references spelled like the name.
 func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest, args siteArgs, callersOnly bool) (*sdk.CallToolResult, *Response, error) {
-	tool, label := "references", "reference"
-	var kinds []string
+	return s.relationshipQueryOf(ctx, req, args, callersOnly, "references", "reference", nil)
+}
+
+// relationshipQueryOf is relationshipQuery with the tool name, the noun and
+// the edge kinds chosen by the caller; callers overrides them.
+func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolRequest, args siteArgs, callersOnly bool, tool, label string, kinds []string) (*sdk.CallToolResult, *Response, error) {
 	q := symbolQuery{Param: "name", PathParam: "path", LineParam: "line",
 		Name: args.Name, Path: args.Path, Line: args.Line, Within: args.Within}
 	if callersOnly {

@@ -29,7 +29,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 980 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, impact, tests, diff, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 980 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, overview, query, outline, skeleton, handoff, endpoints, tables, blindspots, plan, rename, config, patch, paths, mentions, projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 19: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `plan`, `blindspots` |
 | `full` | 53: the 19 above and `dependency`, `changes`, `patch`, `owners`, `callees`, `implementations`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 52 without an estate |
@@ -246,6 +246,10 @@ Find where a symbol is used. Every result carries a confidence tier: 'exact' mea
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
 | `within` | string | no | Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone. |
+
+### `writers`
+
+A front-door action of the `compact` profile: who writes a field or a module-level variable. It lists the assignment sites (`x.f = v`, `x.f += v`, `x.f++`, `v = ...`) recorded as WRITES edges, with the same `name`, `path`, `line`, `min_confidence` and paging arguments as `references`. Reads are not listed; `references` has them. Written for Go, TypeScript, TSX and JavaScript.
 
 ### `callers`
 

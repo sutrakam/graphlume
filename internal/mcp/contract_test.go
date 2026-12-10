@@ -204,6 +204,7 @@ func contractActionCases() map[string]contractCase {
 		"search":     a("search", map[string]any{"query": "handle", "limit": 500}),
 		"symbol":     a("symbol", map[string]any{"name": "Caller"}),
 		"callers":    a("callers", map[string]any{"name": "Service", "limit": 500}),
+		"writers":    a("writers", map[string]any{"name": "Service", "limit": 500}),
 		"callees":    a("callees", map[string]any{"name": "Caller00", "limit": 500}),
 		"references": a("references", map[string]any{"name": "Service", "limit": 500}),
 		"impact":     a("impact", map[string]any{"name": "Service", "limit": 500}),

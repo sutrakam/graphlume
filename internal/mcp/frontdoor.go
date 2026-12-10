@@ -13,7 +13,7 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'projects', or 'estate' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'projects', or 'estate' (put links, callers or impact in kind and member:symbol in name)."`
 
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
@@ -49,7 +49,7 @@ type frontdoorArgs struct {
 // lists the same names; TestFrontdoorNamesEveryActionItRoutes holds the two
 // together.
 var frontdoorActions = []string{
-	"explore", "context", "search", "symbol", "callers", "callees", "references", "impact", "tests",
+	"explore", "context", "search", "symbol", "callers", "callees", "references", "writers", "impact", "tests",
 	"diff", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths",
 	"mentions", "projects", "estate",
@@ -203,6 +203,22 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			name = args.Query
 		}
 		return s.findCallers(ctx, req, siteArgs{
+			relationArgs: relationArgs{
+				Name:             name,
+				Path:             args.Path,
+				lineArg:          lineArg{Line: args.Line},
+				minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
+				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
+			},
+			Within: args.Within,
+		})
+
+	case "writers":
+		name := args.Name
+		if name == "" {
+			name = args.Query
+		}
+		return s.findWriters(ctx, req, siteArgs{
 			relationArgs: relationArgs{
 				Name:             name,
 				Path:             args.Path,
