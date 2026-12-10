@@ -261,10 +261,25 @@ func NewRegistry(opts ...ParserOption) Registry {
 }
 
 func (r *registry) ForFile(path string) Parser {
-	return r.ForLanguage(langdetect.FromName(path))
+	return r.plainFor(langdetect.FromName(path))
 }
 
+// ForLanguage is the parser the indexing pipeline asks for. Languages whose
+// files can be view templates come back wrapped so a template's expressions are
+// read too (templateparser.go); ForFile hands back the bare parser, which the
+// callers that need its tree rely on.
 func (r *registry) ForLanguage(language string) Parser {
+	p := r.plainFor(language)
+	if p != nil && embeddingLanguages[language] {
+		p = &embeddedParser{Parser: p, registry: r}
+	}
+	if p != nil && templateLanguages[language] {
+		return &templateParser{Parser: p}
+	}
+	return p
+}
+
+func (r *registry) plainFor(language string) Parser {
 	if language == "" {
 		return nil
 	}
@@ -300,7 +315,7 @@ func (r *registry) ForLanguage(language string) Parser {
 // isSFC reports whether a language is a single-file-component envelope whose
 // declarations live in an embedded script block.
 func isSFC(language string) bool {
-	return language == "vue" || language == "svelte"
+	return language == "vue" || language == "svelte" || language == "astro"
 }
 
 func (r *registry) Languages() []string {
@@ -554,7 +569,23 @@ func (p *genericParser) Parse(ctx context.Context, path string, src []byte) (*Re
 }
 
 // parseFile is the pure-Go runtime's reading of one file, with no fallback.
+// A Python file with a run of 256 comment lines or more is read with the run
+// blanked (see blankCommentRuns); if that reading fails, the file is read
+// again as it is.
 func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) (*Result, error) {
+	if p.entry.Name == "python" && len(src) > 0 && !notebook.Is(path) {
+		if blanked, ok := blankCommentRuns(src); ok {
+			res, err := p.parseFileAsIs(ctx, path, blanked)
+			if err != nil || res == nil || res.Status == StatusFailed {
+				return p.parseFileAsIs(ctx, path, src)
+			}
+			return res, nil
+		}
+	}
+	return p.parseFileAsIs(ctx, path, src)
+}
+
+func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []byte) (*Result, error) {
 	res := &Result{Language: p.entry.Name, Status: StatusOK}
 
 	if len(src) == 0 {
@@ -578,6 +609,9 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 		skip(res, model.ParseReasonTooLarge, tooLargeDetail(int64(len(src)), int64(limit)))
 		return res, nil
 	}
+	// A byte order mark is not text of any language: blank it in place (same
+	// length, so offsets hold) before any grammar reads it.
+	src = langdetect.BlankBOM(src)
 	src = normalizeLoneCR(src)
 	if norm := sourceNormalizers[p.entry.Name]; norm != nil {
 		// A same-length rewrite of text the grammar cannot read, made before
@@ -851,6 +885,9 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	// see the reference case below.
 	var objectDropped map[pySite]bool
 
+	// docLines is src split by line, built when the first definition needs it.
+	var docLines [][]byte
+
 	// Groovy's grammar reads a method written with modifiers and no return type
 	// (`private helper(x) { x }`) and a constructor as a CALL, and the definition
 	// query takes the same identifier as the method's name. A method does not call
@@ -895,6 +932,10 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			sym := p.toSymbol(tag)
 			if hasSignature(sym.Kind) {
 				sym.Signature = declarationSignature(src, int(tag.NameRange.StartByte))
+				if docLines == nil {
+					docLines = bytes.Split(src, []byte("\n"))
+				}
+				sym.Doc = leadingDoc(p.entry.Name, docLines, sym.Range.Start.Line, int(tag.NameRange.StartPoint.Row)+1)
 			}
 			// Keyed by the line of the NAME, not of the range: an annotation or an
 			// attribute above the declaration starts the range a line or more earlier

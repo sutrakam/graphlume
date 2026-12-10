@@ -1127,7 +1127,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Source:     sym.Source,
-			Excerpt:    sym.Signature,
+			Excerpt:    withDoc(sym.Signature, sym.Doc),
 		})
 	}
 	if len(syms) == 0 {
@@ -1194,7 +1194,7 @@ func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, a
 	for _, sym := range syms {
 		resp.Items = append(resp.Items, Item{
 			Kind: sym.Kind, Name: sym.Name, FQN: sym.FQN, Path: sym.FilePath, Line: sym.StartLine,
-			Confidence: sym.Confidence, Source: sym.Source, Excerpt: sym.Signature,
+			Confidence: sym.Confidence, Source: sym.Source, Excerpt: withDoc(sym.Signature, sym.Doc),
 		})
 	}
 	if len(syms) == 0 && dropped == 0 {
@@ -1685,4 +1685,13 @@ func (s *Server) minimizeDiff(ctx context.Context, req *sdk.CallToolRequest, arg
 		},
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// withDoc is a symbol's signature followed, when the index holds one, by the
+// first paragraph of its doc comment or docstring as a comment line.
+func withDoc(signature, doc string) string {
+	if doc == "" {
+		return signature
+	}
+	return signature + "\n// " + doc
 }

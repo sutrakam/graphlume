@@ -31,7 +31,7 @@ func (r *Registry) SymbolsByPrefix(ctx context.Context, runID int64, prefix, kin
 	pat := likeEscape(p) + "%"
 	q := `
 		SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line,
-		       s.confidence, s.source, s.exported, COALESCE(s.signature, '')
+		       s.confidence, s.source, s.exported, COALESCE(s.signature, ''), COALESCE(s.doc, '')
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind <> 'file'
@@ -57,7 +57,7 @@ func (r *Registry) SymbolsByPrefix(ctx context.Context, runID int64, prefix, kin
 		var h SymbolHit
 		var exported int
 		if err := rows.Scan(&h.ID, &h.Name, &h.FQN, &h.Kind, &h.FilePath,
-			&h.StartLine, &h.EndLine, &h.Confidence, &h.Source, &exported, &h.Signature); err != nil {
+			&h.StartLine, &h.EndLine, &h.Confidence, &h.Source, &exported, &h.Signature, &h.Doc); err != nil {
 			return nil, false, err
 		}
 		h.Exported = exported == 1
