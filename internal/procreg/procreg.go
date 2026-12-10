@@ -105,6 +105,10 @@ func List() ([]Entry, error) {
 	}
 	var out []Entry
 	for _, f := range files {
+		if f.Type().IsRegular() && strings.HasSuffix(f.Name(), hubTokenSuffix) {
+			sweepHubToken(dir, f.Name())
+			continue
+		}
 		if !f.Type().IsRegular() || !strings.HasSuffix(f.Name(), ".json") {
 			continue
 		}
@@ -130,6 +134,22 @@ func List() ([]Entry, error) {
 		return out[i].PID < out[j].PID
 	})
 	return out, nil
+}
+
+// hubTokenSuffix names the file a `ui` hub keeps its token in,
+// <dir>/<pid>.hub-token.
+const hubTokenSuffix = ".hub-token"
+
+// sweepHubToken removes a hub token whose `ui` process is gone or is no
+// longer GraphLume's, so a token never outlives the hub that made it.
+func sweepHubToken(dir, name string) {
+	pid, err := strconv.Atoi(strings.TrimSuffix(name, hubTokenSuffix))
+	if err != nil || pid <= 0 || pid == os.Getpid() {
+		return
+	}
+	if !enrich.OwnedCommand(pid, "ui") {
+		_ = os.Remove(filepath.Join(dir, name))
+	}
 }
 
 func ensureDir(dir string) error {
