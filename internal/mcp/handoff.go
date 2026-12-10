@@ -433,9 +433,18 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		c.Stable = newStableContext(dnr, total, adv)
 	}
 
-	text := formatHandoffCapsule(&c, budget)
+	var text string
 	if brief {
-		text = formatTaskBrief(&c, args, text)
+		// The brief's own text (front matter, findings, tests, task) is
+		// emitted too, so the capsule gets the budget less that overhead.
+		overhead := (len(formatTaskBrief(&c, args, "")) + 3) / 4
+		text = formatTaskBrief(&c, args, formatHandoffCapsule(&c, max(budget-overhead, 1)))
+		if est := (len(text) + 3) / 4; est > budget {
+			text += fmt.Sprintf("\nbudget_too_small: the brief's findings and headings alone take about %d tokens, "+
+				"over the budget of %d. Pass a larger budget.\n", overhead, budget)
+		}
+	} else {
+		text = formatHandoffCapsule(&c, budget)
 	}
 	c.EstimatedTokens = (len(text) + 3) / 4
 	items := make([]Item, 0, len(c.ChangedSymbols))

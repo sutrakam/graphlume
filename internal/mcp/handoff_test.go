@@ -600,6 +600,24 @@ func TestHandoffFromPRBrief(t *testing.T) {
 		}
 	}
 
+	// The brief's own text counts against the budget; a budget too small for
+	// it is reported, not silently exceeded.
+	for _, b := range []int{400, 1500} {
+		cap, txt := runHandoff(t, srv, handoffArgs{FromPR: "diff", Budget: b}, fakeGit(refs, editMiddle, nil))
+		if cap.EstimatedTokens > b || (len(txt)+3)/4 > b {
+			t.Errorf("budget %d: brief is %d tokens, over budget", b, (len(txt)+3)/4)
+		}
+	}
+	cap, txt := runHandoff(t, srv, handoffArgs{FromPR: "diff", Budget: 100}, fakeGit(refs, editMiddle, nil))
+	if cap.EstimatedTokens > 100 && !strings.Contains(txt, "budget_too_small") {
+		t.Errorf("budget 100: %d tokens emitted with no overrun reported:\n%s", cap.EstimatedTokens, txt)
+	}
+	// The caller the fixture holds appears with its entry (it holds no test).
+	_, txt = runHandoff(t, srv, handoffArgs{FromPR: "diff"}, fakeGit(refs, editMiddle, nil))
+	if !strings.Contains(txt, "entry (svc/flow.go:5, high) calls middle") {
+		t.Errorf("brief lacks the fixture's caller entry:\n%s", txt)
+	}
+
 	_, text = runHandoff(t, srv, handoffArgs{FromPR: "diff", Client: "codex"}, fakeGit(refs, editMiddle, nil))
 	if !strings.Contains(text, "# Task brief") || strings.Contains(text, "alwaysApply") || !strings.Contains(text, "AGENTS.md") {
 		t.Fatalf("codex brief:\n%s", text)
