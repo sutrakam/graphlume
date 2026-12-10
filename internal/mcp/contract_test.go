@@ -240,6 +240,8 @@ func contractActionCases() map[string]contractCase {
 		"mentions":     a("mentions", map[string]any{"name": "Service", "limit": 500}),
 		"history":      a("history", map[string]any{"name": "Service", "limit": 500}),
 		"flows":        a("flows", map[string]any{"limit": 500}),
+		"gates":        a("gates", map[string]any{"path": "pkg/service.go", "line": 2, "limit": 500}),
+		"flows_to":     a("flows_to", map[string]any{"path": "pkg/service.go", "line": 2, "limit": 500}),
 		"pattern":      a("pattern", map[string]any{"query": "Service($$$A)", "lang": "go", "limit": 500}),
 		"projects": a("projects", nil,
 			map[contractCheck]string{checkPending: exemptProjectsIndex, checkNoIndex: exemptProjectsIndex}),

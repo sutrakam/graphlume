@@ -34,6 +34,7 @@ func newIndexCmd(g *Global) *cobra.Command {
 		rehash   bool
 		memLimit string
 		planOnly bool
+		pdgOn    bool
 		// keepNested is this command's --keep-nested; see the flag.
 		keepNested bool
 	)
@@ -64,7 +65,7 @@ second is not seen. --rehash reads and hashes every file regardless.
 A full rebuild publishes atomically — the new revision becomes visible only
 once the entire run is written, so an interrupted rebuild leaves the previous
 revision in place.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			sweepAbandonedTemp()
 			if keepNested {
 				g.keepNested = true
@@ -112,6 +113,12 @@ revision in place.`,
 				return err
 			}
 			defer unlock()
+			// --pdg runs once the index is written, under the same lock.
+			defer func() {
+				if err == nil && pdgOn {
+					err = runPDGPass(cmd, g)
+				}
+			}()
 			// The janitor for indexes set aside by init and the trust
 			// check: each is as large as the index, so only the newest is
 			// kept, and only for a week.
@@ -171,6 +178,7 @@ revision in place.`,
 		"read and hash every file instead of trusting an unchanged size and modification time")
 	cmd.Flags().BoolVar(&planOnly, "plan", false,
 		"walk only and report what an index would cover and cost: files per language with proof tier, indexers found or missing, the largest excluded trees, and time, memory and size estimates; writes nothing (--json for a document)")
+	cmd.Flags().BoolVar(&pdgOn, "pdg", false, pdgFlagHelp)
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }

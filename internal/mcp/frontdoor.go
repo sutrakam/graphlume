@@ -13,7 +13,7 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'pattern', 'flows', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'pattern', 'flows', 'gates', 'flows_to', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
 
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', the session goal for 'handoff', or the snippet for 'pattern'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
@@ -61,7 +61,7 @@ var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "writers", "impact", "tests",
 	"diff", "compress_diff", "changes", "implementations", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "outbound", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths", "flow_verdict", "traceback",
-	"mentions", "history", "projects", "estate", "pattern", "flows", "index", "status", "batch",
+	"mentions", "history", "projects", "estate", "pattern", "flows", "gates", "flows_to", "index", "status", "batch",
 }
 
 // frontdoorActionList is frontdoorActions as a refusal names them.
@@ -627,6 +627,16 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 			name = args.Query
 		}
 		return s.flowsAction(ctx, req, flowsArgs{Name: name, Path: within, Depth: args.MaxDepth, Limit: args.Limit})
+
+	case "gates":
+		return s.gatesAction(ctx, req, pdgArgs{Path: args.Path, Line: args.Line, Limit: args.Limit})
+
+	case "flows_to", "flows-to":
+		name := args.Name
+		if name == "" {
+			name = args.Query
+		}
+		return s.flowsToAction(ctx, req, pdgArgs{Path: args.Path, Line: args.Line, Name: name, Limit: args.Limit})
 
 	case "history", "symbol_history", "git_history":
 		name := args.Name

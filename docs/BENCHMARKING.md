@@ -366,6 +366,35 @@ and keeps every update's time. A storage
 change commits the run before and after it; the first baseline is in
 `bench/results/`.
 
+### Cost of `index --pdg`
+
+`index --pdg` adds a pass after the index is written: every Go, TypeScript,
+JavaScript, Python and Java file is parsed again from the index's copy of its
+text and each function's program dependence graph is built and dropped. Only
+`.graphlume/pdg.json` is kept (counts, the time taken and up to 200 skipped
+functions), so `index.db` does not grow; `gates` and `flows_to` rebuild the one
+function they are asked about. `BenchmarkSurveyNetHTTP` in
+`internal/analyze/pdg` measures the pass on Go's own `net/http` sources, the
+corpus the storage bench's parse figures come from:
+
+```bash
+go test ./internal/analyze/pdg/ -run XXX -bench SurveyNetHTTP -benchtime 3x
+```
+
+| Measured (2026-12-10) | Value |
+|---|---|
+| files, functions | 72, 3,719 |
+| graph nodes built | 33,106 |
+| functions skipped (`pdg_skipped`) | 0 at the default budget of 60,000 work units |
+| time per pass | 5.4 s, about 93% of it in the second parse; the graphs and their dataflow are about 0.25 s |
+| allocated per pass | 1.08 GB (garbage, not resident) |
+| size on disk | `pdg.json`, under 1 KB here; `index.db` unchanged |
+
+That run used an `amd64` toolchain translated on an Apple Silicon Mac, so the
+times are high for the machine; the share that is parsing is what carries
+over. The pass is off by default for this reason: it costs about one more
+parse of the supported sources on every `index --pdg`.
+
 ---
 
 ## 5. Agent benchmark

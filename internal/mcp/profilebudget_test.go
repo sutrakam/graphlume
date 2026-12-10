@@ -10,10 +10,10 @@ import (
 // compactSchemaTokens is the compact profile's schema cost as `graphlume tool
 // list --profile compact` measured it on GraphLume's own repository after
 // skeleton and handoff joined the front door (868 before) and changes,
-// implementations and compress_diff were named in its action list (980 before) and the batch action's items argument joined it (1026 before) and history joined it (1096 before) and writers joined it (1099 before) and outbound joined it (1102 before) and index, status, async and job joined it (1140 before) and flow_verdict and traceback joined its action list (1188 before). It is the bound,
+// implementations and compress_diff were named in its action list (980 before) and the batch action's items argument joined it (1026 before) and history joined it (1096 before) and writers joined it (1099 before) and outbound joined it (1102 before) and index, status, async and job joined it (1140 before) and flow_verdict and traceback joined its action list (1188 before) and gates and flows_to joined it (1223 before). It is the bound,
 // with no allowance: the front door exists to be small, and any growth is a
 // decision to re-measure, write down here and in the docs, not drift.
-const compactSchemaTokens = 1223
+const compactSchemaTokens = 1228
 
 // TestProfileSchemaTokenBudget holds the compact profile to one tool and to
 // its measured schema cost. Every exposed schema rides on every request an
