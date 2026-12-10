@@ -207,6 +207,15 @@ type RepoConfig struct {
 		// index.max_file_bytes.
 		IncludeDataDumps bool `yaml:"include_data_dumps"`
 
+		// Submodules, when true, walks into git submodule checkouts (a
+		// directory whose .git is a file naming a modules/ git dir). They are
+		// skipped by default: a submodule is another repository's code. A
+		// linked worktree is never walked, whatever this says.
+		//
+		// SAFE IN UNTRUSTED CONFIG: it widens what the walk reads only to
+		// directories already inside the repository root.
+		Submodules bool `yaml:"submodules"`
+
 		// Capture lists the optional families of nodes and edges the index
 		// keeps: "fields" and "io" (see CaptureGroups). Unset keeps every
 		// family; a list keeps only those named, and [] keeps none.
@@ -751,6 +760,10 @@ type Config struct {
 	// IncludeDataDumps is index.include_data_dumps: index data dumps instead
 	// of skipping them as data_dump. Default false.
 	IncludeDataDumps bool
+
+	// Submodules is index.submodules: walk into submodule checkouts instead
+	// of skipping them. Default false.
+	Submodules bool
 
 	// Capture is index.capture. nil means every family is kept; a non-nil
 	// list keeps only the families it names. Use CaptureEnabled.
@@ -1487,6 +1500,9 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	}
 	if rc.Index.IncludeDataDumps {
 		cfg.IncludeDataDumps = true
+	}
+	if rc.Index.Submodules {
+		cfg.Submodules = true
 	}
 	if rc.Index.IncrementalEngine != "" {
 		cfg.IncrementalEngine = rc.Index.IncrementalEngine

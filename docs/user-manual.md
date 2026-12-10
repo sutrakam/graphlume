@@ -1837,6 +1837,8 @@ index:
                                 #   giving the index file's free space back
   include_data_dumps: false     # bool. Default false. true indexes SQL that is
                                 #   only rows, and data files over the size limit
+  submodules: false             # bool. Default false. true walks into git submodule
+                                #   checkouts; linked worktrees are never walked
   capture: [fields, io]         # []string. Default: every family. Listed families are
                                 #   kept, the rest are not indexed ([] keeps none).
                                 #   fields: field nodes. io: table reads and writes,

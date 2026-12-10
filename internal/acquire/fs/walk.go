@@ -190,7 +190,9 @@ type Walker struct {
 	maxFileSize int64
 	// includeDataDumps is index.include_data_dumps; see datadump.go.
 	includeDataDumps bool
-	workers          int
+	// submodules is index.submodules; see linkedgit.go.
+	submodules bool
+	workers    int
 
 	// nested is what the last finished walk found: the folders below the
 	// root that hold an index of their own. See NestedIndexes.
@@ -245,6 +247,7 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		w.maxFileSize = cfg.MaxFileBytes
 	}
 	w.includeDataDumps = cfg.IncludeDataDumps
+	w.submodules = cfg.Submodules
 	w.capture = config.Config{Capture: cfg.Capture}
 
 	include := cfg.Include
@@ -698,6 +701,9 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 
 		if isDir {
 			if rules.prunesPath(&rp) {
+				continue
+			}
+			if st.w.linkedCheckout(st.root, childRel) {
 				continue
 			}
 			st.descend(childPath, childRel, rules)
