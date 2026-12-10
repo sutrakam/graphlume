@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"text/tabwriter"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 
 	"github.com/spf13/cobra"
@@ -24,6 +25,9 @@ type languageReport struct {
 	// index records them as skipped with reason text_only. They were counted
 	// under Parsed until it was checked what a file in one of them yields.
 	TextOnly []string `json:"text_only"`
+	// HeuristicOnly lists languages with no compiler-backed indexer: every
+	// relationship in them is graded, never exact.
+	HeuristicOnly []string `json:"heuristic_only"`
 	// WithDefinitions is how many languages can produce a definition at all.
 	WithDefinitions int `json:"with_definitions"`
 	// Total is every grammar in the binary, extractable or not.
@@ -37,6 +41,8 @@ func buildLanguageReport() languageReport {
 		Typed:    parse.LanguagesInTier(parse.TierTyped),
 		Resolved: parse.LanguagesInTier(parse.TierResolved),
 		TextOnly: parse.TextOnlyLanguages(),
+
+		HeuristicOnly: indexer.HeuristicOnlyLanguages(),
 	}
 	for _, l := range parse.LanguagesInTier(parse.TierParsed) {
 		if parse.ExtractsDefinitions(l) {
@@ -91,6 +97,7 @@ list, so this output always matches what the binary can actually do.`,
 
 			fmt.Fprintf(cmd.OutOrStdout(), "\ntyped:    %v\n", rep.Typed)
 			fmt.Fprintf(cmd.OutOrStdout(), "resolved: %v\n", rep.Resolved)
+			fmt.Fprintf(cmd.OutOrStdout(), "heuristic only (no compiler-backed indexer): %v\n", rep.HeuristicOnly)
 			if verbose {
 				fmt.Fprintf(cmd.OutOrStdout(), "parsed:   %v\n", rep.Parsed)
 				fmt.Fprintf(cmd.OutOrStdout(), "text only: %v\n", rep.TextOnly)

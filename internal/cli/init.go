@@ -478,6 +478,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				if !allowBuild {
 					writeJavaProofNote(out, ctx, cfg.RepoRoot)
 				}
+				if counts := indexedLanguageCounts(ctx, g); counts != nil {
+					writeHeuristicOnlyNote(out, counts)
+				}
 				if doc != nil {
 					doc["indexed"] = true
 				}
@@ -881,6 +884,24 @@ func insideGitRepository(root string) bool {
 	}
 }
 
+// writeHeuristicOnlyNote tells the user which of the indexed languages have no
+// compiler-backed indexer. counts maps a language to its indexed file count.
+// It reports whether it wrote.
+func writeHeuristicOnlyNote(out io.Writer, counts map[string]int) bool {
+	var names []string
+	for _, l := range indexer.HeuristicOnlyLanguages() {
+		if counts[l] > 0 {
+			names = append(names, indexer.HeuristicOnlyDisplay(l))
+		}
+	}
+	if len(names) == 0 {
+		return false
+	}
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintf(out, "%s: heuristic only. No compiler-backed indexer exists for it yet, so its call and reference edges stay graded, never exact.\n", strings.Join(names, ", "))
+	return true
+}
+
 // writeJavaProofNote names the command that gives a Java or Kotlin repository
 // compiler proof. scip-java runs the repository's own Maven or Gradle build,
 // so it never runs unasked: either the user opts in with --allow-repo-build,
@@ -907,4 +928,24 @@ func writeJavaProofNote(out io.Writer, ctx context.Context, root string) bool {
 		_, _ = fmt.Fprintln(out, "  Any Kotlin files get proof under a Gradle build only; under Maven they stay graded.")
 	}
 	return true
+}
+
+// indexedLanguageCounts reads the per-language file counts of the current run,
+// or nil when there is no readable index.
+func indexedLanguageCounts(ctx context.Context, g *Global) map[string]int {
+	db, err := openReadOnly(ctx, g.DBPath())
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = db.Close() }()
+	reg := registry.New(db)
+	run, err := reg.CurrentRun(ctx)
+	if err != nil {
+		return nil
+	}
+	counts, err := reg.LanguageCounts(ctx, run.ID)
+	if err != nil {
+		return nil
+	}
+	return counts
 }
