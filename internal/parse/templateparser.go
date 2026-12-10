@@ -3,6 +3,7 @@ package parse
 import (
 	"context"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse/templates"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -38,7 +39,7 @@ func (p *templateParser) Parse(ctx context.Context, path string, src []byte) (*R
 // symbol, and a reference to it could only bind by accident.
 func TemplateReferences(path string, src []byte) []Reference {
 	var out []Reference
-	for _, u := range templates.For(path, normalizeLoneCR(src)) {
+	for _, u := range templates.For(path, normalizeLoneCR(langdetect.BlankBOM(src))) {
 		if u.Kind == templates.KindVar {
 			continue
 		}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -28,6 +29,9 @@ func (p *embeddedParser) Parse(ctx context.Context, path string, src []byte) (*R
 	if err != nil || res == nil || len(src) == 0 {
 		return res, err
 	}
+	// The mark is blanked in place, so the embedded scanners see the same
+	// columns on line 1 as in a file without it.
+	src = langdetect.BlankBOM(src)
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".mdx":
 		return res, p.mdx(ctx, path, normalizeLoneCR(src), res)
