@@ -224,6 +224,10 @@ type Server struct {
 	// whole index can be reused while it holds (see taint.go).
 	runStamp atomic.Value // string
 
+	// facts memoises the store reads of the provenance and notes block per
+	// (run stamp, data_version); see provmemo.go.
+	facts factsMemo
+
 	// taint serialises taint analyses and keeps the last one.
 	taint taintCache
 	// workingChanges lists the working tree's changed files, which scope a
@@ -1127,11 +1131,10 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 		p.LastAutoIndex = autorun.Read(s.deps.MetaDir)
 		var q indexhealth.Queue
 		if runID != 0 && s.deps.Registry != nil {
-			if sel, _, owed, err := s.deps.Registry.ResolveQueueStats(ctx, runID); err == nil {
-				q = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
-			}
-			if n, err := s.deps.Registry.PendingChangeCount(ctx, runID); err == nil {
-				q.Pending = int64(n)
+			f := s.factsFor(ctx, runID)
+			q = f.queue
+			if f.pendingErr == nil {
+				q.Pending = int64(f.pendingN)
 			}
 		}
 		if h := indexhealth.Read(s.deps.MetaDir, filepath.Join(s.deps.MetaDir, "index.db"), runID != 0, q, time.Now()); h.State != indexhealth.StateReady {
@@ -1170,16 +1173,16 @@ func (s *Server) headSHA(ctx context.Context) string {
 // A failed check is reported rather than swallowed: "could not check" and
 // "nothing to check" must not render the same.
 func (s *Server) stagingNote(ctx context.Context, committedID int64) string {
-	staging, err := s.deps.Registry.StagingRun(ctx)
-	if err != nil {
-		return fmt.Sprintf("Could not check whether a newer index is being built: %v.", err)
+	f := s.factsFor(ctx, committedID)
+	if f.stagingErr != nil {
+		return fmt.Sprintf("Could not check whether a newer index is being built: %v.", f.stagingErr)
 	}
-	if staging == nil || staging.ID <= committedID {
+	if f.stagingID == 0 || f.stagingID <= committedID {
 		return ""
 	}
 	return fmt.Sprintf("A newer index (run %d) is being built. This answer is from run %d and may "+
 		"not reflect recent edits; ask again when indexing finishes. If no index is running, "+
-		"a previous one was interrupted.", staging.ID, committedID)
+		"a previous one was interrupted.", f.stagingID, committedID)
 }
 
 // enrichmentNote says, while compiler enrichment runs in the background,
@@ -1213,8 +1216,9 @@ func (s *Server) enrichmentNote() string {
 
 // pendingNote says, while an incremental pass is part way, that the index mixes updated files with files not applied yet, and (clause) names this answer's files among the latter.
 func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (note, clause string) {
-	n, err := s.deps.Registry.PendingChangeCount(ctx, runID)
-	if err != nil || n == 0 {
+	f := s.factsFor(ctx, runID)
+	n := f.pendingN
+	if f.pendingErr != nil || n == 0 {
 		return "", ""
 	}
 	note = fmt.Sprintf("An update of the index is part way through: %d changed file(s) are not applied yet, "+
