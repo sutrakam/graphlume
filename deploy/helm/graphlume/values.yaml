@@ -1,0 +1,33 @@
+image:
+  repository: ghcr.io/sutrakam/graphlume
+  tag: ""            # empty: the chart's appVersion
+  pullPolicy: IfNotPresent
+
+replicaCount: 1      # one writer owns the store; do not raise without a read-only store per replica
+
+# The project the server indexes and answers from. The repository is read from
+# the volume mounted at /workspace; the index lives in /workspace/.graphlume.
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClass: ""
+  existingClaim: ""
+
+# Secret holding tokens.json, made with `graphlume serve create-token`.
+tokensSecret: graphlume-tokens
+
+# Host names a reverse proxy presents; the server refuses any other Host.
+allowedHosts: []
+
+service:
+  port: 7788
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 1Gi }

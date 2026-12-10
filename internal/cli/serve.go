@@ -273,6 +273,7 @@ someone other than you.`,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
 					Stateless:    stateless,
+					Ready:        indexFreshness(dbPath),
 				}, tokensFile)
 			}
 
@@ -326,6 +327,7 @@ someone other than you.`,
 					PathToken:     pathToken,
 					PathTokenFile: pathTokenFile,
 					Stateless:     stateless,
+					Ready:         indexFreshness(dbPath),
 				}, g.Log(), cmd.ErrOrStderr(), tokenFrom)
 			}
 

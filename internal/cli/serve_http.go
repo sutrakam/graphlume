@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -61,6 +62,11 @@ type httpServeOptions struct {
 	// Team, when set, replaces the single token with the named, scoped tokens
 	// of a tokens file. See serve_team.go.
 	Team *teamAccess
+
+	// Ready reports when the index the server answers from was last built. An
+	// error means it cannot answer yet. Nil: /readyz answers ready without an
+	// age. It backs the readiness probe of an orchestrator.
+	Ready func(ctx context.Context) (time.Time, error)
 }
 
 // checkListenAddr refuses to listen beyond this machine unless the caller
@@ -202,6 +208,36 @@ func newHTTPMCPHandler(srv *sdk.Server, opts httpServeOptions, logger *slog.Logg
 // being handed the credential that reads the index.
 const healthPath = "/healthz"
 
+// readyPath answers readiness probes, also without a token. Unlike /healthz it
+// asks whether an index is there to answer from, and says how old it is. It
+// reports the age and nothing else: no project, path or error text.
+const readyPath = "/readyz"
+
+func serveReady(w http.ResponseWriter, r *http.Request, ready func(context.Context) (time.Time, error)) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if ready == nil {
+		_, _ = io.WriteString(w, `{"status":"ready"}`+"\n")
+		return
+	}
+	at, err := ready(r.Context())
+	if err != nil || at.IsZero() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"status":"not_ready"}`+"\n")
+		return
+	}
+	age := int64(time.Since(at).Seconds())
+	if age < 0 {
+		age = 0
+	}
+	_, _ = fmt.Fprintf(w, `{"status":"ready","indexed_at":%q,"age_seconds":%d}`+"\n", at.UTC().Format(time.RFC3339), age)
+}
+
 // newHTTPHandler is newHTTPMCPHandler plus the REST API.
 //
 // api is mounted at restapi.BasePath behind the SAME guard as the MCP
@@ -294,6 +330,9 @@ func newHTTPHandler(srv *sdk.Server, api http.Handler, opts httpServeOptions, lo
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = io.WriteString(w, `{"status":"ok"}`+"\n")
+			return
+		case path == readyPath:
+			serveReady(w, r, opts.Ready)
 			return
 		case team != nil:
 			// Shared mode. The routes are the same three; what differs is
@@ -436,5 +475,28 @@ func serveHTTP(ctx context.Context, srv *sdk.Server, api http.Handler, opts http
 			return nil
 		}
 		return fmt.Errorf("http server: %w", err)
+	}
+}
+
+// indexFreshness reads when the newest index run finished. It opens the
+// database for each probe, so an index built after the server started counts.
+func indexFreshness(dbPath string) func(context.Context) (time.Time, error) {
+	return func(ctx context.Context) (time.Time, error) {
+		if _, err := os.Stat(dbPath); err != nil {
+			return time.Time{}, err
+		}
+		db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+		if err != nil {
+			return time.Time{}, err
+		}
+		defer func() { _ = db.Close() }()
+		var finished int64
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(finished_unix), 0) FROM index_runs`).Scan(&finished); err != nil {
+			return time.Time{}, err
+		}
+		if finished == 0 {
+			return time.Time{}, errors.New("no finished index run")
+		}
+		return time.Unix(finished, 0), nil
 	}
 }
