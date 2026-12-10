@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/satyendrakumarsingh/graphlume/internal/githubapp"
 	"io"
 	"log/slog"
 	"net/http"
@@ -519,7 +520,7 @@ func reposFromFile(home, path string) ([]servedRepo, error) {
 }
 
 // serveAll is `serve --http --all` and `serve --http --repos FILE`.
-func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts httpServeOptions, reposFile, tokensFile string, reuseToken, syncRepos bool, out io.Writer) error {
+func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts httpServeOptions, reposFile, tokensFile string, reuseToken, syncRepos, githubApp bool, out io.Writer) error {
 	if err := checkListenAddr(httpOpts.Addr, httpOpts.AllowRemote); err != nil {
 		return err
 	}
@@ -597,6 +598,14 @@ func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts 
 			every = "every " + interval.String() + "; no push webhook (set " + syncSecretEnv + " to receive pushes)"
 		}
 		_, _ = fmt.Fprintf(out, "Sync: %s\n", every)
+	}
+	if githubApp {
+		hook, err := rs.githubAppHandler()
+		if err != nil {
+			return err
+		}
+		httpOpts.GitHubAppHook = hook
+		_, _ = fmt.Fprintf(out, "GitHub App: pull-request webhooks at %s\n", githubapp.HookPath)
 	}
 	g.Log().Info("serving MCP over HTTP for several repositories", "repositories", len(repos))
 	return serveHTTP(ctx, nil, nil, httpOpts, g.Log(), out, tokenFrom)

@@ -36,6 +36,7 @@ func newServeCmd(g *Global) *cobra.Command {
 		stateless            bool
 		reuseToken           bool
 		syncRepos            bool
+		githubApp            bool
 		allowPathTokenRemote bool
 		serveAllRepos        bool
 		reposFile            string
@@ -168,6 +169,9 @@ someone other than you.`,
 			if httpAddr == "" && allowPathTokenRemote {
 				return errors.New("--allow-path-token-remote applies only with --http")
 			}
+			if githubApp && !serveAllRepos && reposFile == "" {
+				return errors.New("--github-app applies only with --all or --repos")
+			}
 			if syncRepos && !serveAllRepos && reposFile == "" {
 				return errors.New("--sync applies only with --all or --repos")
 			}
@@ -203,7 +207,7 @@ someone other than you.`,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
 					Stateless:    stateless,
-				}, reposFile, tokensFile, reuseToken, syncRepos, cmd.ErrOrStderr())
+				}, reposFile, tokensFile, reuseToken, syncRepos, githubApp, cmd.ErrOrStderr())
 			}
 
 			dbPath := g.DBPath()
@@ -446,6 +450,8 @@ someone other than you.`,
 		"with --http, serve every repository in the registry, each at /r/<id>/mcp and /r/<id>/api/v1, opened when first asked")
 	cmd.Flags().BoolVar(&syncRepos, "sync", false,
 		"with --all or --repos, fetch each repository every sync.interval and on a push webhook at /hooks/sync/<id> (signed with "+syncSecretEnv+"), and swap in its updated index")
+	cmd.Flags().BoolVar(&githubApp, "github-app", false,
+		"with --all or --repos, answer a GitHub App's pull-request webhooks at /hooks/github-app with a check run holding the pr-impact verdict (credentials from "+githubAppIDEnv+", "+githubAppKeyEnv+" and "+githubAppSecretEnv+")")
 	cmd.Flags().StringVar(&reposFile, "repos", "",
 		"with --http, serve the repositories listed in this file (one registry id or repository root per line) as --all does")
 	cmd.AddCommand(newServeCreateTokenCmd(g))
