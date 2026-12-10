@@ -53,6 +53,18 @@ func TestJanitorRemovesDeadOwnerDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A free lock file whose process exited after removing its own dir.
+	orphanLock := filepath.Join(root, ownersDir, strconv.Itoa(deadPID+2)+".lock")
+	if err := os.WriteFile(orphanLock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	age(t, orphanLock, 2*time.Hour)
+	// A lock file only just made: its process may not have locked it yet.
+	newLock := filepath.Join(root, ownersDir, strconv.Itoa(deadPID+3)+".lock")
+	if err := os.WriteFile(newLock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	// No owner file (made before owners were written): kept for a day.
 	legacy := filepath.Join(root, "graphlume-work-4")
 	if err := os.MkdirAll(legacy, 0o750); err != nil {
@@ -74,7 +86,10 @@ func TestJanitorRemovesDeadOwnerDirs(t *testing.T) {
 			t.Errorf("%s still there (err %v)", gone, err)
 		}
 	}
-	for _, kept := range []string{young, other, legacy} {
+	if _, err := os.Stat(orphanLock); !os.IsNotExist(err) {
+		t.Errorf("free lock file %s still there (err %v)", orphanLock, err)
+	}
+	for _, kept := range []string{young, other, legacy, newLock} {
 		if _, err := os.Stat(kept); err != nil {
 			t.Errorf("%s removed: %v", kept, err)
 		}

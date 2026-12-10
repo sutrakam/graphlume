@@ -127,7 +127,46 @@ func SweepIn(root string, prefixes []string, now time.Time) []string {
 			removed = append(removed, dir)
 		}
 	}
+	sweepLocks(root, now)
 	return removed
+}
+
+// LockGrace is how old a free owner lock file must be before Sweep removes
+// it, so a lock file caught between its creation and its lock is never taken.
+const LockGrace = time.Minute
+
+// sweepLocks removes the owner lock files under root whose process has
+// exited. A process that removed its own temporary directories leaves its
+// free lock file behind; without this, one file per pid would pile up.
+func sweepLocks(root string, now time.Time) {
+	dir := filepath.Join(root, ownersDir)
+	if !privateDir(dir) {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".lock") {
+			continue
+		}
+		if _, err := strconv.Atoi(strings.TrimSuffix(name, ".lock")); err != nil {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !ownedByMe(info) || now.Sub(info.ModTime()) < LockGrace {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		l, err := lockfile.TryLockExisting(path)
+		if err != nil {
+			continue
+		}
+		_ = os.Remove(path)
+		_ = l.Unlock()
+	}
 }
 
 func hasPrefix(name string, prefixes []string) bool {
