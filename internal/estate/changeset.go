@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -154,13 +155,19 @@ func (c *Changesets) Create(ctx context.Context, plan RepoPlan, old, replacement
 	files := 0
 	sites := 0
 	for _, p := range paths {
-		src, err := git(ctx, plan.Root, nil, nil, "cat-file", "blob", headSHA+":"+p)
+		szOut, err := git(ctx, plan.Root, nil, nil, "cat-file", "-s", headSHA+":"+p)
 		if err != nil {
 			skipped = append(skipped, p+": not in the committed tree")
 			continue
 		}
-		if int64(len(src)) > maxFileBytes {
+		size, perr := strconv.ParseInt(strings.TrimSpace(string(szOut)), 10, 64)
+		if perr != nil || size > maxFileBytes {
 			skipped = append(skipped, p+": over the size limit")
+			continue
+		}
+		src, err := git(ctx, plan.Root, nil, nil, "cat-file", "blob", headSHA+":"+p)
+		if err != nil {
+			skipped = append(skipped, p+": not in the committed tree")
 			continue
 		}
 		var offsets []int
