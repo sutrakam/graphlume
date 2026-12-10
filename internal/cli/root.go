@@ -352,6 +352,7 @@ QUICK START:
 		newHotspotsCmd(g),
 		newBusFactorCmd(g),
 		newCommunitiesCmd(g),
+		newWikiCmd(g),
 		newPathCmd(g),
 		newTourCmd(g),
 		newLessonCmd(g),

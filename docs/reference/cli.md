@@ -4458,6 +4458,21 @@ What to keep in mind when reading it:
 A directory that is not a git repository gets an explanation, not an error.
 Agent tool: `busfactor`.
 
+### `wiki`
+
+**Answers:** what is in each group of files? Writes `docs/wiki` (or `--out`):
+an `index.md` and one page for each community that `communities` finds, with
+its entry points (`main` and route handlers), key symbols (exported
+definitions), routes, tables touched and files. Every line comes from the
+index: no model is called and nothing is fetched, and the same index writes the
+same bytes. A page describes how the indexed code refers to itself today; it is
+not a design document.
+
+| Flag | Effect |
+|---|---|
+| `--out <dir>` | directory the pages are written to (default `docs/wiki`) |
+| `--limit N` | maximum communities to write a page for, largest first |
+
 ### `communities`
 
 Groups files into communities: sets of files whose calls and references run
