@@ -926,6 +926,10 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	// The walker has already decided the language, from the file's content
 	// where the extension alone could not say. Asking the registry by path
 	// here would throw that away and read every `.m` as MATLAB again.
+	limit := r.walker.MaxFileSize()
+	if d.Oversized {
+		limit = r.walker.ScanLimit()
+	}
 	p := r.parsers.ForLanguage(d.Language)
 	if p == nil {
 		facts.File.ParseStatus = string(parse.StatusSkipped)
@@ -942,7 +946,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		// configuration key out of the index, which is what `graphlume infra`
 		// meant when it printed NOT INDEXED on every run.
 		if d.HashDeferred || analyze.Wants(d.Path) || infra.Candidate(d.Path) {
-			if src, ok, err := r.readSource(&facts, d.Path); err == nil && ok {
+			if src, ok, err := r.readSource(&facts, d.Path, limit); err == nil && ok {
 				r.adoptReadHash(&facts, src)
 				src, _ = decodeText(src)
 				if analyze.Wants(d.Path) || infra.Candidate(d.Path) {
@@ -968,7 +972,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	}
 	defer r.budget.release(weight)
 
-	src, ok, err := r.readSource(&facts, d.Path)
+	src, ok, err := r.readSource(&facts, d.Path, limit)
 	if err != nil {
 		facts.File.ParseStatus = string(parse.StatusFailed)
 		facts.File.ParseError = "read: " + err.Error()
@@ -980,6 +984,12 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	r.adoptReadHash(&facts, src)
 	src, offsets := decodeText(src)
 	facts.Content = src
+	if d.Oversized {
+		// Read, hashed and searchable, but not parsed: see markOversized.
+		markOversized(&facts, src, r.walker.MaxFileSize())
+		offsets.Remap(&parse.Result{Symbols: facts.Symbols})
+		return facts, outcomeSkipped
+	}
 
 	res, err := p.Parse(ctx, d.Path, src)
 	if err != nil {

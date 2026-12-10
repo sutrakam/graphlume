@@ -2,10 +2,12 @@ package pipeline
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // readSource reads a discovered file the way the incremental path does:
@@ -16,8 +18,7 @@ import (
 //
 // On a refusal it fills facts.File as a skip and reports ok=false; the caller
 // returns outcomeSkipped. Any other error is a read failure.
-func (r *Runner) readSource(facts *FileFacts, rel string) (src []byte, ok bool, err error) {
-	limit := r.walker.MaxFileSize()
+func (r *Runner) readSource(facts *FileFacts, rel string, limit int64) (src []byte, ok bool, err error) {
 	src, _, err = security.ReadFileContained(r.walker.Root(), rel, security.WithMaxBytes(limit))
 	switch {
 	case err == nil:
@@ -63,4 +64,17 @@ func decodeText(src []byte) ([]byte, *parse.OffsetMap) {
 		return text, m
 	}
 	return src, nil
+}
+
+// markOversized records a text file over the size limit: not parsed, its text
+// kept for search and its definitions read by a line scan (parse.ScanDefinitions).
+// The same on the full and the incremental path, so a re-indexed file cannot
+// differ from a full index.
+func markOversized(facts *FileFacts, src []byte, limit int64) {
+	facts.File.ParseStatus = string(parse.StatusSkipped)
+	facts.File.ParseError = model.FormatParseError(model.ParseReasonOversized, fmt.Sprintf(
+		"%d bytes, over the %d byte limit (index.max_file_bytes): text is searchable and definitions are read by a line scan, not a parse",
+		len(src), limit))
+	facts.Content = src
+	facts.Symbols = parse.ScanDefinitions(facts.File.Path, facts.File.Language, src)
 }

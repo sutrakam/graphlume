@@ -58,6 +58,7 @@ func TestFormatParseErrorRoundTrips(t *testing.T) {
 		ParseReasonGrammarUnavailable: ParseStatusSkipped,
 		ParseReasonNoGrammar:          ParseStatusSkipped,
 		ParseReasonTooLarge:           ParseStatusSkipped,
+		ParseReasonOversized:          ParseStatusSkipped,
 		ParseReasonEmpty:              ParseStatusSkipped,
 		ParseReasonBinary:             ParseStatusSkipped,
 		ParseReasonSymlink:            ParseStatusSkipped,

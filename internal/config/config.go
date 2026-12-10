@@ -179,8 +179,11 @@ type RepoConfig struct {
 		LanguageOverrides LanguageOverrides `yaml:"language_overrides"`
 
 		// MaxFileBytes is the largest file that is read, parsed and
-		// text-indexed. Larger files are recorded as skipped, with their size,
-		// and named by `graphlume index` and `graphlume status`.
+		// text-indexed. A larger text file, up to OversizedScanMaxBytes, is
+		// marked oversized: its text is searchable and a line scan finds its
+		// definitions, but it is not parsed. Anything larger is recorded as
+		// skipped, with its size, and named by `graphlume index` and
+		// `graphlume status`.
 		//
 		// SAFE IN UNTRUSTED CONFIG ONLY BECAUSE IT IS BOUNDED. Parsing costs
 		// memory in proportion to the source, so an unbounded value here would
@@ -964,6 +967,14 @@ const (
 	MinMaxFileBytes  int64 = 1 << 10
 	HardMaxFileBytes int64 = 8 << 20
 )
+
+// OversizedScanMaxBytes is the largest text file over index.max_file_bytes
+// that is still read, for full-text search and a line-level definition scan
+// (see parse.ScanDefinitions). It is not parsed, so it costs memory in
+// proportion to its size and not to a syntax tree; the bound is fixed and
+// not configurable, so a cloned repository cannot choose it. A file over it
+// is recorded as too large, as before.
+const OversizedScanMaxBytes int64 = 16 << 20
 
 // DefaultBuildOutputExcludes returns the default any-depth build-output
 // exclude globs. Callers apply them only to directories that hold no tracked
