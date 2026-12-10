@@ -295,3 +295,49 @@ func TestCatalogFreshnessColumns(t *testing.T) {
 		t.Fatalf("lease released: %+v", p)
 	}
 }
+
+// A registry entry that records DBPath is read from that file, not from the
+// default location under the root.
+func TestCatalogUsesDBPath(t *testing.T) {
+	t.Parallel()
+	home, root, elsewhere := t.TempDir(), t.TempDir(), t.TempDir()
+	custom := filepath.Join(elsewhere, "idx", "index.db")
+	if err := os.MkdirAll(filepath.Dir(custom), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(custom); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(custom), "reindex.pending"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := multirepo.RegisterProject(context.Background(), home, multirepo.ProjectEntry{
+		Name: "moved", RootPath: root, DBPath: custom, LockPath: custom + ".lock",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := Catalog{Home: home, IndexPath: testIndexPath}
+	ps, err := c.Load()
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("Load = %v, %v", ps, err)
+	}
+	if ps[0].Status != StatusIndexed {
+		t.Errorf("status = %q, want indexed (index lives at the recorded DBPath)", ps[0].Status)
+	}
+	if !ps[0].PendingUpdates {
+		t.Error("freshness was not read beside the recorded index")
+	}
+	if got := c.IndexFor(ps[0]); got != custom {
+		t.Errorf("IndexFor = %q, want %q", got, custom)
+	}
+}
+
+// Without a recorded DBPath the index is at the default location.
+func TestCatalogIndexForDefault(t *testing.T) {
+	t.Parallel()
+	c := Catalog{Home: t.TempDir(), IndexPath: testIndexPath}
+	p := Project{Path: "/some/root"}
+	if got, want := c.IndexFor(p), testIndexPath("/some/root"); got != want {
+		t.Errorf("IndexFor = %q, want %q", got, want)
+	}
+}

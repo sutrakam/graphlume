@@ -56,7 +56,7 @@ func (s *server) source(w http.ResponseWriter, r *http.Request, id string) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	db, err := store.Open(ctx, store.Options{Path: s.Catalog.IndexPath(p.Path), FastReadOnly: true})
+	db, err := store.Open(ctx, store.Options{Path: s.Catalog.IndexFor(p), FastReadOnly: true})
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "the index could not be opened: "+err.Error(), nil)
 		return

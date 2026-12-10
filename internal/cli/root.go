@@ -38,6 +38,7 @@ var (
 
 // Global holds flags shared by every command.
 type Global struct {
+	dbOverride string // an index the registry recorded away from the default location
 	// ExitCodes, set by --exit-codes, selects the legacy exit codes.
 	ExitCodes string
 
@@ -181,6 +182,9 @@ func (g *Global) Log() *slog.Logger {
 
 // DBPath returns the registry path for the resolved project root.
 func (g *Global) DBPath() string {
+	if g.dbOverride != "" {
+		return g.dbOverride
+	}
 	return projectIndexPath(g.cfg.RepoRoot)
 }
 

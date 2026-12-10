@@ -46,7 +46,7 @@ func (s *server) enrichStart(w http.ResponseWriter, r *http.Request) {
 			writeNoIndex(w, id, string(p.Status), p.Path)
 			return
 		}
-		already, err := s.Enricher.Start(p.Path, s.Catalog.IndexPath(p.Path))
+		already, err := s.Enricher.Start(p.Path, s.Catalog.IndexFor(p))
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("start compiler enrichment in %s: %v", id, err), map[string]any{"project": id})
 			return

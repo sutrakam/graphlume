@@ -486,7 +486,7 @@ Analyze results use placeholder negative IDs (`analyze.go:462`). Their FQNs are 
 
 **Default excludes**: `.git`, `node_modules`, `vendor`, `target`, `build`, `dist`, `coverage`, `.graphlume`, `*.min.js`, `*.lock`, `**/testdata/**` (`config.go:700-704`).
 
-**Skip reasons** are stable schema tokens: `too_large`, `binary`, `symlink`, `symlink_escapes_root`, `irregular`, `unreadable`, `data_dump`, `control_char_in_path` (`walk.go`). Skipped files are still recorded (`pipeline.go:834-857`).
+**Skip reasons** are stable schema tokens: `too_large`, `binary`, `symlink`, `symlink_escapes_root`, `irregular`, `unreadable`, `data_dump`, `lfs_pointer`, `control_char_in_path` (`walk.go`). Skipped files are still recorded (`pipeline.go:834-857`).
 
 **Trust rule** (`trust.go:13-46`, `:96-120`). A file is left unread only if all of these hold:
 - it was previously recorded with a hash, or skipped as binary;

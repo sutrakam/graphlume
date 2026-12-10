@@ -381,6 +381,7 @@ func (w *Watcher) run() {
 	reportDrops := func() {
 		if n := w.dropped.Load(); n > reported {
 			reported = n
+			w.resync()
 			w.emitErr(overflowError(n))
 		}
 	}
@@ -420,7 +421,11 @@ func (w *Watcher) run() {
 				backendErrs = nil // keep selecting on events
 				continue
 			}
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				w.resync()
+			}
 			w.emitErr(fmt.Errorf("watch: backend: %w", err))
+			rearm()
 
 		case <-tick:
 			// Reported here rather than on the event path: the drain only
@@ -521,6 +526,27 @@ func (w *Watcher) rootLost() bool {
 
 func (w *Watcher) rootLostError() error {
 	return fmt.Errorf("repository moved or deleted: %s", w.root)
+}
+
+// resync recovers from lost events. After an overflow nothing says which
+// directories appeared or which files changed, so it re-walks the whole tree,
+// re-registers every directory (adding the ones never seen) and marks every
+// file and directory found as a create, which the coalescer turns into
+// whatever the filesystem says now. Paths already pending are left alone so
+// their deadlines do not move.
+func (w *Watcher) resync() {
+	found, err := w.dirs.rewatchTree(w.root, "")
+	if err != nil {
+		w.emitErr(err)
+	}
+	now := w.clock.Now()
+	for _, e := range found {
+		if _, pending := w.co.pending[e.rel]; pending {
+			continue
+		}
+		w.co.add(e.rel, opCreate, e.isDir, now)
+	}
+	delete(w.rewatch, w.root)
 }
 
 // repairWatches re-asserts the watch on every directory registered since the

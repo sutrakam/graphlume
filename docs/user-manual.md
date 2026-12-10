@@ -224,6 +224,7 @@ not.
 | `symlink_escapes_root` | The link resolved outside the repository. See [security.md](security.md) |
 | `irregular` | Socket, device or FIFO. Opening a FIFO would block the indexer forever |
 | `unreadable` | Permission denied, broken link, or an unreadable directory |
+| `lfs_pointer` | A Git LFS pointer file (its first line is `version https://git-lfs.github.com/spec/v1`): a stand-in for content not in the checkout, so there is nothing to index |
 | `control_char_in_path` | The path holds a control character (newline, tab, escape, DEL or a C1 control); the file is never opened. See [security.md](security.md) |
 
 Additionally, a file whose language has no definition query is recorded as
@@ -1837,6 +1838,8 @@ index:
                                 #   giving the index file's free space back
   include_data_dumps: false     # bool. Default false. true indexes SQL that is
                                 #   only rows, and data files over the size limit
+  submodules: false             # bool. Default false. true walks into git submodule
+                                #   checkouts; linked worktrees are never walked
   capture: [fields, io]         # []string. Default: every family. Listed families are
                                 #   kept, the rest are not indexed ([] keeps none).
                                 #   fields: field nodes. io: table reads and writes,
