@@ -2,8 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -12,19 +16,22 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 func newPRImpactCmd(g *Global) *cobra.Command {
 	var base string
 	var head string
 	var outPath string
+	var verifyPath string
 
 	cmd := &cobra.Command{
 		Use:   "pr-impact",
 		Short: "Direct PR & commit diff impact analysis and review dashboard",
 		Long: `Inspects a git range (such as a pull request branch) against a base branch,
 maps modified line spans to indexed symbols, and renders an immediate PR impact
-dashboard in GitHub-ready Markdown or JSON.
+dashboard in GitHub-ready Markdown or JSON, with an overall verdict
+(BLOCK, REVIEW or APPROVE) from policy, guard and verify. BLOCK exits 1.
 
   graphlume pr-impact
   graphlume pr-impact --base main
@@ -75,29 +82,43 @@ dashboard in GitHub-ready Markdown or JSON.
 				return fmt.Errorf("pr-impact: analyze diff between %s and %s: %w", base, head, err)
 			}
 
+			verdict, pol, err := prVerdict(ctx, g, s, repo, base, head, verifyPath, rep)
+			if err != nil {
+				return err
+			}
+
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), rep)
+				if err := emitJSON(cmd.OutOrStdout(), struct {
+					impact.DiffReport
+					Verdict report.Verdict `json:"verdict"`
+				}{rep, verdict}); err != nil {
+					return err
+				}
+				return verdictExit(verdict)
 			}
 
 			md := report.RenderPR(report.PRInput{
-				Impact: &rep,
+				Impact:  &rep,
+				Policy:  pol,
+				Verdict: &verdict,
 			})
 
 			if outPath != "" {
 				if err := os.WriteFile(outPath, []byte(md), 0o600); err != nil {
 					return fmt.Errorf("pr-impact: write %s: %w", outPath, err)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "PR impact report written to %s\n", outPath)
-				return nil
+				fmt.Fprintf(cmd.OutOrStdout(), "PR impact report written to %s\nVerdict: %s\n", outPath, verdict.Verdict)
+				return verdictExit(verdict)
 			}
 
 			fmt.Fprint(cmd.OutOrStdout(), md)
-			return nil
+			return verdictExit(verdict)
 		},
 	}
 
 	cmd.Flags().StringVar(&base, "base", "", "the base revision to compare against (default: origin/main, main, or master)")
 	cmd.Flags().StringVar(&head, "head", "HEAD", "the head revision of the pull request")
+	cmd.Flags().StringVar(&verifyPath, "verify", "", "output of 'graphlume --json verify', read by the verdict (thresholds in .graphlume/review.yml)")
 	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write Markdown report to file instead of stdout")
 
 	return cmd
@@ -111,4 +132,72 @@ func resolveDefaultBase(ctx context.Context, repo *acquiregit.Repo) string {
 		}
 	}
 	return "main"
+}
+
+// reviewConfigPath is where a repository tunes the verdict's thresholds.
+const reviewConfigPath = ".graphlume/review.yml"
+
+// maxReviewConfigBytes bounds review.yml; a larger file is refused, not read.
+const maxReviewConfigBytes = 64 << 10
+
+// loadReviewConfig reads .graphlume/review.yml under root over the defaults.
+// A missing file is the defaults; an unreadable or malformed one is an error,
+// so a verdict is never computed from thresholds the owner did not write.
+func loadReviewConfig(root string) (report.ReviewConfig, error) {
+	data, err := security.ReadRegularFile(filepath.Join(root, filepath.FromSlash(reviewConfigPath)), maxReviewConfigBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return report.DefaultReviewConfig(), nil
+	}
+	if err != nil {
+		return report.DefaultReviewConfig(), fmt.Errorf("read %s: %w", reviewConfigPath, err)
+	}
+	return report.ParseReviewConfig(data)
+}
+
+// verdictExit is the exit code of a verdict: BLOCK is 1, anything else 0. The
+// report is already printed, so the error is silent.
+func verdictExit(v report.Verdict) error {
+	if v.Verdict != report.VerdictBlock {
+		return nil
+	}
+	return &ExitCodeError{
+		Code: exitCodeVerdict, Legacy: 2, Silent: true,
+		Err: fmt.Errorf("verdict BLOCK: %s", strings.Join(v.Reasons, "; ")),
+	}
+}
+
+// prVerdict gathers policy, guard and verify and computes the verdict.
+func prVerdict(ctx context.Context, g *Global, s *session, repo *acquiregit.Repo, base, head, verifyPath string, rep impact.DiffReport) (report.Verdict, *report.PolicyResult, error) {
+	root := g.Config().RepoRoot
+	cfg, err := loadReviewConfig(root)
+	if err != nil {
+		return report.Verdict{}, nil, err
+	}
+	in := report.VerdictInput{Config: cfg, ChangedFiles: rep.ChangedFiles}
+
+	var pol *report.PolicyResult
+	if !g.Config().Policy.Empty() {
+		res, err := evaluatePolicy(ctx, g, s, repo, base, head, &precomputed{diff: &rep, diffFloor: impact.DefaultMinConfidence})
+		if err != nil {
+			return report.Verdict{}, nil, fmt.Errorf("pr-impact: policy: %w", err)
+		}
+		pol = policyForPR(&res)
+		in.Policy = pol
+	}
+
+	gf, _, err := collectGuardFindings(ctx, g, base, 5)
+	if err != nil {
+		return report.Verdict{}, nil, fmt.Errorf("pr-impact: %w", err)
+	}
+	for _, f := range gf {
+		in.Guard = append(in.Guard, report.GuardFinding{RuleID: f.RuleID, Severity: f.Severity, Message: f.Message, Path: f.FilePath, Line: f.Line})
+	}
+
+	if verifyPath != "" {
+		in.Verify = &report.VerifyInput{}
+		if err := readJSONFile(verifyPath, "disposition", in.Verify); err != nil {
+			return report.Verdict{}, nil, err
+		}
+	}
+	return report.ComputeVerdict(in), pol, nil
 }

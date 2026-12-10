@@ -36,7 +36,8 @@ import (
 const storePkg = modulePath + "/internal/store"
 
 var writerAllow = allowList{
-	"internal/store.applyOne": "w is writerOf(db), the writer pool, as Migrate passes it",
+	"internal/store.applyOne":  "w is writerOf(db), the writer pool, as Migrate passes it",
+	"internal/store.revertOne": "w is writerOf(db), the writer pool, as MigrateDown passes it",
 	// Owned by another change in progress; reported, not edited here.
 }
 

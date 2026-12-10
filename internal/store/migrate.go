@@ -61,6 +61,10 @@ type Migration struct {
 	Name     string
 	SQL      string
 	Checksum string // sha256 of SQL, used to detect edits to shipped migrations
+	// DownSQL undoes SQL, from NNNN_name.down.sql beside it. Empty when the
+	// migration cannot be undone (it dropped or rewrote data); MigrateDown
+	// refuses to cross such a migration. It is not part of Checksum.
+	DownSQL string
 }
 
 // LoadMigrations reads and orders the embedded migrations.
@@ -76,8 +80,19 @@ func LoadMigrations() ([]Migration, error) {
 
 	var out []Migration
 	seen := map[int]string{}
+	downs := map[string]string{} // NNNN_name -> down SQL
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".down.sql") {
+			continue
+		}
+		body, err := fs.ReadFile(src, e.Name())
+		if err != nil {
+			return nil, fmt.Errorf("read %q: %w", e.Name(), err)
+		}
+		downs[strings.TrimSuffix(e.Name(), ".down.sql")] = string(body)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") || strings.HasSuffix(e.Name(), ".down.sql") {
 			continue
 		}
 		base := strings.TrimSuffix(e.Name(), ".sql")
@@ -104,7 +119,12 @@ func LoadMigrations() ([]Migration, error) {
 			Name:     name,
 			SQL:      string(body),
 			Checksum: hex.EncodeToString(sum[:]),
+			DownSQL:  downs[base],
 		})
+		delete(downs, base)
+	}
+	for name := range downs {
+		return nil, fmt.Errorf("down step %q has no migration %q.sql", name+".down.sql", name)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
 	return out, nil
@@ -506,6 +526,75 @@ func CheckVersion(ctx context.Context, db *sql.DB) error {
 		return &ErrSchemaNewer{Found: found, Latest: wanted}
 	case found < wanted:
 		return &ErrSchemaOutdated{Found: found, Wanted: wanted}
+	}
+	return nil
+}
+
+// MigrateDown steps the index schema back to version to, undoing the applied
+// migrations above it newest first, and returns the versions it reverted.
+//
+// Every step on the way must have a down step; if one has not, nothing is
+// changed and the error names it. Each step runs in its own transaction with
+// the removal of its schema_migrations row, so an interruption leaves the
+// index at a version it really is at. An index newer than this build is
+// refused (ErrSchemaNewer): this build cannot know what the extra migrations
+// made, so it cannot undo them.
+func MigrateDown(ctx context.Context, db *sql.DB, to int) (reverted []int, err error) {
+	w := writerOf(db)
+	if err := checkNotNewer(ctx, w); err != nil {
+		return nil, err
+	}
+	if to < 0 {
+		return nil, fmt.Errorf("target schema version %d is below 0", to)
+	}
+	found, err := SchemaVersion(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	if to >= found {
+		return nil, nil
+	}
+	migrations, err := LoadMigrations()
+	if err != nil {
+		return nil, err
+	}
+	var steps []Migration
+	for i := len(migrations) - 1; i >= 0; i-- {
+		m := migrations[i]
+		if m.Version > to && m.Version <= found {
+			steps = append(steps, m)
+		}
+	}
+	for _, m := range steps {
+		if strings.TrimSpace(m.DownSQL) == "" {
+			return nil, fmt.Errorf("cannot step back to v%d: migration %04d_%s has no down step "+
+				"(it cannot be undone); restore the copy 'graphlume migrate' kept before upgrading, or rebuild with 'graphlume init' and 'graphlume index'",
+				to, m.Version, m.Name)
+		}
+	}
+	for _, m := range steps {
+		if err := revertOne(ctx, w, m); err != nil {
+			return reverted, err
+		}
+		reverted = append(reverted, m.Version)
+	}
+	return reverted, nil
+}
+
+func revertOne(ctx context.Context, w *sql.DB, m Migration) error {
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin reverting %04d: %w", m.Version, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, m.DownSQL); err != nil {
+		return fmt.Errorf("revert migration %04d_%s: %w", m.Version, m.Name, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = ?`, m.Version); err != nil {
+		return fmt.Errorf("unrecord migration %04d_%s: %w", m.Version, m.Name, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit reverting %04d_%s: %w", m.Version, m.Name, err)
 	}
 	return nil
 }

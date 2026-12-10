@@ -1389,6 +1389,12 @@ and reports pending migrations with exit 0. No `--fail-on` value applies
 migrations: `--check` is the read-only mode, `--fail-on` only the gate on it.
 The same holds for `docs --check` and `licenses --check` (`--fail-on drift`).
 
+`migrate --down --to N` steps the schema back to version N, undoing the newest
+migrations first, each in its own transaction. Only migrations that ship a down
+step can be crossed; if one on the way has none, the command changes nothing
+and names it. An index newer than the build is refused, never stepped down. See
+[compatibility](compatibility.md).
+
 ### `blindspots`
 
 **Answers:** where is this index blind? It lists unresolved calls, untested
@@ -3695,6 +3701,17 @@ the impact as GitHub-ready Markdown, or JSON with `--json`.
 | `--base <rev>` | base revision (default: `origin/main`, `main` or `master`) |
 | `--head <rev>` | head revision (default `HEAD`) |
 | `--out <file>` | write the Markdown to a file instead of standard output |
+| `--verify <file>` | output of `graphlume --json verify`, read by the verdict |
+
+The output starts with an overall verdict, `BLOCK`, `REVIEW` or `APPROVE`,
+with its reasons, computed from `policy`, `guard` and the verify findings.
+`BLOCK` exits 1; the others exit 0. A change that touches only documentation
+and tests is `APPROVE` ("no code impact"). The thresholds are in
+`.graphlume/review.yml`: `block_on_policy_errors` (true), `block_on_guard`
+(true), `block_verify_facts` (1; 0 turns it off), `review_verify_leads` (1; 0
+turns it off) and `review_on_warnings` (true). `report pr --verdict <file>`
+shows the verdict in the pull-request comment; the Action's `verdict` output
+and its last step fail the job on `BLOCK`.
 
 The risk level is `low`, `moderate`, `high` or `unknown`, and `none` when the
 range changes no file: there is nothing to be at risk, which is a different
@@ -4447,6 +4464,21 @@ What to keep in mind when reading it:
 A directory that is not a git repository gets an explanation, not an error.
 Agent tool: `busfactor`.
 
+### `wiki`
+
+**Answers:** what is in each group of files? Writes `docs/wiki` (or `--out`):
+an `index.md` and one page for each community that `communities` finds, with
+its entry points (`main` and route handlers), key symbols (exported
+definitions), routes, tables touched and files. Every line comes from the
+index: no model is called and nothing is fetched, and the same index writes the
+same bytes. A page describes how the indexed code refers to itself today; it is
+not a design document.
+
+| Flag | Effect |
+|---|---|
+| `--out <dir>` | directory the pages are written to (default `docs/wiki`) |
+| `--limit N` | maximum communities to write a page for, largest first |
+
 ### `communities`
 
 Groups files into communities: sets of files whose calls and references run
@@ -4583,7 +4615,21 @@ counted on the first line and is not a row.
 ### `tests <symbol>`
 
 Lists the tests that reach a symbol and how each was found. Flags:
-`--min-confidence`, `--path`, `--gaps`. Agent tool: `tests`.
+`--min-confidence`, `--path`, `--gaps`, `--select`, `--base`, `--evidence`.
+Agent tool: `tests`.
+
+`tests --select --base <ref>` takes no symbol. It picks the tests a CI run
+should execute for the commits since the merge base with `<ref>`, and says why
+for each (`always`, `test changed`, `covers a changed file`, `uncertain`). The
+rules in `.graphlume-select.yml` (`always:` globs of test files, `skip_changes:`
+globs of changed files that select nothing) are read from the merge base, never
+from the working tree, so a pull request cannot weaken them. `--evidence <file>`
+is a JSON coverage map (`commit`, `sha256`, `tests`: test id `file::name` to the
+files it covered); it is used only when `commit` is the merge base and `sha256`
+(over the commit and the map) matches, and is otherwise rejected with the reason.
+A test the evidence does not cover is uncertain and is always selected; with no
+usable evidence every test is. The GitHub Action exposes this as
+`select-tests-base` and `select-tests-evidence`.
 
 The `SIGNAL` column, strongest first:
 
@@ -4614,6 +4660,19 @@ only when trace data is loaded (the CLI loads none, and says so); then by the
 file's commits over the last 500, only when the history can be read; then by
 file and line. A symbol not examined within the budget is counted, never
 queued, and "no test found" is not "untested": the caveat is printed with it.
+
+### `docs-check`
+
+Reads the Markdown files in the index (READMEs, docs, ADRs, the files that
+instruct agents) and reports each backticked reference that matches nothing:
+a code-shaped name (`getUser`, `UserStore`, `get_user`, `pkg.Name`) with no
+definition, and a repository path that is neither a file nor a directory. Each
+finding carries `file:line` and, for a name, the closest name the index has
+now. Flags: `--fail-on any|symbol|path` (exit 1 when a finding of that kind
+exists). Plain words, commands, URLs, globs, placeholders and fenced blocks are
+prose and are not judged. A name that is a config key or a column can be
+reported, because the check compares with definitions. It never edits a
+document. `--json` carries `findings`.
 
 ### `coverage import <file>`
 

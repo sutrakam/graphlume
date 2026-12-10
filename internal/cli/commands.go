@@ -2717,10 +2717,22 @@ func newMigrateCmd(g *Global) *cobra.Command {
 Safe and idempotent; does not rebuild or clear existing indexed data.
 
 With --check, nothing is changed: the pending migrations are listed and the
-exit code is 1 when there are any.`,
+exit code is 1 when there are any.
+
+With --down --to N, the schema is stepped back to version N by undoing the
+newest migrations first. A migration with no down step cannot be crossed: the
+command then changes nothing and says which one stops it. See
+docs/compatibility.md for which builds read which schema versions.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			check, _ := cmd.Flags().GetBool("check")
+			down, _ := cmd.Flags().GetBool("down")
+			if down && !cmd.Flags().Changed("to") {
+				return fmt.Errorf("--down needs --to N, the schema version to step back to")
+			}
+			if !down && cmd.Flags().Changed("to") {
+				return fmt.Errorf("--to only goes with --down")
+			}
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 				return errNoIndex(dbPath)
@@ -2746,6 +2758,19 @@ exit code is 1 when there are any.`,
 			}
 			if check {
 				return softenGate(cmd, reportPendingMigrations(cmd.OutOrStdout(), before))
+			}
+			if down {
+				to, _ := cmd.Flags().GetInt("to")
+				reverted, err := store.MigrateDown(ctx, db.DB, to)
+				if err != nil {
+					return fmt.Errorf("step schema back: %w", err)
+				}
+				if len(reverted) == 0 {
+					fmt.Fprintf(cmd.OutOrStdout(), "index is at schema v%d; nothing to step back to v%d\n", before, to)
+					return nil
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "stepped index schema back to v%d (reverted migrations: %v)\n", to, reverted)
+				return nil
 			}
 			keepCopy := ""
 			if before < latest {
@@ -2794,6 +2819,8 @@ exit code is 1 when there are any.`,
 		},
 	}
 	cmd.Flags().Bool("check", false, "list the pending migrations without applying them; exit 1 if there are any")
+	cmd.Flags().Bool("down", false, "step the schema back (undo migrations, newest first) to the version given by --to")
+	cmd.Flags().Int("to", 0, "with --down: the schema version to step back to")
 	addFailOnCheck(cmd, "check", "pending")
 	return cmd
 }

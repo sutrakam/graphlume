@@ -15,6 +15,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // `graphlume report`: CI artefacts rendered from other commands' --json output.
@@ -55,6 +56,7 @@ An input you do not pass is reported as "not run", never as zero findings.`,
 type reportInputs struct {
 	impactPath, missedPath, archPath string
 	verifyPath, hotspotsPath         string
+	verdictPath                      string
 }
 
 // bind registers the input flags. The change inputs (impact, verify,
@@ -63,6 +65,7 @@ func (in *reportInputs) bind(cmd *cobra.Command, withChange bool) {
 	if withChange {
 		cmd.Flags().StringVar(&in.impactPath, "impact", "", "output of 'graphlume --json impact'")
 		cmd.Flags().StringVar(&in.verifyPath, "verify", "", "output of 'graphlume --json verify'")
+		cmd.Flags().StringVar(&in.verdictPath, "verdict", "", "output of 'graphlume --json pr-impact' (its verdict is shown at the top)")
 		cmd.Flags().StringVar(&in.hotspotsPath, "hotspots", "", "output of 'graphlume --json hotspots'")
 	}
 	cmd.Flags().StringVar(&in.missedPath, "blindspots", "", "output of 'graphlume --json blindspots'")
@@ -93,6 +96,15 @@ func (in *reportInputs) load() (report.PRInput, error) {
 		if err := readJSONFile(in.verifyPath, "disposition", pr.Verify); err != nil {
 			return pr, err
 		}
+	}
+	if in.verdictPath != "" {
+		var wrapped struct {
+			Verdict report.Verdict `json:"verdict"`
+		}
+		if err := readJSONFile(in.verdictPath, "verdict", &wrapped); err != nil {
+			return pr, err
+		}
+		pr.Verdict = &wrapped.Verdict
 	}
 	if in.hotspotsPath != "" {
 		pr.Hotspots = &hotspots.Report{}
@@ -196,11 +208,15 @@ func newReportPRCmd() *cobra.Command {
 	return cmd
 }
 
+// maxReportInputBytes bounds one JSON input of a report; a larger file is
+// refused, not read.
+const maxReportInputBytes = 64 << 20
+
 // readJSONFile decodes path into v after checking that it carries requiredKey.
 // A file handed to the wrong flag would otherwise decode to an all-zero value
 // and render as a clean result.
 func readJSONFile(path, requiredKey string, v any) error {
-	data, err := os.ReadFile(filepath.Clean(path)) //nolint:gosec // explicit CLI argument naming a report file
+	data, err := security.ReadRegularFile(filepath.Clean(path), maxReportInputBytes)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}

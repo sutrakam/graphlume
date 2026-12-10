@@ -61,7 +61,7 @@ func commandGroupOf() map[string]string {
 		"implementations": groupAsk, "path": groupAsk, "tour": groupAsk, "mentions": groupAsk, "tests": groupAsk,
 		"outline": groupAsk, "api": groupAsk, "db": groupAsk,
 		"config": groupAsk, "deps": groupAsk, "events": groupAsk, "infra": groupAsk,
-		"communities": groupAsk, "query": groupAsk, "prompt": groupAsk, "scope": groupAsk,
+		"communities": groupAsk, "wiki": groupAsk, "query": groupAsk, "prompt": groupAsk, "scope": groupAsk,
 		"trace-lookup": groupAsk,
 
 		// Before and after a change.
@@ -79,7 +79,7 @@ func commandGroupOf() map[string]string {
 		// Serve agents and integrate.
 		"serve": groupServe, "tool": groupServe, "stats": groupServe, "audit": groupServe, "ui": groupServe,
 		"system": groupServe, "trace": groupServe, "export": groupServe, "pack": groupServe,
-		"docs": groupServe, "report": groupServe, "sbom": groupServe, "ci": groupServe,
+		"docs": groupServe, "docs-check": groupHealth, "report": groupServe, "sbom": groupServe, "ci": groupServe,
 		"workspace": groupServe, "discover": groupServe, "gain": groupServe,
 	}
 }

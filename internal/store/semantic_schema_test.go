@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -15,18 +17,15 @@ import (
 // one.
 func onlyMigrations(t *testing.T, max int) {
 	t.Helper()
-	ms, err := LoadMigrations()
-	if err != nil {
-		t.Fatal(err)
-	}
 	fsys := fstest.MapFS{}
 	embedded := EmbeddedMigrations()
 	entries, err := fs.ReadDir(embedded, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, e := range entries {
-		if ms[i].Version > max {
+	for _, e := range entries {
+		num, _, _ := strings.Cut(e.Name(), "_")
+		if v, err := strconv.Atoi(num); err != nil || v > max {
 			continue
 		}
 		body, err := fs.ReadFile(embedded, e.Name())
