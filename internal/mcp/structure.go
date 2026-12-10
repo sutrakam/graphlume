@@ -622,10 +622,43 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 	}
 	minConf := model.Confidence(args.MinConfidence)
 
-	paths, err := s.deps.Graph.PathsThrough(ctx, from.Target.ID, waypoints, to.Target.ID, maxTracedPaths, depth, kinds, minConf, excludeFunc)
-	if err != nil {
-		return failFrom(err, "path search failed: %v", err)
+	var (
+		paths   [][]int64
+		summary RouteSummary
+		stubs   map[int64]string
+	)
+	if len(waypoints) == 0 {
+		set, err := s.deps.Graph.PathsCounted(ctx, from.Target.ID, to.Target.ID, routePool, depth, kinds, minConf, excludeFunc)
+		if err != nil {
+			return failFrom(err, "path search failed: %v", err)
+		}
+		var ranked []rankedRoute
+		ranked, stubs = s.rankRoutes(ctx, from.RunID, set.Paths)
+		for i, r := range ranked {
+			if i >= maxTracedPaths {
+				break
+			}
+			paths = append(paths, r.path)
+		}
+		if len(ranked) > 0 {
+			summary.Confidence = string(ranked[0].weakC)
+		}
+		summary.Routes, summary.Capped = set.Total, set.Capped
+	} else {
+		var err error
+		paths, err = s.deps.Graph.PathsThrough(ctx, from.Target.ID, waypoints, to.Target.ID, maxTracedPaths, depth, kinds, minConf, excludeFunc)
+		if err != nil {
+			return failFrom(err, "path search failed: %v", err)
+		}
+		// A search through waypoints lists the first routes its legs join;
+		// it has no count of the rest, so a full list may be a cut one.
+		summary.Routes, summary.Capped = len(paths), len(paths) >= maxTracedPaths
+		var ranked []rankedRoute
+		if ranked, stubs = s.rankRoutes(ctx, from.RunID, paths); len(ranked) > 0 {
+			summary.Confidence = string(ranked[0].weakC)
+		}
 	}
+	summary.Shown = len(paths)
 
 	resp := &Response{IndexRevision: from.RunID, IndexStatus: from.Status}
 	// A route is only as good as the weaker of its two ends: a path into a
@@ -653,10 +686,26 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 		resp.Summary = fmt.Sprintf("%d shortest route(s) from %s (%s:%d) to %s (%s:%d), %d hop(s) each.",
 			len(paths), from.Target.Name, from.Target.FilePath, from.Target.StartLine,
 			to.Target.Name, to.Target.FilePath, to.Target.StartLine, hops)
+		if summary.Routes > len(paths) {
+			resp.Summary += fmt.Sprintf(" %d tied in all; the cleanest and strongest are listed.", summary.Routes)
+		} else if summary.Routes > 1 {
+			resp.Summary += fmt.Sprintf(" %d tied.", summary.Routes)
+		}
 		for pi, p := range paths {
 			for hi := 0; hi+1 < len(p); hi++ {
-				resp.Items = append(resp.Items, s.hopItem(ctx, from.RunID, p[hi], p[hi+1], pi+1, hi+1, len(p)-1))
+				it := s.hopItem(ctx, from.RunID, p[hi], p[hi+1], pi+1, hi+1, len(p)-1)
+				if name, ok := stubs[p[hi+1]]; ok && hi+2 < len(p) {
+					it.Why += "; " + name + " has no source of its own (a stub), so this route ranks below clean ones"
+				}
+				resp.Items = append(resp.Items, it)
 			}
+		}
+		resp.Route = &summary
+		if summary.Capped {
+			resp.Notes = append(resp.Notes, "The search reached a limit (capped): there may be more tied routes than counted.")
+		}
+		if summary.Confidence != "" {
+			resp.Notes = append(resp.Notes, fmt.Sprintf("Route confidence is %s: the weakest hop of the strongest tied route.", summary.Confidence))
 		}
 		resp.Notes = append(resp.Notes,
 			"Only SHORTEST routes are shown. Longer routes between the same two symbols may exist "+

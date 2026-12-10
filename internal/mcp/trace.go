@@ -150,3 +150,92 @@ func boundaryNotes(rep *BoundaryReport) []string {
 	}
 	return out
 }
+
+// RouteSummary is what a trace knows about its routes beyond the ones listed.
+type RouteSummary struct {
+	// Routes is how many shortest routes tie, counted up to a limit.
+	Routes int `json:"routes"`
+	// Shown is how many of them are listed.
+	Shown int `json:"shown"`
+	// Confidence is the weakest hop of the best of the routes considered: a
+	// route is no stronger than its weakest hop, and the strongest tied route
+	// is the one that speaks for the answer.
+	Confidence string `json:"confidence,omitempty"`
+	// Capped says a search limit was reached, so Routes may undercount.
+	Capped bool `json:"capped,omitempty"`
+}
+
+// routePool is how many tied routes are read and ranked; Routes may be larger.
+const routePool = 20
+
+type rankedRoute struct {
+	path   []int64
+	weak   int // rank of the weakest hop; 0 when no hop could be read
+	weakC  model.Confidence
+	stubs  int
+	origin int
+}
+
+// rankRoutes orders routes so a clean, strong one comes first: fewer
+// intermediate stubs (symbols with no source of their own), then a stronger
+// weakest hop, then the search's own order. It returns the routes in that
+// order, the confidence of the best, and the names of the stub nodes met.
+func (s *Server) rankRoutes(ctx context.Context, runID int64, paths [][]int64) ([]rankedRoute, map[int64]string) {
+	var ids []int64
+	seen := map[int64]bool{}
+	for _, p := range paths {
+		for _, id := range p {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	syms, _ := s.deps.Registry.SymbolsByIDs(ctx, runID, ids)
+	stubNames := map[int64]string{}
+	for id, h := range syms {
+		if h.Source == string(model.SourceExternal) || h.FilePath == "" {
+			stubNames[id] = cmp.Or(h.FQN, h.Name)
+		}
+	}
+	out := make([]rankedRoute, len(paths))
+	for i, p := range paths {
+		r := rankedRoute{path: p, origin: i}
+		for hi := 0; hi+1 < len(p); hi++ {
+			if hi > 0 {
+				if _, ok := stubNames[p[hi]]; ok {
+					r.stubs++
+				}
+			}
+			c, ok := s.hopConfidence(ctx, runID, p[hi], p[hi+1])
+			if ok && (r.weak == 0 || c.Rank() < r.weak) {
+				r.weak, r.weakC = c.Rank(), c
+			}
+		}
+		out[i] = r
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].stubs != out[j].stubs {
+			return out[i].stubs < out[j].stubs
+		}
+		return out[i].weak > out[j].weak
+	})
+	return out, stubNames
+}
+
+// hopConfidence is the confidence of the edge a route steps along, reading an
+// interface step from the implementer's own edge as hopItem does.
+func (s *Server) hopConfidence(ctx context.Context, runID, src, dst int64) (model.Confidence, bool) {
+	e, ok, err := s.deps.Registry.EdgeBetween(ctx, runID, src, dst)
+	if err != nil {
+		return "", false
+	}
+	if !ok {
+		back, found, berr := s.deps.Registry.EdgeBetween(ctx, runID, dst, src)
+		if berr != nil || !found {
+			return "", false
+		}
+		e = back
+	}
+	return model.Confidence(e.Confidence), true
+}
