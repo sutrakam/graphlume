@@ -1112,7 +1112,11 @@ reads it within a second, instead of starting a second background pass.
 every minute as you initialise or use others. Their updates share the
 machine's background slots, so a `git pull` in ten repositories is applied a
 few at a time. The rest stay current through their git hooks and an agent's
-edit check.
+edit check. A repository that fails to start or stops with an error is
+retried after 1 minute, then 5, then every 30, not on every rescan. The
+repositories share the process's open-file limit, less 256 kept back: each is
+given an equal share as its watched-directory cap, and one for which nothing is
+left is refused with a message.
 
 **Updates in slices.** An update applies at most 100 changed files and
 30 seconds of work, commits it, and lets go of the index lock before the next
