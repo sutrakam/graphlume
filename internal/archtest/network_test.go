@@ -27,7 +27,8 @@ import (
 const downloadPkg = modulePath + "/internal/download"
 
 var networkAllow = allowList{
-	"internal/cli.<ui_hub.go>": "hubClient asks a loopback address whether a GraphLume hub already holds the port; nothing leaves the machine",
+	"internal/cli.<ui_hub.go>":        "hubClient asks a loopback address whether a GraphLume hub already holds the port; nothing leaves the machine",
+	"internal/resolve/lspattach.dial": "connects to a language server the user named by socket path or loopback port; nothing leaves the machine and no server is started",
 }
 
 var dialFuncs = map[string][]string{
