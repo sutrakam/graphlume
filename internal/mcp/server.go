@@ -152,6 +152,12 @@ type Deps struct {
 	// project and has nothing to list. Set by serve for a stdio server.
 	Roots func() []RootInfo
 
+	// RootRouter, when set, gives every tool the optional `root` argument:
+	// a call naming another registered checkout, or a linked worktree of
+	// one, is answered from that checkout's index (root.go). Nil keeps the
+	// server answering for its own project only.
+	RootRouter *RootRouter
+
 	// Reports runs the read-only reports behind policy, arch, deps, licenses,
 	// vulns, sbom, tour, adr and lessons: the CLI's own commands, in this
 	// process. Nil means none is available, and those tools are not
@@ -520,6 +526,11 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 
 	// usageMiddleware wraps argsMiddleware so it measures the rewritten result.
 	s.sdk.AddReceivingMiddleware(s.usageMiddleware, s.argsMiddleware)
+	if s.deps.RootRouter != nil {
+		// Outside the argument checks, so `root` is read and dropped before
+		// any schema sees it.
+		s.sdk.AddReceivingMiddleware(s.rootMiddleware)
+	}
 	// Added last, so outermost: it sees the whole chain and keeps it, which is
 	// how CallDirect reaches the tools through the same middleware as a
 	// protocol call without a transport between.
@@ -765,15 +776,21 @@ func compactOutputSchema() json.RawMessage {
 
 // addTool registers a tool if the active profile allows it.
 func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk.ToolHandlerFor[In, Out]) {
+	derived := t.InputSchema == nil
 	if s.deps.Roots != nil {
 		addProjectArg[In](t)
+	}
+	if s.deps.RootRouter != nil && derived {
+		addRootArg[In](t)
 	}
 	if s.deps.declareArgs {
 		names := inputArgNames[In]()
 		if sc, ok := t.InputSchema.(*jsonschema.Schema); ok && sc != nil {
-			if _, has := sc.Properties[projectArg]; has && !slices.Contains(names, projectArg) {
-				names = append(names, projectArg)
-				sort.Strings(names)
+			for _, extra := range []string{projectArg, rootArg} {
+				if _, has := sc.Properties[extra]; has && !slices.Contains(names, extra) {
+					names = append(names, extra)
+					sort.Strings(names)
+				}
 			}
 		}
 		s.declared[t.Name] = names
@@ -787,6 +804,10 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	registered := inputArgNames[In]()
 	if s.deps.Roots != nil && !slices.Contains(registered, projectArg) {
 		registered = append(registered, projectArg)
+		sort.Strings(registered)
+	}
+	if s.deps.RootRouter != nil && !slices.Contains(registered, rootArg) {
+		registered = append(registered, rootArg)
 		sort.Strings(registered)
 	}
 	s.toolArgs[t.Name] = registered

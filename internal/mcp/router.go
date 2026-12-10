@@ -129,14 +129,19 @@ func projectOf(args json.RawMessage) string {
 // withoutProject drops `project` from a call's arguments, for a server that
 // answers the call itself.
 func withoutProject(args json.RawMessage) json.RawMessage {
+	return withoutArg(args, projectArg)
+}
+
+// withoutArg drops the argument name from a call's arguments.
+func withoutArg(args json.RawMessage, name string) json.RawMessage {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(args, &m) != nil || m == nil {
 		return args
 	}
-	if _, has := m[projectArg]; !has {
+	if _, has := m[name]; !has {
 		return args
 	}
-	delete(m, projectArg)
+	delete(m, name)
 	out, err := json.Marshal(m)
 	if err != nil {
 		return args

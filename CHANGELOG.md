@@ -61,6 +61,7 @@ default* below.
 - `graphlume brief` writes the build and test commands and entry points into the GraphLume block of `AGENTS.md`. `graphlume partition` groups the symbols a task changes so each group can go to its own sub-agent; the MCP prompts `partition_work` and `review_brief` use it. `search`, `context` and `prompt` take `expand` (CLI `--expand`): identifier names you believe the code uses, weighted below literal matches.
 
 ### Agents and MCP
+- Every tool of `serve` takes an optional `root`: the path of another registered repository, or of a linked worktree of one, answered from that checkout's own index (seeded from the shared store when it has none). The opened checkouts share one memory budget and the least recently used is closed first; a path outside the registry is refused.
 - Every graded answer's verdict carries an edit gate, `safe`, `review` or `blocked`, for agents to branch on before an automated edit.
 - One default profile, `minimal`, for `serve`, `install`, `init` and `setup`; `--profile` or `mcp.profile` chooses another, and `stats` names the profile truthfully.
 - An MCP session that started before the index existed lists the same tools as one started after (the `full` profile's report tools were missing), and the start-up text no longer names the project's path. `tool list` works before the first index and reports the tokens `tools/list` actually sends (`total_wire_tokens`).
