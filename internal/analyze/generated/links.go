@@ -82,30 +82,40 @@ func ProtoLinks(protoSrc, goSrc []byte) []Link {
 		if j := strings.Index(line, "//"); j >= 0 {
 			line = line[:j]
 		}
+		firstName, firstKind := "", "block"
 		if m := protoDecl.FindStringSubmatch(line); m != nil && strings.Contains(line, "{") {
-			stack = append(stack, m[2])
-			kinds = append(kinds, m[1])
-			switch m[1] {
-			case "message":
-				if g := goTypeName(stack, kinds); types[g] {
-					out = append(out, Link{Kind: LinkKind, Source: strings.Join(stack, "."), SourceKind: "proto_message",
-						SourceLine: i + 1, Generated: g, GeneratedKind: "type"})
-				}
-			}
-			if strings.Contains(line, "}") {
-				stack, kinds = stack[:len(stack)-1], kinds[:len(kinds)-1]
-			}
-			continue
-		}
-		if m := protoRPC.FindStringSubmatch(line); m != nil && len(stack) > 0 && kinds[len(kinds)-1] == "service" {
+			firstName, firstKind = m[2], m[1]
+		} else if m := protoRPC.FindStringSubmatch(line); m != nil && len(stack) > 0 && kinds[len(kinds)-1] == "service" {
 			if methods[m[1]] {
 				out = append(out, Link{Kind: LinkKind, Source: stack[len(stack)-1] + "." + m[1], SourceKind: "proto_rpc",
 					SourceLine: i + 1, Generated: m[1], GeneratedKind: "method"})
 			}
-			continue
+			firstName, firstKind = m[1], "rpc"
 		}
-		if strings.Contains(line, "}") && len(stack) > 0 {
-			stack, kinds = stack[:len(stack)-1], kinds[:len(kinds)-1]
+		// Every brace opens or closes a frame, so option blocks and rpc
+		// bodies never pop the enclosing message or service.
+		first := true
+		for _, c := range line {
+			switch c {
+			case '{':
+				name, kind := "", "block"
+				if first {
+					name, kind = firstName, firstKind
+					first = false
+				}
+				stack = append(stack, name)
+				kinds = append(kinds, kind)
+				if kind == "message" {
+					if g := goTypeName(stack, kinds); types[g] {
+						out = append(out, Link{Kind: LinkKind, Source: protoSource(stack, kinds), SourceKind: "proto_message",
+							SourceLine: i + 1, Generated: g, GeneratedKind: "type"})
+					}
+				}
+			case '}':
+				if len(stack) > 0 {
+					stack, kinds = stack[:len(stack)-1], kinds[:len(kinds)-1]
+				}
+			}
 		}
 	}
 	return out
@@ -119,4 +129,14 @@ func goTypeName(stack, kinds []string) string {
 		}
 	}
 	return strings.Join(parts, "_")
+}
+
+func protoSource(stack, kinds []string) string {
+	var parts []string
+	for i, n := range stack {
+		if kinds[i] == "message" {
+			parts = append(parts, n)
+		}
+	}
+	return strings.Join(parts, ".")
 }
