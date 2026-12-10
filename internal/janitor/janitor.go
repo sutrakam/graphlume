@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 // OwnerFile is the file in a temporary directory that names its owner's pid.
@@ -60,6 +62,9 @@ func hold(parent string) error {
 	dir := filepath.Join(parent, ownersDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("janitor: owners directory: %w", err)
+	}
+	if !privateDir(dir) {
+		return fmt.Errorf("janitor: owners directory %s is not this user's private directory", dir)
 	}
 	l, err := lockfile.TryLock(filepath.Join(dir, strconv.Itoa(os.Getpid())+".lock"))
 	if err != nil {
@@ -111,7 +116,7 @@ func SweepIn(root string, prefixes []string, now time.Time) []string {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil {
+		if err != nil || !ownedByMe(info) {
 			continue
 		}
 		dir := filepath.Join(root, e.Name())
@@ -139,7 +144,7 @@ func abandoned(root, dir string, age time.Duration) bool {
 	if age < MinAge {
 		return false
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, OwnerFile))
+	raw, err := readOwner(filepath.Join(dir, OwnerFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return age >= LegacyAge
 	}
@@ -147,16 +152,53 @@ func abandoned(root, dir string, age time.Duration) bool {
 		return false
 	}
 	pid, err := strconv.Atoi(string(bytes.TrimSpace(raw)))
-	if err != nil || pid <= 0 {
+	if err != nil || pid <= 0 || len(raw) > maxOwnerSize {
 		return age >= LegacyAge
 	}
 	return !ownerAlive(root, pid)
+}
+
+// maxOwnerSize bounds an owner file: a pid and a newline. A larger file was
+// not written by Claim.
+const maxOwnerSize = 32
+
+// readOwner reads at most maxOwnerSize+1 bytes of the owner file at path. A
+// shared temporary root lets anyone put a file there, so it never follows a
+// link, never blocks on a FIFO or device (it opens without blocking and
+// reads only a regular file), and reads only a file this user owns.
+func readOwner(path string) ([]byte, error) {
+	f, err := safefile.OpenNoFollow(path, os.O_RDONLY|nonBlock, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || !ownedByMe(fi) {
+		return nil, fmt.Errorf("janitor: owner file %s is not this user's regular file", path)
+	}
+	return io.ReadAll(io.LimitReader(f, maxOwnerSize+1))
+}
+
+// privateDir reports whether dir is a real directory, not a link, that this
+// user owns and only this user can enter. Another user can make the owners
+// directory first in a shared temporary root; then it is not used.
+func privateDir(dir string) bool {
+	fi, err := os.Lstat(dir)
+	return err == nil && fi.IsDir() && ownedByMe(fi) && privateMode(fi)
 }
 
 // ownerAlive reports whether pid still holds its owner lock under root, or,
 // when its lock file is gone, whether a process with that pid exists. Either
 // sign of life keeps the directory.
 func ownerAlive(root string, pid int) bool {
+	if !privateDir(filepath.Join(root, ownersDir)) {
+		// No owners directory to trust: the pid alone decides, as when
+		// the lock file is gone.
+		return processAlive(pid)
+	}
 	lockPath := filepath.Join(root, ownersDir, strconv.Itoa(pid)+".lock")
 	l, err := lockfile.TryLockExisting(lockPath)
 	switch {
