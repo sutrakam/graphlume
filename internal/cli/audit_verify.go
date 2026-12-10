@@ -37,6 +37,10 @@ oldest first. Every line points to the one before it, and every rotated file
 ends in a seal signed with this machine's key, so an edited line, a removed
 line or a missing rotated file shows where the chain breaks.
 
+With this machine's key, a seal without a signature is reported as broken:
+anyone could have re-hashed the chain and dropped it. Verifying reads the
+machine's trust key and creates it when there is none yet.
+
 A log written before the chain existed is reported as unchained: nothing can
 be said about it either way, and it is not reported as tampered.
 

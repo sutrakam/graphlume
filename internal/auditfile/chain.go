@@ -239,7 +239,7 @@ type VerifyReport struct {
 	// line's link still covers them.
 	Unreadable int `json:"unreadable_lines,omitempty"`
 	// SealsChecked is how many seal signatures were checked against the key;
-	// UnsignedSeals have none to check.
+	// UnsignedSeals have none to check; with a key each is also a problem.
 	SealsChecked  int `json:"seals_checked"`
 	UnsignedSeals int `json:"unsigned_seals,omitempty"`
 	// StartsAfter is the rotated file the oldest file present points back to
@@ -408,6 +408,11 @@ func (v *verifier) checkSeal(file string, n int, cf chainFields, before string) 
 	switch {
 	case cf.Sig == "":
 		v.rep.UnsignedSeals++
+		if v.key != nil {
+			// With a key, a seal without a signature proves nothing: anyone
+			// can edit a file, re-hash the links and drop the "sig".
+			v.problem(file, n, "", fmt.Sprintf("the seal at %s:%d carries no signature, so it cannot show the file is unedited", file, n))
+		}
 	case v.key == nil:
 	case hmac.Equal([]byte(cf.Sig), []byte(sealSig(v.key, cf.FileHash, derefPrev(cf)))):
 		v.rep.SealsChecked++

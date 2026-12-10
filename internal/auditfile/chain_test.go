@@ -1,10 +1,12 @@
 package auditfile
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -129,6 +131,57 @@ func TestAuditEditedLineDetected(t *testing.T) {
 	}
 	if p := rep.Problems[0]; p.File != filepath.Base(first) || p.Line != 2 {
 		t.Errorf("first problem at %s:%d, want %s:2", p.File, p.Line, filepath.Base(first))
+	}
+
+	// Re-hashing every later link and seal after the edit and dropping the
+	// seals' signatures does not get past a verifier that has the key.
+	path = writeChained(t, 30)
+	w := &Writer{path: path}
+	files := []string{}
+	for _, b := range w.backups() {
+		files = append(files, b.path)
+	}
+	files = append(files, path)
+	lines = linesOf(t, files[0])
+	lines[0] = strings.Replace(lines[0], `"n":0`, `"n":9`, 1)
+	writeLines(t, files[0], lines)
+	rechainUnsigned(t, files)
+	if rep = verifyT(t, path, nil); rep.Status() != ChainOK || rep.UnsignedSeals == 0 {
+		t.Fatalf("re-hashed chain without a key: status %s, unsigned seals %d, problems %+v", rep.Status(), rep.UnsignedSeals, rep.Problems)
+	}
+	if rep = verifyT(t, path, chainTestKey); rep.Status() != ChainBroken {
+		t.Fatalf("re-hashed chain with unsigned seals, verified with the key: status %s", rep.Status())
+	}
+}
+
+var (
+	prevRe = regexp.MustCompile(`"prev":"[0-9a-f]*"`)
+	hashRe = regexp.MustCompile(`"file_sha256":"[0-9a-f]*"`)
+	sigRe  = regexp.MustCompile(`,"sig":"[^"]*"`)
+)
+
+// rechainUnsigned rewrites every link and seal hash of the files (oldest
+// first) to match their contents as they are, and drops the seals' signatures:
+// what someone without the key can do after editing a line.
+func rechainUnsigned(t *testing.T, files []string) {
+	t.Helper()
+	last := ""
+	for _, f := range files {
+		lines := linesOf(t, f)
+		var body strings.Builder
+		for i, l := range lines {
+			if i > 0 || last != "" {
+				l = prevRe.ReplaceAllLiteralString(l, `"prev":"`+last+`"`)
+			}
+			if strings.Contains(l, `"event":"`+SealEvent+`"`) {
+				l = hashRe.ReplaceAllLiteralString(l, `"file_sha256":"`+fmt.Sprintf("%x", sha256.Sum256([]byte(body.String())))+`"`)
+				l = sigRe.ReplaceAllLiteralString(l, "")
+			}
+			lines[i] = l
+			last = lineHash([]byte(l))
+			body.WriteString(l + "\n")
+		}
+		writeLines(t, f, lines)
 	}
 }
 
