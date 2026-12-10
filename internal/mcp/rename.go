@@ -727,6 +727,8 @@ type renameArgs struct {
 	// single line by hand.
 	minConfidenceArg
 	pageArg
+
+	AllowHeuristic bool `json:"allow_heuristic,omitempty" jsonschema:"Also write the review-half sites (bound by a heuristic, not proven). Set it on the preview to include them in the plan_token and again on apply; without it only proven sites are written and a token that includes heuristic sites is refused."`
 }
 
 // planRename answers rename. It writes nothing: no file is opened for
@@ -808,11 +810,21 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	// review half never is.
 	grantSites := append([]RenameEdit(nil), plan.Apply...)
 	grantSites = append(grantSites, *plan.Definition)
-	if tok, note := s.grantRename(ctx, args.Name, args.NewName, dedupeSites(grantSites)); tok != "" {
+	if args.AllowHeuristic {
+		grantSites = append(grantSites, plan.Review...)
+	}
+	if tok, note := s.grantRename(ctx, args.Name, args.NewName, dedupeSites(grantSites), args.AllowHeuristic && len(plan.Review) > 0); tok != "" {
 		plan.PlanToken = tok
-		resp.Notes = append(resp.Notes, "To write the "+fmt.Sprint(len(plan.Apply))+
-			" proven site(s) and the definition, call rename again with apply=true and plan_token="+tok+
-			" (single use, 15 minutes). Review-half sites are never written.")
+		if args.AllowHeuristic && len(plan.Review) > 0 {
+			resp.Notes = append(resp.Notes, "To write the "+fmt.Sprint(len(plan.Apply))+
+				" proven site(s), the definition and the "+fmt.Sprint(len(plan.Review))+
+				" non-exact site(s), call rename again with apply=true, allow_heuristic=true and plan_token="+tok+
+				" (single use, 15 minutes). The non-exact sites are not proven: review them first.")
+		} else {
+			resp.Notes = append(resp.Notes, "To write the "+fmt.Sprint(len(plan.Apply))+
+				" proven site(s) and the definition, call rename again with apply=true and plan_token="+tok+
+				" (single use, 15 minutes). Non-exact sites are written only if the preview sets allow_heuristic.")
+		}
 	} else if note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
@@ -931,12 +943,20 @@ func (s *Server) applyRename(ctx context.Context, req *sdk.CallToolRequest, args
 			"Call rename without apply first and pass the plan_token it returns, then call rename again with apply=true.",
 			"apply needs a plan_token from a preview")
 	}
-	files, err := s.applyRenameToken(ctx, args.PlanToken)
+	files, err := s.applyRenameToken(ctx, args.PlanToken, args.AllowHeuristic)
 	switch {
 	case errors.Is(err, errRenameTokenUnknown), errors.Is(err, errRenameTokenExpired):
 		return failEcho("invalid_argument",
 			"Preview the rename again to get a fresh plan_token; each token works once and for 15 minutes.",
 			"the plan_token was refused"+errEvidenceTail, err.Error())
+	case errors.Is(err, errRenameHeuristic):
+		return failEcho("invalid_argument",
+			"Review the non-exact sites, then preview again with allow_heuristic=true and apply with allow_heuristic=true; nothing was written.",
+			"the plan has non-exact sites"+errEvidenceTail, err.Error())
+	case errors.Is(err, errRenameDelta):
+		return failEcho("conflict",
+			"The written files did not match the plan, so every file was restored and nothing changed. Preview the rename again and apply it by hand if it repeats.",
+			"the applied rename failed its check"+errEvidenceTail, err.Error())
 	case errors.Is(err, edit.ErrStale):
 		return failEcho("stale_index",
 			"A file changed after the preview, so nothing was written. Preview the rename again.",
