@@ -644,6 +644,10 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 				"index bound, so one unresolved call or a callback anywhere "+
 				"along the way breaks it. Try callers on the destination and callees on "+
 				"the start to see where the two halves stop.")
+		if rep := s.boundaryReport(ctx, from.RunID, from.Target.ID, depth, kinds, minConf); rep != nil {
+			resp.Boundary = rep
+			resp.Notes = append(resp.Notes, boundaryNotes(rep)...)
+		}
 	} else {
 		hops := len(paths[0]) - 1
 		resp.Summary = fmt.Sprintf("%d shortest route(s) from %s (%s:%d) to %s (%s:%d), %d hop(s) each.",
