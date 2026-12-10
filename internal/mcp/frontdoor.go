@@ -13,7 +13,7 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'mentions', 'history', 'projects', 'estate', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
 
 	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', or the session goal for 'handoff'."`
 	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
@@ -60,7 +60,7 @@ type frontdoorArgs struct {
 var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "writers", "impact", "tests",
 	"diff", "compress_diff", "changes", "implementations", "overview", "query", "outline", "skeleton", "handoff", "endpoints", "outbound", "tables", "blindspots",
-	"plan", "rename", "config", "patch", "paths",
+	"plan", "rename", "config", "patch", "paths", "flow_verdict", "traceback",
 	"mentions", "history", "projects", "estate", "index", "status", "batch",
 }
 
@@ -542,6 +542,44 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 			Kinds:            kinds,
 			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 		})
+
+	case "flow_verdict":
+		from := args.Name
+		to := args.Query
+		if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
+			return frontdoorNeeds(action, "name and query must both be non-empty",
+				"Pass name (the symbol the flow starts from) and query (the symbol it ends at)")
+		}
+		depth := args.MaxDepth
+		if depth <= 0 && args.Limit > 0 {
+			depth = args.Limit
+		}
+		var kinds []string
+		if args.Kind != "" {
+			kinds = []string{args.Kind}
+		}
+		return s.traceCallPath(ctx, req, pathArgs{
+			From:             from,
+			To:               to,
+			FromPath:         args.Path,
+			FromLine:         args.Line,
+			MaxDepth:         depth,
+			Via:              args.Via,
+			Exclude:          args.Exclude,
+			Kinds:            kinds,
+			minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
+			verdict:          true,
+		})
+
+	case "traceback", "explain_traceback", "rank_root_causes":
+		trace := args.Content
+		if strings.TrimSpace(trace) == "" {
+			trace = args.Query
+		}
+		if strings.TrimSpace(trace) == "" {
+			return frontdoorNeeds(action, "content must not be empty", "Pass content: the stack trace as the runtime printed it")
+		}
+		return s.runStackTrace(ctx, req, stacktraceArgs{Trace: trace, ranked: true})
 
 	case "index":
 		return s.indexAction(ctx, req, args)

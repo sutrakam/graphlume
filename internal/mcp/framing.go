@@ -231,6 +231,10 @@ type Response struct {
 	// search was capped. Absent on every other answer.
 	Route *RouteSummary `json:"route,omitempty"`
 
+	// Flow is flow_verdict's answer: FOUND, NO_FLOW or UNKNOWN, and the
+	// coverage gaps that make it UNKNOWN. Absent on every other answer.
+	Flow *FlowVerdict `json:"flow,omitempty"`
+
 	// itemCap overrides Limits.MaxItems for a tool with a `limit` of its own
 	// and no total to page against (search). Zero means no override.
 	itemCap int

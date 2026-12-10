@@ -32,7 +32,7 @@ var etagActions = map[string]bool{
 	"symbol": true, "callers": true, "callees": true, "references": true,
 	"writers": true, "impact": true, "tests": true, "implementations": true,
 	"overview": true, "query": true, "endpoints": true, "outbound": true,
-	"tables": true, "blindspots": true, "paths": true, "mentions": true,
+	"tables": true, "blindspots": true, "paths": true, "flow_verdict": true, "mentions": true,
 }
 
 // computeEtag hashes the revision with the arguments, leaving out the etag the

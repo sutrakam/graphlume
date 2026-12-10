@@ -45,6 +45,10 @@ type pathArgs struct {
 	Exclude  []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from paths."`
 	Kinds    []string `json:"kinds,omitempty" jsonschema:"Edge kinds to traverse (e.g. ['calls'])."`
 	minConfidenceArg
+
+	// verdict (flow_verdict) answers FOUND, NO_FLOW or UNKNOWN instead of
+	// only listing routes.
+	verdict bool
 }
 
 type deadCodeArgs struct {
@@ -720,6 +724,9 @@ func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, ar
 		if n != "" {
 			resp.Notes = append(resp.Notes, n)
 		}
+	}
+	if args.verdict {
+		applyFlowVerdict(resp, len(paths) > 0, depth, summary.Capped)
 	}
 	return s.reply(ctx, req, resp)
 }
