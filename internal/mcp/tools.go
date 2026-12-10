@@ -726,9 +726,13 @@ func toolDescriptions() map[string]string {
 			"proof the files are unrelated.",
 
 		"graph": "Execute a guarded, read-only SQL query against the repository's code graph " +
-			"(tables: symbols, edges_v (edges with kind, confidence, source and evidence_file by name), files, file_edges, file_symbols, references, http_routes, data_access). " +
-			"file_edges holds the edges between files already summed, one row per src_file_id, dst_file_id, " +
-			"kind and confidence with the count n, and file_symbols each file's definition count n; group " +
+			"Query the committed-run views, which hold the last finished index and never the rows of a run still being written: " +
+			"symbols_v (id, file_id, kind, name, fqn, start_line), files_v (id, path, language), " +
+			"committed_edges_v (src_id, dst_id, kind, confidence, source, evidence_file, evidence_line), " +
+			"references_v (file_id, name, kind, receiver, start_line), file_edges_v and file_symbols_v. " +
+			"The bare tables hold every run, a run in progress included. " +
+			"file_edges_v holds the edges between files already summed, one row per src_file_id, dst_file_id, " +
+			"kind and confidence with the count n, and file_symbols_v each file's definition count n; group " +
 			"those by path to compare directories, which stays fast on a large index where grouping edges does not. " +
 			"Enables custom topological filtering and multi-hop queries without multi-roundtrip MCP calls.",
 
