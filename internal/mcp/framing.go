@@ -1791,6 +1791,7 @@ func (r *Response) RenderText() string {
 		}
 	}
 
+	b.WriteString(tokenEstimateLine(b.Len()))
 	return b.String()
 }
 

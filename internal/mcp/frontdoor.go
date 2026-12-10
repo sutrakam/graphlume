@@ -55,6 +55,8 @@ type frontdoorArgs struct {
 
 	At string `json:"at,omitempty" jsonschema:"Lookups and graph walks: answer at this commit or tag."`
 
+	Budget int `json:"budget,omitempty" jsonschema:"Most estimated tokens a search, callers, callees, impact or context answer may use; whole rows are cut from the end."`
+
 	IfNoneMatch string `json:"if_none_match,omitempty" jsonschema:"Read actions: etag of an earlier answer; unchanged index and arguments reply not_modified."`
 }
 

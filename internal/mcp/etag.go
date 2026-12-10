@@ -111,6 +111,9 @@ func contentEtag(action string, args frontdoorArgs, r *Response) string {
 // then stamps the etag, or answers not_modified when the caller's etag is
 // still current.
 func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolRequest, args frontdoorArgs) (*sdk.CallToolResult, *Response, error) {
+	if budgetActions[strings.ToLower(strings.TrimSpace(args.Action))] {
+		ctx = withBudget(ctx, args.Budget)
+	}
 	res, r, err := s.frontdoorDispatch(ctx, req, args)
 	if err != nil || r == nil || res == nil || res.IsError || r.IndexRevision <= 0 || r.NextCursor != "" {
 		return res, r, err
