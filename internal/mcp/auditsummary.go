@@ -657,6 +657,15 @@ func parseAuditLine(line []byte, vocab auditVocabulary) parsedAuditLine {
 	if err := json.Unmarshal(line, &p.ev); err != nil {
 		return p
 	}
+	// A configuration change line is part of the log but not a tool call: it
+	// is neither counted nor reported as damage.
+	var kind struct {
+		Event string `json:"event"`
+	}
+	if json.Unmarshal(line, &kind) == nil && kind.Event == ConfigChangeKind {
+		p.blank = true
+		return p
+	}
 	when, err := time.Parse(time.RFC3339, p.ev.Time)
 	if err != nil || p.ev.Tool == "" {
 		return p
