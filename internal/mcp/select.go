@@ -111,6 +111,11 @@ type symbolQuery struct {
 	Path string
 	Line int
 
+	// ByID selects a row by its symbol id, for a tool that takes a list of
+	// symbols (context seeds) and has no path or line to narrow with. The
+	// candidate rows then print the id to send back as Param.
+	ByID bool
+
 	// Prefer lists the kinds the tool is about. When several candidates remain
 	// and only some are of these kinds, the others are set aside. PreferWord
 	// names them in the note ("a type").
@@ -423,6 +428,9 @@ func describeCandidate(c registry.SymbolCandidate) string {
 // selectorArgs renders the arguments that select c, in the form the CLI and an
 // MCP call both accept.
 func selectorArgs(q symbolQuery, c registry.SymbolCandidate) string {
+	if q.ByID {
+		return fmt.Sprintf("%s=%d", q.Param, c.ID)
+	}
 	return fmt.Sprintf("%s=%s %s=%d", q.PathParam, quoteArg(c.FilePath), q.LineParam, c.StartLine)
 }
 
@@ -568,6 +576,11 @@ func (s *Server) disambiguate(ctx context.Context, req *sdk.CallToolRequest, run
 			leadAmbiguous, name, matched, q.Tool, q.PathParam, q.LineParam)
 	}
 
+	if q.ByID {
+		summary = fmt.Sprintf("%s — %q names %d definitions and %s answered for none of them. "+
+			"Pass the id of one row below as a %s entry.",
+			leadAmbiguous, name, max(total, len(cands)), q.Tool, q.Param)
+	}
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
@@ -590,6 +603,18 @@ func (s *Server) disambiguate(ctx context.Context, req *sdk.CallToolRequest, run
 		})
 	}
 
+	if q.ByID {
+		if len(shown) > 0 {
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"Each row is one definition. Repeat the call with that row's id in %s, for example: %s %s",
+				q.Param, q.Tool, selectorArgs(q, shown[0])))
+		}
+		if len(shown) < max(total, len(cands)) {
+			resp.Notes = append(resp.Notes, fmt.Sprintf("%d definition(s) are listed of %d that match.", len(shown), max(total, len(cands))))
+		}
+		sc, r, _ := s.reply(ctx, req, resp)
+		return sc, r
+	}
 	if len(shown) > 0 {
 		example := fmt.Sprintf("%s %s=%s %s%s", q.Tool, q.Param, quoteArg(name), selectorArgs(q, shown[0]), q.Rest)
 		resp.Notes = append(resp.Notes,

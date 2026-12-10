@@ -124,6 +124,7 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	// deep in a long file that file-level text ranks out of reach.
 	defEvidence := definitionEvidence(cat, intent, searchDefinitions(ctx, reg, intent, tuning.Thresholds))
 	seeds = addLexicalSeeds(cat, intent, seeds, lexical, defEvidence, tuning.Thresholds)
+	seeds = withExplicitSeeds(cat, seeds, req.Seeds)
 
 	// The caller's expand terms: one more lexical signal, below the task's
 	// own words. Fail open, as for semantic search: a search that cannot
@@ -1476,4 +1477,29 @@ func isAnnotationOrComment(t string) bool {
 		}
 	}
 	return false
+}
+
+// withExplicitSeeds puts the caller's own seeds ahead of the ones found from
+// the task. They carry the top name score, so the unit they sit in is shown
+// for them, and a seed the task also found is not listed twice.
+func withExplicitSeeds(cat *catalogue, found []seed, ids []int64) []seed {
+	if len(ids) == 0 {
+		return found
+	}
+	have := map[int64]bool{}
+	out := make([]seed, 0, len(ids)+len(found))
+	for _, id := range ids {
+		sym, ok := cat.symbols[id]
+		if !ok || have[id] {
+			continue
+		}
+		have[id] = true
+		out = append(out, seed{symbolID: id, score: 1, matched: []string{sym.Name}})
+	}
+	for _, s := range found {
+		if !have[s.symbolID] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
