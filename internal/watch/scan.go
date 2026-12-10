@@ -348,6 +348,18 @@ func (b *scanBackend) rescan(dir string) bool {
 			if b.hints != nil {
 				b.hints.remove(dir)
 			}
+			// A directory whose parent is not watched is the top of the
+			// tree: nobody's listing will report it, so say so here.
+			b.mu.Lock()
+			_, parentWatched := b.dirs[filepath.Dir(dir)]
+			b.mu.Unlock()
+			if !parentWatched {
+				select {
+				case b.events <- fsnotify.Event{Name: dir, Op: fsnotify.Remove}:
+				case <-b.done:
+					return false
+				}
+			}
 		}
 		return true
 	}

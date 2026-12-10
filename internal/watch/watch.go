@@ -145,12 +145,13 @@ type Options struct {
 // All mutable state below is confined to the event loop after New returns, so
 // there are no locks on the event path.
 type Watcher struct {
-	root    string
-	clock   Clock
-	dirs    *dirSet
-	co      *coalescer
-	backend backend
-	ctxDone <-chan struct{}
+	root     string
+	rootInfo os.FileInfo // identity of the root at start, to notice a replaced directory
+	clock    Clock
+	dirs     *dirSet
+	co       *coalescer
+	backend  backend
+	ctxDone  <-chan struct{}
 
 	// events is the drain's output: a buffered queue between the backend and
 	// the event loop. The loop MUST NOT read the backend directly — see
@@ -231,16 +232,17 @@ func New(root string, opts Options) (*Watcher, error) {
 	}
 
 	w := &Watcher{
-		root:    resolved,
-		clock:   clock,
-		dirs:    newDirSet(b, resolved, opts.Ignore, maxDirs),
-		backend: b,
-		events:  make(chan fsnotify.Event, eventQueueSize),
-		rewatch: make(map[string]string),
-		changes: make(chan []Change),
-		errs:    make(chan error, errorBuffer),
-		done:    make(chan struct{}),
-		synced:  opts.synced,
+		root:     resolved,
+		rootInfo: info,
+		clock:    clock,
+		dirs:     newDirSet(b, resolved, opts.Ignore, maxDirs),
+		backend:  b,
+		events:   make(chan fsnotify.Event, eventQueueSize),
+		rewatch:  make(map[string]string),
+		changes:  make(chan []Change),
+		errs:     make(chan error, errorBuffer),
+		done:     make(chan struct{}),
+		synced:   opts.synced,
 	}
 	w.co = newCoalescer(debounce, w.exists)
 	if opts.Context != nil {
@@ -403,6 +405,11 @@ func (w *Watcher) run() {
 			// stream of ignored events (a build tool churning inside an
 			// excluded directory) from repeatedly cancelling and recreating
 			// the debounce timer for unrelated work.
+			if (ev.Op.Has(fsnotify.Remove) || ev.Op.Has(fsnotify.Rename)) && w.rootLost() {
+				w.emitErr(w.rootLostError())
+				w.signalSynced()
+				return
+			}
 			if w.handle(ev) {
 				rearm()
 			}
@@ -419,6 +426,10 @@ func (w *Watcher) run() {
 			// Reported here rather than on the event path: the drain only
 			// overflows while the loop is behind, and a flush is the first
 			// moment it is caught up enough for the consumer to act on it.
+			if w.rootLost() {
+				w.emitErr(w.rootLostError())
+				return
+			}
 			reportDrops()
 			w.repairWatches()
 			if batch := w.co.due(w.clock.Now()); len(batch) > 0 {
@@ -499,6 +510,17 @@ func (w *Watcher) handle(ev fsnotify.Event) bool {
 	// to move.
 	_, recorded := w.co.pending[rel]
 	return recorded
+}
+
+// rootLost reports whether the watched root has disappeared or is no longer the
+// directory the watcher started on (deleted and recreated, or swapped).
+func (w *Watcher) rootLost() bool {
+	info, err := os.Stat(w.root)
+	return err != nil || !os.SameFile(info, w.rootInfo)
+}
+
+func (w *Watcher) rootLostError() error {
+	return fmt.Errorf("repository moved or deleted: %s", w.root)
 }
 
 // repairWatches re-asserts the watch on every directory registered since the
