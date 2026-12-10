@@ -21,9 +21,9 @@ const auditLogName = "audit.jsonl"
 func newAuditCmd(g *Global) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "audit",
-		Short: "Check the audit log",
+		Short: "Check and read the audit log: chain integrity, and who used which repositories and tools",
 	}
-	cmd.AddCommand(newAuditVerifyCmd(g))
+	cmd.AddCommand(newAuditVerifyCmd(g), newAuditReportCmd())
 	return cmd
 }
 

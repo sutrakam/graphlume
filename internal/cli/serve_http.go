@@ -65,6 +65,12 @@ type httpServeOptions struct {
 	// AuditReady, when set, is asked before every request but the health
 	// probe; an error answers 503. serve sets it under audit.compliance.
 	AuditReady func() error
+
+	// Repos, when set, serves several repositories (serve --all): /repos
+	// and everything under /r/ go to it, behind the same Host, Origin and
+	// bearer-token checks, and there is no /mcp or /api/v1 of one project.
+	// See serve_all.go.
+	Repos http.Handler
 }
 
 // checkListenAddr refuses to listen beyond this machine unless the caller
@@ -345,6 +351,15 @@ func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions
 					}
 				}
 			}
+		case opts.Repos != nil:
+			if path != reposPath && !strings.HasPrefix(path, repoPrefix) {
+				http.NotFound(w, r)
+				return
+			}
+			// Only the bearer header: a token in a path would be one in
+			// every proxy's access log, and a server of many repositories
+			// is the one most likely to sit behind a proxy.
+			next, authorized = opts.Repos, bearerOK()
 		case path == mcpPath:
 			next, authorized = mcp, bearerOK()
 		case strings.HasPrefix(path, mcpPath+"/"):
@@ -426,18 +441,28 @@ func serveHTTP(ctx context.Context, srv *sdk.Server, api http.Handler, opts http
 
 	base := "http://" + ln.Addr().String()
 	endpoint := base + mcpPath
-	_, _ = fmt.Fprintf(out, "MCP over HTTP: %s\n", endpoint)
-	if api != nil || opts.Team != nil {
+	switch {
+	case opts.Repos != nil:
+		_, _ = fmt.Fprintf(out, "Repositories:  %s%s lists them; each serves MCP at %s%s<id>%s and REST at %s%s<id>%s\n",
+			base, reposPath, base, repoPrefix, mcpPath, base, repoPrefix, restapi.BasePath)
+	default:
+		_, _ = fmt.Fprintf(out, "MCP over HTTP: %s\n", endpoint)
+	}
+	if opts.Repos == nil && (api != nil || opts.Team != nil) {
 		_, _ = fmt.Fprintf(out, "REST API:      %s%s  (OpenAPI: %s%s/openapi.json)\n",
 			base, restapi.BasePath, base, restapi.BasePath)
 	}
 	if opts.Stateless {
 		_, _ = fmt.Fprintln(out, "Sessions: none (stateless). Clients may negotiate MCP 2026-07-28; each request stands alone.")
 	}
-	if opts.Team != nil {
+	switch {
+	case opts.Repos != nil:
+		_, _ = fmt.Fprintf(out, "Token: %s\n", tokenFrom)
+		_, _ = fmt.Fprintln(out, "Send it as 'Authorization: Bearer <token>'; a server of several repositories takes it nowhere else.")
+	case opts.Team != nil:
 		_, _ = fmt.Fprintf(out, "Tokens: %s\n", tokenFrom)
 		_, _ = fmt.Fprintln(out, "Send a token as 'Authorization: Bearer <token>'. The /mcp/<token> path form is off with --tokens-file.")
-	} else {
+	default:
 		_, _ = fmt.Fprintf(out, "Token: %s\n", tokenFrom)
 		switch {
 		case opts.PathToken != "":
