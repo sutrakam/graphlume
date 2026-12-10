@@ -52,7 +52,7 @@ func (s *server) revisionOf(ctx context.Context, p Project) string {
 	if s.Revision != nil {
 		return s.Revision(ctx, p)
 	}
-	return statRevision(s.Catalog.IndexPath(p.Path))
+	return statRevision(s.Catalog.IndexFor(p))
 }
 
 // eventsEvery is how often an open events stream looks at the revision, and

@@ -822,7 +822,7 @@ func (h *hubRevisions) Read(ctx stdctx.Context, p uihub.Project) string {
 	h.mu.Lock()
 	rd, ok := h.readers[p.ID]
 	if !ok || rd.path != p.Path {
-		rd = hubRevisionReader{path: p.Path, read: portalRevision(h.cat.IndexPath(p.Path), p.Path)}
+		rd = hubRevisionReader{path: p.Path, read: portalRevision(h.cat.IndexFor(p), p.Path)}
 		h.readers[p.ID] = rd
 	}
 	h.mu.Unlock()

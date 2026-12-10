@@ -340,7 +340,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 		writeNoIndex(w, id, string(p.Status), p.Path)
 		return
 	}
-	h, release, err := s.Runtimes.Acquire(r.Context(), p, s.Catalog.IndexPath(p.Path))
+	h, release, err := s.Runtimes.Acquire(r.Context(), p, s.Catalog.IndexFor(p))
 	if err != nil {
 		if errors.Is(err, ErrHeld) {
 			writeErr(w, http.StatusServiceUnavailable, fmt.Sprintf("%s is being cleaned up; try again when the cleanup ends", id),
@@ -354,7 +354,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 			writePathMissing(w, id, p.Path)
 			return
 		}
-		if _, serr := os.Stat(s.Catalog.IndexPath(p.Path)); errors.Is(serr, os.ErrNotExist) {
+		if _, serr := os.Stat(s.Catalog.IndexFor(p)); errors.Is(serr, os.ErrNotExist) {
 			writeNoIndex(w, id, string(StatusNotIndexed), p.Path)
 			return
 		}
