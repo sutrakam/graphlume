@@ -91,6 +91,23 @@ func hooksInWorkTree(root string) bool {
 	return first != ".git"
 }
 
+// workTreeHookSnippet is the line to add to a hook that GraphLume does not
+// manage: husky, lefthook or any hook directory committed in the work tree. It
+// prefers the absolute path of the binary when one is known and falls back to
+// whatever `command -v graphlume` finds, so a teammate whose binary lives
+// elsewhere still gets the update, and a machine without it does nothing and
+// never fails the git operation.
+func workTreeHookSnippet(abs string) string {
+	var b strings.Builder
+	if filepath.IsAbs(abs) {
+		b.WriteString("B=" + shellQuote(abs) + `; [ -x "$B" ] || B="$(command -v graphlume 2>/dev/null)"; `)
+	} else {
+		b.WriteString(`B="$(command -v graphlume 2>/dev/null)"; `)
+	}
+	b.WriteString(`[ -n "$B" ] && ("$B" --project "$(git rev-parse --show-toplevel 2>/dev/null)" auto-index >/dev/null 2>&1 &)`)
+	return b.String()
+}
+
 // shellQuote renders s safe to paste into a POSIX shell script. Paths with
 // spaces are ordinary on macOS, and an unquoted one silently produces a hook
 // that does nothing.
@@ -140,6 +157,18 @@ func newHooksInstallCmd(g *Global) *cobra.Command {
 				fmt.Fprintf(out, "%sAppended GraphLume's block to existing hooks in %s\n", donePrefix(out), filepath.Dir(st.Path))
 			default:
 				fmt.Fprintf(out, "%sInstalled managed hooks (post-commit, post-merge, post-checkout, post-rewrite)\n  %s\n", donePrefix(out), filepath.Dir(st.Path))
+			}
+			if hooksInWorkTree(root) {
+				// Shared hooks (husky, lefthook, .githooks) belong to the
+				// team's tooling: say the exact line to add to theirs.
+				abs := binary
+				if !filepath.IsAbs(abs) {
+					if exe, err := os.Executable(); err == nil {
+						abs = exe
+					}
+				}
+				fmt.Fprintf(out, "\n  These hooks are committed in the work tree. If your hook runner (husky, lefthook) manages them,\n"+
+					"  add this line to the post-commit, post-merge, post-checkout and post-rewrite entries:\n    %s\n", workTreeHookSnippet(abs))
 			}
 			fmt.Fprintf(out, "  Runs: %s auto-index (serialized background pass, logs to .graphlume/logs/auto-index.log)\n", binary)
 			// A hook that is not a shell script is left untouched; its block
