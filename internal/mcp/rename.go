@@ -803,6 +803,7 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	// Verdict is NOT set here. Server.reply grades every response once, after
 	// bounding — see Response.Verdict.
 	resp.Notes = append(resp.Notes, plan.Warning)
+	resp.Notes = append(resp.Notes, s.renameHazards(ctx, lookup, args.NewName)...)
 	// Only the proven sites and the definition are edited by an apply; the
 	// review half never is.
 	grantSites := append([]RenameEdit(nil), plan.Apply...)
