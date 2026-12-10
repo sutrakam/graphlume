@@ -111,6 +111,12 @@ revision in place.`,
 				return err
 			}
 			defer unlock()
+			// The janitor for indexes set aside by init and the trust
+			// check: each is as large as the index, so only the newest is
+			// kept, and only for a week.
+			for _, p := range pruneSetAside(dbPath, time.Now()) {
+				g.Log().Info("deleted a set-aside index", "path", p)
+			}
 			if !full {
 				g.bulkRebuild = g.mayBulkRebuild()
 				done, err := tryIncremental(cmd, g, workers, showDig, rehash, limiter)

@@ -349,9 +349,10 @@ func admitLegacyIndex(ctx stdctx.Context, path string) error {
 }
 
 // setAsideForeignIndex moves a foreign index, with its -wal and -shm, to a
-// dated name beside it and returns that name. Nothing is deleted.
+// dated name beside it and returns that name. Older set-aside copies are
+// pruned (pruneSetAside): the newest, this one, is kept for a week.
 func setAsideForeignIndex(path string) (string, error) {
-	aside := path + ".untrusted-" + time.Now().UTC().Format("20060102T150405Z")
+	aside := path + ".untrusted-" + time.Now().UTC().Format(setAsideStamp)
 	if err := os.Rename(path, aside); err != nil {
 		return "", fmt.Errorf("set the untrusted index aside: %w", err)
 	}
@@ -360,6 +361,7 @@ func setAsideForeignIndex(path string) (string, error) {
 			_ = os.Rename(path+ext, aside+ext)
 		}
 	}
+	pruneSetAside(path, time.Now())
 	return aside, nil
 }
 
