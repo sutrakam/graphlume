@@ -914,6 +914,9 @@ func Incremental(
 				return stats, fmt.Errorf("bind config usages: %w", err)
 			}
 		}
+		if _, err := BindDeclared(ctx, reg, runID, opts.Root); err != nil {
+			return stats, err
+		}
 		// Route mount prefixes (FastAPI, Flask, Express) depend on imports and
 		// mounts that may have changed. The resolve above ran the mount
 		// passes when a changed file declares or mounts routes, before or

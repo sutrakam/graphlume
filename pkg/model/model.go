@@ -73,6 +73,7 @@ const (
 	SourceRuntime    SourceType = "runtime"     // OpenTelemetry spans
 	SourceExternal   SourceType = "external"    // dependency manifests, advisories
 	SourceInferred   SourceType = "inferred"    // heuristic with no direct evidence
+	SourceDeclared   SourceType = "declared"    // stated by a person in .graphlume/links.yml
 )
 
 // EntityKind enumerates the node types in the knowledge graph. Spec §8.

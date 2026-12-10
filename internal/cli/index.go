@@ -654,7 +654,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// references bound and a crash between publishing and binding cannot
 	// leave a published revision unbound.
 	stopBind := busy(cmd.OutOrStdout(), g, "Binding cross-file references")
-	bound, berr := bindStaging(ctx, reg, run.ID)
+	bound, berr := bindStaging(ctx, reg, run.ID, cfg.RepoRoot)
 	stopBind()
 	if berr != nil {
 		commitSpin.Finish("Index build failed")
