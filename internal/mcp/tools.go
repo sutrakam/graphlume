@@ -94,7 +94,8 @@ type relationArgs struct {
 // site is.
 type siteArgs struct {
 	relationArgs
-	Within string `json:"within,omitempty" jsonschema:"Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone."`
+	Within       string `json:"within,omitempty" jsonschema:"Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone."`
+	ExcludeTests bool   `json:"exclude_tests,omitempty" jsonschema:"Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone."`
 }
 
 // minConfidenceArg carries the confidence floor every confidence-bearing tool
@@ -1375,7 +1376,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 	tool, label := "references", "reference"
 	var kinds []string
 	q := symbolQuery{Param: "name", PathParam: "path", LineParam: "line",
-		Name: args.Name, Path: args.Path, Line: args.Line, Within: args.Within}
+		Name: args.Name, Path: args.Path, Line: args.Line, Within: args.Within, ExcludeTests: args.ExcludeTests}
 	if callersOnly {
 		tool, label = "callers", "caller"
 		kinds = []string{"CALLS"}
@@ -1422,7 +1423,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 		// page.Total counts call sites. "How many callers" is a count of
 		// functions, and a function that calls three times is one of them: the
 		// line said "56 caller(s)" of a method that 18 functions call.
-		filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: kinds, Within: args.Within}
+		filter := registry.EdgeFilter{MinConfidence: minConf, Kinds: kinds, Within: args.Within, ExcludeFiles: lookup.ExcludeFiles}
 		if callers, cerr := s.deps.Registry.IncomingSourceCount(ctx, runID, target.ID, filter); cerr == nil {
 			resp.CallerCounts = &CallerCounts{Callers: callers, CallSites: page.Total}
 			if lookup.Constructions == 0 && callers < page.Total {
@@ -1442,7 +1443,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 	// COUNT(*) has no such cap.
 	if callersOnly {
 		notCalls, err := s.deps.Registry.IncomingEdgeCount(ctx, runID, target.ID,
-			registry.EdgeFilter{MinConfidence: minConf, Within: args.Within}, []string{"CALLS"})
+			registry.EdgeFilter{MinConfidence: minConf, Within: args.Within, ExcludeFiles: lookup.ExcludeFiles}, []string{"CALLS"})
 		if err != nil {
 			resp.Notes = append(resp.Notes,
 				"could not determine whether other relationship kinds exist")
@@ -1467,7 +1468,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 			// constructed therefore has no callers, which is easily read as
 			// "nothing uses it". Counted apart so the answer can say it is used.
 			constructs, cerr := s.deps.Registry.IncomingEdgeCount(ctx, runID, target.ID,
-				registry.EdgeFilter{MinConfidence: minConf, Kinds: []string{"INSTANTIATES"}, Within: args.Within}, nil)
+				registry.EdgeFilter{MinConfidence: minConf, Kinds: []string{"INSTANTIATES"}, Within: args.Within, ExcludeFiles: lookup.ExcludeFiles}, nil)
 			others := "imports, implementations or plain references, such as the function passed as a value"
 			if cerr == nil && constructs > 0 && lookup.Constructions == 0 {
 				others = fmt.Sprintf("%d of them construct it (INSTANTIATES), the rest are imports, "+

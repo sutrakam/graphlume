@@ -23,13 +23,14 @@ type frontdoorArgs struct {
 	Path      string `json:"path,omitempty" jsonschema:"File path to disambiguate or scope the query; the file for 'skeleton'."`
 	Line      int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
 
-	Diff    string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
-	Content string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions."`
-	Within  string `json:"within,omitempty" jsonschema:"Path filter for call sites or items in callers, references, endpoints, or tables (e.g. 'src/')."`
-	Lang    string `json:"lang,omitempty" jsonschema:"'search': language filter."`
-	Kind    string `json:"kind,omitempty" jsonschema:"Optional filter: symbol kind, HTTP method for 'endpoints', blindspot category for 'blindspots', or sub-action for 'estate'."`
-	Match   string `json:"match,omitempty" jsonschema:"For 'symbol': exact (default), prefix or fuzzy name matching."`
-	Status  string `json:"status,omitempty" jsonschema:"Status filter for 'config' listing: undeclared, unread, or declared."`
+	Diff         string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
+	Content      string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions."`
+	Within       string `json:"within,omitempty" jsonschema:"Path filter for call sites or items in callers, references, endpoints, or tables (e.g. 'src/')."`
+	ExcludeTests bool   `json:"exclude_tests,omitempty" jsonschema:"callers, references, impact: leave out test files."`
+	Lang         string `json:"lang,omitempty" jsonschema:"'search': language filter."`
+	Kind         string `json:"kind,omitempty" jsonschema:"Optional filter: symbol kind, HTTP method for 'endpoints', blindspot category for 'blindspots', or sub-action for 'estate'."`
+	Match        string `json:"match,omitempty" jsonschema:"For 'symbol': exact (default), prefix or fuzzy name matching."`
+	Status       string `json:"status,omitempty" jsonschema:"Status filter for 'config' listing: undeclared, unread, or declared."`
 
 	MinConfidence  string   `json:"min_confidence,omitempty" jsonschema:"Confidence floor: exact, high, medium, or low."`
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum items to return."`
@@ -215,7 +216,8 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 			},
-			Within: args.Within,
+			Within:       args.Within,
+			ExcludeTests: args.ExcludeTests,
 		})
 
 	case "callees":
@@ -257,7 +259,8 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 				minConfidenceArg: minConfidenceArg{MinConfidence: args.MinConfidence},
 				pageArg:          pageArg{Limit: args.Limit, Offset: args.Offset, Cursor: args.Cursor},
 			},
-			Within: args.Within,
+			Within:       args.Within,
+			ExcludeTests: args.ExcludeTests,
 		})
 
 	case "impact":
@@ -294,6 +297,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 		return s.impactAnalysis(ctx, req, impactArgs{
 			Symbol:            name,
 			Path:              args.Path,
+			ExcludeTests:      args.ExcludeTests,
 			lineArg:           lineArg{Line: args.Line},
 			MinConfidence:     args.MinConfidence,
 			hubDegreeLimitArg: hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},

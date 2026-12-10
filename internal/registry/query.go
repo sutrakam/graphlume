@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -148,6 +149,24 @@ type EdgeFilter struct {
 	// sub-projects, benchmarks or fixtures the question excludes neither fill
 	// the page nor weaken its verdict.
 	Within string
+	// ExcludeFiles drops edges whose evidence (the call site) is in one of
+	// these files. The caller names them (the test files, say) because what
+	// counts as one is capability's rule, which this package does not import.
+	ExcludeFiles []string
+}
+
+// excludeFilesSQL is the predicate for EdgeFilter.ExcludeFiles on the edges
+// alias e. The list travels as one JSON array, so its length is not bounded
+// by the number of SQL variables.
+func excludeFilesSQL(files []string) (string, []any) {
+	if len(files) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(files)
+	if err != nil {
+		return "", nil
+	}
+	return ` AND e.evidence_file NOT IN (SELECT value FROM json_each(?))`, []any{string(b)}
 }
 
 // withinSQL is the predicate for EdgeFilter.Within on the edges alias e, and
@@ -249,6 +268,10 @@ func (r *Registry) edgesFor(ctx context.Context, runID, symbolID int64, limit in
 		q += w
 		args = append(args, wargs...)
 	}
+	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
+		q += x
+		args = append(args, xargs...)
+	}
 
 	q += ` ORDER BY ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` DESC,
 		          srcf.path, e.evidence_line
@@ -315,6 +338,10 @@ func (r *Registry) IncomingEdgeCount(ctx context.Context, runID, symbolID int64,
 		where += w
 		args = append(args, wargs...)
 	}
+	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
+		where += x
+		args = append(args, xargs...)
+	}
 
 	var n int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges_v e WHERE `+where, args...).Scan(&n); err != nil {
@@ -355,6 +382,10 @@ func (r *Registry) OutgoingEdgeCounts(ctx context.Context, runID int64, ids []in
 		if w, wargs := withinSQL(filter.Within); w != "" {
 			where += w
 			args = append(args, wargs...)
+		}
+		if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
+			where += x
+			args = append(args, xargs...)
 		}
 		rows, err := r.db.QueryContext(ctx, `SELECT e.src_id, COUNT(*) FROM edges_v e WHERE `+where+` GROUP BY e.src_id`, args...)
 		if err != nil {

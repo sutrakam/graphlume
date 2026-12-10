@@ -45,10 +45,10 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `search` | minimal (default) | `query` (required), `expand`, `limit`, `offset`, `within`, `lang`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
 | `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence`, `offset`, `match`, `within` | Locate a symbol's definition by name. |
 | `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
-| `references` | minimal (default) | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
-| `callers` | minimal (default) | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
+| `references` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
+| `callers` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
 | `tests` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
-| `impact` | standard | `symbol`, `count_only`, `cursor`, `enumerate`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
+| `impact` | standard | `symbol`, `count_only`, `cursor`, `enumerate`, `exclude_tests`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
 | `rename` | standard | `name` (required), `new_name` (required), `apply`, `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `plan_token` | Plan a symbol rename. |
 | `endpoints` | standard | `count_only`, `cursor`, `limit`, `method`, `offset`, `query`, `within` | List the HTTP endpoints this service exposes, with the handler that serves each one and where it is declared. |
@@ -63,7 +63,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `changes` | standard | `base` (required), `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
 | `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
-| `callees` | full | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
+| `callees` | full | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
 | `implementations` | standard | `name` (required), `count_only`, `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
 | `trace` | full | `from` (required), `to` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `min_confidence`, `through`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
 | `deadcode` | full | `include_exported`, `include_test_only`, `limit`, `min_certainty`, `path` | List definitions that nothing in the index calls or references, graded by how far that can be trusted. |
@@ -244,6 +244,7 @@ Find where a symbol is used. Every result carries a confidence tier: 'exact' mea
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `exclude_tests` | boolean | no | Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
@@ -260,6 +261,7 @@ Find the functions and methods that call a symbol — the callers, not merely th
 |---|---|---|---|
 | `name` | string | yes | Symbol name whose relationships you want. |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `exclude_tests` | boolean | no | Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
@@ -293,6 +295,7 @@ Before changing a symbol, find out what depends on it. Separates DIRECT callers 
 |---|---|---|---|
 | `symbol` | string | no | The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'. Required unless mode is dry_run. |
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
+| `exclude_tests` | boolean | no | Leave out direct and indirect callers whose own file is a test file. The risk score and the tests list are still judged on the whole walk. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
 | `enumerate` | boolean | no | List every direct site of the symbol at every confidence, in three buckets: compiler_proven (exact), review_required (high, medium) and low_confidence (low, never dropped), with a count per bucket. Paged by limit and offset. |
 | `hub_degree_limit` | integer | no | Stop the walk from expanding THROUGH any symbol with more than this many edges. Default 0 (off), which is what every result you have seen so far used. Set it (50 is a reasonable start) when a result is enormous because the walk crossed a logger, a util or a base class; pruned symbols are still listed, only their neighbours are not explored, and the response says how many were cut. |

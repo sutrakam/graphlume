@@ -487,6 +487,10 @@ func (r *Registry) IncomingSourceCount(ctx context.Context, runID, symbolID int6
 		where += w
 		args = append(args, wargs...)
 	}
+	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
+		where += x
+		args = append(args, xargs...)
+	}
 	var n int
 	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT e.src_id) FROM edges_v e WHERE `+where, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count sources for symbol %d: %w", symbolID, err)
@@ -530,6 +534,10 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 	if w, wargs := withinSQL(filter.Within); w != "" {
 		where += w
 		args = append(args, wargs...)
+	}
+	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
+		where += x
+		args = append(args, xargs...)
 	}
 
 	var total int

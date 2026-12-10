@@ -816,3 +816,64 @@ func TestNilAuditLogIsSafe(t *testing.T) {
 	var a *AuditLog
 	a.Record(AuditEvent{Tool: "x"}) // must not panic
 }
+
+// seedTestCaller: target is called from prod.go and from prod_test.go, and
+// referenced through the same two call sites.
+func seedTestCaller(ctx context.Context, reg *registry.Registry, runID int64) {
+	w, err := reg.NewWriter(ctx, runID)
+	if err != nil {
+		panic(err)
+	}
+	add := func(path string) int64 {
+		f := model.File{Path: path, Language: "go", ContentHash: path, ParseStatus: "ok", SizeBytes: 100}
+		id, _ := w.AddFile(ctx, &f)
+		return id
+	}
+	lib, prod, tst := add("svc/lib.go"), add("svc/prod.go"), add("svc/prod_test.go")
+	sym := func(fileID int64, name string, line int) int64 {
+		s := model.Symbol{FileID: fileID, Kind: model.KindFunction, Name: name, FQN: "svc." + name, Exported: true,
+			Range:      model.Range{Start: model.Position{Line: line}, End: model.Position{Line: line + 3}},
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode}
+		id, _ := w.AddSymbol(ctx, &s)
+		return id
+	}
+	target, caller, testCaller := sym(lib, "Target", 1), sym(prod, "UseTarget", 1), sym(tst, "TestTarget", 1)
+	_ = w.Flush(ctx)
+	_ = w.Close()
+	edge := func(src int64, file string) model.Edge {
+		return model.Edge{SrcID: src, DstID: target, Kind: model.EdgeCalls, Confidence: model.ConfidenceHigh,
+			Evidence: model.Evidence{FilePath: file, Range: model.Range{Start: model.Position{Line: 2}},
+				Source: model.SourceSourceCode, Detail: "same package"}}
+	}
+	_, _ = reg.AddResolvedEdges(ctx, runID, []model.Edge{edge(caller, "svc/prod.go"), edge(testCaller, "svc/prod_test.go")})
+}
+
+// TestCallersExcludeTests: exclude_tests drops call sites in test files from
+// callers, references and impact, and the answer's count follows.
+func TestCallersExcludeTests(t *testing.T) {
+	fs := newFullServer(t, seedTestCaller)
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"callers", map[string]any{"name": "Target"}},
+		{"references", map[string]any{"name": "Target"}},
+		{"impact", map[string]any{"symbol": "Target"}},
+	} {
+		all, _ := answer(t, fs.sess, tc.tool, tc.args)
+		if !strings.Contains(all, "prod_test.go") || !strings.Contains(all, "svc/prod.go") {
+			t.Fatalf("%s without the flag misses a site:\n%s", tc.tool, all)
+		}
+		args := map[string]any{"exclude_tests": true}
+		for k, v := range tc.args {
+			args[k] = v
+		}
+		got, _ := answer(t, fs.sess, tc.tool, args)
+		if strings.Contains(got, "prod_test.go") || !strings.Contains(got, "svc/prod.go") {
+			t.Errorf("%s exclude_tests did not drop only the test site:\n%s", tc.tool, got)
+		}
+		if tc.tool != "impact" && !strings.Contains(firstLine(got), "1 ") {
+			t.Errorf("%s summary does not count the remaining site:\n%s", tc.tool, got)
+		}
+	}
+}
