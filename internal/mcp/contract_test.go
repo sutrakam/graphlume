@@ -230,6 +230,10 @@ func contractActionCases() map[string]contractCase {
 		"mentions":   a("mentions", map[string]any{"name": "Service", "limit": 500}),
 		"projects": a("projects", nil,
 			map[contractCheck]string{checkPending: exemptProjectsIndex, checkNoIndex: exemptProjectsIndex}),
+		"batch": a("batch", map[string]any{"items": []any{
+			map[string]any{"action": "callers", "args": map[string]any{"name": "Service", "limit": 500}},
+			map[string]any{"action": "search", "args": map[string]any{"query": "handle", "limit": 500}},
+		}}),
 		"estate": a("estate", map[string]any{"kind": "links", "limit": 500},
 			map[contractCheck]string{checkPending: exemptEstateIndex, checkNoIndex: exemptEstateIndex}),
 	}
