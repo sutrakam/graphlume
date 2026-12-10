@@ -22,3 +22,27 @@ func TestALocalTempDirIsNotNetwork(t *testing.T) {
 		t.Errorf("temp dir reported as network file system %q", name)
 	}
 }
+
+// TestUNCPathIsNetwork: a Windows UNC path names a share, whatever drive type
+// the volume reports.
+func TestUNCPathIsNetwork(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{
+		`\\srv\share\repo`:    true,
+		`//srv/share/repo`:    true,
+		`\\?\UNC\srv\share\x`: true,
+		`C:\work\repo`:        false,
+		`\\?\C:\work\repo`:    false,
+		`/home/u/repo`:        false,
+		``:                    false,
+	} {
+		if got := isUNCPath(path); got != want {
+			t.Errorf("isUNCPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+	for _, name := range []string{"unc", "remote"} {
+		if !isNetworkFSName(name) {
+			t.Errorf("isNetworkFSName(%q) = false, want true", name)
+		}
+	}
+}

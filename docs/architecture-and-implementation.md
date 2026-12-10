@@ -223,11 +223,14 @@ A single SQLite file (pure-Go `modernc.org/sqlite`, `internal/store/sqlite.go:15
 - A cache with a `valid` flag. `unreferenced` = -1 means not computed. run_language_stats is WITHOUT ROWID with PK(run, language).
 
 **deferred_schema** (`:792-797`)
-- Columns: name PK, kind CHECK index/trigger, sql. These are bulk-load bookkeeping rows. A first index sets the secondary indexes and the `run_stats_*`/`file_rollup_*` triggers aside (`DeferBulkObjects`). A full index over a published run sets aside the triggers only (`DeferTriggers`). Putting a trigger back marks the published run's figures stale (`run_stats.valid=0` and a `file_id=0` rollup row), because a writer outside the index lock may have changed that run meanwhile.
+- Columns: name PK, kind CHECK index/trigger, sql. These are bulk-load bookkeeping rows. A first index sets the secondary indexes and the `run_stats_*`/`file_rollup_*`/`graph_change_*` triggers aside (`DeferBulkObjects`). A full index over a published run sets aside the triggers only (`DeferTriggers`). Putting a trigger back marks the published run's figures stale (`run_stats.valid=0`, a `file_id=0` rollup row and a `file_id=0` graph change row), because a writer outside the index lock may have changed that run meanwhile.
 
 **file_edges / file_symbols / file_rollup_dirty** (`:822-853`)
 - file_edges is WITHOUT ROWID with PK(run, src_file, dst_file, kind, confidence), `n>0`, and `src_file_id<>dst_file_id`. Both file FKs CASCADE.
 - file_rollup_dirty has **no FK** on purpose. `file_id=0` is a sentinel meaning "re-sum the whole run".
+
+**graph_change_log** (migration 0037)
+- WITHOUT ROWID, PK(run, seq, file_id), run FK CASCADE, no file FK. The `graph_change_*` triggers record, under the committed run's current `mutation_seq`, a file at an end of every edge written, deleted or re-pointed, and the file of every symbol deleted or moved. A long-lived reader's CSR snapshot (`internal/snapshot`, `graph.patchCSR`) built at sequence s is patched with the files of rows at seq >= s instead of reading every edge again. `file_id=0` means "load the run whole". `MarkMutated` prunes rows older than `registry.ChangeLogKeep` sequences.
 
 **compiler_coverage** (`:871-876`)
 - PK(run, file_id), CASCADE. A re-indexed file gets a new id and therefore loses its coverage row.

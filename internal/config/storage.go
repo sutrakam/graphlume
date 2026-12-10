@@ -48,6 +48,12 @@ type StorageUserConfig struct {
 	// the nearest one. false keeps every index in its checkout only.
 	// GRAPHLUME_SHARED_STORE wins over it.
 	Shared *bool `yaml:"shared,omitempty"`
+
+	// AllowNetworkFS keeps a project's index in its checkout even on a
+	// network file system. Off (default), an index on one lives under
+	// ~/.cache/graphlume/idx/<hash of the root>/ on this machine's disk,
+	// where SQLite's locks and shared memory are reliable.
+	AllowNetworkFS bool `yaml:"allow_network_fs,omitempty"`
 }
 
 // BatchMaxAgeDuration is BatchMaxAge as a duration; 0 when unset or invalid

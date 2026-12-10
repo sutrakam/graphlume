@@ -140,6 +140,15 @@ func (r *Registry) MarkUpdated(ctx context.Context, runID, passStartedUnix int64
 // (the CSR adjacency, the context catalogue) reload instead of answering from
 // what the run held before. A canceled context still marks it: whatever the
 // pass wrote before stopping is in the run.
+//
+// The files the pass changed were recorded under the old sequence by the
+// graph_change_log triggers (ChangedFilesSince); records older than
+// ChangeLogKeep sequences are pruned here.
 func (r *Registry) MarkMutated(ctx context.Context, runID int64) {
-	_, _ = r.db.Writer().ExecContext(context.WithoutCancel(ctx), `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID)
+	ctx = context.WithoutCancel(ctx)
+	_, _ = r.db.Writer().ExecContext(ctx, `UPDATE index_runs SET mutation_seq = mutation_seq + 1 WHERE id = ?`, runID)
+	_, _ = r.db.Writer().ExecContext(ctx, `
+		DELETE FROM graph_change_log
+		 WHERE index_run_id = ?1
+		   AND seq < (SELECT mutation_seq FROM index_runs WHERE id = ?1) - ?2`, runID, ChangeLogKeep)
 }

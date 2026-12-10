@@ -690,17 +690,42 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	if s.deps.Refresher != nil && !answersBeforeRefresh(t.Name) {
 		inner := h
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-			return inner(withRefresh(ctx, s.deps.Refresher.Refresh(ctx)), req, in)
+			o := s.deps.Refresher.Refresh(ctx)
+			s.advanceSnapshots(ctx, o)
+			return inner(withRefresh(ctx, o), req, in)
 		}
 	}
 	// Every call records the run it answers from and that run's mutation
 	// sequence, which a paged answer's cursor is bound to; see cursor.go.
 	read := h
 	h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+		// One call reads one state of the index: every read it makes goes
+		// through a single read transaction, so a commit that lands midway
+		// is not seen by half the answer. A store that cannot hold one
+		// answers as before.
+		if s.deps.Registry != nil {
+			if sctx, release, err := s.deps.Registry.WithSnapshot(ctx); err == nil {
+				defer release()
+				ctx = sctx
+			}
+		}
 		return read(withRunRead(ctx), req, in)
 	}
 	sdk.AddTool(s.sdk, t, h)
 	s.tools = append(s.tools, t.Name)
+}
+
+// advanceSnapshots hands the run this call's refresh just wrote to the
+// in-memory snapshots built from it: the CSR graph's next generation is
+// patched from the current one with the files the run's change log names,
+// and swapped in before this call reads it. Other calls meanwhile answer
+// from the current generation. A refresh that wrote nothing has nothing to
+// hand on, and a failed build leaves the next reader to build it.
+func (s *Server) advanceSnapshots(ctx context.Context, o RefreshOutcome) {
+	if len(o.Refreshed) == 0 || s.deps.Graph == nil {
+		return
+	}
+	_ = s.deps.Graph.Advance(ctx)
 }
 
 // ------------------------------------------------------------- isError policy

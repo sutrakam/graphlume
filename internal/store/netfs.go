@@ -18,7 +18,7 @@ func NetworkFileSystem(dir string) (string, bool) {
 // isNetworkFSName classifies a file system type name as the OS reports it.
 func isNetworkFSName(name string) bool {
 	switch strings.ToLower(name) {
-	case "nfs", "nfs4", "smbfs", "smb", "smb2", "cifs", "afpfs", "webdav", "fuse.sshfs", "sshfs", "9p", "virtiofs":
+	case "nfs", "nfs4", "smbfs", "smb", "smb2", "cifs", "afpfs", "webdav", "fuse.sshfs", "sshfs", "9p", "virtiofs", "unc", "remote":
 		return true
 	}
 	return false
@@ -29,4 +29,17 @@ func isNetworkFSName(name string) bool {
 // no name for, or "" when it cannot be read.
 func FileSystemType(dir string) string {
 	return fsTypeLabel(dir)
+}
+
+// isUNCPath reports whether path names a Windows network share: \\host\share
+// or \\?\UNC\host\share. Only the backslash forms count, so a POSIX path is
+// never taken for one.
+func isUNCPath(path string) bool {
+	if !strings.HasPrefix(path, `\\`) && !strings.HasPrefix(path, "//") {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(path, `\\?\`); ok {
+		return strings.HasPrefix(strings.ToUpper(rest), `UNC\`)
+	}
+	return !strings.HasPrefix(path, `\\.\`)
 }

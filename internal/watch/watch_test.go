@@ -852,3 +852,24 @@ func TestWatcherSkipsGitignoredDirs(t *testing.T) {
 		t.Fatalf("registered %d dirs, want < 20 (gitignored gen/ was not pruned)", got)
 	}
 }
+
+func TestRootDeletedStopsWatch(t *testing.T) {
+	h := newHarness(t, Options{})
+	if err := os.RemoveAll(h.root); err != nil {
+		t.Fatalf("remove root: %v", err)
+	}
+	h.sendAbs(h.root, fsnotify.Remove)
+
+	err := h.expectError()
+	if want := "repository moved or deleted: " + h.root; err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	select {
+	case _, ok := <-h.w.Changes():
+		if ok {
+			t.Fatal("unexpected batch after root loss")
+		}
+	case <-time.After(failAfter):
+		t.Fatal("watch did not stop after the root was deleted")
+	}
+}
