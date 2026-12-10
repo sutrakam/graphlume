@@ -983,6 +983,52 @@ Not allowed: a saving computed from one task, a figure from a run whose arms
 were chosen after the results, or a byte count presented as tokens without
 saying how it was converted.
 
+## Bytes read to start a task: grep and whole files versus one answer
+
+`scripts/bench/agent-tokens` counts the bytes of text an agent reads to start
+10 fixed tasks on GraphLume's own source (task set:
+`scripts/bench/agent-tokens/tasks.json`, n = 10). Seven are exploration tasks,
+measured against one `pack` answer at a 4000-token budget; three are review
+tasks, measured against one `changes` answer with `kind=review`.
+
+The baseline for an exploration task is the output of `git grep -n -E` for the
+symbol the task names, plus the whole file that holds it. The baseline for a
+review task is `git diff <base>` plus the whole changed non-test Go files. Both
+sides are bytes, not tokens: no conversion is applied, and this is not a paired
+agent result, so it supports no sentence saying agent sessions use fewer tokens.
+The script exits non-zero unless the GraphLume answer is smaller on at least 8
+of the 10 tasks.
+
+```sh
+go build -o graphlume ./cmd/graphlume && ./graphlume index
+go run ./scripts/bench/agent-tokens -bin ./graphlume -project . > agent-tokens.json
+```
+
+Result (build `dev`, tree at `fc34250c` plus the bench; bytes read by the
+baseline, bytes of the GraphLume answer, answer over baseline):
+
+| Task | Kind | Baseline | GraphLume | Ratio |
+|---|---|---:|---:|---:|
+| e1 pack's identifier reader | explore | 9,609 | 13,881 | 1.44 |
+| e2 `estimateTokens` ratio | explore | 5,371 | 16,849 | 3.14 |
+| e3 `findTestsForFiles` filter | explore | 6,533 | 3,541 | 0.54 |
+| e4 `doctorChecks` new check | explore | 123,096 | 16,707 | 0.14 |
+| e5 `checkBrokenCallers` text | explore | 25,329 | 17,071 | 0.67 |
+| e6 `FindTestsForTarget` option | explore | 36,231 | 16,713 | 0.46 |
+| e7 `markTruncated` reason | explore | 75,315 | 16,833 | 0.22 |
+| r1 review, last commit | review | 251,768 | 29,339 | 0.12 |
+| r2 review, last two commits | review | 337,283 | 30,126 | 0.09 |
+| r3 review, last three commits | review | 343,719 | 30,126 | 0.09 |
+| Total | | 1,214,254 | 191,186 | 0.16 |
+
+The answer is smaller on 8 of 10 tasks. It is larger on e1 and e2, where the
+file the grep leads to is small (under 10 KB): a `pack` fills its budget with
+the surrounding callers and declarations, so it only pays when the whole-file
+read is bigger than the budget. The review baselines include every file changed
+between the base and the working tree, which is more than the last commits'
+own files (the tree is the batch worktree); the numbers are for this tree, not
+a general ratio.
+
 ## Pitfalls
 
 ### Pitfall 1: check your `GOARCH` before you benchmark anything
