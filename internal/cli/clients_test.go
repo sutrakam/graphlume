@@ -407,3 +407,217 @@ func TestProjectConfigCarriesNoLocalPath(t *testing.T) {
 		t.Fatalf("projectLevelSpec = %v", got.Args)
 	}
 }
+
+// A desktop client does not start from a shell, so a bare `graphlume` in its
+// user-level entry is not found when its PATH lacks the folder of the binary.
+func TestGUIClientEntryUsesAbsolutePath(t *testing.T) {
+	home := isolateHome(t)
+	root := t.TempDir()
+	shim := "/opt/homebrew/bin/graphlume"
+	old := ownExecutable
+	ownExecutable = func() (string, error) { return shim, nil }
+	t.Cleanup(func() { ownExecutable = old })
+
+	results, err := installClients(home, root, testSpec, true, false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gui := map[string]bool{"Claude Desktop": true, "Antigravity": true, "LM Studio": true, "Goose": true, "Junie (JetBrains)": true}
+	seen := 0
+	for _, r := range results {
+		b, err := os.ReadFile(r.Path)
+		if err != nil || r.Action == "manual" || r.Action == "skipped" {
+			continue
+		}
+		text := string(b)
+		switch {
+		case gui[r.Client]:
+			seen++
+			if !strings.Contains(text, shim) {
+				t.Errorf("%s: entry does not name %s:\n%s", r.Client, shim, text)
+			}
+		case r.Client == "Cursor":
+			if strings.Contains(text, shim) || !strings.Contains(text, `"graphlume"`) {
+				t.Errorf("Cursor (a terminal-started client) must keep the bare name:\n%s", text)
+			}
+		}
+	}
+	if seen != len(gui) {
+		t.Errorf("checked %d GUI clients, want %d", seen, len(gui))
+	}
+}
+
+// Cursor takes at most 40 tools from all its servers, so its entry names the
+// standard profile when install was not given one; a profile the user chose
+// is kept.
+func TestCursorDefaultsToStandard(t *testing.T) {
+	home := isolateHome(t)
+	root := t.TempDir()
+	if _, err := installClients(home, root, testSpec, true, false, false, []string{"cursor"}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".cursor", "mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"--profile"`) || !strings.Contains(string(b), `"standard"`) {
+		t.Fatalf("Cursor's entry does not name the standard profile:\n%s", b)
+	}
+
+	home2 := isolateHome(t)
+	spec := testSpec
+	spec.Args = append(append([]string{}, testSpec.Args...), "--profile", "minimal")
+	if _, err := installClients(home2, root, spec, true, false, false, []string{"cursor"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(filepath.Join(home2, ".cursor", "mcp.json"))
+	if strings.Contains(string(b), "standard") || !strings.Contains(string(b), "minimal") {
+		t.Fatalf("an explicit profile must win:\n%s", b)
+	}
+}
+
+func TestProfileOverLimitWarns(t *testing.T) {
+	home := isolateHome(t)
+	root := t.TempDir()
+	spec := testSpec
+	spec.Args = append(append([]string{}, testSpec.Args...), "--profile", "full")
+	results, err := installClients(home, root, spec, true, false, false, []string{"cursor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var note string
+	for _, r := range results {
+		if r.Client == "Cursor" {
+			note = r.Note
+		}
+	}
+	if !strings.Contains(note, "limit of 40") {
+		t.Fatalf("no tool-limit warning for the full profile on Cursor: %q", note)
+	}
+	var sb strings.Builder
+	printInstallResults(&sb, results, false)
+	if !strings.Contains(sb.String(), "warning: ") {
+		t.Fatalf("the warning is not printed:\n%s", sb.String())
+	}
+	if w := toolLimitWarning(mcpClient{ToolLimit: 40}, "standard"); w != "" {
+		t.Fatalf("standard fits in 40: %q", w)
+	}
+	if got := clientToolLimitChecks(root, 60, "full"); len(got) == 0 {
+		t.Log("no Cursor detected in the temp home: nothing to warn about")
+	}
+	writeFiles(t, home, map[string]string{".cursor/mcp.json": `{}`})
+	if got := clientToolLimitChecks(root, 60, "full"); len(got) != 1 || got[0].Status != "warn" {
+		t.Fatalf("doctor check = %+v", got)
+	}
+}
+
+// Clients whose documented hook input and output are Claude Code's get the
+// read and search interception, written into their own settings file beside
+// what is already there.
+func TestHookInstalledForSupportedClients(t *testing.T) {
+	fixtures := map[string]struct {
+		client, file, existing string
+	}{
+		"Factory Droid": {"droid", ".factory/settings.json", `{"model": "x", "hooks": {"PostToolUse": []}, "big": 12345678901234567890}`},
+	}
+	for name, fx := range fixtures {
+		t.Run(name, func(t *testing.T) {
+			home := isolateHome(t)
+			writeFiles(t, home, map[string]string{fx.file: fx.existing})
+			results, err := installClients(home, t.TempDir(), testSpec, true, false, false, []string{fx.client})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := os.ReadFile(filepath.Join(home, fx.file))
+			s := string(b)
+			if !strings.Contains(s, "graphlume hook pre-tool") || !strings.Contains(s, "Read|Grep") || !strings.Contains(s, "12345678901234567890") || !strings.Contains(s, `"model": "x"`) {
+				t.Fatalf("hook not registered, or the file was reformatted:\n%s", s)
+			}
+			hooked := false
+			for _, r := range results {
+				hooked = hooked || (r.Client == name && r.Hook != "")
+			}
+			if !hooked {
+				t.Fatalf("result does not report the hook: %+v", results)
+			}
+			// Again: nothing is added twice.
+			if _, err := installClients(home, t.TempDir(), testSpec, true, false, false, []string{fx.client}); err != nil {
+				t.Fatal(err)
+			}
+			b2, _ := os.ReadFile(filepath.Join(home, fx.file))
+			if string(b2) != s {
+				t.Fatalf("second install changed the file:\n%s", b2)
+			}
+			// clean takes it out.
+			if _, err := cleanAgentConfigs(home, t.TempDir(), false); err != nil {
+				t.Fatal(err)
+			}
+			b3, _ := os.ReadFile(filepath.Join(home, fx.file))
+			if strings.Contains(string(b3), "graphlume") {
+				t.Fatalf("clean left the hook:\n%s", b3)
+			}
+		})
+	}
+}
+
+func TestInstallListShowsHookSupport(t *testing.T) {
+	home := isolateHome(t)
+	var sb strings.Builder
+	printClientList(&sb, home, t.TempDir(), testSpec)
+	out := sb.String()
+	if !strings.Contains(out, "hooks: none (client has no hook API)") {
+		t.Fatalf("no client reported without hooks:\n%s", out)
+	}
+	if !strings.Contains(out, "hooks: pre-tool on Read|Grep") {
+		t.Fatalf("Factory Droid's hook is not listed:\n%s", out)
+	}
+}
+
+func TestInstallListShowsShortNames(t *testing.T) {
+	home := isolateHome(t)
+	var sb strings.Builder
+	printClientList(&sb, home, t.TempDir(), testSpec)
+	out := sb.String()
+	if !strings.Contains(out, "claude-code") {
+		t.Fatalf("the list does not show the short name claude-code:\n%s", out)
+	}
+	for _, c := range mcpClients(home, t.TempDir()) {
+		if c.OnlyIfExists {
+			continue
+		}
+		short := clientShortName(c.Name)
+		if !strings.Contains(out, short) || !matchClient(c.Name, []string{short}) {
+			t.Errorf("%q: short name %q is not listed or not accepted by --client", c.Name, short)
+		}
+	}
+
+	root := NewRoot()
+	var buf strings.Builder
+	root.SetOut(&buf)
+	root.SetErr(&strings.Builder{})
+	root.SetArgs([]string{"--json", "--project", t.TempDir(), "install", "--list"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Clients []struct {
+			Name     string `json:"name"`
+			Client   string `json:"client"`
+			Detected *bool  `json:"detected"`
+			Path     string `json:"path"`
+		} `json:"clients"`
+		Manual []map[string]any `json:"manual"`
+	}
+	if err := json.Unmarshal([]byte(buf.String()), &doc); err != nil {
+		t.Fatalf("not one JSON document: %v\n%s", err, buf.String())
+	}
+	found := false
+	for _, c := range doc.Clients {
+		if c.Name == "claude-code" && c.Detected != nil && c.Path != "" {
+			found = true
+		}
+	}
+	if !found || len(doc.Manual) == 0 {
+		t.Fatalf("json list incomplete: %s", buf.String())
+	}
+}

@@ -50,7 +50,7 @@ need nothing but this binary.`,
 			return nil
 		},
 	}
-	cmd.AddCommand(newHookPreToolCmd(g), newHookPostToolCmd(g), newHookWrapCmd(g))
+	cmd.AddCommand(newHookPreToolCmd(g), newHookPostToolCmd(g), newHookWrapCmd(g), newHookFreshnessCmd(g))
 	return cmd
 }
 

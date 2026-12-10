@@ -831,6 +831,8 @@ type Config struct {
 	RepoConfigFile    string
 	UserConfigPresent bool
 	AllowEdits        bool
+	// ReadOnly is serve --read-only: the server drops its write actions.
+	ReadOnly bool
 
 	// Estate is the estate file from user config, absolute. Trusted.
 	Estate string

@@ -2,6 +2,8 @@ package hookledger
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -97,5 +99,31 @@ func TestRecordOfARewrittenReadWritesAReadRow(t *testing.T) {
 	defer l.Close()
 	if ok, _ := l.NarrowedUnread(ctx, "s", h); !ok {
 		t.Fatal("a rewritten Read did not arm the interlock")
+	}
+}
+
+func TestSearchesSinceGraph(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".graphlume"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	now := time.Now()
+	for _, k := range []string{"search", "search", "graph", "search", "search", "search"} {
+		if err := l.AddSearch(ctx, "s1", now, k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = l.AddSearch(ctx, "s2", now, "search")
+	if n, err := l.SearchesSinceGraph(ctx, "s1", now); err != nil || n != 3 {
+		t.Errorf("s1: %d %v", n, err)
+	}
+	if n, _ := l.SearchesSinceGraph(ctx, "s2", now); n != 1 {
+		t.Errorf("s2: %d", n)
 	}
 }

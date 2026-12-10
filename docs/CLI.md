@@ -294,6 +294,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 | `--no-semantic` | with `--all`, do everything except the semantic search model |
 | `--hooks` | install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background after commits, merges, branch switches and the end of a rebase (implied by `--all`); hooks kept in the work tree (`core.hooksPath`, shared with the team) are left for `hooks install` |
 | `--no-hooks` | with `--all`, do everything except installing git hooks |
+| `--no-statusline` | with `--all`, do not install GraphLume's Claude Code status line (it is installed only when Claude Code is detected and no settings file sets one; another status line is never replaced) |
 | `-y`, `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
 | `--profile PROFILE` | MCP profile to configure for agents (`minimal`, `standard`, `full`, `compact` or `frontdoor`; default `minimal`). Any other name is refused with `invalid_argument` before anything is written |
@@ -733,6 +734,18 @@ whole-file `Read` then goes through. Until the file has been read in full, a
 whole-file `Write` of it is refused, so a file seen only in part is not
 overwritten.
 
+With `hook_mode = "enrich"` in `.graphlume/pipeline.toml` (default `"deny"`), the
+hook denies nothing: a `Grep` for an indexed name, a `Glob` whose last part starts
+with one, and a whole-file `Read` of a long indexed file all run, with the
+definitions (and for a `Grep`, callers) added as context under a SOURCE EVIDENCE
+heading. Added context is cut at 4 KB, and the decision has a 2 s deadline, past
+which the call goes through untouched. On the 3rd, 6th, 12th, 24th ... search
+(`Grep`, `Glob`, or a read-only `grep`, `rg` or `find` in `Bash`) since the
+session's last GraphLume call, the added context opens with a reminder; a
+reminder is never sent alone. A `Read` of a file the index parsed only in part
+gets a PostToolUse note saying so. Reinstall the hook (`graphlume init --claude`)
+for the `Glob` matcher; an older entry keeps `Bash|Read|Grep|Write`.
+
 It decides no permission for a command it rewrites. Claude Code matches your
 permission rules against the *rewritten* command, so the hook reads the same
 rules and leaves a command alone whenever wrapping it would change what they
@@ -760,6 +773,17 @@ changes files, fetches, or shows a file: Claude Code checks those by name. Nor a
 Each decision adds a row to `.graphlume/hooks.db`: a SHA-256, a label and byte
 counts, never the command, the prompt or file contents. A row that cannot be
 written in a few milliseconds is dropped. Nothing is sent anywhere.
+
+### `hook freshness`
+
+What Claude Code's SessionStart hook runs, and its PostToolUse hook for `Bash`.
+It reads the event as JSON on standard input. At the start of a session, and
+after a `Bash` command with a `git commit`, `git merge` or `git rebase` in it, it
+prints one line when the index was built at a commit that is behind HEAD, or is
+not in HEAD's history (diverged), and nothing otherwise. It only reads the
+commit the index recorded and asks Git about it: it never starts an index,
+resolve or watch and writes nothing. It always exits 0. `init --claude` registers
+it; `init --claude --remove` takes it out.
 
 ### `hook post-tool`
 
@@ -3064,7 +3088,7 @@ Here the two test files call the method through a mock and a field that
 GraphLume did not bind, so the old name survives; the exit code is 3, never 0,
 until you handle them by hand. Verify passing does not make a rename complete.
 
-MCP equivalent: none. The MCP `rename` and `plan` tools only plan. The MCP server's own edit actions (`replace_body`, `insert_after`, `safe_delete`, on the `compact` profile's front door) preview by default and write only when the server runs with `serve --allow-edits` or `allow_edits: true` in the user config; see [`serve`](#serve).
+MCP equivalent: none. The MCP `rename` and `plan` tools only plan. The MCP server's edit actions (`replace_body`, `insert_after`, `safe_delete`) are the `graphlume_edit` tool, listed only when the server runs with `serve --allow-edits` or `allow_edits: true` in the user config; see [`serve`](#serve).
 
 ### `move <symbol> <from-file> <to-file>`
 
@@ -4805,6 +4829,14 @@ starts in decides. When the result is the home folder or the filesystem root,
 every answer says the server started outside any project, which of these it
 tried, and how to fix it; it never picks a folder for you.
 
+A client's root beats a guess from the working directory, is asked for again
+(after 0.5, 1, 2 and 4 seconds) when the client does not answer, and again when
+it says its roots changed. When the client opened several folders, every
+indexed one is served: the first answers a call that names no project, any tool
+takes an optional `project` (a root's path or its folder name) to ask another,
+and the `estate` tool's action `roots` (full profile) lists them. A root with
+no index is named in the answers along with `graphlume init --all`.
+
 | Flag | Effect |
 |---|---|
 | `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~980 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (19 tools, ~6.6k tokens), `full` (52 tools, ~16.7k tokens) |
@@ -4821,7 +4853,9 @@ tried, and how to fix it; it never picks a folder for you.
 | `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check (except `handoff`, which reads the working tree itself, and `prompt`, whose grounding answers inside its own time budget from the index as it stands); `--check-edits=false` turns it off |
 | `--watch` | also keep the index current between questions, as `graphlume watch` does |
 | `--estate FILE` | on the `full` profile, also expose the `estate` tool over the members in this estate file (the format `system --members` reads) |
-| `--allow-edits` | let the edit actions (`replace_body`, `insert_after`, `safe_delete`) write to disk. Without it, or `allow_edits: true` in the user config, they only preview (`dry_run`) and a write is refused with `permission_denied`. With `--tokens-file`, only an `editor` or `admin` token may write |
+| `--allow-edits` | list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`) so edits can write to disk. Without it, or `allow_edits: true` in the user config, the tool is not offered and the front door refuses those actions. With `--tokens-file`, only an `editor` or `admin` token may write |
+| `--read-only` | never list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`), even with `--allow-edits`, and mark every tool `readOnlyHint` with `destructiveHint` false so a client can tell reads from writes. Wins over `--allow-edits` |
+| `--tool-profile NAME` | expose only a subagent's tool set: `scout` (8 tools: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`) or `analysis` (those plus `tests`, `impact`, `outline`, `plan`, `callees`). Overrides `--profile`. `context`, `symbol` and `search` carry `_meta["anthropic/alwaysLoad"]` so a client never defers them |
 | `--reuse-token` | with `--http`, keep using an existing `.graphlume/mcp-token` across restarts instead of generating a new one each run |
 
 **Edits are in the next answer.** An agent works by asking, editing and asking

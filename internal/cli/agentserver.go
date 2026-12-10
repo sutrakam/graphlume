@@ -44,9 +44,18 @@ type agentServerOptions struct {
 	FillDeps bool
 	// AllowEdits permits write modifications to source files on disk.
 	AllowEdits bool
+	// ToolProfile narrows the tools to a subagent set (scout or analysis);
+	// see mcp.ToolProfileNames. Empty keeps the profile's tools.
+	ToolProfile string
+	// ReadOnly drops the write actions (serve --read-only); it wins over
+	// AllowEdits.
+	ReadOnly bool
 	// ListAllProjects is set for a local stdio server only; see
 	// mcp.Deps.ListAllProjects.
 	ListAllProjects bool
+	// RootsView, when set, makes the server list the project roots its client
+	// opened and take a `project` argument on every tool; see serve_roots.go.
+	RootsView *rootsView
 	// Estate is the estate file from serve --estate. Empty falls back to
 	// estate: in user config, then in .graphlume.yml; see serve_estate.go.
 	Estate string
@@ -89,6 +98,19 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	if opts.AllowEdits {
 		cfg.AllowEdits = true
 	}
+	var allowTools []string
+	if opts.ToolProfile != "" {
+		names, ok := devmcp.ToolProfileNames(opts.ToolProfile)
+		if !ok {
+			return nil, nil, fmt.Errorf("--tool-profile %q: want scout or analysis", opts.ToolProfile)
+		}
+		// The sets name tools of several profiles; the allow-list can only
+		// narrow, so start from the one that has them all.
+		allowTools, cfg.MCPProfile = names, config.MCPFull
+	}
+	if opts.ReadOnly {
+		cfg.ReadOnly, cfg.AllowEdits = true, false
+	}
 
 	dbPath := g.DBPath()
 	openedInfo, statErr := os.Stat(dbPath)
@@ -110,15 +132,17 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	}
 
 	deps := devmcp.Deps{
-		Registry:  registry.New(db),
-		Graph:     graph.New(db, graph.WithCSR()),
-		Config:    cfg,
-		Judgeable: bindsReferences,
-		MetaDir:   filepath.Dir(dbPath),
+		Registry:   registry.New(db),
+		Graph:      graph.New(db, graph.WithCSR()),
+		Config:     cfg,
+		AllowTools: allowTools,
+		Judgeable:  bindsReferences,
+		MetaDir:    filepath.Dir(dbPath),
 
 		ListAllProjects: opts.ListAllProjects,
 		SessionMode:     opts.SessionMode,
 		Limits:          opts.Limits,
+		Roots:           opts.RootsView.depsFunc(),
 	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.

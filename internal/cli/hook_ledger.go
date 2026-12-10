@@ -46,3 +46,14 @@ func (h hookSessionLedger) NarrowedUnread(ctx context.Context, session, hash str
 	})
 	return yes
 }
+
+// SearchesSinceGraph is how many searches the session made since its last
+// GraphLume call; 0 when it is not known.
+func (h hookSessionLedger) SearchesSinceGraph(ctx context.Context, session string) (n int) {
+	h.with(ctx, func(l *hookledger.Ledger) {
+		if c, err := l.SearchesSinceGraph(ctx, session, time.Now()); err == nil {
+			n = c
+		}
+	})
+	return n
+}

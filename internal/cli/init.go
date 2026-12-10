@@ -34,6 +34,7 @@ func newInitCmd(g *Global) *cobra.Command {
 		withClaude   bool
 		withHooks    bool
 		noHooks      bool
+		noStatusline bool
 		hookMode     string
 		noSemantic   bool
 		assumeYes    bool
@@ -89,6 +90,9 @@ func newInitCmd(g *Global) *cobra.Command {
    merges, branch switches and the end of a rebase; nothing keeps running between them.
    Hooks kept in the work tree (core.hooksPath, shared with the team) are left for
    'graphlume hooks install'. --no-hooks leaves them out of --all.
+   With --all, when Claude Code is detected and no settings file sets a statusLine, GraphLume's is
+   installed; another status line is never replaced (the command to switch is printed).
+   --no-statusline leaves it out.
 7. Registers the Claude Code hook that wraps noisy commands and answers whole-file reads and
    symbol searches from the index (when --claude is passed). It changes how Claude Code's tool
    calls run, so --all does not imply it. 'graphlume clean --agents' takes it out.`,
@@ -529,6 +533,20 @@ func newInitCmd(g *Global) *cobra.Command {
 				doc["agents"] = nil
 			}
 
+			if withAll && !noStatusline {
+				// Claude Code's status line, only where none is set.
+				if home, err := os.UserHomeDir(); err == nil {
+					state, err := initStatusline(home, cfg.RepoRoot, localOnly, out)
+					if err != nil {
+						g.Log().Warn("install status line", "error", err)
+						state = "failed: " + err.Error()
+					}
+					if doc != nil {
+						doc["statusline"] = state
+					}
+				}
+			}
+
 			if withRules {
 				var said strings.Builder
 				if err := injectAgentGuidanceTo(&said, cfg.RepoRoot, false, false); err != nil {
@@ -656,6 +674,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
 	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search and embed the index, without asking (the flag is the consent); a build without the built-in model takes it from --model-dir or GRAPHLUME_MODEL_MIRROR, verified first (on an existing repository, run \"graphlume semantic enable\" instead)")
 	cmd.Flags().BoolVar(&withHooks, "hooks", false, "install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background (implied by --all)")
+	cmd.Flags().BoolVar(&noStatusline, "no-statusline", false, "with --all, do not install GraphLume's Claude Code status line")
 	cmd.Flags().BoolVar(&noHooks, "no-hooks", false, "with --all, do everything except installing git hooks")
 	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
 	cmd.Flags().BoolVarP(&assumeYes, "yes", "y", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")

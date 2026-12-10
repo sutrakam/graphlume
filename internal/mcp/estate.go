@@ -48,13 +48,14 @@ const (
 	estateLinks   = "links"
 	estateCallers = "callers"
 	estateImpact  = "impact"
+	estateRoots   = "roots"
 )
 
 // maxEstateDepth bounds the impact walk an agent may ask for.
 const maxEstateDepth = 8
 
 type estateArgs struct {
-	Action        string `json:"action" jsonschema:"What to ask of the estate: 'links' (HTTP route links between members, tables more than one member touches, Go function and method calls into another member's module, with version warnings), 'callers' (who calls symbol, in its own member and in the others), or 'impact' (what depends on symbol across members)."`
+	Action        string `json:"action" jsonschema:"What to ask of the estate: 'links' (HTTP route links between members, tables more than one member touches, Go function and method calls into another member's module, with version warnings), 'callers' (who calls symbol, in its own member and in the others), or 'impact' (what depends on symbol across members), or 'roots' (the project roots this session opened, and which have an index)."`
 	Symbol        string `json:"symbol,omitempty" jsonschema:"For callers and impact: the symbol as member:name, e.g. 'lib:Do', or 'lib:Client.Send' for a method. The member is a name from the estate file."`
 	Path          string `json:"path,omitempty" jsonschema:"For callers and impact: a file or directory in that member, to choose between definitions that share the name."`
 	Depth         int    `json:"depth,omitempty" jsonschema:"For impact: hops to walk out from the symbol, repository crossings included, 1 to 8. Default 3."`
@@ -65,7 +66,7 @@ type estateArgs struct {
 // registerEstate adds estate when an estate service is configured. The full
 // profile's nil filter admits it; every other profile names it nowhere.
 func (s *Server) registerEstate(allowed map[string]bool) {
-	if s.deps.Estate == nil {
+	if s.deps.Estate == nil && s.deps.Roots == nil {
 		return
 	}
 	addTool(s, allowed, &sdk.Tool{
@@ -75,6 +76,9 @@ func (s *Server) registerEstate(allowed map[string]bool) {
 }
 
 func (s *Server) estateTool(ctx context.Context, req *sdk.CallToolRequest, args estateArgs) (*sdk.CallToolResult, *Response, error) {
+	if strings.EqualFold(strings.TrimSpace(args.Action), estateRoots) && s.deps.Roots != nil {
+		return s.estateRoots(ctx, req)
+	}
 	if s.deps.Estate == nil {
 		return failWith("unsupported",
 			"Start the server with 'graphlume serve --estate <file>', or set estate: in your user config.",
@@ -116,9 +120,9 @@ func (s *Server) estateTool(ctx context.Context, req *sdk.CallToolRequest, args 
 		}
 		return s.estateImpact(ctx, req, args, depth, floor, page)
 	case "":
-		return failWith("invalid_argument", "Pass action: 'links', 'callers' or 'impact'.", "action is required")
+		return failWith("invalid_argument", "Pass action: 'links', 'callers', 'impact' or 'roots'.", "action is required")
 	default:
-		return failWith("invalid_argument", "Pass action: 'links', 'callers' or 'impact'.",
+		return failWith("invalid_argument", "Pass action: 'links', 'callers', 'impact' or 'roots'.",
 			"unknown action %q", action)
 	}
 }
@@ -584,5 +588,38 @@ func (s *Server) estateImpact(ctx context.Context, req *sdk.CallToolRequest, arg
 	}
 	resp.Notes = append(resp.Notes, estateLowerBound, estateCrossing)
 	paginate(resp, page, items)
+	return s.reply(ctx, req, resp)
+}
+
+// RootInfo is one project root a client opened.
+type RootInfo struct {
+	Path    string // absolute
+	Name    string // the folder name, which `project` also accepts
+	Indexed bool
+	Current bool // the root answers without a `project` argument
+}
+
+// estateRoots answers action 'roots': every root the client opened, whether
+// it has an index, and what to run for one that does not.
+func (s *Server) estateRoots(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, *Response, error) {
+	roots := s.deps.Roots()
+	resp := &Response{IndexStatus: estateStatus}
+	missing := 0
+	for _, r := range roots {
+		line := r.Name + ": " + r.Path
+		switch {
+		case !r.Indexed:
+			line += " (no index)"
+			missing++
+		case r.Current:
+			line += " (answers when no project is given)"
+		}
+		resp.Notes = append(resp.Notes, line)
+	}
+	resp.Summary = fmt.Sprintf("%d project root(s) are open in this session. Pass project (a path or a folder name) to any tool to choose one.", len(roots))
+	if missing > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d root(s) have no index, so no tool can answer for them: run 'graphlume init --all' to index every project, or 'graphlume init' in one.", missing))
+	}
 	return s.reply(ctx, req, resp)
 }

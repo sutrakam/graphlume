@@ -103,6 +103,9 @@ project-scope `.mcp.json` in the repository root:
 `graphlume agent --json` emits the same spec as machine-readable JSON, if you
 would rather generate the config than write it.
 
+Working over SSH, in a dev container, in WSL or in a Codespace? The server runs
+where the repository is; see the [remote development guide](guides/remote-development.md).
+
 ---
 
 ## 2. Give the agent the guidance

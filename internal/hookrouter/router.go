@@ -55,7 +55,9 @@ type Router struct {
 	// Ledger answers what this session did before. Nil, or a nil result,
 	// means nothing is known.
 	Ledger func(context.Context) SessionLedger
-	Now    func() time.Time
+	// EnrichTimeout bounds a decision in enrich mode; zero is EnrichDeadline.
+	EnrichTimeout time.Duration
+	Now           func() time.Time
 }
 
 // Dispatch decides one call. A nil Output is a passthrough. The row is what
@@ -63,6 +65,12 @@ type Router struct {
 // look at.
 func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookledger.Row, record bool) {
 	row = hookledger.Row{Session: in.SessionID, Time: r.now(), Tool: in.ToolName, Route: hookledger.RoutePassthrough}
+	if r.enriching() && (in.ToolName == "Read" || in.ToolName == "Grep" || in.ToolName == "Glob") {
+		// Past the deadline the call goes through unanswered.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.enrichTimeout())
+		defer cancel()
+	}
 	switch in.ToolName {
 	case "Bash":
 		cmd, ok := in.ToolInput["command"].(string)
@@ -71,6 +79,7 @@ func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookl
 		}
 		row.Hash = hookledger.Hash(cmd)
 		out, row.Route = r.bash(in, cmd)
+		row.Search = BashSearch(cmd)
 	case "Read":
 		p, ok := in.ToolInput["file_path"].(string)
 		if !ok {
@@ -90,9 +99,18 @@ func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookl
 			return nil, row, false
 		}
 		row.Hash = hookledger.Hash(p)
+		row.Search = true
 		if out, row.Raw = r.grep(ctx, in, p); out != nil {
 			row.Route = hookledger.RouteGrep
 		}
+	case "Glob":
+		p, ok := in.ToolInput["pattern"].(string)
+		if !ok {
+			return nil, row, false
+		}
+		row.Hash = hookledger.Hash(p)
+		row.Search = true
+		out = r.glob(ctx, in, p)
 	case "Write":
 		// The interlock: a whole-file Write of a file this session saw only
 		// through a Read the hook narrowed would drop what it did not see.
@@ -111,6 +129,9 @@ func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookl
 	}
 	if out != nil {
 		row.Compressed = int64(len(out.Hook.Reason))
+		if out.Hook.Decision == "" && out.Hook.Input == nil {
+			out = r.finishEnrich(ctx, in, out, row.Search)
+		}
 	}
 	return out, row, true
 }
@@ -372,6 +393,9 @@ func (r *Router) read(ctx context.Context, in Input, p string) (*Output, int64, 
 		}
 		reason = targetLine(s) + reason
 	}
+	if r.enriching() {
+		return r.answer(enrichOutline(f, reason)), 0, false
+	}
 	if len(reason) >= f.Bytes {
 		return nil, 0, false
 	}
@@ -507,9 +531,12 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 		put(fmt.Sprintf("and %d more definitions of this name\n", n))
 	}
 	if full {
-		b.WriteString("[answer cut at its size limit]\n")
+		b.WriteString(cutMark)
 	}
-	return deny(b.String()), raw
+	if r.enriching() {
+		raw = 0 // the search still runs: nothing was saved
+	}
+	return r.answer(b.String()), raw
 }
 
 // Class says how a command would be treated.

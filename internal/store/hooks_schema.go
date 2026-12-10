@@ -14,8 +14,9 @@ import (
 // shared (snapshot, index artifacts), and a machine's command ledger must not
 // be lost with the first two or travel with the last; and because the hook
 // writes while an index run holds index.db's write lock for seconds.
-// v2 adds hook_focus and hook_reads (the PostToolUse recorder).
-const HooksSchemaVersion = 2
+// v2 adds hook_focus and hook_reads (the PostToolUse recorder). v3 adds
+// hook_searches (the enrich mode's reminder schedule).
+const HooksSchemaVersion = 3
 
 // HooksSchemaDDL defines the schema of .graphlume/hooks.db.
 //
@@ -73,6 +74,18 @@ CREATE TABLE IF NOT EXISTS hook_reads (
 );
 CREATE INDEX IF NOT EXISTS idx_hook_reads ON hook_reads(session_id, path_hash, id);
 CREATE INDEX IF NOT EXISTS idx_hook_reads_ts ON hook_reads(ts);
+
+-- v3. Searches (Grep, Glob, a Bash search) and GraphLume calls, per session,
+-- in order: the searches since the last GraphLume call drive the enrich
+-- mode's reminder. A label and a time; nothing the agent typed.
+CREATE TABLE IF NOT EXISTS hook_searches (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT    NOT NULL DEFAULT '',
+    ts         INTEGER NOT NULL,
+    kind       TEXT    NOT NULL CHECK (kind IN ('search', 'graph'))
+);
+CREATE INDEX IF NOT EXISTS idx_hook_searches ON hook_searches(session_id, id);
+CREATE INDEX IF NOT EXISTS idx_hook_searches_ts ON hook_searches(ts);
 `
 
 // OpenHooksDB opens or creates hooks.db. The schema is written only when the

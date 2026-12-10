@@ -97,8 +97,13 @@ func runHookWrap(cmd *cobra.Command, g *Global, args []string, alwaysTee, keepRa
 			closeIndex()
 		}
 	}()
+	shell := hookShell()
+	if shell == "" && line != hookrouter.Join(args) {
+		// Without a shell only plain words can be run; a line needs one.
+		return &ExitCodeError{Code: 127, Err: fmt.Errorf("no POSIX shell found to run %q; set %s to Git's bash.exe", line, gitBashPathEnv)}
+	}
 	res, err := tee.Run(cmd.Context(), tee.Options{
-		Root: keep, Cwd: cwd, Shell: hookShell(), Command: line, Args: args, Stdin: os.Stdin,
+		Root: keep, Cwd: cwd, Shell: shell, Command: line, Args: args, Stdin: os.Stdin,
 		MaxTokens: cfg.MaxOutputTokens, AlwaysTee: alwaysTee, KeepRaw: keepRaw,
 		Index: func() *hookindex.Index {
 			if keep == "" {
@@ -165,20 +170,51 @@ func recordWrap(root, line string, res tee.Result, shown int64) {
 	}
 }
 
+// gitBashPathEnv names Git's bash.exe on Windows, where Claude Code is told
+// which bash to run its commands with.
+const gitBashPathEnv = "CLAUDE_CODE_GIT_BASH_PATH"
+
 // hookShell is the shell a command is run by: sh, which reads no startup file
 // when it is given a command. The user's own shell would (zsh reads .zshenv),
 // and a PATH set there again could run another program than the one the
-// command would have run without the wrapper.
+// command would have run without the wrapper. On Windows it is "" when no
+// bash-compatible sh is found: the command then runs without a shell.
 func hookShell() string {
-	const sh = "/bin/sh"
-	if _, err := os.Stat(sh); err == nil && runtime.GOOS != "windows" {
+	return selectHookShell(runtime.GOOS, os.Getenv, func(p string) bool {
+		fi, err := os.Stat(p)
+		return err == nil && !fi.IsDir()
+	}, exec.LookPath)
+}
+
+// selectHookShell picks the shell for goos. On Windows only a bash-compatible
+// sh is taken, never cmd: the command was written for bash. It is the bash
+// named by gitBashPathEnv, else the sh in Git's usr/bin, else "". Another sh
+// on PATH is not trusted to be one.
+func selectHookShell(goos string, getenv func(string) string, isFile func(string) bool, lookPath func(string) (string, error)) string {
+	if goos != "windows" {
+		const sh = "/bin/sh"
+		if isFile(sh) {
+			return sh
+		}
+		if p, err := lookPath("sh"); err == nil {
+			return p
+		}
 		return sh
 	}
-	if p, err := exec.LookPath("sh"); err == nil {
+	if p := getenv(gitBashPathEnv); p != "" && isFile(p) {
 		return p
 	}
-	if runtime.GOOS == "windows" {
-		return "cmd"
+	git, err := lookPath("git")
+	if err != nil {
+		return ""
 	}
-	return sh
+	// git.exe is in <Git>\cmd, <Git>\bin or <Git>\mingw64\bin.
+	dir := filepath.Dir(git)
+	for range 3 {
+		dir = filepath.Dir(dir)
+		if sh := filepath.Join(dir, "usr", "bin", "sh.exe"); isFile(sh) {
+			return sh
+		}
+	}
+	return ""
 }

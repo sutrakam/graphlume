@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -115,6 +119,11 @@ type Deps struct {
 	// that resolves inside the repository).
 	Estate EstateService
 
+	// Roots lists the project roots this server answers for when the client
+	// named several (see estate's action 'roots'). Nil means it serves one
+	// project and has nothing to list. Set by serve for a stdio server.
+	Roots func() []RootInfo
+
 	// Reports runs the read-only reports behind policy, arch, deps, licenses,
 	// vulns, sbom, tour, adr and lessons: the CLI's own commands, in this
 	// process. Nil means none is available, and those tools are not
@@ -149,11 +158,16 @@ type Deps struct {
 
 // Server wraps the SDK server with GraphLume's tool set.
 type Server struct {
-	sdk     *sdk.Server
-	deps    Deps
-	tools   []string
-	prompts []string
-	limits  Limits
+	sdk *sdk.Server
+
+	// renameGrants holds the rename previews that may be applied; see renameapply.go.
+	grantsOnce      sync.Once
+	renameGrants    *renameGrants
+	renameGrantsErr error
+	deps            Deps
+	tools           []string
+	prompts         []string
+	limits          Limits
 
 	// exploreEdgePageHook is a test seam for injecting EdgePage errors in explore.
 	exploreEdgePageHook func(ctx context.Context, runID, symID int64, incoming bool, limit, offset int, filter registry.EdgeFilter) ([]registry.EdgeHit, int, error)
@@ -521,6 +535,24 @@ func ProfileTools() (minimal, standard []string) {
 	return append([]string(nil), m...), append([]string(nil), st...)
 }
 
+// ProfileToolCount is how many tools the profile exposes: the figure a client
+// with a tool limit is compared against. `full` counts every tool that can be
+// registered, the conditional ones included, so it is the most the client will
+// be offered.
+func ProfileToolCount(p config.MCPProfile) int {
+	minimal, standard := profileLists()
+	switch p {
+	case config.MCPCompact, config.MCPFrontdoor:
+		return 1
+	case config.MCPStandard:
+		return len(standard)
+	case config.MCPFull:
+		return len(standard) + len(fullOnlyTools()) + len(conditionalTools())
+	default:
+		return len(minimal)
+	}
+}
+
 // fullOnlyTools are exposed by the `full` profile alone.
 //
 // These are whole-repository and navigation questions an agent asks rarely
@@ -598,7 +630,8 @@ func profileTools(p config.MCPProfile) map[string]bool {
 
 	switch p {
 	case config.MCPCompact, config.MCPFrontdoor:
-		return map[string]bool{"graphlume": true}
+		// graphlume_edit is named here but registers only under --allow-edits.
+		return map[string]bool{"graphlume": true, "graphlume_edit": true}
 	case config.MCPStandard:
 		return set(standard)
 	case config.MCPFull:
@@ -626,15 +659,29 @@ func compactOutputSchema() json.RawMessage {
 
 // addTool registers a tool if the active profile allows it.
 func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk.ToolHandlerFor[In, Out]) {
+	if s.deps.Roots != nil {
+		addProjectArg[In](t)
+	}
 	if s.deps.declareArgs {
-		s.declared[t.Name] = inputArgNames[In]()
+		names := inputArgNames[In]()
+		if sc, ok := t.InputSchema.(*jsonschema.Schema); ok && sc != nil {
+			if _, has := sc.Properties[projectArg]; has && !slices.Contains(names, projectArg) {
+				names = append(names, projectArg)
+				sort.Strings(names)
+			}
+		}
+		s.declared[t.Name] = names
 	}
 	if allowed != nil && !allowed[t.Name] {
 		return
 	}
+	if t.Annotations == nil {
+		t.Annotations = annotationsFor(t.Name)
+	}
 	if t.OutputSchema == nil {
 		t.OutputSchema = compactOutputSchema()
 	}
+	s.annotate(t)
 	// Every tool answers from an index that has caught up with the agent's
 	// edits, when the server is set up to check them. Done here so no tool
 	// can forget it; what the check found travels in the context to reply(),
@@ -1117,4 +1164,65 @@ func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (no
 		clause += " are part of an update not yet applied, so what is shown for them may describe their earlier text"
 	}
 	return note, clause
+}
+
+// projectArg is the optional argument every tool takes to name which of the
+// roots a client opened it should answer for.
+const projectArg = "project"
+
+// addProjectArg adds the optional `project` argument to t's input schema,
+// derived as the SDK would derive it; only a server that lists roots has it,
+// so the schema of every other server costs nothing extra. A tool that already has one, or whose
+// schema is written by hand, is left alone. This server answers for one
+// project: the argument is read by the layer in front of it that serves
+// several (internal/cli serve), and ignored here.
+func addProjectArg[In any](t *sdk.Tool) {
+	if t.InputSchema != nil {
+		return
+	}
+	rt := reflect.TypeFor[In]()
+	if rt.Kind() == reflect.Pointer {
+		rt = rt.Elem()
+	}
+	if rt.Kind() != reflect.Struct {
+		return
+	}
+	schema, err := jsonschema.ForType(rt, &jsonschema.ForOptions{})
+	if err != nil || schema == nil || schema.Type != "object" {
+		return
+	}
+	if _, has := schema.Properties[projectArg]; has {
+		return
+	}
+	if schema.Properties == nil {
+		schema.Properties = map[string]*jsonschema.Schema{}
+	}
+	schema.Properties[projectArg] = &jsonschema.Schema{
+		Type: "string",
+		Description: "Which project to answer for, when the client opened several: a root's path or its folder name. " +
+			"Omit it for the first indexed root. The estate tool's action 'roots' lists them.",
+	}
+	t.InputSchema = schema
+}
+
+// writingTools are the tools that change the repository. Every other tool
+// reads the index and answers the same way twice.
+var writingTools = map[string]bool{"graphlume_edit": true}
+
+// annotationsFor is the hint block a tool advertises: whether it only reads,
+// whether it can destroy, whether repeating it is harmless, and a title.
+// Clients use these to decide what to auto-approve, so a tool that writes is
+// the one that must not claim readOnlyHint.
+func annotationsFor(name string) *sdk.ToolAnnotations {
+	title := "GraphLume " + strings.ReplaceAll(strings.TrimPrefix(name, "graphlume_"), "_", " ")
+	if name == "graphlume" {
+		title = "GraphLume code intelligence"
+	}
+	closed := false
+	if writingTools[name] {
+		destructive := true
+		return &sdk.ToolAnnotations{Title: title, DestructiveHint: &destructive, OpenWorldHint: &closed}
+	}
+	destructive := false
+	return &sdk.ToolAnnotations{Title: title, ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: &closed}
 }

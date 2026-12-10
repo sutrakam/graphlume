@@ -56,7 +56,7 @@ func TestHooksV1FileUpgradesToV2(t *testing.T) {
 	if err := rw.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('hook_focus','hook_reads')`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("new tables: %d, %v", n, err)
 	}
-	if err := rw.QueryRowContext(ctx, `SELECT version FROM schema_version WHERE id = 1`).Scan(&v); err != nil || v != 2 {
+	if err := rw.QueryRowContext(ctx, `SELECT version FROM schema_version WHERE id = 1`).Scan(&v); err != nil || v != HooksSchemaVersion {
 		t.Fatalf("version %d, %v", v, err)
 	}
 }
