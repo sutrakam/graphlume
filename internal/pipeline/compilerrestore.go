@@ -122,6 +122,12 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 			continue
 		}
 		family := languageFamily(indexer.Language(rec.Language))
+		if len(rec.Family) > 0 {
+			family = map[string]bool{}
+			for _, l := range rec.Family {
+				family[l] = true
+			}
+		}
 		prefix := ""
 		if rec.Dir != "." && rec.Dir != "" {
 			prefix = rec.Dir + "/"

@@ -137,9 +137,11 @@ func javaBuildArgs(p Project) []string {
 }
 
 // KotlinCovered says whether scip-java's run on this project compiles Kotlin.
-// It does through Gradle only: its Maven support for Kotlin is not
-// implemented upstream (the kotlin-maven-plugin is listed as unsupported), and
-// a repository with both build files is driven by Maven (javaBuildTool). A
+// It does through Gradle only. Checked against the latest scip-java release
+// (v0.14.2, docs/getting-started.md): the build tool table lists Kotlin as
+// supported for Gradle and not supported for Maven, and names the
+// kotlin-maven-plugin as unsupported. A repository with both build files is
+// driven by Maven (javaBuildTool). A
 // Kotlin file in such a project keeps its tree-sitter grade; it is not
 // counted as compiler-covered.
 func KotlinCovered(p Project) bool { return javaBuildTool(p) == "gradle" }

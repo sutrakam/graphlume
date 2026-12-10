@@ -130,6 +130,8 @@ type CompilerIndexStep struct {
 	// importing it would write (same cache key, same proof digest), as does every
 	// other step of its language family; it was not imported again.
 	Current bool
+	// family is the file languages this project's indexer reads (projectFamily).
+	family map[string]bool
 	// key is the cache key the step's index is (or will be) kept under.
 	key string
 	// Skipped is why nothing was imported from this project: a plan blocked it,
@@ -303,7 +305,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		}
 		cs := CompilerIndexStep{
 			Language: string(s.Project.Language), Dir: s.Project.Dir,
-			Indexer: string(s.Indexer),
+			Indexer: string(s.Indexer), family: projectFamily(s.Project),
 		}
 		switch {
 		case s.Project.Language == indexer.LangGo:
@@ -627,7 +629,7 @@ imports:
 			cs := &out.Steps[i]
 			cs.Current = cur[i]
 			if cs.Current {
-				proof.Keep(projectPaths(files, cs.Language, cs.Dir))
+				proof.Keep(projectPaths(files, cs.family, cs.Dir))
 			}
 		}
 		imported = 0
@@ -1288,12 +1290,15 @@ func hashFile(repo *os.Root, rel string) string {
 type cacheSidecar struct {
 	// NodeVersion is the `node --version` banner of the Node a native
 	// TypeScript or Python index was made with.
-	NodeVersion string            `json:"node_version,omitempty"`
-	Key         string            `json:"key"`
-	Size        int64             `json:"size"`
-	Language    string            `json:"language,omitempty"`
-	Dir         string            `json:"dir,omitempty"`
-	Files       map[string]string `json:"files,omitempty"`
+	NodeVersion string `json:"node_version,omitempty"`
+	Key         string `json:"key"`
+	Size        int64  `json:"size"`
+	Language    string `json:"language,omitempty"`
+	Dir         string `json:"dir,omitempty"`
+	// Family is the file languages the project's indexer read (projectFamily);
+	// an older sidecar has none and the language-wide family stands in.
+	Family []string          `json:"family,omitempty"`
+	Files  map[string]string `json:"files,omitempty"`
 	// ToolVersion is the version the indexer reported when the index was
 	// written, and ToolBinary the fingerprint of the binary that reported it
 	// (toolFingerprint). Together they let a later run whose version probe
@@ -1439,7 +1444,7 @@ func writeCacheKey(dir string, p indexer.Project, key string, files []model.File
 		}
 	}
 	raw, err := json.Marshal(cacheSidecar{
-		Key: key, Size: size, SHA256: digest, Language: string(p.Language), Dir: p.Dir,
+		Key: key, Size: size, SHA256: digest, Language: string(p.Language), Dir: p.Dir, Family: familyLanguages(projectFamily(p)),
 		Files:       projectFileHashes(p, files),
 		ToolVersion: toolVersion, ToolBinary: toolBinary,
 		NodeVersion: extra.NodeVersion,
