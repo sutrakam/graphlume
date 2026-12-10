@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -103,14 +104,21 @@ func runCompat(cmd *cobra.Command, g *Global) error {
 	if err != nil {
 		return err
 	}
-	if baseSide.Files, err = gitContractFiles(cmd, root, sha); err != nil {
+	var baseSkipped, headSkipped []string
+	if baseSide.Files, baseSkipped, err = gitContractFiles(cmd, root, sha); err != nil {
 		return err
 	}
-	if headSide.Files, err = worktreeContractFiles(cmd, root); err != nil {
+	if headSide.Files, headSkipped, err = worktreeContractFiles(cmd, root); err != nil {
 		return err
 	}
 
 	rep := compat.Analyze(baseSide, headSide)
+	for _, p := range baseSkipped {
+		rep.Notes = append(rep.Notes, fmt.Sprintf("%s at %s was not compared: it is larger than %d bytes or unreadable", p, base, compatFileMaxBytes))
+	}
+	for _, p := range headSkipped {
+		rep.Notes = append(rep.Notes, fmt.Sprintf("%s in the working tree was not compared: it is larger than %d bytes or unreadable", p, compatFileMaxBytes))
+	}
 
 	if p, _ := cmd.Flags().GetString("sarif"); p != "" {
 		data, err := json.MarshalIndent(report.BuildSARIF(Version, report.CompatFindings(rep)), "", "  ")
@@ -155,49 +163,58 @@ func isContractFile(p string) bool {
 	return strings.HasSuffix(p, ".proto") || strings.HasSuffix(p, ".sql")
 }
 
-func gitContractFiles(cmd *cobra.Command, root, sha string) (map[string]string, error) {
+func gitContractFiles(cmd *cobra.Command, root, sha string) (map[string]string, []string, error) {
 	listing, err := gitOut(cmd, root, "ls-tree", "-r", "-z", "--name-only", sha)
 	if err != nil {
-		return nil, fmt.Errorf("compat: list files at %s: %w", sha, err)
+		return nil, nil, fmt.Errorf("compat: list files at %s: %w", sha, err)
 	}
 	files := map[string]string{}
+	var skipped []string
 	for _, p := range strings.Split(string(listing), "\x00") {
 		if !isContractFile(p) {
 			continue
 		}
 		if len(files) >= compatFileLimit {
-			return nil, fmt.Errorf("compat: more than %d contract files at %s", compatFileLimit, sha)
+			return nil, nil, fmt.Errorf("compat: more than %d contract files at %s", compatFileLimit, sha)
+		}
+		// Ask for the size first so an oversize blob is never read into memory.
+		sizeOut, err := gitOut(cmd, root, "cat-file", "-s", sha+":"+p)
+		if err != nil {
+			return nil, nil, fmt.Errorf("compat: size of %s at %s: %w", p, sha, err)
+		}
+		if n, perr := strconv.ParseInt(strings.TrimSpace(string(sizeOut)), 10, 64); perr != nil || n > compatFileMaxBytes {
+			skipped = append(skipped, p)
+			continue
 		}
 		data, err := gitOut(cmd, root, "show", sha+":"+p)
 		if err != nil {
-			return nil, fmt.Errorf("compat: read %s at %s: %w", p, sha, err)
-		}
-		if len(data) > compatFileMaxBytes {
-			continue
+			return nil, nil, fmt.Errorf("compat: read %s at %s: %w", p, sha, err)
 		}
 		files[p] = string(data)
 	}
-	return files, nil
+	return files, skipped, nil
 }
 
-func worktreeContractFiles(cmd *cobra.Command, root string) (map[string]string, error) {
+func worktreeContractFiles(cmd *cobra.Command, root string) (map[string]string, []string, error) {
 	listing, err := gitOut(cmd, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
-		return nil, fmt.Errorf("compat: list working tree files: %w", err)
+		return nil, nil, fmt.Errorf("compat: list working tree files: %w", err)
 	}
 	files := map[string]string{}
+	var skipped []string
 	for _, p := range strings.Split(string(listing), "\x00") {
 		if !isContractFile(p) {
 			continue
 		}
 		if len(files) >= compatFileLimit {
-			return nil, fmt.Errorf("compat: more than %d contract files in the working tree", compatFileLimit)
+			return nil, nil, fmt.Errorf("compat: more than %d contract files in the working tree", compatFileLimit)
 		}
 		data, err := security.ReadRegularFile(filepath.Join(root, filepath.FromSlash(p)), compatFileMaxBytes)
 		if err != nil {
-			continue // deleted since the listing, not a regular file, or too large
+			skipped = append(skipped, p) // deleted since the listing, not a regular file, or too large
+			continue
 		}
 		files[p] = string(data)
 	}
-	return files, nil
+	return files, skipped, nil
 }
