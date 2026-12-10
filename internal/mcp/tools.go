@@ -631,11 +631,9 @@ func toolDescriptions() map[string]string {
 			"a changed file (the files named, else the working tree's changes); scope 'full' walks " +
 			"every entry point.",
 
-		"skeleton": "Signature-only view of one file: implementation bodies are stripped, types, " +
-			"signatures and doc comments kept. The saving depends on how much of the file is bodies and " +
-			"each answer reports its own measured byte reduction (on this project's own files: 58% for a " +
-			"Go config package, 27% for a JavaScript bundle, 4% for a shell script); formats it cannot " +
-			"prune (Markdown, YAML) come back unchanged.",
+		"skeleton": "Alias of outline, kept for one release so a client that learnt the old name keeps working: " +
+			"it returns the same signature-only view of one file. Call outline in new code. Formats it cannot " +
+			"prune (Markdown, YAML) come back unchanged; each answer reports its own measured byte reduction.",
 
 		"stacktrace": "Resolve a pasted stack trace (Go panic or goroutine dump, Java or Kotlin exception, " +
 			"Python traceback, V8 stack) against the index. Each frame is owned (tied to one indexed file, " +

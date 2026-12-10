@@ -366,7 +366,7 @@ func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolReques
 			Path: args.Path,
 		})
 
-	case "skeleton":
+	case "skeleton": // the old name of outline
 		return s.runSkeleton(ctx, req, skeletonArgs{
 			Path: args.Path,
 		})

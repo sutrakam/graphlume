@@ -88,7 +88,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `prompt` | full | `contract`, `expand`, `include_diff`, `max_tokens`, `mode`, `scope_dir`, `task` (required) | Opt-in automatic prompt grounding against the index. |
 | `handoff` | full; compact as `action: handoff` | `base`, `budget`, `goal` | Token-budgeted handoff from the working tree's diff: changed definitions (deleted first), their callers, tests to run, and every changed file. |
 | `taint` | full | `files`, `max_call_depth`, `max_states_per_source`, `scope` | Call paths from route-bound handlers to command or SQL execution with no sanitizer on the way; leads, never exact. |
-| `skeleton` | full; compact as `action: skeleton` | `path` (required) | Signature-only view of one file, implementation bodies stripped; each answer reports its measured reduction. |
+| `skeleton` | full; compact as `action: skeleton` | `path` (required) | Alias of `outline`, kept for one release: the same signature-only view of one file, each answer reporting its measured reduction. Call `outline` in new code. |
 | `precheck` | full | `file_path` (required), `proposed_content` (required) | Check proposed content in memory before writing it: a Go syntax check; other languages come back unverified, never passed. |
 | `scope` | full | `max_files`, `task` (required) | Brief a task before coding: entry files, tests to run, files not to read and hotspots. |
 | `dependency` | full | `package` (required), `symbol` (required), `detail` | Look up a third-party dependency symbol's signature and documentation. |
@@ -1084,7 +1084,9 @@ out are listed in the notes.
 
 ### `skeleton`
 
-A signature-only view of one file: implementation bodies are stripped, and
+An alias of `outline`, kept for one release so a client that learnt the old name
+keeps working; it answers as `outline` does. Call `outline` in new code. The
+view is signature-only: implementation bodies are stripped, and
 types, signatures and doc comments are kept. The saving depends on how much of
 the file is bodies, and every answer reports its own measured byte reduction.
 Measured on this project's own files: `internal/registry/registry.go` 53.2%,

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"strings"
 	"testing"
 )
@@ -44,5 +45,29 @@ func TestSchemaErrorRewritten(t *testing.T) {
 	}
 	if strings.Contains(strings.SplitN(text, "=== SOURCE EVIDENCE", 2)[0], "validating") {
 		t.Errorf("the SDK's raw text is in the metadata, not under evidence:\n%s", text)
+	}
+}
+
+// skeleton is the old name of outline: it answers the same for one release,
+// through the tool and through the front door, and its description says so.
+func TestSkeletonAliasesOutline(t *testing.T) {
+	root, _ := skeletonFixture(t)
+	fs := newFullServer(t, seedChain, withRepoRoot(root))
+	a := callTool(t, fs.sess, "outline", map[string]any{"path": "pkg/ok.go"})
+	b := callTool(t, fs.sess, "skeleton", map[string]any{"path": "pkg/ok.go"})
+	if a.IsError || b.IsError {
+		t.Fatalf("outline: %s\nskeleton: %s", resultText(a), resultText(b))
+	}
+	if resultText(a) != resultText(b) {
+		t.Errorf("alias answers differently:\n%s\n---\n%s", resultText(a), resultText(b))
+	}
+	if d := toolDescriptions()["skeleton"]; !strings.Contains(d, "Alias of outline") {
+		t.Errorf("the skeleton description does not name outline: %q", d)
+	}
+	door := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
+	fd := callTool(t, door.sess, "graphlume", map[string]any{"action": "skeleton", "path": "pkg/ok.go"})
+	od := callTool(t, door.sess, "graphlume", map[string]any{"action": "outline", "path": "pkg/ok.go"})
+	if fd.IsError || resultText(fd) != resultText(od) {
+		t.Errorf("front door skeleton differs from outline:\n%s\n---\n%s", resultText(fd), resultText(od))
 	}
 }

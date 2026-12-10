@@ -23,7 +23,19 @@ func (s *Server) registerSkeleton(allowed map[string]bool) {
 	}, s.runSkeleton)
 }
 
+// runSkeleton answers as outline does: skeleton is the old name of outline,
+// kept for one release. Only when the project has no committed index does it
+// fall back to reading the working tree, which outline cannot do.
 func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, args skeletonArgs) (*sdk.CallToolResult, *Response, error) {
+	if s.deps.Registry != nil {
+		if _, _, err := s.currentRun(ctx); err == nil {
+			return s.getFileOutline(ctx, call, fileOutlineArgs{Path: args.Path})
+		}
+	}
+	return s.skeletonFromTree(ctx, call, args)
+}
+
+func (s *Server) skeletonFromTree(ctx context.Context, call *sdk.CallToolRequest, args skeletonArgs) (*sdk.CallToolResult, *Response, error) {
 	if strings.TrimSpace(args.Path) == "" {
 		return failWith("invalid_argument",
 			"Pass a file path to skeletonize.",
