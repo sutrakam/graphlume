@@ -192,7 +192,7 @@ schema:
 
 - **Skip reason strings** (`too_large`, `binary`, `symlink`,
   `symlink_escapes_root`, `irregular`, `unreadable`, `data_dump`,
-  `control_char_in_path`). They are written into the
+  `lfs_pointer`, `control_char_in_path`). They are written into the
   index and read back out. `walk.go` says so explicitly: "These are stable
   identifiers, not prose... changing one is a schema change."
 - **The digest version** (`graphlume/registry-digest/v1`). It is part of the

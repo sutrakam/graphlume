@@ -89,6 +89,8 @@ const (
 	ParseReasonUnreadable    ParseReason = "unreadable"
 	// ParseReasonDataDump (status skipped): the walk left the file out as data (index.include_data_dumps).
 	ParseReasonDataDump ParseReason = "data_dump"
+	// ParseReasonLFSPointer (status skipped): the file is a Git LFS pointer, a stand-in for content that is not in the checkout.
+	ParseReasonLFSPointer ParseReason = "lfs_pointer"
 	// ParseReasonControlChar (status skipped): the path holds a control
 	// character, so the walk refused the file without opening it.
 	ParseReasonControlChar ParseReason = "control_char_in_path"
@@ -106,6 +108,7 @@ const (
 // knownParseReasons is the set a stored token is checked against, so free text
 // that happens to contain a colon is never mistaken for a reason.
 var knownParseReasons = map[ParseReason]bool{
+	ParseReasonLFSPointer:         true,
 	ParseReasonSyntaxErrors:       true,
 	ParseReasonBudgetExceeded:     true,
 	ParseReasonStoppedEarly:       true,

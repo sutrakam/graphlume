@@ -353,6 +353,8 @@ func recordOfSkip(d fs.Discovered, limit int64) skipRecord {
 		reason = parse.TooLargeError(d.SizeBytes, limit)
 	case fs.SkipDataDump:
 		reason = dataDumpError()
+	case fs.SkipLFSPointer:
+		reason = lfsPointerError()
 	}
 	return skipRecord{reason: reason, size: d.SizeBytes}
 }
@@ -1665,15 +1667,18 @@ func writeIncrementalReferences(
 // false when the walk would read it, or would call it only too large.
 func contentSkipped(walker *fs.Walker, relPath string, info iofs.FileInfo, head []byte) (FileFacts, bool) {
 	reason := walker.ContentSkip(relPath, info.Size(), head)
-	if reason != fs.SkipBinary && reason != fs.SkipDataDump {
+	if reason != fs.SkipBinary && reason != fs.SkipDataDump && reason != fs.SkipLFSPointer {
 		return FileFacts{}, false
 	}
 	// The manifest problem names the walk's reason, as Runner.processFile's
 	// does; the stored parse error is the full path's wording.
 	facts := unopened(walker, relPath, reason, info.ModTime().Unix())
 	facts.File.SizeBytes = info.Size()
-	if reason == fs.SkipDataDump {
+	switch reason {
+	case fs.SkipDataDump:
 		facts.File.ParseError = dataDumpError()
+	case fs.SkipLFSPointer:
+		facts.File.ParseError = lfsPointerError()
 	}
 	return facts, true
 }

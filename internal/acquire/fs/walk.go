@@ -69,6 +69,7 @@ const (
 	SkipUnreadable    = "unreadable"
 	SkipDataDump      = "data_dump"
 	SkipControlChar   = "control_char_in_path"
+	SkipLFSPointer    = "lfs_pointer"
 )
 
 // Discovered is one file found by the walk, with everything needed to decide
@@ -874,6 +875,16 @@ func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, sibling
 		}
 	}
 
+	// A Git LFS pointer is small, so only a small file is opened for it. A
+	// skip without a hash is never trusted (trust.go), so this runs again on
+	// every walk, at the cost of one short read per small file that was
+	// skipped before.
+	if d.SizeBytes <= lfsPointerMaxSize && lfsPointerHead(root, rel) {
+		d.setDetection(w.detector.Detect(rel, nil, siblings))
+		d.Skipped, d.SkipReason = true, SkipLFSPointer
+		return d
+	}
+
 	var head *[]byte
 	if w.detector.NeedsContent(rel) {
 		head = headPool.Get().(*[]byte) //nolint:errcheck,forcetypeassert // the pool only ever holds *[]byte
@@ -952,6 +963,9 @@ func (w *Walker) ContentSkip(rel string, size int64, head []byte) string {
 	}
 	if !w.includeDataDumps && strings.ToLower(path.Ext(rel)) == ".sql" && headIsRows(head) {
 		return SkipDataDump
+	}
+	if size <= lfsPointerMaxSize && isLFSPointer(head) {
+		return SkipLFSPointer
 	}
 	return ""
 }
