@@ -164,6 +164,7 @@ func contractToolCases() map[string]contractCase {
 		"structure":       {args: map[string]any{"limit": 500}},
 		"changes":         {args: map[string]any{"base": "HEAD~1", "limit": 500}},
 		"patch":           {args: map[string]any{"path": "pkg/service.go", "content": "package pkg\n" + big}},
+		"preview_edit":    {args: map[string]any{"path": "pkg/service.go", "content": "package pkg\n" + big}},
 		"owners":          {args: map[string]any{"symbol": "Service", "limit": 500}},
 		"busfactor":       {args: map[string]any{"limit": 500}},
 		"communities":     {args: map[string]any{"limit": 500, "members": 500}},

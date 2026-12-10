@@ -478,6 +478,10 @@ func toolDescriptions() map[string]string {
 			"would break, and for Go type-checks the patched packages and their importers in memory and " +
 			"names every line that would stop compiling. Nothing is written.",
 
+		"preview_edit": "Preview one file's edit before writing it: pass the file's path and the full content you " +
+			"propose. Lists the callers the change would break (removed definitions, changed parameter " +
+			"counts) and, for Go, every line that would stop compiling. Nothing is written to disk.",
+
 		"tests": "Find the tests covering a symbol, and which signal found each one — a proven " +
 			"call edge is far stronger evidence than a matching filename, and the response names which " +
 			"you got. Use before changing behaviour, to know what to run. A symbol reported as " +

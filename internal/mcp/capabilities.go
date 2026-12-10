@@ -153,6 +153,28 @@ func (s *Server) registerCapabilities(allowed map[string]bool) {
 		Name:        "patch",
 		Description: descs["patch"],
 	}, s.analyzePatch)
+
+	addTool(s, allowed, &sdk.Tool{
+		Name:        "preview_edit",
+		Description: descs["preview_edit"],
+	}, s.previewEdit)
+}
+
+// previewEditArgs is the proposed content of one file.
+type previewEditArgs struct {
+	Path    string `json:"path" jsonschema:"File path of the file you are about to change, relative to the project root, e.g. 'internal/service.go'."`
+	Content string `json:"content" jsonschema:"The proposed full content of the file. It is analysed in memory and never written."`
+}
+
+// previewEdit answers what an edit would break before it is made. It is the
+// single-file form of patch: the same in-memory overlay, narrowed to a path and
+// the content proposed for it, so nothing is written to the working tree.
+func (s *Server) previewEdit(ctx stdctx.Context, req *sdk.CallToolRequest, args previewEditArgs) (*sdk.CallToolResult, *Response, error) {
+	if strings.TrimSpace(args.Path) == "" || strings.TrimSpace(args.Content) == "" {
+		return failWith("invalid_argument", "Pass path and the full proposed content of that file.",
+			"nothing to preview: pass path and non-empty content")
+	}
+	return s.analyzePatch(ctx, req, patchAnalysisArgs{Path: args.Path, Content: args.Content})
 }
 
 type patchAnalysisArgs struct {

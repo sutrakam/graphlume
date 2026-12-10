@@ -32,7 +32,7 @@ mcp:
 | `compact` | 1: `graphlume` (front-door interface of about 1,000 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
-| `full` | 54: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `owners`, `callees`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 53 without an estate |
+| `full` | 55: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `preview_edit`, `owners`, `callees`, `trace`, `deadcode`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 54 without an estate |
 
 The counts are what `graphlume tool list --profile <name>` prints with an estate configured. `estate` is listed only when the server has an estate: `graphlume serve --estate <file>`, `estate:` in user config, or `estate:` in `.graphlume.yml` (see [`estate`](#estate)).
 
@@ -62,6 +62,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
 | `changes` | standard | `base` (required), `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
+| `preview_edit` | full | `content` (required), `path` (required) | Preview one file's edit before writing it: pass the file's path and the full content you propose. |
 | `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
 | `callees` | full | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
 | `implementations` | standard | `name` (required), `count_only`, `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
@@ -476,6 +477,15 @@ Dry-run a change before writing it: pass a unified diff (one or more files), or 
 | `content` | string | no | The proposed full file content to dry-run speculatively in memory. With path; or pass diff instead. |
 | `diff` | string | no | A unified diff (git diff, diff -u) of one or more files, applied in memory to the working tree. Use instead of path and content. |
 | `path` | string | no | File path of the file being modified, e.g. 'internal/service.go'. With content; or pass diff instead. |
+
+### `preview_edit`
+
+Preview one file's edit before writing it: pass the file's path and the full content you propose. Lists the callers the change would break (removed definitions, changed parameter counts) and, for Go, every line that would stop compiling. Nothing is written to disk.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `content` | string | yes | The proposed full content of the file. It is analysed in memory and never written. |
+| `path` | string | yes | File path of the file you are about to change, relative to the project root, e.g. 'internal/service.go'. |
 
 ### `owners`
 

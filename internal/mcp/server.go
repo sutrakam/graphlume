@@ -616,6 +616,7 @@ func fullOnlyTools() []string {
 		// The old name of compress_diff, kept for one release.
 		"diff",
 		"patch",
+		"preview_edit",
 		"owners",
 		"busfactor",
 		"callees",

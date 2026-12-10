@@ -24,6 +24,7 @@ var validToolNames = map[string]bool{
 	"context":         true,
 	"impact":          true,
 	"patch":           true,
+	"preview_edit":    true,
 	"tests":           true,
 	"endpoints":       true,
 	"tables":          true,

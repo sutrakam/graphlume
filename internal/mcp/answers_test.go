@@ -127,6 +127,7 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"impact":          {"symbol": target},
 		"changes":         {"base": "HEAD"},
 		"patch":           {"path": path, "content": "package p\nfunc F() {}\n"},
+		"preview_edit":    {"path": path, "content": "package p\nfunc F() {}\n"},
 		"owners":          {"symbol": target},
 		"coverage":        {},
 		"rename":          {"name": target, "new_name": target + "Renamed"},
