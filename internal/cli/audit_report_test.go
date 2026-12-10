@@ -83,3 +83,19 @@ func TestAuditReportCSV(t *testing.T) {
 		t.Error("an unknown format must be refused")
 	}
 }
+
+// TestAuditReportSkipsOversizedLine: a line over the bound, with or without a
+// trailing newline, is skipped and the lines around it are still counted.
+func TestAuditReportSkipsOversizedLine(t *testing.T) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	ok := `{"time":"` + now + `","token_name":"alice","repo":"api","tool":"search","outcome":"ok"}`
+	huge := `{"time":"` + now + `","tool":"` + strings.Repeat("x", maxAuditReportLineBytes+10) + `"}`
+	in := ok + "\n" + huge + "\n" + ok + "\n" + huge // last one has no newline
+	rows, err := buildAuditReport(strings.NewReader(in), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Calls != 2 {
+		t.Fatalf("rows = %+v, want one row with 2 calls", rows)
+	}
+}

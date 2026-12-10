@@ -98,6 +98,37 @@ graphlume audit report --format json audit.jsonl`,
 	return cmd
 }
 
+// maxAuditReportLineBytes bounds one log line, as stats does: a longer line is
+// not an audit event and is skipped without being held in memory.
+const maxAuditReportLineBytes = 1 << 20
+
+// readReportLine reads one line while holding at most maxAuditReportLineBytes
+// of it. tooLong reports a line over the bound, which has been discarded. The
+// error is io.EOF once nothing is left.
+func readReportLine(br *bufio.Reader) (line []byte, tooLong bool, err error) {
+	read := false
+	for {
+		chunk, isPrefix, rerr := br.ReadLine()
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) && read {
+				return line, tooLong, nil
+			}
+			return nil, false, rerr
+		}
+		read = true
+		if !tooLong {
+			if len(line)+len(chunk) > maxAuditReportLineBytes {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if !isPrefix {
+			return line, tooLong, nil
+		}
+	}
+}
+
 // buildAuditReport groups the log's calls at or after from. Unreadable lines
 // and lines with no valid time are skipped, as stats does.
 func buildAuditReport(r io.Reader, from time.Time) ([]auditReportRow, error) {
@@ -105,8 +136,8 @@ func buildAuditReport(r io.Reader, from time.Time) ([]auditReportRow, error) {
 	groups := map[key]*auditReportRow{}
 	br := bufio.NewReader(r)
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
+		line, tooLong, err := readReportLine(br)
+		if len(line) > 0 && !tooLong {
 			var ev struct {
 				Time      string `json:"time"`
 				TokenName string `json:"token_name"`
