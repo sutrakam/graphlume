@@ -402,6 +402,18 @@ func (r *Registry) LanguageCounts(ctx context.Context, runID int64) (map[string]
 	return out, rows.Err()
 }
 
+// CountSymbolsOfFile counts every symbol a file holds in the run.
+func (r *Registry) CountSymbolsOfFile(ctx context.Context, runID int64, path string) (int, error) {
+	var n int
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id
+		 WHERE f.index_run_id = ? AND f.path = ?`, runID, path).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("registry: count symbols of %s: %w", path, err)
+	}
+	return n, nil
+}
+
 // CountFileSymbols counts the symbols of one kind a file holds in the run.
 func (r *Registry) CountFileSymbols(ctx context.Context, runID int64, path string, kind model.EntityKind) (int, error) {
 	var n int

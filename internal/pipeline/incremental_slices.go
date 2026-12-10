@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -48,7 +49,7 @@ func incrementalInSlices(
 		if err != nil {
 			return s, err
 		}
-		return s, reg.SetPendingChanges(ctx, runID, nil)
+		return s, reg.SetPendingChanges(ctx, runID, keptPending(s.VanishedKept))
 	}
 	if err := reg.SetPendingChanges(ctx, runID, pendingOf(work)); err != nil {
 		return IncrementalStats{}, err
@@ -73,7 +74,9 @@ func incrementalInSlices(
 		}
 		applied := make([]string, 0, end-done)
 		for _, ch := range work[done:end] {
-			applied = append(applied, ch.Path)
+			if !slices.Contains(s.VanishedKept, ch.Path) {
+				applied = append(applied, ch.Path)
+			}
 		}
 		if err := reg.DropPendingChanges(ctx, runID, applied); err != nil {
 			return total, err
@@ -82,6 +85,16 @@ func incrementalInSlices(
 	}
 	total.Remaining = int64(len(work) - done)
 	return total, nil
+}
+
+// keptPending is the pending rows for files a pass left as they were because
+// their symbols vanished unproven: status shows them until a pass applies them.
+func keptPending(paths []string) []registry.PendingChange {
+	var out []registry.PendingChange
+	for _, p := range paths {
+		out = append(out, registry.PendingChange{Path: p, Kind: string(ChangeModified)})
+	}
+	return out
 }
 
 // pendingOf is the pending-change rows for work: the files a sliced pass has
@@ -97,6 +110,7 @@ func pendingOf(work []FileChange) []registry.PendingChange {
 // add sums what another step did.
 func (s *IncrementalStats) add(o IncrementalStats) {
 	s.Examined += o.Examined
+	s.VanishedKept = append(s.VanishedKept, o.VanishedKept...)
 	s.Added += o.Added
 	s.Modified += o.Modified
 	s.Deleted += o.Deleted
