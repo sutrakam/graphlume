@@ -19,7 +19,7 @@ const graphErrorHint = "Correct the query using the text under SOURCE EVIDENCE, 
 	"Tables and columns: symbols(id, file_id, kind, name, fqn, start_line, end_line, exported, confidence, source); " +
 	"edges_v(src_id, dst_id, kind, confidence, source, evidence_file, evidence_line); " +
 	"files(id, path, language, parse_status); file_edges(src_file_id, dst_file_id, kind, confidence, n); " +
-	"file_symbols(file_id, n); references, http_routes, data_access."
+	"file_symbols(file_id, n); symbol_references(file_id, name, kind, receiver, start_line, resolved_symbol_id, resolution); table_accesses(file_id, table_name, access, verb, src_symbol_id); client_calls(file_id, method, path, client, src_symbol_id, start_line)."
 
 func (s *Server) registerSearchGraph(allowed map[string]bool) {
 	if allowed != nil && !allowed["graph"] {

@@ -102,9 +102,14 @@ func TestGraphErrorHasHint(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("a bad query must be an error:\n%s", text)
 	}
-	for _, want := range []string{"error_code: invalid_argument", "symbols(", "edges_v(", "evidence_file"} {
+	for _, want := range []string{"error_code: invalid_argument", "symbols(", "edges_v(", "evidence_file", "symbol_references(", "table_accesses(", "client_calls("} {
 		if !strings.Contains(text, want) {
 			t.Errorf("graph error lacks %q:\n%s", want, text)
+		}
+	}
+	for _, bad := range []string{"http_routes", "data_access"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("graph error names nonexistent table %q:\n%s", bad, text)
 		}
 	}
 }
