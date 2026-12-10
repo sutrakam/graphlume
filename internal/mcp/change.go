@@ -228,6 +228,7 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 	if rep.Truncated {
 		resp.markTruncated(rep.TruncatedReason)
 	}
+	s.attachCodeowners(resp, rep.ChangedFiles)
 	return s.reply(ctx, req, resp)
 }
 

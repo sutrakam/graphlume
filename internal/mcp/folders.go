@@ -97,6 +97,10 @@ type folderRow struct {
 	TestedPct *int          `json:"tested_pct,omitempty"`
 	Risk      string        `json:"risk"`
 	Owners    []folderOwner `json:"owners,omitempty"`
+	// Codeowners and RequiredReviewers are what CODEOWNERS names for the
+	// folder's files; absent when the repository has no such file.
+	Codeowners        []string `json:"codeowners,omitempty"`
+	RequiredReviewers []string `json:"required_reviewers,omitempty"`
 }
 
 // folderEdge is the relationships from one folder to another.
@@ -379,6 +383,8 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 	if args.Owners == nil || *args.Owners {
 		s.attachFolderOwners(ctx, rep, base, depth, withSub, runID)
 	}
+
+	s.attachFolderCodeowners(rep)
 
 	if len(all) == 0 {
 		rep.Notes = append(rep.Notes, fmt.Sprintf("Nothing is indexed under %q. Absence here is not proof the folder is empty: generated, oversized and excluded files are not indexed.", rootOr(base)))
