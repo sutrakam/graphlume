@@ -21,7 +21,7 @@ import (
 type taskContextArgs struct {
 	Task string `json:"task,omitempty" jsonschema:"Describe the change you are about to make, in plain English, as you would to a colleague. For example: 'Add idempotency to payment callback processing'. Full sentences work better than keywords — the task is parsed for intent, not matched literally. Omit it to get up to 8 suggested questions to start from."`
 
-	MaxFiles int `json:"max_files,omitempty" jsonschema:"Cap on returned items (default 20). Raise only if the default answer is genuinely too narrow."`
+	MaxFiles int `json:"max_files,omitempty" jsonschema:"Cap on returned items (default 20); limit is an alias. max_tokens wins over both when given. Raise only if the default answer is genuinely too narrow."`
 
 	// MaxTokens is the budget the pack is assembled for. Without it every pack
 	// was built for the default 8,000 whatever the caller planned to spend, so
@@ -110,12 +110,8 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if req.Semantic != nil || len(expand) > 0 {
 		req.WorkingDiff = s.workingDiff(ctx, runID).symbols
 	}
-	if args.MaxTokens > 0 {
-		req.Budget = budgetForTokens(args.MaxTokens)
-	}
-	if args.MaxFiles > 0 {
-		req.Budget.MaxFiles = min(args.MaxFiles, s.limits.MaxItems)
-	}
+	var sizeNote string
+	req.Budget, sizeNote = contextBudget(args, s.limits.MaxItems)
 	// Not clamped, unlike MaxFiles: this value can only make the walk SMALLER,
 	// so a pathological figure costs nothing to honour. Budget.withDefaults
 	// leaves an unset value at zero, which is "no pruning".
@@ -190,6 +186,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// index is wrong.
 	if pack.Interpretation != "" {
 		resp.Notes = append(resp.Notes, "Understood as: "+pack.Interpretation)
+	}
+	if sizeNote != "" {
+		resp.Notes = append(resp.Notes, sizeNote)
 	}
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
@@ -296,6 +295,29 @@ func packTokens(b devctx.Budget) int {
 		return b.MaxTokensEstimate
 	}
 	return devctx.DefaultMaxTokensEstimate
+}
+
+// contextBudget resolves the three size knobs of context into one budget.
+// limit is an alias of max_files (max_files wins when both are given), and
+// max_tokens wins over both: a token budget sizes the pack by what it costs,
+// so an item cap passed beside it is set aside, and the note says so.
+func contextBudget(args taskContextArgs, maxItems int) (devctx.Budget, string) {
+	files := args.MaxFiles
+	if files == 0 {
+		files = args.Limit
+	}
+	if args.MaxTokens > 0 {
+		note := ""
+		if files > 0 {
+			note = fmt.Sprintf("max_tokens %d sized this pack; the item cap of %d (max_files or limit) was not applied. max_tokens wins when both are given.", args.MaxTokens, files)
+		}
+		return budgetForTokens(args.MaxTokens), note
+	}
+	var b devctx.Budget
+	if files > 0 {
+		b.MaxFiles = min(files, maxItems)
+	}
+	return b, ""
 }
 
 // budgetForTokens is the pack budget for a caller's token figure. The token
