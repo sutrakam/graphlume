@@ -186,46 +186,58 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				if from := seedFromSharedStore(baseCtx, autoG); from != "" {
 					logMsg("started from the shared store's index of commit %s; updating it to the work tree", shortSHA(from))
 				}
-				hadRun := hasCommittedIndexRun(baseCtx, autoG)
-				// Only an update has a backstop: a first build of a large
-				// repository can need longer than any cap, and cutting it off
-				// would fail it on every trigger and never produce an index.
-				// The update's real bound is its budget (autoIndexBudget),
-				// which yields between steps and keeps what was done.
-				var (
-					passCtx context.Context
-					cancel  context.CancelFunc
-				)
-				if hadRun {
-					passCtx, cancel = context.WithTimeout(baseCtx, autoIndexPassTimeout)
-				} else {
-					passCtx, cancel = context.WithCancel(baseCtx)
-				}
-				defer cancel()
-				// This process holds reindex.lock for the whole pass.
-				passCtx = withIndexLockHeld(passCtx)
-				// A rebuild, if one is allowed, is not cut off by the pass cap.
-				autoG.bulkCtx = withIndexLockHeld(baseCtx)
-
-				idxCmd := newIndexCmd(autoG)
-				idxCmd.SetContext(passCtx)
-				idxCmd.SetOut(logWriter(logFile))
-				idxCmd.SetErr(logWriter(logFile))
-				var failure error
-				if err := idxCmd.RunE(idxCmd, nil); err != nil {
-					failure = fmt.Errorf("index: %w", err)
-				} else if !hadRun {
-					// Initial full build: run resolve once (heuristic + built-in
-					// go/types; external SCIP compilers are left to explicit
-					// `resolve` / `enrich` so git hooks never spawn multi-minute
-					// Node/JVM/Rust subprocesses).
-					resCmd := newResolveCmd(autoG)
-					resCmd.SetContext(passCtx)
-					resCmd.SetOut(logWriter(logFile))
-					resCmd.SetErr(logWriter(logFile))
-					if err := resCmd.RunE(resCmd, nil); err != nil {
-						failure = fmt.Errorf("resolve: %w", err)
+				build := func() error {
+					hadRun := hasCommittedIndexRun(baseCtx, autoG)
+					// Only an update has a backstop: a first build of a large
+					// repository can need longer than any cap, and cutting it off
+					// would fail it on every trigger and never produce an index.
+					// The update's real bound is its budget (autoIndexBudget),
+					// which yields between steps and keeps what was done.
+					var (
+						passCtx context.Context
+						cancel  context.CancelFunc
+					)
+					if hadRun {
+						passCtx, cancel = context.WithTimeout(baseCtx, autoIndexPassTimeout)
+					} else {
+						passCtx, cancel = context.WithCancel(baseCtx)
 					}
+					defer cancel()
+					// This process holds reindex.lock for the whole pass.
+					passCtx = withIndexLockHeld(passCtx)
+					// A rebuild, if one is allowed, is not cut off by the pass cap.
+					autoG.bulkCtx = withIndexLockHeld(baseCtx)
+
+					idxCmd := newIndexCmd(autoG)
+					idxCmd.SetContext(passCtx)
+					idxCmd.SetOut(logWriter(logFile))
+					idxCmd.SetErr(logWriter(logFile))
+					if err := idxCmd.RunE(idxCmd, nil); err != nil {
+						return fmt.Errorf("index: %w", err)
+					}
+					if !hadRun {
+						// Initial full build: run resolve once (heuristic + built-in
+						// go/types; external SCIP compilers are left to explicit
+						// `resolve` / `enrich` so git hooks never spawn multi-minute
+						// Node/JVM/Rust subprocesses).
+						resCmd := newResolveCmd(autoG)
+						resCmd.SetContext(passCtx)
+						resCmd.SetOut(logWriter(logFile))
+						resCmd.SetErr(logWriter(logFile))
+						if err := resCmd.RunE(resCmd, nil); err != nil {
+							return fmt.Errorf("resolve: %w", err)
+						}
+					}
+					return nil
+				}
+				failure := build()
+				// A damaged index is set aside and built again, once a day at
+				// most (see selfHealIndex).
+				if failure != nil && selfHealIndex(baseCtx, autoG, autoG.DBPath(), failure, time.Now(), logMsg) != "" {
+					if from := seedFromSharedStore(baseCtx, autoG); from != "" {
+						logMsg("started from the shared store's index of commit %s; updating it to the work tree", shortSHA(from))
+					}
+					failure = build()
 				}
 				took := time.Since(start)
 				switch left := remaining.Load(); {

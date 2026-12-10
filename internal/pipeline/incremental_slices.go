@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,7 +26,8 @@ import (
 // finds them again. This is what a pass that takes minutes needs, where one
 // transaction-sized unit of work thrown away at a time limit would be started
 // over, whole, by every trigger.
-// The run's pending set (registry.SetPendingChanges) names the files not applied yet, so readers can tell which files are mid-update.
+// The run's pending set (registry.SetPendingChanges) names the files not
+// applied yet, so readers can tell which files are mid-update.
 //
 // A pass that fits atomic's limits, run under the index lock, is instead
 // published whole: see incrementalAtomic. Either way a passive checkpoint
@@ -59,7 +61,7 @@ func incrementalInSlices(
 		if err != nil {
 			return s, err
 		}
-		return s, reg.SetPendingChanges(ctx, runID, nil)
+		return s, reg.SetPendingChanges(ctx, runID, keptPending(s.VanishedKept))
 	}
 	return incrementalSliced(ctx, reg, runID, walker, work, touched, opts, batch, budget, time.Now(), false, len(work))
 }
@@ -107,7 +109,9 @@ func incrementalSliced(
 		}
 		applied := make([]string, 0, end-done)
 		for _, ch := range work[done:end] {
-			applied = append(applied, ch.Path)
+			if !slices.Contains(s.VanishedKept, ch.Path) {
+				applied = append(applied, ch.Path)
+			}
 		}
 		if err := reg.DropPendingChanges(ctx, runID, applied); err != nil {
 			return total, err
@@ -220,7 +224,9 @@ func incrementalAtomic(
 		}
 		applied := make([]string, 0, end-done)
 		for _, ch := range work[done:end] {
-			applied = append(applied, ch.Path)
+			if !slices.Contains(s.VanishedKept, ch.Path) {
+				applied = append(applied, ch.Path)
+			}
 		}
 		if err := reg.DropPendingChanges(pctx, runID, applied); err != nil {
 			return total, err
@@ -245,6 +251,16 @@ func incrementalAtomic(
 	return total, err
 }
 
+// keptPending is the pending rows for files a pass left as they were because
+// their symbols vanished unproven: status shows them until a pass applies them.
+func keptPending(paths []string) []registry.PendingChange {
+	var out []registry.PendingChange
+	for _, p := range paths {
+		out = append(out, registry.PendingChange{Path: p, Kind: string(ChangeModified)})
+	}
+	return out
+}
+
 // pendingOf is the pending-change rows for work: the files a sliced pass has
 // not applied yet.
 func pendingOf(work []FileChange) []registry.PendingChange {
@@ -258,6 +274,7 @@ func pendingOf(work []FileChange) []registry.PendingChange {
 // add sums what another step did.
 func (s *IncrementalStats) add(o IncrementalStats) {
 	s.Examined += o.Examined
+	s.VanishedKept = append(s.VanishedKept, o.VanishedKept...)
 	s.Added += o.Added
 	s.Modified += o.Modified
 	s.Deleted += o.Deleted

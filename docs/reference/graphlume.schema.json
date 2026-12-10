@@ -218,6 +218,9 @@
         },
         "max_file_bytes": {
           "type": "integer"
+        },
+        "submodules": {
+          "type": "boolean"
         }
       },
       "type": "object"

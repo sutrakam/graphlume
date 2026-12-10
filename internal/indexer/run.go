@@ -15,6 +15,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/childenv"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
@@ -150,7 +151,7 @@ func (e *Executor) containerLimits() []string {
 // its own target/ — that is Maven's doing and refusing it would mean refusing
 // exact Java altogether.)
 func OutputDir() (string, error) {
-	dir, err := os.MkdirTemp("", "graphlume-scip-")
+	dir, _, err := janitor.MkdirTemp("", "graphlume-scip-")
 	if err != nil {
 		return "", errs.Wrap(errs.KindInternal, "indexer.OutputDir", err)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -200,5 +201,41 @@ func TestEditCheckDefersDuringRebase(t *testing.T) {
 	}
 	if !strings.Contains(p.Provenance.Caveat, "index held: rebase in progress") {
 		t.Errorf("caveat = %q, want 'index held: rebase in progress'", p.Provenance.Caveat)
+	}
+}
+
+// A stash or `reset --hard` moves HEAD or the index without any file the
+// agent saved: the next call must check at once, not wait out the interval.
+func TestResetHardDetectedOnNextCall(t *testing.T) {
+	parallelTest(t)
+	r, root := newTestRefresher(t)
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitIn("init", "-q")
+	writeFiles(t, root, map[string]string{"a.txt": "one\n"})
+	gitIn("add", "a.txt")
+	gitIn("commit", "-q", "-m", "one")
+	writeFiles(t, root, map[string]string{"a.txt": "two\n"})
+	gitIn("commit", "-q", "-a", "-m", "two")
+
+	checks := 0
+	// The hook ends the check before it stamps r.last, as a real one would.
+	r.openHook = func() error { checks++; r.last = time.Now(); return errStopAfterOpen }
+	ctx := context.Background()
+	r.Refresh(ctx)
+	r.Refresh(ctx)
+	if checks != 1 {
+		t.Fatalf("an unchanged repository was checked %d times in a row, want 1 (throttled)", checks)
+	}
+	gitIn("reset", "-q", "--hard", "HEAD~1")
+	r.Refresh(ctx)
+	if checks != 2 {
+		t.Fatalf("checks = %d after reset --hard, want 2: the move was not noticed", checks)
 	}
 }

@@ -207,6 +207,15 @@ type RepoConfig struct {
 		// index.max_file_bytes.
 		IncludeDataDumps bool `yaml:"include_data_dumps"`
 
+		// Submodules, when true, walks into git submodule checkouts (a
+		// directory whose .git is a file naming a modules/ git dir). They are
+		// skipped by default: a submodule is another repository's code. A
+		// linked worktree is never walked, whatever this says.
+		//
+		// SAFE IN UNTRUSTED CONFIG: it widens what the walk reads only to
+		// directories already inside the repository root.
+		Submodules bool `yaml:"submodules"`
+
 		// Capture lists the optional families of nodes and edges the index
 		// keeps: "fields" and "io" (see CaptureGroups). Unset keeps every
 		// family; a list keeps only those named, and [] keeps none.
@@ -449,6 +458,10 @@ type UserConfig struct {
 			// container (docker --memory and --cpus). Empty means 4g and 2.
 			ContainerMemory string `yaml:"container_memory"`
 			ContainerCPUs   string `yaml:"container_cpus"`
+			// JVMCacheMax bounds the JVM home's Maven, Gradle and coursier
+			// caches (container_workcopy): `workspace prune` removes the
+			// least recently used artifacts until they fit. Empty means 5g.
+			JVMCacheMax string `yaml:"jvm_cache_max"`
 
 			// MountLocalArtifacts lets a containerised build read and write the
 			// invoking user's local artifact cache (~/.m2).
@@ -767,6 +780,10 @@ type Config struct {
 	// of skipping them as data_dump. Default false.
 	IncludeDataDumps bool
 
+	// Submodules is index.submodules: walk into submodule checkouts instead
+	// of skipping them. Default false.
+	Submodules bool
+
 	// Capture is index.capture. nil means every family is kept; a non-nil
 	// list keeps only the families it names. Use CaptureEnabled.
 	Capture []string
@@ -836,6 +853,8 @@ type Config struct {
 	// accuracy.indexers.container_memory and container_cpus. User config only.
 	IndexerContainerMemory string
 	IndexerContainerCPUs   string
+	// IndexerJVMCacheMax is accuracy.indexers.jvm_cache_max. User config only.
+	IndexerJVMCacheMax string
 
 	// W6 keys; see UserConfig.Accuracy.Indexers. User config only.
 	IndexerNPMInstall        string
@@ -1058,6 +1077,7 @@ func Defaults() Config {
 		// and DefaultContainerCPUs hold the same values).
 		IndexerContainerMemory: "4g",
 		IndexerContainerCPUs:   "2",
+		IndexerJVMCacheMax:     "5g",
 		// Prompt grounding is opt-in: off until the user config, a flag or
 		// the environment turns it on.
 		PromptGrounding: PromptGroundingConfig{
@@ -1448,6 +1468,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if v := strings.TrimSpace(uc.Accuracy.Indexers.ContainerCPUs); v != "" {
 		cfg.IndexerContainerCPUs = v
 	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.JVMCacheMax); v != "" {
+		cfg.IndexerJVMCacheMax = v
+	}
 	if v := strings.TrimSpace(uc.Accuracy.Indexers.NPMInstall); v != "" {
 		cfg.IndexerNPMInstall = v
 	}
@@ -1540,6 +1563,9 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	}
 	if rc.Index.IncludeDataDumps {
 		cfg.IncludeDataDumps = true
+	}
+	if rc.Index.Submodules {
+		cfg.Submodules = true
 	}
 	if rc.Index.IncrementalEngine != "" {
 		cfg.IncrementalEngine = rc.Index.IncrementalEngine
@@ -1662,6 +1688,9 @@ func (c Config) Validate() error {
 	}
 	if c.IndexerContainerMemory != "" && !containerMemoryRE.MatchString(c.IndexerContainerMemory) {
 		return fmt.Errorf("accuracy.indexers.container_memory %q: want a size such as 4g or 512m", c.IndexerContainerMemory)
+	}
+	if c.IndexerJVMCacheMax != "" && !containerMemoryRE.MatchString(c.IndexerJVMCacheMax) {
+		return fmt.Errorf("accuracy.indexers.jvm_cache_max %q: want a size such as 5g or 512m", c.IndexerJVMCacheMax)
 	}
 	if c.IndexerContainerCPUs != "" && !containerCPUsRE.MatchString(c.IndexerContainerCPUs) {
 		return fmt.Errorf("accuracy.indexers.container_cpus %q: want a number such as 2 or 1.5", c.IndexerContainerCPUs)

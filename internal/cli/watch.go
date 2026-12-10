@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/watch"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
@@ -66,6 +67,7 @@ initialise or use others. Updates across them share the machine's background
 slots, so a pull in ten repositories is applied a few at a time. The rest stay
 current through their git hooks and an agent's edit check.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			sweepAbandonedTemp()
 			if err := validateMemoryFlags(workers, memLimit); err != nil {
 				return err
 			}
@@ -132,7 +134,19 @@ type watchOpts struct {
 	// onReleased, when set, is given the connection just closed and whether
 	// the ignore rules are still held, after each release. A test seam.
 	onReleased func(closed *sql.DB, ignoreHeld bool)
+	// writeFault, when set, is called before each update and its error
+	// returned as the update's: a test seam for write failures such as a
+	// full disk.
+	writeFault func() error
+	// freeBytes, when set, replaces the free-space reading of the index's
+	// volume. A test seam.
+	freeBytes func(dir string) (uint64, error)
 }
+
+// diskFullResumeBytes is the free space on the index's volume at which a
+// watcher paused by a full disk resumes: room for a slice's WAL and pages,
+// not just the one write that failed.
+const diskFullResumeBytes = 64 << 20
 
 // lazyIgnore answers the watcher's ignore questions from a walker it builds on
 // demand and can drop. The watcher lives for the whole run, so a predicate
@@ -190,7 +204,42 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 	}
 	defer func() { _ = lease.Unlock() }()
 
+	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
+	// wg is how every watcher pass updates the index: the user's config
+	// (incremental engine, Go types scope, fair lock), the index beside this
+	// repository, and a large change applied in slices that let go of the
+	// lock between them, as a hook's auto-index does. No external compiler is
+	// started from a watcher; resolve and enrich run those.
+	watchWorkers := g.watchWorkers
+	if watchWorkers == 0 {
+		watchWorkers = autoIndexWorkers()
+	}
+	wg := g.cloneForBackground(watchWorkers, true)
+	wg.refreshBatch, wg.refreshBudget, wg.refreshResolveCap = autoIndexBatch, autoIndexBudget, autoIndexResolveCap
+	// A change too large to apply in place (pipeline.ErrBulkChange: at least
+	// bulkRebuildMin files and one in bulkRebuildShare of the index) is
+	// rebuilt instead, as `graphlume index` does.
+	wg.bulkRebuild = true
+	// healLog says what a self-heal did, or why it did not, where a person
+	// running the watcher sees it.
+	healLog := func(format string, args ...any) {
+		msg := fmt.Sprintf(format, args...)
+		log.Warn(msg)
+		if !g.JSON && !g.Quiet {
+			_, _ = fmt.Fprintf(errOut, "%s %s\n", time.Now().Format("15:04:05"), msg)
+		}
+	}
+
 	db, err := openWritable(ctx, g, dbPath)
+	if err != nil && store.IsCorrupt(err) {
+		// No one is at a terminal to run init for a background watcher: a
+		// damaged index is set aside and rebuilt, once a day at most.
+		if healed, herr := rebuildDamagedIndex(ctx, wg, dbPath, lockPath, err, healLog); herr != nil {
+			return herr
+		} else if healed {
+			db, err = openWritable(ctx, g, dbPath)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -311,6 +360,11 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		Debounce: debounce,
 		Context:  ctx,
 		Progress: progress,
+		Notice: func(msg string) {
+			if !g.JSON && !g.Quiet {
+				fmt.Fprintln(errOut, msg)
+			}
+		},
 		// Zero keeps watch.DefaultMaxWatchDirs; a user who has raised the OS
 		// limit it guards raises this with freshness.max_watch_dirs.
 		MaxWatchDirs: cfg.Freshness.MaxWatchDirs,
@@ -340,22 +394,6 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 	// an editor save between sessions) and while it was starting. Starting
 	// from a stale index would leave those edits invisible until the affected
 	// file happened to be touched again.
-	lockPath := filepath.Join(filepath.Dir(dbPath), "reindex.lock")
-	// wg is how every watcher pass updates the index: the user's config
-	// (incremental engine, Go types scope, fair lock), the index beside this
-	// repository, and a large change applied in slices that let go of the
-	// lock between them, as a hook's auto-index does. No external compiler is
-	// started from a watcher; resolve and enrich run those.
-	watchWorkers := g.watchWorkers
-	if watchWorkers == 0 {
-		watchWorkers = autoIndexWorkers()
-	}
-	wg := g.cloneForBackground(watchWorkers, true)
-	wg.refreshBatch, wg.refreshBudget, wg.refreshResolveCap = autoIndexBatch, autoIndexBudget, autoIndexResolveCap
-	// A change too large to apply in place (pipeline.ErrBulkChange: at least
-	// bulkRebuildMin files and one in bulkRebuildShare of the index) is
-	// rebuilt instead, as `graphlume index` does.
-	wg.bulkRebuild = true
 
 	// update brings the index up to date with the tree: in slices, or by a
 	// rebuild when the change is that large.
@@ -364,7 +402,28 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		if err := reopen(); err != nil {
 			return pipeline.IncrementalStats{}, err
 		}
+		if opts.writeFault != nil {
+			if err := opts.writeFault(); err != nil {
+				return pipeline.IncrementalStats{}, err
+			}
+		}
 		stats, err := lockedRefresh(ctx, lockPath, wg, reg, current, walker, cfg.RepoRoot, guard, db.DB)
+		if err != nil && store.IsCorrupt(err) {
+			// The writer is let go of before the file under it is moved.
+			_ = db.Close()
+			db, guard, reg, walker = nil, nil, nil, nil
+			healed, herr := rebuildDamagedIndex(ctx, wg, dbPath, lockPath, err, healLog)
+			if herr != nil || !healed {
+				return pipeline.IncrementalStats{}, errors.Join(err, herr)
+			}
+			if err := reopen(); err != nil {
+				return pipeline.IncrementalStats{}, err
+			}
+			if refreshed, curErr := reg.CurrentRun(ctx); curErr == nil {
+				current = refreshed
+			}
+			return pipeline.IncrementalStats{}, nil
+		}
 		var bulk *pipeline.ErrBulkChange
 		if !errors.As(err, &bulk) {
 			return stats, err
@@ -387,9 +446,56 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		}
 		return pipeline.IncrementalStats{Modified: int64(bulk.Changed)}, nil
 	}
+	// A full disk pauses the writer: retrying each edit fails the same way,
+	// so the watcher says so once, notes that the index is behind
+	// (reindex.pending), and resumes by itself once there is room again.
+	freeBytes := opts.freeBytes
+	if freeBytes == nil {
+		freeBytes = freeDiskBytes
+	}
+	metaDir := filepath.Dir(dbPath)
+	paused := false
+	pauseIfFull := func(err error) bool {
+		if !store.IsDiskFull(err) {
+			return false
+		}
+		markPending(metaDir)
+		if paused {
+			return true
+		}
+		paused = true
+		left := "unknown"
+		if n, ferr := freeBytes(metaDir); ferr == nil {
+			left = humanBytes(int64(min(n, uint64(1<<62))))
+		}
+		msg := fmt.Sprintf("the disk is full (%s free on the volume holding %s; %s); index updates are paused and resume by themselves once %s is free",
+			left, metaDir, store.ClassDiskFull, humanBytes(diskFullResumeBytes))
+		log.Error(msg, "error", err)
+		if !g.JSON {
+			_, _ = fmt.Fprintf(errOut, "%s %s\n", time.Now().Format("15:04:05"), msg)
+		}
+		return true
+	}
+	// resumeIfRoom ends a pause once the volume has room again; the pending
+	// marker then brings the index up to date.
+	resumeIfRoom := func() {
+		if n, err := freeBytes(metaDir); err != nil || n < diskFullResumeBytes {
+			return
+		}
+		paused = false
+		msg := "disk space is free again; index updates resume"
+		log.Info(msg)
+		if !g.JSON {
+			_, _ = fmt.Fprintf(errOut, "%s %s\n", time.Now().Format("15:04:05"), msg)
+		}
+	}
+
 	stopCatchUp := busy(out, g, "Catching up on changes made while not watching")
 	stats, err := update("catching up on changes made while not watching")
 	stopCatchUp()
+	if err != nil && pauseIfFull(err) {
+		err = nil
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			if !g.JSON {
@@ -451,11 +557,20 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 			if opts.idle > 0 && db != nil && time.Since(lastActive) >= opts.idle {
 				release()
 			}
+			if paused {
+				resumeIfRoom()
+				if paused {
+					continue
+				}
+			}
 			if _, opInProgress := git.OperationInProgress(cfg.RepoRoot); !opInProgress {
 				if _, err := os.Stat(pendingPath); err == nil {
 					stats, err := update("a git hook or rebase left reindex.pending")
 					if moved := stopOnSchema(err); moved != nil {
 						return moved
+					}
+					if pauseIfFull(err) {
+						continue
 					}
 					if err == nil {
 						_ = os.Remove(pendingPath)
@@ -483,6 +598,12 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 				continue
 			}
 			lastActive = time.Now()
+			if paused {
+				// Nothing can be written; the edits are picked up from
+				// reindex.pending when the pause ends.
+				markPending(metaDir)
+				continue
+			}
 			if _, ok := git.OperationInProgress(cfg.RepoRoot); ok {
 				// A git operation walks the work tree through intermediate
 				// commits or conflict states. Note that something changed and
@@ -512,6 +633,9 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 				if moved := stopOnSchema(err); moved != nil {
 					return moved
 				}
+				if pauseIfFull(err) {
+					continue
+				}
 				log.Error("incremental update failed; index left unchanged", "error", err)
 				continue
 			}
@@ -534,6 +658,25 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 				time.Since(start).Round(time.Millisecond)))
 		}
 	}
+}
+
+// rebuildDamagedIndex sets a damaged index aside and builds a new one, under
+// the index's write lock, when selfHealIndex allows it. It reports whether it
+// did; cause is the error that showed the damage.
+func rebuildDamagedIndex(ctx context.Context, g *Global, dbPath, lockPath string, cause error, logf func(string, ...any)) (bool, error) {
+	healed := false
+	err := bulkReindex(ctx, lockPath, watchLockWait, g.Config().Freshness.Fair(), func() error {
+		if selfHealIndex(ctx, g, dbPath, cause, time.Now(), logf) == "" {
+			return nil
+		}
+		healed = true
+		reCmd := &cobra.Command{}
+		reCmd.SetContext(ctx)
+		reCmd.SetOut(io.Discard)
+		reCmd.SetErr(io.Discard)
+		return runIndex(reCmd, g, 0, false, "", nil)
+	})
+	return healed, err
 }
 
 // bulkReindex runs a full index pass under the index's write lock. Without

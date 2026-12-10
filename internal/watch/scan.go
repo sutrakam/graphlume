@@ -230,7 +230,7 @@ func (b *scanBackend) run() {
 			if !b.sweep() {
 				return
 			}
-			gap = max(b.poll, min(sweepDutyFactor*time.Since(start), maxPollInterval))
+			gap = sweepGap(b.poll, time.Since(start))
 			timer.Reset(gap)
 		}
 	}
@@ -347,6 +347,18 @@ func (b *scanBackend) rescan(dir string) bool {
 			b.mu.Unlock()
 			if b.hints != nil {
 				b.hints.remove(dir)
+			}
+			// A directory whose parent is not watched is the top of the
+			// tree: nobody's listing will report it, so say so here.
+			b.mu.Lock()
+			_, parentWatched := b.dirs[filepath.Dir(dir)]
+			b.mu.Unlock()
+			if !parentWatched {
+				select {
+				case b.events <- fsnotify.Event{Name: dir, Op: fsnotify.Remove}:
+				case <-b.done:
+					return false
+				}
 			}
 		}
 		return true

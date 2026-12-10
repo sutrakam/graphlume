@@ -127,6 +127,7 @@ var contentSkipTables = map[string]string{
 	"invariants":          "written by people, not by indexing",
 	"semantic_meta":       "model settings, not facts about the repository",
 	"file_rollup_dirty":   "a work queue the rollup drains",
+	"graph_change_log":    "which files recent passes changed, for patching in-memory snapshots",
 	"resolve_queue":       "a re-resolution work queue",
 	"resolve_owed":        "deferred run-wide pass flags",
 	"pending_changes":     "changed files a pass has not applied yet",

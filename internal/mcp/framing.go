@@ -127,6 +127,12 @@ type Response struct {
 	// confidence. Surfacing limits is a product requirement, not politeness.
 	Notes []string `json:"notes,omitempty"`
 
+	// ProofPending lists, sorted, the answer's files whose compiler proof is
+	// outdated: the file changed after the compiler index was built, so edges
+	// of these files below exact are not yet re-proven. Additive and optional;
+	// set only in Server.respond.
+	ProofPending []string `json:"proof_pending,omitempty"`
+
 	// Verdict is GraphLume's judgement of its own answer set. Present on any
 	// response whose items carry confidence, and absent otherwise — a
 	// full-text search hit has no binding to grade, so grading it would
@@ -275,6 +281,11 @@ type Response struct {
 	// its mutation sequence (see Server.indexVersion). Set by respond; the
 	// session ledger proves delivered ranges against it.
 	indexVersion string
+
+	// staleClause names the files of this answer whose text on disk is not
+	// what was indexed, found when the edit check could not catch up; lead
+	// opens the answer UNRELIABLE with it. See fileStateNotes.
+	staleClause string
 
 	// captureReads names the families (config.CaptureFields, CaptureIO) this
 	// answer is read from; captureClause, set by respond, names those the run
@@ -600,6 +611,14 @@ func (r *Response) lead() string {
 			word = leadIncomplete
 		}
 		clauses = append(clauses, clause)
+	}
+	if r.staleClause != "" {
+		// What the answer shows of these files is no longer there: that
+		// outranks every weaker word but UNKNOWN.
+		if word != leadUnknown {
+			word = leadUnreliable
+		}
+		clauses = append(clauses, r.staleClause)
 	}
 	if r.pendingClause != "" {
 		if word == "" {

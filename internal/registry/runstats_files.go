@@ -369,11 +369,11 @@ func chunked(ids []int64, n int) [][]int64 {
 // caller scans the run as it always did. Both reads happen in one read
 // transaction, so a commit between them cannot be half seen.
 func (r *Registry) liveFigures(ctx context.Context, runID int64) (langs map[string]LanguageBinding, byCompiler int64, ok bool, err error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, end, err := r.db.ReadTx(ctx)
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("registry: run stats: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer end()
 	ids, ok, err := dirtyFiles(ctx, tx, runID)
 	if err != nil || !ok || len(ids) > deltaFileLimit {
 		return nil, 0, false, err

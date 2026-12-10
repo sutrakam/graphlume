@@ -4,6 +4,7 @@ import (
 	stdctx "context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -265,5 +266,58 @@ func TestUIAttachFindsAHubOnAnyPort(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("hub exited with %v", err)
+	}
+}
+
+func TestHubLogRotatedNotTruncated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.log")
+	for i, body := range []string{"run one", "run two", "run three", "run four", "run five"} {
+		f, err := openHubLog(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(body); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+		got, _ := os.ReadFile(path)
+		if string(got) != body {
+			t.Fatalf("run %d: hub.log = %q, want only this run's output", i, got)
+		}
+	}
+	for n, want := range map[int]string{1: "run four", 2: "run three", 3: "run two"} {
+		got, err := os.ReadFile(fmt.Sprintf("%s.%d", path, n))
+		if err != nil || string(got) != want {
+			t.Errorf("hub.log.%d = %q, %v; want %q", n, got, err, want)
+		}
+	}
+	if _, err := os.Stat(path + ".4"); err == nil {
+		t.Error("more than 3 backups kept")
+	}
+}
+
+// The portal runtime opens the index the registry recorded, not the default
+// location under the root.
+func TestPortalRuntimeOpensTheRecordedDBPath(t *testing.T) {
+	root := isolate(t)
+	custom := filepath.Join(t.TempDir(), "moved", "index.db")
+	pg, err := projectGlobalDB(&Global{Quiet: true}, root, custom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pg.DBPath() != custom {
+		t.Fatalf("DBPath = %q, want %q", pg.DBPath(), custom)
+	}
+	def, err := projectGlobalDB(&Global{Quiet: true}, root, "")
+	if err != nil || def.DBPath() == custom {
+		t.Fatalf("empty DBPath must keep the default: %v %q", err, def.DBPath())
+	}
+	_, closeFn, err := portalRuntime(&Global{Quiet: true})(stdctx.Background(), uihub.Project{ID: "a", Path: root, DBPath: custom})
+	if err == nil {
+		closeFn()
+		t.Fatal("the runtime opened without an index at the recorded path")
+	}
+	if !strings.Contains(err.Error(), custom) {
+		t.Errorf("error %q does not name the recorded path %s", err, custom)
 	}
 }

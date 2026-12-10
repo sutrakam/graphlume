@@ -224,6 +224,7 @@ not.
 | `symlink_escapes_root` | The link resolved outside the repository. See [security.md](security.md) |
 | `irregular` | Socket, device or FIFO. Opening a FIFO would block the indexer forever |
 | `unreadable` | Permission denied, broken link, or an unreadable directory |
+| `lfs_pointer` | A Git LFS pointer file (its first line is `version https://git-lfs.github.com/spec/v1`): a stand-in for content not in the checkout, so there is nothing to index |
 | `control_char_in_path` | The path holds a control character (newline, tab, escape, DEL or a C1 control); the file is never opened. See [security.md](security.md) |
 
 Additionally, a file whose language has no definition query is recorded as
@@ -1837,6 +1838,8 @@ index:
                                 #   giving the index file's free space back
   include_data_dumps: false     # bool. Default false. true indexes SQL that is
                                 #   only rows, and data files over the size limit
+  submodules: false             # bool. Default false. true walks into git submodule
+                                #   checkouts; linked worktrees are never walked
   capture: [fields, io]         # []string. Default: every family. Listed families are
                                 #   kept, the rest are not indexed ([] keeps none).
                                 #   fields: field nodes. io: table reads and writes,
@@ -2100,6 +2103,7 @@ accuracy:
     pass_env: []                # list. Extra variables passed to indexers and language servers
     container_memory: 4g        # docker --memory for every indexer container
     container_cpus: "2"         # docker --cpus for every indexer container
+    jvm_cache_max: 5g           # Cap on the JVM home's Maven/Gradle/coursier caches, enforced by `workspace prune`
     npm_install: native         # native | npm | npm-ci. How npm-distributed indexers are installed
     managed_node: false         # bool. Let GraphLume download its own pinned Node for the indexers
     container_workcopy: false   # bool. Run a containerised build on a disposable copy of the repository
@@ -2146,6 +2150,7 @@ storage:                        # process-wide SQLite settings; all off by defau
   publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
   batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
   file_text: inline             # accepted for older configs; changes nothing (text is always in file_blobs)
+  allow_network_fs: false       # bool. Keep the index in the checkout even on a network file system (default: ~/.cache/graphlume/idx/<hash>/)
   shared: true                  # bool. Share committed indexes across a repository's worktrees and clones. Env GRAPHLUME_SHARED_STORE wins
 freshness:                      # how processes share an index
   async_refresh: false          # bool. Answer a tool call without waiting for the edit check (may miss an edit just made)
@@ -2194,6 +2199,7 @@ index:
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |
 | `storage.batch_max_age` | unset | A duration such as `250ms`. An index write batch (1,000 rows) also commits once it has been open that long, so a slow parse cannot hold the write lock, or let the WAL grow, for as long as it takes to fill a batch. Unset keeps commits at 1,000 rows only. |
 | `storage.file_text` | `inline` | Accepted for configs written for earlier releases, and changes nothing. Every index keeps each file's text once, zstd-compressed, in `file_blobs`; `files_fts` indexes it without keeping a copy, and `search` reads the text back from `file_blobs`. |
+| `storage.allow_network_fs` | `false` | On a network file system (NFS, SMB, a Windows UNC path or mapped network drive) the index lives in `~/.cache/graphlume/idx/<hash of the project root>/index.db` on this machine's disk, because SQLite's locks and shared memory are unreliable over a network; the registry records that path. `true` keeps it in `.graphlume/` of the checkout. |
 | `storage.shared` | `true` | `graphlume init --index` on a clean checkout publishes a read-only copy of its index to `~/.graphlume/stores/<key>/`, one store per repository (keyed by its `origin` URL, or its first commit without one) and one copy per commit and settings. A new worktree or clone of the same repository then starts its index from the copy for `HEAD`, or for the nearest of its last 200 ancestors, and indexes only what differs. A copy is used only if this machine stamped it, and a store another user owns or can write is refused. `.graphlume/store.json` names the checkout's store. Committed indexes no branch tip's newest 3 need and older than 30 days are pruned once a day. The store also holds the parse cache (`parse/`): what parsing a file yielded, keyed by its content, path and the extractors' identity, so `index`, hook refreshes and `watch` do not parse again a file whose bytes were parsed before (after a branch switch back, in another worktree). The same daily prune drops its oldest packs past 1 GiB and the caches of other GraphLume versions unused for 7 days. `false` keeps every index in its checkout only, as before, and turns off the parse cache and the post-checkout seeding of a new worktree. |
 | `accuracy.indexers.declined` | unset | The guided setup in `graphlume init` writes here each offer you answered no to (`toolchain:dotnet`, `indexer:scip-python`, `repo-build:<directory>`), so it is offered again only at a terminal, with no as the default (Enter keeps it skipped). `graphlume indexers install --ask-again` empties it |
 

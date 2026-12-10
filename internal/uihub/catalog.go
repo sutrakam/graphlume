@@ -45,9 +45,12 @@ const (
 
 // Project is one registered project as the hub sees it.
 type Project struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Path          string `json:"path"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+	// DBPath is the index file the registry recorded for the project; empty
+	// means the default location under Path. Not part of the page's JSON.
+	DBPath        string `json:"-"`
 	Status        Status `json:"status"`
 	Attached      bool   `json:"attached"`
 	LastIndexedAt string `json:"last_indexed_at,omitempty"`
@@ -144,7 +147,8 @@ func (c Catalog) Load() ([]Project, error) {
 			ID:            e.ID,
 			Name:          cmp.Or(e.Name, e.ID),
 			Path:          e.RootPath,
-			Status:        c.status(e.RootPath),
+			DBPath:        e.DBPath,
+			Status:        c.status(e.RootPath, e.DBPath),
 			Attached:      st.IsAttached(e.ID),
 			LastIndexedAt: e.LastIndexedAt,
 			Languages:     e.Languages,
@@ -170,7 +174,7 @@ func (c Catalog) Load() ([]Project, error) {
 func (c Catalog) readIndexRun(p *Project) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	db, err := store.Open(ctx, store.Options{Path: c.IndexPath(p.Path), FastReadOnly: true})
+	db, err := store.Open(ctx, store.Options{Path: c.IndexFor(*p), FastReadOnly: true})
 	if err != nil {
 		return
 	}
@@ -196,7 +200,7 @@ func (c Catalog) readIndexRun(p *Project) {
 // readFreshness fills the pending and watcher columns from the files the
 // indexer keeps beside the index. It never creates the lease file.
 func (c Catalog) readFreshness(p *Project) {
-	meta := filepath.Dir(c.IndexPath(p.Path))
+	meta := filepath.Dir(c.IndexFor(*p))
 	if _, err := os.Stat(filepath.Join(meta, "reindex.pending")); err == nil {
 		p.PendingUpdates = true
 	}
@@ -226,15 +230,15 @@ func (c Catalog) headOf(ctx context.Context, root string) string {
 // status reports whether root can be served. The look runs in its own
 // goroutine and is abandoned after StatTimeout, so one hung mount cannot hold
 // the catalog; the answer is cached when a Cache is set.
-func (c Catalog) status(root string) Status {
+func (c Catalog) status(root, dbPath string) Status {
 	if c.Cache != nil {
-		if s, ok := c.Cache.get(root); ok {
+		if s, ok := c.Cache.get(root + "\x00" + dbPath); ok {
 			return s
 		}
 	}
 	timeout := cmp.Or(c.StatTimeout, DefaultStatTimeout)
 	res := make(chan Status, 1)
-	go func() { res <- c.probe(root) }()
+	go func() { res <- c.probe(root, dbPath) }()
 	var s Status
 	select {
 	case s = <-res:
@@ -242,12 +246,21 @@ func (c Catalog) status(root string) Status {
 		s = StatusUnreachable
 	}
 	if c.Cache != nil {
-		c.Cache.put(root, s)
+		c.Cache.put(root+"\x00"+dbPath, s)
 	}
 	return s
 }
 
-func (c Catalog) probe(root string) Status {
+// IndexFor is the index file of p: the path the registry recorded when it
+// is set, else the default location under the project root.
+func (c Catalog) IndexFor(p Project) string {
+	if p.DBPath != "" {
+		return p.DBPath
+	}
+	return c.IndexPath(p.Path)
+}
+
+func (c Catalog) probe(root, dbPath string) Status {
 	stat := c.Stat
 	if stat == nil {
 		stat = os.Stat
@@ -255,7 +268,7 @@ func (c Catalog) probe(root string) Status {
 	if fi, err := stat(root); err != nil || !fi.IsDir() {
 		return StatusPathMissing
 	}
-	if _, err := stat(c.IndexPath(root)); err != nil {
+	if _, err := stat(c.IndexFor(Project{Path: root, DBPath: dbPath})); err != nil {
 		return StatusNotIndexed
 	}
 	return StatusIndexed

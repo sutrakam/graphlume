@@ -86,3 +86,41 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// TestDeadHolderLeaseTakenImmediately: the follower's poll period is far
+// longer than the test allows, yet once the recorded holder is dead the
+// follower takes the lease at once rather than at its next poll.
+func TestDeadHolderLeaseTakenImmediately(t *testing.T) {
+	if os.Getenv("GRAPHLUME_LEASE_HELPER") != "" {
+		l := New(os.Getenv("GRAPHLUME_LEASE_HELPER"), 10*time.Millisecond)
+		go l.Run(context.Background())
+		for !l.IsLeader() {
+			time.Sleep(5 * time.Millisecond)
+		}
+		_ = os.WriteFile(filepath.Join(os.Getenv("GRAPHLUME_LEASE_HELPER"), "ready"), nil, 0o600)
+		time.Sleep(time.Minute)
+		return
+	}
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=TestDeadHolderLeaseTakenImmediately$")
+	cmd.Env = append(os.Environ(), "GRAPHLUME_LEASE_HELPER="+dir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(dir, "ready")); return err == nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	me := New(dir, time.Hour)
+	go me.Run(ctx)
+	waitTries(t, me, 1)
+	if me.IsLeader() {
+		t.Fatal("took the lease from a live leader")
+	}
+	_ = cmd.Process.Kill()
+	_, _ = cmd.Process.Wait()
+	start := time.Now()
+	waitFor(t, me.IsLeader)
+	if d := time.Since(start); d >= 200*time.Millisecond {
+		t.Errorf("took %v to replace a dead holder, want under 200ms", d)
+	}
+}

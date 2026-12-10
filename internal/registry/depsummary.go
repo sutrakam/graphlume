@@ -2,7 +2,6 @@ package registry
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -10,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -39,7 +39,9 @@ func dirOf(p string) (dir string, test, ok bool) {
 // check included. Close it when done. On an in-memory store, which has one
 // connection, nothing else can read the index while it is open.
 type DependencySummaries struct {
-	tx    *sql.Tx
+	// tx is the call's snapshot when the context carries one (store.ReadTx).
+	tx    store.Reader
+	end   func()
 	runID int64
 	fresh bool
 }
@@ -51,7 +53,7 @@ type DependencySummaries struct {
 // is never fresh: its writes are not recorded, and it is summed when
 // CommitRun publishes it. A caller reads the edges when Fresh is false.
 func (r *Registry) DependencySummaries(ctx context.Context, runID int64) (*DependencySummaries, error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, end, err := r.db.ReadTx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("registry: dependency summaries: begin: %w", err)
 	}
@@ -59,17 +61,17 @@ func (r *Registry) DependencySummaries(ctx context.Context, runID int64) (*Depen
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM index_runs WHERE id = ?1 AND committed = 1)
 		   AND NOT EXISTS (SELECT 1 FROM file_rollup_dirty WHERE index_run_id = ?1)`, runID).Scan(&fresh); err != nil {
-		_ = tx.Rollback()
+		end()
 		return nil, fmt.Errorf("registry: dependency summaries: freshness: %w", err)
 	}
-	return &DependencySummaries{tx: tx, runID: runID, fresh: fresh}, nil
+	return &DependencySummaries{tx: tx, end: end, runID: runID, fresh: fresh}, nil
 }
 
 // Fresh reports whether the summaries describe the run's edges.
 func (s *DependencySummaries) Fresh() bool { return s.fresh }
 
 // Close ends the read transaction.
-func (s *DependencySummaries) Close() error { return s.tx.Rollback() }
+func (s *DependencySummaries) Close() error { s.end(); return nil }
 
 // FilePaths is the path of every file of the run, keyed by id.
 func (s *DependencySummaries) FilePaths(ctx context.Context) (map[int64]string, error) {

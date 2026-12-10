@@ -57,6 +57,12 @@ type CSRGraph struct {
 	kinds []model.EdgeKind
 	confs []model.Confidence
 
+	// nodeFile is the file id of each node's symbol when the snapshot was
+	// built, parallel to nodeToID; a patch drops the edges of the changed
+	// files by it. Nil for a snapshot built from bare records, which is
+	// never patched.
+	nodeFile []int64
+
 	// hubMu guards hubLimits, the percentile-derived hub limits resolved
 	// against this snapshot, keyed by every query field that changes which
 	// edges are counted. The snapshot never changes, so a limit stays valid
@@ -309,12 +315,25 @@ type loadedEdge struct {
 // placed into outEdges and inEdges; the records are then dropped. The transient cost is
 // 12 bytes per edge instead of a second read of the table.
 func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
-	tx, err := g.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	// Under a call's snapshot the load reads that snapshot (store.ReadTx).
+	tx, end, err := g.db.ReadTx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("csr: begin tx for run %d: %w", runID, err)
 	}
-	// Read-only transaction: Rollback is the normal release, its error is moot.
-	defer func() { _ = tx.Rollback() }()
+	defer end()
+
+	// Pre-size from the run's edge and symbol counts: growing the map and
+	// slices from a guess rehashes and copies them several times on a large
+	// run. A node is a symbol at an end of an edge, so there are at most as
+	// many as either bound allows.
+	var edgeHint, symHint int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT (SELECT count(*) FROM edges WHERE index_run_id = ?1),
+		       (SELECT count(*) FROM symbols WHERE index_run_id = ?1)`, runID).Scan(&edgeHint, &symHint); err != nil {
+		return nil, fmt.Errorf("csr: count rows of run %d: %w", runID, err)
+	}
+	edgeHint = min(edgeHint, maxCSRIndex)
+	nodeHint := min(symHint, 2*edgeHint, maxCSRIndex)
 
 	csrEdgeScans.Add(1)
 	rows, err := tx.QueryContext(ctx, `
@@ -327,11 +346,11 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 	}
 	defer rows.Close()
 
-	idToNode := make(map[int64]int32, 4096)
-	nodeToID := make([]int64, 0, 4096)
-	outDegree := make([]int32, 0, 4096)
-	inDegree := make([]int32, 0, 4096)
-	loaded := make([]loadedEdge, 0, 4096)
+	idToNode := make(map[int64]int32, nodeHint)
+	nodeToID := make([]int64, 0, nodeHint)
+	outDegree := make([]int32, 0, nodeHint)
+	inDegree := make([]int32, 0, nodeHint)
+	loaded := make([]loadedEdge, 0, edgeHint)
 
 	nodeOf := func(id int64) (int32, error) {
 		if idx, ok := idToNode[id]; ok {
@@ -415,6 +434,13 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 		return nil, err
 	}
 
+	// Each node's file, read in the same transaction as its edges, so a
+	// later patch knows which edges a changed file held.
+	nodeFile, err := loadNodeFiles(ctx, tx, runID, idToNode)
+	if err != nil {
+		return nil, err
+	}
+
 	numNodes := len(nodeToID)
 	outOffsets := make([]int32, numNodes+1)
 	inOffsets := make([]int32, numNodes+1)
@@ -438,6 +464,7 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 			inEdges:    nil,
 			kinds:      kinds,
 			confs:      confs,
+			nodeFile:   nodeFile,
 		}, nil
 	}
 
@@ -472,6 +499,7 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 		inEdges:    inEdges,
 		kinds:      kinds,
 		confs:      confs,
+		nodeFile:   nodeFile,
 	}, nil
 }
 

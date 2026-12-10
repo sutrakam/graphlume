@@ -852,3 +852,56 @@ func TestWatcherSkipsGitignoredDirs(t *testing.T) {
 		t.Fatalf("registered %d dirs, want < 20 (gitignored gen/ was not pruned)", got)
 	}
 }
+
+func TestRootDeletedStopsWatch(t *testing.T) {
+	h := newHarness(t, Options{})
+	if err := os.RemoveAll(h.root); err != nil {
+		t.Fatalf("remove root: %v", err)
+	}
+	h.sendAbs(h.root, fsnotify.Remove)
+
+	err := h.expectError()
+	if want := "repository moved or deleted: " + h.root; err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	select {
+	case _, ok := <-h.w.Changes():
+		if ok {
+			t.Fatal("unexpected batch after root loss")
+		}
+	case <-time.After(failAfter):
+		t.Fatal("watch did not stop after the root was deleted")
+	}
+}
+
+// A directory created while the queue was overflowing never produced a
+// reported event. The overflow must trigger a re-walk that registers it and
+// marks its files for a check.
+func TestOverflowReRegistersNewDirs(t *testing.T) {
+	h := newHarness(t, Options{})
+	h.write("fresh/sub/a.go", "package sub")
+
+	select {
+	case h.backend.errs <- fsnotify.ErrEventOverflow:
+	case <-time.After(failAfter):
+		t.Fatal("loop did not accept the backend error")
+	}
+	if err := h.expectError(); err == nil {
+		t.Fatal("overflow was not reported")
+	}
+
+	added := h.backend.addedPaths()
+	for _, want := range []string{h.abs("fresh"), h.abs("fresh/sub")} {
+		if !contains(added, want) {
+			t.Errorf("no watch added for %s after overflow; added=%v", want, added)
+		}
+	}
+	h.advance(h.debounce)
+	var got []string
+	for _, c := range h.expectBatch() {
+		got = append(got, c.Path)
+	}
+	if !contains(got, "fresh/sub/a.go") {
+		t.Errorf("file in the new directory was not marked for a check: %v", got)
+	}
+}

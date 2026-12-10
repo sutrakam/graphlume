@@ -2,8 +2,10 @@
 //
 // The leader holds an advisory lock on <dir>/writer.lease for as long as it
 // lives; the OS releases it when the process exits, however it exits. Every
-// other process polls the lock and takes it over when it comes free, so a
-// dead leader is replaced within one poll period. The lease does not replace
+// other process polls the lock and takes it over when it comes free. Between
+// polls a follower also checks, cheaply and often, whether the pid the leader
+// recorded is still running, and tries for the lease at once when it is not,
+// so a dead leader is replaced in well under a poll period. The lease does not replace
 // reindex.lock: it decides who tries to write, reindex.lock still serialises
 // the writes themselves (a git hook or `graphlume index` may write too).
 //
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/satyendrakumarsingh/graphlume/internal/proc"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
@@ -29,6 +32,10 @@ const leaseFile = "writer.lease"
 
 // DefaultPoll is how often a follower tries to take the lease.
 const DefaultPoll = 5 * time.Second
+
+// holderCheck is how often a follower checks that the recorded leader still
+// runs; capped at the poll period.
+const holderCheck = 50 * time.Millisecond
 
 // Lease is one process's claim on the writer role.
 type Lease struct {
@@ -55,15 +62,48 @@ func New(dir string, poll time.Duration) *Lease {
 func (l *Lease) Run(ctx context.Context) {
 	t := time.NewTicker(l.poll)
 	defer t.Stop()
+	watch := time.NewTicker(min(holderCheck, l.poll))
+	defer watch.Stop()
 	for {
 		l.try()
-		select {
-		case <-ctx.Done():
+		l.wait(ctx, t.C, watch.C)
+		if ctx.Err() != nil {
 			l.Release()
 			return
-		case <-t.C:
 		}
 	}
+}
+
+// wait returns at the next poll, when ctx ends, or as soon as this process
+// is a follower and the recorded leader is no longer running.
+func (l *Lease) wait(ctx context.Context, poll, watch <-chan time.Time) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-poll:
+			return
+		case <-watch:
+			if !l.IsLeader() && holderDead(l.dir) {
+				return
+			}
+		}
+	}
+}
+
+// holderDead reports whether the pid the leader recorded names a process
+// that no longer runs. An absent or unreadable pid file is not evidence of
+// death: the regular poll covers it.
+func holderDead(dir string) bool {
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(dir, leaseFile+".pid")))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 || pid == os.Getpid() {
+		return false
+	}
+	return !proc.Alive(pid)
 }
 
 func (l *Lease) try() {

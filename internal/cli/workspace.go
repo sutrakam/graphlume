@@ -10,10 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/workspace"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 )
 
@@ -156,7 +160,12 @@ func newWorkspacePruneCmd(g *Global) *cobra.Command {
 		Short: "Drop registry entries whose project folder no longer exists",
 		Long: `Removes every project from ~/.graphlume/registry.json whose folder is gone
 (the ones 'workspace list' shows as missing). A folder that cannot be read for
-another reason, such as a permission error, is kept. Nothing on disk is deleted.
+another reason, such as a permission error, is kept. Nothing in a project folder
+is deleted. It also removes the temporary directories that a killed GraphLume
+run left behind (their owner is gone and they are over an hour old), and
+bounds the containerised Java build caches (Maven, Gradle, coursier): an
+artifact unused for 60 days goes, then the least recently used until they fit
+accuracy.indexers.jvm_cache_max (default 5g).
 
 A folder that is missing is not always gone: one on a drive or network share
 that is not mounted looks the same. So, like clean, prune lists what it would
@@ -216,11 +225,29 @@ drive looks. With --dry-run it only lists what would be dropped.`,
 				}
 			}
 
+			var swept []string
+			jvmRemoved := 0
+			if !dry {
+				swept = sweepAbandonedTemp()
+				jvmRemoved, err = pruneJVMCache(g.Config())
+				if err != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: JVM cache prune: %v\n", err)
+				}
+			}
 			if g.JSON {
 				if dropped == nil {
 					dropped = []multirepo.ProjectEntry{}
 				}
-				return emitJSON(out, map[string]any{"dry_run": dry, "pruned": dropped})
+				if swept == nil {
+					swept = []string{}
+				}
+				return emitJSON(out, map[string]any{"dry_run": dry, "pruned": dropped, "temp_removed": swept, "jvm_cache_removed": jvmRemoved})
+			}
+			if len(swept) > 0 {
+				_, _ = fmt.Fprintf(out, "Removed %d abandoned temporary director(ies).\n", len(swept))
+			}
+			if jvmRemoved > 0 {
+				_, _ = fmt.Fprintf(out, "Removed %d cached JVM artifact(s) to keep the JVM home within its limits.\n", jvmRemoved)
 			}
 			if len(dropped) == 0 {
 				_, _ = fmt.Fprintln(out, "Nothing to prune: every registered project folder exists.")
@@ -238,6 +265,27 @@ drive looks. With --dry-run it only lists what would be dropped.`,
 	cmd.Flags().Bool("dry-run", false, "list the entries that would be dropped without changing the registry")
 	cmd.Flags().BoolP("yes", "y", false, "do not ask for confirmation (required without a terminal)")
 	return cmd
+}
+
+// sweepAbandonedTemp removes the temporary directories that GraphLume runs
+// killed before their cleanup left in the system temporary directory. init,
+// index and watch call it as they start, and workspace prune calls it too.
+func sweepAbandonedTemp() []string {
+	return janitor.Sweep(janitor.Prefixes)
+}
+
+// pruneJVMCache bounds the containerised Java build caches by age and by
+// accuracy.indexers.jvm_cache_max, and returns how many artifacts went.
+func pruneJVMCache(cfg config.Config) (int, error) {
+	limit := cfg.IndexerJVMCacheMax
+	if limit == "" {
+		limit = indexer.DefaultJVMCacheMax
+	}
+	maxBytes, err := indexer.ParseCacheSize(limit)
+	if err != nil {
+		return 0, fmt.Errorf("accuracy.indexers.jvm_cache_max: %w", err)
+	}
+	return indexer.PruneJVMCache(indexer.JVMHomeDir(), maxBytes, time.Now())
 }
 
 // folderGone reports that a project folder does not exist. A folder that

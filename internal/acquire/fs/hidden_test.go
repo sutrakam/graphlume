@@ -231,3 +231,38 @@ func TestIgnorePredicateAppliesTheHiddenRuleToEveryComponent(t *testing.T) {
 		}
 	}
 }
+
+func TestEditorScratchFilesExcluded(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"main.go": "package main\n", "src/app.go": "package src\n",
+		"main.go~": "x", "main.go.orig": "x", "main.go.rej": "x", "a.tmp": "x",
+		"b.bak": "x", "c.swp": "x", "src/app.go___jb_tmp___": "x", "src/app.go___jb_old___": "x",
+	})
+	var got []string
+	for _, d := range walkTree(t, root, config.Defaults()) {
+		got = append(got, d.Path)
+	}
+	sort.Strings(got)
+	if want := []string{"main.go", "src/app.go"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("walk found %v, want %v", got, want)
+	}
+}
+
+func TestEditorScratchGuardsKeepLegitimateNames(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"x.tmp/a.go": "package x\n", "bak": "x", "tmp": "x", "notes.bak.md": "x", "x.tmp.go": "x",
+		"x.tmp/b.bak": "x",
+	})
+	var got []string
+	for _, d := range walkTree(t, root, config.Defaults()) {
+		got = append(got, d.Path)
+	}
+	sort.Strings(got)
+	if want := []string{"bak", "notes.bak.md", "tmp", "x.tmp.go", "x.tmp/a.go"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("walk found %v, want %v", got, want)
+	}
+}

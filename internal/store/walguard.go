@@ -30,6 +30,11 @@ const (
 	walGuardMaxBackoff = 30 * time.Second
 )
 
+// idleCheckpointAfter is how long a repo goes without a write (the -wal file's
+// modification time) before the guard truncates the log. A var so a test can
+// shorten it.
+var idleCheckpointAfter = 30 * time.Second
+
 // walGuardPause is the pause after the defeats-th RESTART in a row that
 // readers defeated.
 func walGuardPause(defeats int) time.Duration {
@@ -99,7 +104,28 @@ func (g *walGuard) run() {
 			continue
 		}
 		fi, err := os.Stat(g.db.path + "-wal")
-		if err != nil || fi.Size() < WALGuardThresholdBytes {
+		if err != nil {
+			continue
+		}
+		if fi.Size() < WALGuardThresholdBytes {
+			// Idle: no write for idleCheckpointAfter and a log left behind.
+			// A TRUNCATE that readers turn away leaves the checkpoint
+			// pending: it is retried on the same backoff as a RESTART, so an
+			// oversized log (past JournalSizeLimitBytes) is not forgotten.
+			if fi.Size() == 0 || time.Since(fi.ModTime()) < idleCheckpointAfter {
+				defeats = 0
+				continue
+			}
+			if g.idleTruncate() {
+				defeats = 0
+				continue
+			}
+			defeats++
+			select {
+			case <-g.quit:
+				return
+			case <-time.After(walGuardPause(defeats)):
+			}
 			continue
 		}
 		if g.restart() {
@@ -113,6 +139,15 @@ func (g *walGuard) run() {
 		case <-time.After(walGuardPause(defeats)):
 		}
 	}
+}
+
+// idleTruncate runs wal_checkpoint(TRUNCATE) once; false when readers turned it
+// away (only a passive checkpoint ran), so the caller keeps it pending.
+func (g *walGuard) idleTruncate() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), walGuardBusy)
+	defer cancel()
+	res, err := checkpointWAL(ctx, g.db)
+	return err != nil || res == "truncate"
 }
 
 // restart runs one RESTART checkpoint; false when readers defeated it.

@@ -51,3 +51,24 @@ func TestAYieldedPassIsPartial(t *testing.T) {
 		t.Fatalf("Read of an old-format file = %+v", r)
 	}
 }
+
+func TestSelfHealIsDueOncePerDay(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	if ReadSelfHeal(dir) != nil || !SelfHealDue(dir, now) {
+		t.Fatal("no record must read as nil and be due")
+	}
+	if err := WriteSelfHeal(dir, now.Add(-time.Hour), "moved index.db to index.db.damaged-x\nand rebuilt"); err != nil {
+		t.Fatal(err)
+	}
+	h := ReadSelfHeal(dir)
+	if h == nil || h.At != "2026-12-10T11:00:00Z" || h.Detail != "moved index.db to index.db.damaged-x and rebuilt" {
+		t.Fatalf("ReadSelfHeal = %+v", h)
+	}
+	if SelfHealDue(dir, now) {
+		t.Fatal("a self-heal an hour ago left another due")
+	}
+	if !SelfHealDue(dir, now.Add(23*time.Hour+time.Minute)) {
+		t.Fatal("a self-heal over a day ago left none due")
+	}
+}

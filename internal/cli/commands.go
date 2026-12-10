@@ -163,6 +163,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			AccuracyMode: string(cfg.Accuracy),
 			MCPProfile:   string(cfg.MCPProfile),
 			Capabilities: cfg.Capabilities,
+			SetAside:     listSetAside(dbPath),
 		}
 
 		fi, err := os.Stat(dbPath)
@@ -358,6 +359,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
 		}
 		st.LastAutoIndex = autorun.Read(filepath.Dir(g.DBPath()))
+		st.SelfHealed = autorun.ReadSelfHeal(filepath.Dir(g.DBPath()))
 		st.Backlog = readBacklog(ctx, registry.New(db), runID, filepath.Dir(g.DBPath()),
 			filepath.Join(filepath.Dir(g.DBPath()), "audit.jsonl"))
 		var queue indexhealth.Queue
@@ -446,6 +448,10 @@ type statusReport struct {
 	// commit, merge and checkout.
 	KeptCurrentByHooks bool `json:"kept_current_by_hooks"`
 
+	// SetAside lists the copies of the index init or the trust check moved
+	// aside that the janitor has not deleted yet, newest first.
+	SetAside []setAsideCopy `json:"set_aside,omitempty"`
+
 	Project       string `json:"project"`
 	IndexPath     string `json:"index_path"`
 	IndexStatus   string `json:"index_status"`
@@ -494,6 +500,10 @@ type statusReport struct {
 	// it ended. A hook's run has no terminal, so a failure is reported here or
 	// nowhere. Absent when no automatic pass has run.
 	LastAutoIndex *autorun.Run `json:"last_auto_index,omitempty"`
+	// SelfHealed is the last time a background writer found the index
+	// damaged, set it aside and built a new one. Absent when that never
+	// happened.
+	SelfHealed *autorun.SelfHeal `json:"self_healed,omitempty"`
 	// Backlog is the update work an interrupted or sliced pass left. Absent
 	// when nothing is owed.
 	Backlog *backlogStatus `json:"backlog,omitempty"`
@@ -735,6 +745,9 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 				_, _ = fmt.Fprintf(w, "Last auto-index:\t%s, FAILED: %s (the index may be behind; see .graphlume/logs/auto-index.log, then run 'graphlume index')\n", a.At, a.Error)
 			}
 		}
+		if h := st.SelfHealed; h != nil {
+			_, _ = fmt.Fprintf(w, "Self-heal:\t%s, %s\n", h.At, h.Detail)
+		}
 	}
 	if st.IndexStatus == "ready" || st.IndexStatus == "degraded" {
 		switch {
@@ -754,6 +767,9 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 	}
 	if st.IndexSizeBytes > 0 {
 		_, _ = fmt.Fprintf(w, "Index size:\t%s\n", humanBytes(st.IndexSizeBytes))
+	}
+	if len(st.SetAside) > 0 {
+		_, _ = fmt.Fprintf(w, "Set aside:\t%s; deleted %d days after it was set aside\n", setAsideLine(st.SetAside), int(setAsideKeep.Hours()/24))
 	}
 	if s := st.Storage; s != nil {
 		_, _ = fmt.Fprintf(w, "Free space:\t%s\n", freeSpaceLine(*s))
@@ -1385,6 +1401,10 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 			Detail: "on a network file system (" + fsName + "): two machines, or a container and its host, using this index can corrupt it; keep the project on a local disk"})
 	}
 
+	if c, ok := setAsideCheck(g.DBPath()); ok {
+		checks = append(checks, c)
+	}
+
 	// Config provenance. Worth surfacing: it tells the user which
 	// settings could have come from the repository.
 	userPath, _ := config.UserConfigPath()
@@ -1426,6 +1446,7 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 		checks = append(checks, check{Name: "index", Status: "warn", Detail: "absent",
 			Remedy: "run 'graphlume init'"})
 	} else {
+		checks = append(checks, diskSpaceCheck(dbPath, freeDiskBytes))
 		if bad := indexHealthCheck(cmd, dbPath); bad != nil {
 			// A file that cannot be read, or was made by a newer
 			// build, has nothing further to examine.
@@ -1475,6 +1496,36 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 	}
 
 	return checks, prec, nil
+}
+
+// diskSpaceCheck reports the free space on the volume holding the index at
+// dbPath. Writers pause when it runs out (store.ClassDiskFull), so it fails
+// below diskFullResumeBytes, and warns below the index's own size: a rebuild
+// writes a new index of about that size beside the old one.
+func diskSpaceCheck(dbPath string, free func(string) (uint64, error)) check {
+	dir := filepath.Dir(dbPath)
+	n, err := free(dir)
+	if err != nil {
+		return check{Name: "disk", Status: "warn", Detail: "could not read the free space on the volume holding " + dir + ": " + err.Error()}
+	}
+	have := int64(min(n, uint64(1<<62)))
+	c := check{Name: "disk", Status: "ok", Detail: fmt.Sprintf("%s free on the volume holding %s", humanBytes(have), dir)}
+	var size int64
+	if fi, err := os.Stat(dbPath); err == nil {
+		size = fi.Size()
+	}
+	switch {
+	case have < diskFullResumeBytes:
+		c.Status = "fail"
+		c.Detail += " (" + store.ClassDiskFull + ")"
+		c.Impact = "index updates are paused: a watcher or hook cannot write, so answers fall behind the code"
+		c.Remedy = "free space on that volume; a paused watcher resumes by itself"
+	case have < size:
+		c.Status = "warn"
+		c.Impact = fmt.Sprintf("less than the index's own size (%s): a rebuild or compaction may run out of space", humanBytes(size))
+		c.Remedy = "free space on that volume before rebuilding or compacting the index ('graphlume index compact')"
+	}
+	return c
 }
 
 // indexHealthCheck opens the index read-only and returns a failing check when

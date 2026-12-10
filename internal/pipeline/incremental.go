@@ -121,6 +121,11 @@ type IncrementalStats struct {
 	// run is up to date; the files left still differ from the index, so the
 	// next pass finds them again with nothing recorded about this one.
 	Remaining int64
+	// VanishedKept is the modified files left as they were because their
+	// symbols vanished and no parse proved them gone: the parse failed or
+	// stopped early and produced none, twice. Their stored state is kept,
+	// they stay pending, and the next pass tries them again.
+	VanishedKept []string
 }
 
 // DiffOptions adjusts how the working tree is compared with the index.
@@ -353,6 +358,8 @@ func recordOfSkip(d fs.Discovered, limit int64) skipRecord {
 		reason = parse.TooLargeError(d.SizeBytes, limit)
 	case fs.SkipDataDump:
 		reason = dataDumpError()
+	case fs.SkipLFSPointer:
+		reason = lfsPointerError()
 	}
 	return skipRecord{reason: reason, size: d.SizeBytes}
 }
@@ -619,6 +626,33 @@ func Incremental(
 			}
 			if err != nil {
 				return stats, fmt.Errorf("reindex %s: %w", ch.Path, err)
+			}
+			if ch.Kind == ChangeModified && producedNothing(facts) {
+				// The symbols vanished and no parse proved them gone: read
+				// the file once more, then keep the old state if they still
+				// do. A watcher race or a parser fault must not publish an
+				// empty file over a good one.
+				had, err := reg.CountSymbolsOfFile(ctx, runID, ch.Path)
+				if err != nil {
+					return stats, err
+				}
+				if had > 0 {
+					if again, rerr := reindexOne(ctx, walker, parsers, ch.Path, ch.SkipReason); rerr == nil {
+						facts = again
+					}
+					if producedNothing(facts) {
+						stats.VanishedKept = append(stats.VanishedKept, ch.Path)
+						if !ownChanges {
+							changes = slices.Clone(changes)
+							ownChanges = true
+						}
+						changes[i].Kind = ChangeSame
+						if plan != nil {
+							delete(plan.kinds, ch.Path)
+						}
+						continue
+					}
+				}
 			}
 			if len(facts.Analysis.Accesses) > 0 {
 				tableTouched = true
@@ -1438,6 +1472,22 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	return facts, nil
 }
 
+// producedNothing reports a parse that was tried, did not finish cleanly and
+// left no symbols: it proves nothing about what the file declares. A clean
+// parse with no symbols is proof (the file was emptied), and a file with no
+// grammar is judged by its content, so neither counts.
+func producedNothing(f FileFacts) bool {
+	switch parse.Status(f.File.ParseStatus) {
+	case parse.StatusFailed, parse.StatusPartial:
+	default:
+		return false
+	}
+	a := f.Analysis
+	return len(f.Symbols) == 0 && len(a.Symbols) == 0 && len(a.Exposures) == 0 &&
+		len(a.Accesses) == 0 && len(a.ConfigReads) == 0 && len(a.EventBindings) == 0 &&
+		len(a.DocMentions) == 0 && len(a.Columns) == 0 && len(f.Calls) == 0 && !f.HasInfra
+}
+
 // fileRowWriter is what writeIncrementalAnalysis and writeIncrementalReferences
 // write through: a *registry.FileTx inside ApplyFile.
 type fileRowWriter interface {
@@ -1668,15 +1718,18 @@ func writeIncrementalReferences(
 // false when the walk would read it, or would call it only too large.
 func contentSkipped(walker *fs.Walker, relPath string, info iofs.FileInfo, head []byte) (FileFacts, bool) {
 	reason := walker.ContentSkip(relPath, info.Size(), head)
-	if reason != fs.SkipBinary && reason != fs.SkipDataDump {
+	if reason != fs.SkipBinary && reason != fs.SkipDataDump && reason != fs.SkipLFSPointer {
 		return FileFacts{}, false
 	}
 	// The manifest problem names the walk's reason, as Runner.processFile's
 	// does; the stored parse error is the full path's wording.
 	facts := unopened(walker, relPath, reason, info.ModTime().Unix())
 	facts.File.SizeBytes = info.Size()
-	if reason == fs.SkipDataDump {
+	switch reason {
+	case fs.SkipDataDump:
 		facts.File.ParseError = dataDumpError()
+	case fs.SkipLFSPointer:
+		facts.File.ParseError = lfsPointerError()
 	}
 	return facts, true
 }

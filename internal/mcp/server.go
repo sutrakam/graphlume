@@ -27,6 +27,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
@@ -745,15 +746,33 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 		t.OutputSchema = compactOutputSchema()
 	}
 	s.annotate(t)
+	read := h
+	h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+		// One call reads one state of the index: every read it makes goes
+		// through a single read transaction, so a commit that lands midway
+		// is not seen by half the answer. A store that cannot hold one
+		// answers as before. This wrapper is inside the edit check's, so
+		// the state it pins is the one the check just wrote.
+		if s.deps.Registry != nil {
+			if sctx, release, err := s.deps.Registry.WithSnapshot(ctx); err == nil {
+				defer release()
+				ctx = sctx
+			}
+		}
+		return read(ctx, req, in)
+	}
 	// Every tool answers from an index that has caught up with the agent's
 	// edits, when the server is set up to check them. Done here so no tool
-	// can forget it; what the check found travels in the context to reply(),
-	// which writes it into the provenance block. The exceptions, handoff and
-	// prompt, are answersBeforeRefresh's.
+	// can forget it, and outside the snapshot wrapper so the snapshot and
+	// the CSR generation advanceSnapshots builds both see what it wrote;
+	// what the check found travels in the context to reply(), which writes
+	// it into the provenance block. The exceptions, handoff and prompt, are
+	// answersBeforeRefresh's.
 	if s.deps.Refresher != nil && !answersBeforeRefresh(t.Name) {
 		inner := h
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 			o := s.deps.Refresher.Refresh(ctx)
+			s.advanceSnapshots(ctx, o)
 			res, out, err := inner(withRefresh(ctx, o), req, in)
 			// After the answer, not before: a notification written while the
 			// call is still in flight can be overtaken by its reply.
@@ -763,6 +782,19 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	}
 	sdk.AddTool(s.sdk, t, h)
 	s.tools = append(s.tools, t.Name)
+}
+
+// advanceSnapshots hands the run this call's refresh just wrote to the
+// in-memory snapshots built from it: the CSR graph's next generation is
+// patched from the current one with the files the run's change log names,
+// and swapped in before this call reads it. Other calls meanwhile answer
+// from the current generation. A refresh that wrote nothing has nothing to
+// hand on, and a failed build leaves the next reader to build it.
+func (s *Server) advanceSnapshots(ctx context.Context, o RefreshOutcome) {
+	if len(o.Refreshed) == 0 || s.deps.Graph == nil {
+		return
+	}
+	_ = s.deps.Graph.Advance(ctx)
 }
 
 // ------------------------------------------------------------- isError policy
@@ -986,6 +1018,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 			r.pendingClause = clause
 			r.IndexUpdating = progress
 		}
+		s.fileStateNotes(ctx, r)
 		if note, clause := s.captureNote(ctx, r.IndexRevision, r.captureReads); note != "" {
 			r.Notes = append(r.Notes, note)
 			r.captureClause = clause
@@ -1309,6 +1342,108 @@ func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (no
 		clause += " are part of an update not yet applied, so what is shown for them may describe their earlier text"
 	}
 	return note, clause, progress
+}
+
+// fileStateNotes is the one place an answer says that a file it rests on has
+// changed since what the answer shows was built from it. There are two such
+// states, each said once per file and in its own words:
+//
+//   - changed on disk since it was indexed, while the edit check could not
+//     catch up (answerFreshNote): the answer opens UNRELIABLE and names it;
+//   - indexed, but changed since the compiler index was built
+//     (proofPendingNote): a note says its relations below exact are not
+//     re-proven yet.
+//
+// A file in the first state is not also named in the second: what the
+// answer shows of it is older than either proof.
+func (s *Server) fileStateNotes(ctx context.Context, r *Response) {
+	root := s.deps.Config.RepoRoot
+	if root == "" || len(r.Items) == 0 || s.deps.Registry == nil {
+		return
+	}
+	seen := map[string]bool{}
+	var paths []string
+	for _, it := range r.Items {
+		if it.Path != "" && !seen[it.Path] {
+			seen[it.Path] = true
+			paths = append(paths, it.Path)
+		}
+	}
+	stale := s.answerFreshNote(ctx, r, root, paths)
+	if len(stale) > 0 {
+		kept := paths[:0:0]
+		for _, p := range paths {
+			if !stale[p] {
+				kept = append(kept, p)
+			}
+		}
+		paths = kept
+	}
+	s.proofPendingNote(ctx, r, root, paths)
+}
+
+// indexMayBeBehind reports whether this call's edit check left files the
+// agent may have changed unindexed: another process held the index, part of
+// the change is still being applied, the check failed, or a git operation
+// deferred it. A check that caught up needs no comparison of its own.
+func indexMayBeBehind(o RefreshOutcome) bool {
+	return o.Busy || o.Pending > 0 || o.Err != nil || o.HeldOp != ""
+}
+
+// answerFreshNote compares the answer's files with the working tree when the
+// edit check may not have caught up (checkAnswerFreshness), puts the files
+// that differ in the first line and returns them.
+func (s *Server) answerFreshNote(ctx context.Context, r *Response, root string, paths []string) map[string]bool {
+	o, ok := refreshFrom(ctx)
+	if !ok || !indexMayBeBehind(o) {
+		return nil
+	}
+	stamps, err := s.deps.Registry.FileStampsAmong(ctx, r.IndexRevision, paths)
+	if err != nil {
+		return nil
+	}
+	files := make([]answerFile, 0, len(stamps))
+	for _, p := range paths {
+		if st, ok := stamps[p]; ok && st.ContentHash != "" {
+			files = append(files, answerFile{Path: p, Hash: st.ContentHash})
+		}
+	}
+	fr := checkAnswerFreshness(ctx, root, files, answerFreshLimits{})
+	r.staleClause = fr.Clause()
+	if note := fr.Note(); note != "" {
+		r.Notes = append(r.Notes, note)
+	}
+	if len(fr.Stale) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(fr.Stale))
+	for _, p := range fr.Stale {
+		out[p] = true
+	}
+	return out
+}
+
+// proofPendingNote marks the files among paths whose compiler proof is
+// outdated (pipeline.ProofPending) and says so in a note.
+func (s *Server) proofPendingNote(ctx context.Context, r *Response, root string, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	pending, err := pipeline.ProofPending(ctx, s.deps.Registry, r.IndexRevision, root, paths)
+	if err != nil || len(pending) == 0 {
+		return
+	}
+	r.ProofPending = pending
+	shown := pending
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	list := strings.Join(shown, ", ")
+	if rest := len(pending) - len(shown); rest > 0 {
+		list += fmt.Sprintf(" and %d more", rest)
+	}
+	r.Notes = append(r.Notes, "The compiler proof of "+list+" is outdated (the file changed since the compiler index was built): "+
+		"relations of these files below exact are not re-proven until the next resolve.")
 }
 
 // projectArg is the optional argument every tool takes to name which of the

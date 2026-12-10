@@ -909,6 +909,9 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		if d.SkipReason == fs.SkipDataDump {
 			facts.File.ParseError = dataDumpError()
 		}
+		if d.SkipReason == fs.SkipLFSPointer {
+			facts.File.ParseError = lfsPointerError()
+		}
 		// A manifest the walk refused is the case the infra report must not
 		// swallow: it reads as "no manifests here" and it is not. Recorded as
 		// a problem so the index can say a deployment file exists and was not
@@ -1054,6 +1057,13 @@ func admissionWeight(size int64) int64 {
 func dataDumpError() string {
 	return model.FormatParseError(model.ParseReasonDataDump,
 		"data, not code (rows or an export); index.include_data_dumps: true in .graphlume.yml indexes it")
+}
+
+// lfsPointerError is the parse error a skipped Git LFS pointer is recorded
+// with, on the full and the incremental path alike.
+func lfsPointerError() string {
+	return model.FormatParseError(model.ParseReasonLFSPointer,
+		"Git LFS pointer, the real content is not in this checkout (run git lfs pull to fetch it)")
 }
 
 // applyCapture drops the families of rows index.capture leaves out, from a

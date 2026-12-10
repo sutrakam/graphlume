@@ -215,7 +215,8 @@ func callerFrame() (site, file string) {
 			strings.HasPrefix(fn, "runtime.") ||
 			strings.HasPrefix(fn, storePkg+"(*observed") || strings.HasPrefix(fn, storePkg+"(*observer)") ||
 			strings.HasPrefix(fn, storePkg+"(*pass") || strings.HasPrefix(fn, storePkg+"(*savepointTx)") ||
-			strings.HasPrefix(fn, storePkg+"callerSite") || writeEntry(fn)
+			strings.HasPrefix(fn, storePkg+"callerSite") || writeEntry(fn) ||
+			fn == storePkg+"(*DB).QueryContext" || fn == storePkg+"(*DB).QueryRowContext"
 		if !skip && fn != "" {
 			return shortFunc(fn), f.File
 		}

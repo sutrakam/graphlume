@@ -63,6 +63,10 @@ type DB struct {
 	// obs is the measurement connector's state; nil unless a GRAPHLUME_*
 	// measurement variable is set (observe.go).
 	obs *observer
+	// snapSlots bounds the snapshots held at once to one fewer than the
+	// reader pool's connections; nil when the pool has no connection to
+	// spare or the store has no separate writer (snapshot.go).
+	snapSlots chan struct{}
 	// guard is the WAL guard (walguard.go); nil without a separate writer.
 	guard *walGuard
 	// autocheckpointOff is set while SetWriterAutocheckpoint(0) is in force:
@@ -271,6 +275,9 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		}
 		makePrivate(path)
 		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs, hub: hub}
+		if maxConns > 1 {
+			d.snapSlots = make(chan struct{}, maxConns-1)
+		}
 		d.guard = startWALGuard(d)
 		writers.Store(db, w)
 		return d, nil
