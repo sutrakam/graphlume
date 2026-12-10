@@ -65,15 +65,74 @@ func reportTools() []string {
 	return []string{"policy", "arch", "deps", "licenses", "vulns", "sbom", "tour", "adr", "lessons", "events", "upkeep", "rundiff"}
 }
 
-// reportOut is the structured answer of a report tool: the command's own JSON,
-// untouched.
-type reportOut struct{ raw json.RawMessage }
+// DefaultMaxStructuredBytes is the largest structured result a report or
+// structure carries unless Deps.MaxStructuredBytes says otherwise.
+const DefaultMaxStructuredBytes = 256 << 10
+
+// structuredCap is the structured result bound in force.
+func (s *Server) structuredCap() int {
+	if n := s.deps.MaxStructuredBytes; n > 0 {
+		return n
+	}
+	return DefaultMaxStructuredBytes
+}
+
+// reportOut is the structured answer of a report tool, in the envelope every
+// answer has: the one-line summary, GraphLume's verdict on it, where it sits in
+// the whole (page), and the command's own JSON under "report", untouched. A
+// report over the structured cap is withheld and the answer says so.
+type reportOut struct {
+	summary string
+	verdict *Verdict
+	page    *Page
+	reason  string
+	raw     json.RawMessage
+}
+
+type reportDoc struct {
+	Summary         string          `json:"summary"`
+	Verdict         *Verdict        `json:"verdict"`
+	Page            *Page           `json:"page"`
+	Truncated       bool            `json:"truncated,omitempty"`
+	TruncatedReason string          `json:"truncated_reason,omitempty"`
+	Report          json.RawMessage `json:"report,omitempty"`
+}
 
 func (r *reportOut) MarshalJSON() ([]byte, error) {
-	if len(r.raw) == 0 {
-		return []byte("{}"), nil
+	env := reportDoc{Summary: r.summary, Verdict: r.verdict, Page: r.page,
+		Truncated: r.reason != "", TruncatedReason: r.reason}
+	if r.reason == "" {
+		env.Report = r.raw
+		if len(env.Report) == 0 {
+			env.Report = json.RawMessage("{}")
+		}
 	}
-	return r.raw, nil
+	return json.Marshal(env)
+}
+
+// reportAnswer wraps a command's JSON in the envelope. A report is one document,
+// so its page is one of one, or none of one when the cap withheld it.
+func (s *Server) reportAnswer(st indexState, summary string, raw json.RawMessage) *reportOut {
+	out := &reportOut{summary: st.lead + summary, raw: append(json.RawMessage(nil), raw...)}
+	v := &Verdict{Status: VerdictStrong, NextStep: "Nothing further: the structured result is the command's own report."}
+	if st.lead != "" {
+		v.Status = VerdictIncomplete
+		v.Signals = []string{"an update of the index is part way through"}
+		v.NextStep = "Ask again once the update has finished."
+	}
+	page := &Page{Limit: 1, Total: 1, Returned: 1}
+	if limit := s.structuredCap(); len(raw) > limit {
+		out.raw = nil
+		out.reason = fmt.Sprintf("the report is %d KiB, over the %d KiB limit on a structured result; its readable form is in the text, and the same command run on the command line prints it whole",
+			(len(raw)+1023)>>10, (limit+1023)>>10)
+		v.Status = VerdictIncomplete
+		v.Signals = append(v.Signals, "the structured copy was withheld")
+		v.NextStep = "Read the text, or narrow the report with its arguments."
+		page.Returned = 0
+	}
+	v.Edit = EditGateFor(v.Status)
+	out.verdict, out.page = v, page
+	return out
 }
 
 func (s *Server) registerReports(allowed map[string]bool) {
@@ -169,7 +228,7 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 	// The structured result stays the command's own JSON; what this server
 	// knows about the index travels in the text and in the result's meta.
 	st := s.indexStateFor(ctx, runID)
-	return st.result(line, runID, status, body), &reportOut{raw: append(json.RawMessage(nil), raw...)}, nil
+	return st.result(line, runID, status, body), s.reportAnswer(st, line, raw), nil
 }
 
 // indexState is what an answer built outside reply still owes the agent about
@@ -762,7 +821,7 @@ func (s *Server) reportADR(ctx context.Context, req *sdk.CallToolRequest, a adrA
 		runID, status, _ := s.currentRun(ctx)
 		st := s.indexStateFor(ctx, runID)
 		return st.result(fmt.Sprintf("No architecture decision record matches %q.", clipRunes(a.Query, 80)), runID, status, ""),
-			&reportOut{raw: json.RawMessage(`{"adrs":[]}`)}, nil
+			s.reportAnswer(st, "No architecture decision record matches the query.", json.RawMessage(`{"adrs":[]}`)), nil
 	}
 	return res, out, err
 }
@@ -900,7 +959,7 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 		summary = leadIncomplete + " — " + capClause + ". " + summary + " " + capNote
 	}
 	st := s.indexStateFor(ctx, runID)
-	return st.result(summary, runID, status, b.String()), &reportOut{raw: res}, nil
+	return st.result(summary, runID, status, b.String()), s.reportAnswer(st, summary, res), nil
 }
 
 // firstText is the text of a result's first text block.

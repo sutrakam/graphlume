@@ -282,3 +282,20 @@ func TestCleanFolderNormalisesPaths(t *testing.T) {
 		t.Error("a path above the root was accepted")
 	}
 }
+
+// TestStructureStructuredCapped: structure trims its folder and edge lists to
+// the structured cap and says it did.
+func TestStructureStructuredCapped(t *testing.T) {
+	full, _, _ := structureCall(t, newFullServer(t, seedFolders), map[string]any{"owners": false})
+	raw, _ := json.Marshal(full)
+	capped, text, isErr := structureCall(t, newFullServer(t, seedFolders, withStructuredCap(len(raw)-1)), map[string]any{"owners": false})
+	if isErr {
+		t.Fatalf("structure: %s", text)
+	}
+	if !capped.Truncated {
+		t.Error("Truncated = false under a cap smaller than the answer")
+	}
+	if len(capped.Edges)+len(capped.Folders) >= len(full.Edges)+len(full.Folders) {
+		t.Errorf("nothing was trimmed: %d+%d rows against %d+%d", len(capped.Folders), len(capped.Edges), len(full.Folders), len(full.Edges))
+	}
+}

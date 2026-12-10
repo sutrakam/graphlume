@@ -130,6 +130,12 @@ type Deps struct {
 	// registered. See reports.go.
 	Reports ReportRunner
 
+	// MaxStructuredBytes caps the structured result of a report or of
+	// structure. Zero means DefaultMaxStructuredBytes. A report over it is
+	// answered without its structured copy and says so; the text is bounded
+	// separately.
+	MaxStructuredBytes int
+
 	// Semantic answers semantic queries over the index's stored vectors with
 	// the model the user consented to, loaded by the CLI. Nil means semantic
 	// search is off: search defaults to lexical. No tool can set it, enable

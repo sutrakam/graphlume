@@ -352,7 +352,7 @@ func toolDescriptions() map[string]string {
 		"sbom": "Produce the CycloneDX software bill of materials of the dependencies the project declares, each " +
 			"with a package URL and the exact version its manifest or lockfile states, or a statement that no " +
 			"single version is known. Declared dependencies only: packages that only a lockfile names are not " +
-			"listed, and the document says so. The structured result is the whole document.",
+			"listed, and the document says so. The structured result holds the document under report, unless it is over 256 KiB, when it is left out and the answer says so.",
 
 		"events": "List the event bus topics the code publishes to or consumes from (Kafka, RabbitMQ, SQS, SNS, " +
 			"Pub/Sub, JMS), each with its producers and consumers: the function, file, line and confidence of every " +

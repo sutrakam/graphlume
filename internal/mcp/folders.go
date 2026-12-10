@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
@@ -108,6 +109,28 @@ type folderEdge struct {
 	High   int64  `json:"high"`
 	Medium int64  `json:"medium"`
 	Low    int64  `json:"low"`
+}
+
+// capStructure trims the structured answer to the structured cap: the weakest
+// relationships go first, then folders from the end of the list, and the answer
+// says it was cut.
+func (s *Server) capStructure(rep *folderReport) {
+	limit := s.structuredCap()
+	size := func() int {
+		b, _ := json.Marshal(rep)
+		return len(b)
+	}
+	if size() <= limit {
+		return
+	}
+	for size() > limit && len(rep.Edges) > 0 {
+		rep.Edges = rep.Edges[:len(rep.Edges)-1]
+	}
+	for size() > limit && len(rep.Folders) > 0 {
+		rep.Folders = rep.Folders[:len(rep.Folders)-1]
+	}
+	rep.Truncated = true
+	rep.Notes = append(rep.Notes, fmt.Sprintf("The structured answer was cut to fit %d KiB: edges and folders at the end of the lists are left out. Narrow it with path, depth or top.", (limit+1023)>>10))
 }
 
 // folderReport is the structured answer of structure.
@@ -398,6 +421,7 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 	rep.Provenance = rep.state.prov
 	rep.Notes = append(rep.Notes, rep.state.notes...)
 
+	s.capStructure(rep)
 	summary, body := renderStructure(rep, floor)
 	return rep.state.result(summary, rep.IndexRevision, status, body), rep, nil
 }
