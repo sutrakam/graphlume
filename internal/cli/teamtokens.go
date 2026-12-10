@@ -142,6 +142,9 @@ func (e *tokenEntry) describeScope() string {
 type tokenSet struct {
 	entries []tokenEntry
 	now     func() time.Time
+	// digest is the SHA-256 (hex) of the file as read, for the audit log's
+	// config_change line; never the content.
+	digest string
 }
 
 // lookup returns the entry a presented token belongs to, or nil.
@@ -205,7 +208,8 @@ func loadTokensFile(path string) (ts *tokenSet, warnings []string, err error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("tokens file %s: %w", path, err)
 	}
-	ts = &tokenSet{entries: entries, now: time.Now}
+	sum := sha256.Sum256(data)
+	ts = &tokenSet{entries: entries, now: time.Now, digest: hex.EncodeToString(sum[:])}
 
 	if w := tokensFileModeWarning(path, fi.Mode()); w != "" {
 		warnings = append(warnings, w)

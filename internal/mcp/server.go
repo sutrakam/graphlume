@@ -517,6 +517,9 @@ func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
 
 // Tools lists the registered tool names. For `graphlume serve --list-tools` and
 // for tests asserting a profile's surface.
+// Audit is the server's audit log, nil when none is kept.
+func (s *Server) Audit() *AuditLog { return s.deps.Audit }
+
 func (s *Server) Tools() []string { return append([]string(nil), s.tools...) }
 
 // Run serves until the context is cancelled or the transport closes.
