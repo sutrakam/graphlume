@@ -48,6 +48,14 @@ type agentServerOptions struct {
 	// NoAudit keeps this server from opening an audit log: the caller records
 	// its calls itself (the portal hub, which audits at its own door).
 	NoAudit bool
+	// Audit, when set, is the audit log this server records into, opened
+	// and closed by the caller: serve --all opens one for every repository's
+	// servers, so N repositories and M token scopes do not each hold a
+	// writer and their own network sinks. It wins over AuditPath.
+	Audit *devmcp.AuditLog
+	// RepoID is the id the repository is served under (serve --all); see
+	// mcp.Deps.RepoID.
+	RepoID string
 	// AuditGate receives the audit log's readiness check when the server
 	// opens it under audit.compliance; `serve` hands it to the HTTP handler.
 	AuditGate *auditGate
@@ -207,7 +215,11 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 	// lessons) are the commands of those names, run in this process.
 	deps.Reports = newReportRunner(cfg.RepoRoot)
 
-	if !opts.NoAudit {
+	deps.RepoID = opts.RepoID
+	switch {
+	case opts.Audit != nil:
+		deps.Audit = opts.Audit
+	case !opts.NoAudit:
 		log, closeAudit, err := openAuditLog(g, cfg, opts.AuditPath, opts.AuditGate)
 		if err != nil {
 			cleanup()

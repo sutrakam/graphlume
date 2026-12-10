@@ -382,8 +382,21 @@ func newHTTPHandlerBase(srv *sdk.Server, api http.Handler, opts httpServeOptions
 		case path == metricsPath:
 			// Operator metrics: behind the same token as everything else,
 			// because repo ids and token names are not for anonymous eyes.
+			// With a tokens file, only an admin token that reaches every
+			// repository and every path: the labels name every token and
+			// every served repository, which a narrower token may not learn.
 			if team != nil {
-				_, who := team.authenticate(r)
+				var who *teamPrincipal
+				r, who = team.authenticate(r)
+				if ok, wait := team.admit(r, who); !ok {
+					w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(wait)))
+					http.Error(w, "too many requests", http.StatusTooManyRequests)
+					return
+				}
+				if who != nil && !who.entry.seesEverything() {
+					http.Error(w, "forbidden: /metrics needs an admin token with no repos or paths", http.StatusForbidden)
+					return
+				}
 				authorized = who != nil
 			} else {
 				authorized = bearerOK()

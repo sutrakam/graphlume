@@ -138,6 +138,13 @@ type tokenEntry struct {
 	Paths []string
 }
 
+// seesEverything reports whether the token is an admin's that no repos or
+// paths narrow: the one kind that may read what names every token and
+// repository (/metrics).
+func (e *tokenEntry) seesEverything() bool {
+	return e != nil && e.Role == roleAdmin && len(e.Repos) == 0 && len(e.Paths) == 0
+}
+
 // seesRepo reports whether the token reaches the repository id. A repository
 // it does not reach is answered as one that does not exist.
 func (e *tokenEntry) seesRepo(id string) bool {

@@ -7,9 +7,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
@@ -24,6 +29,13 @@ import (
 // the tokens by name.
 func scopedAllFixture(t *testing.T, lines ...tokenLine) (string, map[string]string) {
 	t.Helper()
+	return scopedAllFixtureAudit(t, "", lines...)
+}
+
+// scopedAllFixtureAudit is scopedAllFixture with the server's one audit log
+// at auditPath, opened as serveAll opens it; empty, no log.
+func scopedAllFixtureAudit(t *testing.T, auditPath string, lines ...tokenLine) (string, map[string]string) {
+	t.Helper()
 	a, b := twoProjects(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -32,7 +44,14 @@ func scopedAllFixture(t *testing.T, lines ...tokenLine) (string, map[string]stri
 		{ID: "beta", Root: b, DBPath: projectIndexPath(b)},
 		{ID: "alpha", Root: a, DBPath: projectIndexPath(a)},
 	}
-	rs, err := newRepoServer(ctx, g, agentServerOptions{Profile: config.MCPFull}, repos, multirepo.RuntimePoolConfig{}, false)
+	opts := agentServerOptions{Profile: config.MCPFull, AuditPath: auditPath}
+	var httpOpts httpServeOptions
+	closeAudit, err := openServeAllAudit(g, &opts, &httpOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeAudit)
+	rs, err := newRepoServer(ctx, g, opts, repos, multirepo.RuntimePoolConfig{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +77,8 @@ func scopedAllFixture(t *testing.T, lines ...tokenLine) (string, map[string]stri
 		t.Fatalf("build team access: %v", err)
 	}
 	t.Cleanup(closeTeam)
-	h := newHTTPHandler(nil, nil, httpServeOptions{Team: team, Repos: rs}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	httpOpts.Team, httpOpts.Repos = team, rs
+	h := newHTTPHandler(nil, nil, httpOpts, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
 	return ts.URL, tokens
@@ -383,5 +403,69 @@ func TestTokenPathScopeLeaksNoOtherFile(t *testing.T) {
 	}
 	if p := env.Result.Page; p == nil || !p.TotalWithheld || p.Total != 0 {
 		t.Errorf("callers under a path scope: page %+v, want the total withheld\n%s", p, got)
+	}
+}
+
+// /metrics names every token and every repository: a token narrowed by role,
+// repos or paths may not read it, and an unscoped admin token may.
+func TestServeAllMetricsNeedAnUnscopedAdmin(t *testing.T) {
+	base, tok := scopedAllFixture(t,
+		tokenLine{Name: "every", Profile: "full"},
+		tokenLine{Name: "boss", Profile: "full", Role: roleAdmin},
+		tokenLine{Name: "alphaboss", Profile: "full", Role: roleAdmin, Repos: []string{"alpha"}},
+		tokenLine{Name: "svcboss", Profile: "full", Role: roleAdmin, Paths: []string{"svc/**"}},
+	)
+	for name, want := range map[string]int{"every": http.StatusForbidden, "alphaboss": http.StatusForbidden, "svcboss": http.StatusForbidden, "boss": http.StatusOK} {
+		if code, body := restDo(t, http.MethodGet, base+metricsPath, "", bearerOf(tok[name])); code != want {
+			t.Errorf("%s: /metrics = %d, want %d\n%s", name, code, want, body)
+		}
+	}
+	if code, _ := restDo(t, http.MethodGet, base+metricsPath, "", nil); code != http.StatusUnauthorized {
+		t.Errorf("no token: /metrics = %d, want 401", code)
+	}
+}
+
+// Under serve --all with a tokens file, a protocol call is recorded as on the
+// one-project shared server: the token's name and the caller's address, and
+// the repository by its served id; every repository's servers write the one
+// log.
+func TestServeAllAuditNamesTheTokenAndRepo(t *testing.T) {
+	audit := filepath.Join(t.TempDir(), "audit.jsonl")
+	base, tok := scopedAllFixtureAudit(t, audit, tokenLine{Name: "every", Profile: "full"})
+	for _, id := range []string{"alpha", "beta"} {
+		cs, err := connect(t, base+"/r/"+id+"/mcp", bearerOf(tok["every"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "overview", Arguments: map[string]any{}}); err != nil {
+			t.Fatal(err)
+		}
+		_ = cs.Close()
+	}
+	var raw []byte
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		raw, _ = os.ReadFile(audit)
+		if strings.Count(string(raw), "\n") >= 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var ev struct {
+			Transport  string `json:"transport"`
+			TokenName  string `json:"token_name"`
+			Repo       string `json:"repo"`
+			RemoteAddr string `json:"remote_addr"`
+		}
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatalf("audit line is not JSON: %q", line)
+		}
+		got = append(got, ev.Transport+" "+ev.TokenName+" "+ev.Repo+" "+ev.RemoteAddr)
+	}
+	slices.Sort(got)
+	want := []string{"mcp every alpha 127.0.0.1", "mcp every beta 127.0.0.1"}
+	if !slices.Equal(got, want) {
+		t.Errorf("audit lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

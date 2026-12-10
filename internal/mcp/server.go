@@ -99,6 +99,12 @@ type Deps struct {
 	// current project only.
 	ListAllProjects bool
 
+	// RepoID is the id this repository is served under on a server of
+	// several (serve --all: /r/<id>, the `project` argument). Audit lines and
+	// metrics name the repository by it; empty, they use the base name of
+	// the root.
+	RepoID string
+
 	// PathScope, when not empty, narrows every answer to the files these
 	// '/'-separated globs match: a shared server's token scoped by paths.
 	// See pathscope.go.
@@ -752,6 +758,9 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 		s.declared[t.Name] = names
 	}
 	if allowed != nil && !allowed[t.Name] {
+		return
+	}
+	if len(s.deps.PathScope) > 0 && wholeRepositoryTool(t.Name) {
 		return
 	}
 	registered := inputArgNames[In]()

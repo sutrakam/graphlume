@@ -134,7 +134,7 @@ The same listener serves the tools as plain HTTP at `/api/v1`.
 | `POST /api/v1/tools/{name}` | Calls it. The body is the JSON arguments object |
 | `GET /api/v1/openapi.json` | The same surface as an OpenAPI 3.1 document |
 | `GET /healthz` | `{"status":"ok"}`. No token needed; reveals nothing else |
-| `GET /metrics` | Prometheus text: calls, errors and latency per repo, tool and token name, and watcher updates and lag. Needs a token |
+| `GET /metrics` | Prometheus text: calls, errors and latency per repo, tool and token name, and watcher updates and lag. Needs a token; with a tokens file, an `admin` token with no `repos` or `paths` |
 
 Call a tool:
 

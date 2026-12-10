@@ -91,6 +91,40 @@ type repoServer struct {
 	// scopes maps a scope id (scopeID) to the token entry it was made from,
 	// for build, which is handed only the pool key.
 	scopes sync.Map
+
+	// syncFailed holds, by repository id, the error of a repository's most
+	// recent sync when it failed; a sync that succeeds removes it. The
+	// readiness probe reads it.
+	syncFailed sync.Map
+}
+
+// ready is the readiness probe of a server of several repositories: ready
+// while at least one served repository has a finished index and no
+// repository's most recent sync failed. The time is the oldest of the served
+// indexes, so the age the probe reports is that of the stalest answer.
+func (s *repoServer) ready(ctx context.Context) (time.Time, error) {
+	var failed error
+	s.syncFailed.Range(func(k, v any) bool {
+		failed = fmt.Errorf("repository %s: last sync failed: %v", k, v)
+		return false
+	})
+	if failed != nil {
+		return time.Time{}, failed
+	}
+	var oldest time.Time
+	for _, r := range s.repos {
+		at, err := indexFreshness(r.DBPath)(ctx)
+		if err != nil {
+			continue
+		}
+		if oldest.IsZero() || at.Before(oldest) {
+			oldest = at
+		}
+	}
+	if oldest.IsZero() {
+		return time.Time{}, errors.New("no served repository has a finished index")
+	}
+	return oldest, nil
 }
 
 // scopeOf is the token entry of the request, or nil for the one bearer token
@@ -233,6 +267,7 @@ func (s *repoServer) build(_ context.Context, key string) (*multirepo.Runtime, e
 	g.Project, g.cfg, g.dbOverride = repo.Root, cfg, repo.DBPath
 
 	opts := s.opts
+	opts.RepoID = id
 	view := &rootsView{}
 	view.set(func() []devmcp.RootInfo { return s.rootInfos(id, scope) })
 	opts.RootsView, opts.SharedEstate = view, s.estate
@@ -273,17 +308,24 @@ func (s *repoServer) build(_ context.Context, key string) (*multirepo.Runtime, e
 		stop()
 		return nil, err
 	}
+	var mcpHandler http.Handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv.SDK() }, &sdk.StreamableHTTPOptions{
+		Logger:                       s.logger,
+		Stateless:                    s.stateless,
+		SessionTimeout:               30 * time.Minute,
+		PropagateRequestCancellation: true,
+		// newHTTPHandler checked Host and Origin before this runs.
+		DisableLocalhostProtection: true,
+	})
+	if scope != nil {
+		// As on the one-project shared server: the session is bound to the
+		// token that opened it, and the token's name and the caller's
+		// address reach the audit line and the metrics.
+		mcpHandler = bindTeamSessions(mcpHandler)
+	}
 	rt := &repoRuntime{
 		inv: inv,
 		api: restapi.Handler(inv, restapi.Info{Project: id, Version: Version, Profile: string(profile), Log: s.logger}),
-		mcp: sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv.SDK() }, &sdk.StreamableHTTPOptions{
-			Logger:                       s.logger,
-			Stateless:                    s.stateless,
-			SessionTimeout:               30 * time.Minute,
-			PropagateRequestCancellation: true,
-			// newHTTPHandler checked Host and Origin before this runs.
-			DisableLocalhostProtection: true,
-		}),
+		mcp: mcpHandler,
 	}
 	return &multirepo.Runtime{
 		Value: rt,
@@ -494,15 +536,21 @@ func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts 
 	if err != nil {
 		return err
 	}
+	closeAudit, err := openServeAllAudit(g, &opts, &httpOpts)
+	if err != nil {
+		return err
+	}
+	defer closeAudit()
 	rs, err := newRepoServer(ctx, g, opts, repos, multirepo.DefaultRuntimePoolConfig(), httpOpts.Stateless)
 	if err != nil {
 		return err
 	}
 	defer rs.Close()
+	httpOpts.Ready = rs.ready
 
 	var tokenFrom string
 	if tokensFile != "" {
-		team, stop, err := serveAllTeam(ctx, g, tokensFile, httpOpts.Addr, out)
+		team, stop, err := serveAllTeam(ctx, g, tokensFile, httpOpts.Addr, opts.Audit, out)
 		if err != nil {
 			return err
 		}
@@ -554,10 +602,44 @@ func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts 
 	return serveHTTP(ctx, nil, nil, httpOpts, g.Log(), out, tokenFrom)
 }
 
+// openServeAllAudit opens the one audit log every repository's tool servers
+// record into, and hands its readiness check to the HTTP handler: under
+// audit.compliance the server answers 503 while the log cannot be written,
+// as the server of one project does. One log, not one per repository and
+// token scope, so a server of many repositories holds one writer and one
+// connection to each network sink, and an eviction from the runtime pool
+// does not reopen them. A relative --audit-log is taken from the directory
+// serve was started in, as no one repository's root is the server's.
+func openServeAllAudit(g *Global, opts *agentServerOptions, httpOpts *httpServeOptions) (func(), error) {
+	gate := &auditGate{}
+	cfg := g.Config()
+	path := opts.AuditPath
+	if path == "" {
+		path = strings.TrimSpace(os.Getenv(auditLogEnv))
+	}
+	if path != "" && !filepath.IsAbs(path) {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		path = abs
+	}
+	log, closeAudit, err := openAuditLog(g, cfg, path, gate)
+	if err != nil {
+		return nil, err
+	}
+	opts.Audit, opts.NoAudit = log, log == nil
+	httpOpts.AuditReady = gate.Ready
+	if closeAudit == nil {
+		closeAudit = func() {}
+	}
+	return closeAudit, nil
+}
+
 // serveAllTeam reads the tokens file of a server of several repositories and
 // keeps it current, as serveTeam does for one project. Each token's repos
 // decide which repositories it sees; the repository server builds its tools.
-func serveAllTeam(ctx context.Context, g *Global, tokensFile, addr string, errOut io.Writer) (*teamAccess, func(), error) {
+func serveAllTeam(ctx context.Context, g *Global, tokensFile, addr string, audit *devmcp.AuditLog, errOut io.Writer) (*teamAccess, func(), error) {
 	tokens, warnings, err := loadTokensFile(tokensFile)
 	if err != nil {
 		return nil, nil, err
@@ -578,7 +660,7 @@ func serveAllTeam(ctx context.Context, g *Global, tokensFile, addr string, errOu
 	}
 	reload := make(chan os.Signal, 1)
 	notifyReload(reload)
-	go reloadTokensOn(ctx, reload, g, team, nil, tokensFile, info)
+	go reloadTokensOn(ctx, reload, g, team, nil, audit, tokensFile, info)
 	return team, func() {
 		signal.Stop(reload)
 		closeTeam()

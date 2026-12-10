@@ -123,8 +123,11 @@ instead of one project, or with --repos FILE the repositories that file lists
 /r/<id>/mcp and /r/<id>/api/v1 and is opened on its first request; /repos
 lists the ids. Every tool takes an optional project argument naming another
 served repository, and the estate tool (full profile) answers across all of
-them. Only the bearer token is accepted; it comes from GRAPHLUME_MCP_TOKEN or
-is generated into ~/.graphlume/serve-all-token.
+them. Only an Authorization bearer header is accepted. Without
+--tokens-file the one token comes from GRAPHLUME_MCP_TOKEN or is generated
+into ~/.graphlume/serve-all-token; with it, each named token's repos decide
+which repositories it sees and its paths narrow every answer. /metrics needs
+an admin token with no repos or paths.
 
     graphlume serve --http 127.0.0.1:7788 --all --profile full
 

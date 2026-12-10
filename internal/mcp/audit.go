@@ -70,10 +70,16 @@ type AuditEvent struct {
 	// token is never recorded and neither is its hash, because a log holding
 	// either would be a second place to take a credential from.
 	TokenName string `json:"token_name,omitempty"`
-	// Repo is the base name of the repository this server answers for, so a
-	// log shared by several servers says which one was asked. The path is not
-	// recorded: it names the user's directories.
+	// Repo is the repository this server answers for, so a log shared by
+	// several servers says which one was asked: the id it is served under
+	// (serve --all: the /r/<id> and `project` value), else the base name of
+	// its root. The path is not recorded: it names the user's directories.
 	Repo string `json:"repo,omitempty"`
+	// RoutedTo is the served repository that answered, when the call named
+	// another one with `project`. That repository records the call too, as
+	// an in-process call; this line is the one with the caller's session,
+	// token and network facts.
+	RoutedTo string `json:"routed_to,omitempty"`
 	// RemoteAddr is the peer address of an HTTP call, host only, as the HTTP
 	// guard saw it. UserAgent is the User-Agent header, cut and made printable.
 	// Both are the caller's network facts, not an identity.
@@ -505,6 +511,19 @@ func (a *AuditLog) Record(ev AuditEvent) {
 	_, _ = a.w.Write(append(line, '\n'))
 }
 
+// repoName is the repository this server answers for, in audit lines and
+// metrics: the id it is served under, else the base name of its root, else
+// empty.
+func (s *Server) repoName() string {
+	if s.deps.RepoID != "" {
+		return s.deps.RepoID
+	}
+	if s.deps.Config.RepoRoot == "" {
+		return ""
+	}
+	return filepath.Base(s.deps.Config.RepoRoot)
+}
+
 // auditEvent builds the record of one measured call. The measuring is done
 // once, in usageMiddleware, and shared with the session counters.
 func (s *Server) auditEvent(call *sdk.CallToolRequest, m callMeasure, scratch *callScratch) AuditEvent {
@@ -522,10 +541,7 @@ func (s *Server) auditEvent(call *sdk.CallToolRequest, m callMeasure, scratch *c
 	if scratch != nil {
 		ev.CitedFiles, ev.CitedFileBytes = scratch.citedFiles, scratch.citedFileBytes
 	}
-	ev.Repo = filepath.Base(s.deps.Config.RepoRoot)
-	if s.deps.Config.RepoRoot == "" {
-		ev.Repo = ""
-	}
+	ev.Repo = s.repoName()
 	ev.RemoteAddr, ev.UserAgent = remoteFacts(call)
 	id := s.identify(call)
 	ev.Session, ev.Client, ev.Trace, ev.sessionHeader = id.session, id.client, id.trace, id.header

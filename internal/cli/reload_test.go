@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -56,7 +57,7 @@ func TestReloadReadsTheTokensFileAgain(t *testing.T) {
 	ch := make(chan os.Signal, 1)
 	notifyReload(ch)
 	defer signal.Stop(ch)
-	go reloadTokensOn(ctx, ch, g, team, base, path, info)
+	go reloadTokensOn(ctx, ch, g, team, base, nil, path, info)
 
 	accepts := func(tok string) bool {
 		r := httptest.NewRequest("GET", "/", nil)
@@ -139,7 +140,7 @@ func TestConfigReloadAudited(t *testing.T) {
 	ch := make(chan os.Signal, 1)
 	notifyReload(ch)
 	defer signal.Stop(ch)
-	go reloadTokensOn(ctx, ch, g, team, base, path, info)
+	go reloadTokensOn(ctx, ch, g, team, base, nil, path, info)
 
 	newRaw := []byte(entryLine(t, "new", newTok, "minimal", "") + "\n")
 	if err := os.WriteFile(path, newRaw, 0o600); err != nil {
@@ -174,6 +175,47 @@ func TestConfigReloadAudited(t *testing.T) {
 	for _, secret := range []string{oldTok, newTok, string(newRaw)} {
 		if strings.Contains(line, strings.TrimSpace(secret)) {
 			t.Errorf("the config_change line contains file content or a token: %s", line)
+		}
+	}
+}
+
+// TestConfigReloadAuditedWithoutABaseServer: serve --all has no base tool
+// server; its own audit log still gets the config_change line of a reloaded
+// tokens file.
+func TestConfigReloadAuditedWithoutABaseServer(t *testing.T) {
+	g := &Global{Quiet: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	path := writeTokensFile(t, 0o600, entryLine(t, "old", mustToken(t), "minimal", ""))
+	tokens, _, err := loadTokensFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := restapi.Info{Version: "test"}
+	team, closeTeam, err := buildTeamAccess(ctx, nil, tokens, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeTeam()
+	var buf bytes.Buffer
+	lw := &lockedWriter{w: &buf}
+	audit := devmcp.NewAuditLog(lw)
+	ch := make(chan os.Signal, 1)
+	go reloadTokensOn(ctx, ch, g, team, nil, audit, path, info)
+
+	if err := os.WriteFile(path, []byte(entryLine(t, "new", mustToken(t), "minimal", "")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ch <- os.Interrupt
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		lw.mu.Lock()
+		got := buf.String()
+		lw.mu.Unlock()
+		if strings.Contains(got, `"event":"config_change"`) && strings.Contains(got, `"what":"tokens_file"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no config_change line after the reload: %q", got)
 		}
 	}
 }

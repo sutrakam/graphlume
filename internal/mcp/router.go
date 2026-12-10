@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -60,14 +61,45 @@ func (s *Server) RouteRepos(r RepoRouter) {
 					"Pass one of them as project, or omit project to ask "+r.Self+".")
 				return res, err
 			}
+			start := s.now()
 			out, err := r.Call(ctx, want, call.Params.Name, withoutProject(call.Params.Arguments))
 			if err != nil {
 				res, _, ferr := failFrom(err, "repository %s could not answer %s: %v", want, call.Params.Name, err)
+				s.recordRouted(call, want, start, res)
 				return res, ferr
 			}
-			return routedResult(out), nil
+			res := routedResult(out)
+			s.recordRouted(call, want, start, res)
+			return res, nil
 		}
 	})
+}
+
+// recordRouted writes the audit line of a call this server passed to the
+// served repository to. The middleware that records calls sits inside the
+// router and never sees a routed one; the repository that answered records
+// it as an in-process call, without the session, token or network facts that
+// only this server has.
+func (s *Server) recordRouted(call *sdk.CallToolRequest, to string, start time.Time, res *sdk.CallToolResult) {
+	log := s.deps.Audit
+	if log == nil {
+		return
+	}
+	m := callMeasure{tool: call.Params.Name, outcome: outcomeOK, elapsed: s.now().Sub(start), started: start}
+	if res != nil {
+		if res.IsError {
+			m.outcome = outcomeToolError
+		}
+		for _, c := range res.Content {
+			if t, ok := c.(*sdk.TextContent); ok {
+				m.resultBytes += int64(len(t.Text))
+			}
+		}
+		m.structuredBytes = structuredSize(res.StructuredContent)
+	}
+	ev := s.auditEvent(call, m, nil)
+	ev.RoutedTo = to
+	log.Record(ev)
 }
 
 // routedResult carries another served repository's answer through

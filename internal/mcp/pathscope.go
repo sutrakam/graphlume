@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
@@ -24,6 +25,15 @@ import (
 // the why of a row) is read for file paths too, whether or not a row was
 // dropped: one that names a file outside the paths is withheld or replaced.
 // The check is by shape (textInScope), so it errs toward withholding.
+
+// wholeRepositoryTool reports whether the tool named builds its answer in its
+// own frame (indexState.result) rather than through respond: structure, its
+// rollup and the reports. narrowToPaths never sees those answers, and their
+// counts, ranks and file names cover the whole repository, so a server
+// narrowed to paths does not offer them at all.
+func wholeRepositoryTool(name string) bool {
+	return name == "structure" || slices.Contains(reportTools(), name)
+}
 
 // inPathScope reports whether the repository-relative path p is one the
 // globs allow. An empty p is not a file and is kept.

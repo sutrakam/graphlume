@@ -100,6 +100,9 @@ func (s *Server) ScopedAs(profile config.MCPProfile, tools []string, perms Permi
 		return nil, err
 	}
 	for _, name := range tools {
+		if len(deps.PathScope) > 0 && wholeRepositoryTool(name) {
+			return nil, fmt.Errorf("mcp: tool %q answers about the whole repository and is not served to a token narrowed to paths", name)
+		}
 		if !scoped.hasTool(name) {
 			return nil, fmt.Errorf("mcp: no tool named %q on the %q profile", name, profile)
 		}

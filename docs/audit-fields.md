@@ -40,7 +40,7 @@ from `outcome`. Every field is also an attribute named `graphlume.<field>`
 `audit.compliance: true` in the user config makes two promises. The log keeps
 rotated files at least 365 days: `audit.retention_days` below 365 is refused
 when the config is read (0, which keeps them all, is accepted). And `serve
---http` fails closed: while the log cannot be written, every request except
+--http` (with `--all` too) and the portal hub fail closed: while the log cannot be written, every request except
 `/healthz` is answered 503 with `Retry-After`, so no answer goes out without
 its record.
 
@@ -69,6 +69,12 @@ For ECS use `event.category` `["database"]`, `event.kind`
 `event` and `event.type` `["access"]`. For OCSF the class is API Activity
 (`class_uid` 6003) with `activity_id` 99 (other) for a tool call.
 
-Fields not listed (for example `repo`, `remote_addr`, `user_agent` and
-`subject`, once a server records them) keep their own names under `labels.` in
+`repo` is the id a repository is served under on `serve --all` (the `/r/<id>`
+and `project` value), else the base name of its root. A call that names
+another served repository with `project` is recorded twice: by the server it
+arrived on, with its session, token and address and `routed_to` naming the
+repository that answered, and by that repository, as an in-process call.
+
+Fields not listed (for example `repo`, `routed_to`, `remote_addr`,
+`user_agent` and `subject`, once a server records them) keep their own names under `labels.` in
 ECS and `unmapped.` in OCSF until a mapping is agreed.

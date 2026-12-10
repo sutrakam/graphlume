@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	gosync "sync"
 	"sync/atomic"
 	"testing"
@@ -150,5 +151,50 @@ func TestWebhookHMACRequired(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("GET: status %d; want 405", w.Code)
+	}
+}
+
+// TestWebhookDeliveryIsSyncedOnce: a signed push carries a delivery id; the
+// same delivery seen again, at its own repository or at any other, starts
+// no sync, so a captured push cannot be replayed into fetch-and-rebuild
+// cycles.
+func TestWebhookDeliveryIsSyncedOnce(t *testing.T) {
+	const secret = "s3cret"
+	var got []string
+	h, err := NewWebhook(secret, func(repo string) bool {
+		got = append(got, repo)
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"ref":"refs/heads/main"}`)
+	post := func(path, delivery string) int {
+		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+		r.Header.Set(HeaderHubSignature, sign(secret, body))
+		r.Header.Set(HeaderHubDelivery, delivery)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := post(HookPrefix+"a", "d-1"); code != http.StatusAccepted {
+		t.Fatalf("first delivery: status %d; want 202", code)
+	}
+	for _, path := range []string{HookPrefix + "a", HookPrefix + "b"} {
+		if code := post(path, "d-1"); code != http.StatusOK {
+			t.Errorf("replay to %s: status %d; want 200 without a sync", path, code)
+		}
+	}
+	// The delivery id is not signed: the same body under a new id is the
+	// same push.
+	if code := post(HookPrefix+"b", "d-2"); code != http.StatusOK {
+		t.Errorf("replay under a new delivery id: status %d; want 200 without a sync", code)
+	}
+	body = []byte(`{"ref":"refs/heads/main","after":"b2"}`)
+	if code := post(HookPrefix+"b", "d-3"); code != http.StatusAccepted {
+		t.Errorf("a new push: status %d; want 202", code)
+	}
+	if strings.Join(got, ",") != "a,b" {
+		t.Errorf("syncs triggered: %v; want a,b", got)
 	}
 }

@@ -121,7 +121,10 @@ var openFileLimit = func() uint64 {
 // watchTarget is a registered repository `watch --all` may watch.
 type watchTarget struct {
 	root, name, policy string
-	used               time.Time
+	// id is the registry id, the repo label of the watcher's metrics, as
+	// serve --all labels the same repository's calls.
+	id   string
+	used time.Time
 }
 
 // watchTargets lists the registered repositories to watch, most recently
@@ -137,7 +140,7 @@ func watchTargets(reg *multirepo.GlobalRegistry, max int) []watchTarget {
 		if _, err := os.Stat(projectIndexPath(p.RootPath)); err != nil {
 			continue
 		}
-		t := watchTarget{root: p.RootPath, name: p.Name, policy: p.WatchPolicy}
+		t := watchTarget{root: p.RootPath, name: p.Name, policy: p.WatchPolicy, id: p.ID}
 		if t.name == "" {
 			t.name = p.ID
 		}
@@ -242,7 +245,7 @@ func watchAll(ctx stdctx.Context, g *Global, debounce time.Duration, max int, de
 			defer close(r.done)
 			began := time.Now()
 			w := &prefixWriter{prefix: "[" + t.name + "] ", w: sink}
-			opts := watchOpts{idle: watchAllIdle}
+			opts := watchOpts{idle: watchAllIdle, repo: t.id}
 			if debugMem {
 				opts.memLine = func(before, after uint64) {
 					_, _ = fmt.Fprintf(w, "idle: released writer and caches, heap %d MB -> %d MB\n", before>>20, after>>20)

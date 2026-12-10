@@ -168,6 +168,13 @@ func (t *teamAccess) serverFor(r *http.Request) *sdk.Server {
 // attached and ignores the token string, so there is exactly one place a
 // token is checked.
 func (t *teamAccess) bindSessions(next http.Handler) http.Handler {
+	return bindTeamSessions(next)
+}
+
+// bindTeamSessions is bindSessions for a handler that is not the team's own:
+// serve --all's per-repository MCP endpoints, whose requests authenticate
+// already put the principal on.
+func bindTeamSessions(next http.Handler) http.Handler {
 	verifier := func(ctx context.Context, _ string, r *http.Request) (*auth.TokenInfo, error) {
 		p := teamPrincipalFrom(ctx)
 		if p == nil {
@@ -303,7 +310,7 @@ func serveTeam(ctx context.Context, cmd *cobra.Command, g *Global, base *devmcp.
 	reload := make(chan os.Signal, 1)
 	notifyReload(reload)
 	defer signal.Stop(reload)
-	go reloadTokensOn(ctx, reload, g, team, base, tokensFile, info)
+	go reloadTokensOn(ctx, reload, g, team, base, nil, tokensFile, info)
 
 	g.Log().Info("serving a shared index over HTTP", "project", cfg.ProjectName, "tokens", len(tokens.entries))
 	opts.Team = team
@@ -336,7 +343,13 @@ func stampTokenFile(path string) tokenFileStamp {
 // removed and expired ones are refused on their next request. A file that no
 // longer parses, or a token whose scope cannot be built, leaves the tokens as
 // they were and says why in the log.
-func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *teamAccess, base *devmcp.Server, path string, info restapi.Info) {
+//
+// audit receives the config_change line of a file whose tokens changed; nil
+// takes base's log. serve --all has no base server and passes its own log.
+func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *teamAccess, base *devmcp.Server, audit *devmcp.AuditLog, path string, info restapi.Info) {
+	if audit == nil && base != nil {
+		audit = base.Audit()
+	}
 	seen := stampTokenFile(path)
 	tick := time.NewTicker(tokenPollInterval)
 	defer tick.Stop()
@@ -368,8 +381,8 @@ func reloadTokensOn(ctx context.Context, ch <-chan os.Signal, g *Global, team *t
 		for _, w := range warnings {
 			g.Log().Warn("reload: " + w)
 		}
-		if tokens.digest != oldDigest && base != nil {
-			base.Audit().RecordConfigChange("tokens_file", oldDigest, tokens.digest)
+		if tokens.digest != oldDigest {
+			audit.RecordConfigChange("tokens_file", oldDigest, tokens.digest)
 		}
 		g.Log().Info("reload: tokens file read again", "file", path, "tokens", len(tokens.entries))
 	}

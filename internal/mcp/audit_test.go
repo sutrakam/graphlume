@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 )
 
 // auditCanaries are argument values no audit log may contain: what someone was
@@ -429,5 +432,52 @@ func TestAuditLineHasRepoAndAddr(t *testing.T) {
 	}
 	if _, ok := got["subject"]; ok {
 		t.Errorf("subject written before SSO exists: %s", buf.String())
+	}
+}
+
+// TestAuditAndMetricsNameTheServedRepoID: a server that knows the id it is
+// served under (serve --all) records that id, not the folder's base name, in
+// both the audit line and the metrics, so two repositories with the same
+// folder name do not merge and the ids match /r/<id> and `project`.
+func TestAuditAndMetricsNameTheServedRepoID(t *testing.T) {
+	var buf bytes.Buffer
+	fs := newFullServer(t, seedPaymentGraph, withRepoRoot(filepath.Join(t.TempDir(), "payments")), func(d *Deps) {
+		d.RepoID = "team-payments"
+		d.Audit = NewAuditLog(&buf)
+	})
+	callTool(t, fs.sess, "search", map[string]any{"query": "Save"})
+	if !strings.Contains(buf.String(), `"repo":"team-payments"`) {
+		t.Errorf("audit line does not name the served id:\n%s", buf.String())
+	}
+	rec := httptest.NewRecorder()
+	observe.Serve().Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(rec.Body.String(), `repo="team-payments"`) {
+		t.Errorf("metrics do not name the served id:\n%s", rec.Body.String())
+	}
+}
+
+// TestRoutedCallIsRecordedWhereItArrived: a call that names another served
+// repository with `project` is answered there, but the session it arrived on
+// records it too, with its own transport and the repository that answered.
+func TestRoutedCallIsRecordedWhereItArrived(t *testing.T) {
+	var buf bytes.Buffer
+	fs := newFullServer(t, seedPaymentGraph, func(d *Deps) {
+		d.RepoID = "alpha"
+		d.Audit = NewAuditLog(&buf)
+	})
+	fs.srv.RouteRepos(RepoRouter{
+		Self:    "alpha",
+		Visible: func(context.Context) []string { return []string{"alpha", "beta"} },
+		Call: func(context.Context, string, string, json.RawMessage) (CallResult, error) {
+			return CallResult{Text: "answered by beta"}, nil
+		},
+	})
+	callTool(t, fs.sess, "search", map[string]any{"query": "Save", "project": "beta"})
+	var ev map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &ev); err != nil {
+		t.Fatalf("want one audit line, got %q: %v", buf.String(), err)
+	}
+	if ev["transport"] != "mcp" || ev["routed_to"] != "beta" || ev["repo"] != "alpha" || ev["tool"] != "search" {
+		t.Errorf("routed call recorded as %v", ev)
 	}
 }

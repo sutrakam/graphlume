@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
+
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/redirect"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
@@ -208,5 +210,33 @@ func TestPathScopeTextCheck(t *testing.T) {
 		if got := textInScope(svcOnly, s); got != want {
 			t.Errorf("textInScope(%q) = %v, want %v", s, got, want)
 		}
+	}
+}
+
+// The tools that answer about the whole repository in their own frame
+// (structure, rollup, the reports) never pass through narrowToPaths. A
+// paths-scoped server does not offer them, and a token that names one is
+// refused at start, not served the whole repository.
+func TestPathScopeWithholdsWholeRepositoryTools(t *testing.T) {
+	srv, _ := editFixture(t, &countingRefresher{})
+	full, err := srv.ScopedAs(config.MCPFull, nil, Permissions{Role: "viewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !full.hasTool("structure") {
+		t.Fatal("fixture: structure is not registered on the full server")
+	}
+	scoped, err := srv.ScopedAs(config.MCPFull, nil, Permissions{Role: "viewer", Paths: svcOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range append([]string{"structure"}, reportTools()...) {
+		if scoped.hasTool(name) {
+			t.Errorf("a paths-scoped server offers %s, which answers about the whole repository", name)
+		}
+	}
+	if _, err := srv.ScopedAs(config.MCPFull, []string{"structure"}, Permissions{Role: "viewer", Paths: svcOnly}); err == nil ||
+		!strings.Contains(err.Error(), "paths") {
+		t.Errorf("a paths-scoped token naming structure was not refused: %v", err)
 	}
 }

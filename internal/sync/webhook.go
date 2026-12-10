@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	gosync "sync"
 )
 
 // HookPrefix is the path a push webhook posts to, followed by the
@@ -26,7 +27,18 @@ const (
 	HeaderSignature = "X-GraphLume-Signature-256"
 	// headerHubEvent names the event; its "ping" is answered without a sync.
 	headerHubEvent = "X-GitHub-Event"
+	// HeaderHubDelivery, HeaderLabDelivery and HeaderDelivery carry the
+	// sender's id of one delivery. A signature covers the body only, so the
+	// same signed push could be posted again, to this repository's path or
+	// another's; a delivery id already seen starts no sync.
+	HeaderHubDelivery = "X-GitHub-Delivery"
+	HeaderLabDelivery = "X-Gitlab-Event-UUID"
+	HeaderDelivery    = "X-GraphLume-Delivery"
 )
+
+// seenDeliveries is how many delivery ids a receiver remembers. A replay
+// older than that many pushes is a sync that would have run anyway.
+const seenDeliveries = 4096
 
 // maxHookBody bounds what a push may send; a push event is far smaller.
 const maxHookBody = 1 << 20
@@ -40,6 +52,10 @@ var ErrNoSecret = errors.New("a sync webhook needs a secret (GRAPHLUME_SYNC_SECR
 type Webhook struct {
 	secret  []byte
 	trigger func(repo string) bool
+
+	mu    gosync.Mutex
+	seen  map[string]struct{}
+	order []string // seen ids, oldest first, at most seenDeliveries
 }
 
 // NewWebhook returns a receiver that calls trigger for each authenticated
@@ -48,7 +64,42 @@ func NewWebhook(secret string, trigger func(repo string) bool) (*Webhook, error)
 	if secret == "" {
 		return nil, ErrNoSecret
 	}
-	return &Webhook{secret: []byte(secret), trigger: trigger}, nil
+	return &Webhook{secret: []byte(secret), trigger: trigger, seen: map[string]struct{}{}}, nil
+}
+
+// firstDelivery reports whether this push has not been received before, and
+// remembers it. A push is known by its delivery id and, when the hosting
+// service signed it, by its body too: that service's push bodies differ from
+// one push to the next, and its delivery id is not signed, so a replay with
+// the id changed is still caught. A push with neither is always new.
+func (h *Webhook) firstDelivery(hdr http.Header, body []byte) bool {
+	var keys []string
+	for _, name := range []string{HeaderHubDelivery, HeaderLabDelivery, HeaderDelivery} {
+		if v := strings.TrimSpace(hdr.Get(name)); v != "" {
+			keys = append(keys, name+":"+v)
+			break
+		}
+	}
+	if hdr.Get(HeaderHubSignature) != "" {
+		sum := sha256.Sum256(body)
+		keys = append(keys, "body:"+hex.EncodeToString(sum[:]))
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, k := range keys {
+		if _, dup := h.seen[k]; dup {
+			return false
+		}
+	}
+	for _, k := range keys {
+		if len(h.order) >= seenDeliveries {
+			delete(h.seen, h.order[0])
+			h.order = h.order[1:]
+		}
+		h.seen[k] = struct{}{}
+		h.order = append(h.order, k)
+	}
+	return true
 }
 
 func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +128,12 @@ func (h *Webhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get(headerHubEvent) == "ping" {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !h.firstDelivery(r.Header, body) {
+		// Already received: answered as done, so a sender's retry of a
+		// delivery that did arrive is not reported as a failure.
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	if !h.trigger(repo) {

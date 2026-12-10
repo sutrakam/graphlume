@@ -52,7 +52,7 @@ func (s *repoServer) startSync(ctx context.Context, interval time.Duration) (htt
 	sched := reposync.NewScheduler(ctx, reposync.Options{
 		Interval: interval,
 		Repos:    ids,
-		Sync:     s.syncRepo,
+		Sync:     s.syncAndRecord,
 		Logger:   s.logger,
 	})
 	go sched.Run()
@@ -65,6 +65,19 @@ func (s *repoServer) startSync(ctx context.Context, interval time.Duration) (htt
 		return nil, err
 	}
 	return hook, nil
+}
+
+// syncAndRecord is syncRepo, remembering whether it failed for the
+// readiness probe (repoServer.ready).
+func (s *repoServer) syncAndRecord(ctx context.Context, id string) error {
+	err := s.syncRepo(ctx, id)
+	switch {
+	case err == nil:
+		s.syncFailed.Delete(id)
+	case ctx.Err() == nil:
+		s.syncFailed.Store(id, err)
+	}
+	return err
 }
 
 // syncRepo is one sync of the served repository id.
