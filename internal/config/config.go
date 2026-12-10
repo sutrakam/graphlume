@@ -655,6 +655,13 @@ const DefaultUIIdleExit = 8 * time.Hour
 // USER CONFIG ONLY. How a server on this machine talks to its clients is the
 // operator's choice, not a cloned repository's, so .graphlume.yml has no such
 // key.
+type ServeUserConfig struct {
+	// Stateless makes `serve --http` answer without sessions, which is what
+	// MCP 2026-07-28 clients negotiate. The --stateless flag, when given,
+	// wins over it. It has no effect on stdio.
+	Stateless bool `yaml:"stateless,omitempty"`
+}
+
 // SyncUserConfig is the sync: block of user config. USER CONFIG ONLY: it
 // paces a server of many repositories on this machine.
 type SyncUserConfig struct {
@@ -670,13 +677,6 @@ const DefaultSyncInterval = 5 * time.Minute
 // MinSyncInterval is the shortest sync.interval accepted: a shorter one
 // would have the server fetching more than it answers.
 const MinSyncInterval = 10 * time.Second
-
-type ServeUserConfig struct {
-	// Stateless makes `serve --http` answer without sessions, which is what
-	// MCP 2026-07-28 clients negotiate. The --stateless flag, when given,
-	// wins over it. It has no effect on stdio.
-	Stateless bool `yaml:"stateless,omitempty"`
-}
 
 // PullUserConfig is the user-scoped pull: block.
 //
