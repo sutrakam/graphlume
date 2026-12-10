@@ -804,7 +804,7 @@ The architecture decision records the repository keeps, or the ones matching a n
 
 ### `lessons`
 
-What the recorded task lessons say the context keeps missing. Reads the local `.graphlume/lessons.jsonl` that `graphlume lesson add` writes; this tool only reads it. The structured result is the JSON of `graphlume lesson report --json`.
+What the recorded task lessons say the context keeps missing. Reads the local `.graphlume/lessons.jsonl` that `graphlume lesson add` writes; this tool only reads it. The structured result carries the JSON of `graphlume lesson report --json` under `report.evidence`, marked `untrusted: true`, and `trust.untrusted_fields` names `report.evidence`.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -843,7 +843,7 @@ What keeps this index current and proven. It takes no parameters. The structured
 | `from` | string | yes | The older run: its id, or the commit SHA (or a prefix of it) recorded when it was indexed. |
 | `to` | string | no | The newer run, named the same way. Default: the committed run. |
 
-All twelve run the command of the same name inside the server process. They need the report runner the command line supplies, so they exist wherever the CLI serves tools (`serve`, `serve --http`, `tool`, `ui`, `studio`) and not in a server embedded without it. Their text is the command's own text output (`tour` and `events` lay theirs out from the JSON, so the index is read once), framed and cut to 20 KB; their structured result is not the usual envelope but the command's JSON, unchanged.
+All twelve run the command of the same name inside the server process. They need the report runner the command line supplies, so they exist wherever the CLI serves tools (`serve`, `serve --http`, `tool`, `ui`, `studio`) and not in a server embedded without it. Their text is the command's own text output (`tour` and `events` lay theirs out from the JSON, so the index is read once), framed and cut to 20 KB; their structured result is the usual envelope (`summary`, `verdict`, `page`) with the command's JSON under `report.evidence`, marked `untrusted: true`, and `trust` (`untrusted_fields: ["report.evidence"]`, `preamble`) saying it is repository content. A truncated report has no `report`.
 
 ### `stats`
 
