@@ -230,3 +230,29 @@ func ReadPointer(root string) (Pointer, bool) {
 
 // isNotExist reports a missing path.
 func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
+
+// ForeignCheckout reports whether the checkout at root is shared between
+// users: its directory is owned by another uid, or this user cannot write it.
+// A directory that cannot be read at all is not reported as foreign.
+func ForeignCheckout(root string) bool {
+	fi, err := os.Stat(root)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	return foreignOrReadOnly(root, fi)
+}
+
+// UserIndexPath is where the index of the checkout at root lives under
+// index.location: user: ~/.graphlume/stores/<key>/index.db. ok is false when
+// the project has no store key or there is no home directory.
+func UserIndexPath(root string) (string, bool) {
+	base := BaseDir()
+	if base == "" {
+		return "", false
+	}
+	key, err := Key(root)
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(base, key, indexFile), true
+}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -29,6 +30,11 @@ import (
 // storage.allow_network_fs is set; the registry records whichever path was
 // used.
 func projectIndexPath(root string) string {
+	if indexLocation() == config.IndexLocationUser && sharedstore.ForeignCheckout(root) {
+		if p, ok := sharedstore.UserIndexPath(root); ok {
+			return p
+		}
+	}
 	if name, network := networkFSDetector(root); name != "" && network && !allowNetworkFS() {
 		if p, ok := localIndexPath(root); ok {
 			return p
@@ -41,6 +47,7 @@ func projectIndexPath(root string) string {
 // for a network file system.
 var (
 	networkFSDetector = store.NetworkFileSystem
+	indexLocation     = config.LoadIndexLocation
 	allowNetworkFS    = func() bool { return config.LoadStorageSettings().AllowNetworkFS }
 )
 

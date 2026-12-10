@@ -304,6 +304,9 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "except_from": {
+                "type": "string"
+              },
               "from": {
                 "type": "string"
               },
