@@ -1717,6 +1717,12 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "vendored_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

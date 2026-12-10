@@ -180,8 +180,11 @@ const auditSaltFile = "audit.salt"
 
 // LoadOrCreateAuditSalt returns the 32-byte salt kept in dir/audit.salt,
 // creating it (mode 0600, in a 0700 directory) the first time. Two servers
-// starting at once agree on one salt: the file is created exclusively, and the
-// loser reads the winner's.
+// starting at once agree on one salt: the salt is written to a private
+// temporary file and published by a hard link, which fails if the name
+// exists, so the loser reads the winner's and no reader ever sees a half
+// written salt from this code. A short file (an older writer still filling it,
+// or damage) is waited on for a bounded time rather than failed at once.
 //
 // The salt is the user's, not the repository's: it sits in the user's
 // configuration directory, never in a checkout that may be shared or
@@ -191,33 +194,91 @@ func LoadOrCreateAuditSalt(dir string) ([]byte, error) {
 		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
 	p := filepath.Join(dir, auditSaltFile)
-	for attempt := 0; attempt < 3; attempt++ {
-		if salt, err := readAuditSalt(p); err == nil {
+	deadline := time.Now().Add(auditSaltWait)
+	for {
+		salt, err := readAuditSalt(p)
+		if err == nil {
 			return salt, nil
-		} else if !errors.Is(err, os.ErrNotExist) {
+		}
+		if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
-		salt := make([]byte, 32)
-		if _, err := rand.Read(salt); err != nil {
-			return nil, err
+		if !errors.Is(err, errSaltShort) {
+			created, cerr := createAuditSalt(dir, p)
+			if cerr != nil {
+				return nil, cerr
+			}
+			if created != nil {
+				return created, nil
+			}
+			continue // another process published first; read theirs
 		}
-		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // G304: a fixed name in the user's config directory
-		if errors.Is(err, os.ErrExist) {
-			continue // another process created it first; read theirs
+		if time.Now().After(deadline) {
+			return nil, errors.New("the audit salt file stays incomplete; is another process rewriting it?")
 		}
-		if err != nil {
-			return nil, fmt.Errorf("create the audit salt: %w", err)
-		}
-		_, werr := f.Write(salt)
-		serr := f.Sync()
-		cerr := f.Close()
-		if err := errors.Join(werr, serr, cerr); err != nil {
-			_ = os.Remove(p)
-			return nil, fmt.Errorf("write the audit salt: %w", err)
-		}
-		return salt, nil
+		time.Sleep(10 * time.Millisecond)
 	}
-	return nil, errors.New("the audit salt file keeps changing; is another process rewriting it?")
+}
+
+// auditSaltWait bounds how long a short salt file is waited on.
+const auditSaltWait = 2 * time.Second
+
+// errSaltShort marks a salt file that exists but is not yet 32 bytes.
+var errSaltShort = errors.New("audit salt incomplete")
+
+// createAuditSalt writes a fresh salt to a temporary file in dir and links it
+// to p. It returns nil, nil when p already exists.
+func createAuditSalt(dir, p string) ([]byte, error) {
+	salt := make([]byte, 32)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp(dir, auditSaltFile+".*.tmp")
+	if err != nil {
+		return nil, fmt.Errorf("create the audit salt: %w", err)
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	_, werr := f.Write(salt)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr, os.Chmod(tmp, 0o600)); err != nil {
+		return nil, fmt.Errorf("write the audit salt: %w", err)
+	}
+	if err := linkAuditSalt(tmp, p); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, nil
+		}
+		// A filesystem without hard links (some FUSE, SMB and exFAT
+		// mounts) refuses the link with ENOTSUP or EPERM. Publish by an
+		// exclusive create instead: a reader may then see the file short
+		// for a moment, which readAuditSalt waits out (errSaltShort).
+		return publishAuditSaltExcl(p, salt, err)
+	}
+	return salt, nil
+}
+
+// linkAuditSalt is os.Link; a test replaces it to stand for a filesystem
+// without hard links.
+var linkAuditSalt = os.Link
+
+// publishAuditSaltExcl writes salt to p with O_EXCL, the publication used
+// where hard links are not supported. linkErr is why the link was refused.
+func publishAuditSaltExcl(p string, salt []byte, linkErr error) ([]byte, error) {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a fixed name in the user's config directory
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("publish the audit salt: %w", errors.Join(linkErr, err))
+	}
+	_, werr := f.Write(salt)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		return nil, fmt.Errorf("write the audit salt: %w", err)
+	}
+	return salt, nil
 }
 
 // readAuditSalt reads a salt file, refusing one that is not a regular file of
@@ -237,7 +298,7 @@ func readAuditSalt(p string) ([]byte, error) {
 	if len(b) < 32 {
 		// Being written by the process that created it, or damaged. Either
 		// way not a salt yet; the caller retries.
-		return nil, fmt.Errorf("%s holds %d bytes, want 32: %w", p, len(b), os.ErrNotExist)
+		return nil, fmt.Errorf("%s holds %d bytes, want 32: %w: %w", p, len(b), errSaltShort, os.ErrNotExist)
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
 		_ = os.Chmod(p, 0o600)

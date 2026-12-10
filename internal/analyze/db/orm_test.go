@@ -228,14 +228,14 @@ func TestNonORMFilesYieldNothing(t *testing.T) {
 	}
 }
 
-// TestUnknownLanguagesAreNotGuessedAt: the three ecosystems chosen are the
-// three implemented. A Ruby or TypeScript file must produce nothing rather than
-// a partial answer, because a partial answer is indistinguishable from a
+// TestUnknownLanguagesAreNotGuessedAt: a file whose ecosystem is not
+// implemented, or that never names a framework base class or import, must
+// produce nothing rather than a partial answer, because a partial answer is indistinguishable from a
 // complete one downstream.
 func TestUnknownLanguagesAreNotGuessedAt(t *testing.T) {
-	src := []byte(`class Order < ActiveRecord::Base; end
+	src := []byte(`class Order < Base; end
 Order.where(status: "paid").destroy_all`)
-	for _, path := range []string{"order.rb", "order.ts", "order.php", "Order.kt", "order"} {
+	for _, path := range []string{"order.ts", "order.php", "Order.kt", "order.swift", "order"} {
 		if got := ORMStatements(path, src); len(got) != 0 {
 			t.Errorf("%s: got %d accesses, want none — that ecosystem is not implemented", path, len(got))
 		}
@@ -554,5 +554,34 @@ const p = service.payment.create();
 		if len(stmts) != 0 {
 			t.Fatalf("expected 0 statements for non-prisma file, got %d", len(stmts))
 		}
+	})
+}
+
+// TestJPAKotlinEntities: a Kotlin entity, repository and EntityManager call are
+// read the way their Java forms are.
+func TestJPAKotlinEntities(t *testing.T) {
+	checkFixture(t, "Invoice.kt", []wantAccess{
+		{
+			line: 11, verb: "jpa.@Entity", access: AccessDDL,
+			tables:  []string{"invoices"},
+			columns: []string{"invoice_id", "merchant_id"},
+			certain: true, symbol: "Invoice",
+		},
+		{
+			line: 17, verb: "jpa.JpaRepository", access: AccessReadWrite,
+			tables: []string{"invoices"}, certain: true,
+		},
+		{
+			line: 18, verb: "jpa.findByMerchantId", access: AccessRead,
+			tables: []string{"invoices"}, certain: true,
+		},
+		{
+			line: 19, verb: "jpa.deleteByStatus", access: AccessWrite,
+			tables: []string{"invoices"}, certain: true,
+		},
+		{
+			line: 24, verb: "jpa.find", access: AccessRead,
+			tables: []string{"invoices"}, certain: true, symbol: "load",
+		},
 	})
 }

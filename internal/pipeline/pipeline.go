@@ -31,7 +31,10 @@ import (
 
 // FileFacts is everything one file contributed to the index.
 type FileFacts struct {
-	File       model.File
+	File model.File
+	// Marked is true when the repository's .gitattributes says the file is
+	// generated or vendored (linguist-generated, linguist-vendored).
+	Marked     bool
 	Symbols    []model.Symbol
 	References []parse.Reference
 	Imports    []parse.Import
@@ -892,6 +895,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 			ParseStatus: string(parse.StatusOK),
 			DetectedBy:  d.DetectedBy,
 		},
+		Marked: d.Generated || d.Vendored,
 	}
 
 	// Discovery already decided to skip (binary, oversized, symlink). The file
@@ -929,6 +933,10 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	// The walker has already decided the language, from the file's content
 	// where the extension alone could not say. Asking the registry by path
 	// here would throw that away and read every `.m` as MATLAB again.
+	limit := r.walker.MaxFileSize()
+	if d.Oversized {
+		limit = r.walker.ScanLimit()
+	}
 	p := r.parsers.ForLanguage(d.Language)
 	if p == nil {
 		facts.File.ParseStatus = string(parse.StatusSkipped)
@@ -945,8 +953,9 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		// configuration key out of the index, which is what `graphlume infra`
 		// meant when it printed NOT INDEXED on every run.
 		if d.HashDeferred || analyze.Wants(d.Path) || infra.Candidate(d.Path) {
-			if src, ok, err := r.readSource(&facts, d.Path); err == nil && ok {
+			if src, ok, err := r.readSource(&facts, d.Path, limit); err == nil && ok {
 				r.adoptReadHash(&facts, src)
+				src, _ = decodeText(src)
 				if analyze.Wants(d.Path) || infra.Candidate(d.Path) {
 					facts.Content = src
 					if analyze.Wants(d.Path) {
@@ -970,7 +979,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	}
 	defer r.budget.release(weight)
 
-	src, ok, err := r.readSource(&facts, d.Path)
+	src, ok, err := r.readSource(&facts, d.Path, limit)
 	if err != nil {
 		facts.File.ParseStatus = string(parse.StatusFailed)
 		facts.File.ParseError = "read: " + err.Error()
@@ -980,7 +989,14 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		return facts, outcomeSkipped
 	}
 	r.adoptReadHash(&facts, src)
+	src, offsets := decodeText(src)
 	facts.Content = src
+	if d.Oversized {
+		// Read, hashed and searchable, but not parsed: see markOversized.
+		markOversized(&facts, src, r.walker.MaxFileSize())
+		offsets.Remap(&parse.Result{Symbols: facts.Symbols})
+		return facts, outcomeSkipped
+	}
 
 	res, err := p.Parse(ctx, d.Path, src)
 	if err != nil {
@@ -1012,6 +1028,13 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	if infra.Candidate(d.Path) {
 		facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 	}
+	// Positions go back to the file's own bytes last: the analysis above
+	// read the decoded text and the symbols in its coordinates. The
+	// analysis's own definitions (endpoints, tables, keys) are remapped with
+	// them so both name the same columns; its other facts (calls, accesses,
+	// the generated header) carry lines only, which decoding keeps.
+	offsets.Remap(res)
+	offsets.Remap(&parse.Result{Symbols: facts.Analysis.Symbols})
 	applyCapture(r.walker, &facts)
 
 	if res.Status == parse.StatusFailed {

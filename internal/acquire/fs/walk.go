@@ -109,10 +109,22 @@ type Discovered struct {
 	// it; see trust.go for the rule and what it does not cover.
 	Unread bool `json:"-"`
 
+	// Oversized is true for a text file over the size limit that is read all
+	// the same, up to config.OversizedScanMaxBytes: it is hashed and its text
+	// is indexed for search, but never parsed (see parse.ScanDefinitions).
+	// Not Skipped; the reader must pass ScanLimit to the read.
+	Oversized bool `json:"oversized,omitempty"`
+
 	// HashDeferred is set when the walker ran WithDeferredHash: it read the
 	// head only, and ContentHash is empty until the reader hashes the bytes
 	// it parsed (pipeline.adoptReadHash). Never set on a skipped file.
 	HashDeferred bool `json:"-"`
+
+	// Generated and Vendored are the root .gitattributes' linguist-generated
+	// and linguist-vendored answers for this path (see LinguistClass). Never
+	// set on a skipped file.
+	Generated bool `json:"-"`
+	Vendored  bool `json:"-"`
 }
 
 // Option adjusts a Walker. The knobs here are operational rather than
@@ -189,6 +201,7 @@ type Walker struct {
 	includeHidden []pattern
 
 	maxFileSize int64
+	scanBound   int64
 	// includeDataDumps is index.include_data_dumps; see datadump.go.
 	includeDataDumps bool
 	// submodules is index.submodules; see linkedgit.go.
@@ -199,6 +212,11 @@ type Walker struct {
 	// root that hold an index of their own. See NestedIndexes.
 	nestedMu sync.Mutex
 	nested   []string
+
+	// linguist is the root .gitattributes' linguist-generated and
+	// linguist-vendored rules, read once on first use. See LinguistClass.
+	linguistOnce sync.Once
+	linguist     []linguistRule
 }
 
 // NestedIndexes lists, sorted and slash-separated, the folders below the root
@@ -242,6 +260,7 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 	w := &Walker{
 		root:        filepath.Clean(resolved),
 		maxFileSize: DefaultMaxFileSize,
+		scanBound:   config.OversizedScanMaxBytes,
 		workers:     runtime.NumCPU(),
 	}
 	if cfg.MaxFileBytes > 0 {
@@ -407,6 +426,17 @@ func (w *Walker) Root() string { return w.root }
 // be given the same one and a skipped file can be recorded with the limit it
 // exceeded.
 func (w *Walker) MaxFileSize() int64 { return w.maxFileSize }
+
+// ScanLimit is the largest file the walk reads: the size limit, or for a
+// text file over it, config.OversizedScanMaxBytes.
+func (w *Walker) ScanLimit() int64 { return max(w.maxFileSize, w.scanBound) }
+
+// WithScanBound overrides config.OversizedScanMaxBytes, the largest text file
+// over the size limit that is still read. A bound at or under the size limit
+// turns the feature off: every file over the limit is too large. For tests.
+func WithScanBound(n int64) Option {
+	return func(w *Walker) { w.scanBound = n }
+}
 
 // Captures reports whether index.capture keeps the named family of nodes and
 // edges (config.CaptureFields, config.CaptureIO).
@@ -832,6 +862,7 @@ func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, sibling
 	d.SizeBytes = info.Size()
 	d.ModTimeUnix = info.ModTime().Unix()
 
+	limit := w.maxFileSize
 	if d.SizeBytes > w.maxFileSize {
 		if trust != nil {
 			changed, hasChange := ctimeOf(info)
@@ -842,9 +873,13 @@ func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, sibling
 				return d
 			}
 		}
-		d.setDetection(w.detector.Detect(rel, nil, siblings))
-		d.Skipped, d.SkipReason = true, w.oversizedReason(root, rel)
-		return d
+		if reason := w.oversizedReason(root, rel, d.SizeBytes); reason != "" {
+			d.setDetection(w.detector.Detect(rel, nil, siblings))
+			d.Skipped, d.SkipReason = true, reason
+			return d
+		}
+		// Text over the limit: read it, bounded, and mark it.
+		d.Oversized, limit = true, w.ScanLimit()
 	}
 
 	// A SQL file that is only rows is an export, not schema (datadump.go).
@@ -899,7 +934,7 @@ func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, sibling
 	if w.deferHash {
 		binary, err = sniffFileHead(root, rel, head)
 	} else {
-		sum, binary, err = hashFileHead(root, rel, w.maxFileSize, head)
+		sum, binary, err = hashFileHead(root, rel, limit, head)
 	}
 	switch {
 	case errors.Is(err, errTooLarge):
@@ -922,22 +957,28 @@ func (w *Walker) inspect(root *os.Root, rel string, entry iofs.DirEntry, sibling
 	} else {
 		d.setDetection(w.detector.Detect(rel, nil, siblings))
 	}
+	if !d.Skipped {
+		d.Generated, d.Vendored = w.LinguistClass(rel)
+	}
 	return d
 }
 
-// oversizedReason is why a file over the size limit is skipped. A
-// spreadsheet or archive over the limit is binary first: raising the limit
-// would never index it, so "too large" would be the wrong advice. The same
-// sniff as a file under the limit, of its head only. A data file over the
-// limit is a data dump, unless index.include_data_dumps admits those.
-func (w *Walker) oversizedReason(root *os.Root, rel string) string {
+// oversizedReason is why a file over the size limit is skipped, or "" when
+// it is read as an oversized text file. A spreadsheet or archive over the
+// limit is binary first: raising the limit would never index it, so "too
+// large" would be the wrong advice. The same sniff as a file under the limit,
+// of its head only. A data file over the limit is a data dump, unless
+// index.include_data_dumps admits those. Text past the scan bound is too large.
+func (w *Walker) oversizedReason(root *os.Root, rel string, size int64) string {
 	switch {
 	case headIsBinary(root, rel):
 		return SkipBinary
 	case !w.includeDataDumps && isDataExt(rel):
 		return SkipDataDump
+	case size > w.ScanLimit():
+		return SkipTooLarge
 	}
-	return SkipTooLarge
+	return ""
 }
 
 // SniffLen is how much of a file's head ContentSkip needs.
@@ -958,8 +999,10 @@ func (w *Walker) ContentSkip(rel string, size int64, head []byte) string {
 			return SkipBinary
 		case !w.includeDataDumps && isDataExt(rel):
 			return SkipDataDump
+		case size > w.ScanLimit():
+			return SkipTooLarge
 		}
-		return SkipTooLarge
+		return ""
 	}
 	if !w.includeDataDumps && strings.ToLower(path.Ext(rel)) == ".sql" && headIsRows(head) {
 		return SkipDataDump
@@ -982,7 +1025,7 @@ func headIsBinary(root *os.Root, rel string) bool {
 	defer func() { _ = f.Close() }()
 	buf := make([]byte, binarySniffLen)
 	n, _ := io.ReadFull(f, buf)
-	return bytes.IndexByte(buf[:n], 0) >= 0
+	return IsBinaryHead(buf[:n])
 }
 
 // IsBinaryHead reports whether head, the leading bytes of a file, mark it
@@ -990,6 +1033,9 @@ func headIsBinary(root *os.Root, rel string) bool {
 // applies. A caller that already holds a file's bytes uses it to agree with
 // the walk about a file the walk would have refused.
 func IsBinaryHead(head []byte) bool {
+	if langdetect.IsUTF16(head) {
+		return false
+	}
 	if len(head) > binarySniffLen {
 		head = head[:binarySniffLen]
 	}
@@ -1051,10 +1097,15 @@ func hashFileHead(root *os.Root, rel string, limit int64, head *[]byte) (sum str
 				if sniffed+int64(len(window)) > binarySniffLen {
 					window = window[:binarySniffLen-sniffed]
 				}
-				if bytes.IndexByte(window, 0) >= 0 {
+				if sniffed == 0 && langdetect.IsUTF16(window) {
+					// UTF-16 text is NUL-rich by construction; its mark
+					// makes it text, decoded where it is parsed.
+					sniffed = binarySniffLen
+				} else if bytes.IndexByte(window, 0) >= 0 {
 					return "", true, nil
+				} else {
+					sniffed += int64(len(window))
 				}
-				sniffed += int64(len(window))
 			}
 			if head != nil && len(*head) < langdetect.HeadBytes {
 				take := chunk
@@ -1103,7 +1154,7 @@ func sniffFileHead(root *os.Root, rel string, head *[]byte) (binary bool, err er
 	if len(sniff) > binarySniffLen {
 		sniff = sniff[:binarySniffLen]
 	}
-	if bytes.IndexByte(sniff, 0) >= 0 {
+	if !langdetect.IsUTF16(sniff) && bytes.IndexByte(sniff, 0) >= 0 {
 		return true, nil
 	}
 	if head != nil {

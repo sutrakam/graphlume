@@ -122,7 +122,7 @@ func addsFor(l Language) string {
 	case LangPython:
 		return what + " for Python"
 	case LangJava:
-		return what + " for Java, Kotlin and Scala"
+		return what + " for Java and Scala, and for Kotlin under a Gradle build (a Maven build leaves Kotlin without compiler proof)"
 	case LangCPP:
 		return what + " for C and C++ (needs a compile_commands.json, and --allow-repo-build to run, since it executes the compilers that file names)"
 	case LangRust:

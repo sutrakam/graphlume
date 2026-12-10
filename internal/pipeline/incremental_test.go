@@ -45,6 +45,12 @@ func newHarnessWithConfig(t testing.TB, files map[string]string, adjust func(*co
 // options: its parsers, its parse cache.
 func newHarnessWithOptions(t testing.TB, files map[string]string, adjust func(*config.Config), opts Options) *harness {
 	t.Helper()
+	return newHarnessWithWalker(t, files, adjust, opts)
+}
+
+// newHarnessWithWalker is newHarnessWithOptions with options for the walker.
+func newHarnessWithWalker(t testing.TB, files map[string]string, adjust func(*config.Config), opts Options, walkOpts ...fs.Option) *harness {
+	t.Helper()
 	ctx := context.Background()
 	cfg := config.Defaults()
 	if adjust != nil {
@@ -77,7 +83,7 @@ func newHarnessWithOptions(t testing.TB, files map[string]string, adjust func(*c
 	if err != nil {
 		t.Fatal(err)
 	}
-	walker, err := fs.NewWalker(root, cfg)
+	walker, err := fs.NewWalker(root, cfg, walkOpts...)
 	if err != nil {
 		t.Fatal(err)
 	}

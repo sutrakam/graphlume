@@ -323,12 +323,16 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			gtPath := filepath.Join(cacheDir, "gotypes.json")
 			if data, err := os.ReadFile(gtPath); err == nil { //nolint:gosec // G304: the index's own sidecar file
 				var raw struct {
-					StubbedImports    int64 `json:"stubbed_imports"`
-					PackagesWithStubs int64 `json:"packages_with_stubs"`
+					StubbedImports    int64    `json:"stubbed_imports"`
+					PackagesWithStubs int64    `json:"packages_with_stubs"`
+					UncheckedTotal    int64    `json:"unchecked_total"`
+					UncheckedFiles    []string `json:"unchecked_files"`
 				}
 				if err := json.Unmarshal(data, &raw); err == nil {
 					st.GoTypes.StubbedImports = raw.StubbedImports
 					st.GoTypes.PackagesWithStubs = raw.PackagesWithStubs
+					st.GoTypes.UncheckedFiles = raw.UncheckedTotal
+					st.GoTypes.FirstUncheckedFiles = firstStrings(raw.UncheckedFiles, 8)
 				}
 			}
 		}
@@ -574,6 +578,11 @@ type goTypesStatus struct {
 	ExactEdges        int64 `json:"exact_edges"`
 	StubbedImports    int64 `json:"stubbed_imports,omitempty"`
 	PackagesWithStubs int64 `json:"packages_with_stubbed_imports,omitempty"`
+	// UncheckedFiles counts Go files no checked build configuration (the
+	// host's and index.go_goos / index.go_build_tags) accepts: their edges
+	// are heuristic. FirstUncheckedFiles names some of them.
+	UncheckedFiles      int64    `json:"unchecked_files,omitempty"`
+	FirstUncheckedFiles []string `json:"first_unchecked_files,omitempty"`
 }
 
 func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) error {
@@ -1438,6 +1447,9 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 		checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)
 	}
 	checks = append(checks, gitHooksDoctorChecks(cfg.RepoRoot)...)
+	if note := indexer.HostPlatformProofNote(); note != "" {
+		checks = append(checks, check{Name: "compiler proof", Status: "ok", Detail: note})
+	}
 
 	// Index presence.
 	var prec *precisionReport

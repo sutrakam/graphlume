@@ -5,14 +5,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // familyLanguages is the file languages the indexer of language reads, sorted.
-func familyLanguages(language string) []string {
-	fam := languageFamily(indexer.Language(language))
+func familyLanguages(fam map[string]bool) []string {
 	out := make([]string, 0, len(fam))
 	for l := range fam {
 		out = append(out, l)
@@ -23,8 +21,7 @@ func familyLanguages(language string) []string {
 
 // projectPaths is the paths of files in language's family under dir ("." or
 // "" is every file), sorted.
-func projectPaths(files []model.File, language, dir string) []string {
-	fam := languageFamily(indexer.Language(language))
+func projectPaths(files []model.File, fam map[string]bool, dir string) []string {
 	var out []string
 	for _, f := range files {
 		if !fam[f.Language] {
@@ -64,7 +61,7 @@ func currentSteps(ctx context.Context, reg *registry.Registry, runID int64, step
 		if !ok || rec.CacheKey != s.key {
 			return false, nil
 		}
-		digest, err := reg.CompilerProofDigest(ctx, runID, s.Dir, familyLanguages(s.Language))
+		digest, err := reg.CompilerProofDigest(ctx, runID, s.Dir, familyLanguages(s.family))
 		if err != nil {
 			return false, err
 		}
@@ -73,7 +70,7 @@ func currentSteps(ctx context.Context, reg *registry.Registry, runID int64, step
 	families := map[string][]int{}
 	for i, s := range steps {
 		if running(i) || (s.Skipped == "" && (s.Ran || s.Reused)) {
-			fam := strings.Join(familyLanguages(s.Language), ",")
+			fam := strings.Join(familyLanguages(s.family), ",")
 			families[fam] = append(families[fam], i)
 		}
 	}
@@ -107,7 +104,7 @@ func recordImports(ctx context.Context, reg *registry.Registry, runID int64, ste
 		if s.Skipped != "" || s.Err != nil || (!s.Ran && !s.Reused) || s.Current || s.key == "" {
 			continue
 		}
-		digest, err := reg.CompilerProofDigest(ctx, runID, s.Dir, familyLanguages(s.Language))
+		digest, err := reg.CompilerProofDigest(ctx, runID, s.Dir, familyLanguages(s.family))
 		if err != nil {
 			return err
 		}

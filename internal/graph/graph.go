@@ -438,18 +438,13 @@ func scanHops(rows *sql.Rows, visit func(hop) error) error {
 }
 
 var (
-	edgeKinds = map[string]model.EdgeKind{
-		string(model.EdgeContains): model.EdgeContains, string(model.EdgeImports): model.EdgeImports,
-		string(model.EdgeReferences): model.EdgeReferences, string(model.EdgeCalls): model.EdgeCalls,
-		string(model.EdgeInstantiates): model.EdgeInstantiates,
-		string(model.EdgeExtends):      model.EdgeExtends, string(model.EdgeImplements): model.EdgeImplements,
-		string(model.EdgeDependsOn): model.EdgeDependsOn, string(model.EdgeExposes): model.EdgeExposes,
-		string(model.EdgeReads): model.EdgeReads, string(model.EdgeWrites): model.EdgeWrites,
-		string(model.EdgePublishes): model.EdgePublishes, string(model.EdgeConsumes): model.EdgeConsumes,
-		string(model.EdgeTestedBy): model.EdgeTestedBy, string(model.EdgeConfigures): model.EdgeConfigures,
-		string(model.EdgeTracesTo): model.EdgeTracesTo, string(model.EdgeViolates): model.EdgeViolates,
-		string(model.EdgeOwnedBy): model.EdgeOwnedBy, string(model.EdgeChangedBy): model.EdgeChangedBy,
-	}
+	edgeKinds = func() map[string]model.EdgeKind {
+		m := make(map[string]model.EdgeKind, len(model.EdgeKinds))
+		for _, k := range model.EdgeKinds {
+			m[string(k)] = k
+		}
+		return m
+	}()
 	confidences = map[string]model.Confidence{
 		string(model.ConfidenceExact):  model.ConfidenceExact,
 		string(model.ConfidenceHigh):   model.ConfidenceHigh,

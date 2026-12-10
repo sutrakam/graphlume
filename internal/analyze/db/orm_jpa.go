@@ -230,7 +230,10 @@ func jpaEntities(toks []token, match []int) jpaEntityIndex {
 			pending = nil
 			continue
 		}
-		if isPunct(t, ";") || isPunct(t, "{") || isPunct(t, "}") {
+		// Kotlin declares fields as constructor parameters, so a comma or the
+		// closing parenthesis ends a declaration too.
+		if isPunct(t, ";") || isPunct(t, "{") || isPunct(t, "}") ||
+			((isPunct(t, ",") || isPunct(t, ")")) && len(pending) > 0) {
 			// A field or method declaration ends here; a `@Column(name=...)`
 			// that was waiting for one names a column.
 			for _, a := range pending {
@@ -418,6 +421,13 @@ func javaEntityArg(args []token, vars pyVars) string {
 			return args[i].text
 		}
 	}
+	// Kotlin's class literal: `Order::class.java`.
+	for i := 0; i+3 < len(args); i++ {
+		if args[i].kind == tokIdent && isPunct(args[i+1], ":") && isPunct(args[i+2], ":") &&
+			args[i+3].kind == tokIdent && args[i+3].text == "class" && isTypeName(args[i].text) {
+			return args[i].text
+		}
+	}
 	for _, t := range args {
 		if t.kind != tokIdent {
 			continue
@@ -443,6 +453,14 @@ func javaVarTypes(toks []token) pyVars {
 			continue
 		}
 		next := toks[i+1]
+		// Kotlin states the type after a colon: `val em: EntityManager`,
+		// `val rows: List<Order>`.
+		if isPunct(next, ":") && i+2 < len(toks) && !isPunct(toks[i+2], ":") && !isPunct(toks[i-1], ":") {
+			if ty := kotlinDeclaredType(toks, i+2); ty != "" {
+				out.add(name.text, name.line, ty)
+			}
+			continue
+		}
 		if !isPunct(next, "=") && !isPunct(next, ";") && !isPunct(next, ",") && !isPunct(next, ")") {
 			continue
 		}
@@ -468,4 +486,26 @@ func javaVarTypes(toks []token) pyVars {
 		}
 	}
 	return out
+}
+
+// kotlinDeclaredType reads the type after `name:` — `EntityManager`,
+// `EntityManager?`, or the last type named inside a generic such as
+// `List<Order>` — and returns "" when there is none.
+func kotlinDeclaredType(toks []token, from int) string {
+	if from >= len(toks) || toks[from].kind != tokIdent {
+		return ""
+	}
+	last := toks[from].text
+	if from+1 < len(toks) && isPunct(toks[from+1], "<") {
+		last = ""
+		for j := from + 2; j < len(toks) && j < from+16 && !isPunct(toks[j], ">"); j++ {
+			if toks[j].kind == tokIdent && isTypeName(toks[j].text) {
+				last = toks[j].text
+			}
+		}
+	}
+	if isTypeName(last) {
+		return last
+	}
+	return ""
 }

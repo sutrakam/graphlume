@@ -201,6 +201,18 @@
           },
           "type": "array"
         },
+        "go_build_tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "go_goos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "include": {
           "items": {
             "type": "string"
@@ -358,6 +370,21 @@
           "additionalProperties": false,
           "properties": {
             "level": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "no_new_deprecated_callers": {
+          "additionalProperties": false,
+          "properties": {
+            "min_confidence": {
+              "type": "string"
+            },
+            "scope": {
               "type": "string"
             },
             "severity": {

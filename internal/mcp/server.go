@@ -635,6 +635,7 @@ func fullOnlyTools() []string {
 		"callees",
 		"trace",
 		"deadcode",
+		"deprecated",
 		"hotspots",
 		"communities",
 		"graph",

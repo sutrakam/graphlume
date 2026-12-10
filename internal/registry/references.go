@@ -526,6 +526,10 @@ type SymbolIndexEntry struct {
 	// model.Symbol.RefImpl.
 	RefImpl bool
 
+	// Fixture is true for a Python `@pytest.fixture` function. See
+	// model.Symbol.Fixture.
+	Fixture bool
+
 	// Line and Col are where the definition starts. With FilePath they order
 	// a name's candidates (CandidateBefore), so that the order does not
 	// depend on ids. Filled by the CandidateCache; zero where a caller built
@@ -538,6 +542,7 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 	e.Private, e.Trait = flags&model.SymbolFlagPrivate != 0, flags&model.SymbolFlagTrait != 0
 	e.Singleton, e.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
 	e.RefImpl = flags&model.SymbolFlagRefImpl != 0
+	e.Fixture = flags&model.SymbolFlagFixture != 0
 }
 
 // LoadSymbolIndex returns every symbol in a run, keyed by name.

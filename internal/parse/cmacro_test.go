@@ -120,7 +120,7 @@ func TestMaskKeepsEveryOffset(t *testing.T) {
 
 func cppParser(t *testing.T, language string) *genericParser {
 	t.Helper()
-	p, ok := NewRegistry().ForLanguage(language).(*genericParser)
+	p, ok := NewRegistry().(*registry).plainFor(language).(*genericParser)
 	if !ok || p == nil {
 		t.Fatalf("no generic parser for %s", language)
 	}

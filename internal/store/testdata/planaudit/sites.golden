@@ -1,5 +1,5 @@
-internal/graph/graph.go:506 idx_edges_src
-internal/graph/graph.go:509 idx_edges_dst
+internal/graph/graph.go:501 idx_edges_src
+internal/graph/graph.go:504 idx_edges_dst
 internal/graph/hubprune.go:237 idx_edges_src
 internal/graph/hubprune.go:239 idx_edges_dst
 internal/graph/hubprune.go:328 idx_edges_src
@@ -31,8 +31,8 @@ internal/registry/questionsignals.go:29 idx_refs_name_binding
 internal/registry/questionsignals.go:58 idx_edges_dst
 internal/registry/questionsignals.go:58 idx_edges_src
 internal/registry/references.go:237 idx_refs_bound_sites
-internal/registry/reresolve.go:323 idx_refs_run_receiver
-internal/registry/reresolve.go:332 idx_refs_run_receiver
+internal/registry/reresolve.go:324 idx_refs_run_receiver
+internal/registry/reresolve.go:333 idx_refs_run_receiver
 internal/registry/runstats.go:281 idx_edges_dst
 internal/registry/segments.go:78 idx_refs_run_receiver
 internal/registry/structure.go:114 idx_edges_dst

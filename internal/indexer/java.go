@@ -68,10 +68,13 @@ func javaBuildTool(p Project) string {
 		return "maven"
 	case gradle:
 		return "gradle"
+	case isBazelProject(p):
+		return "bazel"
+	case isSbtProject(p):
+		return "sbt"
 	default:
-		// scip-java also understands Bazel and sbt, which GraphLume does not
-		// detect. Saying nothing lets scip-java decide for itself rather than
-		// being told something wrong.
+		// Saying nothing lets scip-java decide for itself rather than being
+		// told something wrong.
 		return ""
 	}
 }
@@ -134,4 +137,24 @@ func javaBuildArgs(p Project) []string {
 	default:
 		return nil
 	}
+}
+
+// KotlinCovered says whether scip-java's run on this project compiles Kotlin.
+// It does through Gradle only. Checked against the latest scip-java release
+// (v0.14.2, docs/getting-started.md): the build tool table lists Kotlin as
+// supported for Gradle and not supported for Maven, and names the
+// kotlin-maven-plugin as unsupported. A repository with both build files is
+// driven by Maven (javaBuildTool). A
+// Kotlin file in such a project keeps its tree-sitter grade; it is not
+// counted as compiler-covered.
+func KotlinCovered(p Project) bool { return javaBuildTool(p) == "gradle" }
+
+// JavaLanguageFamily is the file languages scip-java reads for this project:
+// Java and Scala always, Kotlin only where KotlinCovered.
+func JavaLanguageFamily(p Project) map[string]bool {
+	fam := map[string]bool{"java": true, "scala": true}
+	if KotlinCovered(p) {
+		fam["kotlin"] = true
+	}
+	return fam
 }

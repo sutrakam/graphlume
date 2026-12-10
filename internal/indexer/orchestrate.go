@@ -442,7 +442,7 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 	if w, werr := afs.NewWalker(abs, cfg); werr == nil {
 		excluded = w.Excluded
 	}
-	projects, sources, err := detectExcluding(ctx, abs, excluded)
+	projects, sources, err := detectFolding(ctx, abs, excluded, cfg.IndexerMaxFoldModules)
 	if err != nil {
 		return plan, err
 	}

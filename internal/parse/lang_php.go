@@ -50,8 +50,10 @@ func init() {
 // The separator matters to the resolver: it splits an import path on `/` and
 // `.`, so a path with backslashes would be one segment that names nothing.
 // Whether `App\Util` is the directory `src/Util` is Composer's autoload map
-// and not the file's to say, so a name is also found by being the one type of
-// that name in the repository.
+// and not the file's to say: the resolver reads composer.json's `autoload`
+// psr-4 entries (indexer.PSR4Mappings) to turn a namespace into its file, and
+// a name no map covers is found by being the one type of that name in the
+// repository.
 func (p *genericParser) phpUses(tree *ts.Tree, src []byte) (out []Import) {
 	defer recoverPanic()
 	root := tree.RootNode()

@@ -14,6 +14,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
@@ -411,6 +412,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				(withIndexers || (withIndex && setupInteractive()))
 			wantIndexers = wantIndexers && (!g.JSON || assumeYes)
 			if wantIndexers {
+				if note := indexer.HostPlatformProofNote(); note != "" {
+					ui.Info("%s (a C++ or Ruby indexer you install yourself still works)", note)
+				}
 				runGuidedSetup(ctx, g, in, out, assumeYes, allowBuild)
 				setupRan = true
 				if ctx.Err() != nil {
@@ -475,6 +479,12 @@ func newInitCmd(g *Global) *cobra.Command {
 				}
 				commitToSharedStore(ctx, g, shared, primary)
 				g.markEmbeddingPending(ctx)
+				if !allowBuild {
+					writeJavaProofNote(out, ctx, cfg.RepoRoot)
+				}
+				if counts := indexedLanguageCounts(ctx, g); counts != nil {
+					writeHeuristicOnlyNote(out, counts)
+				}
 				if doc != nil {
 					doc["indexed"] = true
 				}
@@ -891,4 +901,70 @@ func insideGitRepository(root string) bool {
 			return false
 		}
 	}
+}
+
+// writeHeuristicOnlyNote tells the user which of the indexed languages have no
+// compiler-backed indexer. counts maps a language to its indexed file count.
+// It reports whether it wrote.
+func writeHeuristicOnlyNote(out io.Writer, counts map[string]int) bool {
+	var names []string
+	for _, l := range indexer.HeuristicOnlyLanguages() {
+		if counts[l] > 0 {
+			names = append(names, indexer.HeuristicOnlyDisplay(l))
+		}
+	}
+	if len(names) == 0 {
+		return false
+	}
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintf(out, "%s: heuristic only. No compiler-backed indexer exists for it yet, so its call and reference edges stay graded, never exact.\n", strings.Join(names, ", "))
+	return true
+}
+
+// writeJavaProofNote names the command that gives a Java or Kotlin repository
+// compiler proof. scip-java runs the repository's own Maven or Gradle build,
+// so it never runs unasked: either the user opts in with --allow-repo-build,
+// or the build runs in a Docker container. It reports whether it wrote.
+func writeJavaProofNote(out io.Writer, ctx context.Context, root string) bool {
+	projects, err := indexer.Detect(ctx, root)
+	if err != nil {
+		return false
+	}
+	var java, kotlinWithoutProof bool
+	for _, p := range projects {
+		if p.Language == indexer.LangJava {
+			java = true
+			kotlinWithoutProof = kotlinWithoutProof || !indexer.KotlinCovered(p)
+		}
+	}
+	if !java {
+		return false
+	}
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out, "Java and Kotlin: compiler proof needs the repository's own build to run.")
+	_, _ = fmt.Fprintln(out, "  Run `graphlume resolve --allow-repo-build`, or set accuracy.indexers.runner to docker to build in a Docker container.")
+	if kotlinWithoutProof {
+		_, _ = fmt.Fprintln(out, "  Any Kotlin files get proof under a Gradle build only; under Maven they stay graded.")
+	}
+	return true
+}
+
+// indexedLanguageCounts reads the per-language file counts of the current run,
+// or nil when there is no readable index.
+func indexedLanguageCounts(ctx context.Context, g *Global) map[string]int {
+	db, err := openReadOnly(ctx, g.DBPath())
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = db.Close() }()
+	reg := registry.New(db)
+	run, err := reg.CurrentRun(ctx)
+	if err != nil {
+		return nil
+	}
+	counts, err := reg.LanguageCounts(ctx, run.ID)
+	if err != nil {
+		return nil
+	}
+	return counts
 }

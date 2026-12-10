@@ -168,6 +168,7 @@ func (r *editRefresher) leaderRefreshOptions(runningAs, meta string) pipeline.Re
 		BacklogDir:   meta,
 		Engine:       pipeline.EngineFrom(cfg.IncrementalEngine),
 		GoTypesScope: cfg.GoTypesScope,
+		GoVariants:   pipeline.GoVariants{GOOS: cfg.GoGOOS, Tags: cfg.GoBuildTags},
 		GoTypes:      goTypesSession(),
 	}
 }

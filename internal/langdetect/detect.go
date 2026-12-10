@@ -403,6 +403,15 @@ var extraExtensions = map[string]string{
 	// A Jupyter notebook's code is Python; the parser reads it through
 	// internal/notebook, which keeps every line where the notebook has it.
 	".ipynb": "python",
+	// Files that are markup with another language embedded. Each is read as
+	// its host grammar; internal/parse splits the embedded code out by the
+	// file name (embedded.go).
+	".mdx":        "markdown",
+	".razor":      "html",
+	".cshtml":     "html",
+	".hbs":        "html",
+	".handlebars": "html",
+	".gotmpl":     "html",
 }
 
 // extDefaults caches what the library says for a bare extension, so that the

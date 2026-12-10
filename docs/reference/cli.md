@@ -2291,7 +2291,7 @@ $ graphlume api
 METHOD & PATH           HANDLER         DECLARED AT
 POST /payment/callback  handleCallback  …/controller/CallbackController.java:21
 
-1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs, csharp-minimal, rust-actix, rust-axum, grpc, graphql, websocket, mcp.
+1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs, sveltekit, nuxt, remix, trpc, csharp-minimal, rust-actix, rust-rocket, rust-axum, aspnet-mvc, rails, laravel, symfony, phoenix, grpc, graphql, websocket, mcp.
 5 further route(s) are declared in test files and are not counted above — they
 are fixtures, not this service's API.
 ```
@@ -2305,7 +2305,7 @@ it" is the one asked before changing a column. `db` pages its list with
 `--limit` and `--offset`, as [`api`](#api) does.
 
 Reads and writes are found in SQL text (including SQL held in a constant or
-written in pieces) and through ORM models: SQLAlchemy, GORM, JPA and Prisma.
+written in pieces) and through ORM models: SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and Ent.
 A SQLAlchemy model imported from another file reaches its table through its
 import path, and a model that two files map to different tables is left
 unbound, not guessed.
@@ -2726,6 +2726,7 @@ leaves the repository.
 | `max_out_degree` | a definition under `scope` depends on more distinct definitions than `limit`, counting dependency edges (calls, imports, references, instantiations, extends, implements) at or above `min_confidence` (default `medium`). A directory scope matches whole path segments: `internal/api` never covers `internal/apikeys`. |
 | `forbid_edge` | a dependency runs from a file matching `from` to a file matching `to`: one violation per dependency, at the `file:line` that writes it, counting `kinds` (default every dependency kind) at or above `min_confidence` (`exact`, `high`, `medium` or `low`; default `medium`). A list of up to 64 entries. Globs: `**` spans directories, `*` and `?` stay inside one. |
 | `acyclic_packages` | the index holds a dependency cycle between packages (directories), wherever it is: unlike `no_new_cycles`, no diff is needed. Tarjan's strongly connected components over edges at or above `min_confidence` (default `medium`); one violation per cycle, naming a shortest cycle through its alphabetically first package, at the `file:line` of its first dependency, with the weakest edge's confidence. The same index always gives the same cycles in the same order. |
+| `no_new_deprecated_callers` | a changed file holds a dependency on a definition its author marked deprecated (`Deprecated:`, `@Deprecated`, `@deprecated`, `[Obsolete]`, `#[deprecated]`, `warnings.deprecated`): one violation per dependency, at the `file:line` of the call, counting edges at or above `min_confidence` (default `medium`) from files under `scope`. File granularity, like `no_new_cycles`: a deprecated call already in a changed file is reported too. |
 | `contracts` | the estate's HTTP calls and routes disagree in one of the `fail_on` kinds (`method_mismatch`, `path_variable_mismatch`, `no_matching_route`, `base_path_unverified`; default the first two). The estate path must stay inside the repository, symlinks included; the members' index paths come from the estate file and must also be relative and stay inside the repository, symlinks included, unless `estate:` in your user config names the same file. A member that cannot be read is a printed note, not a violation. A finding below `medium` confidence is reported as a warning and never fails the check. |
 
 **What `no_new_cycles` can and cannot claim.** GraphLume has one index, built
@@ -4297,6 +4298,28 @@ called by a test-only function is not listed. A use the index could not bind is
 not counted. Tests written in the same file as the code they test, as in Rust,
 are not seen as tests. It is a second pass over the index, bounded by its own
 scan budget, and says so if it stops short.
+
+### `deprecated`
+
+Lists the definitions their authors marked deprecated, with the callers the
+index still holds for each, counted by confidence tier.
+
+```bash
+graphlume deprecated
+graphlume deprecated --path internal/billing/ --min-confidence high
+```
+
+| Flag | Meaning |
+|---|---|
+| `--path PREFIX` | Only definitions in files under this prefix |
+| `--min-confidence TIER` | Weakest caller to count: `exact`, `high`, `medium` or `low` (default: all) |
+| `-n`, `--limit N` | Most deprecated definitions to list (default 50) |
+
+The marker is the language's own: a Go `Deprecated:` paragraph, `@Deprecated`,
+JSDoc or TSDoc `@deprecated`, C# `[Obsolete]`, Rust `#[deprecated]` and Python
+`warnings.deprecated`. A use the index cannot bind is not counted, so no caller
+listed does not mean none exists. The policy rule `no_new_deprecated_callers`
+fails a change that adds a call to one. Agent tool: `deprecated`.
 
 ### `hotspots`
 

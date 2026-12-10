@@ -859,6 +859,41 @@ func NewSpecs() *Specs {
 	}
 	add(solidity)
 
+	// Protocol Buffers. A file is a module whose `import "a/b.proto"` names one
+	// file by its path from an include root (the parser drops the extension), and
+	// a message or enum of another file is not in scope until it is imported, a
+	// rule protoc enforces, so a neighbour that was not imported is no evidence
+	// (TypesNeedImport, no proximity). Only types are referenced: there are no
+	// calls.
+	proto := LanguageSpec{
+		Name:                "proto",
+		Interop:             []string{"proto"},
+		ImportPathNamesFile: true,
+		TypesNeedImport:     true,
+		MemberSeparators:    sepDefault,
+		SelfNames:           commonSelfNames,
+		MinTypeNameLength:   2,
+		MaxCandidates:       MaxCandidates,
+		CallShapes:          CallBare,
+	}
+	add(proto)
+
+	// GraphQL. The schema is one namespace across its files: a type is visible
+	// by its name wherever it is declared (CallTraits.TypesAreGlobal), and the
+	// `# import "./x.graphql"` comments of the schema loaders name files whose
+	// types are the nearest evidence.
+	graphql := LanguageSpec{
+		Name:                "graphql",
+		Interop:             []string{"graphql"},
+		ImportPathNamesFile: true,
+		MemberSeparators:    sepDefault,
+		SelfNames:           commonSelfNames,
+		MinTypeNameLength:   2,
+		MaxCandidates:       MaxCandidates,
+		CallShapes:          CallBare,
+	}
+	add(graphql)
+
 	add(LanguageSpec{
 		Name:                "kotlin",
 		Interop:             []string{"java", "kotlin", "scala"},

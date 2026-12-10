@@ -708,6 +708,12 @@ func toolDescriptions() map[string]string {
 			"route handler or event consumer is never 'likely'. Pass include_test_only to also get, " +
 			"as a separate section that is never 'likely', definitions whose only callers are tests.",
 
+		"deprecated": "List the definitions their authors marked deprecated (a Go 'Deprecated:' paragraph, " +
+			"@Deprecated, JSDoc @deprecated, C# [Obsolete], Rust #[deprecated], Python warnings.deprecated) " +
+			"and, under each, the callers the index still holds, graded by confidence tier. Use it to plan a " +
+			"migration off an old API or to check that nothing new started using one. A use the index cannot " +
+			"bind (reflection, another repository) is not listed, so no caller shown does not mean none exists.",
+
 		"hotspots": "Rank files by how often they change against how much code they hold, from " +
 			"recent git history, and list for each the files that are usually committed with it. Use " +
 			"it to decide where a refactor pays back, to see where review attention should go, and — " +
@@ -1127,7 +1133,7 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			Line:       sym.StartLine,
 			Confidence: sym.Confidence,
 			Source:     sym.Source,
-			Excerpt:    sym.Signature,
+			Excerpt:    withDoc(sym.Signature, sym.Doc),
 		})
 	}
 	if len(syms) == 0 {
@@ -1194,7 +1200,7 @@ func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, a
 	for _, sym := range syms {
 		resp.Items = append(resp.Items, Item{
 			Kind: sym.Kind, Name: sym.Name, FQN: sym.FQN, Path: sym.FilePath, Line: sym.StartLine,
-			Confidence: sym.Confidence, Source: sym.Source, Excerpt: sym.Signature,
+			Confidence: sym.Confidence, Source: sym.Source, Excerpt: withDoc(sym.Signature, sym.Doc),
 		})
 	}
 	if len(syms) == 0 && dropped == 0 {
@@ -1562,6 +1568,8 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 		}
 	}
 
+	resp.Notes = append(resp.Notes, s.declaredNotes(ctx, runID)...)
+
 	// Verdict is NOT set here. Server.reply grades every response once, after
 	// bounding — see Response.Verdict.
 	return s.reply(ctx, req, resp)
@@ -1683,4 +1691,13 @@ func (s *Server) minimizeDiff(ctx context.Context, req *sdk.CallToolRequest, arg
 		},
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// withDoc is a symbol's signature followed, when the index holds one, by the
+// first paragraph of its doc comment or docstring as a comment line.
+func withDoc(signature, doc string) string {
+	if doc == "" {
+		return signature
+	}
+	return signature + "\n// " + doc
 }

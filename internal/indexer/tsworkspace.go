@@ -744,3 +744,121 @@ func resolveExtends(dir, spec string, members []workspacePackage) string {
 	}
 	return ""
 }
+
+// ScriptAlias is one import alias a JavaScript or TypeScript project defines:
+// a tsconfig `paths` entry, or a workspace package's name. The reference
+// resolver reads them to trace a specifier such as "@app/lib/api" or
+// "@acme/ui" to the file it names, which the file's path alone does not say.
+type ScriptAlias struct {
+	// Project is the directory the alias applies beneath, relative to the
+	// repository root with forward slashes ("" is the whole repository). A
+	// tsconfig's aliases apply beneath the directory holding it; a workspace's
+	// package names, beneath the workspace root.
+	Project string
+	// Pattern is the specifier pattern: exact, or with one "*".
+	Pattern string
+	// Targets are repository-relative, forward-slash paths, each of which may
+	// end with "/*" to match the pattern's wildcard.
+	Targets []string
+}
+
+// ScriptAliases reads the alias definitions of every project among the
+// indexed files: each tsconfig.json or jsconfig.json (with its baseUrl, paths
+// and extends chain) and each workspace's member package names. files are
+// repository-relative paths; the same bounded reads and containment checks
+// as the stand-in tsconfig apply. Nothing is run or downloaded.
+func ScriptAliases(repoRoot string, files []string) []ScriptAlias {
+	if repoRoot == "" {
+		return nil
+	}
+	var configDirs []string
+	seenDir := map[string]bool{}
+	// hasTsconfig holds the directories with a tsconfig.json or jsconfig.json:
+	// only those define paths of their own.
+	hasTsconfig := map[string]bool{}
+	for _, f := range files {
+		switch base := path.Base(f); base {
+		case "tsconfig.json", "jsconfig.json", "package.json":
+			d := path.Dir(f)
+			if d == "." {
+				d = ""
+			}
+			if base != "package.json" {
+				hasTsconfig[d] = true
+			}
+			if !seenDir[d] {
+				seenDir[d] = true
+				configDirs = append(configDirs, d)
+			}
+		}
+	}
+	sort.Strings(configDirs)
+
+	rel := func(abs string) (string, bool) {
+		r, err := filepath.Rel(repoRoot, abs)
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return "", false
+		}
+		r = filepath.ToSlash(r)
+		if r == "." {
+			r = ""
+		}
+		return r, true
+	}
+	relTargets := func(abs []string) []string {
+		var out []string
+		for _, a := range abs {
+			if r, ok := rel(a); ok {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+
+	var out []ScriptAlias
+	type workspace struct {
+		members []workspacePackage
+		root    string
+	}
+	byRoot := map[string]*workspace{}
+	for _, d := range configDirs {
+		projectDir := filepath.Join(repoRoot, filepath.FromSlash(d))
+		var members []workspacePackage
+		if root, patterns, ok := findWorkspaceRoot(repoRoot, projectDir); ok {
+			ws := byRoot[root]
+			if ws == nil {
+				ws = &workspace{members: workspaceMembers(repoRoot, root, patterns), root: root}
+				byRoot[root] = ws
+				if rr, ok := rel(root); ok {
+					wp := workspacePaths(ws.members)
+					keys := make([]string, 0, len(wp))
+					for k := range wp {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					for _, k := range keys {
+						if t := relTargets(wp[k]); len(t) > 0 {
+							out = append(out, ScriptAlias{Project: rr, Pattern: k, Targets: t})
+						}
+					}
+				}
+			}
+			members = ws.members
+		}
+		if !hasTsconfig[d] {
+			continue
+		}
+		own := readTsconfigPaths(repoRoot, projectDir, members)
+		keys := make([]string, 0, len(own.Paths))
+		for k := range own.Paths {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if t := relTargets(own.Paths[k]); len(t) > 0 {
+				out = append(out, ScriptAlias{Project: d, Pattern: k, Targets: t})
+			}
+		}
+	}
+	return out
+}

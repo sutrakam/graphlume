@@ -412,6 +412,9 @@ type IncrementalOptions struct {
 	// limits the type check after a Go edit to the packages it can change;
 	// anything else checks every Go package.
 	GoTypesScope string
+	// GoVariants are the extra build configurations the type check loads
+	// (index.go_goos, index.go_build_tags).
+	GoVariants GoVariants
 	// GoTypes keeps the type checker's dependency packages from one pass to
 	// the next; a long-lived process (watch, serve) passes the same one to
 	// every pass. Nil checks each pass from the export-data cache.
@@ -873,7 +876,7 @@ func Incremental(
 					stats.ScopedClientCalls++
 				}
 			}
-			typed, sessionHits, err := settleOwedChecked(ctx, reg, runID, opts.Root, opts.GoTypes, owedNow, goFiles, wide)
+			typed, sessionHits, err := settleOwedChecked(ctx, reg, runID, opts.Root, opts.GoTypes, opts.GoVariants, owedNow, goFiles, wide)
 			if err != nil {
 				return stats, err
 			}
@@ -947,6 +950,9 @@ func Incremental(
 			if _, err := reg.BindConfigUsages(ctx, runID); err != nil {
 				return stats, fmt.Errorf("bind config usages: %w", err)
 			}
+		}
+		if _, err := BindDeclared(ctx, reg, runID, opts.Root); err != nil {
+			return stats, err
 		}
 		// Route mount prefixes (FastAPI, Flask, Express) depend on imports and
 		// mounts that may have changed. The resolve above ran the mount
@@ -1106,6 +1112,8 @@ type RefreshOptions struct {
 	Engine Engine
 	// GoTypesScope is passed to Incremental; see IncrementalOptions.GoTypesScope.
 	GoTypesScope string
+	// GoVariants is passed to Incremental; see IncrementalOptions.GoVariants.
+	GoVariants GoVariants
 	// GoTypes is passed to Incremental; see IncrementalOptions.GoTypes.
 	GoTypes *gotypes.Session
 	// Atomic publishes a small pass whole, as one write transaction; see
@@ -1175,7 +1183,7 @@ func Refresh(
 	}
 	incOpts := IncrementalOptions{
 		Parsers: opts.Parsers, ParseCache: opts.ParseCache, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
-		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope,
+		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope, GoVariants: opts.GoVariants,
 		GoTypes: opts.GoTypes, ShouldYield: opts.ShouldYield,
 	}
 	began := time.Now()
@@ -1341,6 +1349,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	// check an edit to a multi-gigabyte file would be read into memory whole
 	// in order to be told it is too large.
 	limit := walker.MaxFileSize()
+	readLimit := walker.ScanLimit()
 	tooLarge := func(size int64) FileFacts {
 		// Identified by name alone, as the full walk identifies a file it did
 		// not read: that includes how it was identified.
@@ -1360,18 +1369,21 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		if f, ok := contentSkipped(walker, relPath, info, head); ok {
 			return f, nil
 		}
-		return tooLarge(info.Size()), nil
+		// Text over the limit is still read, up to the scan bound.
+		if info.Size() > readLimit {
+			return tooLarge(info.Size()), nil
+		}
 	}
 
 	// Read inside the root, not by the joined name: a directory above the file
 	// can have become a link out of the root since the Lstat, and the open is
 	// non-blocking and judges the handle it got, so a FIFO swapped in after the
 	// Lstat cannot hang the pass either.
-	src, _, err := security.ReadFileContained(walker.Root(), relPath, security.WithMaxBytes(limit))
+	src, _, err := security.ReadFileContained(walker.Root(), relPath, security.WithMaxBytes(readLimit))
 	switch {
 	case errors.Is(err, security.ErrTooLarge):
-		// Grown past the limit since the Lstat; at most limit+1 bytes were read.
-		return tooLarge(limit + 1), nil
+		// Grown past the bound since the Lstat; at most readLimit+1 bytes were read.
+		return tooLarge(readLimit + 1), nil
 	case errors.Is(err, security.ErrOutsideRoot):
 		return unopened(walker, relPath, fs.SkipSymlinkEscape, info.ModTime().Unix()), nil
 	case errors.Is(err, security.ErrNotRegular):
@@ -1394,12 +1406,16 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		return facts, nil
 	}
 
+	hash, rawLen := fs.HashBytes(src), int64(len(src))
+	src, offsets := decodeText(src)
+	gen, ven := walker.LinguistClass(relPath)
 	facts := FileFacts{
+		Marked: gen || ven,
 		File: model.File{
 			Path:        relPath,
 			SizeBytes:   info.Size(),
 			ModTimeUnix: info.ModTime().Unix(),
-			ContentHash: fs.HashBytes(src),
+			ContentHash: hash,
 			ParseStatus: string(parse.StatusOK),
 		},
 		Content: src,
@@ -1410,6 +1426,13 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	// index gave it.
 	det := walker.Detect(relPath, src)
 	facts.File.DetectedBy = string(det.Method)
+	if rawLen > limit {
+		// Over the size limit, as the full walk's Oversized files are.
+		facts.File.Language = det.Language
+		markOversized(&facts, src, limit)
+		offsets.Remap(&parse.Result{Symbols: facts.Symbols})
+		return facts, nil
+	}
 	p := parsers.ForLanguage(det.Language)
 	if p == nil {
 		facts.File.ParseStatus = string(parse.StatusSkipped)
@@ -1468,6 +1491,8 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	if infra.Candidate(relPath) {
 		facts.Infra, facts.HasInfra = infra.Parse(relPath, src)
 	}
+	offsets.Remap(res)
+	offsets.Remap(&parse.Result{Symbols: facts.Analysis.Symbols}) // as the full path does
 	applyCapture(walker, &facts)
 	return facts, nil
 }

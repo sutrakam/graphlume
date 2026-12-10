@@ -585,7 +585,7 @@ All are pure functions over `(path, src)`, run on the bytes already read. Attrib
 **db** is a SQL *recogniser*, not a parser (`db/sql.go:1-33`):
 - Access modes: READ, WRITE, READ_WRITE, DDL, UNKNOWN.
 - `.sql` files are split on top-level semicolons with quote and comment tracking (`statements.go:58-63`). Prose extensions are skipped (`:34-39`). Files over 4 MiB are not scanned (`statements.go:22`).
-- ORM support covers GORM, JPA and SQLAlchemy. Convention-derived table names get `Certain=false` (`db/orm.go:27-48`); `orm_prisma.go` also exists. ORM limits are 2 MiB and 400 Ki tokens (`db/lex.go:51,56`).
+- ORM support covers GORM, JPA, SQLAlchemy, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and Ent (one `orm_<name>.go` each). Convention-derived table names get `Certain=false` (`db/orm.go:27-48`); `orm_prisma.go` also exists. ORM limits are 2 MiB and 400 Ki tokens (`db/lex.go:51,56`).
 - `CREATE TABLE` declares the table symbol; other statements produce accesses (`analyze.go:243-272`). Column facts are produced too (`:263-270`). Module-level SQL constants credit the functions that use them (`:274-279`, `:596`).
 
 **config** (`config/config.go:1-30`):
@@ -1769,7 +1769,7 @@ Code: capability/impact/impact.go.
 1. Split `opts.Kinds` into caller kinds and subtype kinds (IMPLEMENTS/EXTENDS) (790). Defaults are depth 3, 2000 nodes, 200 evidence-bearing direct callers, floor medium (133-162).
 2. Run one incoming `graph.Traverse` over the caller kinds. Depth 1 goes to Direct and depth ≥2 to Indirect, in cost-first order with no re-sort (614-678). A node ID with no symbol row is kept as `symbol#N` rather than dropped (650-657).
 3. `expandDispatch` (854) lists implementers in a separate `Dispatch` list. It never puts them in Direct, and it merges its truncation into the report's.
-4. `collectUnknowns` (1127) emits these kinds (355-404): dynamic_dispatch, unexpanded_frontier, unresolved_references, below_confidence_floor, unbound name, name elsewhere, stale_index, unindexed_changes, path_space.
+4. `collectUnknowns` (1127) emits these kinds (355-404): dynamic_dispatch, unexpanded_frontier, unresolved_references, below_confidence_floor, unbound name, name elsewhere, stale_index, unindexed_changes, vendored_changes, path_space.
 5. `countHiddenByFloor` (1229) re-walks without the floor to count what the floor hid. This roughly doubles cost (documented at 81-92).
 6. Risk score (risk.go:102-121), in points:
    - exported: 25

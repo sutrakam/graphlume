@@ -202,7 +202,10 @@ func pythonMountChains(mountFiles []registry.FileText, pyFiles []string) (map[mo
 		}
 		info := api.PythonRouters([]byte(f.Content))
 		for _, m := range info.Mounts {
-			mod, variable, ok := info.ResolveMountTarget(m.Child)
+			mod, variable, ok := m.Module, api.DjangoURLPatterns, m.Module != ""
+			if !ok {
+				mod, variable, ok = info.ResolveMountTarget(m.Child)
+			}
 			if !ok {
 				continue
 			}

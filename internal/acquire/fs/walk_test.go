@@ -364,7 +364,7 @@ func TestWalkSkipsOversizedFiles(t *testing.T) {
 		"big.go":   strings.Repeat("x", 4096),
 	})
 
-	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024))
+	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024), WithScanBound(1))
 
 	big, ok := lookup(got, "big.go")
 	if !ok {
@@ -888,5 +888,34 @@ func TestTrackedFileOfAnyLanguageKeepsBuildNamedDir(t *testing.T) {
 	want := []string{"bin/run.pl", "tools/bin/sync"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+// Text over the size limit, up to the scan bound, is read: hashed, not
+// skipped, and marked Oversized so the pipeline keeps its text and scans its
+// definitions instead of parsing it. Past the bound it is too large; a file
+// with NULs is binary whatever its size.
+func TestWalkReadsOversizedTextUpToTheScanBound(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"small.go": "package main\n",
+		"big.go":   "package main\n" + strings.Repeat("// x\n", 600),
+		"huge.go":  "package main\n" + strings.Repeat("// x\n", 2000),
+		"blob.go":  "\x00" + strings.Repeat("x", 3000),
+	})
+	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024), WithScanBound(4096))
+	big, _ := lookup(got, "big.go")
+	if big.Skipped || !big.Oversized || big.ContentHash == "" {
+		t.Errorf("big.go: skipped=%v oversized=%v hash=%q, want read, oversized and hashed", big.Skipped, big.Oversized, big.ContentHash)
+	}
+	if small, _ := lookup(got, "small.go"); small.Oversized {
+		t.Error("small.go marked oversized")
+	}
+	if huge, _ := lookup(got, "huge.go"); !huge.Skipped || huge.SkipReason != SkipTooLarge || huge.Oversized {
+		t.Errorf("huge.go: %+v, want too large past the bound", huge)
+	}
+	if blob, _ := lookup(got, "blob.go"); !blob.Skipped || blob.SkipReason != SkipBinary {
+		t.Errorf("blob.go: %+v, want binary", blob)
 	}
 }

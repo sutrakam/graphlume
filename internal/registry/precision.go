@@ -101,7 +101,7 @@ func (r *Registry) ResolutionPrecision(ctx context.Context, runID int64) (Precis
 		       WHERE e.index_run_id = ?1 AND e.kind IN ('CALLS', 'INSTANTIATES')
 		         AND ` + resolverSource + ` = 'source_code')
 		   + (SELECT COUNT(*) FROM edge_withdrawals w
-		       WHERE w.index_run_id = ?1 AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code')`},
+		       WHERE w.index_run_id = ?1 AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%')`},
 		{&rep.CompilerEdges, `SELECT COUNT(*) FROM edges_v
 		   WHERE index_run_id = ? AND source = 'compiler'`},
 		{&rep.JudgeableLines, `SELECT COUNT(*) FROM (
@@ -137,7 +137,7 @@ func (r *Registry) ResolutionPrecision(ctx context.Context, runID int64) (Precis
 		    SELECT w.dst_id, w.confidence, w.evidence_file, w.evidence_line, hs.name
 		      FROM edge_withdrawals w
 		      JOIN symbols hs ON hs.id = w.dst_id
-		     WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code'),
+		     WHERE w.index_run_id = ? AND w.kind IN ('CALLS', 'INSTANTIATES') AND w.source = 'source_code' AND w.reason NOT LIKE 'declared-disputed%'),
 		judged AS (
 		    -- An edge is judged only against a compiler fact about the SAME
 		    -- NAME. A line's one fact may be about the receiver of a call, and

@@ -41,9 +41,10 @@ func TestWalkEndsOnASymlinkLoop(t *testing.T) {
 	}
 }
 
-// TestWalkReadsUTF16AsBinaryNotMisLined: a UTF-16 file holds NUL bytes; it
-// is skipped as binary rather than parsed with every line number wrong.
-func TestWalkReadsUTF16AsBinaryNotMisLined(t *testing.T) {
+// TestWalkAdmitsUTF16WithAMarkAndRefusesNULsWithout: a UTF-16 file with a
+// byte order mark is text (it is decoded where it is parsed, with positions
+// mapped back); NUL bytes without a mark are still binary, as before.
+func TestWalkAdmitsUTF16WithAMarkAndRefusesNULsWithout(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	utf16 := []byte{0xFF, 0xFE}
@@ -53,9 +54,16 @@ func TestWalkReadsUTF16AsBinaryNotMisLined(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "wide.go"), utf16, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "nomark.go"), utf16[2:], 0o644); err != nil {
+		t.Fatal(err)
+	}
 	got := walkTree(t, root, minimalCfg())
 	d, ok := lookup(got, "wide.go")
+	if !ok || d.Skipped {
+		t.Errorf("wide.go: %+v, want admitted as text", d)
+	}
+	d, ok = lookup(got, "nomark.go")
 	if !ok || !d.Skipped || d.SkipReason != SkipBinary {
-		t.Errorf("wide.go: %+v, want skipped as binary", d)
+		t.Errorf("nomark.go: %+v, want skipped as binary", d)
 	}
 }

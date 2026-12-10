@@ -118,3 +118,17 @@ func exposes(endpointID, handlerID int64, conf model.Confidence) registry.EdgeHi
 		Source: string(model.SourceSourceCode),
 	}
 }
+
+// payloadSource is a fakeSource that also reports payload type names.
+type payloadSource struct {
+	*fakeSource
+	callTypes, endpointTypes map[int64][]string
+}
+
+func (p *payloadSource) CallPayloadTypes(_ context.Context, _ int64) (map[int64][]string, error) {
+	return p.callTypes, nil
+}
+
+func (p *payloadSource) EndpointPayloadTypes(_ context.Context, _ int64) (map[int64][]string, error) {
+	return p.endpointTypes, nil
+}

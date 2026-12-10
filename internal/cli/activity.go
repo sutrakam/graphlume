@@ -39,6 +39,7 @@ var activityMessages = map[string][]string{
 	"impact":          {"Reading the commits in the range...", "Tracing what the changed code reaches..."},
 	"pr-impact":       {"Reading the diff...", "Tracing the blast radius of each change..."},
 	"dead-code":       {"Listing definitions nothing references...", "Ruling out entry points and exported API..."},
+	"deprecated":      {"Finding definitions marked deprecated...", "Collecting the callers that remain..."},
 	"hotspots":        {"Reading Git history...", "Ranking files by churn against size..."},
 	"bus-factor":      {"Reading Git history...", "Counting who holds the context..."},
 	"owners":          {"Reading Git history...", "Finding who knows this code..."},

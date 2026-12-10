@@ -171,6 +171,18 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		conVs, conNotes, conErr = contracts(ctx, env, *r)
 	}
 
+	// no_new_deprecated_callers reads the index through the registry, so like
+	// the two above it runs before the whole-graph read transaction opens.
+	var depVs []Violation
+	var depErr error
+	if r := p.NoNewDeprecatedCallers; r != nil {
+		d, err := getDiff(impact.DefaultMinConfidence)
+		if err != nil {
+			return res, fmt.Errorf("no_new_deprecated_callers: %w", err)
+		}
+		depVs, depErr = deprecatedCallers(ctx, env, *r, d)
+	}
+
 	// The whole-graph rules read the index through one source, which chooses
 	// once between the dependency summaries and every edge (graphSource).
 	gs := newGraphSource(ctx, env.Reg, env.RunID, env.Log)
@@ -245,6 +257,14 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		res.Evaluated = append(res.Evaluated, policy.RuleAcyclic)
 		res.Violations = append(res.Violations, vs...)
 		res.Notes = append(res.Notes, notes...)
+	}
+
+	if p.NoNewDeprecatedCallers != nil {
+		if depErr != nil {
+			return res, fmt.Errorf("no_new_deprecated_callers: %w", depErr)
+		}
+		res.Evaluated = append(res.Evaluated, policy.RuleNoNewDeprecatedCallers)
+		res.Violations = append(res.Violations, depVs...)
 	}
 
 	sort.SliceStable(res.Violations, func(i, j int) bool {

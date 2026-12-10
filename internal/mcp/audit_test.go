@@ -10,7 +10,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -350,5 +352,55 @@ func TestAuditReplacesUndeclaredToolNames(t *testing.T) {
 	}
 	if events[4]["tool"] != "search" || events[4]["tool_hash"] != nil {
 		t.Errorf("a declared tool lost its name: %v", events[4])
+	}
+}
+
+// TestAuditSaltWaitsForAWriterStillWriting: a salt file another server has
+// created but not yet filled is waited for, not reported as an error. Before
+// the fix the loser of the creation race gave up after three immediate
+// retries and the full-package run failed now and then.
+func TestAuditSaltWaitsForAWriterStillWriting(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "graphlume")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, auditSaltFile)
+	if err := os.WriteFile(p, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Repeat([]byte{7}, 32)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(50 * time.Millisecond)
+		_ = os.WriteFile(p, want, 0o600)
+	}()
+	got, err := LoadOrCreateAuditSalt(dir)
+	<-done
+	if err != nil {
+		t.Fatalf("LoadOrCreateAuditSalt: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("got a salt other than the one the first writer finished")
+	}
+}
+
+// TestAuditSaltWithoutHardLinks: on a config directory whose filesystem has
+// no hard links, the salt is still created (by an exclusive create), so the
+// server starts, and a second load reads the same salt.
+func TestAuditSaltWithoutHardLinks(t *testing.T) {
+	old := linkAuditSalt
+	linkAuditSalt = func(oldname, newname string) error {
+		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.ENOTSUP}
+	}
+	t.Cleanup(func() { linkAuditSalt = old })
+	dir := filepath.Join(t.TempDir(), "graphlume")
+	salt, err := LoadOrCreateAuditSalt(dir)
+	if err != nil || len(salt) != 32 {
+		t.Fatalf("LoadOrCreateAuditSalt without hard links: %v (%d bytes)", err, len(salt))
+	}
+	again, err := LoadOrCreateAuditSalt(dir)
+	if err != nil || !bytes.Equal(again, salt) {
+		t.Fatalf("the salt changed between loads (%v)", err)
 	}
 }

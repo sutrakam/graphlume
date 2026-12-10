@@ -436,3 +436,35 @@ func TestStandInAfterAWorkspaceTsconfigFailureMapsTheSiblings(t *testing.T) {
 		t.Errorf("the retry does not map the workspace: %v", paths)
 	}
 }
+
+func TestScriptAliasesReadsPathsAndWorkspaceNames(t *testing.T) {
+	root := t3Like(t)
+	files := []string{
+		"package.json", "pnpm-workspace.yaml", "packages/ui/package.json", "packages/ui/tsconfig.json",
+		"tooling/typescript/package.json", "apps/web/package.json", "apps/web/tsconfig.json", "apps/web/src/main.ts",
+	}
+	got := ScriptAliases(root, files)
+	find := func(project, pattern string) []string {
+		for _, a := range got {
+			if a.Project == project && a.Pattern == pattern {
+				return a.Targets
+			}
+		}
+		return nil
+	}
+	// The workspace package name, beneath the workspace root.
+	if g := find("", "@acme/ui"); len(g) != 1 || g[0] != "packages/ui/src/index.ts" {
+		t.Errorf("workspace package name: %v", g)
+	}
+	// The project's own alias (baseUrl src) and one inherited through extends
+	// from a member, both beneath the project.
+	if g := find("apps/web", "@/*"); len(g) != 1 || g[0] != "apps/web/src/*" {
+		t.Errorf("own alias: %v", g)
+	}
+	if g := find("apps/web", "@shared/*"); len(g) != 1 || g[0] != "apps/web/src/shared/*" {
+		t.Errorf("inherited alias: %v", g)
+	}
+	if ScriptAliases("", files) != nil {
+		t.Error("no root, no aliases")
+	}
+}

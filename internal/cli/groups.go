@@ -72,7 +72,7 @@ func commandGroupOf() map[string]string {
 
 		// Check the repository and the index.
 		"status": groupHealth, "doctor": groupHealth, "ps": groupHealth, "reload": groupHealth, "bundle": groupHealth, "languages": groupHealth,
-		"blindspots": groupHealth, "lesson": groupHealth, "invariant": groupHealth, "dead-code": groupHealth, "hotspots": groupHealth,
+		"blindspots": groupHealth, "edge": groupHealth, "lesson": groupHealth, "invariant": groupHealth, "dead-code": groupHealth, "deprecated": groupHealth, "hotspots": groupHealth,
 		"bus-factor": groupHealth, "arch": groupHealth, "policy": groupHealth, "accuracy": groupHealth, "bench": groupHealth,
 		"vulns": groupHealth, "coverage": groupHealth,
 

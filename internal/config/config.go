@@ -179,8 +179,11 @@ type RepoConfig struct {
 		LanguageOverrides LanguageOverrides `yaml:"language_overrides"`
 
 		// MaxFileBytes is the largest file that is read, parsed and
-		// text-indexed. Larger files are recorded as skipped, with their size,
-		// and named by `graphlume index` and `graphlume status`.
+		// text-indexed. A larger text file, up to OversizedScanMaxBytes, is
+		// marked oversized: its text is searchable and a line scan finds its
+		// definitions, but it is not parsed. Anything larger is recorded as
+		// skipped, with its size, and named by `graphlume index` and
+		// `graphlume status`.
 		//
 		// SAFE IN UNTRUSTED CONFIG ONLY BECAUSE IT IS BOUNDED. Parsing costs
 		// memory in proportion to the source, so an unbounded value here would
@@ -249,6 +252,18 @@ type RepoConfig struct {
 		// value cannot hold the write lock and the WAL past those bounds.
 		AtomicPassFiles  *int   `yaml:"atomic_pass_files"`
 		AtomicPassBudget string `yaml:"atomic_pass_budget"`
+
+		// GoBuildTags and GoGOOS name extra build configurations the Go type
+		// check also loads, besides the host's: each listed GOOS (and the
+		// tags, if any) is checked as another variant, and a file that only
+		// builds there then carries compiler-proved edges too. Files no
+		// variant accepts are listed as unchecked in answers.
+		//
+		// SAFE IN UNTRUSTED CONFIG: they only choose which source files the
+		// checker parses (never run), validated as plain identifiers, and the
+		// number of variants is capped (MaxGoVariants).
+		GoBuildTags []string `yaml:"go_build_tags"`
+		GoGOOS      []string `yaml:"go_goos"`
 	} `yaml:"index"`
 
 	// Engine switches on behaviour that ships off for one release before it
@@ -447,6 +462,9 @@ type UserConfig struct {
 			Timeout     string      `yaml:"timeout"`
 			MaxParallel int         `yaml:"max_parallel"`
 			NodeHeapMB  int         `yaml:"node_heap_mb"`
+			// MaxFoldModules caps how many modules of one Maven, Gradle or
+			// solution build are folded into its root run (default 200).
+			MaxFoldModules int `yaml:"max_fold_modules"`
 			// PassEnv names environment variables passed to indexers and
 			// language servers beyond the built-in allow-list (see
 			// internal/childenv). Credentials (*_TOKEN, *_SECRET*,
@@ -798,7 +816,11 @@ type Config struct {
 	// AtomicPassFiles is index.atomic_pass_files (default
 	// DefaultAtomicPassFiles); AtomicPassBudget is index.atomic_pass_budget,
 	// read with AtomicPassBudgetDuration.
-	AtomicPassFiles  int
+	AtomicPassFiles int
+	// GoBuildTags is index.go_build_tags and GoGOOS is index.go_goos: the
+	// extra build configurations the Go type check loads.
+	GoBuildTags      []string
+	GoGOOS           []string
 	AtomicPassBudget string
 
 	MaxFiles      int
@@ -847,6 +869,8 @@ type Config struct {
 	IndexerTimeout             time.Duration
 	IndexerMaxParallel         int
 	IndexerNodeHeapMB          int
+	// IndexerMaxFoldModules is accuracy.indexers.max_fold_modules (0 = 200).
+	IndexerMaxFoldModules int
 	// IndexerPassEnv is accuracy.indexers.pass_env. User config only.
 	IndexerPassEnv []string
 	// IndexerContainerMemory and IndexerContainerCPUs are
@@ -984,6 +1008,14 @@ const (
 	HardMaxFileBytes int64 = 8 << 20
 )
 
+// OversizedScanMaxBytes is the largest text file over index.max_file_bytes
+// that is still read, for full-text search and a line-level definition scan
+// (see parse.ScanDefinitions). It is not parsed, so it costs memory in
+// proportion to its size and not to a syntax tree; the bound is fixed and
+// not configurable, so a cloned repository cannot choose it. A file over it
+// is recorded as too large, as before.
+const OversizedScanMaxBytes int64 = 16 << 20
+
 // DefaultBuildOutputExcludes returns the default any-depth build-output
 // exclude globs. Callers apply them only to directories that hold no tracked
 // source files (unless .gitignore lists them).
@@ -1053,6 +1085,9 @@ func Defaults() Config {
 	exclude := []string{".git/**", "vendor/**"}
 	exclude = append(exclude, DefaultBuildOutputExcludes()...)
 	exclude = append(exclude, "coverage/**", ".graphlume/**", "**/*.min.js", "**/*.lock", "**/testdata/**")
+	// Lockfiles, minified stylesheets, source maps and bundles are generated.
+	exclude = append(exclude, "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock",
+		"**/*.min.css", "**/*.map", "**/*.bundle.js")
 	return Config{
 		Include:            []string{"**"},
 		Exclude:            exclude,
@@ -1454,6 +1489,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.Accuracy.Indexers.MaxParallel > 0 {
 		cfg.IndexerMaxParallel = uc.Accuracy.Indexers.MaxParallel
 	}
+	if uc.Accuracy.Indexers.MaxFoldModules > 0 {
+		cfg.IndexerMaxFoldModules = uc.Accuracy.Indexers.MaxFoldModules
+	}
 	if uc.Accuracy.Indexers.NodeHeapMB > 0 {
 		cfg.IndexerNodeHeapMB = uc.Accuracy.Indexers.NodeHeapMB
 	}
@@ -1570,6 +1608,12 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	if rc.Index.IncrementalEngine != "" {
 		cfg.IncrementalEngine = rc.Index.IncrementalEngine
 	}
+	if len(rc.Index.GoBuildTags) > 0 {
+		cfg.GoBuildTags = append([]string(nil), rc.Index.GoBuildTags...)
+	}
+	if len(rc.Index.GoGOOS) > 0 {
+		cfg.GoGOOS = append([]string(nil), rc.Index.GoGOOS...)
+	}
 	if rc.Index.AtomicPassFiles != nil {
 		cfg.AtomicPassFiles = min(*rc.Index.AtomicPassFiles, MaxAtomicPassFiles)
 	}
@@ -1652,6 +1696,12 @@ func (c Config) Validate() error {
 	case "", "v1", "v2":
 	default:
 		return fmt.Errorf("index.incremental_engine %q: want v1 or v2", c.IncrementalEngine)
+	}
+	if err := validateGoVariants("index.go_build_tags", c.GoBuildTags); err != nil {
+		return err
+	}
+	if err := validateGoVariants("index.go_goos", c.GoGOOS); err != nil {
+		return err
 	}
 	if c.AtomicPassFiles < 0 {
 		return fmt.Errorf("index.atomic_pass_files %d: want 0 (off) or more", c.AtomicPassFiles)
@@ -1861,3 +1911,27 @@ const (
 	// EnrichmentForeground makes resolve run them itself, as before.
 	EnrichmentForeground EnrichmentMode = "foreground"
 )
+
+// MaxGoVariants caps how many entries index.go_build_tags and index.go_goos
+// may list: each GOOS is another type-check pass.
+const MaxGoVariants = 8
+
+// validateGoVariants accepts only plain identifiers (letters, digits, '_',
+// '.'), so a value cannot smuggle a constraint expression or a path.
+func validateGoVariants(key string, vals []string) error {
+	if len(vals) > MaxGoVariants {
+		return fmt.Errorf("%s has %d entries, over the %d limit", key, len(vals), MaxGoVariants)
+	}
+	for _, v := range vals {
+		ok := v != ""
+		for _, r := range v {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '.') {
+				ok = false
+			}
+		}
+		if !ok {
+			return fmt.Errorf("%s %q: want a plain name such as linux or integration", key, v)
+		}
+	}
+	return nil
+}

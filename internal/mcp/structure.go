@@ -11,6 +11,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/deadcode"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/deprecated"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -59,6 +60,12 @@ type deadCodeArgs struct {
 	Limit           int    `json:"limit,omitempty" jsonschema:"Most candidates to return. Default 25."`
 }
 
+type deprecatedArgs struct {
+	Path          string `json:"path,omitempty" jsonschema:"Only report definitions in files under this path prefix, e.g. 'internal/billing/'."`
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Weakest caller to count: exact, high, medium or low. Default: every tier is counted and reported."`
+	Limit         int    `json:"limit,omitempty" jsonschema:"Most deprecated definitions to return. Default 25."`
+}
+
 type hotspotArgs struct {
 	Path         string `json:"path,omitempty" jsonschema:"Only rank files under this path prefix."`
 	Commits      int    `json:"commits,omitempty" jsonschema:"How many recent commits to read. Default 500."`
@@ -86,6 +93,11 @@ func (s *Server) registerStructure(allowed map[string]bool) {
 		Name:        "deadcode",
 		Description: descs["deadcode"],
 	}, s.findDeadCode)
+
+	addTool(s, allowed, &sdk.Tool{
+		Name:        "deprecated",
+		Description: descs["deprecated"],
+	}, s.findDeprecated)
 
 	addTool(s, allowed, &sdk.Tool{
 		Name:        "hotspots",
@@ -1125,4 +1137,67 @@ func ifaceStepName(e registry.EdgeHit) string {
 		impl += " (" + e.SrcPath + ")"
 	}
 	return iface + " -> " + impl
+}
+
+// findDeprecated lists the definitions marked deprecated with the callers the
+// index still holds for each, by confidence tier.
+func (s *Server) findDeprecated(ctx context.Context, req *sdk.CallToolRequest, args deprecatedArgs) (*sdk.CallToolResult, *Response, error) {
+	if args.Limit < 0 {
+		return failWith("invalid_argument", "Pass limit as a positive number, or omit it.",
+			"limit must not be negative")
+	}
+	floor := model.Confidence(strings.ToLower(strings.TrimSpace(args.MinConfidence)))
+	if floor != "" && !floor.Valid() {
+		return failWith("invalid_argument", "Pass min_confidence as exact, high, medium or low, or omit it.",
+			"unknown min_confidence %q", args.MinConfidence)
+	}
+	runID, status, err := s.currentRun(ctx)
+	if err != nil {
+		return s.noRun(ctx, req, err)
+	}
+	limit := args.Limit
+	if limit == 0 {
+		limit = defaultDeadCodeItems
+	}
+	limit = min(limit, s.limits.MaxItems)
+	rep, err := deprecated.Find(ctx, s.deps.Registry, runID, deprecated.Options{
+		Path: strings.TrimSpace(args.Path), Limit: limit, MinConfidence: floor,
+	})
+	if err != nil {
+		return failFrom(err, "deprecated scan: %v", err)
+	}
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary: fmt.Sprintf("%d deprecated definition(s); %d remaining caller(s) in the index. Showing %d.",
+			rep.Deprecated, rep.Callers, len(rep.Entries)),
+		Notes: []string{deprecated.Limits},
+	}
+	for _, e := range rep.Entries {
+		resp.Items = append(resp.Items, Item{
+			Kind: e.Kind, Name: e.Name, FQN: e.FQN, Path: e.Path, Line: e.Line,
+			Why: deprecatedWhy(e),
+		})
+		for _, c := range e.Callers {
+			resp.Items = append(resp.Items, Item{
+				Kind: c.Kind, Name: c.Name, Path: c.Path, Line: c.Line, Confidence: c.Confidence,
+				Why: "calls deprecated " + e.Name,
+			})
+		}
+	}
+	return s.reply(ctx, req, resp)
+}
+
+// deprecatedWhy is the one-line reason of a deprecated definition's row.
+func deprecatedWhy(e deprecated.Entry) string {
+	if len(e.Callers) == 0 {
+		return "marked deprecated; no caller in the index"
+	}
+	parts := make([]string, 0, 4)
+	for _, t := range []string{"exact", "high", "medium", "low"} {
+		if n := e.ByTier[t]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, t))
+		}
+	}
+	return fmt.Sprintf("marked deprecated; %d caller(s): %s", len(e.Callers), strings.Join(parts, ", "))
 }

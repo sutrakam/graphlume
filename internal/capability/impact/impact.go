@@ -406,6 +406,11 @@ const (
 	// root looks like, and the two are indistinguishable from here.
 	UnknownUnindexedChanges UnknownKind = "unindexed_changes"
 
+	// UnknownVendoredChanges: the diff changed vendored third-party files.
+	// They are indexed but not traced, so the report says so rather than
+	// letting an empty blast radius read as "no impact".
+	UnknownVendoredChanges UnknownKind = "vendored_changes"
+
 	// UnknownPathSpace: a DiffRequest named an index root, and the rebasing
 	// that root exists to drive could not be performed. Distinct from
 	// UnknownUnindexedChanges, which is a property of the diff: this one is a

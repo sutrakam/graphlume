@@ -535,3 +535,41 @@ func TestSidecarRecordsNodeVersion(t *testing.T) {
 		t.Fatalf("sidecar = %s", raw)
 	}
 }
+
+func TestJavaFamilyDependsOnTheBuildTool(t *testing.T) {
+	root, _, _, _ := repoWith(t, map[string]string{"pom.xml": "<project/>"})
+	files := func(kotlinHash string) []model.File {
+		return []model.File{
+			{Path: "A.java", Language: "java", ContentHash: "j1"},
+			{Path: "B.kt", Language: "kotlin", ContentHash: kotlinHash},
+		}
+	}
+	project := func(marker string) indexer.Project {
+		return indexer.Project{Language: indexer.LangJava, Dir: ".", Markers: []string{marker}}
+	}
+	for _, tc := range []struct {
+		marker       string
+		kotlinInKey  bool
+		kotlinProved bool
+	}{{"pom.xml", false, false}, {"build.gradle", true, true}} {
+		p := project(tc.marker)
+		step := indexer.Step{Project: p, Indexer: indexer.SCIPJava}
+		before := cacheKey(root, step, "1.0", "native", files("k1"))
+		after := cacheKey(root, step, "1.0", "native", files("k2"))
+		if (before != after) != tc.kotlinInKey {
+			t.Errorf("%s: kotlin edit moves the key = %v, want %v", tc.marker, before != after, tc.kotlinInKey)
+		}
+		if _, has := projectFileHashes(p, files("k1"))["B.kt"]; has != tc.kotlinInKey {
+			t.Errorf("%s: kotlin in file hashes = %v", tc.marker, has)
+		}
+		cs := CompilerIndexStep{family: projectFamily(p)}
+		paths := projectPaths(files("k1"), cs.family, ".")
+		if got := len(paths) == 2; got != tc.kotlinProved {
+			t.Errorf("%s: kotlin kept as compiler-covered = %v, paths %v", tc.marker, got, paths)
+		}
+		langs := strings.Join(familyLanguages(cs.family), ",")
+		if strings.Contains(langs, "kotlin") != tc.kotlinProved {
+			t.Errorf("%s: proof digest languages %q", tc.marker, langs)
+		}
+	}
+}

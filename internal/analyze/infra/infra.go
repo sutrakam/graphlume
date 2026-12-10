@@ -86,6 +86,7 @@ const (
 	FormatKubernetes Format = "kubernetes"
 	FormatHelm       Format = "helm"
 	FormatTerraform  Format = "terraform"
+	FormatWorkflow   Format = "workflow"
 )
 
 // EnvSource says where an environment variable's value comes from. The value
@@ -216,6 +217,29 @@ type Unit struct {
 	// becomes the image unless a build overrides --target. The earlier stages
 	// are toolchains; reporting them as things that run would be wrong.
 	Final bool `json:"final,omitempty"`
+
+	// Labels are a workload's pod-template labels and Selector a Service's
+	// selector, both as `key=value`. Label values are routing metadata, not
+	// configuration; they are what ties a Service to the workload it fronts.
+	Labels   []string `json:"labels,omitempty"`
+	Selector []string `json:"selector,omitempty"`
+
+	// Events are the workflow events that start a CI workflow, on its
+	// "workflow" unit. Ops are the build, deploy and provision commands a CI
+	// job runs, reduced to the paths and image names they name.
+	Events []string `json:"events,omitempty"`
+	Ops    []Op     `json:"ops,omitempty"`
+}
+
+// Op is one deployment-relevant command a CI job runs. Only the verb and the
+// paths or image it names are kept; the command line itself is not.
+type Op struct {
+	// Verb is "docker-build", "kubectl-apply" or "terraform-apply".
+	Verb  string `json:"verb"`
+	Path  string `json:"path,omitempty"`  // directory or file applied
+	File  string `json:"file,omitempty"`  // Dockerfile path
+	Image string `json:"image,omitempty"` // image repository, no tag
+	Line  int    `json:"line,omitempty"`
 }
 
 // KeySet is a named collection of configuration keys a deployment supplies: a
@@ -302,7 +326,8 @@ const (
 	classHelmChart
 	classHelmValues
 	classHelmTemplate
-	classYAML // needs content to decide: Kubernetes, or an unrelated YAML file
+	classWorkflow // a CI workflow under .github/workflows
+	classYAML     // needs content to decide: Kubernetes, or an unrelated YAML file
 )
 
 func classify(path string) class {
@@ -325,6 +350,9 @@ func classify(path string) class {
 	}
 
 	yamlish := strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml")
+	if yamlish && (strings.HasPrefix(p, ".github/workflows/") || strings.Contains(p, "/.github/workflows/")) {
+		return classWorkflow
+	}
 	inTemplates := strings.Contains(p, "/templates/") || strings.HasPrefix(p, "templates/")
 	if !yamlish {
 		// A .tpl only counts inside a chart's templates directory, where Helm
@@ -357,6 +385,8 @@ func formatOf(c class) Format {
 		return FormatCompose
 	case classTerraform:
 		return FormatTerraform
+	case classWorkflow:
+		return FormatWorkflow
 	case classHelmChart, classHelmValues, classHelmTemplate:
 		return FormatHelm
 	case classYAML:
@@ -396,6 +426,8 @@ func Parse(path string, src []byte) (File, bool) {
 		return parseDockerfile(path, src), true
 	case classTerraform:
 		return parseTerraform(path, src), true
+	case classWorkflow:
+		return parseWorkflow(path, src), true
 	case classCompose:
 		return parseCompose(path, src), true
 	case classHelmChart:

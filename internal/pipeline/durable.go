@@ -10,5 +10,5 @@ import (
 // declarations freely, so hashing and per-scope counting cost more there than
 // they save.
 func durable(facts FileFacts) bool {
-	return search.VendoredPath(facts.File.Path) || facts.Analysis.Generated.Generated()
+	return facts.Marked || search.VendoredPath(facts.File.Path) || facts.Analysis.Generated.Generated()
 }

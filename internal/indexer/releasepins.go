@@ -1,6 +1,9 @@
 package indexer
 
-import "runtime"
+import (
+	"runtime"
+	"strings"
+)
 
 // releaseAsset is one platform's file of a pinned standalone release.
 type releaseAsset struct {
@@ -121,3 +124,32 @@ var platformPins = []platformPin{
 		},
 	},
 }
+
+// proofLabels names the languages whose compiler proof depends on a
+// standalone release that exists for some platforms only.
+var proofLabels = map[Language]string{LangCPP: "C++", LangRuby: "Ruby"}
+
+// PlatformProofNote says, for a platform key like "linux/arm64", which of
+// C++ and Ruby have no pinned compiler indexer to download there, as
+// "no C++/Ruby proof on linux/arm64". It is empty when both have one. The
+// user can still install the indexer themselves; the note says only that
+// GraphLume has no verified download for the platform.
+func PlatformProofNote(platform string) string {
+	var missing []string
+	for _, pp := range platformPins {
+		label, ok := proofLabels[pp.user.Language]
+		if !ok {
+			continue
+		}
+		if _, has := pp.assets[platform]; !has {
+			missing = append(missing, label)
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return "no " + strings.Join(missing, "/") + " proof on " + platform
+}
+
+// HostPlatformProofNote is PlatformProofNote for this machine.
+func HostPlatformProofNote() string { return PlatformProofNote(hostPlatform()) }

@@ -77,6 +77,12 @@ const (
 	// ParseReasonTooLarge (status skipped): the file is over the size limit.
 	ParseReasonTooLarge ParseReason = "too_large"
 
+	// ParseReasonOversized (status skipped): the file is over the size limit
+	// but is text and within config.OversizedScanMaxBytes. Its text is in
+	// the full-text index and its definitions come from a line scan, not a
+	// parse.
+	ParseReasonOversized ParseReason = "oversized"
+
 	// ParseReasonEmpty (status skipped): the file has no bytes.
 	ParseReasonEmpty ParseReason = "empty"
 
@@ -116,6 +122,7 @@ var knownParseReasons = map[ParseReason]bool{
 	ParseReasonGrammarUnavailable: true,
 	ParseReasonNoGrammar:          true,
 	ParseReasonTooLarge:           true,
+	ParseReasonOversized:          true,
 	ParseReasonEmpty:              true,
 	ParseReasonBinary:             true,
 	ParseReasonSymlink:            true,
@@ -240,7 +247,7 @@ func TextIndexed(status, parseError string) bool {
 		return true
 	}
 	switch ParseReasonOf(status, parseError) {
-	case ParseReasonTextOnly, ParseReasonGrammarUnavailable:
+	case ParseReasonTextOnly, ParseReasonGrammarUnavailable, ParseReasonOversized:
 		return true
 	}
 	return false
@@ -287,6 +294,8 @@ func ParseOutcomeLabel(status, parseError string) string {
 			return "text only, grammar unavailable"
 		case ParseReasonTooLarge:
 			return "skipped: over the size limit"
+		case ParseReasonOversized:
+			return "oversized: text and line scan, not parsed"
 		case ParseReasonNoGrammar:
 			return "skipped: no grammar"
 		case ParseReasonEmpty:
