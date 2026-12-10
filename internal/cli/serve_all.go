@@ -23,6 +23,7 @@ import (
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // Serving many repositories from one server: `serve --http --all`, or
@@ -175,6 +176,8 @@ func (s *repoServer) build(_ context.Context, id string) (*multirepo.Runtime, er
 	opts.RootsView, opts.SharedEstate = view, s.estate
 	// The server's own context, not the request's: the tool server outlives
 	// the request that opened it.
+	// Taken before the open, so a swap during it is noticed at the next call.
+	gen := store.CurrentGeneration(repo.DBPath)
 	srv, stop, err := openAgentServer(s.ctx, g, opts)
 	if err != nil {
 		return nil, err
@@ -204,6 +207,10 @@ func (s *repoServer) build(_ context.Context, id string) (*multirepo.Runtime, er
 	return &multirepo.Runtime{
 		Value: rt,
 		Bytes: multirepo.EstimateIndexBytes(repo.DBPath),
+		// A new index swapped in (store.SwapStaging) makes this runtime a
+		// past generation: calls holding it finish on it, later ones get a
+		// runtime over the new file.
+		Stale: gen.Replaced,
 		Close: func() {
 			_ = inv.Close()
 			stop()
