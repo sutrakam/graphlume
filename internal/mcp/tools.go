@@ -57,7 +57,7 @@ type minimizeDiffArgs struct {
 }
 
 type symbolArgs struct {
-	Name   string `json:"name" jsonschema:"Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring."`
+	Name   string `json:"name,omitempty" jsonschema:"Symbol name to find, e.g. 'TransactionService' or 'updateStatus'. Exact match on the name, not a substring. Omit it and pass within and/or kind to list the definitions there, paged."`
 	Kind   string `json:"kind,omitempty" jsonschema:"Optional filter: class, interface, function, method, field, constant, type_alias."`
 	Within string `json:"within,omitempty" jsonschema:"Keep only definitions in this file or under this directory (e.g. 'src/')."`
 	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip. The answer names the next offset when more rows exist."`
@@ -1005,9 +1005,11 @@ func matchesWithinPath(filePath, within string) bool {
 }
 
 func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs) (*sdk.CallToolResult, *Response, error) {
-	if strings.TrimSpace(args.Name) == "" {
+	listing := strings.TrimSpace(args.Name) == "" &&
+		(strings.TrimSpace(args.Within) != "" || strings.TrimSpace(args.Kind) != "")
+	if strings.TrimSpace(args.Name) == "" && !listing {
 		return failWith("invalid_argument",
-			"Pass a non-empty name, then call symbol again.",
+			"Pass a non-empty name, or pass within and/or kind to list definitions, then call symbol again.",
 			"name must not be empty")
 	}
 	if args.Offset < 0 {
@@ -1043,6 +1045,14 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 	limit := s.limits.MaxItems
 	if limit <= 0 {
 		limit = 50
+	}
+	if listing {
+		if m := strings.ToLower(strings.TrimSpace(args.Match)); m != "" && m != "exact" {
+			return failWith("invalid_argument",
+				"Drop match, or pass a name, then call symbol again.",
+				"match applies to a name; this call lists by within and kind")
+		}
+		return s.listSymbols(ctx, req, args, minConf, runID, status, limit)
 	}
 	if m := strings.ToLower(strings.TrimSpace(args.Match)); m != "" && m != "exact" {
 		if m != "prefix" && m != "fuzzy" {
@@ -1189,6 +1199,57 @@ func (s *Server) findSymbolLike(ctx context.Context, req *sdk.CallToolRequest, a
 		resp.Notes = append(resp.Notes, "These names match the query by "+mode+"; they are candidates, not the exact name asked for.")
 	}
 	return s.reply(ctx, req, resp)
+}
+
+// listSymbols answers symbol with no name: the definitions under within, of
+// kind, in path and line order, paged by offset.
+func (s *Server) listSymbols(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs, minConf model.Confidence, runID int64, status string, limit int) (*sdk.CallToolResult, *Response, error) {
+	within := strings.TrimPrefix(strings.TrimSpace(args.Within), "./")
+	syms, more, err := s.deps.Registry.SymbolsInScope(ctx, runID, strings.TrimSpace(args.Kind), within, limit, args.Offset)
+	if err != nil {
+		return failFrom(err, "symbol listing failed: %v", err)
+	}
+	read := len(syms)
+	syms, dropped := atLeastConfidence(syms, minConf)
+	resp := &Response{
+		IndexRevision: runID,
+		IndexStatus:   status,
+		Summary:       fmt.Sprintf("%d definition(s) listed%s.", len(syms), listScope(args.Kind, within)),
+	}
+	if more {
+		next := args.Offset + read
+		resp.markTruncated(fmt.Sprintf("more definition(s) exist here; pass offset=%d or narrow within or kind", next))
+		resp.Page = &Page{
+			Offset: args.Offset, Limit: limit, Total: next + 1, Returned: len(syms),
+			NextOffset: next, noun: "definition(s)", max: limit,
+		}
+	}
+	if note := floorNote(minConf, dropped); note != "" {
+		resp.Notes = append(resp.Notes, note)
+	}
+	for _, sym := range syms {
+		resp.Items = append(resp.Items, Item{
+			Kind: sym.Kind, Name: sym.Name, FQN: sym.FQN, Path: sym.FilePath, Line: sym.StartLine,
+			Confidence: sym.Confidence, Source: sym.Source, Excerpt: sym.Signature,
+		})
+	}
+	if len(syms) == 0 && dropped == 0 {
+		resp.Notes = append(resp.Notes,
+			"Nothing is indexed there. Check within is a path as the index records it, and kind is one of the entity kinds.")
+	}
+	return s.reply(ctx, req, resp)
+}
+
+// listScope words the narrowing of a listing: " of kind function under billing/".
+func listScope(kind, within string) string {
+	out := ""
+	if k := strings.TrimSpace(kind); k != "" {
+		out += " of kind " + k
+	}
+	if within != "" {
+		out += " under " + within
+	}
+	return out
 }
 
 // maxSymbolExcerpts is how many definitions definition shows with source. Each
