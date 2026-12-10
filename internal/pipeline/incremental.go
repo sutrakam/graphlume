@@ -1360,12 +1360,14 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		return facts, nil
 	}
 
+	hash := fs.HashBytes(src)
+	src, offsets := decodeText(src)
 	facts := FileFacts{
 		File: model.File{
 			Path:        relPath,
 			SizeBytes:   info.Size(),
 			ModTimeUnix: info.ModTime().Unix(),
-			ContentHash: fs.HashBytes(src),
+			ContentHash: hash,
 			ParseStatus: string(parse.StatusOK),
 		},
 		Content: src,
@@ -1434,6 +1436,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	if infra.Candidate(relPath) {
 		facts.Infra, facts.HasInfra = infra.Parse(relPath, src)
 	}
+	offsets.Remap(res)
 	applyCapture(walker, &facts)
 	return facts, nil
 }

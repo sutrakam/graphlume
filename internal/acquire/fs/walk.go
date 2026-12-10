@@ -962,7 +962,7 @@ func headIsBinary(root *os.Root, rel string) bool {
 	defer func() { _ = f.Close() }()
 	buf := make([]byte, binarySniffLen)
 	n, _ := io.ReadFull(f, buf)
-	return bytes.IndexByte(buf[:n], 0) >= 0
+	return IsBinaryHead(buf[:n])
 }
 
 // IsBinaryHead reports whether head, the leading bytes of a file, mark it
@@ -970,6 +970,9 @@ func headIsBinary(root *os.Root, rel string) bool {
 // applies. A caller that already holds a file's bytes uses it to agree with
 // the walk about a file the walk would have refused.
 func IsBinaryHead(head []byte) bool {
+	if langdetect.IsUTF16(head) {
+		return false
+	}
 	if len(head) > binarySniffLen {
 		head = head[:binarySniffLen]
 	}
@@ -1031,10 +1034,15 @@ func hashFileHead(root *os.Root, rel string, limit int64, head *[]byte) (sum str
 				if sniffed+int64(len(window)) > binarySniffLen {
 					window = window[:binarySniffLen-sniffed]
 				}
-				if bytes.IndexByte(window, 0) >= 0 {
+				if sniffed == 0 && langdetect.IsUTF16(window) {
+					// UTF-16 text is NUL-rich by construction; its mark
+					// makes it text, decoded where it is parsed.
+					sniffed = binarySniffLen
+				} else if bytes.IndexByte(window, 0) >= 0 {
 					return "", true, nil
+				} else {
+					sniffed += int64(len(window))
 				}
-				sniffed += int64(len(window))
 			}
 			if head != nil && len(*head) < langdetect.HeadBytes {
 				take := chunk
@@ -1083,7 +1091,7 @@ func sniffFileHead(root *os.Root, rel string, head *[]byte) (binary bool, err er
 	if len(sniff) > binarySniffLen {
 		sniff = sniff[:binarySniffLen]
 	}
-	if bytes.IndexByte(sniff, 0) >= 0 {
+	if !langdetect.IsUTF16(sniff) && bytes.IndexByte(sniff, 0) >= 0 {
 		return true, nil
 	}
 	if head != nil {

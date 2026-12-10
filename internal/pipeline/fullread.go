@@ -53,3 +53,14 @@ func (r *Runner) adoptReadHash(facts *FileFacts, src []byte) {
 	}
 	facts.File.ContentHash = sum
 }
+
+// decodeText is src as the parser should see it. A UTF-16 file (byte order
+// mark) is transcoded to UTF-8 and the map back to the file's own bytes is
+// returned; any other file is returned as it is with a nil map. The hash is
+// always of the original bytes, taken before this is called.
+func decodeText(src []byte) ([]byte, *parse.OffsetMap) {
+	if text, m, ok := parse.DecodeUTF16(src); ok {
+		return text, m
+	}
+	return src, nil
+}

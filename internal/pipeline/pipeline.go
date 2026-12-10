@@ -944,6 +944,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		if d.HashDeferred || analyze.Wants(d.Path) || infra.Candidate(d.Path) {
 			if src, ok, err := r.readSource(&facts, d.Path); err == nil && ok {
 				r.adoptReadHash(&facts, src)
+				src, _ = decodeText(src)
 				if analyze.Wants(d.Path) || infra.Candidate(d.Path) {
 					facts.Content = src
 					if analyze.Wants(d.Path) {
@@ -977,6 +978,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		return facts, outcomeSkipped
 	}
 	r.adoptReadHash(&facts, src)
+	src, offsets := decodeText(src)
 	facts.Content = src
 
 	res, err := p.Parse(ctx, d.Path, src)
@@ -1009,6 +1011,9 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	if infra.Candidate(d.Path) {
 		facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 	}
+	// Positions go back to the file's own bytes last: the analysis above
+	// read the decoded text and the symbols in its coordinates.
+	offsets.Remap(res)
 	applyCapture(r.walker, &facts)
 
 	if res.Status == parse.StatusFailed {
