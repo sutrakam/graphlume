@@ -6,9 +6,9 @@ Each rule has parameters with conventional defaults. Override one to match your 
 
 | Rule | What it enforces | Parameters (default) |
 |---|---|---|
-| `sql-parameterised` | Code never calls the helper that builds SQL from strings | `code` (`internal/**`), `raw_sql` (`internal/**/rawsql/**`) |
-| `pii-audit-log` | PII handlers reach the store only through the audited service layer | `pii` (`internal/pii/**`), `store` (`internal/store/**`) |
-| `public-endpoint-auth` | Public handlers reach the service layer only through the auth middleware | `public` (`internal/api/public/**`), `service` (`internal/service/**`) |
+| `sql-parameterised` | Code never calls the helper that builds SQL from strings (the helper package's own files are exempt) | `code` (`internal/**`), `raw_sql` (`internal/**/rawsql/**`) |
+| `pii-audit-log` | PII code has no direct dependency on the store. Whether the layer in between audits anything is not checked, and a rule cannot know your layer: a differently named layer passes silently | `pii` (`internal/pii/**`), `store` (`internal/store/**`) |
+| `public-endpoint-auth` | Public handlers have no direct dependency on the service layer. Whether the code in between authenticates is not checked, and a rule cannot know your middleware: a differently named one passes silently | `public` (`internal/api/public/**`), `service` (`internal/service/**`) |
 | `no-package-cycles` | Packages never depend on each other in a cycle | `scope` (`**`) |
 | `no-deprecated-callers` | Changed files never call a definition marked deprecated | `scope` (`**`) |
 

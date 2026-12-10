@@ -119,7 +119,7 @@ func (r Rule) compile(overrides map[string]string) (policy.Policy, error) {
 	}
 	var p policy.Policy
 	for _, fe := range r.ForbidEdge {
-		fe.From, fe.To = sub(fe.From), sub(fe.To)
+		fe.From, fe.To, fe.ExceptFrom = sub(fe.From), sub(fe.To), sub(fe.ExceptFrom)
 		p.ForbidEdge = append(p.ForbidEdge, fe)
 	}
 	if a := r.AcyclicPackages; a != nil {

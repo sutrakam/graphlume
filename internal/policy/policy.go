@@ -125,6 +125,10 @@ type ForbidEdge struct {
 	Name string `yaml:"name" json:"name,omitempty"`
 	From string `yaml:"from" json:"from"`
 	To   string `yaml:"to" json:"to"`
+	// ExceptFrom, when set, exempts edges whose source file matches it, so a
+	// rule can name a package that is allowed to depend on the target (the
+	// target's own files, for one). Optional.
+	ExceptFrom string `yaml:"except_from" json:"except_from,omitempty"`
 	// Kinds are the edge kinds that count (CALLS, IMPORTS, REFERENCES,
 	// INSTANTIATES, EXTENDS, IMPLEMENTS). Default: all of them.
 	Kinds []string `yaml:"kinds" json:"kinds,omitempty"`
@@ -340,7 +344,10 @@ func (p Policy) Validate() error {
 	for i, r := range p.ForbidEdge {
 		label := fmt.Sprintf("policy.forbid_edge[%d]", i)
 		sev(RuleForbidEdge, r.Severity)
-		for _, g := range []struct{ field, pattern string }{{"from", r.From}, {"to", r.To}} {
+		for _, g := range []struct{ field, pattern string }{{"from", r.From}, {"to", r.To}, {"except_from", r.ExceptFrom}} {
+			if g.pattern == "" && g.field == "except_from" {
+				continue
+			}
 			if msg := arch.PatternProblem(g.pattern); msg != "" {
 				problems = append(problems, fmt.Sprintf("%s.%s %q: %s", label, g.field, g.pattern, msg))
 			}

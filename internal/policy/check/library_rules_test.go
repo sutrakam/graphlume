@@ -3,6 +3,7 @@ package check
 import (
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/deprecated"
 	"github.com/satyendrakumarsingh/graphlume/internal/policy"
 	"github.com/satyendrakumarsingh/graphlume/internal/policy/library"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -57,6 +58,9 @@ func TestRuleSQLParameterised(t *testing.T) {
 	}
 	// the handler calls the store, which is parameterised: pass
 	wantViolations(t, evaluate(t, libReg(paths, [][3]int{{0, 2, 14}}), p), 0, "sql-parameterised")
+	// the helper package's own files call each other: not "outside" code
+	inner := []string{"internal/store/rawsql/a.go", "internal/store/rawsql/b.go"}
+	wantViolations(t, evaluate(t, libReg(inner, [][3]int{{0, 1, 3}}), p), 0, "sql-parameterised")
 }
 
 func TestRulePIIAuditLog(t *testing.T) {
@@ -80,13 +84,26 @@ func TestRuleNoPackageCycles(t *testing.T) {
 	wantViolations(t, evaluate(t, libReg(paths, [][3]int{{0, 1, 3}}), p), 0, "no-package-cycles")
 }
 
-// no-deprecated-callers needs a changed-file set and deprecation markers from
-// the parser, which the in-memory index here does not carry; the check itself
-// is covered by its own tests. This pins what the rule compiles to.
+// no-deprecated-callers is judged from the deprecation report and the changed
+// files, which the in-memory index here does not carry, so the fixture feeds
+// the compiled rule to the same function the check runs.
 func TestRuleNoDeprecatedCallers(t *testing.T) {
 	p := libRule(t, "no-deprecated-callers")
 	if p.NoNewDeprecatedCallers == nil || p.NoNewDeprecatedCallers.Scope != "**" {
 		t.Fatalf("compiled: %+v", p)
+	}
+	rep := deprecated.Report{Entries: []deprecated.Entry{{
+		Name: "Old", Path: "lib/old.go", Line: 3,
+		Callers: []deprecated.Caller{{Name: "Caller", Path: "app/a.go", Line: 10, Confidence: "high"}},
+	}}}
+	// fail: the changed file calls the deprecated definition
+	vs := deprecatedViolations(rep, *p.NoNewDeprecatedCallers, model.ConfidenceMedium, map[string]bool{"app/a.go": true})
+	if len(vs) != 1 || vs[0].Path != "app/a.go" || vs[0].Line != 10 {
+		t.Fatalf("fail case: %+v", vs)
+	}
+	// pass: the caller is not in the change
+	if vs := deprecatedViolations(rep, *p.NoNewDeprecatedCallers, model.ConfidenceMedium, map[string]bool{"app/other.go": true}); len(vs) != 0 {
+		t.Fatalf("pass case: %+v", vs)
 	}
 	q, err := library.Compile("no-deprecated-callers", map[string]string{"scope": "internal/api/**"})
 	if err != nil || q.NoNewDeprecatedCallers.Scope != "internal/api/**" {

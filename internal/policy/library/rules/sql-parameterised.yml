@@ -7,5 +7,6 @@ forbid_edge:
   - name: SQL must be parameterised
     from: "{{code}}"
     to: "{{raw_sql}}"
+    except_from: "{{raw_sql}}"
     kinds: [CALLS, IMPORTS]
     min_confidence: high
