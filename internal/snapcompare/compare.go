@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/compat"
 	"github.com/satyendrakumarsingh/graphlume/internal/diffgraph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
@@ -77,4 +78,47 @@ func openSide(ctx context.Context, find Finder, commit string) (diffgraph.Side, 
 		return diffgraph.Side{}, nil, fmt.Errorf("compare: the index of %s has no committed run", commit)
 	}
 	return diffgraph.Side{Source: reg, RunID: run.ID}, func() { _ = db.Close() }, nil
+}
+
+// Contracts classifies the contract changes between the committed indexes of
+// base and head: routes and exported signatures. An index keeps no file text,
+// so the protobuf and SQL rules, which read it, do not run here; the report
+// says so in Notes.
+func Contracts(ctx context.Context, find Finder, base, head string) (compat.Report, error) {
+	if base == "" || head == "" {
+		return compat.Report{}, errors.New("compat needs two commits: a base and a head")
+	}
+	if base == head {
+		return compat.Report{}, fmt.Errorf("compat: base and head are both %s", base)
+	}
+	var sides [2]compat.Side
+	for i, commit := range []string{base, head} {
+		path, err := find(commit)
+		if err != nil {
+			return compat.Report{}, fmt.Errorf("compat: %w", err)
+		}
+		db, err := store.Open(ctx, store.Options{Path: path, ReadOnly: true})
+		if err != nil {
+			return compat.Report{}, fmt.Errorf("compat: open the index of %s: %w", commit, err)
+		}
+		err = func() error {
+			defer func() { _ = db.Close() }()
+			if err := store.CheckVersion(ctx, db.DB); err != nil {
+				return fmt.Errorf("compat: the index of %s: %w", commit, err)
+			}
+			reg := registry.New(db)
+			run, err := reg.CurrentRun(ctx)
+			if err != nil || run == nil {
+				return fmt.Errorf("compat: the index of %s has no committed run", commit)
+			}
+			sides[i], err = compat.SideFromIndex(ctx, reg, run.ID)
+			return err
+		}()
+		if err != nil {
+			return compat.Report{}, err
+		}
+	}
+	rep := compat.Analyze(sides[0], sides[1])
+	rep.Notes = append(rep.Notes, "Protobuf and SQL schema rules read file text, which an index does not keep: run 'graphlume compat --base <rev>' for them.")
+	return rep, nil
 }

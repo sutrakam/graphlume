@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"github.com/satyendrakumarsingh/graphlume/internal/compat"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
@@ -45,6 +46,8 @@ type PRInput struct {
 	Hotspots *hotspots.Report `json:"hotspots"`
 	// Verdict is the overall BLOCK, REVIEW or APPROVE; nil renders nothing.
 	Verdict *Verdict `json:"verdict"`
+	// Compat is `graphlume --json compat`; nil renders as not run.
+	Compat *compat.Report `json:"compat"`
 	// MaxRows bounds the comment's tables; it is not part of the report.
 	MaxRows int `json:"-"`
 }
@@ -92,12 +95,16 @@ func RenderPR(in PRInput) string {
 	if in.Policy != nil {
 		fmt.Fprintf(&b, "| Policy | %s |\n", policySummary(in.Policy))
 	}
+	if in.Compat != nil {
+		fmt.Fprintf(&b, "| Compatibility | %s |\n", compatSummary(in.Compat))
+	}
 	writeConfidence(&b, in.Impact)
 	writeImpact(&b, in.Impact, rows)
 	writeVerify(&b, in.Verify, in.Hotspots, in.Impact, rows)
 	writeArch(&b, in.Arch, rows)
 	writeMissed(&b, in.Missed, rows)
 	writePolicy(&b, in.Policy, rows)
+	writeCompat(&b, in.Compat, rows)
 	b.WriteString(prFooter)
 	out := b.String()
 	if len(out) > MaxPRCommentChars {

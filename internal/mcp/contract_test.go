@@ -224,6 +224,8 @@ func contractActionCases() map[string]contractCase {
 		"changes":       a("changes", map[string]any{"name": "HEAD~1", "limit": 500}),
 		"compare": a("compare", map[string]any{"name": "aaaaaaa", "query": "bbbbbbb"},
 			map[contractCheck]string{checkPending: exemptCompareSnapshots, checkNoIndex: exemptCompareSnapshots}),
+		"compat": a("compat", map[string]any{"name": "aaaaaaa", "query": "bbbbbbb"},
+			map[contractCheck]string{checkPending: exemptCompareSnapshots, checkNoIndex: exemptCompareSnapshots}),
 		"implementations": a("implementations", map[string]any{"name": "Service", "limit": 500}),
 		"overview":        a("overview", nil),
 		"query":           a("query", map[string]any{"query": contractWideQuery, "limit": 200}),

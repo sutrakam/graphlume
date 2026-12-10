@@ -148,6 +148,7 @@ func jsonKeyWriteRuns(in jsonKeyInputs) []jsonKeyRun {
 
 // jsonKeySkipped are the commands with JSON output the walk does not run.
 var jsonKeySkipped = map[string]string{
+	"compat":                "needs a base revision indexed in a second index; its JSON is compat.Report, whose keys internal/compat tests",
 	"compare":               "needs two commit indexes in the machine-wide shared store; it prints the diffgraph report that the diff run covers",
 	"du":                    "reads machine-wide storage outside the fixture; TestDuCategories decodes its snake_case JSON",
 	"gc":                    "reads and may change machine-wide storage outside the fixture; TestGCDryRunDefault covers it",

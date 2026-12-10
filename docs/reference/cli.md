@@ -3483,6 +3483,30 @@ index the store already holds. A commit the store has not seen fails and says
 so; nothing here runs git or builds an index. The MCP `compare` action takes the
 same two commits (`name` is the base, `query` the head).
 
+### `compat`
+
+**Answers:** whether a change breaks the things that depend on it. Each
+difference in a contract between a base revision and the current tree is named
+**BREAKING**, **RISKY** or **SAFE**, with the symbols that still read or call
+the changed thing.
+
+| Flag | Effect |
+|---|---|
+| `--base <rev>` | the revision to compare against (required) |
+| `--base-index <path>` | the index database holding the base revision's run (default: this project's) |
+| `--changelog` | print the changes as release notes (Markdown) |
+| `--sarif <file>` | also write the BREAKING and RISKY changes to a SARIF 2.1.0 file |
+| `--fail-on <level>` | exit non-zero when a change at this level is found: `breaking` or `risky` |
+
+Rules, per kind: protobuf (field-number reuse, type changes, removed messages
+and rpcs), SQL (dropped tables and columns, type changes, `NOT NULL` additions),
+routes (removed routes, changed handlers) and exported Go, TypeScript and Java
+signatures. Readers come from this repository's index, so a removed route or
+declaration with no reader here is still never SAFE: another repository may use
+it. The MCP `compat` action answers the route and signature rules for two
+commits in the shared store. `graphlume report pr --compat <file>` adds a
+Compatibility section to the pull-request comment from `graphlume --json compat`.
+
 ### `diff`
 
 **Answers:** what changed about the code's **facts** between two indexed runs —

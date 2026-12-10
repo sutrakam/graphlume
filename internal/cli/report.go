@@ -13,6 +13,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
+	"github.com/satyendrakumarsingh/graphlume/internal/compat"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
@@ -56,7 +57,7 @@ An input you do not pass is reported as "not run", never as zero findings.`,
 type reportInputs struct {
 	impactPath, missedPath, archPath string
 	verifyPath, hotspotsPath         string
-	verdictPath                      string
+	verdictPath, compatPath          string
 }
 
 // bind registers the input flags. The change inputs (impact, verify,
@@ -66,6 +67,7 @@ func (in *reportInputs) bind(cmd *cobra.Command, withChange bool) {
 		cmd.Flags().StringVar(&in.impactPath, "impact", "", "output of 'graphlume --json impact'")
 		cmd.Flags().StringVar(&in.verifyPath, "verify", "", "output of 'graphlume --json verify'")
 		cmd.Flags().StringVar(&in.verdictPath, "verdict", "", "output of 'graphlume --json pr-impact' (its verdict is shown at the top)")
+		cmd.Flags().StringVar(&in.compatPath, "compat", "", "output of 'graphlume --json compat'")
 		cmd.Flags().StringVar(&in.hotspotsPath, "hotspots", "", "output of 'graphlume --json hotspots'")
 	}
 	cmd.Flags().StringVar(&in.missedPath, "blindspots", "", "output of 'graphlume --json blindspots'")
@@ -74,8 +76,8 @@ func (in *reportInputs) bind(cmd *cobra.Command, withChange bool) {
 
 func (in *reportInputs) load() (report.PRInput, error) {
 	var pr report.PRInput
-	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" && in.verifyPath == "" && in.hotspotsPath == "" {
-		return pr, errors.New("pass at least one of --impact, --verify, --hotspots, --blindspots, --arch")
+	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" && in.verifyPath == "" && in.hotspotsPath == "" && in.compatPath == "" {
+		return pr, errors.New("pass at least one of --impact, --verify, --hotspots, --compat, --blindspots, --arch")
 	}
 	if in.impactPath != "" {
 		// impact --json prints impact-summary/2 (seeds under files), --detail
@@ -109,6 +111,12 @@ func (in *reportInputs) load() (report.PRInput, error) {
 	if in.hotspotsPath != "" {
 		pr.Hotspots = &hotspots.Report{}
 		if err := readJSONFile(in.hotspotsPath, "hotspots", pr.Hotspots); err != nil {
+			return pr, err
+		}
+	}
+	if in.compatPath != "" {
+		pr.Compat = &compat.Report{}
+		if err := readJSONFile(in.compatPath, "verdict", pr.Compat); err != nil {
 			return pr, err
 		}
 	}

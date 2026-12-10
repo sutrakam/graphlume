@@ -79,3 +79,41 @@ func reasonSuffix(r string) string {
 	}
 	return ": " + r
 }
+
+// compatAnswer is the 'compat' action: whether the change between two commits
+// whose indexes the shared store holds breaks its consumers. name is the base
+// commit and query the head.
+func (s *Server) compatAnswer(ctx context.Context, req *sdk.CallToolRequest, base, head string) (*sdk.CallToolResult, *Response, error) {
+	base, head = strings.TrimSpace(base), strings.TrimSpace(head)
+	if base == "" || head == "" {
+		return failWith("invalid_argument",
+			"Pass name: the base commit and query: the head commit, both ones whose index the shared store holds.",
+			"compat needs two commits")
+	}
+	root := s.deps.Config.RepoRoot
+	if root == "" {
+		return failWith("unsupported", "Run graphlume from a repository to classify the change between its indexed commits.", "no repository root is configured")
+	}
+	rep, err := snapcompare.Contracts(ctx, snapcompare.StoreFinder(root), base, head)
+	if errors.Is(err, sharedstore.ErrNoSnapshot) || errors.Is(err, sharedstore.ErrNoStore) {
+		return s.reply(ctx, req, &Response{
+			Summary: fmt.Sprintf("Cannot classify %s..%s: the shared store holds no index for one of them.", base, head),
+			Notes: []string{"Index each commit first ('graphlume index' at that commit commits its index to the shared store). " +
+				"This is not evidence that the change is compatible."},
+		})
+	}
+	if err != nil {
+		return failFrom(err, "compat %s..%s failed: %v", base, head, err)
+	}
+	resp := &Response{Summary: fmt.Sprintf("%s between %s and %s: %d breaking, %d risky, %d safe.",
+		rep.Verdict, base, head, rep.Breaking, rep.Risky, rep.Safe)}
+	for _, c := range rep.Changes {
+		why := fmt.Sprintf("%s: %s", c.Verdict, c.Message)
+		if len(c.Readers) > 0 {
+			why += " Still used by " + strings.Join(c.Readers, ", ") + "."
+		}
+		resp.Items = append(resp.Items, Item{Kind: string(c.Verdict), Name: c.Subject, Path: c.Path, Why: why})
+	}
+	resp.Notes = append(resp.Notes, rep.Notes...)
+	return s.reply(ctx, req, resp)
+}
