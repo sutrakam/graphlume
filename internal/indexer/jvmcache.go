@@ -45,13 +45,64 @@ func ParseCacheSize(in string) (int64, error) {
 	return n << shift, nil
 }
 
-// cacheUnit is one cached artifact: the files directly in one directory (a
-// Maven version directory, a Gradle hash directory, a coursier version
-// directory), removed together so no artifact is left half there.
+// cacheUnit is one cached artifact, removed together so none is left half
+// there. Most are the files directly in one directory (a Maven version
+// directory, a Gradle hash directory, a coursier version directory). An
+// extracted distribution (a JDK coursier unpacked, a Gradle wrapper
+// distribution) is one unit with a root, removed whole.
 type cacheUnit struct {
+	root  string
 	files []string
 	size  int64
 	used  time.Time
+}
+
+// archiveSuffixes name the directories coursier unpacks an archive into.
+var archiveSuffixes = []string{".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar", ".zip"}
+
+// isDistRoot reports whether rel (a slash path under the JVM home) is the
+// root of an extracted distribution: .cache/coursier/arc/.../<archive> or
+// .gradle/wrapper/dists/<dist>/<hash>.
+func isDistRoot(rel string) bool {
+	parts := strings.Split(rel, "/")
+	if len(parts) == 5 && parts[0] == ".gradle" && parts[1] == "wrapper" && parts[2] == "dists" {
+		return true
+	}
+	if len(parts) >= 4 && parts[0] == ".cache" && parts[1] == "coursier" && parts[2] == "arc" {
+		name := strings.ToLower(parts[len(parts)-1])
+		for _, suf := range archiveSuffixes {
+			if strings.HasSuffix(name, suf) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// distUnit measures the extracted distribution at root. Its files keep the
+// archive's timestamps (a JDK's build date, 1980 for reproducible zips), so
+// its last use is read from what extraction and download wrote: its
+// directories and the files directly in root (the downloaded archive, the
+// marker and lock files).
+func distUnit(root string) *cacheUnit {
+	u := &cacheUnit{root: root}
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return nil //nolint:nilerr // an unreadable entry is left alone
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil //nolint:nilerr // vanished
+		}
+		if d.Type().IsRegular() {
+			u.size += info.Size()
+		}
+		if (d.IsDir() || filepath.Dir(p) == root) && info.ModTime().After(u.used) {
+			u.used = info.ModTime()
+		}
+		return nil
+	})
+	return u
 }
 
 // PruneJVMCache bounds the JVM home at home: it removes every cached
@@ -75,9 +126,16 @@ func PruneJVMCache(home string, maxBytes int64, now time.Time) (int, error) {
 			return nil //nolint:nilerr // an unreadable entry is left alone
 		}
 		if d.IsDir() {
-			if p != home {
-				dirs = append(dirs, p)
+			if p == home {
+				return nil
 			}
+			if rel, rerr := filepath.Rel(home, p); rerr == nil && isDistRoot(filepath.ToSlash(rel)) {
+				// Its directories are its own; the empty-directory sweep
+				// below must not reach inside a distribution that stays.
+				units[p] = distUnit(p)
+				return fs.SkipDir
+			}
+			dirs = append(dirs, p)
 			return nil
 		}
 		if p == filepath.Join(home, jvmWarmedMarker) {
@@ -118,6 +176,11 @@ func PruneJVMCache(home string, maxBytes int64, now time.Time) (int, error) {
 	for _, u := range list {
 		if now.Sub(u.used) < JVMCacheMaxAge && total <= maxBytes {
 			break
+		}
+		if u.root != "" {
+			if rmErr := os.RemoveAll(u.root); rmErr != nil {
+				failures = append(failures, rmErr)
+			}
 		}
 		for _, f := range u.files {
 			if rmErr := os.Remove(f); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {

@@ -4178,7 +4178,9 @@ process is gone and the directory is over an hour old (`init`, `index` and
 containerised Java builds keep their Maven, Gradle and coursier caches in: an
 artifact unused for 60 days is removed, then the least recently used until the
 caches fit `accuracy.indexers.jvm_cache_max` (default `5g`). `--dry-run` lists
-what would be dropped and changes nothing; `--json` reports `dry_run`,
+the registry entries that would be dropped and changes nothing; it skips the
+temporary-directory sweep and the JVM cache prune, so it reports neither
+(`temp_removed` is empty and `jvm_cache_removed` is 0). `--json` reports `dry_run`,
 `pruned`, `temp_removed` and `jvm_cache_removed`.
 
 `graphlume workspace detect` says what shape the project root has: one
