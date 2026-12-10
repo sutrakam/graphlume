@@ -54,6 +54,9 @@ type Weights struct {
 	Centrality      float64
 	ModuleAffinity  float64
 	Recency         float64
+	// Hotness weighs how hot a symbol ran in an imported profile. A modifier:
+	// below every admitting signal, and zero when no profile was imported.
+	Hotness float64
 
 	// ConfidenceShare is the fraction of the GraphProximity contribution that
 	// is scaled by the path's minimum confidence. At 0.6, a path built entirely
@@ -285,6 +288,7 @@ func DefaultTuning() Tuning {
 			Centrality:      0.4,
 			ModuleAffinity:  0.5,
 			Recency:         0.3,
+			Hotness:         0.25,
 			ConfidenceShare: 0.6,
 			MemberBonus:     0.15,
 			MaxMemberBonus:  0.45,
@@ -415,6 +419,7 @@ type candidate struct {
 	affinity   float64
 	centrality float64
 	recency    float64
+	hot        float64
 	members    int
 
 	score float64
@@ -500,7 +505,7 @@ func (c *candidate) computeScore(w Weights) {
 		c.score = 0
 		return
 	}
-	c.score = base + w.Centrality*c.centrality + w.ModuleAffinity*c.affinity + w.Recency*c.recency
+	c.score = base + w.Centrality*c.centrality + w.ModuleAffinity*c.affinity + w.Recency*c.recency + w.Hotness*c.hot
 }
 
 // admit decides whether a candidate belongs in the pack at all.

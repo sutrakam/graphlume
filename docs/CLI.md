@@ -346,7 +346,7 @@ indexes and resolves the project so it is queryable at once.
 | `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients |
 | `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full`; any other name is refused with `invalid_argument` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
-| `--session-hook` | also add a Claude Code SessionStart hook to `.claude/settings.json`; `doctor --claude` checks it and `clean --agents` takes it out |
+| `--session-hook` | also add a Claude Code SessionStart hook to `.claude/settings.json` (after a compaction it also prints a capsule of at most 1.5 KB: changed symbols, exact callers at risk, tests to run first; it reads the index, never indexes, and gives up after 2 seconds); `doctor --claude` checks it and `clean --agents` takes it out |
 | `-y`, `--yes` | accepted so scripts can pass the same flag to every command; `setup` never prompts |
 | `--no-index` | skip the first index and resolve |
 | `--no-rules` | do not write the guidance files |
@@ -1308,6 +1308,8 @@ version re-parses every file and rewrites them.
 | `--locks` | who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck |
 | `--engine` | run the v1 and v2 incremental engines (`index.incremental_engine`) on copies of the index and compare them |
 | `--suspect-edges` | list the low-confidence edges that cross languages or communities, each with its reasons, most suspect first; a review aid that reads the index and changes nothing |
+| `--secrets` | rescan the stored text with the current redaction rules and list the files that would change (paths only, never the text); exits 1 when there are any |
+| `--fix` | with `--secrets`, redact that stored text in place |
 | `--drift` | copy the working tree (uncommitted edits included) to a temporary directory, build it clean, and compare its distinct (source, target, kind) edges with the live index; reports missing and stale edges per kind and exits 1 on drift. Reads the index only; the release checklist runs it on dogfood repositories |
 | `--enrich-log FILE` | with `--baseline`, the enrichment log to count lock waits in (default: `.graphlume/logs/enrich.log` when present) |
 | `-b`, `--bundle` | write the sanitized diagnostic bundle [`bundle`](#bundle) writes; `--out FILE` (`-o`) names the file |
@@ -3591,6 +3593,36 @@ EXERCISED (3)
 Spans are **not persisted**. Runtime data ages out in hours while an index
 describes a commit, and storing them together would produce a graph whose edges
 are true at different times.
+
+---
+
+### `traces import <profile>`
+
+**Answers:** which calls did the program really make, and which code ran hot?
+Reads a profile of a run and records the calls in it as **observed** calls.
+
+| Flag | Effect |
+|---|---|
+| `--format F` | `pprof`, `cprofile` or `cpuprofile`; by default the format is detected from the file |
+
+```
+graphlume traces import cpu.pprof          # go test -cpuprofile, net/http/pprof
+graphlume traces import run.prof           # python -m cProfile -o run.prof app.py
+graphlume traces import app.cpuprofile     # node --cpu-prof app.js
+```
+
+A call whose two ends are each one indexed function or method becomes an
+observed edge; a call with an end the index lacks, or holds more than once, is
+counted and left out rather than guessed. Observed is a tier of its own, shown
+as `observed` and never merged into `exact`, `high`, `medium` or `low`: those
+describe what the source proves, and a profile proves only that one run took
+the path. A path the run did not take is absent, not dead.
+
+The calls are kept in `.graphlume/observed.db` beside the index, so rebuilding
+the index does not lose them. Importing again replaces the earlier profile of
+the same format. `context` ranks symbols the profile saw hot ahead of equally
+matched ones it did not; a profile never admits code the task did not match.
+`--json` prints `format`, `tier`, `calls`, `edges` and `unresolved`.
 
 ---
 

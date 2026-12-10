@@ -1172,6 +1172,7 @@ func newDoctorCmd(g *Global) *cobra.Command {
 	var bf baselineFlags
 	var verifyToolchains bool
 	var offline bool
+	var secrets, secretsFix bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the environment and verify index integrity",
@@ -1187,6 +1188,10 @@ never makes a network request.
 
 Exit status: 0 when every check is ok or only warns, 1 when one warns and
 --strict is given, 2 when one is blocking (a failure).
+
+--secrets rescans the text the index stores with the current redaction rules and
+lists the files that would still change (paths only, never the text); it exits 1
+when there are any. With --fix it redacts them in place.
 
 --bundle exports a sanitized issue diagnostic bundle (JSON) for reporting bugs.
 
@@ -1232,6 +1237,26 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if bf.active() {
 				return runDoctorBaseline(cmd, g, &bf)
+			}
+			if secretsFix && !secrets {
+				return fmt.Errorf("--fix applies only with --secrets")
+			}
+			if secrets {
+				rep, err := auditStoredSecrets(cmd.Context(), g, secretsFix)
+				if err != nil {
+					return err
+				}
+				if g.JSON {
+					if err := emitJSON(cmd.OutOrStdout(), rep); err != nil {
+						return err
+					}
+				} else {
+					writeSecretsReport(cmd.OutOrStdout(), rep)
+				}
+				if len(rep.Files) > 0 && !rep.Fixed {
+					return &ExitCodeError{Code: 1, Silent: true, Err: fmt.Errorf("stored text holds what the current redaction rules would redact")}
+				}
+				return nil
 			}
 			if verifyToolchains {
 				return renderDoctor(cmd, g, []check{shippedToolchainsCheck(indexer.ShippedRoot())}, nil, strict)
@@ -1351,6 +1376,8 @@ see docs/accuracy.md for what the numbers do and do not mean.`,
 	cmd.Flags().BoolVar(&drift, "drift", false, "build a snapshot of the working tree clean and compare its edges with this index: missing and stale per kind; exit 1 on drift")
 	cmd.Flags().BoolVar(&offline, "offline", false, "say whether this machine can index this repository with full compiler proof and no network, and what is missing; reads files, sends nothing")
 	cmd.Flags().BoolVar(&verifyToolchains, "verify-toolchains", false, "re-hash every file of the full edition's shipped toolchains against the digests recorded when it was built; reads files, sends nothing")
+	cmd.Flags().BoolVar(&secrets, "secrets", false, "rescan the stored text with the current redaction rules and list the files that would change (paths only); exit 1 when any")
+	cmd.Flags().BoolVar(&secretsFix, "fix", false, "with --secrets: redact that stored text in place")
 	cmd.Flags().BoolVar(&size, "size", false, "report where the space under .graphlume goes: each table with its indexes, the write-ahead log, free pages and compiler indexes")
 	cmd.Flags().BoolVarP(&bundle, "bundle", "b", false, "export a complete, sanitized issue diagnostic bundle (JSON) for reporting bugs")
 	cmd.Flags().StringVarP(&bundleOut, "out", "o", "", "output file path for --bundle")

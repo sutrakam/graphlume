@@ -1043,6 +1043,7 @@ Example:
 				Budget:   budget,
 				Semantic: g.packSemantic(s.reg, experimentalSemantic),
 				Expand:   expand,
+				Observed: observedHotness(ctx, g, s),
 			})
 			if err != nil {
 				return err
