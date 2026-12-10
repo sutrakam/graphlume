@@ -73,6 +73,9 @@ type agentServerOptions struct {
 	// RootsView, when set, makes the server list the project roots its client
 	// opened and take a `project` argument on every tool; see serve_roots.go.
 	RootsView *rootsView
+	// RootRouter, when set, gives every tool the optional `root` argument
+	// that answers for another registered checkout; see serve_root.go.
+	RootRouter *devmcp.RootRouter
 	// Estate is the estate file from serve --estate. Empty falls back to
 	// estate: in user config, then in .graphlume.yml; see serve_estate.go.
 	Estate string
@@ -165,6 +168,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		SessionMode:     opts.SessionMode,
 		Limits:          opts.Limits,
 		Roots:           opts.RootsView.depsFunc(),
+		RootRouter:      opts.RootRouter,
 		Indexer:         serveIndexer(opts, cfg.RepoRoot),
 		OpenRevision:    g.openRevisionFor(cfg),
 	}

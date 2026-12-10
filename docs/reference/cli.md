@@ -5104,6 +5104,14 @@ takes an optional `project` (a root's path or its folder name) to ask another,
 and the `estate` tool's action `roots` (full profile) lists them. A root with
 no index is named in the answers along with `graphlume init --all`.
 
+Every tool also takes an optional `root`: the path of a registered repository,
+or of a linked worktree of one (`git worktree add`), answered from that
+checkout's own index, so edits made only in the worktree are seen. A checkout
+with no index starts from the shared store's index of its nearest commit. The
+checkouts opened this way share a 1 GiB estimated-memory budget, the least
+recently used closed first. A path that is neither is refused, and a call
+without `root` is answered as before.
+
 | Flag | Effect |
 |---|---|
 | `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~980 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (21 tools, ~7.2k tokens), `full` (54 tools, ~16.7k tokens) |
