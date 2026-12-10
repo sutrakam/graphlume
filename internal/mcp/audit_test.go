@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -350,5 +351,35 @@ func TestAuditReplacesUndeclaredToolNames(t *testing.T) {
 	}
 	if events[4]["tool"] != "search" || events[4]["tool_hash"] != nil {
 		t.Errorf("a declared tool lost its name: %v", events[4])
+	}
+}
+
+// TestAuditSaltWaitsForAWriterStillWriting: a salt file another server has
+// created but not yet filled is waited for, not reported as an error. Before
+// the fix the loser of the creation race gave up after three immediate
+// retries and the full-package run failed now and then.
+func TestAuditSaltWaitsForAWriterStillWriting(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "graphlume")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, auditSaltFile)
+	if err := os.WriteFile(p, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Repeat([]byte{7}, 32)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(50 * time.Millisecond)
+		_ = os.WriteFile(p, want, 0o600)
+	}()
+	got, err := LoadOrCreateAuditSalt(dir)
+	<-done
+	if err != nil {
+		t.Fatalf("LoadOrCreateAuditSalt: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("got a salt other than the one the first writer finished")
 	}
 }
