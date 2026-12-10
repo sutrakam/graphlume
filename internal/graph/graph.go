@@ -83,6 +83,7 @@ import (
 	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/snapshot"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -129,13 +130,14 @@ type Graph struct {
 	// useCSR routes Traverse through an in-memory CSRGraph snapshot of the run.
 	// Off by default: loading costs one pass over the edge table, which only
 	// pays back for a long-lived process (MCP server, portal) that traverses
-	// repeatedly. csrMu guards csr, which holds a single run's snapshot; a
-	// committed run is written in place, so it is keyed by run id and the
-	// run's mutation_seq, and reloaded when either moves.
+	// repeatedly. csrs holds the snapshot's generations: one per (run,
+	// mutation_seq). A committed run is written in place, so when its
+	// mutation_seq moves the next generation is patched from the current one
+	// with the files the pass changed, and loaded whole when those are not
+	// known or the run itself changed. Readers keep the current generation
+	// until the next is swapped in.
 	useCSR bool
-	csrMu  sync.Mutex
-	csr    *CSRGraph
-	csrSeq int64 // the run's mutation_seq csr was loaded at
+	csrs   *snapshot.Store[*CSRGraph]
 }
 
 // Option configures a Graph at construction.
@@ -159,6 +161,7 @@ func New(db *store.DB, opts ...Option) *Graph {
 	for _, opt := range opts {
 		opt(g)
 	}
+	g.csrs = snapshot.New[*CSRGraph](csrSource{g})
 	return g
 }
 
@@ -178,27 +181,24 @@ func (g *Graph) Warm(ctx context.Context) error {
 	return err
 }
 
-// csrFor returns the CSR snapshot for runID, loading it if the cached one
-// belongs to a different run.
+// csrFor returns the CSR snapshot for runID at its current mutation
+// sequence, patching or loading the next generation when the published one
+// is older.
 func (g *Graph) csrFor(ctx context.Context, runID int64) (*CSRGraph, error) {
 	// A committed run is written in place (resolve, incremental index,
 	// compiler enrichment), and every pass that changes its edges moves
-	// mutation_seq: the snapshot is for one (run, sequence) pair.
+	// mutation_seq: a generation is for one (run, sequence) pair. The
+	// sequence is read before the edges, so a generation never claims a
+	// later one than it holds.
 	seq, err := g.mutationSeq(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("csr: %w", err)
 	}
-	g.csrMu.Lock()
-	defer g.csrMu.Unlock()
-	if g.csr != nil && g.csr.runID == runID && g.csrSeq == seq {
-		return g.csr, nil
-	}
-	c, err := g.LoadCSR(ctx, runID)
+	gen, err := g.csrs.At(ctx, runID, seq)
 	if err != nil {
 		return nil, err
 	}
-	g.csr, g.csrSeq = c, seq
-	return c, nil
+	return gen.Value, nil
 }
 
 // mutationSeq reads runID's mutation sequence, which every pass that writes
