@@ -358,6 +358,7 @@ func statusRun(cmd *cobra.Command, g *Global, render func(*cobra.Command, *Globa
 			st.LastIndexed = time.Unix(finished, 0).Format(time.RFC3339)
 		}
 		st.LastAutoIndex = autorun.Read(filepath.Dir(g.DBPath()))
+		st.SelfHealed = autorun.ReadSelfHeal(filepath.Dir(g.DBPath()))
 		st.Backlog = readBacklog(ctx, registry.New(db), runID, filepath.Dir(g.DBPath()),
 			filepath.Join(filepath.Dir(g.DBPath()), "audit.jsonl"))
 		var queue indexhealth.Queue
@@ -494,6 +495,10 @@ type statusReport struct {
 	// it ended. A hook's run has no terminal, so a failure is reported here or
 	// nowhere. Absent when no automatic pass has run.
 	LastAutoIndex *autorun.Run `json:"last_auto_index,omitempty"`
+	// SelfHealed is the last time a background writer found the index
+	// damaged, set it aside and built a new one. Absent when that never
+	// happened.
+	SelfHealed *autorun.SelfHeal `json:"self_healed,omitempty"`
 	// Backlog is the update work an interrupted or sliced pass left. Absent
 	// when nothing is owed.
 	Backlog *backlogStatus `json:"backlog,omitempty"`
@@ -734,6 +739,9 @@ func renderStatus(cmd *cobra.Command, g *Global, st statusReport, hint string) e
 			} else {
 				_, _ = fmt.Fprintf(w, "Last auto-index:\t%s, FAILED: %s (the index may be behind; see .graphlume/logs/auto-index.log, then run 'graphlume index')\n", a.At, a.Error)
 			}
+		}
+		if h := st.SelfHealed; h != nil {
+			_, _ = fmt.Fprintf(w, "Self-heal:\t%s, %s\n", h.At, h.Detail)
 		}
 	}
 	if st.IndexStatus == "ready" || st.IndexStatus == "degraded" {
