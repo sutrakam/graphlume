@@ -92,7 +92,8 @@ func (s *Server) registerFrontdoor(allowed map[string]bool) {
 		addTool(s, allowed, &sdk.Tool{
 			Name: "graphlume_edit",
 			Description: "Change code by symbol: replace_body (swap a symbol's body), insert_after (add code after a symbol) " +
-				"or safe_delete (remove a symbol nothing depends on). Writes to disk unless dry_run is true; the index " +
+				"safe_delete (remove a symbol nothing depends on), edit_symbol (replace a body, refused if the result does not parse) " +
+				"or batch_edit (several such edits, all or none). Writes to disk unless dry_run is true; the index " +
 				"catches up with the edit before the next answer.",
 		}, s.graphlumeEdit)
 	}
@@ -670,13 +671,14 @@ func diffFilePaths(diff string) []string {
 }
 
 type editArgs struct {
-	Action  string `json:"action" jsonschema:"'replace_body', 'insert_after' or 'safe_delete'."`
-	Name    string `json:"name,omitempty" jsonschema:"The symbol to edit."`
-	Query   string `json:"query,omitempty" jsonschema:"Alias of name."`
-	Path    string `json:"path,omitempty" jsonschema:"File path to disambiguate the symbol."`
-	Line    int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
-	Content string `json:"content,omitempty" jsonschema:"The new body for 'replace_body', or the code to insert for 'insert_after'."`
-	DryRun  bool   `json:"dry_run,omitempty" jsonschema:"If true, returns the diff without modifying files on disk."`
+	Action  string          `json:"action" jsonschema:"'replace_body', 'insert_after', 'safe_delete', 'edit_symbol' or 'batch_edit'."`
+	Name    string          `json:"name,omitempty" jsonschema:"The symbol to edit."`
+	Query   string          `json:"query,omitempty" jsonschema:"Alias of name."`
+	Path    string          `json:"path,omitempty" jsonschema:"File path to disambiguate the symbol."`
+	Line    int             `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
+	Content string          `json:"content,omitempty" jsonschema:"The new body for 'replace_body', or the code to insert for 'insert_after'."`
+	Edits   []batchEditItem `json:"edits,omitempty" jsonschema:"For 'batch_edit': the symbols to change, each {name, path, line, content}. Applied together or not at all."`
+	DryRun  bool            `json:"dry_run,omitempty" jsonschema:"If true, returns the diff without modifying files on disk."`
 }
 
 // editActionName returns the primary name of a write action, or "".
@@ -688,6 +690,10 @@ func editActionName(action string) string {
 		return "insert_after"
 	case "safe_delete", "safe_delete_symbol":
 		return "safe_delete"
+	case "edit_symbol":
+		return "edit_symbol"
+	case "batch_edit":
+		return "batch_edit"
 	}
 	return ""
 }
@@ -714,6 +720,10 @@ func (s *Server) graphlumeEdit(ctx context.Context, req *sdk.CallToolRequest, ar
 		return s.insertAfterSymbol(ctx, req, insertAfterSymbolArgs{Name: name, Path: args.Path, Line: args.Line, Code: args.Content, DryRun: args.DryRun})
 	case "safe_delete":
 		return s.safeDeleteSymbol(ctx, req, safeDeleteSymbolArgs{Name: name, Path: args.Path, Line: args.Line, DryRun: args.DryRun})
+	case "edit_symbol":
+		return s.editSymbol(ctx, req, batchEditItem{Name: name, Path: args.Path, Line: args.Line, Content: args.Content}, args.DryRun)
+	case "batch_edit":
+		return s.batchEdit(ctx, req, args.Edits, args.DryRun)
 	}
-	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after' or 'safe_delete'.", "unknown action: %s", action)
+	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol' or 'batch_edit'.", "unknown action: %s", action)
 }
