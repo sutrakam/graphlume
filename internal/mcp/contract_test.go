@@ -239,6 +239,7 @@ func contractActionCases() map[string]contractCase {
 		"traceback":    a("traceback", map[string]any{"content": "panic: x\n\ngoroutine 1 [running]:\nexample.com/pkg.Service()\n\t/app/pkg/service.go:3 +0x1\n"}),
 		"mentions":     a("mentions", map[string]any{"name": "Service", "limit": 500}),
 		"history":      a("history", map[string]any{"name": "Service", "limit": 500}),
+		"flows":        a("flows", map[string]any{"limit": 500}),
 		"pattern":      a("pattern", map[string]any{"query": "Service($$$A)", "lang": "go", "limit": 500}),
 		"projects": a("projects", nil,
 			map[contractCheck]string{checkPending: exemptProjectsIndex, checkNoIndex: exemptProjectsIndex}),
