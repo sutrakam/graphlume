@@ -36,6 +36,10 @@ type EstateService interface {
 	Links(ctx context.Context) (*multirepo.Report, error)
 	Callers(ctx context.Context, symbol, path string, limit int) (*multirepo.SystemCallersReport, multirepo.SymbolPick, error)
 	Impact(ctx context.Context, symbol, path string, opts multirepo.ImpactOptions) (*multirepo.SystemImpactReport, multirepo.SymbolPick, error)
+	// Find asks every member for definitions named name and merges the
+	// members' lists by reciprocal rank fusion; the map names members that
+	// could not be read.
+	Find(ctx context.Context, name string, limit int) ([]multirepo.Fused, map[string]string, error)
 }
 
 var _ EstateService = (*multirepo.EstateService)(nil)
@@ -51,13 +55,15 @@ const (
 	estateRoots   = "roots"
 	// estateChangesets lists the branches an estate rename wrote.
 	estateChangesets = "changesets"
+	// estateFind asks every member for a name and fuses the answers.
+	estateFind = "find"
 )
 
 // maxEstateDepth bounds the impact walk an agent may ask for.
 const maxEstateDepth = 8
 
 type estateArgs struct {
-	Action        string `json:"action" jsonschema:"What to ask of the estate: 'links' (HTTP route links between members, tables more than one member touches, Go function and method calls into another member's module, with version warnings), 'callers' (who calls symbol, in its own member and in the others), or 'impact' (what depends on symbol across members), or 'changesets' (the local branches and patches an estate rename wrote, and whether each is pending, merged or discarded), or 'roots' (the project roots this session opened, and which have an index)."`
+	Action        string `json:"action" jsonschema:"What to ask of the estate: 'links' (HTTP route links between members, tables more than one member touches, Go function and method calls into another member's module, with version warnings), 'callers' (who calls symbol, in its own member and in the others), or 'impact' (what depends on symbol across members), or 'find' (definitions of symbol, given as a bare name, across every member, merged by reciprocal rank fusion), or 'changesets' (the local branches and patches an estate rename wrote, and whether each is pending, merged or discarded), or 'roots' (the project roots this session opened, and which have an index)."`
 	Symbol        string `json:"symbol,omitempty" jsonschema:"For callers and impact: the symbol as member:name, e.g. 'lib:Do', or 'lib:Client.Send' for a method. The member is a name from the estate file."`
 	Path          string `json:"path,omitempty" jsonschema:"For callers and impact: a file or directory in that member, to choose between definitions that share the name."`
 	Depth         int    `json:"depth,omitempty" jsonschema:"For impact: hops to walk out from the symbol, repository crossings included, 1 to 8. Default 3."`
@@ -106,6 +112,8 @@ func (s *Server) estateTool(ctx context.Context, req *sdk.CallToolRequest, args 
 		return s.estateCallers(ctx, req, args, floor, page)
 	case estateChangesets:
 		return s.estateChangesets(ctx, req, page)
+	case estateFind:
+		return s.estateFind(ctx, req, args, page)
 	case estateImpact:
 		floor, err := parseImpactFloor(args.MinConfidence)
 		if err != nil {
@@ -648,6 +656,33 @@ func (s *Server) estateChangesets(ctx context.Context, req *sdk.CallToolRequest,
 	}
 	resp := &Response{IndexStatus: estateStatus,
 		Summary: fmt.Sprintf("%d change set(s), %d pending. Each is a local branch; nothing was pushed.", len(all), pending)}
+	paginate(resp, page, items)
+	return s.reply(ctx, req, resp)
+}
+
+// estateFind answers action 'find': one name asked of every member, the
+// members' own rankings merged by reciprocal rank fusion (k = 60). Fusion
+// orders the rows and says nothing about how sure the index is of any of them.
+func (s *Server) estateFind(ctx context.Context, req *sdk.CallToolRequest, args estateArgs, page *Page) (*sdk.CallToolResult, *Response, error) {
+	name := strings.TrimSpace(args.Symbol)
+	if name == "" || strings.Contains(name, ":") {
+		return failWith("invalid_argument", "Pass symbol as a bare name, e.g. 'Do'; find asks every member.", "find needs symbol as a name without a member")
+	}
+	rows, down, err := s.deps.Estate.Find(ctx, name, multirepo.DefaultEstateLookupLimit*4)
+	if err != nil {
+		return failFrom(err, "%v", err)
+	}
+	items := make([]Item, 0, len(rows))
+	for _, r := range rows {
+		path, sym, _ := strings.Cut(r.Key, ":")
+		items = append(items, Item{Kind: "definition", Name: r.Member + ":" + sym, Path: path,
+			Why: fmt.Sprintf("rank %d in %s; fused score %d (reciprocal rank fusion, k=%d)", r.Rank, r.Member, r.Score, multirepo.RRFK)})
+	}
+	resp := &Response{IndexStatus: estateStatus, Provenance: estateProvenance(),
+		Summary: fmt.Sprintf("%d definition(s) named %s across the estate, merged by reciprocal rank fusion.", len(rows), name)}
+	for m, why := range down {
+		resp.Notes = append(resp.Notes, "member "+m+" could not be asked: "+why)
+	}
 	paginate(resp, page, items)
 	return s.reply(ctx, req, resp)
 }

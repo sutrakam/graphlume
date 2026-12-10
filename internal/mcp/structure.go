@@ -33,7 +33,7 @@ import (
 
 type pathArgs struct {
 	From     string   `json:"from" jsonschema:"Symbol the path starts at, e.g. 'handleCallback'."`
-	To       string   `json:"to" jsonschema:"Symbol the path should reach, e.g. 'saveTransaction'."`
+	To       string   `json:"to,omitempty" jsonschema:"Symbol the path should reach, e.g. 'saveTransaction'. Required unless member is set."`
 	FromPath string   `json:"from_path,omitempty" jsonschema:"File or directory of the 'from' definition, when several symbols share the name."`
 	FromLine int      `json:"from_line,omitempty" jsonschema:"Line the 'from' definition starts on."`
 	ToPath   string   `json:"to_path,omitempty" jsonschema:"File or directory of the 'to' definition, when several symbols share the name."`
@@ -45,6 +45,7 @@ type pathArgs struct {
 	Through  []string `json:"through,omitempty" jsonschema:"Further symbols the path must pass through, in order, after 'via' (at most 3; each must name one definition)."`
 	Exclude  []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from paths."`
 	Kinds    []string `json:"kinds,omitempty" jsonschema:"Edge kinds to traverse (e.g. ['calls'])."`
+	Member   string   `json:"member,omitempty" jsonschema:"Trace across repositories: the estate member that holds 'from'. Follows its HTTP calls to the routes and handlers they reach in other members, and on from those handlers. 'to' then only narrows the answer to routes ending at that handler. Needs an estate."`
 	minConfidenceArg
 
 	// verdict (flow_verdict) answers FOUND, NO_FLOW or UNKNOWN instead of
@@ -533,6 +534,9 @@ const (
 )
 
 func (s *Server) traceCallPath(ctx context.Context, req *sdk.CallToolRequest, args pathArgs) (*sdk.CallToolResult, *Response, error) {
+	if strings.TrimSpace(args.Member) != "" {
+		return s.traceAcrossRepos(ctx, req, args)
+	}
 	if strings.TrimSpace(args.From) == "" || strings.TrimSpace(args.To) == "" {
 		return failWith("invalid_argument",
 			"Pass both 'from' and 'to' as symbol names, then call trace again.",

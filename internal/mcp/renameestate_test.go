@@ -108,3 +108,42 @@ func estateEnvelopeText(t *testing.T, fs fullServer, action string) string {
 	_, text := estateEnvelope(t, fs.sess, map[string]any{"action": action})
 	return text
 }
+
+func TestCrossRepoTrace(t *testing.T) {
+	est := newFakeEstate()
+	fs := newFullServer(t, seedChain, withEstate(est))
+	res := callTool(t, fs.sess, "trace", map[string]any{"from": "useOrders", "member": "web"})
+	if res.IsError {
+		t.Fatal(resultText(res))
+	}
+	r := decode(t, res)
+	if len(r.Items) != 2 {
+		t.Fatalf("items = %+v\n%s", r.Items, resultText(res))
+	}
+	it := r.Items[0]
+	if !strings.Contains(it.Name, "web:useOrders") || !strings.Contains(it.Name, "api:ListOrders") {
+		t.Errorf("crossing = %q", it.Name)
+	}
+	if it.Confidence == "exact" {
+		t.Error("a repository crossing is exact")
+	}
+	// Narrowing to a handler that is not reached leaves nothing.
+	res = callTool(t, fs.sess, "trace", map[string]any{"from": "useOrders", "member": "web", "to": "Nope"})
+	if r = decode(t, res); len(r.Items) != 0 {
+		t.Errorf("to=Nope left %+v", r.Items)
+	}
+}
+
+func TestEstateFindFusesMemberRankings(t *testing.T) {
+	fs := newFullServer(t, seedChain, withEstate(newFakeEstate()))
+	r, text := estateEnvelope(t, fs.sess, map[string]any{"action": "find", "symbol": "Do"})
+	if len(r.Items) != 3 {
+		t.Fatalf("items:\n%s", text)
+	}
+	if r.Items[0].Name != "app:Do" || r.Items[1].Name != "lib:Do" || r.Items[2].Path != "x.go" {
+		t.Errorf("order: %+v", r.Items)
+	}
+	if !strings.Contains(text, "gone") {
+		t.Errorf("an unreadable member is not named:\n%s", text)
+	}
+}

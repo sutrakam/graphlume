@@ -66,7 +66,7 @@ The counts are what `graphlume tool list --profile <name>` prints with an estate
 | `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
 | `callees` | full | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
 | `implementations` | standard | `name` (required), `count_only`, `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
-| `trace` | full | `from` (required), `to` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `min_confidence`, `through`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
+| `trace` | full | `from` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `member`, `min_confidence`, `through`, `to`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
 | `deadcode` | full | `include_exported`, `include_test_only`, `limit`, `min_certainty`, `path` | List definitions that nothing in the index calls or references, graded by how far that can be trusted. |
 | `deprecated` | full | `limit`, `min_confidence`, `path` | List the definitions their authors marked deprecated (a Go 'Deprecated:' paragraph, @Deprecated, JSDoc @deprecated, C# [Obsolete], Rust #[deprecated], Python warnings.deprecated) and, under each, the callers the index still holds, graded by confidence tier. Use it to plan a migration off an old API or to check that nothing new started using one. A use the index cannot bind (reflection, another repository) is not listed, so no caller shown does not mean none exists. |
 | `hotspots` | full | `commits`, `include_tests`, `limit`, `path` | Rank files by how often they change against how much code they hold, from recent git history, and list for each the files that are usually committed with it. |
@@ -541,12 +541,13 @@ Find how one symbol reaches another: the shortest chains of calls and references
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `from` | string | yes | Symbol the path starts at, e.g. 'handleCallback'. |
-| `to` | string | yes | Symbol the path should reach, e.g. 'saveTransaction'. |
+| `to` | string | no | Symbol the path should reach, e.g. 'saveTransaction'. Required unless member is set. |
 | `exclude` | array | no | Symbol names to exclude from paths. |
 | `from_line` | integer | no | Line the 'from' definition starts on. |
 | `from_path` | string | no | File or directory of the 'from' definition, when several symbols share the name. |
 | `kinds` | array | no | Edge kinds to traverse (e.g. ['calls']). |
 | `max_depth` | integer | no | Longest route to look for, in hops. Default 6. Raise it only if the answer was 'no route found' and you expect a long one. |
+| `member` | string | no | Trace across repositories: the estate member that holds 'from'. Follows its HTTP calls to the routes and handlers they reach in other members, and on from those handlers. 'to' then only narrows the answer to routes ending at that handler. Needs an estate. |
 | `min_confidence` | string | no | Confidence floor: exact, high, medium, or low. |
 | `through` | array | no | Further symbols the path must pass through, in order, after 'via' (at most 3; each must name one definition). |
 | `to_line` | integer | no | Line the 'to' definition starts on. |
