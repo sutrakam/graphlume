@@ -791,10 +791,12 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 		})
 	}
 
+	edits = append(edits, s.hierarchySites(ctx, lookup.RunID, lookup.Target)...)
+
 	plan := partitionEdits(edits)
 	plan.Definition = &RenameEdit{Path: lookup.Target.FilePath, Line: lookup.Target.StartLine, Confidence: string(model.ConfidenceExact), Why: "the definition"}
 	if page.Offset == 0 {
-		plan.Skipped = s.skippedSites(ctx, lookup.RunID, lookup.Target)
+		plan.Skipped = withoutPlanned(s.skippedSites(ctx, lookup.RunID, lookup.Target), plan)
 	}
 	s.fillSiteText(&plan)
 	resp.Summary = fmt.Sprintf(
@@ -817,6 +819,156 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	}
 	resp.RenamePlan = &plan
 	return s.reply(ctx, req, resp)
+}
+
+// maxHierarchySites bounds how many related declarations one rename adds.
+const maxHierarchySites = 100
+
+// hierarchySites lists the declarations a rename of a method must change with
+// it: the interface or base-class method it implements or overrides, and the
+// sibling implementations of that method. Renaming only one of them leaves the
+// others no longer implementing the contract.
+//
+// A method-level IMPLEMENTS or EXTENDS edge (a compiler recorded it) keeps its
+// own confidence. A relationship known only between the owning types (all a
+// parser-only language has) is capped at high, so those declarations are
+// listed for review and never applied unattended. Best effort: a failed read
+// lists nothing.
+func (s *Server) hierarchySites(ctx context.Context, runID int64, target registry.SymbolCandidate) []RenameEdit {
+	if s.deps.Registry == nil || (target.Kind != "method" && target.Kind != "function") {
+		return nil
+	}
+	reg := s.deps.Registry
+	hier := registry.EdgeFilter{Kinds: hierarchyKinds}
+	seen := map[int64]bool{target.ID: true}
+	var out []RenameEdit
+	add := func(path string, line int, conf, why string) {
+		if len(out) < maxHierarchySites {
+			out = append(out, RenameEdit{Path: path, Line: line, Confidence: conf, Why: why})
+		}
+	}
+	capped := func(c string) string {
+		if model.Confidence(c).Rank() > model.ConfidenceHigh.Rank() {
+			return string(model.ConfidenceHigh)
+		}
+		return c
+	}
+
+	// Contract methods: what the target implements or overrides.
+	type declared struct {
+		sym  registry.SymbolCandidate
+		conf string
+	}
+	var contracts []declared
+	if up, _, err := reg.EdgePage(ctx, runID, target.ID, false, maxHierarchySites, 0, hier); err == nil {
+		for _, e := range up {
+			if e.DstID <= 0 || seen[e.DstID] {
+				continue
+			}
+			if sym, ok, _ := reg.SymbolByID(ctx, runID, e.DstID); ok {
+				seen[e.DstID] = true
+				c := registry.SymbolCandidate{SymbolHit: sym}
+				c.Owner = ownerOf(ctx, reg, runID, sym)
+				contracts = append(contracts, declared{c, e.Confidence})
+			}
+		}
+	}
+	if target.Owner != "" {
+		if supertypes, err := reg.Supertypes(ctx, runID, []string{target.Owner}); err == nil {
+			for _, st := range supertypes[target.Owner] {
+				stName, _, _ := strings.Cut(st, "<")
+				if c, ok := s.methodOf(ctx, runID, stName, target.Name, seen); ok {
+					seen[c.ID] = true
+					contracts = append(contracts, declared{c, capped(string(model.ConfidenceHigh))})
+				}
+			}
+		}
+	}
+	for _, c := range contracts {
+		add(c.sym.FilePath, c.sym.StartLine, c.conf,
+			fmt.Sprintf("declares %s, which %s implements or overrides", c.sym.Name, target.Name))
+	}
+
+	// Siblings: the other implementations of each contract method, and, when
+	// the target is itself the contract, its implementations.
+	roots := append([]declared{{target, string(model.ConfidenceHigh)}}, contracts...)
+	for _, r := range roots {
+		if down, _, err := reg.EdgePage(ctx, runID, r.sym.ID, true, maxHierarchySites, 0, hier); err == nil {
+			for _, e := range down {
+				if seen[e.SrcID] {
+					continue
+				}
+				if sym, ok, _ := reg.SymbolByID(ctx, runID, e.SrcID); ok {
+					seen[e.SrcID] = true
+					add(sym.FilePath, sym.StartLine, e.Confidence,
+						fmt.Sprintf("implements %s, like %s", r.sym.Name, target.Name))
+				}
+			}
+		}
+		if r.sym.Owner == "" {
+			continue
+		}
+		owners, _, err := reg.SymbolCandidatesIn(ctx, runID, r.sym.Owner, r.sym.FilePath, 5)
+		if err != nil {
+			continue
+		}
+		for _, o := range owners {
+			if o.Name != r.sym.Owner || o.FilePath != r.sym.FilePath {
+				continue
+			}
+			subs, err := reg.SubtypeClosure(ctx, runID, o.ID, registry.EdgeFilter{}, false, maxHierarchySites, 0)
+			if err != nil {
+				continue
+			}
+			for _, h := range subs.Hits {
+				if m, ok := s.methodOf(ctx, runID, h.SrcName, target.Name, seen); ok {
+					seen[m.ID] = true
+					add(m.FilePath, m.StartLine, capped(string(h.PathConfidence)),
+						fmt.Sprintf("implements %s through %s", r.sym.Name, h.SrcName))
+				}
+			}
+			break
+		}
+	}
+	return out
+}
+
+// ownerOf names the type whose body encloses sym, from the candidates the
+// registry holds for its name.
+func ownerOf(ctx context.Context, reg *registry.Registry, runID int64, sym registry.SymbolHit) string {
+	cands, _, err := reg.SymbolCandidatesIn(ctx, runID, sym.Name, sym.FilePath, 50)
+	if err != nil {
+		return ""
+	}
+	for _, c := range cands {
+		if c.ID == sym.ID {
+			return c.Owner
+		}
+	}
+	return ""
+}
+
+// withoutPlanned drops from skipped the sites the plan itself changes or
+// lists, so one line is never both edited and said to be left alone.
+func withoutPlanned(skipped []RenameEdit, p RenamePlan) []RenameEdit {
+	type key struct {
+		p string
+		l int
+	}
+	planned := map[key]bool{}
+	for _, e := range append(append([]RenameEdit{}, p.Apply...), p.Review...) {
+		planned[key{e.Path, e.Line}] = true
+	}
+	if p.Definition != nil {
+		planned[key{p.Definition.Path, p.Definition.Line}] = true
+	}
+	out := skipped[:0:0]
+	for _, e := range skipped {
+		if !planned[key{e.Path, e.Line}] {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // sourceName is the name a row gives the symbol a relationship comes from:
