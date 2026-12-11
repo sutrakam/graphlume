@@ -85,6 +85,13 @@ func (r *Repo) ChangedSince(ctx context.Context, from, to string) (out []Change,
 	if err != nil {
 		return nil, err
 	}
+	// Two revisions with the same tree differ in nothing. The tree differ
+	// does not stop at equal root hashes: it lists every child of both roots
+	// and loads each subdirectory's tree to count its children, which on a
+	// repository with loose objects is seconds of reads to learn "nothing".
+	if fromTree != nil && toTree != nil && fromTree.Hash == toTree.Hash {
+		return []Change{}, nil
+	}
 
 	changes, err := object.DiffTreeWithOptions(ctx, fromTree, toTree, &object.DiffTreeOptions{
 		DetectRenames: true,
