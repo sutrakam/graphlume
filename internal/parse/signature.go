@@ -138,7 +138,7 @@ func declarationOpener(src []byte, lineStart, nameStart, end int) int {
 // hash64 is the first eight bytes of a digest as a non-zero int64: 0 is
 // reserved for "not computed".
 func hash64(sum []byte) int64 {
-	if v := int64(binary.BigEndian.Uint64(sum[:8])); v != 0 {
+	if v := int64(binary.BigEndian.Uint64(sum[:8])); v != 0 { //nolint:gosec // G115: reinterpreting eight digest bytes; any value is a valid hash
 		return v
 	}
 	return 1

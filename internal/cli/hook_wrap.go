@@ -181,7 +181,7 @@ const gitBashPathEnv = "CLAUDE_CODE_GIT_BASH_PATH"
 // bash-compatible sh is found: the command then runs without a shell.
 func hookShell() string {
 	return selectHookShell(runtime.GOOS, os.Getenv, func(p string) bool {
-		fi, err := os.Stat(p)
+		fi, err := os.Stat(p) //nolint:gosec // G703: a candidate shell path; only stat'ed to see that it exists
 		return err == nil && !fi.IsDir()
 	}, exec.LookPath)
 }

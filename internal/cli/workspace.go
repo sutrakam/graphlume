@@ -291,7 +291,7 @@ func pruneJVMCache(cfg config.Config) (int, error) {
 // folderGone reports that a project folder does not exist. A folder that
 // cannot be read for another reason is not gone.
 func folderGone(root string) bool {
-	_, err := os.Stat(root)
+	_, err := os.Stat(root) //nolint:gosec // G703: a registered project folder; only stat'ed to see whether it exists
 	return err != nil && errors.Is(err, fs.ErrNotExist)
 }
 

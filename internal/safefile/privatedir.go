@@ -21,7 +21,7 @@ func MkdirPrivate(dir string) error {
 		return err
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		return os.Chmod(dir, 0o700)
+		return os.Chmod(dir, 0o700) //nolint:gosec // G302: a directory, which needs its search bit; 0700 is private
 	}
 	return nil
 }

@@ -123,7 +123,7 @@ const maxSnapshotBytes = 4 << 20
 // ReadSnapshot returns the snapshot a local process left in dir. The bool is
 // false when none was written yet.
 func ReadSnapshot(dir string) ([]byte, bool, error) {
-	f, err := os.Open(filepath.Join(dir, SnapshotFile))
+	f, err := os.Open(filepath.Join(dir, SnapshotFile)) //nolint:gosec // G304: a fixed name in the observer's own directory
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}

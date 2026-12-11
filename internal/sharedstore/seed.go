@@ -254,7 +254,7 @@ func (s *Store) Prune(root string, keepPerTip int, maxAge time.Duration, now tim
 // makeWritable lets RemoveAll delete a committed index, which is read-only.
 func makeWritable(dir string) error {
 	_ = os.Chmod(filepath.Join(dir, indexFile), 0o600) //nolint:gosec // G302: the file is removed next
-	return os.Chmod(dir, 0o700)
+	return os.Chmod(dir, 0o700)                        //nolint:gosec // G302: a directory, which needs its search bit; 0700 is private
 }
 
 // branchTips lists the commits of the repository's local and remote

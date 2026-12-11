@@ -96,12 +96,12 @@ func consumeLoginCode(dir, code string) bool {
 		return false
 	}
 	path := filepath.Join(dir, code)
-	fi, err := os.Lstat(path)
+	fi, err := os.Lstat(path) //nolint:gosec // G703: code is checked by validLoginCode to be a bare hex name
 	if err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
 	fresh := time.Since(fi.ModTime()) <= LoginCodeTTL
-	if err := os.Remove(path); err != nil {
+	if err := os.Remove(path); err != nil { //nolint:gosec // G703: as above
 		return false
 	}
 	return fresh
@@ -176,14 +176,14 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		next = localPath(next)
 	}
 	if ok {
-		http.SetCookie(w, &http.Cookie{
+		http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: served over plain HTTP on loopback, where Secure would drop the cookie; HttpOnly and SameSite=Strict are set
 			Name: SessionCookie, Value: s.sessionValue(), Path: "/",
 			HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, next, http.StatusFound)
+	http.Redirect(w, r, next, http.StatusFound) //nolint:gosec // G710: localPath keeps next a path on this hub
 }
 
 // localPath is p when it is a path on this hub, otherwise "/": a login never

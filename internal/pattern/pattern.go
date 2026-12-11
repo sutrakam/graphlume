@@ -228,8 +228,8 @@ func Compile(lang, snippet string) (*Pattern, error) {
 			tree.Release()
 			continue
 		}
-		start := uint32(len(w[0]))
-		err := p.build(root, src, start, start+uint32(len(spanBody)))
+		start := uint32(len(w[0]))                                    //nolint:gosec // G115: the snippet is bounded by MaxSnippetBytes
+		err := p.build(root, src, start, start+uint32(len(spanBody))) //nolint:gosec // G115: as above
 		tree.Release()
 		if err != nil {
 			return nil, err

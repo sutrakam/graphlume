@@ -22,7 +22,7 @@ const (
 	// HeaderHubSignature carries "sha256=<hex HMAC-SHA256 of the body>".
 	HeaderHubSignature = "X-Hub-Signature-256"
 	// HeaderLabToken carries the shared secret itself.
-	HeaderLabToken = "X-Gitlab-Token"
+	HeaderLabToken = "X-Gitlab-Token" //nolint:gosec // G101: the name of an HTTP header, not a credential
 	// HeaderSignature is the generic form, "sha256=<hex HMAC-SHA256 of the body>".
 	HeaderSignature = "X-GraphLume-Signature-256"
 	// headerHubEvent names the event; its "ping" is answered without a sync.

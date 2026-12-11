@@ -321,10 +321,10 @@ func (v *viewGate) authorised(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if t := r.URL.Query().Get("token"); t != "" && subtle.ConstantTimeCompare([]byte(t), []byte(v.token)) == 1 &&
 		v.used.CompareAndSwap(false, true) {
-		http.SetCookie(w, &http.Cookie{
+		http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: served over plain HTTP on loopback, where Secure would drop the cookie; HttpOnly and SameSite=Strict are set
 			Name: viewCookie, Value: v.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		})
-		http.Redirect(w, r, withoutToken(r.URL), http.StatusSeeOther)
+		http.Redirect(w, r, withoutToken(r.URL), http.StatusSeeOther) //nolint:gosec // G710: withoutToken keeps the target a path on this server
 		return false
 	}
 	http.Error(w, "this viewer needs the one-time URL 'graphlume view' printed; that URL works once", http.StatusUnauthorized)

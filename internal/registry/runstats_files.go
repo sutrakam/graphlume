@@ -324,7 +324,7 @@ func (r *Registry) refreshRunStatsDelta(ctx context.Context, runID int64) (bool,
 		return false, err
 	}
 	for _, chunk := range chunked(ids, figureChunk) {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM run_file_stats WHERE index_run_id = ? AND file_id IN (`+
+		if _, err := tx.ExecContext(ctx, `DELETE FROM run_file_stats WHERE index_run_id = ? AND file_id IN (`+ //nolint:gosec // G202: only ? placeholders are added; the ids are bound
 			placeholders(len(chunk))+`)`, append([]any{runID}, int64Args(chunk)...)...); err != nil {
 			return false, fmt.Errorf("registry: run stats: %w", err)
 		}

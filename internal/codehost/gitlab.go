@@ -16,7 +16,7 @@ import (
 // GitLabTokenEnv names the variable holding a GitLab token (a personal,
 // project or CI job token). Reading a public project's artifact needs none;
 // commenting and setting a status do.
-const GitLabTokenEnv = "GRAPHLUME_GITLAB_TOKEN"
+const GitLabTokenEnv = "GRAPHLUME_GITLAB_TOKEN" //nolint:gosec // G101: the name of an environment variable, not a credential
 
 // GitLab is a GitLab instance reached through its v4 REST API.
 type GitLab struct {

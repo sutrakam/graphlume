@@ -70,7 +70,7 @@ func CarryHumanTables(ctx context.Context, from *sql.DB, to *DB) (rows int, err 
 		for i, c := range b.cols {
 			quoted[i] = quoteIdent(c)
 		}
-		q := fmt.Sprintf(`INSERT OR IGNORE INTO %s (%s) VALUES (%s)`, quoteIdent(b.table),
+		q := fmt.Sprintf(`INSERT OR IGNORE INTO %s (%s) VALUES (%s)`, quoteIdent(b.table), //nolint:gosec // G201: table and column names come from sqlite_schema and are quoted by quoteIdent
 			strings.Join(quoted, ", "), strings.TrimSuffix(strings.Repeat("?, ", len(b.cols)), ", "))
 		stmt, err := tx.PrepareContext(ctx, q)
 		if err != nil {

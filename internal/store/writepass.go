@@ -53,7 +53,7 @@ var errPassHeld = errors.New("store: the writer connection is in another write p
 var errPassLost = errors.New("store: the write pass lost its connection; nothing it wrote was kept")
 
 // passSavepoint names the savepoint a write inside a pass runs in.
-const passSavepoint = "graphlume_pass_step"
+const passSavepoint = "graphlume_pass_step" //nolint:gosec // G101: a savepoint name, not a credential
 
 type passKey struct{}
 

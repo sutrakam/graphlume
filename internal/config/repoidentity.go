@@ -88,12 +88,12 @@ func openRepoStorage(dir string) (*filesystem.Storage, bool) {
 		return nil, false
 	}
 	fs := osfs.New(dot)
-	if b, err := os.ReadFile(filepath.Join(dot, "commondir")); err == nil {
+	if b, err := os.ReadFile(filepath.Join(dot, "commondir")); err == nil { //nolint:gosec // G304: the repository's own git directory
 		if c := strings.TrimSpace(string(b)); c != "" {
 			if !filepath.IsAbs(c) {
 				c = filepath.Join(dot, c)
 			}
-			if fi, err := os.Stat(c); err != nil || !fi.IsDir() {
+			if fi, err := os.Stat(c); err != nil || !fi.IsDir() { //nolint:gosec // G703: the common directory the repository's own git directory names; only stat'ed
 				return nil, false
 			}
 			return filesystem.NewStorage(dotgit.NewRepositoryFilesystem(fs, osfs.New(c)), cache.NewObjectLRUDefault()), true
@@ -112,7 +112,7 @@ func findDotGit(dir string) string {
 			if fi.IsDir() {
 				return p
 			}
-			b, err := os.ReadFile(p)
+			b, err := os.ReadFile(p) //nolint:gosec // G304: the .git file at or above the repository root
 			if err != nil {
 				return ""
 			}
@@ -125,7 +125,7 @@ func findDotGit(dir string) string {
 			if !filepath.IsAbs(gd) {
 				gd = filepath.Join(dir, gd)
 			}
-			if fi, err := os.Stat(gd); err != nil || !fi.IsDir() {
+			if fi, err := os.Stat(gd); err != nil || !fi.IsDir() { //nolint:gosec // G703: the git directory the repository's own .git file names; only stat'ed
 				return ""
 			}
 			return gd

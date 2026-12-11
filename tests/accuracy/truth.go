@@ -52,7 +52,7 @@ func ValidProvenance(p string) error {
 // LoadTruth reads and validates dir/truth.json.
 func LoadTruth(dir string) (Truth, error) {
 	var t Truth
-	b, err := os.ReadFile(filepath.Join(dir, "truth.json"))
+	b, err := os.ReadFile(filepath.Join(dir, "truth.json")) //nolint:gosec // G304: the corpus directory the accuracy suite names
 	if err != nil {
 		return t, err
 	}

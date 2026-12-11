@@ -74,7 +74,7 @@ func copyRegular(src, dst string) error {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil
 	}
-	in, err := os.Open(src)
+	in, err := os.Open(src) //nolint:gosec // G304: a file the walk of the user's own repository just listed
 	if err != nil {
 		return err
 	}

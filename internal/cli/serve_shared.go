@@ -213,7 +213,7 @@ func listenShared(path string) (net.Listener, error) {
 		return nil, fmt.Errorf("shared server start lock: %w", err)
 	}
 	defer func() { _ = lock.Unlock() }()
-	if fi, err := os.Lstat(path); err == nil {
+	if fi, err := os.Lstat(path); err == nil { //nolint:gosec // G703: the shared socket path this user's own state directory holds
 		if fi.Mode()&os.ModeSocket == 0 {
 			return nil, fmt.Errorf("%s exists and is not a socket; remove it to start a shared server", path)
 		}
@@ -221,7 +221,7 @@ func listenShared(path string) (net.Listener, error) {
 			_ = c.Close()
 			return nil, fmt.Errorf("a shared server already answers on %s", path)
 		}
-		if err := os.Remove(path); err != nil {
+		if err := os.Remove(path); err != nil { //nolint:gosec // G703: as above, a stale socket in this user's private directory
 			return nil, fmt.Errorf("remove the stale socket %s: %w", path, err)
 		}
 	}
@@ -231,7 +231,7 @@ func listenShared(path string) (net.Listener, error) {
 	}
 	ln.SetUnlinkOnClose(true)
 	// The directory already keeps others out; the mode is the second lock.
-	if err := os.Chmod(path, 0o600); err != nil {
+	if err := os.Chmod(path, 0o600); err != nil { //nolint:gosec // G703: as above
 		_ = ln.Close()
 		return nil, err
 	}
@@ -243,7 +243,7 @@ func listenShared(path string) (net.Listener, error) {
 func sharedStartLock(path string) string { return path + ".lock" }
 
 func dialShared(path string) (net.Conn, error) {
-	return net.DialTimeout("unix", path, 2*time.Second)
+	return net.DialTimeout("unix", path, 2*time.Second) //nolint:gosec // G704: a Unix socket in this user's private directory, not a network address
 }
 
 // sharedServer is the user's one server behind `serve --shared`.

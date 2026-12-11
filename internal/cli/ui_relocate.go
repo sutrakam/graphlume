@@ -84,7 +84,7 @@ func rebindCandidate(ctx stdctx.Context, home, root string) *multirepo.ProjectEn
 }
 
 func isDir(p string) bool {
-	fi, err := os.Stat(p)
+	fi, err := os.Stat(p) //nolint:gosec // G703: only stat'ed to see whether a folder exists
 	return err == nil && fi.IsDir()
 }
 

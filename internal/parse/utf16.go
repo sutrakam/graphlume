@@ -57,10 +57,10 @@ func DecodeUTF16(src []byte) (text []byte, m *OffsetMap, ok bool) {
 			offs = append(offs, int32(start))
 		}
 		if r == '\n' {
-			starts = append(starts, int32(len(text)))
+			starts = append(starts, int32(len(text))) //nolint:gosec // G115: offsets of a file under the indexer's size limit, far below 2 GiB
 		}
 	}
-	offs = append(offs, int32(len(src)))
+	offs = append(offs, int32(len(src))) //nolint:gosec // G115: as above
 	return text, &OffsetMap{src: offs, lineStart: starts}, true
 }
 

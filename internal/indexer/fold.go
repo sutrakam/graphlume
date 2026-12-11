@@ -27,7 +27,7 @@ var (
 )
 
 func readBuildFile(p string) string {
-	f, err := os.Open(p)
+	f, err := os.Open(p) //nolint:gosec // G304: a build file inside the repository being indexed
 	if err != nil {
 		return ""
 	}

@@ -32,7 +32,7 @@ func humanDataIn(metaDir string) (invariants int, lessons int) {
 			_ = db.Close()
 		}
 	}
-	if f, err := os.Open(filepath.Join(metaDir, lessonsFile)); err == nil {
+	if f, err := os.Open(filepath.Join(metaDir, lessonsFile)); err == nil { //nolint:gosec // G304: a fixed name under the index's own metadata directory
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 		for sc.Scan() {
