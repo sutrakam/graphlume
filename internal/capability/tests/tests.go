@@ -745,10 +745,12 @@ type declaration struct {
 	conf model.Confidence // the weakest edge on the way up
 	why  string           // how it was found, for the detail line
 
-	// edge is the evidence of the IMPLEMENTS or EXTENDS edge the target's
-	// own type states it with, where the generic arguments it implements are
-	// read (GX11); empty when it is further up the hierarchy.
-	edge model.Evidence
+	// edges are the evidence of every IMPLEMENTS or EXTENDS edge it was
+	// found through, where the generic arguments it implements are read
+	// (GX11): a type may state the same interface at several places with
+	// different arguments. An empty evidence (found further up the
+	// hierarchy) is unknown arguments, which narrow nothing.
+	edges []model.Evidence
 }
 
 // addDispatchHits finds tests that call a method the target implements.
@@ -829,7 +831,7 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx
 		}
 		// Callers whose generic arguments rule this implementation out are
 		// not walked (capability.NarrowDispatch, GX11).
-		nw, err := capability.NarrowDispatch(ctx, deps, runID, d.sym, []model.Evidence{d.edge}, graphKinds, opts.MinConfidence)
+		nw, err := capability.NarrowDispatch(ctx, deps, runID, d.sym, d.edges, graphKinds, opts.MinConfidence)
 		if err != nil {
 			return false, "", nil, fmt.Errorf("tests: generic arguments of %s: %w", d.sym.FQN, err)
 		}
@@ -877,13 +879,19 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx
 // declarationsOf returns the methods the target implements or overrides.
 func declarationsOf(ctx context.Context, deps capability.Deps, idx *capability.SymbolIndex, tgt capability.Target, minConf model.Confidence) ([]declaration, error) {
 	var out []declaration
-	seen := map[int64]bool{tgt.SymbolID: true}
+	// at is each declaration's index in out. A declaration found again keeps
+	// its first claim and gains the evidence of the edge it was found by.
+	at := map[int64]int{}
 	addDecl := func(sym capability.Symbol, conf model.Confidence, why string, edge model.Evidence) {
-		if seen[sym.ID] {
+		if sym.ID == tgt.SymbolID {
 			return
 		}
-		seen[sym.ID] = true
-		out = append(out, declaration{sym: sym, conf: conf, why: why, edge: edge})
+		if i, ok := at[sym.ID]; ok {
+			out[i].edges = append(out[i].edges, edge)
+			return
+		}
+		at[sym.ID] = len(out)
+		out = append(out, declaration{sym: sym, conf: conf, why: why, edges: []model.Evidence{edge}})
 	}
 
 	direct, err := deps.Graph.Neighbours(ctx, tgt.SymbolID, graph.Outgoing, supertypeKinds, minConf)
@@ -914,15 +922,18 @@ func declarationsOf(ctx context.Context, deps capability.Deps, idx *capability.S
 				return nil, fmt.Errorf("tests: supertypes of %s: %w", owner.FQN, err)
 			}
 			for _, n := range ups {
-				if visited[n.SymbolID] {
-					continue
-				}
+				// A supertype reached again (a second clause naming it, or
+				// another path up) is not walked again, but the edge still
+				// counts as evidence for its member: addDecl keeps every one.
+				again := visited[n.SymbolID]
 				visited[n.SymbolID] = true
 				conf := n.Confidence
 				if st.conf.Rank() < conf.Rank() {
 					conf = st.conf
 				}
-				next = append(next, step{n.SymbolID, conf})
+				if !again {
+					next = append(next, step{n.SymbolID, conf})
+				}
 				super, ok := idx.Lookup(n.SymbolID)
 				if !ok {
 					continue
