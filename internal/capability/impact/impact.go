@@ -757,6 +757,7 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 		// explain.
 		rep.Completeness.Caveats = append(rep.Completeness.Caveats, capability.DispatchExpansionCaveat)
 	}
+	rep.Completeness.Caveats = append(rep.Completeness.Caveats, disp.notes...)
 
 	// The binding evidence for THIS symbol, read before the score because the
 	// score depends on it: zero callers is a low risk only when the references
@@ -840,6 +841,9 @@ type dispatchResult struct {
 	through         []capability.Symbol
 	truncated       bool
 	truncatedReason string
+	// notes say what the expansion left out on purpose: the callers whose
+	// generic arguments ruled an implementation out (capability.NarrowDispatch).
+	notes []string
 }
 
 // expandDispatch walks the implementations of the target and what they reach.
@@ -992,6 +996,12 @@ func expandDispatch(
 		}
 		if len(nw.RuledOut) > 0 {
 			narrowed = append(narrowed, nw)
+			out.notes = append(out.notes, nw.RuledOutNote(capability.TargetDisplay(tgt), func(id int64) string {
+				if s, ok := idx.Lookup(id); ok {
+					return s.Name
+				}
+				return fmt.Sprintf("symbol#%d", id)
+			}))
 			continue
 		}
 		roots = append(roots, iface.SymbolID)
@@ -1006,6 +1016,10 @@ func expandDispatch(
 		return out, nil
 	}
 
+	// budget is what the next walk may return: the two walks below (from the
+	// unnarrowed roots, then from the kept callers of narrowed interfaces)
+	// share the one MaxNodes bound.
+	budget := opts.MaxNodes
 	traverse := func(from []int64, depth int) ([]graph.Node, error) {
 		if len(from) == 0 || depth <= 0 {
 			return nil, nil
@@ -1016,7 +1030,7 @@ func expandDispatch(
 			Kinds:          opts.Kinds,
 			MinConfidence:  opts.MinConfidence,
 			MaxDepth:       depth,
-			MaxNodes:       opts.MaxNodes,
+			MaxNodes:       max(budget, 1),
 			HubDegreeLimit: opts.HubDegreeLimit,
 			Direction:      graph.Incoming,
 		})
@@ -1038,11 +1052,21 @@ func expandDispatch(
 		return out, err
 	}
 	if len(narrowed) > 0 {
+		budget = opts.MaxNodes - len(nodes)
 		more, err := capability.NarrowedReach(narrowed, remaining, traverse)
 		if err != nil {
 			return out, err
 		}
 		nodes = mergeNodes(nodes, more)
+		// The kept callers themselves are listed whatever the walk's bound,
+		// so the merged list is held to MaxNodes here too.
+		if len(nodes) > opts.MaxNodes {
+			nodes = nodes[:opts.MaxNodes]
+			if !out.truncated {
+				out.truncated, out.truncatedReason = true,
+					fmt.Sprintf("dispatch expansion: result capped at %d nodes", opts.MaxNodes)
+			}
+		}
 	}
 
 	for _, n := range nodes {

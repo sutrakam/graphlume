@@ -249,3 +249,55 @@ func TestTypeArgsIncompatibleRules(t *testing.T) {
 		}
 	}
 }
+
+// TestGenericDispatchRuledOutIsReported: a caller left out because its
+// generic arguments rule the implementation out is named in the report, with
+// the arguments that ruled it out, so a wrong prune can be seen and checked.
+func TestGenericDispatchRuledOutIsReported(t *testing.T) {
+	t.Parallel()
+	deps, runID := genericDispatch(t, ".java", "Order", "User")
+	rep, err := Analyze(context.Background(), deps, runID, "repo.OrderRepo#save")
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	found := false
+	for _, c := range rep.Completeness.Caveats {
+		if strings.Contains(c, "userJob") && strings.Contains(c, "<Order>") && strings.Contains(c, "save") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no caveat names the ruled-out caller userJob and the arguments <Order>: %q", rep.Completeness.Caveats)
+	}
+}
+
+// TestGenericDispatchNarrowedStaysWithinMaxNodes: the walk from the kept
+// callers of a narrowed interface shares the one MaxNodes budget with the
+// walk from the unnarrowed roots; together they never return more.
+func TestGenericDispatchNarrowedStaysWithinMaxNodes(t *testing.T) {
+	t.Parallel()
+	extraSyms := []captest.Sym{
+		captest.S(10, "save", "repo/Saver.java").WithFQN("repo.Saver#save").WithKind("method").Export(),
+	}
+	extraEdges := []captest.Edge{captest.E(2, 10).WithKind(model.EdgeImplements).At("repo/OrderRepo.java", 4)}
+	for i := int64(0); i < 5; i++ {
+		extraSyms = append(extraSyms,
+			captest.S(11+i, "saverCaller"+string(rune('A'+i)), "app/SaverCallers.java"),
+			captest.S(21+i, "orderCaller"+string(rune('A'+i)), "app/OrderCallers.java"))
+		extraEdges = append(extraEdges,
+			captest.E(11+i, 10).At("app/SaverCallers.java", int(10+i)),
+			captest.E(21+i, 4).At("app/OrderCallers.java", int(10+i)))
+	}
+	deps, runID := genericDispatchWith(t, ".java", "Order", "User", "Repo", extraSyms, extraEdges)
+	const maxNodes = 6
+	rep, err := AnalyzeWith(context.Background(), deps, runID, "repo.OrderRepo#save", Options{MaxNodes: maxNodes})
+	if err != nil {
+		t.Fatalf("AnalyzeWith: %v", err)
+	}
+	if len(rep.Dispatch) > maxNodes {
+		t.Fatalf("Dispatch has %d rows %v, want at most MaxNodes=%d", len(rep.Dispatch), dispatchNames(rep.Dispatch), maxNodes)
+	}
+	if !rep.Truncated {
+		t.Fatalf("Truncated = false with %d reachable dispatch rows and MaxNodes=%d", 11, maxNodes)
+	}
+}

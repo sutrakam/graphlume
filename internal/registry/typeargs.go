@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // TypeArgs is the generic argument list recorded at one reference site.
@@ -34,57 +35,103 @@ type TypeArgs struct {
 // is known only when all references read recorded the same arguments.
 // Anything less is unknown, and an unknown argument never narrows a dispatch.
 func (r *Registry) TypeArgsAt(ctx context.Context, runID int64, path string, line int, names []string, supertype bool) (TypeArgs, error) {
+	got, err := r.TypeArgsAtLines(ctx, runID, path, []int{line}, names, supertype)
+	if err != nil {
+		return TypeArgs{}, err
+	}
+	return got[line], nil
+}
+
+// typeArgsLineChunk bounds the lines read by one statement, under SQLite's
+// bound-parameter limit.
+const typeArgsLineChunk = 400
+
+// TypeArgsAtLines is TypeArgsAt for several lines of one file, read in one
+// statement (per chunk of lines) rather than one per line: the callers of a
+// widely used generic member are many edges, often in few files. A line with
+// nothing known is absent from the map, which reads as unknown.
+func (r *Registry) TypeArgsAtLines(ctx context.Context, runID int64, path string, lines []int, names []string, supertype bool) (map[int]TypeArgs, error) {
 	kindFilter := `r.kind LIKE 'reference.call%'`
 	if supertype {
 		kindFilter = `(r.kind LIKE '%implementation%' OR r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%')`
 	}
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT r.name, r.type_args, f.language, r.receiver
-		  FROM symbol_references r JOIN files f ON f.id = r.file_id
-		 WHERE r.index_run_id = ? AND f.path = ? AND r.start_line = ? AND `+kindFilter,
-		runID, path, line)
-	if err != nil {
-		return TypeArgs{}, fmt.Errorf("registry: type arguments at %s:%d: %w", path, line, err)
-	}
-	defer rows.Close()
-
 	wanted := make(map[string]bool, len(names))
 	for _, n := range names {
 		wanted[n] = true
 	}
 	type site struct{ name, args, lang, recv string }
-	var all, named []site
-	for rows.Next() {
-		var s site
-		if err := rows.Scan(&s.name, &s.args, &s.lang, &s.recv); err != nil {
-			return TypeArgs{}, err
-		}
-		all = append(all, s)
-		if wanted[s.name] {
-			named = append(named, s)
+	all := map[int][]site{}
+	uniq := make([]int, 0, len(lines))
+	seen := make(map[int]bool, len(lines))
+	for _, l := range lines {
+		if !seen[l] {
+			seen[l] = true
+			uniq = append(uniq, l)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return TypeArgs{}, err
-	}
-	pick := named
-	if len(named) == 0 && !supertype {
-		pick = all
-	}
-	if len(pick) == 0 || pick[0].args == "" {
-		return TypeArgs{}, nil
-	}
-	recv := pick[0].recv
-	for _, s := range pick[1:] {
-		if s.args != pick[0].args {
-			return TypeArgs{}, nil
+	for start := 0; start < len(uniq); start += typeArgsLineChunk {
+		chunk := uniq[start:min(start+typeArgsLineChunk, len(uniq))]
+		args := make([]any, 0, len(chunk)+2)
+		args = append(args, runID, path)
+		for _, l := range chunk {
+			args = append(args, l)
 		}
-		if s.recv != recv {
+		rows, err := r.db.QueryContext(ctx, `
+		SELECT r.start_line, r.name, r.type_args, f.language, r.receiver
+		  FROM symbol_references r JOIN files f ON f.id = r.file_id
+		 WHERE r.index_run_id = ? AND f.path = ? AND r.start_line IN (?`+strings.Repeat(",?", len(chunk)-1)+`) AND `+kindFilter,
+			args...)
+		if err != nil {
+			return nil, fmt.Errorf("registry: type arguments in %s: %w", path, err)
+		}
+		for rows.Next() {
+			var line int
+			var s site
+			if err := rows.Scan(&line, &s.name, &s.args, &s.lang, &s.recv); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			all[line] = append(all[line], s)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	out := make(map[int]TypeArgs, len(all))
+	for line, sites := range all {
+		var named []site
+		for _, s := range sites {
+			if wanted[s.name] {
+				named = append(named, s)
+			}
+		}
+		pick := named
+		if len(named) == 0 && !supertype {
+			pick = sites
+		}
+		if len(pick) == 0 || pick[0].args == "" {
+			continue
+		}
+		recv, agree := pick[0].recv, true
+		for _, s := range pick[1:] {
+			if s.args != pick[0].args {
+				agree = false
+				break
+			}
+			if s.recv != recv {
+				recv = ""
+			}
+		}
+		if !agree {
+			continue
+		}
+		if supertype {
 			recv = ""
 		}
+		out[line] = TypeArgs{Args: pick[0].args, Language: pick[0].lang, Known: true, Receiver: recv}
 	}
-	if supertype {
-		recv = ""
-	}
-	return TypeArgs{Args: pick[0].args, Language: pick[0].lang, Known: true, Receiver: recv}, nil
+	return out, nil
 }

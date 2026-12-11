@@ -1,6 +1,12 @@
 package parse
 
-import "strings"
+import (
+	"strings"
+
+	ts "github.com/odvcencio/gotreesitter"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+)
 
 // typeArgLanguages are the languages whose generic arguments are kept on a
 // reference (Reference.TypeArgs). They are the ones whose interface dispatch
@@ -95,4 +101,69 @@ func canonicalTypeArgs(inner string) string {
 		start = i + 1
 	}
 	return strings.Join(parts, ",")
+}
+
+// typeParameterNames is every generic parameter a file declares, on a type or
+// on a method, in a language whose arguments are kept (nil otherwise).
+//
+// An argument written with one of these names is a type variable, not a
+// declared type: `CrudRepository<T, ID>` inside `BaseService<T, ID>` says
+// nothing about which implementation a call can reach. The set is the file's,
+// not the enclosing declaration's: a name that is a parameter anywhere in the
+// file is masked everywhere in it, which can only make an argument unknown,
+// and an unknown argument never narrows a dispatch.
+func typeParameterNames(root *ts.Node, lang *ts.Language, src []byte, language string) map[string]bool {
+	if root == nil || !typeArgLanguages[language] {
+		return nil
+	}
+	var out map[string]bool
+	stack := []*ts.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == nil {
+			continue
+		}
+		if n.Type(lang) == "type_parameter" {
+			// Java, C# and TypeScript all spell the parameter's name as its
+			// first identifier child; annotations, attributes and variance
+			// come before it as other node types.
+			for i := 0; i < n.NamedChildCount(); i++ {
+				c := n.NamedChild(i)
+				if c == nil {
+					continue
+				}
+				if t := c.Type(lang); t == "identifier" || t == "type_identifier" {
+					if out == nil {
+						out = make(map[string]bool, 4)
+					}
+					out[string(src[c.StartByte():c.EndByte()])] = true
+					break
+				}
+			}
+			continue
+		}
+		for i := n.ChildCount() - 1; i >= 0; i-- {
+			if c := n.Child(i); c != nil && c.IsNamed() {
+				stack = append(stack, c)
+			}
+		}
+	}
+	return out
+}
+
+var typeArgIdent = relazy.New(`[A-Za-z_$][A-Za-z0-9_$]*`)
+
+// maskTypeParameters rewrites every argument name in a canonical list that is
+// one of params to "?", the spelling no comparison treats as concrete.
+func maskTypeParameters(args string, params map[string]bool) string {
+	if args == "" || len(params) == 0 {
+		return args
+	}
+	return typeArgIdent.ReplaceAllStringFunc(args, func(tok string) string {
+		if params[tok] {
+			return "?"
+		}
+		return tok
+	})
 }

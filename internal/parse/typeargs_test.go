@@ -95,3 +95,63 @@ func TestCanonicalTypeArguments(t *testing.T) {
 		}
 	}
 }
+
+// TestTypeParametersAreNotConcreteArguments: a type parameter of the
+// enclosing type or method, whatever it is named, is recorded as "?" (not
+// concrete), so `CrudRepository<T, ID>` written inside `BaseService<T, ID>`
+// never reads as two declared types that rule an implementation out.
+func TestTypeParametersAreNotConcreteArguments(t *testing.T) {
+	cases := []struct {
+		name, file, src string
+		iface, method   string
+		wantImpl        string
+		wantCall        string
+	}{
+		{
+			name: "java", file: "Base.java",
+			src: `class JpaRepo<Entity> implements Repo<Entity> {
+  CrudRepository<Entity, ID> repo;
+  void f() {
+    repo.save(null);
+  }
+}
+class Other<ID> {}`,
+			iface: "Repo", method: "save", wantImpl: "?", wantCall: "?,?",
+		},
+		{
+			name: "csharp", file: "Base.cs",
+			src: `class JpaRepo<Entity, ID> : IRepo<Entity, List<ID>> {
+  void Run(IRepo<Entity, ID> users) {
+    users.Save(null);
+  }
+}`,
+			iface: "IRepo", method: "Save", wantImpl: "?,List<?>", wantCall: "?,?",
+		},
+		{
+			name: "typescript", file: "base.ts",
+			src: `class JpaRepo<Entity> implements Repo<Entity> {
+  run<Key>(users: Repo<Key>) {
+    users.save(1);
+  }
+}`,
+			iface: "Repo", method: "save", wantImpl: "?", wantCall: "?",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := parse(t, tc.file, tc.src)
+			var impl []string
+			for _, r := range res.References {
+				if r.Name == tc.iface && isSupertypeRef(r.Kind) {
+					impl = append(impl, r.TypeArgs)
+				}
+			}
+			if len(impl) != 1 || impl[0] != tc.wantImpl {
+				t.Errorf("supertype %s type args = %q, want [%q]", tc.iface, impl, tc.wantImpl)
+			}
+			if got := typeArgsOf(res, tc.method, "call"); len(got) != 1 || got[0] != tc.wantCall {
+				t.Errorf("call %s type args = %q, want [%q]", tc.method, got, tc.wantCall)
+			}
+		})
+	}
+}

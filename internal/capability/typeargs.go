@@ -166,6 +166,7 @@ var tsPrimitives = map[string]bool{
 // without it nothing is narrowed.
 type typeArgsReader interface {
 	TypeArgsAt(ctx context.Context, runID int64, path string, line int, names []string, supertype bool) (registry.TypeArgs, error)
+	TypeArgsAtLines(ctx context.Context, runID int64, path string, lines []int, names []string, supertype bool) (map[int]registry.TypeArgs, error)
 }
 
 // typeNamesOf is the names a supertype reference to sym, or to the type
@@ -205,6 +206,8 @@ type DispatchNarrowing struct {
 	Kept []graph.Neighbour
 	// Implemented is the implemented argument list read, "" when unknown.
 	Implemented string
+	// Member is the interface member whose callers were narrowed.
+	Member Symbol
 	// Truncated is set when the graph cut the member's incoming neighbours
 	// (Reason says why). A cut list is not the whole list, so nothing is
 	// narrowed: the caller walks from the member as it would unnarrowed and
@@ -235,14 +238,36 @@ func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, 
 	if err != nil || !impl.Known {
 		return out, err
 	}
-	out.Implemented = impl.Args
+	out.Implemented, out.Member = impl.Args, member
 	owners := typeNamesOf(member)[1:]
 	callers, cut, why, err := NeighboursChecked(ctx, deps.Graph, member.ID, graph.Incoming, kinds, minConf)
 	if err != nil {
 		return out, fmt.Errorf("capability: callers of %s: %w", member.FQN, err)
 	}
 	if cut {
-		return DispatchNarrowing{Implemented: impl.Args, Truncated: true, Reason: "callers of " + member.Name + ": " + why}, nil
+		return DispatchNarrowing{Implemented: impl.Args, Member: member, Truncated: true, Reason: "callers of " + member.Name + ": " + why}, nil
+	}
+	// The arguments of every call edge, read one file at a time: a widely
+	// used member has many callers in few files, and one read per edge would
+	// cost a query per caller on every impact and tests question.
+	lines := map[string][]int{}
+	var files []string
+	for _, c := range callers {
+		if c.Kind != model.EdgeCalls || c.Evidence.FilePath == "" {
+			continue
+		}
+		if _, ok := lines[c.Evidence.FilePath]; !ok {
+			files = append(files, c.Evidence.FilePath)
+		}
+		lines[c.Evidence.FilePath] = append(lines[c.Evidence.FilePath], c.Evidence.Range.Start.Line)
+	}
+	sites := make(map[string]map[int]registry.TypeArgs, len(files))
+	for _, f := range files {
+		got, err := rd.TypeArgsAtLines(ctx, runID, f, lines[f], []string{member.Name}, false)
+		if err != nil {
+			return DispatchNarrowing{}, err
+		}
+		sites[f] = got
 	}
 	// A caller is ruled out only when EVERY edge it has to the member is a
 	// call whose arguments are known and incompatible.
@@ -255,10 +280,7 @@ func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, 
 			compatible[c.SymbolID] = true
 			continue
 		}
-		site, err := rd.TypeArgsAt(ctx, runID, c.Evidence.FilePath, c.Evidence.Range.Start.Line, []string{member.Name}, false)
-		if err != nil {
-			return DispatchNarrowing{}, err
-		}
+		site := sites[c.Evidence.FilePath][c.Evidence.Range.Start.Line]
 		// The arguments are those of the receiver's type: they speak for
 		// the interface only when the call is made on the interface itself,
 		// not on a subtype the call was bound through.
@@ -291,6 +313,51 @@ func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, 
 		}
 	}
 	return out, nil
+}
+
+// TargetDisplay is how a ruled-out note names the implementation asked
+// about: its qualified name when the index has one.
+func TargetDisplay(t Target) string {
+	if _, qual, ok := strings.Cut(t.FQN, ":"); ok && qual != "" {
+		return qual
+	}
+	if t.FQN != "" {
+		return t.FQN
+	}
+	return t.Name
+}
+
+// maxRuledOutNames bounds the callers a ruled-out note names one by one.
+const maxRuledOutNames = 10
+
+// RuledOutNote is the line a report carries for the callers this narrowing
+// left out, so a prune the arguments got wrong can be seen and checked:
+// how many, of which member, by which implemented arguments, and their names
+// (nameOf resolves an id; sorted, at most maxRuledOutNames, then a count).
+// "" when nothing was ruled out.
+func (n DispatchNarrowing) RuledOutNote(impl string, nameOf func(int64) string) string {
+	if len(n.RuledOut) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(n.RuledOut))
+	for id := range n.RuledOut {
+		names = append(names, nameOf(id))
+	}
+	sort.Strings(names)
+	list := strings.Join(names, ", ")
+	if len(names) > maxRuledOutNames {
+		list = strings.Join(names[:maxRuledOutNames], ", ") + fmt.Sprintf(" and %d more", len(names)-maxRuledOutNames)
+	}
+	member := n.Member.Name
+	if names := typeNamesOf(n.Member); len(names) == 2 {
+		member = names[1] + "." + member
+	} else if member == "" {
+		member = "the interface member"
+	}
+	return fmt.Sprintf("%d caller(s) of %s were left out of the dispatch through %s: every call they make is written "+
+		"with generic arguments that cannot hold an implementation of <%s> (%s). This is read from the arguments "+
+		"as written; check these callers if an argument is a type variable the index took for a type.",
+		len(names), member, impl, n.Implemented, list)
 }
 
 // NarrowedReach is what the kept callers of narrowed interface members reach,

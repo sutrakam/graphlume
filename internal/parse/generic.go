@@ -796,6 +796,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// it, and running after the drop is how the first receiver extraction
 	// silently extracted nothing at all. See shape.go.
 	var shapes *shapeFacts
+	// The generic parameters the file declares, read before the tree is
+	// dropped: an argument named like one is a type variable (typeargs.go).
+	typeParams := typeParameterNames(tree.RootNode(), by.lang, src, by.entry.Name)
 	if py == nil {
 		shapes = by.analyzeShapes(tree, src, tags)
 		by.applyStatedTypes(ctx, tree, src, tags, shapes)
@@ -1085,6 +1088,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				// supertypeQualifier.
 				r.Receiver = supertypeQualifier(p.entry.Name, src, tag.NameRange.StartByte)
 			}
+			r.TypeArgs = maskTypeParameters(r.TypeArgs, typeParams)
 			res.References = append(res.References, r)
 		}
 	}

@@ -41,7 +41,11 @@ const Shared = "6"
 //
 // go 3, java 1, python 1, typescript 1: a file the pure-Go runtime fails on is
 // read by the C runtime in a cgo_parser build, lone-CR-normalised.
-var perLanguage = map[string]int{"go": 3, "java": 1, "python": 1, "typescript": 1}
+//
+// java 2, c_sharp 1, typescript 2, tsx 1: references keep the generic
+// arguments of supertype clauses and stated receiver types, with the file's
+// own type parameters recorded as "?" (parse/typeargs.go).
+var perLanguage = map[string]int{"go": 3, "java": 2, "python": 1, "typescript": 2, "c_sharp": 1, "tsx": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

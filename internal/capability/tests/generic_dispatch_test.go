@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/captest"
@@ -57,4 +58,37 @@ func TestDispatchTestsPrunedByGenericArgs(t *testing.T) {
 	if !dispatched["checkBeta"] || !dispatched["checkGamma"] {
 		t.Errorf("checkBeta (Repo<Order>) and checkGamma (unknown) must stay dispatch hits: %v", dispatched)
 	}
+}
+
+// TestDispatchTestsRuledOutIsReported: the test a generic argument ruled out
+// is named in the report's caveats, with the arguments that ruled it out.
+func TestDispatchTestsRuledOutIsReported(t *testing.T) {
+	t.Parallel()
+	impl := "repo/OrderRepo.java"
+	refs := realisticRefs
+	refs.Named = []captest.NamedRef{
+		{Name: "Repo", Path: impl, Line: 3, Kind: "reference.implementation", TypeArgs: "Order", Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "save", Path: "test/AlphaTest.java", Line: 10, TypeArgs: "User", Receiver: "Repo", Resolution: registry.ResolutionResolved, Target: 1},
+	}
+	deps, runID := captest.Build(t,
+		[]captest.Sym{
+			captest.S(1, "save", "repo/Repo.java").WithFQN("repo.Repo#save").WithKind("method").Export(),
+			captest.S(2, "save", impl).WithFQN("repo.OrderRepo#save").WithKind("method").Export(),
+			captest.S(3, "checkAlpha", "test/AlphaTest.java"),
+		},
+		[]captest.Edge{
+			captest.E(2, 1).WithKind(model.EdgeImplements).At(impl, 3),
+			captest.E(3, 1).At("test/AlphaTest.java", 10),
+		},
+		refs)
+	rep, err := FindTests(context.Background(), deps, runID, "repo.OrderRepo#save")
+	if err != nil {
+		t.Fatalf("FindTests: %v", err)
+	}
+	for _, c := range rep.Completeness.Caveats {
+		if strings.Contains(c, "checkAlpha") && strings.Contains(c, "<Order>") {
+			return
+		}
+	}
+	t.Fatalf("no caveat names the ruled-out caller checkAlpha and <Order>: %q", rep.Completeness.Caveats)
 }

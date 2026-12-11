@@ -73,4 +73,13 @@ func TestTypeArgsAtReadsTheReferenceBehindAnEdge(t *testing.T) {
 			t.Errorf("%s: got %+v, want args %q known %v", tc.name, got, tc.want, tc.known)
 		}
 	}
+
+	// The batched read answers every call line at once, as the single reads do.
+	batch, err := r.TypeArgsAtLines(ctx, run.ID, "Repo.java", []int{3, 5, 7, 9, 3}, []string{"save"}, false)
+	if err != nil {
+		t.Fatalf("batched read: %v", err)
+	}
+	if len(batch) != 1 || batch[3].Args != "User" || batch[3].Receiver != "Repo" || !batch[3].Known {
+		t.Errorf("batched read = %+v, want only line 3 known (User on Repo)", batch)
+	}
 }

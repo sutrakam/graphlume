@@ -400,8 +400,10 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 		}
 	}
 
+	var dispatchNotes []string
 	if !opts.SkipGraph {
-		dt, dreason, err := addDispatchHits(ctx, deps, runID, idx, acc, tgt, opts)
+		dt, dreason, notes, err := addDispatchHits(ctx, deps, runID, idx, acc, tgt, opts)
+		dispatchNotes = notes
 		if err != nil {
 			return TestReport{}, err
 		}
@@ -439,6 +441,7 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 		TruncatedReason: truncReason,
 		Completeness:    capability.NewCompleteness(stats, idx.Len(), truncated, truncReason),
 	}
+	rep.Completeness.Caveats = append(rep.Completeness.Caveats, dispatchNotes...)
 	rep.Untested = len(rep.Tests) == 0
 	rep.SignalCounts = map[Signal]int{}
 	for _, t := range rep.Tests {
@@ -763,20 +766,21 @@ type declaration struct {
 // declaration are walked as the target's are, and a test found that way is
 // at most medium when the declaration has another implementation: the test
 // may hold that one instead.
-func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx *capability.SymbolIndex, acc *accumulator, tgt capability.Target, opts Options) (bool, string, error) {
+func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx *capability.SymbolIndex, acc *accumulator, tgt capability.Target, opts Options) (bool, string, []string, error) {
 	if tgt.Kind != string(model.KindMethod) && tgt.Kind != string(model.KindFunction) {
-		return false, "", nil
+		return false, "", nil, nil
 	}
 	decls, err := declarationsOf(ctx, deps, idx, tgt, opts.MinConfidence)
 	if err != nil || len(decls) == 0 {
-		return false, "", err
+		return false, "", nil, err
 	}
 	truncated, reason := false, ""
+	var notes []string
 	for _, d := range decls {
 		conf := d.conf
 		impls, cut, why, err := capability.NeighboursChecked(ctx, deps.Graph, d.sym.ID, graph.Incoming, supertypeKinds, opts.MinConfidence)
 		if err != nil {
-			return false, "", fmt.Errorf("tests: implementations of %s: %w", d.sym.FQN, err)
+			return false, "", nil, fmt.Errorf("tests: implementations of %s: %w", d.sym.FQN, err)
 		}
 		if cut && !truncated {
 			truncated, reason = true, "implementations of "+d.sym.Name+": "+why
@@ -791,7 +795,7 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx
 			// Type-level edges: count the supertype's other subtypes.
 			subs, cut, why, err := capability.NeighboursChecked(ctx, deps.Graph, owner.ID, graph.Incoming, supertypeKinds, opts.MinConfidence)
 			if err != nil {
-				return false, "", fmt.Errorf("tests: subtypes of %s: %w", owner.FQN, err)
+				return false, "", nil, fmt.Errorf("tests: subtypes of %s: %w", owner.FQN, err)
 			}
 			if cut && !truncated {
 				truncated, reason = true, "subtypes of "+owner.Name+": "+why
@@ -827,19 +831,25 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx
 		// not walked (capability.NarrowDispatch, GX11).
 		nw, err := capability.NarrowDispatch(ctx, deps, runID, d.sym, d.edge, graphKinds, opts.MinConfidence)
 		if err != nil {
-			return false, "", fmt.Errorf("tests: generic arguments of %s: %w", d.sym.FQN, err)
+			return false, "", nil, fmt.Errorf("tests: generic arguments of %s: %w", d.sym.FQN, err)
 		}
 		if nw.Truncated && !truncated {
 			truncated, reason = true, nw.Reason
 		}
 		var nodes []graph.Node
 		if len(nw.RuledOut) > 0 {
+			notes = append(notes, nw.RuledOutNote(capability.TargetDisplay(tgt), func(id int64) string {
+				if s, ok := idx.Lookup(id); ok {
+					return s.Name
+				}
+				return fmt.Sprintf("symbol#%d", id)
+			}))
 			nodes, err = capability.NarrowedReach([]capability.DispatchNarrowing{nw}, max(opts.MaxDepth-1, 1), traverse)
 		} else {
 			nodes, err = traverse([]int64{d.sym.ID}, max(opts.MaxDepth-1, 1))
 		}
 		if err != nil {
-			return false, "", err
+			return false, "", nil, err
 		}
 		for _, n := range nodes {
 			if n.Depth == 0 {
@@ -861,7 +871,7 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx
 			acc.add(sym, SignalMatch{Signal: SignalDispatch, Detail: detail, Confidence: c, Depth: n.Depth + 1})
 		}
 	}
-	return truncated, reason, nil
+	return truncated, reason, notes, nil
 }
 
 // declarationsOf returns the methods the target implements or overrides.
