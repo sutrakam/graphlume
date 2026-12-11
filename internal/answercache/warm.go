@@ -18,7 +18,9 @@ const revisionPoll = 2 * time.Second
 // tools share, such as the symbol index). done, when set, is told how long the
 // warm-up took and how many calls it asked.
 func (c *answerCache) startWarm(ctx context.Context, before func(context.Context), done func(time.Duration, int)) {
+	c.bg.Add(1)
 	go func() {
+		defer c.bg.Done()
 		start := time.Now()
 		calls := make([]warmCall, 0, len(c.seeds))
 		for _, s := range c.seeds {

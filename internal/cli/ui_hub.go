@@ -379,7 +379,11 @@ func portalRuntime(parent *Global) uihub.Builder {
 			h = hubStudio(cached, Version)
 		}
 		return h, func() {
+			// The warm-up and the answers computed in the background read
+			// the index: they end before the server they call closes, so
+			// nothing opens the index again after the runtime is closed.
 			stop()
+			answercache.Wait(cached)
 			_ = inv.Close()
 			closeServer()
 		}, nil

@@ -25,7 +25,7 @@ import (
 // registered project already uses: --print-url names the ID registration
 // will give it, never the other project's page.
 func TestUIPrintURLNamesTheIDRegistrationWouldGive(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	other := hubRepo(t, "hub-printdup")
 	otherID := registered(t, other, "hub-printdup")
 	mine := hubRepo(t, "hub-printdup")
@@ -46,7 +46,7 @@ func TestUIPrintURLNamesTheIDRegistrationWouldGive(t *testing.T) {
 // Without an index there is nothing for the hub to serve: the URL is still
 // the one the repository will have, and the command says what to run.
 func TestUIPrintURLSaysWhenTheRepositoryIsNotIndexedOrAttached(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	bare := filepath.Join(t.TempDir(), "hub-print-bare")
 	if err := os.MkdirAll(bare, 0o750); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestUIPrintURLSaysWhenTheRepositoryIsNotIndexedOrAttached(t *testing.T) {
 }
 
 func TestUIPrintURLJSON(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := hubRepo(t, "hub-print-json")
 	id := registered(t, dir, "hub-print-json")
 	out, err := runUICommand(t, dir, "--port", "7789", "--print-url", "--json")
