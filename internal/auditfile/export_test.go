@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -149,37 +150,62 @@ func TestOTLPExportFields(t *testing.T) {
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
 
+// stalledConn is a connection to a collector that never reads: Write blocks,
+// past any write deadline, until the test releases it.
+type stalledConn struct {
+	net.Conn
+	writing chan struct{} // closed when the first Write starts
+	once    sync.Once
+	release chan struct{}
+}
+
+func (c *stalledConn) Write(p []byte) (int, error) {
+	c.once.Do(func() { close(c.writing) })
+	<-c.release
+	return 0, io.ErrClosedPipe
+}
+
+func (c *stalledConn) SetWriteDeadline(time.Time) error { return nil }
+func (c *stalledConn) Close() error                     { return nil }
+
 // A collector that accepts but never reads must not slow Emit: lines are
 // queued, the sender stalls on its own goroutine, and the overflow is counted.
+// The sender is held in Write for as long as the test runs, so the verdict
+// does not depend on socket buffer sizes, write timeouts or how fast the
+// machine copies: an Emit that waited for the collector would never return.
 func TestSyslogSinkEmitDoesNotBlockOnStalledCollector(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skip("no TCP on loopback")
-	}
-	defer func() { _ = ln.Close() }()
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			defer func() { _ = c.Close() }()
-		}
-	}()
-	s, err := NewSyslogSink("tcp://"+ln.Addr().String(), "graphlume")
+	s, err := NewSyslogSink("tcp://127.0.0.1:1", "graphlume")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = s.Close() }()
-	big := []byte(`{"outcome":"ok","tool":"` + strings.Repeat("x", 4<<20) + `"}` + "\n")
-	start := time.Now()
-	for i := 0; i < syslogQueue*2+8; i++ {
-		s.Emit(big)
+	conn := &stalledConn{writing: make(chan struct{}), release: make(chan struct{})}
+	s.dial = func(string, string, time.Duration) (net.Conn, error) { return conn, nil }
+	defer func() {
+		close(conn.release)
+		_ = s.Close()
+	}()
+
+	s.Emit([]byte(sampleLine + "\n"))
+	<-conn.writing // the sender holds that line and is stuck writing it
+
+	const extra = 8
+	emitted := make(chan struct{})
+	go func() {
+		defer close(emitted)
+		for i := 0; i < syslogQueue+extra; i++ {
+			s.Emit([]byte(sampleLine + "\n"))
+		}
+	}()
+	ceiling := time.Minute // only an Emit stuck for good comes near it
+	if dl, ok := t.Deadline(); ok && time.Until(dl) < 2*ceiling {
+		ceiling = time.Until(dl) / 2
 	}
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("Emit blocked for %v on a stalled collector", d)
+	select {
+	case <-emitted:
+	case <-time.After(ceiling):
+		t.Fatalf("Emit blocked on a stalled collector: %d lines dropped so far", s.Dropped())
 	}
-	if s.Dropped() == 0 {
-		t.Error("overflowing the queue dropped nothing")
+	if got := s.Dropped(); got != extra {
+		t.Errorf("dropped %d lines, want the %d past the queue of %d", got, extra, syslogQueue)
 	}
 }
