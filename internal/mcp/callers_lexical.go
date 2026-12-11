@@ -7,8 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 )
 
@@ -28,15 +27,16 @@ type LexicalCandidate struct {
 	Label string `json:"label"`
 }
 
-var lexicalFamilies = []indexer.Language{
-	indexer.LangGo, indexer.LangTypeScript, indexer.LangJava, indexer.LangPython,
-	indexer.LangCPP, indexer.LangRust, indexer.LangCSharp, indexer.LangRuby,
+// lexicalFamilies are the compiler indexers' languages (indexer.Language
+// values), named here so the server does not link the indexers.
+var lexicalFamilies = []string{
+	"go", "typescript", "java", "python", "cpp", "rust", "csharp", "ruby",
 }
 
 // lexicalFamilyOf is the file languages read alongside language, or nil.
 func lexicalFamilyOf(language string) map[string]bool {
 	for _, l := range lexicalFamilies {
-		if fam := pipeline.LanguageFamily(string(l)); fam[language] {
+		if fam := proofcache.LanguageFamily(l); fam[language] {
 			return fam
 		}
 	}
