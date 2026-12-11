@@ -14,6 +14,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 
 	"github.com/spf13/cobra"
 )
@@ -200,13 +201,8 @@ func checkIndexBlastRadius(ctx context.Context, dbPath string, modifiedFiles map
 			if err := rows.Scan(&id, &name, &line); err != nil {
 				continue
 			}
-			var inDeg int
-			_ = db.QueryRowContext(ctx, `
-				SELECT COUNT(DISTINCT src_symbol_id) FROM edges_v
-				WHERE index_run_id = ? AND dst_symbol_id = ? AND kind = 'CALLS'`,
-				run.ID, id,
-			).Scan(&inDeg)
-			if inDeg < threshold {
+			inDeg, err := symbolCallerCount(ctx, db, run.ID, id)
+			if err != nil || inDeg < threshold {
 				continue
 			}
 			var testFiles []string
@@ -228,6 +224,18 @@ func checkIndexBlastRadius(ctx context.Context, dbPath string, modifiedFiles map
 		_ = rows.Close()
 	}
 	return diffguard.CheckBlastRadius(blasts, modifiedFiles, threshold)
+}
+
+// symbolCallerCount is the number of distinct symbols with a CALLS edge to id
+// in the run: the in-degree the blast-radius check compares to its threshold.
+func symbolCallerCount(ctx context.Context, db *store.DB, runID, id int64) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT src_id) FROM edges_v
+		WHERE index_run_id = ? AND dst_id = ? AND kind = 'CALLS'`,
+		runID, id,
+	).Scan(&n)
+	return n, err
 }
 
 // collectGuardFindings runs the structural checks over every changed file
