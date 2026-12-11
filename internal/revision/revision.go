@@ -142,7 +142,7 @@ func (ix *Index) build(ctx context.Context, root string, opt Options) (err error
 	tree := filepath.Join(dir, "tree")
 	if out, err := gitexec.Command(ctx, root, "worktree", "add", "--detach", "--quiet", tree, ix.Commit).CombinedOutput(); err != nil {
 		removeWorktree(root, tree)
-		return fmt.Errorf("check out %s into a temporary tree: %v: %s", short(ix.Commit), err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("check out %s into a temporary tree: %w: %s", short(ix.Commit), err, strings.TrimSpace(string(out)))
 	}
 	defer removeWorktree(root, tree)
 
@@ -178,8 +178,11 @@ func (ix *Index) readParse(ctx context.Context) error {
 	defer func() { _ = db.Close() }()
 	reg := registry.New(db)
 	run, err := reg.CurrentRun(ctx)
-	if err != nil || run == nil {
-		return fmt.Errorf("the index of %s has no committed run: %v", short(ix.Commit), err)
+	if err != nil {
+		return fmt.Errorf("the index of %s has no committed run: %w", short(ix.Commit), err)
+	}
+	if run == nil {
+		return fmt.Errorf("the index of %s has no committed run", short(ix.Commit))
 	}
 	ix.Parse, err = reg.ParseSummary(ctx, run.ID)
 	return err

@@ -371,7 +371,7 @@ func extractBinary(ctx context.Context, archive, tmp string, w io.Writer) error 
 		}
 		out, err := exec.CommandContext(ctx, "tar", "-xJf", archive, "-C", dir, want).CombinedOutput()
 		if err != nil {
-			return fmt.Errorf("this machine's tar could not unpack a .tar.xz archive (install xz and run this again): %v: %s", err, strings.TrimSpace(string(out)))
+			return fmt.Errorf("this machine's tar could not unpack a .tar.xz archive (install xz and run this again): %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		p := filepath.Join(dir, want)
 		fi, err := os.Lstat(p)
@@ -422,7 +422,7 @@ func cosignVerify(ctx context.Context, base, sums, tag string) (string, bool, er
 		"--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
 		sums).CombinedOutput()
 	if err != nil {
-		return "", false, fmt.Errorf("cosign verify-blob: %v: %s", err, strings.TrimSpace(string(out)))
+		return "", false, fmt.Errorf("cosign verify-blob: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return "verified with cosign (" + identity + ")", true, nil
 }

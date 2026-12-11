@@ -97,8 +97,11 @@ func run(bin, project, tfile string, minWins int) error {
 			args = map[string]any{"action": "changes", "view": "review", "name": t.Base, "budget": tf.Budget}
 		}
 		res, err := sess.CallTool(ctx, &sdk.CallToolParams{Name: "graphlume", Arguments: args})
-		if err != nil || res.IsError {
-			return fmt.Errorf("%s: %v call failed: %v %s", t.ID, args["action"], err, resultText(res))
+		if err != nil {
+			return fmt.Errorf("%s: %v call failed: %w", t.ID, args["action"], err)
+		}
+		if res.IsError {
+			return fmt.Errorf("%s: %v call failed: %s", t.ID, args["action"], resultText(res))
 		}
 		n := len(resultText(res))
 		r := score(t.ID, t.Kind, base, n)

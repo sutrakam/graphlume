@@ -218,7 +218,7 @@ func Compile(lang, snippet string) (*Pattern, error) {
 		src := []byte(w[0] + body + w[1])
 		tree, perr := parseBounded(l, src, defaultParseMicros)
 		if perr != nil {
-			return nil, fmt.Errorf("%w: %v", ErrNoParse, perr)
+			return nil, fmt.Errorf("%w: %w", ErrNoParse, perr)
 		}
 		root := tree.RootNode()
 		if line, bad := syntaxError(root); bad {
