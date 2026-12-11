@@ -423,7 +423,7 @@ func (s *Server) reportPolicy(ctx context.Context, req *sdk.CallToolRequest, a p
 	return s.runReport(ctx, req, reportRun{
 		json:   append(append([]string{}, cmd...), "--format=json"),
 		text:   append(append([]string{}, cmd...), "--format=text"),
-		accept: []int{2},
+		accept: []int{1}, // policy: an error-severity violation; the report is still printed
 		summary: func(raw json.RawMessage) (string, string) {
 			m := jsonFields(raw)
 			ev := jsonLen(m, "evaluated")
@@ -637,7 +637,7 @@ func (s *Server) reportVulns(ctx context.Context, req *sdk.CallToolRequest, a vu
 	return s.runReport(ctx, req, reportRun{
 		json:   append(append([]string{}, cmd...), "--json"),
 		text:   text,
-		accept: []int{2}, // vulns: advisory data missing or stale; the report is still printed
+		accept: []int{3}, // vulns: advisory data missing or stale; the report is still printed
 		summary: func(raw json.RawMessage) (string, string) {
 			m := jsonFields(raw)
 			// checked:false is either no advisories at all (the ungated

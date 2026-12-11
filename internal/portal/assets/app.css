@@ -844,7 +844,7 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
   .mp-legend, .mp-status, .mp-tbl { color: var(--ink); }
   .mp-canvas:focus-visible { outline-width: 3px; }
 }
-.mp-canvas[hidden], .svg-canvas-wrap[hidden] { display: none; }
+.mp-canvas[hidden], .svg-canvas-wrap[hidden] { display: none !important; } /* beats the inline display the view switch sets */
 
 .mp-guide { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 140px); padding: 6px 10px; background: var(--sheet); border: 1px solid var(--accent); border-radius: 10px; color: var(--ink); font-size: 13px; box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
 .mp-guide[hidden] { display: none; }

@@ -99,6 +99,12 @@ type briefAnswer struct {
 	at  time.Time
 }
 
+// briefCall is one brief answer being computed; done closes when ans is set.
+type briefCall struct {
+	done chan struct{}
+	ans  *cachedAnswer
+}
+
 const (
 	maxCacheEntries = 512
 	maxCacheBytes   = 48 << 20
@@ -134,16 +140,19 @@ type answerCache struct {
 	// seeds are the calls the warm-up asks.
 	seeds []warmCall
 
-	mu       sync.Mutex
-	rev      string
-	entries  map[string]*cachedAnswer
-	bytes    int
-	flights  map[string]*flight
-	brief    map[string]briefAnswer // answers kept for a few seconds, by tool and arguments
-	recent   []warmCall             // most recent first, distinct
-	askedAt  map[warmCall]time.Time // when a person last asked each remembered call
-	rewarm   bool
-	warmBusy bool
+	mu      sync.Mutex
+	rev     string
+	entries map[string]*cachedAnswer
+	bytes   int
+	flights map[string]*flight
+	brief   map[string]briefAnswer // answers kept for a few seconds, by tool and arguments
+	// briefFlight is the brief answer being computed, by key: callers that
+	// miss while it runs wait for it instead of asking the tool again.
+	briefFlight map[string]*briefCall
+	recent      []warmCall             // most recent first, distinct
+	askedAt     map[warmCall]time.Time // when a person last asked each remembered call
+	rewarm      bool
+	warmBusy    bool
 
 	// quiet is how long the revision must stay unchanged before the cache is
 	// warmed again; recentWindow is how recently a call must have been asked
@@ -319,16 +328,40 @@ func (c *answerCache) serveBrief(w http.ResponseWriter, r *http.Request, name st
 	c.mu.Unlock()
 	how := "hit"
 	ans := b.ans
-	if !have || time.Since(b.at) > briefTTL || strings.Contains(strings.ToLower(r.Header.Get("Cache-Control")), "no-cache") {
+	if noCache := strings.Contains(strings.ToLower(r.Header.Get("Cache-Control")), "no-cache"); noCache {
 		how = "miss"
-		ans = c.compute(r.Context(), warmCall{Tool: name, Args: args}, r.Host)
-		if keepable(ans) {
-			c.mu.Lock()
-			if c.brief == nil {
-				c.brief = map[string]briefAnswer{}
+		ans = c.computeBrief(r.Context(), key, warmCall{Tool: name, Args: args}, r.Host)
+	} else if !have || time.Since(b.at) > briefTTL {
+		// Every page asks it in its header, so many miss at once when it
+		// expires: one computation answers them all.
+		how = "miss"
+		c.mu.Lock()
+		f, running := c.briefFlight[key]
+		if !running {
+			f = &briefCall{done: make(chan struct{})}
+			if c.briefFlight == nil {
+				c.briefFlight = map[string]*briefCall{}
 			}
-			c.brief[key] = briefAnswer{ans: ans, at: time.Now()}
+			c.briefFlight[key] = f
+		}
+		c.mu.Unlock()
+		if !running {
+			// Not tied to the request that started it: the others wait on it.
+			ctx := c.base
+			if ctx == nil {
+				ctx = context.WithoutCancel(r.Context())
+			}
+			f.ans = c.computeBrief(ctx, key, warmCall{Tool: name, Args: args}, r.Host)
+			c.mu.Lock()
+			delete(c.briefFlight, key)
 			c.mu.Unlock()
+			close(f.done)
+		}
+		select {
+		case <-f.done:
+			ans = f.ans
+		case <-r.Context().Done():
+			return
 		}
 	}
 	h := w.Header()
@@ -338,6 +371,20 @@ func (c *answerCache) serveBrief(w http.ResponseWriter, r *http.Request, name st
 	h.Set(CacheHeader, how)
 	w.WriteHeader(ans.status)
 	_, _ = w.Write(ans.body)
+}
+
+// computeBrief asks api for a brief answer and keeps it when it may be kept.
+func (c *answerCache) computeBrief(ctx context.Context, key string, call warmCall, host string) *cachedAnswer {
+	ans := c.compute(ctx, call, host)
+	if keepable(ans) {
+		c.mu.Lock()
+		if c.brief == nil {
+			c.brief = map[string]briefAnswer{}
+		}
+		c.brief[key] = briefAnswer{ans: ans, at: time.Now()}
+		c.mu.Unlock()
+	}
+	return ans
 }
 
 // answer returns the cached answer to call, or computes it once however many

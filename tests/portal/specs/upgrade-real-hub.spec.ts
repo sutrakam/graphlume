@@ -39,23 +39,30 @@ test.describe('upgrade banner on a real hub', () => {
 
     try {
       // One migration behind, as an index built by the previous release is:
-      // undo the newest migration (drop what its CREATE statements made) and
-      // its row. Deleting the row alone leaves its tables behind, which no
-      // older index has, and the migration then fails on "already exists".
+      // undo the newest migration and its row. A migration that ships a
+      // .down.sql (an ALTER TABLE has no CREATE to drop) is undone by it;
+      // otherwise drop what its CREATE statements made. Deleting the row alone
+      // leaves its tables behind, which no older index has, and the migration
+      // then fails on "already exists".
       // node:sqlite through getBuiltinModule: Playwright's loader cannot import it statically.
       const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
       const db = new DatabaseSync(path.join(dir, '.graphlume', 'index.db'));
       const newest = db.prepare('SELECT version AS v, name FROM schema_migrations ORDER BY version DESC LIMIT 1').get() as { v: number; name: string };
       const want = newest.v;
       const file = path.join(REPO_ROOT, 'internal', 'store', 'migrations', `${String(want).padStart(4, '0')}_${newest.name}.sql`);
-      const sql = fs.readFileSync(file, 'utf8').replace(/--[^\n]*/g, '');
-      const statements = sql.split(';').map((x) => x.trim()).filter(Boolean);
-      const undo = statements.map((st) => {
-        const m = /^CREATE\s+(?:UNIQUE\s+|VIRTUAL\s+)?(TABLE|INDEX|TRIGGER|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)/i.exec(st);
-        if (!m) throw new Error(`cannot undo migration ${file}: only CREATE statements are understood here, not: ${st.slice(0, 80)}`);
-        return `DROP ${m[1].toUpperCase()} IF EXISTS ${m[2]}`;
-      });
-      for (const st of undo.reverse()) db.exec(st);
+      const down = file.replace(/\.sql$/, '.down.sql');
+      if (fs.existsSync(down)) {
+        db.exec(fs.readFileSync(down, 'utf8'));
+      } else {
+        const sql = fs.readFileSync(file, 'utf8').replace(/--[^\n]*/g, '');
+        const statements = sql.split(';').map((x) => x.trim()).filter(Boolean);
+        const undo = statements.map((st) => {
+          const m = /^CREATE\s+(?:UNIQUE\s+|VIRTUAL\s+)?(TABLE|INDEX|TRIGGER|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)/i.exec(st);
+          if (!m) throw new Error(`cannot undo migration ${file}: it has no .down.sql, and only CREATE statements are understood here, not: ${st.slice(0, 80)}`);
+          return `DROP ${m[1].toUpperCase()} IF EXISTS ${m[2]}`;
+        });
+        for (const st of undo.reverse()) db.exec(st);
+      }
       db.prepare('DELETE FROM schema_migrations WHERE version = ?').run(want);
       db.close();
       // An index the previous release built carries no stamp; GraphLume
@@ -82,8 +89,16 @@ test.describe('upgrade banner on a real hub', () => {
 
       expect(run(bin, ['migrate', '--project', dir])).toContain(String(want));
 
+      // Only requests sent after the migration count: one the old page sent
+      // while migrate ran read the index before it, and rightly heard 409.
+      // execFileSync blocks this process, so the events of those requests are
+      // delivered only now; the request's own start time tells them apart.
+      const migrated = Date.now();
       const failed: string[] = [];
-      page.on('response', (r) => { if (r.url().includes('/api/v1/') && r.status() >= 400) failed.push(`${r.status()} ${r.url()}`); });
+      page.on('response', (r) => {
+        if (r.request().timing().startTime < migrated) return;
+        if (r.url().includes('/api/v1/') && r.status() >= 400) failed.push(`${r.status()} ${r.url()}`);
+      });
       await page.reload();
       await expect(page.getByRole('heading', { level: 2, name: 'The state of this index' })).toBeVisible();
       await expect(page.getByRole('alert')).toHaveCount(0);

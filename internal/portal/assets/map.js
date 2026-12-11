@@ -2527,13 +2527,17 @@ function toggleTree() {
   const b = S.ui.bar.querySelector('.mp-treebtn'); if (b) b.setAttribute('aria-pressed', String(!S.treeOff));
   setTimeout(() => { size(); if (S.scene) S.scene.dirty = true; }, 30);
 }
+/* treeChildren reads one level from the same structure rollup a map level
+   reads (childRollup: one answer serves both); the page only reorders it,
+   folders first, then by name. The rest are one count in others. */
 async function treeChildren(base) {
   if (treeKids.has(base)) return treeKids.get(base);
-  const r = await sql(`entries of ${base || 'the repository'}`,
-    childrenQuery(base, `ORDER BY (CASE WHEN ${childKey('f.path', base)} LIKE '%/' THEN 0 ELSE 1 END), 1`));
-  const rows = r.rows.map((x) => ({ key: x.k, dir: isDir(x.k), files: +x.files, syms: +x.syms }));
-  treeKids.set(base, rows);
-  return rows;
+  const a = await childRollup(base, `entries of ${base || 'the repository'}`);
+  const rows = a.rows.map((c) => ({ key: c.k, dir: isDir(c.k), files: +c.files, syms: +c.syms }))
+    .sort((x, y) => (x.dir === y.dir ? (x.key < y.key ? -1 : x.key > y.key ? 1 : 0) : x.dir ? -1 : 1));
+  const out = { rows, others: a.others };
+  treeKids.set(base, out);
+  return out;
 }
 function drawTree() {
   const { h } = D; const ui = S.ui; if (!ui) return;
@@ -2543,8 +2547,8 @@ function drawTree() {
   const list = h('ul', { class: 'mp-tree-list', role: 'tree' });
   ui.tree.replaceChildren(h('p', { class: 'mp-tree-h', text: 'Explorer' }), list);
   const render = async (base, ul, depth) => {
-    let rows;
-    try { rows = await treeChildren(base); } catch (err) { ul.append(h('li', { class: 'mp-tree-err', text: err.message })); return; }
+    let rows, others;
+    try { ({ rows, others } = await treeChildren(base)); } catch (err) { ul.append(h('li', { class: 'mp-tree-err', text: err.message })); return; }
     for (const r of rows) {
       const open = r.dir && treeOpen.has(r.key);
       const label = lastSeg(r.key, base).replace(/\/$/, '');
@@ -2558,6 +2562,11 @@ function drawTree() {
       li.append(row);
       ul.append(li);
       if (open) { const sub = h('ul', { role: 'group' }); li.append(sub); await render(r.key, sub, depth + 1); }
+    }
+    if (others && others.children) {
+      const more = h('div', { class: 'mp-tree-row' }, h('span', { class: 'mp-tree-name', text: `${others.children} smaller entr${others.children === 1 ? 'y' : 'ies'} not listed` }));
+      more.style.paddingLeft = `${8 + depth * 14}px`;
+      ul.append(h('li', { role: 'treeitem' }, more));
     }
   };
   render('', list, 0).then(() => { const sel = ui.tree.querySelector('.mp-tree-row.cur'); if (sel) sel.scrollIntoView({ block: 'center' }); });

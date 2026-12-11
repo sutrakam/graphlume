@@ -629,12 +629,18 @@ func CommitHookStatus(root string) HookState {
 }
 
 // AllHooksStatus reports status across post-commit, post-merge, and post-checkout.
+// The hooks directory is asked of git once for all four: each ask starts a
+// git process, and the portal reads this on every page it opens (upkeep).
 func AllHooksStatus(root string) HooksReport {
+	dir, err := hooksDir(root)
+	if err != nil {
+		return HooksReport{}
+	}
 	return HooksReport{
-		PostCommit:   checkHook(root, "post-commit"),
-		PostMerge:    checkHook(root, "post-merge"),
-		PostCheckout: checkHook(root, "post-checkout"),
-		PostRewrite:  checkHook(root, "post-rewrite"),
+		PostCommit:   checkHookIn(dir, root, "post-commit"),
+		PostMerge:    checkHookIn(dir, root, "post-merge"),
+		PostCheckout: checkHookIn(dir, root, "post-checkout"),
+		PostRewrite:  checkHookIn(dir, root, "post-rewrite"),
 	}
 }
 
@@ -643,6 +649,11 @@ func checkHook(root, name string) HookState {
 	if err != nil {
 		return HookState{}
 	}
+	return checkHookIn(dir, root, name)
+}
+
+// checkHookIn reports hook name in the hooks directory dir of root.
+func checkHookIn(dir, root, name string) HookState {
 	path := filepath.Join(dir, name)
 	auxPath := path + "-graphlume"
 	hasAux := false

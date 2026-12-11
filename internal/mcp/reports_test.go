@@ -195,8 +195,8 @@ func TestReportToolsAreInTheFullProfileAndOnlyThere(t *testing.T) {
 
 func TestPolicyReturnsTheCommandsJSONAndAcceptsAVerdictExit(t *testing.T) {
 	f := &fakeReports{out: map[string]ReportOutput{
-		"policy check|json": {Stdout: []byte(`{"evaluated":["a","b"],"errors":2,"warnings":1,"passed":false,"violations":[]}`), ExitCode: 2},
-		"policy check":      {Stdout: []byte("Policy check, main..HEAD\n\nERROR rule\n"), ExitCode: 2},
+		"policy check|json": {Stdout: []byte(`{"evaluated":["a","b"],"errors":2,"warnings":1,"passed":false,"violations":[]}`), ExitCode: 1},
+		"policy check":      {Stdout: []byte("Policy check, main..HEAD\n\nERROR rule\n"), ExitCode: 1},
 	}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	out, text, isErr := reportResult(t, fs, "policy", map[string]any{"base": "-origin/main", "head": "HEAD~1"})
@@ -510,8 +510,8 @@ func TestVulnsReportsUnusableAdvisoryData(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &fakeReports{out: map[string]ReportOutput{
-		"vulns|json": {Stdout: []byte(`{"checked": true, "advisory_data": {"status": "stale_db"}, "findings": []}`), ExitCode: 2},
-		"vulns":      {Stdout: []byte("ADVISORY DATA CANNOT SUPPORT A CLEAN RESULT (stale_db)\n"), ExitCode: 2},
+		"vulns|json": {Stdout: []byte(`{"checked": true, "advisory_data": {"status": "stale_db"}, "findings": []}`), ExitCode: 3},
+		"vulns":      {Stdout: []byte("ADVISORY DATA CANNOT SUPPORT A CLEAN RESULT (stale_db)\n"), ExitCode: 3},
 	}}
 	fs := newFullServer(t, seedChain, withReports(f), withRepoRoot(root))
 	_, text, isErr := reportResult(t, fs, "vulns", map[string]any{"advisories": []string{"sec/osv.json"}})

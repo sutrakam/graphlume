@@ -180,3 +180,32 @@ func TestRewarmOnlyRecentCalls(t *testing.T) {
 		t.Fatalf("events %d->%d tables %d->%d, want only the recent call re-asked", baseE, r.api.count("events"), baseT, r.api.count("tables"))
 	}
 }
+
+// Every page asks upkeep in its header, so many miss together when its brief
+// answer expires; they must share one computation, not each take a report slot.
+func TestBriefMissesShareOneComputation(t *testing.T) {
+	api := newCountingAPI()
+	api.delay = 100 * time.Millisecond
+	life, stop := context.WithCancel(context.Background())
+	defer stop()
+	h := Cached(life, api, func(context.Context) string { return "r1" }, nil, nil)
+
+	var wg sync.WaitGroup
+	bodies := make([]string, 8)
+	for i := range bodies {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			bodies[i] = call(t, h, "upkeep", `{}`).Body.String()
+		}(i)
+	}
+	wg.Wait()
+	if n := api.count("upkeep"); n != 1 {
+		t.Fatalf("8 concurrent upkeep calls computed it %d times, want 1", n)
+	}
+	for i, b := range bodies {
+		if b != bodies[0] || !strings.Contains(b, "upkeep call 1") {
+			t.Fatalf("call %d answered %q, want the one computed answer %q", i, b, bodies[0])
+		}
+	}
+}
