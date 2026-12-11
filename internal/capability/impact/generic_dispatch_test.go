@@ -3,10 +3,12 @@ package impact
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/captest"
+	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -29,6 +31,13 @@ func genericDispatch(t *testing.T, ext, implArgs, siteArgs string) (capability.D
 // receiver of type siteRecv.
 func genericDispatchVia(t *testing.T, ext, implArgs, siteArgs, siteRecv string) (capability.Deps, int64) {
 	t.Helper()
+	return genericDispatchWith(t, ext, implArgs, siteArgs, siteRecv, nil, nil)
+}
+
+// genericDispatchWith is genericDispatchVia with extra symbols and edges.
+func genericDispatchWith(t *testing.T, ext, implArgs, siteArgs, siteRecv string,
+	extraSyms []captest.Sym, extraEdges []captest.Edge) (capability.Deps, int64) {
+	t.Helper()
 	iface, impl := "repo/Repo"+ext, "repo/OrderRepo"+ext
 	user, order, cron := "app/UserJob"+ext, "app/OrderJob"+ext, "app/Cron"+ext
 	refs := realisticRefs
@@ -37,21 +46,20 @@ func genericDispatchVia(t *testing.T, ext, implArgs, siteArgs, siteRecv string) 
 		{Name: "save", Path: user, Line: 10, TypeArgs: siteArgs, Receiver: siteRecv, Resolution: registry.ResolutionResolved, Target: 1},
 		{Name: "save", Path: order, Line: 10, TypeArgs: implArgs, Receiver: "Repo", Resolution: registry.ResolutionResolved, Target: 1},
 	}
-	return captest.Build(t,
-		[]captest.Sym{
-			captest.S(1, "save", iface).WithFQN("repo.Repo#save").WithKind("method").Export(),
-			captest.S(2, "save", impl).WithFQN("repo.OrderRepo#save").WithKind("method").Export(),
-			captest.S(3, "userJob", user),
-			captest.S(4, "orderJob", order),
-			captest.S(5, "cron", cron),
-		},
-		[]captest.Edge{
-			captest.E(2, 1).WithKind(model.EdgeImplements).At(impl, 3),
-			captest.E(3, 1).At(user, 10),
-			captest.E(4, 1).At(order, 10),
-			captest.E(5, 3).At(cron, 4),
-		},
-		refs)
+	syms := []captest.Sym{
+		captest.S(1, "save", iface).WithFQN("repo.Repo#save").WithKind("method").Export(),
+		captest.S(2, "save", impl).WithFQN("repo.OrderRepo#save").WithKind("method").Export(),
+		captest.S(3, "userJob", user),
+		captest.S(4, "orderJob", order),
+		captest.S(5, "cron", cron),
+	}
+	edges := []captest.Edge{
+		captest.E(2, 1).WithKind(model.EdgeImplements).At(impl, 3),
+		captest.E(3, 1).At(user, 10),
+		captest.E(4, 1).At(order, 10),
+		captest.E(5, 3).At(cron, 4),
+	}
+	return captest.Build(t, append(syms, extraSyms...), append(edges, extraEdges...), refs)
 }
 
 func dispatchOf(t *testing.T, deps capability.Deps, runID int64) []string {
@@ -140,6 +148,71 @@ func TestGenericDispatchThroughSubtypeKept(t *testing.T) {
 	deps, runID := genericDispatchVia(t, ".java", "Order", "User", "repo.Repo")
 	if got := dispatchOf(t, deps, runID); !slices.Equal(got, []string{"orderJob"}) {
 		t.Fatalf("receiver repo.Repo: Dispatch = %v, want [orderJob]", got)
+	}
+}
+
+// TestGenericDispatchKeepsSiblingImplementations: narrowing one caller out
+// changes nothing else. A sibling implementation of the interface member, and
+// what reaches only it, stay in the dispatch section exactly as the unnarrowed
+// walk from the interface member listed them.
+func TestGenericDispatchKeepsSiblingImplementations(t *testing.T) {
+	t.Parallel()
+	sibling := func(impl, site string) []string {
+		deps, runID := genericDispatchWith(t, ".java", impl, site, "Repo",
+			[]captest.Sym{
+				captest.S(6, "save", "repo/UserRepo.java").WithFQN("repo.UserRepo#save").WithKind("method").Export(),
+				captest.S(7, "seed", "app/Seed.java"),
+			},
+			[]captest.Edge{
+				captest.E(6, 1).WithKind(model.EdgeImplements).At("repo/UserRepo.java", 3),
+				captest.E(7, 6).At("app/Seed.java", 5),
+			})
+		return dispatchOf(t, deps, runID)
+	}
+	unnarrowed := sibling("Order", "")
+	if !slices.Contains(unnarrowed, "seed") {
+		t.Fatalf("unnarrowed Dispatch = %v: fixture does not reach seed through the sibling", unnarrowed)
+	}
+	want := slices.DeleteFunc(slices.Clone(unnarrowed), func(n string) bool { return n == "userJob" || n == "cron" })
+	if got := sibling("Order", "User"); !slices.Equal(got, want) {
+		t.Fatalf("narrowed Dispatch = %v, want %v (the unnarrowed %v without userJob and cron)", got, want, unnarrowed)
+	}
+}
+
+// cutCallersGraph reports the incoming neighbour list of one symbol as cut
+// at the graph's ceiling, as a hub past it would be.
+type cutCallersGraph struct {
+	capability.Graph
+	cut int64
+}
+
+func (g cutCallersGraph) NeighboursDetailed(ctx context.Context, id int64, dir graph.Direction,
+	kinds []model.EdgeKind, minConf model.Confidence) (graph.NeighboursResult, error) {
+	ns, err := g.Graph.Neighbours(ctx, id, dir, kinds, minConf)
+	res := graph.NeighboursResult{Neighbours: ns}
+	if id == g.cut && dir == graph.Incoming {
+		res.Truncated, res.TruncatedReason = true, "neighbours capped at limit"
+	}
+	return res, err
+}
+
+// TestGenericDispatchCutCallersNotNarrowed: a caller list the graph cut is
+// not the whole list, so it narrows nothing, and the report says it is cut.
+func TestGenericDispatchCutCallersNotNarrowed(t *testing.T) {
+	t.Parallel()
+	deps, runID := genericDispatch(t, ".java", "Order", "User")
+	deps.Graph = cutCallersGraph{Graph: deps.Graph, cut: 1}
+	rep, err := Analyze(context.Background(), deps, runID, "repo.OrderRepo#save")
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	got := dispatchNames(rep.Dispatch)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"cron", "orderJob", "userJob"}) {
+		t.Errorf("Dispatch = %v, want [cron orderJob userJob]: a cut caller list rules nothing out", got)
+	}
+	if !rep.Truncated || !strings.Contains(rep.TruncatedReason, "callers of save") {
+		t.Errorf("Truncated = %v (%q), want true naming the cut callers of save", rep.Truncated, rep.TruncatedReason)
 	}
 }
 

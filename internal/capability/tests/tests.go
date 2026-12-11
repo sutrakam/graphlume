@@ -829,6 +829,9 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx
 		if err != nil {
 			return false, "", fmt.Errorf("tests: generic arguments of %s: %w", d.sym.FQN, err)
 		}
+		if nw.Truncated && !truncated {
+			truncated, reason = true, nw.Reason
+		}
 		var nodes []graph.Node
 		if len(nw.RuledOut) > 0 {
 			nodes, err = capability.NarrowedReach([]capability.DispatchNarrowing{nw}, max(opts.MaxDepth-1, 1), traverse)

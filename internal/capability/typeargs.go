@@ -205,18 +205,30 @@ type DispatchNarrowing struct {
 	Kept []graph.Neighbour
 	// Implemented is the implemented argument list read, "" when unknown.
 	Implemented string
+	// Truncated is set when the graph cut the member's incoming neighbours
+	// (Reason says why). A cut list is not the whole list, so nothing is
+	// narrowed: the caller walks from the member as it would unnarrowed and
+	// must carry the cut into its own report.
+	Truncated bool
+	Reason    string
 }
 
 // NarrowDispatch reads the generic arguments an implementation states for
 // member (at implEdge, the evidence of its IMPLEMENTS or EXTENDS edge) and
 // those of every call of member, and returns the callers they rule out. An
 // empty result when either side is unknown, when the registry cannot read
-// arguments, or when no caller is ruled out.
+// arguments, when the member's incoming neighbours were cut, or when no
+// caller is ruled out.
+//
+// kinds are the edge kinds a traversal rooted at member would walk. Kept
+// holds every incoming edge of those kinds that is not from a ruled-out
+// caller, subtype edges included: a sibling implementation of member stays a
+// depth-1 neighbour, as it is in the unnarrowed walk.
 func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, implEdge model.Evidence,
-	callerKinds []model.EdgeKind, minConf model.Confidence) (DispatchNarrowing, error) {
+	kinds []model.EdgeKind, minConf model.Confidence) (DispatchNarrowing, error) {
 	var out DispatchNarrowing
 	rd, ok := deps.Registry.(typeArgsReader)
-	if !ok || runID == 0 || implEdge.FilePath == "" || len(callerKinds) == 0 {
+	if !ok || runID == 0 || implEdge.FilePath == "" || len(kinds) == 0 {
 		return out, nil
 	}
 	impl, err := rd.TypeArgsAt(ctx, runID, implEdge.FilePath, implEdge.Range.Start.Line, typeNamesOf(member), true)
@@ -225,9 +237,12 @@ func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, 
 	}
 	out.Implemented = impl.Args
 	owners := typeNamesOf(member)[1:]
-	callers, _, _, err := NeighboursChecked(ctx, deps.Graph, member.ID, graph.Incoming, callerKinds, minConf)
+	callers, cut, why, err := NeighboursChecked(ctx, deps.Graph, member.ID, graph.Incoming, kinds, minConf)
 	if err != nil {
 		return out, fmt.Errorf("capability: callers of %s: %w", member.FQN, err)
+	}
+	if cut {
+		return DispatchNarrowing{Implemented: impl.Args, Truncated: true, Reason: "callers of " + member.Name + ": " + why}, nil
 	}
 	// A caller is ruled out only when EVERY edge it has to the member is a
 	// call whose arguments are known and incompatible.

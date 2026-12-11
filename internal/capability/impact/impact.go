@@ -714,7 +714,7 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 		}
 	}
 
-	disp, err := expandDispatch(ctx, deps, runID, idx, tgt, callerKinds, subKinds, reported, opts)
+	disp, err := expandDispatch(ctx, deps, runID, idx, tgt, subKinds, reported, opts)
 	if err != nil {
 		return Report{}, err
 	}
@@ -879,7 +879,7 @@ func expandDispatch(
 	runID int64,
 	idx *capability.SymbolIndex,
 	tgt capability.Target,
-	callerKinds, subKinds []model.EdgeKind,
+	subKinds []model.EdgeKind,
 	reported map[int64]struct{},
 	opts Options,
 ) (dispatchResult, error) {
@@ -980,9 +980,15 @@ func expandDispatch(
 			sym = capability.Symbol{ID: iface.SymbolID, Name: fmt.Sprintf("symbol#%d", iface.SymbolID)}
 		}
 		out.through = append(out.through, sym)
-		nw, err := capability.NarrowDispatch(ctx, deps, runID, sym, iface.Evidence, callerKinds, opts.MinConfidence)
+		// opts.Kinds, not only the caller kinds: the walk from the interface member
+		// crosses incoming subtype edges too (sibling implementations), and
+		// the kept set must hold what that walk would have reached at depth 1.
+		nw, err := capability.NarrowDispatch(ctx, deps, runID, sym, iface.Evidence, opts.Kinds, opts.MinConfidence)
 		if err != nil {
 			return out, fmt.Errorf("impact: generic arguments of %s: %w", sym.FQN, err)
+		}
+		if nw.Truncated && !out.truncated {
+			out.truncated, out.truncatedReason = true, nw.Reason
 		}
 		if len(nw.RuledOut) > 0 {
 			narrowed = append(narrowed, nw)
