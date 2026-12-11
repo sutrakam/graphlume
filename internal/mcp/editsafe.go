@@ -95,7 +95,7 @@ func (s *Server) applyEdits(ctx context.Context, req *sdk.CallToolRequest, items
 	for _, it := range items {
 		q := symbolQuery{
 			Tool: tool, Param: "name", PathParam: "path", LineParam: "line",
-			Name: strings.TrimSpace(it.Name), Path: it.Path, Line: it.Line,
+			Name: strings.TrimSpace(it.Name), Path: it.Path, Line: it.Line, Write: true,
 		}
 		sel, sc, scResp := s.selectSymbol(ctx, req, q)
 		if sc != nil {

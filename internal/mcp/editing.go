@@ -60,7 +60,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 
 	q := symbolQuery{
 		Tool: "replace_symbol_body", Param: "name", PathParam: "path", LineParam: "line",
-		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
+		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line, Write: true,
 	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
@@ -212,7 +212,7 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 
 	q := symbolQuery{
 		Tool: "insert_after_symbol", Param: "name", PathParam: "path", LineParam: "line",
-		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
+		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line, Write: true,
 	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
@@ -301,7 +301,7 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 
 	q := symbolQuery{
 		Tool: "safe_delete_symbol", Param: "name", PathParam: "path", LineParam: "line",
-		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
+		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line, Write: true,
 	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
