@@ -80,6 +80,11 @@ type Edge struct {
 	Src, Dst int64
 	Kind     model.EdgeKind
 	Conf     model.Confidence
+
+	// Path and Line place the edge's evidence; empty Path is the synthetic
+	// "edge.go" at the edge's position in the fixture.
+	Path string
+	Line int
 }
 
 // E is the common case: a high-confidence CALLS edge.
@@ -92,6 +97,10 @@ func (e Edge) WithConf(c model.Confidence) Edge { e.Conf = c; return e }
 
 // WithKind overrides the edge kind.
 func (e Edge) WithKind(k model.EdgeKind) Edge { e.Kind = k; return e }
+
+// At places the edge's evidence at path:line, where a NamedRef can stand
+// for the reference behind it. path must be some seeded symbol's path.
+func (e Edge) At(path string, line int) Edge { e.Path, e.Line = path, line; return e }
 
 // Refs are reference-resolution outcomes to seed, so a report's completeness
 // block has real numbers behind it instead of zeros.
@@ -121,6 +130,11 @@ type NamedRef struct {
 	// Target is the symbol id a resolved reference is bound to. Zero for an
 	// unbound one.
 	Target int64
+
+	// Kind is the reference kind; empty is "reference.call". TypeArgs is the
+	// generic argument list recorded on it (migration 0045).
+	Kind     string
+	TypeArgs string
 }
 
 // Build creates a committed run holding syms and edges and returns Deps over
@@ -228,8 +242,12 @@ func seedRun(tb testing.TB, db *store.DB, syms []Sym, edges []Edge, refs Refs) i
 			if conf == "" {
 				conf = model.ConfidenceHigh
 			}
+			evFile, evLine := "edge.go", i+1
+			if e.Path != "" {
+				evFile, evLine = e.Path, e.Line
+			}
 			if _, err := st.ExecContext(ctx, runID, e.Src, e.Dst, string(kind), string(conf),
-				"edge.go", i+1, string(source)); err != nil {
+				evFile, evLine, string(source)); err != nil {
 				return fmt.Errorf("edge %d->%d: %w", e.Src, e.Dst, err)
 			}
 		}
@@ -346,8 +364,8 @@ func seedNamedRefs(tb testing.TB, db *store.DB, runID int64, fileID func(string)
 	inTx(tb, db, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `
 			INSERT INTO symbol_references (index_run_id, file_id, name, kind, start_line,
-			                               resolution, resolved_symbol_id)
-			VALUES (?,?,?, 'reference.call', ?, ?, ?)`)
+			                               resolution, resolved_symbol_id, type_args)
+			VALUES (?,?,?,?,?,?,?,?)`)
 		if err != nil {
 			return err
 		}
@@ -361,8 +379,12 @@ func seedNamedRefs(tb testing.TB, db *store.DB, runID int64, fileID func(string)
 			if r.Target != 0 {
 				target = r.Target
 			}
-			if _, err := st.ExecContext(ctx, runID, fileID(p), r.Name, r.Line,
-				string(r.Resolution), target); err != nil {
+			kind := r.Kind
+			if kind == "" {
+				kind = "reference.call"
+			}
+			if _, err := st.ExecContext(ctx, runID, fileID(p), r.Name, kind, r.Line,
+				string(r.Resolution), target, r.TypeArgs); err != nil {
 				return err
 			}
 		}
@@ -395,6 +417,8 @@ func langOf(p string) string {
 		return "typescript"
 	case ".java":
 		return "java"
+	case ".cs":
+		return "c_sharp"
 	case ".kt":
 		return "kotlin"
 	case ".php":

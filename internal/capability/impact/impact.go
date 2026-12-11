@@ -714,7 +714,7 @@ func analyzeTarget(ctx context.Context, deps capability.Deps, runID int64,
 		}
 	}
 
-	disp, err := expandDispatch(ctx, deps, idx, tgt, subKinds, reported, opts)
+	disp, err := expandDispatch(ctx, deps, runID, idx, tgt, callerKinds, subKinds, reported, opts)
 	if err != nil {
 		return Report{}, err
 	}
@@ -876,9 +876,10 @@ type dispatchResult struct {
 func expandDispatch(
 	ctx context.Context,
 	deps capability.Deps,
+	runID int64,
 	idx *capability.SymbolIndex,
 	tgt capability.Target,
-	subKinds []model.EdgeKind,
+	callerKinds, subKinds []model.EdgeKind,
 	reported map[int64]struct{},
 	opts Options,
 ) (dispatchResult, error) {
@@ -964,14 +965,30 @@ func expandDispatch(
 				sym.Name, verbFor(info.via), tgt.Name, tgt.Name),
 		})
 	}
+	// An interface whose callers the generic arguments narrow is not a root:
+	// its remaining callers are (capability.NarrowDispatch, gap GX11).
+	var narrowed []capability.DispatchNarrowing
+	seenIface := make(map[int64]bool, len(ifaces))
 	for _, iface := range ifaces {
+		weakest = weaker(weakest, iface.Confidence)
+		if seenIface[iface.SymbolID] {
+			continue
+		}
+		seenIface[iface.SymbolID] = true
 		sym, ok := idx.Lookup(iface.SymbolID)
 		if !ok {
 			sym = capability.Symbol{ID: iface.SymbolID, Name: fmt.Sprintf("symbol#%d", iface.SymbolID)}
 		}
 		out.through = append(out.through, sym)
+		nw, err := capability.NarrowDispatch(ctx, deps, runID, sym, iface.Evidence, callerKinds, opts.MinConfidence)
+		if err != nil {
+			return out, fmt.Errorf("impact: generic arguments of %s: %w", sym.FQN, err)
+		}
+		if len(nw.RuledOut) > 0 {
+			narrowed = append(narrowed, nw)
+			continue
+		}
 		roots = append(roots, iface.SymbolID)
-		weakest = weaker(weakest, iface.Confidence)
 	}
 
 	// Hops still available after the one spent crossing the subtype edge. Depth
@@ -983,29 +1000,46 @@ func expandDispatch(
 		return out, nil
 	}
 
-	res, err := deps.Graph.Traverse(ctx, graph.Query{
-		Deadline:       graph.SoftDeadline(ctx),
-		Roots:          roots,
-		Kinds:          opts.Kinds,
-		MinConfidence:  opts.MinConfidence,
-		MaxDepth:       remaining,
-		MaxNodes:       opts.MaxNodes,
-		HubDegreeLimit: opts.HubDegreeLimit,
-		Direction:      graph.Incoming,
-	})
-	if err != nil {
-		return out, fmt.Errorf("impact: dispatch expansion from implementations of %s: %w", tgt.FQN, err)
-	}
-	// A neighbour cut recorded above is kept: the traversal's own bound must
-	// not overwrite it with "not truncated".
-	if res.Truncated && !out.truncated {
-		out.truncated, out.truncatedReason = true, res.TruncatedReason
-		if res.TruncatedReason != "" {
-			out.truncatedReason = "dispatch expansion: " + res.TruncatedReason
+	traverse := func(from []int64, depth int) ([]graph.Node, error) {
+		if len(from) == 0 || depth <= 0 {
+			return nil, nil
 		}
+		res, err := deps.Graph.Traverse(ctx, graph.Query{
+			Deadline:       graph.SoftDeadline(ctx),
+			Roots:          from,
+			Kinds:          opts.Kinds,
+			MinConfidence:  opts.MinConfidence,
+			MaxDepth:       depth,
+			MaxNodes:       opts.MaxNodes,
+			HubDegreeLimit: opts.HubDegreeLimit,
+			Direction:      graph.Incoming,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("impact: dispatch expansion from implementations of %s: %w", tgt.FQN, err)
+		}
+		// A neighbour cut recorded above is kept: the traversal's own bound
+		// must not overwrite it with "not truncated".
+		if res.Truncated && !out.truncated {
+			out.truncated, out.truncatedReason = true, res.TruncatedReason
+			if res.TruncatedReason != "" {
+				out.truncatedReason = "dispatch expansion: " + res.TruncatedReason
+			}
+		}
+		return res.Nodes, nil
+	}
+	nodes, err := traverse(roots, remaining)
+	if err != nil {
+		return out, err
+	}
+	if len(narrowed) > 0 {
+		more, err := capability.NarrowedReach(narrowed, remaining, traverse)
+		if err != nil {
+			return out, err
+		}
+		nodes = mergeNodes(nodes, more)
 	}
 
-	for _, n := range res.Nodes {
+	for _, n := range nodes {
 		if n.Depth == 0 {
 			continue // the implementations themselves, already listed
 		}
@@ -1045,6 +1079,24 @@ func expandDispatch(
 	}
 	sortDispatched(out.rows)
 	return out, nil
+}
+
+// mergeNodes joins two traversals' nodes, keeping each symbol once at its
+// shallowest depth.
+func mergeNodes(a, b []graph.Node) []graph.Node {
+	at := make(map[int64]int, len(a)+len(b))
+	out := make([]graph.Node, 0, len(a)+len(b))
+	for _, n := range append(append([]graph.Node(nil), a...), b...) {
+		if i, ok := at[n.SymbolID]; ok {
+			if n.Depth < out[i].Depth {
+				out[i] = n
+			}
+			continue
+		}
+		at[n.SymbolID] = len(out)
+		out = append(out, n)
+	}
+	return out
 }
 
 // verbFor renders the subtype edge in the sentence a reader expects.

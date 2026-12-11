@@ -1,0 +1,98 @@
+package parse
+
+import "strings"
+
+// typeArgLanguages are the languages whose generic arguments are kept on a
+// reference (Reference.TypeArgs). They are the ones whose interface dispatch
+// can be narrowed by comparing arguments at query time; anywhere else the
+// arguments are not read, so the field stays unknown.
+var typeArgLanguages = map[string]bool{"java": true, "c_sharp": true, "typescript": true, "tsx": true}
+
+// maxTypeArgs bounds the argument text kept on one reference.
+const maxTypeArgs = 200
+
+// typeArgumentsAfter reads the `<...>` written directly after a name ending
+// at byte at (whitespace allowed before it) and returns its canonical
+// argument list, or "" when there is none or it does not balance on one line.
+func typeArgumentsAfter(src []byte, at int) string {
+	i := at
+	for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
+		i++
+	}
+	if i >= len(src) || src[i] != '<' {
+		return ""
+	}
+	end := balancedAngles(src, i)
+	if end < 0 {
+		return ""
+	}
+	return canonicalTypeArgs(string(src[i+1 : end]))
+}
+
+// typeArgumentsOf is the canonical argument list of a type written as text
+// (`Repo<User>` -> "User"), or "" when it has none or does not balance.
+func typeArgumentsOf(text string) string {
+	i := strings.IndexByte(text, '<')
+	if i <= 0 {
+		return ""
+	}
+	end := balancedAngles([]byte(text), i)
+	if end < 0 || strings.TrimSpace(text[end+1:]) != "" {
+		return ""
+	}
+	return canonicalTypeArgs(text[i+1 : end])
+}
+
+// balancedAngles returns the index of the `>` that closes the `<` at open, or
+// -1 when it does not close before a line break, a statement or a body.
+func balancedAngles(src []byte, open int) int {
+	depth := 0
+	for j := open; j < len(src) && j-open <= maxTypeArgs; j++ {
+		switch src[j] {
+		case '<':
+			depth++
+		case '>':
+			depth--
+			if depth == 0 {
+				return j
+			}
+		case '\n', '\r', ';', '{', '}', '(', ')', '=':
+			return -1
+		}
+	}
+	return -1
+}
+
+// canonicalTypeArgs splits an argument list at its top-level commas and joins
+// the trimmed arguments with "," and no spaces, so two spellings of one list
+// compare equal. "" for an empty argument.
+func canonicalTypeArgs(inner string) string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i <= len(inner); i++ {
+		if i < len(inner) {
+			switch inner[i] {
+			case '<', '[', '(':
+				depth++
+				continue
+			case '>', ']', ')':
+				depth--
+				continue
+			case ',':
+				if depth != 0 {
+					continue
+				}
+			default:
+				continue
+			}
+		}
+		arg := strings.Join(strings.Fields(inner[start:i]), " ")
+		arg = strings.NewReplacer(" <", "<", "< ", "<", " >", ">", ", ", ",", " ,", ",").Replace(arg)
+		if arg == "" {
+			return ""
+		}
+		parts = append(parts, arg)
+		start = i + 1
+	}
+	return strings.Join(parts, ",")
+}

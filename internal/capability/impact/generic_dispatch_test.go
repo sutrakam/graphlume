@@ -1,0 +1,147 @@
+package impact
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/satyendrakumarsingh/graphlume/internal/capability/captest"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+)
+
+// genericDispatch is the GX11 fixture: one interface member, one
+// implementation of it declared with implArgs, and two callers of the
+// interface member written with siteArgs and with implArgs. cron reaches the
+// interface only through the first caller.
+//
+//	OrderRepo.save --IMPLEMENTS--> Repo.save    (`implements Repo<implArgs>`)
+//	userJob        --CALLS-------> Repo.save    (receiver `Repo<siteArgs>`)
+//	orderJob       --CALLS-------> Repo.save    (receiver `Repo<implArgs>`)
+//	cron           --CALLS-------> userJob
+func genericDispatch(t *testing.T, ext, implArgs, siteArgs string) (capability.Deps, int64) {
+	t.Helper()
+	iface, impl := "repo/Repo"+ext, "repo/OrderRepo"+ext
+	user, order, cron := "app/UserJob"+ext, "app/OrderJob"+ext, "app/Cron"+ext
+	refs := realisticRefs
+	refs.Named = []captest.NamedRef{
+		{Name: "Repo", Path: impl, Line: 3, Kind: "reference.implementation", TypeArgs: implArgs, Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "save", Path: user, Line: 10, TypeArgs: siteArgs, Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "save", Path: order, Line: 10, TypeArgs: implArgs, Resolution: registry.ResolutionResolved, Target: 1},
+	}
+	return captest.Build(t,
+		[]captest.Sym{
+			captest.S(1, "save", iface).WithFQN("repo.Repo#save").WithKind("method").Export(),
+			captest.S(2, "save", impl).WithFQN("repo.OrderRepo#save").WithKind("method").Export(),
+			captest.S(3, "userJob", user),
+			captest.S(4, "orderJob", order),
+			captest.S(5, "cron", cron),
+		},
+		[]captest.Edge{
+			captest.E(2, 1).WithKind(model.EdgeImplements).At(impl, 3),
+			captest.E(3, 1).At(user, 10),
+			captest.E(4, 1).At(order, 10),
+			captest.E(5, 3).At(cron, 4),
+		},
+		refs)
+}
+
+func dispatchOf(t *testing.T, deps capability.Deps, runID int64) []string {
+	t.Helper()
+	rep, err := Analyze(context.Background(), deps, runID, "repo.OrderRepo#save")
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	got := dispatchNames(rep.Dispatch)
+	slices.Sort(got)
+	return got
+}
+
+// TestGenericInterfaceDispatchPruned: a caller whose receiver's generic
+// arguments can never hold this implementation is not reached through it, and
+// neither is what reaches the interface only through that caller.
+func TestGenericInterfaceDispatchPruned(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, ext, impl, site string }{
+		{"java invariant", ".java", "Order", "User"},
+		{"java qualified spelling still differs", ".java", "com.shop.Order", "com.shop.User"},
+		{"csharp value type", ".cs", "Order,long", "Order,int"},
+		{"typescript distinct primitives", ".ts", "string", "number"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			deps, runID := genericDispatch(t, tc.ext, tc.impl, tc.site)
+			if got := dispatchOf(t, deps, runID); !slices.Equal(got, []string{"orderJob"}) {
+				t.Fatalf("Dispatch = %v, want [orderJob]: userJob's %s<%s> cannot hold a %s<%s>",
+					got, "Repo", tc.site, "Repo", tc.impl)
+			}
+		})
+	}
+}
+
+// TestGenericDispatchUnknownArgsKept: an argument list the index did not read,
+// on either side, or one that is not plainly concrete, never prunes.
+func TestGenericDispatchUnknownArgsKept(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, ext, impl, site string }{
+		{"site unknown", ".java", "Order", ""},
+		{"implementation unknown", ".java", "", "User"},
+		{"type variable", ".java", "Order", "T"},
+		{"wildcard", ".java", "Order", "? extends Entity"},
+		{"arity differs", ".java", "Order", "User,Long"},
+		{"typescript structural", ".ts", "Order", "User"},
+		{"language without rules", ".go", "Order", "User"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			deps, runID := genericDispatch(t, tc.ext, tc.impl, tc.site)
+			if got := dispatchOf(t, deps, runID); !slices.Equal(got, []string{"cron", "orderJob", "userJob"}) {
+				t.Fatalf("Dispatch = %v, want [cron orderJob userJob]", got)
+			}
+		})
+	}
+}
+
+// TestCSharpVarianceNotPruned: a C# interface may be declared variant, which
+// the index does not read, so two reference types never rule an
+// implementation out (an IReader<object> may hold an IReader<string>).
+func TestCSharpVarianceNotPruned(t *testing.T) {
+	t.Parallel()
+	for _, site := range []string{"object", "Entity"} {
+		deps, runID := genericDispatch(t, ".cs", "string", site)
+		if got := dispatchOf(t, deps, runID); !slices.Equal(got, []string{"cron", "orderJob", "userJob"}) {
+			t.Fatalf("site %s: Dispatch = %v, want [cron orderJob userJob]", site, got)
+		}
+	}
+}
+
+func TestTypeArgsIncompatibleRules(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		lang, site, impl string
+		want             bool
+	}{
+		{"java", "User", "Order", true},
+		{"java", "java.util.List<User>", "List<User>", false},
+		{"java", "List<User>", "List<Order>", true},
+		{"java", "User", "User", false},
+		{"java", "E", "Order", false},
+		{"c_sharp", "object", "int", true},
+		{"c_sharp", "int?", "int", false}, // `?` is not plainly concrete
+		{"c_sharp", "TKey", "int", false},
+		{"c_sharp", "object", "string", false},
+		{"typescript", "string", "number", true},
+		{"typescript", "string", "Foo", false},
+		{"tsx", "boolean", "bigint", true},
+		{"kotlin", "User", "Order", false},
+		{"java", "", "Order", false},
+	}
+	for _, tc := range cases {
+		if got := capability.TypeArgsIncompatible(tc.lang, tc.site, tc.impl); got != tc.want {
+			t.Errorf("TypeArgsIncompatible(%s, %q, %q) = %v, want %v", tc.lang, tc.site, tc.impl, got, tc.want)
+		}
+	}
+}

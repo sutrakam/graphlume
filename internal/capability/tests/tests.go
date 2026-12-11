@@ -401,7 +401,7 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 	}
 
 	if !opts.SkipGraph {
-		dt, dreason, err := addDispatchHits(ctx, deps, idx, acc, tgt, opts)
+		dt, dreason, err := addDispatchHits(ctx, deps, runID, idx, acc, tgt, opts)
 		if err != nil {
 			return TestReport{}, err
 		}
@@ -741,6 +741,11 @@ type declaration struct {
 	sym  capability.Symbol
 	conf model.Confidence // the weakest edge on the way up
 	why  string           // how it was found, for the detail line
+
+	// edge is the evidence of the IMPLEMENTS or EXTENDS edge the target's
+	// own type states it with, where the generic arguments it implements are
+	// read (GX11); empty when it is further up the hierarchy.
+	edge model.Evidence
 }
 
 // addDispatchHits finds tests that call a method the target implements.
@@ -758,7 +763,7 @@ type declaration struct {
 // declaration are walked as the target's are, and a test found that way is
 // at most medium when the declaration has another implementation: the test
 // may hold that one instead.
-func addDispatchHits(ctx context.Context, deps capability.Deps, idx *capability.SymbolIndex, acc *accumulator, tgt capability.Target, opts Options) (bool, string, error) {
+func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx *capability.SymbolIndex, acc *accumulator, tgt capability.Target, opts Options) (bool, string, error) {
 	if tgt.Kind != string(model.KindMethod) && tgt.Kind != string(model.KindFunction) {
 		return false, "", nil
 	}
@@ -799,23 +804,41 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, idx *capability.
 			conf = model.ConfidenceMedium
 		}
 
-		res, err := deps.Graph.Traverse(ctx, graph.Query{
-			Deadline:       graph.SoftDeadline(ctx),
-			Roots:          []int64{d.sym.ID},
-			Kinds:          graphKinds,
-			MinConfidence:  opts.MinConfidence,
-			MaxDepth:       max(opts.MaxDepth-1, 1),
-			MaxNodes:       opts.MaxNodes,
-			HubDegreeLimit: opts.HubDegreeLimit,
-			Direction:      graph.Incoming,
-		})
+		traverse := func(roots []int64, depth int) ([]graph.Node, error) {
+			res, err := deps.Graph.Traverse(ctx, graph.Query{
+				Deadline:       graph.SoftDeadline(ctx),
+				Roots:          roots,
+				Kinds:          graphKinds,
+				MinConfidence:  opts.MinConfidence,
+				MaxDepth:       depth,
+				MaxNodes:       opts.MaxNodes,
+				HubDegreeLimit: opts.HubDegreeLimit,
+				Direction:      graph.Incoming,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("tests: traverse from %s: %w", d.sym.FQN, err)
+			}
+			if res.Truncated && !truncated {
+				truncated, reason = true, "dispatch through "+d.sym.Name+": "+res.TruncatedReason
+			}
+			return res.Nodes, nil
+		}
+		// Callers whose generic arguments rule this implementation out are
+		// not walked (capability.NarrowDispatch, GX11).
+		nw, err := capability.NarrowDispatch(ctx, deps, runID, d.sym, d.edge, graphKinds, opts.MinConfidence)
 		if err != nil {
-			return false, "", fmt.Errorf("tests: traverse from %s: %w", d.sym.FQN, err)
+			return false, "", fmt.Errorf("tests: generic arguments of %s: %w", d.sym.FQN, err)
 		}
-		if res.Truncated && !truncated {
-			truncated, reason = true, "dispatch through "+d.sym.Name+": "+res.TruncatedReason
+		var nodes []graph.Node
+		if len(nw.RuledOut) > 0 {
+			nodes, err = capability.NarrowedReach([]capability.DispatchNarrowing{nw}, max(opts.MaxDepth-1, 1), traverse)
+		} else {
+			nodes, err = traverse([]int64{d.sym.ID}, max(opts.MaxDepth-1, 1))
 		}
-		for _, n := range res.Nodes {
+		if err != nil {
+			return false, "", err
+		}
+		for _, n := range nodes {
 			if n.Depth == 0 {
 				continue
 			}
@@ -842,12 +865,12 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, idx *capability.
 func declarationsOf(ctx context.Context, deps capability.Deps, idx *capability.SymbolIndex, tgt capability.Target, minConf model.Confidence) ([]declaration, error) {
 	var out []declaration
 	seen := map[int64]bool{tgt.SymbolID: true}
-	addDecl := func(sym capability.Symbol, conf model.Confidence, why string) {
+	addDecl := func(sym capability.Symbol, conf model.Confidence, why string, edge model.Evidence) {
 		if seen[sym.ID] {
 			return
 		}
 		seen[sym.ID] = true
-		out = append(out, declaration{sym: sym, conf: conf, why: why})
+		out = append(out, declaration{sym: sym, conf: conf, why: why, edge: edge})
 	}
 
 	direct, err := deps.Graph.Neighbours(ctx, tgt.SymbolID, graph.Outgoing, supertypeKinds, minConf)
@@ -856,7 +879,7 @@ func declarationsOf(ctx context.Context, deps capability.Deps, idx *capability.S
 	}
 	for _, n := range direct {
 		if sym, ok := idx.Lookup(n.SymbolID); ok && sym.Kind == string(model.KindMethod) {
-			addDecl(sym, n.Confidence, verbPhrase(n.Kind)+" "+qualifiedName(sym))
+			addDecl(sym, n.Confidence, verbPhrase(n.Kind)+" "+qualifiedName(sym), n.Evidence)
 		}
 	}
 
@@ -892,7 +915,11 @@ func declarationsOf(ctx context.Context, deps capability.Deps, idx *capability.S
 					continue
 				}
 				if m, ok := idx.ByFQN(super.FQN + "." + tgt.Name); ok {
-					addDecl(m, conf, fmt.Sprintf("is in %s, which %s %s", owner.Name, verbPhrase(n.Kind), super.Name))
+					var edge model.Evidence
+					if hop == 0 {
+						edge = n.Evidence
+					}
+					addDecl(m, conf, fmt.Sprintf("is in %s, which %s %s", owner.Name, verbPhrase(n.Kind), super.Name), edge)
 				}
 			}
 		}

@@ -187,7 +187,7 @@ var oracleSections = []oracleSection{
 		cols: oc("sym:src_id", "sym:dst_id", "kind", "confidence", "evidence_file", "evidence_line", "evidence_col", "source", "detail")},
 	{name: "references", table: "symbol_references", owner: "file_id",
 		cols: oc("file:file_id", "name", "kind", "receiver", "receiver_kind", "start_line", "start_col", "end_line", "end_col",
-			"arg_count", "sym:resolved_symbol_id", "resolution", "resolution_source", "external", "value_line", "value_col", "reassigns", "flags")},
+			"arg_count", "sym:resolved_symbol_id", "resolution", "resolution_source", "external", "value_line", "value_col", "reassigns", "flags", "type_args")},
 	{name: "imports", table: "file_imports", owner: "file_id", cols: oc("file:file_id", "path", "alias", "start_line")},
 	{name: "table_accesses", table: "table_accesses", owner: "file_id",
 		cols: oc("file:file_id", "table_name", "access", "verb", "sym:src_symbol_id", "start_line", "certain", "sym:bound_symbol_id", "binding")},

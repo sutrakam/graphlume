@@ -1055,6 +1055,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 						continue
 					default:
 						r.Receiver, r.ReceiverKind = shape.receiver, shape.kind
+						r.TypeArgs = shape.typeArgs
 						if shape.indirect {
 							r.Kind += IndirectCallSuffix
 						}
@@ -1072,6 +1073,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				// must not inherit that call's argument count.
 				r.ArgCount = argCounts[site]
 				r.Block = callBlocks[tag.NameRange.StartByte]
+			}
+			if isSupertypeRef(tag.Kind) && typeArgLanguages[p.entry.Name] {
+				// `implements Repo<Order>`: the arguments follow the name.
+				r.TypeArgs = typeArgumentsAfter(src, int(tag.NameRange.StartByte)+len(tag.Name))
 			}
 			if t, ok := implementers[tag.NameRange.StartByte]; ok && isSupertypeRef(tag.Kind) {
 				r.Receiver, r.ReceiverKind = t, model.ReceiverImplementer

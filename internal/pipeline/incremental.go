@@ -1793,6 +1793,7 @@ func writeIncrementalReferences(
 			ValueCol:     ref.Value.Col,
 			Reassigns:    ref.Reassigns,
 			Block:        ref.Block,
+			TypeArgs:     ref.TypeArgs,
 		})
 	}
 	// The full path writes a doc file's backticked mentions as "documents"

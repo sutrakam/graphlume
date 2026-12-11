@@ -1,0 +1,298 @@
+package capability
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+)
+
+// # Generic interface dispatch is narrowed at query time
+//
+// Dispatch is not a resolve step: an implementation is reached from the
+// callers of the interface member it implements, through IMPLEMENTS edges,
+// when a question is asked. A call made on a `Repo<User>` cannot run the
+// implementation declared `implements Repo<Order>` in Java, and listing it as
+// reached is a false row. The parser keeps both argument lists on their
+// references (migration 0045), and a caller is dropped from the expansion when
+// every call it makes to the member is POSITIVELY incompatible with the
+// implemented arguments, for that language:
+//
+//   - Java: generics are invariant, so two concrete arguments that differ
+//     rule it out. A wildcard or a type variable is not concrete.
+//   - C#: an interface may be declared variant (`out T`), which this index
+//     does not read, so two reference types never rule it out; but variance
+//     never applies to a value type, so a value type against any other
+//     concrete argument does.
+//   - TypeScript: typing is structural, so only two distinct primitive types
+//     rule it out.
+//
+// An argument that is unknown, absent, or not plainly concrete never prunes:
+// the expansion over-reports rather than hides a caller.
+
+// TypeArgsIncompatible reports whether a call site written with the generic
+// arguments site can never dispatch to an implementation of the same
+// interface written with impl, in language. Both are canonical lists
+// (parse.Reference.TypeArgs); "" is unknown and never incompatible.
+func TypeArgsIncompatible(language, site, impl string) bool {
+	if site == "" || impl == "" {
+		return false
+	}
+	a, b := splitTypeArgs(site), splitTypeArgs(impl)
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if argIncompatible(language, simpleTypeName(a[i]), simpleTypeName(b[i])) {
+			return true
+		}
+	}
+	return false
+}
+
+func argIncompatible(language, a, b string) bool {
+	if a == b || !concreteType(a) || !concreteType(b) {
+		return false
+	}
+	switch language {
+	case "java":
+		return true
+	case "c_sharp":
+		return csharpValueType(a) || csharpValueType(b)
+	case "typescript", "tsx":
+		return tsPrimitives[a] && tsPrimitives[b]
+	}
+	return false
+}
+
+// splitTypeArgs splits a canonical list at its top-level commas.
+func splitTypeArgs(list string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(list); i++ {
+		switch list[i] {
+		case '<', '[', '(':
+			depth++
+		case '>', ']', ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, list[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(out, list[start:])
+}
+
+var qualifierPrefix = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*\.`)
+
+// simpleTypeName drops package and namespace qualifiers, so `java.util.List`
+// and `List` compare equal: a qualified and an imported spelling of one type
+// must never read as two types.
+func simpleTypeName(arg string) string {
+	return qualifierPrefix.ReplaceAllString(strings.TrimPrefix(arg, "global::"), "")
+}
+
+var (
+	identToken = regexp.MustCompile(`[A-Za-z_$][A-Za-z0-9_$]*`)
+	// typeVariable is the spelling generic parameters are conventionally given:
+	// T, K, V2 in every language, TKey and TResult in C#.
+	typeVariable = regexp.MustCompile(`^(?:[A-Z][0-9]?|T[A-Z][A-Za-z0-9]*)$`)
+)
+
+// concreteType is true for an argument that names types only: no wildcard,
+// no inference placeholder, and no name spelled like a type variable.
+func concreteType(arg string) bool {
+	if arg == "" || strings.ContainsAny(arg, "?*&|") || strings.HasPrefix(arg, "_") {
+		return false
+	}
+	for _, tok := range identToken.FindAllString(arg, -1) {
+		if typeVariable.MatchString(tok) || tok == "extends" || tok == "super" || tok == "var" {
+			return false
+		}
+	}
+	return true
+}
+
+var csharpValueTypes = map[string]bool{
+	"bool": true, "byte": true, "sbyte": true, "char": true, "short": true, "ushort": true,
+	"int": true, "uint": true, "long": true, "ulong": true, "float": true, "double": true,
+	"decimal": true, "nint": true, "nuint": true,
+	"Boolean": true, "Byte": true, "SByte": true, "Char": true, "Int16": true, "UInt16": true,
+	"Int32": true, "UInt32": true, "Int64": true, "UInt64": true, "Single": true, "Double": true,
+	"Decimal": true, "IntPtr": true, "UIntPtr": true, "Guid": true, "DateTime": true,
+	"TimeSpan": true, "DateTimeOffset": true,
+}
+
+func csharpValueType(arg string) bool { return csharpValueTypes[arg] }
+
+var tsPrimitives = map[string]bool{
+	"string": true, "number": true, "boolean": true, "bigint": true, "symbol": true,
+}
+
+// typeArgsReader is the optional half of Registry that reads the generic
+// arguments behind an edge. Optional so test doubles without it still work;
+// without it nothing is narrowed.
+type typeArgsReader interface {
+	TypeArgsAt(ctx context.Context, runID int64, path string, line int, names []string, supertype bool) (registry.TypeArgs, error)
+}
+
+// typeNamesOf is the names a supertype reference to sym, or to the type
+// declaring it, may be written as: its own name and its owner's.
+func typeNamesOf(sym Symbol) []string {
+	q := sym.FQN
+	if i := strings.LastIndexByte(q, ':'); i >= 0 {
+		q = q[i+1:]
+	}
+	segs := strings.FieldsFunc(q, func(r rune) bool { return r == '.' || r == '#' })
+	if len(segs) >= 2 && segs[len(segs)-2] != sym.Name {
+		return []string{sym.Name, segs[len(segs)-2]}
+	}
+	return []string{sym.Name}
+}
+
+// DispatchNarrowing is what the generic arguments say about the callers of an
+// interface member reached from one implementation.
+type DispatchNarrowing struct {
+	// RuledOut are the direct callers every call of which is written with
+	// arguments that rule the implementation out.
+	RuledOut map[int64]bool
+	// Kept are the remaining incoming caller edges, when RuledOut is not
+	// empty; nil otherwise (nothing was narrowed).
+	Kept []graph.Neighbour
+	// Implemented is the implemented argument list read, "" when unknown.
+	Implemented string
+}
+
+// NarrowDispatch reads the generic arguments an implementation states for
+// member (at implEdge, the evidence of its IMPLEMENTS or EXTENDS edge) and
+// those of every call of member, and returns the callers they rule out. An
+// empty result when either side is unknown, when the registry cannot read
+// arguments, or when no caller is ruled out.
+func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, implEdge model.Evidence,
+	callerKinds []model.EdgeKind, minConf model.Confidence) (DispatchNarrowing, error) {
+	var out DispatchNarrowing
+	rd, ok := deps.Registry.(typeArgsReader)
+	if !ok || runID == 0 || implEdge.FilePath == "" || len(callerKinds) == 0 {
+		return out, nil
+	}
+	impl, err := rd.TypeArgsAt(ctx, runID, implEdge.FilePath, implEdge.Range.Start.Line, typeNamesOf(member), true)
+	if err != nil || !impl.Known {
+		return out, err
+	}
+	out.Implemented = impl.Args
+	callers, _, _, err := NeighboursChecked(ctx, deps.Graph, member.ID, graph.Incoming, callerKinds, minConf)
+	if err != nil {
+		return out, fmt.Errorf("capability: callers of %s: %w", member.FQN, err)
+	}
+	// A caller is ruled out only when EVERY edge it has to the member is a
+	// call whose arguments are known and incompatible.
+	compatible := make(map[int64]bool, len(callers))
+	for _, c := range callers {
+		if compatible[c.SymbolID] {
+			continue
+		}
+		if c.Kind != model.EdgeCalls || c.Evidence.FilePath == "" {
+			compatible[c.SymbolID] = true
+			continue
+		}
+		site, err := rd.TypeArgsAt(ctx, runID, c.Evidence.FilePath, c.Evidence.Range.Start.Line, []string{member.Name}, false)
+		if err != nil {
+			return DispatchNarrowing{}, err
+		}
+		lang := site.Language
+		if lang == "" {
+			lang = impl.Language
+		}
+		if !site.Known || lang != impl.Language || !TypeArgsIncompatible(lang, site.Args, impl.Args) {
+			compatible[c.SymbolID] = true
+		}
+	}
+	for _, c := range callers {
+		if !compatible[c.SymbolID] {
+			if out.RuledOut == nil {
+				out.RuledOut = make(map[int64]bool)
+			}
+			out.RuledOut[c.SymbolID] = true
+		}
+	}
+	if len(out.RuledOut) == 0 {
+		return out, nil
+	}
+	for _, c := range callers {
+		if !out.RuledOut[c.SymbolID] {
+			out.Kept = append(out.Kept, c)
+		}
+	}
+	return out, nil
+}
+
+// NarrowedReach is what the kept callers of narrowed interface members reach,
+// with depths counted from the interface member as a traversal rooted at it
+// would count them: a kept caller is at depth 1. A caller's own confidence is
+// its strongest edge to the member; what lies beyond is capped by the weakest
+// kept edge, since the traversal does not say which caller it came through.
+// traverse walks incoming edges from roots to a depth; it is not called with
+// a depth below 1.
+func NarrowedReach(narrowed []DispatchNarrowing, remaining int,
+	traverse func([]int64, int) ([]graph.Node, error)) ([]graph.Node, error) {
+	type kept struct {
+		conf model.Confidence
+		via  model.EdgeKind
+	}
+	callers := map[int64]kept{}
+	var roots []int64
+	weakest := model.Confidence("")
+	for _, nw := range narrowed {
+		for _, c := range nw.Kept {
+			weakest = weakerConf(weakest, c.Confidence)
+			k, seen := callers[c.SymbolID]
+			if !seen {
+				roots = append(roots, c.SymbolID)
+			}
+			if !seen || c.Confidence.Rank() > k.conf.Rank() {
+				callers[c.SymbolID] = kept{conf: c.Confidence, via: c.Kind}
+			}
+		}
+	}
+	sort.Slice(roots, func(i, j int) bool { return roots[i] < roots[j] })
+	out := make([]graph.Node, 0, len(roots))
+	for _, id := range roots {
+		out = append(out, graph.Node{SymbolID: id, Depth: 1, Via: callers[id].via, Confidence: callers[id].conf})
+	}
+	if remaining <= 1 || len(roots) == 0 {
+		return out, nil
+	}
+	beyond, err := traverse(roots, remaining-1)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range beyond {
+		if n.Depth == 0 {
+			continue
+		}
+		n.Depth++
+		n.Confidence = weakerConf(weakest, n.Confidence)
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+func weakerConf(a, b model.Confidence) model.Confidence {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	case a.Rank() <= b.Rank():
+		return a
+	default:
+		return b
+	}
+}
