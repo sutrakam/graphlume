@@ -297,10 +297,11 @@ func (b *builder) seq(n *ts.Node, in []pend) []pend {
 	if !b.sp.blocks[b.typ(n)] {
 		return b.stmt(n, in)
 	}
-	for i := 0; i < n.NamedChildCount() && !b.over; i++ {
-		if c := n.NamedChild(i); c != nil {
-			in = b.stmt(c, in)
+	for _, c := range namedChildren(n) {
+		if b.over {
+			break
 		}
+		in = b.stmt(c, in)
 	}
 	return in
 }
@@ -359,8 +360,8 @@ func (b *builder) stmt(n *ts.Node, in []pend) []pend {
 	case "with_statement", "synchronized_statement":
 		body := b.field(n, "body")
 		var head []*ts.Node
-		for i := 0; i < n.NamedChildCount(); i++ {
-			if c := n.NamedChild(i); c != nil && c != body && !sameNode(c, body) {
+		for _, c := range namedChildren(n) {
+			if c != body && !sameNode(c, body) {
 				head = append(head, c)
 			}
 		}
@@ -562,8 +563,8 @@ func (b *builder) switchStmt(n *ts.Node, in []pend) []pend {
 		if holder == nil {
 			continue
 		}
-		for i := 0; i < holder.NamedChildCount(); i++ {
-			if c := holder.NamedChild(i); c != nil && caseTypes[b.typ(c)] {
+		for _, c := range namedChildren(holder) {
+			if caseTypes[b.typ(c)] {
 				cases = append(cases, c)
 			}
 		}
@@ -646,19 +647,18 @@ func (b *builder) try(n *ts.Node, in []pend) []pend {
 	normal := bodyOuts
 	var handlerOuts []pend
 	var finally *ts.Node
-	for i := 0; i < n.NamedChildCount(); i++ {
-		h := n.NamedChild(i)
-		if h == nil || sameNode(h, body) {
+	for _, h := range namedChildren(n) {
+		if sameNode(h, body) {
 			continue
 		}
 		switch b.typ(h) {
 		case "except_clause", "except_group_clause", "catch_clause":
 			hb := b.field(h, "body")
 			var head []*ts.Node
-			for j := 0; j < h.NamedChildCount(); j++ {
-				if c := h.NamedChild(j); c != nil && !sameNode(c, hb) && b.typ(c) != "block" {
+			for _, c := range namedChildren(h) {
+				if !sameNode(c, hb) && b.typ(c) != "block" {
 					head = append(head, c)
-				} else if hb == nil && c != nil {
+				} else if hb == nil {
 					hb = c
 				}
 			}
@@ -682,4 +682,22 @@ func (b *builder) try(n *ts.Node, in []pend) []pend {
 		outs = b.seq(finally, outs)
 	}
 	return outs
+}
+
+// namedChildren lists n's named children in order, in one pass. A loop of
+// NamedChild(i) up to NamedChildCount() costs time quadratic in the number of
+// children, since each call counts from the first child again: on a generated
+// switch of 10,000 cases that was most of the analysis, and none of it
+// counts against the work budget.
+func namedChildren(n *ts.Node) []*ts.Node {
+	if n == nil {
+		return nil
+	}
+	var out []*ts.Node
+	for _, c := range n.Children() {
+		if c != nil && c.IsNamed() {
+			out = append(out, c)
+		}
+	}
+	return out
 }

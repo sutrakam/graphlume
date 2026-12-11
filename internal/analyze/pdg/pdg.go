@@ -38,7 +38,7 @@ const maxDataflowBits = 16 << 20
 // MaxSourceBytes is the largest file analysed; a larger one gives ErrTooLarge.
 const MaxSourceBytes = 1 << 20
 
-// parseTimeoutMicros bounds the parse of one file.
+// parseTimeoutMicros bounds the parse of one file (times raceClockScale).
 const parseTimeoutMicros = 2_000_000
 
 // ErrTooLarge means the file was too large, or too slow to parse, to analyse.
@@ -162,6 +162,12 @@ func loadLanguage(grammar string) (*ts.Language, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The first parse in a grammar builds the parser's tables, which can take
+	// longer than the parse of a whole file. Doing it here, unbounded, keeps
+	// that one-off cost off the clock of whichever file happens to come first.
+	if t, err := ts.NewParser(l).Parse(nil); err == nil && t != nil {
+		t.Release()
+	}
 	langCache[grammar] = l
 	return l, nil
 }
@@ -184,7 +190,7 @@ func Analyze(ctx context.Context, lang string, src []byte, opts Options) (*File,
 		return nil, err
 	}
 	ps := ts.NewParser(tl)
-	ps.SetTimeoutMicros(parseTimeoutMicros)
+	ps.SetTimeoutMicros(parseTimeoutMicros * raceClockScale)
 	tree, err := ps.Parse(src)
 	if err != nil {
 		return nil, err
@@ -209,11 +215,9 @@ func Analyze(ctx context.Context, lang string, src []byte, opts Options) (*File,
 				return err
 			}
 		}
-		for i := 0; i < n.NamedChildCount(); i++ {
-			if c := n.NamedChild(i); c != nil {
-				if err := visit(c); err != nil {
-					return err
-				}
+		for _, c := range namedChildren(n) {
+			if err := visit(c); err != nil {
+				return err
 			}
 		}
 		return nil
