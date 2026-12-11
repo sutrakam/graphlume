@@ -40,6 +40,9 @@ func newServeCmd(g *Global) *cobra.Command {
 		allowPathTokenRemote bool
 		serveAllRepos        bool
 		reposFile            string
+		shared               bool
+		sharedDaemon         bool
+		sharedSocket         string
 	)
 
 	cmd := &cobra.Command{
@@ -148,6 +151,18 @@ The exposed tool set is governed by mcp.profile in .graphlume.yml
 schema is injected into the agent's context on every request, so a large tool
 surface spends the very context this tool exists to save.
 
+With --shared the process a client launches is a thin relay to one server
+per user, on the socket ~/.graphlume/run/serve.sock (readable and writable by
+you alone). The relay starts that server when none answers, and the server
+exits after 30 minutes with no client. It holds each repository open once,
+with one semantic model, however many clients use it, so many agent windows
+cost about what one does:
+
+    claude mcp add graphlume -- graphlume --project /path/to/repo serve --shared
+
+The server keeps the --profile, --tool-profile, --read-only, --allow-edits
+and --check-edits of the relay that started it.
+
 Responses are bounded and never contain whole files. Repository content is
 labelled as untrusted evidence, because indexed source may have been written by
 someone other than you.`,
@@ -177,6 +192,45 @@ someone other than you.`,
 			}
 			if tokensFile != "" && allowPathTokenRemote {
 				return errors.New("--allow-path-token-remote cannot be used with --tokens-file: a shared server reads tokens from the Authorization header only")
+			}
+			if shared || sharedDaemon {
+				if httpAddr != "" || serveAllRepos || reposFile != "" || listTools || watchTree || estateFile != "" {
+					return errors.New("--shared serves stdio clients through one server per user; it cannot be used with --http, --all, --repos, --list-tools, --watch or --estate")
+				}
+				if profileFlag != "" {
+					if err := checkProfileFlag(profileFlag); err != nil {
+						return err
+					}
+				}
+				path := sharedSocket
+				if path == "" {
+					p, err := sharedSocketPath()
+					if err != nil {
+						return err
+					}
+					path = p
+				}
+				if sharedDaemon {
+					opts := agentServerOptions{
+						AuditPath:   auditLog,
+						CheckEdits:  checkEdits,
+						FillDeps:    true,
+						AllowEdits:  allowEdits,
+						ReadOnly:    readOnly,
+						ToolProfile: toolProfile,
+						Profile:     config.MCPProfile(profileFlag),
+					}
+					defer registerProcess(g, "serve", "shared "+path, "")()
+					return runSharedServer(ctx, g, opts, path)
+				}
+				root := cfg.RepoRoot
+				if root == "" {
+					return errors.New("--shared needs a project: run it inside a repository or give --project")
+				}
+				sharedDaemonArgs = sharedServerFlags(profileFlag, toolProfile, auditLog, readOnly, allowEdits, checkEdits)
+				runCtx, stopWatch := exitWhenParentDies(ctx, parentPollInterval)
+				defer stopWatch()
+				return relayShared(runCtx, path, root, os.Stdin, os.Stdout)
 			}
 			// The flag, when given, wins over serve.stateless in user config.
 			if !cmd.Flags().Changed("stateless") {
@@ -457,6 +511,12 @@ someone other than you.`,
 		"with --all or --repos, fetch each repository every sync.interval and on a push webhook at /hooks/sync/<id> (signed with "+syncSecretEnv+"), and swap in its updated index")
 	cmd.Flags().BoolVar(&githubApp, "github-app", false,
 		"with --all or --repos, answer a GitHub App's pull-request webhooks at /hooks/github-app with a check run holding the pr-impact verdict (credentials from "+githubAppIDEnv+", "+githubAppKeyEnv+" and "+githubAppSecretEnv+")")
+	cmd.Flags().BoolVar(&shared, "shared", false,
+		"relay this stdio client to one server per user on ~/.graphlume/run/serve.sock, starting it when none answers")
+	cmd.Flags().BoolVar(&sharedDaemon, "shared-daemon", false, "run the shared server itself (started by --shared)")
+	cmd.Flags().StringVar(&sharedSocket, "shared-socket", "", "with --shared, the socket of the shared server (default ~/.graphlume/run/serve.sock)")
+	_ = cmd.Flags().MarkHidden("shared-daemon")
+	_ = cmd.Flags().MarkHidden("shared-socket")
 	cmd.Flags().StringVar(&reposFile, "repos", "",
 		"with --http, serve the repositories listed in this file (one registry id or repository root per line) as --all does")
 	cmd.AddCommand(newServeCreateTokenCmd(g))
@@ -475,6 +535,31 @@ func serveSessionMode(httpAddr string, stateless bool) devmcp.SessionMode {
 	default:
 		return devmcp.SessionModeHTTP
 	}
+}
+
+// sharedServerFlags are the flags a relay passes to the shared server it
+// starts, so the server shapes its tools as the relay's command line asked.
+func sharedServerFlags(profile, toolProfile, auditLog string, readOnly, allowEdits, checkEdits bool) []string {
+	var args []string
+	if profile != "" {
+		args = append(args, "--profile", profile)
+	}
+	if toolProfile != "" {
+		args = append(args, "--tool-profile", toolProfile)
+	}
+	if auditLog != "" {
+		args = append(args, "--audit-log", auditLog)
+	}
+	if readOnly {
+		args = append(args, "--read-only")
+	}
+	if allowEdits {
+		args = append(args, "--allow-edits")
+	}
+	if !checkEdits {
+		args = append(args, "--check-edits=false")
+	}
+	return args
 }
 
 // nopWriteCloser adapts stdout to the io.WriteCloser IOTransport wants without

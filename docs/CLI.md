@@ -5139,6 +5139,7 @@ without `root` is answered as before.
 | `--read-only` | never list the `graphlume_edit` tool (`replace_body`, `insert_after`, `safe_delete`), even with `--allow-edits`, and mark every tool `readOnlyHint` with `destructiveHint` false so a client can tell reads from writes. Wins over `--allow-edits` |
 | `--tool-profile NAME` | expose only a subagent's tool set: `scout` (8 tools: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore`) or `analysis` (those plus `tests`, `impact`, `outline`, `plan`, `callees`). Overrides `--profile`. `context`, `symbol` and `search` carry `_meta["anthropic/alwaysLoad"]` so a client never defers them |
 | `--reuse-token` | with `--http`, keep using an existing `.graphlume/mcp-token` across restarts instead of generating a new one each run |
+| `--shared` | relay this stdio client to one server per user on `~/.graphlume/run/serve.sock` (mode 0600, in a 0700 directory), starting it when none answers. That server holds each repository open once, with one semantic model, for every client, and exits after 30 minutes with none. It keeps the `--profile`, `--tool-profile`, `--audit-log`, `--read-only`, `--allow-edits` and `--check-edits` of the relay that started it. Not with `--http`, `--all`, `--repos`, `--list-tools`, `--watch` or `--estate` |
 
 **Edits are in the next answer.** An agent works by asking, editing and asking
 again. Before every answer the server compares the working tree with the index
