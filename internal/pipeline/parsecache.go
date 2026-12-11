@@ -3,9 +3,12 @@ package pipeline
 import (
 	"context"
 	"crypto/sha256"
+	"sync"
 	"sync/atomic"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -140,3 +143,77 @@ func (p cachedParser) Parse(ctx context.Context, path string, src []byte) (*pars
 	_ = p.owner.cache.Stage(key, res)
 	return res, nil
 }
+
+// parseCacheHas is a ParseCache that can tell whether it holds a key without
+// decoding the result. internal/parsecache.Cache is one; another cache is
+// asked with Get.
+type parseCacheHas interface {
+	Has(key [32]byte) bool
+}
+
+// cachedChanges counts the added and modified files among changes whose
+// content cache already holds, so the bulk check counts only the files an
+// update would parse. It reads each such file (bounded by the walker's size
+// limit, inside the root; a few workers at once, since a read is mostly
+// waiting on the file system) and stops once limit files are misses, since
+// the change is then a bulk change whatever the rest hold. A file it cannot
+// read, or that no parser takes, is a miss. Zero with no cache.
+func cachedChanges(ctx context.Context, walker *fs.Walker, parsers parse.Registry, cache ParseCache, changes []FileChange, limit int) int {
+	if cache == nil {
+		return 0
+	}
+	if parsers == nil {
+		parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
+	}
+	has := func(key [32]byte) bool {
+		if c, ok := cache.(parseCacheHas); ok {
+			return c.Has(key)
+		}
+		_, ok := cache.Get(key)
+		return ok
+	}
+	var hits, misses atomic.Int64
+	var todo []FileChange
+	for _, ch := range changes {
+		switch {
+		case ch.Kind == ChangeSame:
+		case ch.Kind != ChangeAdded && ch.Kind != ChangeModified, ch.SkipReason != "":
+			misses.Add(1) // a deletion or an unread file: never a cached parse
+		default:
+			todo = append(todo, ch)
+		}
+	}
+	probe := func(ch FileChange) {
+		p := parsers.ForFile(ch.Path)
+		if p == nil {
+			misses.Add(1)
+			return
+		}
+		src, _, err := security.ReadFileContained(walker.Root(), ch.Path, security.WithMaxBytes(walker.MaxFileSize()))
+		if err != nil || !has(parseCacheKey(p.Language(), ch.Path, src)) {
+			misses.Add(1)
+			return
+		}
+		hits.Add(1)
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(cacheCheckWorkers, len(todo)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(todo) || misses.Load() >= int64(limit) || ctx.Err() != nil {
+					return
+				}
+				probe(todo[i])
+			}
+		}()
+	}
+	wg.Wait()
+	return int(hits.Load())
+}
+
+// cacheCheckWorkers is how many files cachedChanges reads at once.
+const cacheCheckWorkers = 8

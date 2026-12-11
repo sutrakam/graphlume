@@ -425,3 +425,34 @@ func TestStagedResultsAreWrittenOnFlush(t *testing.T) {
 		t.Error("another cache over the directory misses after Flush")
 	}
 }
+
+// TestHasSeesOtherWriters: Has answers for an entry this Cache wrote and for
+// one another Cache on the same directory wrote since, and not for a blob
+// never written.
+func TestHasSeesOtherWriters(t *testing.T) {
+	dir := t.TempDir()
+	c, err := OpenIdentity(dir, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, theirs := blobOf("package x\n"), blobOf("package y\n")
+	if c.Has(mine) {
+		t.Fatal("empty cache has an entry")
+	}
+	if err := c.Put(mine, sampleResult("Mine")); err != nil {
+		t.Fatal(err)
+	}
+	other, err := OpenIdentity(dir, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Put(theirs, sampleResult("Theirs")); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Has(mine) || !c.Has(theirs) {
+		t.Errorf("Has(mine) = %v, Has(theirs) = %v, want both", c.Has(mine), c.Has(theirs))
+	}
+	if c.Has(blobOf("package z\n")) {
+		t.Error("Has answered for a blob never written")
+	}
+}

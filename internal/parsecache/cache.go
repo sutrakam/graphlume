@@ -145,6 +145,23 @@ func (c *Cache) Get(blob [32]byte) (*parse.Result, bool) {
 	return r, true
 }
 
+// Has reports whether an entry for blob is listed, without reading it. A
+// listed entry can still turn out torn when read; Get is the one that judges
+// that, so Has is for estimates (how much of a change the cache answers).
+func (c *Cache) Has(blob [32]byte) bool {
+	key := hex.EncodeToString(blob[:])
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.idx.entries[key]; ok {
+		return true
+	}
+	if !c.reloadLocked() {
+		return false
+	}
+	_, ok := c.idx.entries[key]
+	return ok
+}
+
 // Put caches r as what the file content whose SHA-256 is blob yields. A blob
 // already cached is left as it is: the same bytes under the same identity
 // yield the same result.

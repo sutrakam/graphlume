@@ -398,14 +398,22 @@ func (a *parseAhead) stop() { close(a.quit) }
 
 // ErrBulkChange is returned by Refresh when the change is too large to apply
 // in place. The caller rebuilds the index, which reads every file in parallel
-// and is faster per file than an update by a wide margin.
+// and is faster per file than an update by a wide margin. A file whose parse
+// result the parse cache already holds costs an update little, so it does not
+// count toward the threshold: a branch switch back to seen content stays in
+// place however many files it touches.
 type ErrBulkChange struct {
 	Changed   int // files added, modified or deleted
+	Cached    int // of Changed, files the parse cache answers (not counted)
 	Files     int // files in the comparison
 	Threshold int
 }
 
 func (e *ErrBulkChange) Error() string {
+	if e.Cached > 0 {
+		return fmt.Sprintf("%d of %d files changed, %d of them not in the parse cache (an in-place update is used below %d); a rebuild is faster",
+			e.Changed, e.Files, e.Changed-e.Cached, e.Threshold)
+	}
 	return fmt.Sprintf("%d of %d files changed (an in-place update is used below %d); a rebuild is faster",
 		e.Changed, e.Files, e.Threshold)
 }

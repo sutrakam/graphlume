@@ -3,6 +3,8 @@ package pipeline
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 
@@ -43,7 +45,7 @@ func (p parseCounter) Parse(ctx context.Context, path string, src []byte) (*pars
 	return p.Parser.Parse(ctx, path, src)
 }
 
-func openTestParseCache(t *testing.T) *parsecache.Cache {
+func openTestParseCache(t testing.TB) *parsecache.Cache {
 	t.Helper()
 	c, err := parsecache.OpenIdentity(t.TempDir(), sha256.Sum256([]byte("pipeline test parser")))
 	if err != nil {
@@ -190,4 +192,124 @@ func sameNames(a, b map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// TestCachedSwitchStaysIncremental: a branch switch back to content the parse
+// cache holds is applied in place, not refused as a bulk change. Only the
+// files the cache cannot answer count toward the bulk threshold; a switch to
+// unseen content of the same size is still a bulk change.
+func TestCachedSwitchStaysIncremental(t *testing.T) {
+	tree := map[string]string{}
+	for _, n := range []string{"a", "b", "c", "d", "e", "f"} {
+		tree[n+".go"] = "package p\n\nfunc " + n + "() {}\n"
+	}
+	cache := openTestParseCache(t)
+	parsers := &countingRegistry{inner: parse.NewRegistry()}
+	h := newHarnessWithOptions(t, tree, nil, Options{Parsers: parsers, ParseCache: cache})
+	opts := RefreshOptions{RunningAs: harnessBuild, Parsers: parsers, ParseCache: cache, BulkMin: 3}
+
+	// Switch away: four files of content the cache has not seen.
+	away := []string{"a", "b", "c", "d"}
+	for _, n := range away {
+		h.write(n+".go", "package p\n\nfunc "+n+"Away() {}\n")
+	}
+	_, err := Refresh(context.Background(), h.reg, h.runID, h.walker, opts)
+	var bulk *ErrBulkChange
+	if !errors.As(err, &bulk) || bulk.Changed != 4 || bulk.Cached != 0 {
+		t.Fatalf("switch to unseen content: err = %v, want a bulk change of 4 files, none cached", err)
+	}
+	// The caller rebuilds; here the change is applied without the check so
+	// the cache holds the away branch too.
+	noBulk := opts
+	noBulk.BulkMin = 0
+	if _, err := Refresh(context.Background(), h.reg, h.runID, h.walker, noBulk); err != nil {
+		t.Fatal(err)
+	}
+
+	// Switch back: the same four files, all in the cache.
+	for _, n := range away {
+		h.write(n+".go", tree[n+".go"])
+	}
+	parsers.parsed.Store(0)
+	st, err := Refresh(context.Background(), h.reg, h.runID, h.walker, opts)
+	if err != nil {
+		t.Fatalf("cached switch back: %v, want an in-place update", err)
+	}
+	if st.Modified != 4 || st.FilesFromCache != 4 {
+		t.Errorf("switch back applied %+v, want 4 modified, 4 from the cache", st)
+	}
+	if n := parsers.parsed.Load(); n != 0 {
+		t.Errorf("switch back parsed %d files, want 0", n)
+	}
+	want := newHarness(t, tree).symbolNames()
+	if got := h.symbolNames(); !sameNames(got, want) {
+		t.Errorf("index after switch back = %v, want %v", got, want)
+	}
+
+	// Without the cache the same switch is a bulk change.
+	for _, n := range away {
+		h.write(n+".go", "package p\n\nfunc "+n+"Away() {}\n")
+	}
+	noCache := opts
+	noCache.ParseCache = nil
+	if _, err := Refresh(context.Background(), h.reg, h.runID, h.walker, noCache); !errors.As(err, &bulk) {
+		t.Errorf("uncached switch: err = %v, want a bulk change", err)
+	}
+}
+
+// BenchmarkCachedSwitchBack times a 620-file branch switch back to content
+// the parse cache holds, under the bulk threshold index uses (300 files, one
+// in 20): the cache check plus the in-place update. "rebuild" times the full
+// build the same switch fell back to without the cache check.
+func BenchmarkCachedSwitchBack(b *testing.B) {
+	const files = 620
+	tree := map[string]string{}
+	away := map[string]string{}
+	for i := range files {
+		name := fmt.Sprintf("pkg%d/f%d.go", i%20, i)
+		tree[name] = fmt.Sprintf("package pkg%d\n\ntype T%d struct{}\n\nfunc (T%d) Run() { helper%d() }\n\nfunc helper%d() {}\n", i%20, i, i, i, i)
+		away[name] = fmt.Sprintf("package pkg%d\n\ntype T%dAway struct{}\n", i%20, i)
+	}
+	cache := openTestParseCache(b)
+	h := newHarnessWithOptions(b, tree, nil, Options{ParseCache: cache})
+	opts := RefreshOptions{RunningAs: harnessBuild, ParseCache: cache, BulkMin: 300, BulkShare: 20}
+	sw := func(to map[string]string, o RefreshOptions) {
+		writeTree(b, h.root, to)
+		if _, err := Refresh(context.Background(), h.reg, h.runID, h.walker, o); err != nil {
+			b.Fatal(err)
+		}
+	}
+	unchecked := opts
+	unchecked.BulkMin = 0
+	sw(away, unchecked) // the cache now holds both branches
+
+	b.Run("incremental", func(b *testing.B) {
+		for range b.N {
+			b.StopTimer()
+			sw(away, unchecked)
+			writeTree(b, h.root, tree)
+			b.StartTimer()
+			if _, err := Refresh(context.Background(), h.reg, h.runID, h.walker, opts); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("check", func(b *testing.B) {
+		writeTree(b, h.root, away)
+		changes, err := Diff(context.Background(), h.reg, h.runID, h.walker, harnessBuild)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for range b.N {
+			if n := cachedChanges(context.Background(), h.walker, nil, cache, changes, 300); n != files {
+				b.Fatalf("cached %d of %d", n, files)
+			}
+		}
+	})
+	b.Run("rebuild", func(b *testing.B) {
+		for range b.N {
+			newHarnessWithOptions(b, tree, nil, Options{ParseCache: cache})
+		}
+	})
 }

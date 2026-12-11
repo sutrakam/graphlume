@@ -1091,8 +1091,10 @@ type RefreshOptions struct {
 	// an error (ErrBulkChange), so the caller rebuilds instead. An update
 	// runs at a few files a second and a full build at hundreds, so past a
 	// size the rebuild is the cheaper of the two. The threshold is the larger
-	// of BulkMin files and one in BulkShare of the files in the run. Zero
-	// BulkMin turns it off.
+	// of BulkMin files and one in BulkShare of the files in the run. With a
+	// ParseCache, a changed file the cache answers is not counted, so a branch
+	// switch back to seen content is applied in place. Zero BulkMin turns it
+	// off.
 	BulkMin   int
 	BulkShare int
 	// Batch, when positive, applies a large change in steps of this many
@@ -1178,7 +1180,10 @@ func Refresh(
 	}
 	if n := opts.bulkThreshold(len(changes)); n > 0 {
 		if work := countWork(changes); work >= n {
-			return IncrementalStats{}, &ErrBulkChange{Changed: work, Files: len(changes), Threshold: n}
+			cached := cachedChanges(ctx, walker, opts.Parsers, opts.ParseCache, changes, n)
+			if work-cached >= n {
+				return IncrementalStats{}, &ErrBulkChange{Changed: work, Cached: cached, Files: len(changes), Threshold: n}
+			}
 		}
 	}
 	incOpts := IncrementalOptions{
