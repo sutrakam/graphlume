@@ -28,7 +28,7 @@ graphlume watch --all --max 5
 
 `--max` sets how many repositories are watched at once. A repository with
 `watch_policy: always` in the registry is watched even beyond that limit, and
-`watch_policy: never` keeps one out. Updates from several repositories share
+`watch_policy: disabled` keeps one out. Updates from several repositories share
 the machine's background slots, so a `git pull` across many repositories is
 applied a few at a time.
 

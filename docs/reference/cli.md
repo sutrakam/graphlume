@@ -1098,7 +1098,7 @@ external calls. `--json` carries `by_confidence` (references bound by this pass)
 | `--debounce <duration>` | quiet period before reacting to a burst of edits (default 300ms) |
 | `--workspace <name\|dir>` | keep only one monorepo workspace current; see [Sparse workspaces](#sparse-workspaces) |
 | `--all` | watch every repository `init` registered (`~/.graphlume/registry.json`) from this one process, the most recently used first |
-| `--max <n>` | with `--all`, how many repositories to watch at once (default 8); a registry entry with `watch_policy: always` is watched beyond it, `disabled` never |
+| `--max <n>` | with `--all`, how many repositories to watch at once (default 8); a registry entry with `watch_policy: always` is watched beyond it, and `watch_policy: disabled` keeps one out |
 | `--workers N` | parse concurrency for each update; same meaning as for [`index`](#index) |
 | `--memory-limit SIZE` | soft heap limit for the watcher, such as `1GiB`, or `off`; a limit above the machine memory budget is refused with `ErrOverBudget` (from `GRAPHLUME_MEMORY_LIMIT`, the watcher warns and takes the budget instead) |
 
