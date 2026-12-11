@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
@@ -474,7 +475,9 @@ func indexSettingsHash(g *Global) string {
 	cfg := g.Config()
 	var yml []byte
 	if cfg.RepoConfigFile != "" {
-		yml, _ = os.ReadFile(cfg.RepoConfigFile) //nolint:gosec // G304: the project's own config file
+		// Read under the same cap and regular-file check as the loader; a
+		// file the loader accepted reads the same here.
+		yml, _, _ = config.ReadRepoConfig(cfg.RepoConfigFile)
 	}
 	latest, _ := store.LatestVersion()
 	return sharedstore.SettingsHash(string(yml), "workspace="+g.Workspace, extractver.Describe(), fmt.Sprintf("schema=%d", latest))

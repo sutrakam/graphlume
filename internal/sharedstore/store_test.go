@@ -417,3 +417,46 @@ func TestFindCommittedResolvesPrefixAndRefusesUnknown(t *testing.T) {
 		t.Fatal("a ref that is not a hex commit id must be refused")
 	}
 }
+
+// TestReadPointerReadsOnlyASmallRegularFile: the pointer sits in the
+// checkout, which a repository can ship, so a link or an oversized file
+// reads as no pointer rather than being read without end.
+func TestReadPointerReadsOnlyASmallRegularFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".graphlume")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, PointerFile)
+	good := []byte(`{"dir":"/x"}`)
+	if err := os.WriteFile(path, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadPointer(root); !ok {
+		t.Fatal("a small regular pointer file was not read")
+	}
+
+	big := append([]byte(`{"dir":"/x","pad":"`), make([]byte, maxPointerBytes)...)
+	for i := len(big) - maxPointerBytes; i < len(big); i++ {
+		big[i] = 'a'
+	}
+	big = append(big, []byte(`"}`)...)
+	if err := os.WriteFile(path, big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadPointer(root); ok {
+		t.Fatal("an oversized pointer file was read")
+	}
+
+	target := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(target, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(path)
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ReadPointer(root); ok {
+		t.Fatal("a pointer that is a symlink was followed")
+	}
+}

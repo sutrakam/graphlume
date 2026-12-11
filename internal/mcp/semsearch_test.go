@@ -341,9 +341,11 @@ func TestSearchSemanticModeIncludesTestFiles(t *testing.T) {
 
 // TestSearchSaysDegradedWhileEmbeddingRuns: while the embedding job has not
 // finished, a search answered by meaning says how far it is; once it is
-// done, for a lexical search, or when semantic search could not answer (off,
-// or no usable vectors: a job file left by a disable or a dead job says
-// nothing then), nothing is said.
+// done, or for a lexical search, nothing is said. When semantic search
+// could not answer because no vector is written yet and the job for this
+// revision is unfinished, the lexical fallback says how far the job is and
+// does not tell the caller to run `graphlume index`; when it is off, or the
+// job file is of another revision, the fallback says nothing of the job.
 func TestSearchSaysDegradedWhileEmbeddingRuns(t *testing.T) {
 	seeded := &semanticSeeded{}
 	meta := t.TempDir()
@@ -363,15 +365,39 @@ func TestSearchSaysDegradedWhileEmbeddingRuns(t *testing.T) {
 		t.Errorf("a lexical search spoke of the embedding job:\n%s", text)
 	}
 
-	for _, why := range []string{"off", "the index holds no vectors yet"} {
-		failing := namedSemantic{seeded: seeded, err: fmt.Errorf("%w: %s", devctx.ErrSemanticUnavailable, why)}
-		fs2 := newFullServer(t, seeded.seed, func(d *Deps) { d.MetaDir = meta }, withSemantic(failing))
+	off := fmt.Errorf("%w: no model is loaded", devctx.ErrSemanticUnavailable)
+	noVectors := fmt.Errorf("%w: %w", devctx.ErrSemanticUnavailable, devctx.ErrNoVectorsYet)
+	fallback := func(err error) string {
+		fs2 := newFullServer(t, seeded.seed, func(d *Deps) { d.MetaDir = meta },
+			withSemantic(namedSemantic{seeded: seeded, err: err}))
 		text, _ := answer(t, fs2.sess, "search", map[string]any{"query": "card", "mode": "semantic"})
-		if strings.Contains(text, "degraded") {
-			t.Errorf("the lexical fallback (%s) spoke of the embedding job:\n%s", why, text)
-		}
-		if !strings.Contains(text, "Semantic search could not answer") {
-			t.Errorf("the lexical fallback (%s) does not say why:\n%s", why, text)
+		return text
+	}
+	if text := fallback(off); strings.Contains(text, "degraded") || !strings.Contains(text, "Semantic search could not answer") {
+		t.Errorf("the lexical fallback (off) spoke of the embedding job or does not say why:\n%s", text)
+	}
+	if err := semantic.WriteJob(job, semantic.JobProgress{RunID: 1, Total: 200, State: semantic.JobPending}); err != nil {
+		t.Fatal(err)
+	}
+	text := fallback(noVectors)
+	if !strings.Contains(text, "degraded: embeddings 0% done") {
+		t.Errorf("the lexical fallback while the job is pending has no degraded note:\n%s", text)
+	}
+	if strings.Contains(text, "graphlume index") {
+		t.Errorf("the lexical fallback while the job is pending tells the caller to re-index:\n%s", text)
+	}
+	if err := semantic.WriteJob(job, semantic.JobProgress{RunID: 99, Total: 200, State: semantic.JobPending}); err != nil {
+		t.Fatal(err)
+	}
+	if text := fallback(noVectors); strings.Contains(text, "degraded") || !strings.Contains(text, "graphlume index") {
+		t.Errorf("a job file of another revision changed the no-vectors fallback:\n%s", text)
+	}
+	if err := semantic.WriteJob(job, semantic.JobProgress{RunID: 99, Total: 200, Done: 50, State: semantic.JobRunning}); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"semantic", "hybrid"} {
+		if text, _ := answer(t, fs.sess, "search", map[string]any{"query": "card", "mode": mode}); strings.Contains(text, "degraded") {
+			t.Errorf("mode %s: a job file of another revision reads as degraded:\n%s", mode, text)
 		}
 	}
 

@@ -58,6 +58,10 @@ const maxSemanticQueryBytes = 4096
 // it: lexical results, and one note.
 var ErrSemanticUnavailable = errors.New("semantic search unavailable")
 
+// ErrNoVectorsYet is the ErrSemanticUnavailable reason when the index holds
+// no vector at all: never embedded, or an embedding job still pending.
+var ErrNoVectorsYet = errors.New("the index holds no vectors yet; run `graphlume index`")
+
 // SemanticHit is one semantic match, best first. Score is the integer
 // re-rank score: comparable within one query only.
 type SemanticHit struct {
@@ -227,7 +231,7 @@ func (x *SemanticIndex) signs(ctx context.Context, runID int64, tests bool) (*se
 		return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
 	}
 	if len(meta) == 0 {
-		return nil, fmt.Errorf("%w: the index holds no vectors yet; run `graphlume index`", ErrSemanticUnavailable)
+		return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, ErrNoVectorsYet)
 	}
 	if meta["model_id"] != x.model.ModelID() || meta["model_sha256"] != x.sha || meta["dim"] != strconv.Itoa(x.model.Dim()) {
 		return nil, fmt.Errorf("%w: the index's vectors were made by %s (dim %s), not the loaded %s (dim %d); "+

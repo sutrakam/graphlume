@@ -483,6 +483,11 @@ func newInitCmd(g *Global) *cobra.Command {
 				if err := resCmd.RunE(resCmd, nil); err != nil {
 					return fmt.Errorf("initial resolve: %w", err)
 				}
+				// Known limit: embedding is deferred, so the committed index
+				// holds no vector yet, and a committed index is never
+				// replaced; a worktree seeded from it runs its own embedding
+				// job. Committing here keeps the graph shared the moment it
+				// answers, before init writes its own files.
 				commitToSharedStore(ctx, g, shared, primary)
 				g.markEmbeddingPending(ctx)
 				if !allowBuild {

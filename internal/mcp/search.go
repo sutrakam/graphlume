@@ -248,7 +248,7 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	if mode != searchLexical {
 		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten, expand, win)
 		if err == nil {
-			if embedNote := s.embeddingJobNote(); embedNote != "" {
+			if embedNote := s.embeddingJobNote(runID); embedNote != "" {
 				resp.Notes = append(resp.Notes, embedNote)
 			}
 			resp.Notes = append(resp.Notes, expandNotes...)
@@ -264,11 +264,18 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		if !errors.Is(err, devctx.ErrSemanticUnavailable) {
 			return searchFailure(args.Query, err)
 		}
-		// Fail open: the lexical answer, and one note saying why. The
-		// embedding job's progress is not mentioned: semantic search is off
-		// or has no usable vectors, and a progress file left by a disable
-		// or a job that died would claim vectors are coming.
+		// Fail open: the lexical answer, and one note saying why. With no
+		// vector yet and this revision's embedding job unfinished, the note
+		// is the job's progress, not advice to re-index. Otherwise the job
+		// is not mentioned: semantic search is off or its vectors are
+		// unusable, and a progress file left by a disable or another
+		// revision would claim vectors are coming.
 		modeNote = "Semantic search could not answer (" + err.Error() + "), so this is a lexical search."
+		if errors.Is(err, devctx.ErrNoVectorsYet) {
+			if p, ok := s.pendingEmbeddingJob(runID); ok {
+				modeNote = embeddingProgressNote(p, "no vector is written yet, so this is a lexical search", "")
+			}
+		}
 	}
 
 	if len(expand) > 0 {

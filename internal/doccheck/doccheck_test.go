@@ -34,11 +34,11 @@ func TestExtractFindsFencedAndInlineMentions(t *testing.T) {
 	}
 }
 
-// TestExtractSkipsVersionOutput keeps a command's printed output out of the
-// mentions: a fenced line that starts "graphlume <version>" is what the
-// binary says about itself (upgrade, version), not an invocation.
-func TestExtractSkipsVersionOutput(t *testing.T) {
-	md := "```\n$ graphlume upgrade\ngraphlume v1.1.0 → v1.2.0 at /usr/local/bin/graphlume\ngraphlume 1.2.0 (commit abc)\n```\n"
+// A line of command output that starts with a version ("graphlume v1.1.0 →
+// v1.2.0 at /usr/local/bin/graphlume") names no command; no command is named
+// like a version.
+func TestExtractSkipsVersionOutputLines(t *testing.T) {
+	md := "```\n$ graphlume upgrade\ngraphlume v1.1.0 → v1.2.0 at /usr/local/bin/graphlume\ngraphlume 1.2.0 (commit abc)\ngraphlume dev\n```\n"
 	got := Extract(md)
 	if len(got) != 1 || got[0].Text != "graphlume upgrade" {
 		t.Fatalf("want only the upgrade command, got %+v", got)

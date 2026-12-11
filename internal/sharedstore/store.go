@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -215,11 +216,32 @@ func (s *Store) WritePointer(root, seededFrom string) error {
 	return nil
 }
 
-// ReadPointer reads root's .graphlume/store.json.
+// maxPointerBytes bounds .graphlume/store.json: a key, a path, a hash and a
+// time, far under it. A larger file is not one WritePointer wrote.
+const maxPointerBytes = 4 << 10
+
+// ReadPointer reads root's .graphlume/store.json. The file sits in the
+// checkout, which a repository can ship, so only a small regular file is
+// read: a symlink, a device or a file over maxPointerBytes reads as no
+// pointer.
 func ReadPointer(root string) (Pointer, bool) {
 	var p Pointer
-	data, err := os.ReadFile(filepath.Join(root, indexDir, PointerFile)) //nolint:gosec // G304: the checkout's own pointer file
+	path := filepath.Join(root, indexDir, PointerFile)
+	before, err := os.Lstat(path)
+	if err != nil || !before.Mode().IsRegular() || before.Size() > maxPointerBytes {
+		return p, false
+	}
+	f, err := os.Open(path) //nolint:gosec // G304: the checkout's own pointer file
 	if err != nil {
+		return p, false
+	}
+	defer func() { _ = f.Close() }()
+	// The file opened is the one checked, not one swapped in since.
+	if after, err := f.Stat(); err != nil || !os.SameFile(before, after) {
+		return p, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPointerBytes+1))
+	if err != nil || len(data) > maxPointerBytes {
 		return p, false
 	}
 	if json.Unmarshal(data, &p) != nil || p.Dir == "" {
