@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -274,6 +275,117 @@ func TestReaderKeepsOldGenerationDuringPatch(t *testing.T) {
 	}
 	if after != fresh {
 		t.Error("after the patch a reader was not answered from the new generation")
+	}
+}
+
+// rebuildingReg makes the semantic index's next generation a whole read
+// (as when the change log was pruned), blocked until release.
+type rebuildingReg struct {
+	*registry.Registry
+	armed   bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *rebuildingReg) ChangedFilesSince(ctx stdctx.Context, run, since int64) ([]int64, bool, error) {
+	if b.armed {
+		return nil, false, nil
+	}
+	return b.Registry.ChangedFilesSince(ctx, run, since)
+}
+
+func (b *rebuildingReg) EmbeddingSignsInFiles(ctx stdctx.Context, run int64, files []int64) ([]registry.SignRow, error) {
+	if b.armed && files == nil {
+		select {
+		case <-b.entered:
+		default:
+			close(b.entered)
+		}
+		<-b.release
+	}
+	return b.Registry.EmbeddingSignsInFiles(ctx, run, files)
+}
+
+// TestSemanticReaderKeepsOldGenerationDuringRebuild: while the next sign-bit
+// matrix is read whole, another reader is answered at once from the
+// published one, a reader that gives up does not abandon the read, and the
+// new generation is published only with its matrix built.
+func TestSemanticReaderKeepsOldGenerationDuringRebuild(t *testing.T) {
+	ctx := stdctx.Background()
+	base, _, run, m := embeddedFixture(t)
+	reg := &rebuildingReg{Registry: base, entered: make(chan struct{}), release: make(chan struct{})}
+	idx := NewSemanticIndex(reg, m, "sha-tiny")
+	old, err := idx.signs(ctx, run, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeRandomVectors(t, base, run, rand.New(rand.NewPCG(7, 9)))
+	base.MarkMutated(ctx, run)
+	reg.armed = true
+
+	gctx, giveUp := stdctx.WithCancel(ctx)
+	quitter := make(chan error, 1)
+	go func() {
+		_, err := idx.signs(gctx, run, false)
+		quitter <- err
+	}()
+	select {
+	case <-reg.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the change did not start a rebuild")
+	}
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(reg.release) }) }
+	defer unblock()
+	giveUp()
+	select {
+	case err := <-quitter:
+		if err == nil {
+			t.Error("a reader that gave up was answered")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a reader that gave up kept waiting for the rebuild")
+	}
+	if g := idx.current(); g == nil || g.Value.code == nil || g.Value.code.m != old {
+		t.Fatal("a generation without its matrix was published before the rebuild completed")
+	}
+
+	rctx, cancel := stdctx.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	during, err := idx.signs(rctx, run, false)
+	if err != nil {
+		t.Fatalf("a reader during the rebuild: %v", err)
+	}
+	if during != old {
+		t.Error("a reader during the rebuild was not answered from the published generation")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Error("a reader during the rebuild waited for it")
+	}
+
+	unblock()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if g := idx.current(); g != nil && g.Value.code != nil && g.Value.code.m != old {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the abandoned rebuild was not published")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	after, err := idx.signs(ctx, run, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := NewSemanticIndex(base, m, "sha-tiny").signs(ctx, run, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == old || !slices.Equal(matrixRows(after), matrixRows(want)) {
+		t.Error("after the rebuild a reader was not answered from the new matrix")
 	}
 }
 

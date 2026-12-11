@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -120,13 +121,17 @@ type SemanticIndex struct {
 
 	mu   sync.Mutex
 	snap *snapshot.Store[*semGen]
+	// wantCode and wantAll record which matrices queries have asked for, so
+	// a generation is built with them before it is published.
+	wantCode, wantAll atomic.Bool
 }
 
 // semGen is one generation of the sign bits. code holds those of the symbols
-// outside test files, all those of every embedded symbol; each is built the
-// first time a query asks for it, so an index never asked for test files'
-// symbols holds one matrix. A patch carries forward only the matrices its
-// base had built.
+// outside test files, all those of every embedded symbol. A generation is
+// published with every matrix a query has asked for already built (patched
+// from its base's, or read whole), so an index never asked for test files'
+// symbols holds one matrix; a matrix first asked for after its generation
+// was published is built then, off the caller's request.
 type semGen struct {
 	// fp is the fingerprint read before the rows were, when the store has
 	// one; meta is semantic_meta's generation then.
@@ -135,6 +140,17 @@ type semGen struct {
 
 	mu        sync.Mutex
 	code, all *signMatrix
+	// building holds the first build of a matrix asked for after the
+	// generation was published: [0] code's, [1] all's.
+	building [2]*matrixBuild
+}
+
+// matrixBuild is one build of a generation's matrix; done closes when m or
+// err is set.
+type matrixBuild struct {
+	done chan struct{}
+	m    *signMatrix
+	err  error
 }
 
 // signMatrix is a sign-bit matrix with each row's file (nil when the store
@@ -280,6 +296,11 @@ func (x *SemanticIndex) signs(ctx context.Context, runID int64, tests bool) (*se
 			return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
 		}
 	}
+	if tests {
+		x.wantAll.Store(true)
+	} else {
+		x.wantCode.Store(true)
+	}
 	st := x.storeFor(runID, fp, meta["generation"])
 	seq := viewSeq(fp)
 	g := st.Current()
@@ -330,23 +351,69 @@ func (x *SemanticIndex) current() *snapshot.Generation[*semGen] {
 	return st.Current()
 }
 
-// matrix returns g's matrix, building it from the stored vectors the first
-// time it is asked for.
+// matrix returns g's matrix. One not built yet (first asked for after g was
+// published) is read under a context the caller's cancellation does not
+// reach, as snapshot.Store.AtDetached builds generations: readers asking
+// meanwhile wait for that one read, a reader that gives up returns and
+// leaves it running, and a failed read is tried again by the next reader.
 func (x *SemanticIndex) matrix(ctx context.Context, runID int64, g *semGen, tests bool) (*signMatrix, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	slot := &g.code
+	slot, i := &g.code, 0
 	if tests {
-		slot = &g.all
+		slot, i = &g.all, 1
 	}
-	if *slot == nil {
-		m, err := x.load(ctx, runID, tests)
+	g.mu.Lock()
+	if m := *slot; m != nil {
+		g.mu.Unlock()
+		return m, nil
+	}
+	b := g.building[i]
+	if b == nil {
+		b = &matrixBuild{done: make(chan struct{})}
+		g.building[i] = b
+		bctx := context.WithoutCancel(ctx)
+		go func() {
+			defer close(b.done)
+			defer func() {
+				if p := recover(); p != nil {
+					b.err = fmt.Errorf("%w: building the sign bits panicked: %v", ErrSemanticUnavailable, p)
+				}
+				g.mu.Lock()
+				if b.err == nil {
+					*slot = b.m
+				}
+				g.building[i] = nil
+				g.mu.Unlock()
+			}()
+			b.m, b.err = x.load(bctx, runID, tests)
+		}()
+	}
+	g.mu.Unlock()
+	select {
+	case <-b.done:
+		return b.m, b.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, ctx.Err())
+	}
+}
+
+// fill reads whole every matrix queries have asked for that g lacks. It runs
+// inside a generation's build, before g is published.
+func (s *semSource) fill(ctx context.Context, run int64, g *semGen) error {
+	if g.code == nil && s.x.wantCode.Load() {
+		m, err := s.x.load(ctx, run, false)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		*slot = m
+		g.code = m
 	}
-	return *slot, nil
+	if g.all == nil && s.x.wantAll.Load() {
+		m, err := s.x.load(ctx, run, true)
+		if err != nil {
+			return err
+		}
+		g.all = m
+	}
+	return nil
 }
 
 // load reads the run's sign bits into the matrix of symbols outside test
@@ -453,14 +520,18 @@ func (s *semSource) position(ctx context.Context, run int64) (registry.Fingerpri
 	return fp, meta["generation"], nil
 }
 
-// Load starts a generation with no matrix built: the first query builds the
-// one it asks for.
+// Load reads a generation whole, with every matrix queries have asked for
+// built before it is published.
 func (s *semSource) Load(ctx context.Context, run, _ int64) (*semGen, error) {
 	fp, meta, err := s.position(ctx, run)
 	if err != nil {
 		return nil, err
 	}
-	return &semGen{fp: fp, meta: meta}, nil
+	g := &semGen{fp: fp, meta: meta}
+	if err := s.fill(ctx, run, g); err != nil {
+		return nil, err
+	}
+	return g, nil
 }
 
 // Changed is not used: ChangedSince names the changes from the base value.
@@ -487,8 +558,22 @@ func (s *semSource) ChangedSince(ctx context.Context, base *semGen, run int64) (
 }
 
 // Patch carries base's built matrices forward with the changed files' rows
-// read again.
+// read again; a matrix asked for that base lacks, or whose rows have no
+// files, is read whole. The generation is complete when it is returned.
 func (s *semSource) Patch(ctx context.Context, base *semGen, run int64, files []int64) (*semGen, error) {
+	next, err := s.patched(ctx, base, run, files)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.fill(ctx, run, next); err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
+// patched is base's built matrices patched with files, leaving to fill those
+// base lacks or cannot patch.
+func (s *semSource) patched(ctx context.Context, base *semGen, run int64, files []int64) (*semGen, error) {
 	next := &semGen{fp: s.next, meta: s.nextMeta}
 	base.mu.Lock()
 	code, all := base.code, base.all
@@ -502,7 +587,7 @@ func (s *semSource) Patch(ctx context.Context, base *semGen, run int64, files []
 		return next, nil
 	}
 	if (code != nil && code.file == nil) || (all != nil && all.file == nil) {
-		// Rows without their files cannot be patched: built again on use.
+		// Rows without their files cannot be patched: read whole by fill.
 		return next, nil
 	}
 	fresh, err := s.x.store.(fileSigns).EmbeddingSignsInFiles(ctx, run, files)
