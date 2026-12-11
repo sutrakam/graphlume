@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 )
 
@@ -285,9 +286,11 @@ func TestStopProjectProcessesMatchesCanonicalRoots(t *testing.T) {
 	}
 }
 
-// The hub's builder marks an index SQLite cannot read, so the hub answers
-// 409 index_corrupt with the fix instead of a 502.
-func TestPortalRuntimeOnCorruptIndexReturnsIndexCorrupt(t *testing.T) {
+// The hub's builder opens a project like every server (card 14.17): an index
+// SQLite cannot read is set aside, an empty one stands in its place and a
+// rebuild is started, so the hub serves the project, its answers marked
+// UNRELIABLE until the rebuild is done, instead of failing it.
+func TestPortalRuntimeOnCorruptIndexSetsItAsideAndRebuilds(t *testing.T) {
 	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600); err != nil {
@@ -306,13 +309,41 @@ func TestPortalRuntimeOnCorruptIndexReturnsIndexCorrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, closeFn, err := portalRuntime(&Global{Quiet: true})(stdctx.Background(), uihub.Project{ID: "a", Path: root})
-	if err == nil {
-		closeFn()
-		t.Fatal("the hub opened a corrupt index")
+	if err != nil {
+		t.Fatalf("the hub refused a project whose corrupt index should have been set aside: %v (%T)", err, err)
 	}
-	var corrupt *uihub.IndexCorruptError
-	if !errors.As(err, &corrupt) {
-		t.Fatalf("error %v (%T) is not an IndexCorruptError; the hub would answer 500", err, err)
+	closeFn()
+	// The answer cache's warm-up runs in the background and the close does
+	// not wait for it; let the index directory settle before t.TempDir
+	// removes it.
+	t.Cleanup(func() { waitDirSettled(filepath.Dir(db), 5*time.Second) })
+	if m, _ := filepath.Glob(db + ".damaged-*"); len(m) != 1 {
+		t.Errorf("the corrupt index was not set aside: %v", m)
+	}
+	if store.ReadRebuilding(filepath.Dir(db)) == nil {
+		t.Error("no rebuilding record, so answers would not say the index is being rebuilt")
+	}
+}
+
+// waitDirSettled returns once the names under dir stop changing between two
+// looks 200 ms apart, or after limit.
+func waitDirSettled(dir string, limit time.Duration) {
+	list := func() string {
+		var names []string
+		_ = filepath.Walk(dir, func(p string, _ os.FileInfo, _ error) error {
+			names = append(names, p)
+			return nil
+		})
+		return strings.Join(names, "\n")
+	}
+	prev := list()
+	for end := time.Now().Add(limit); time.Now().Before(end); {
+		time.Sleep(200 * time.Millisecond)
+		cur := list()
+		if cur == prev {
+			return
+		}
+		prev = cur
 	}
 }
 

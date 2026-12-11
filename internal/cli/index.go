@@ -406,7 +406,7 @@ func writeIndexGaps(out io.Writer, s registry.ParseSummary) {
 	gaps := registry.ParseSummary{
 		Incomplete: s.Incomplete, IncompleteFiles: s.IncompleteFiles,
 		Failed: s.Failed, FailedFiles: s.FailedFiles,
-		TooLarge: s.TooLarge, LargestTooLarge: s.LargestTooLarge,
+		TooLarge: s.TooLarge, LineScanned: s.LineScanned, LargestTooLarge: s.LargestTooLarge,
 	}
 	for _, l := range parseSummaryLines(gaps) {
 		if l.Label == "Parsed" {

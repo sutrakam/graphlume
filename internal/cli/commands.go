@@ -1776,11 +1776,20 @@ func parseChecks(cmd *cobra.Command, dbPath string) []check {
 		if isOnlyData && len(s.LargestTooLarge) > 0 {
 			remedy = "data/migration files exceed size limit; add to .graphlumeignore, or raise index.max_file_bytes if search is needed"
 		}
+		detail := fmt.Sprintf("%d %s over the size limit %s not in the index",
+			s.TooLarge, files(s.TooLarge), isAre(s.TooLarge))
+		impact := "nothing in these files can be found, by name or by text"
+		if s.LineScanned > 0 {
+			detail = fmt.Sprintf("%d %s over the size limit, %s", s.TooLarge, files(s.TooLarge), tooLargeReach(s))
+			impact = "references and calls in these files are missing, and line-scanned definitions are less certain than parsed ones"
+			if s.LineScanned < s.TooLarge {
+				impact += "; the files not searchable cannot be found at all"
+			}
+		}
 		out = append(out, check{
 			Name: "size limit", Status: "warn",
-			Detail: fmt.Sprintf("%d %s over the size limit %s not in the index",
-				s.TooLarge, files(s.TooLarge), isAre(s.TooLarge)),
-			Impact:   "nothing in these files can be found, by name or by text",
+			Detail:   detail,
+			Impact:   impact,
 			Remedy:   remedy,
 			Examples: noteLines(s.LargestTooLarge, s.TooLarge, false),
 		})

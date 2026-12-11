@@ -78,8 +78,8 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 	if s.TooLarge > 0 {
 		out = append(out, summaryLine{
 			Label: "Too large",
-			Value: fmt.Sprintf("%d %s over the size limit, not parsed and not searchable %s",
-				s.TooLarge, files(s.TooLarge), tooLargeAdvice(s.LargestTooLarge)),
+			Value: fmt.Sprintf("%d %s over the size limit, %s %s",
+				s.TooLarge, files(s.TooLarge), tooLargeReach(s), tooLargeAdvice(s.LargestTooLarge)),
 			Detail: noteLines(s.LargestTooLarge, s.TooLarge, false),
 		})
 	}
@@ -99,6 +99,21 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 		})
 	}
 	return out
+}
+
+// tooLargeReach says what is still known of the files over the size limit: a
+// text file under the scan bound is searchable with its definitions read by a
+// line scan; the rest are not searchable at all.
+func tooLargeReach(s registry.ParseSummary) string {
+	switch {
+	case s.LineScanned <= 0:
+		return "not parsed and not searchable"
+	case s.LineScanned >= s.TooLarge:
+		return "not parsed; searchable by text, definitions found by a line scan"
+	default:
+		return fmt.Sprintf("not parsed; %d searchable by text with definitions found by a line scan, %d not searchable",
+			s.LineScanned, s.TooLarge-s.LineScanned)
+	}
 }
 
 // writeParseSummary prints the rows, each label padded to width, with file
