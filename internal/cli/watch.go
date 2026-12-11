@@ -103,7 +103,7 @@ current through their git hooks and an agent's edit check.`,
 	cmd.Flags().BoolVar(&all, "all", false, "watch every repository registered by init (~/.graphlume/registry.json) from this one process, the most recently used first")
 	cmd.Flags().BoolVar(&debugMem, "debug-mem", false, "with --all, print each repository's heap before and after it releases its idle writer")
 	_ = cmd.Flags().MarkHidden("debug-mem")
-	cmd.Flags().IntVar(&maxRepos, "max", watchAllDefaultMax, "with --all, how many repositories to watch at once (watch_policy: always in the registry is watched beyond it, disabled never)")
+	cmd.Flags().IntVar(&maxRepos, "max", watchAllDefaultMax, "with --all, how many repositories to watch at once (a registry entry with watch_policy: always is watched beyond it, and watch_policy: disabled keeps one out)")
 	addWorkspaceFlag(cmd, g)
 	cmd.AddCommand(newWatchStopCmd(g))
 	return cmd

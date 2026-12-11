@@ -350,7 +350,8 @@ Pick one. All of them update only the files that changed.
 |---|---|---|
 | Let the server do it | nothing to run | Agents: `serve` re-indexes edited files before it answers (`--check-edits`, on by default) |
 | Watch the tree | `graphlume watch` | Long sessions in the terminal or the portal |
-| Git hooks | `graphlume hooks install` | Re-indexing after every commit, merge and checkout |
+| Watch every repository | `graphlume watch --all` | One process for all repositories that `init` registered |
+| Git hooks | `graphlume hooks install` | Re-indexing after every commit, merge, checkout and rebase |
 | By hand | `graphlume index && graphlume resolve` | Scripts and CI |
 
 ```bash
@@ -362,9 +363,14 @@ graphlume hooks status
 post-commit:   installed (…/.git/hooks/post-commit)
 post-merge:    installed (…/.git/hooks/post-merge)
 post-checkout: installed (…/.git/hooks/post-checkout)
+post-rewrite:  installed (…/.git/hooks/post-rewrite)
 ```
 
-Each hook runs a background re-index that never fails a git operation and logs to `.graphlume/logs/auto-index.log`. GraphLume writes its own marked block into each hook and leaves the rest of the file alone; `graphlume hooks uninstall` removes only that block.
+Each hook runs a background re-index that never fails a git operation and logs to `.graphlume/logs/auto-index.log`. The `post-rewrite` hook runs once at the end of a rebase, so the index catches up after `git rebase` and `git commit --amend`. GraphLume writes its own marked block into each hook and leaves the rest of the file alone; `graphlume hooks uninstall` removes only that block.
+
+**Writers and locks.** `reindex.lock` keeps several processes from writing one index at once. Commands that wait for it take it in arrival order, and background work steps aside for a waiting command; both always apply. Two settings tune this, and both are on by default: `freshness.writer_lease` (one `serve` per repository writes the index, the others read it) and `freshness.fair_lock` (writers that wait for `reindex.lock` take it in priority order instead of whoever polls first). Set either to `false` only to rule it out while troubleshooting.
+
+**Worktrees, many agents and many repositories.** Worktrees of one repository share committed indexes through a store under `~/.graphlume/stores/`, `serve --shared` lets all your agents use one server, and `watch --all` covers every registered repository from one process. See [Worktrees, many agents and many repositories](guides/many-agents.md).
 
 **Skip indexing on a large repository.** When CI builds the index (see [section 13](#13-gate-pull-requests-in-ci)), download it instead:
 
