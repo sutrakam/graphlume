@@ -247,7 +247,9 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		deps.Audit = log
 	}
 
-	observe.Serve().SnapshotInto(filepath.Dir(g.DBPath()))
+	snapDir := filepath.Dir(g.DBPath())
+	observe.Serve().SnapshotInto(snapDir)
+	closers = append(closers, func() { observe.Serve().StopSnapshot(snapDir) })
 	srv, err := devmcp.New(deps)
 	if err != nil {
 		cleanup()

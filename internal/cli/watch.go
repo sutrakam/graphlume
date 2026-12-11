@@ -214,6 +214,7 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		return errNoIndex(dbPath)
 	}
 	observe.Serve().SnapshotInto(filepath.Dir(dbPath))
+	defer observe.Serve().StopSnapshot(filepath.Dir(dbPath))
 
 	// One watcher per index: a second `watch`, or a `serve --watch` beside a
 	// running watcher, leaves the work to the first.

@@ -325,6 +325,11 @@ func TestSharedServerThirtyClientsMemory(t *testing.T) {
 	}
 	a, b := twoProjects(t)
 	sock := sharedSocketForTest(t)
+	// What the process holds before the server starts is not the server's:
+	// earlier tests in the package leave caches and goroutines behind, so a
+	// full package run measured 258 MB live where this test alone holds 50.
+	// The bench measures what the server and its relays add to it.
+	base := heapAndStacksInUse()
 	s := startSharedForTest(t, globalFor(t, a, ""), sock)
 	for i := range sharedBenchClients {
 		root := a
@@ -338,16 +343,25 @@ func TestSharedServerThirtyClientsMemory(t *testing.T) {
 	if n := s.builds.Load(); n != 2 {
 		t.Errorf("%d runtimes were built for %d clients of two repositories, want 2", n, sharedBenchClients)
 	}
-	runtime.GC()
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
 	// Live memory, not what the process ever took: earlier tests in the
 	// package raise the latter.
-	live := m.HeapInuse + m.StackInuse
-	t.Logf("%d clients: %d MB live, %d MB taken from the system", sharedBenchClients, live>>20, m.Sys>>20)
+	after := heapAndStacksInUse()
+	live := uint64(0)
+	if after > base {
+		live = after - base
+	}
+	t.Logf("%d clients: %d MB live (%d MB before the server started)", sharedBenchClients, live>>20, base>>20)
 	if live >= sharedBenchServerLimit {
 		t.Errorf("%d clients hold %d MB, want under %d MB", sharedBenchClients, live>>20, sharedBenchServerLimit>>20)
 	}
+}
+
+// heapAndStacksInUse is the heap and stacks in use after a collection.
+func heapAndStacksInUse() uint64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapInuse + m.StackInuse
 }
 
 // A relay runs again with a small runtime (one processor, a tight heap

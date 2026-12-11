@@ -163,8 +163,17 @@ func TestIndexAndResolveRefuseWhileAnotherWriterHoldsTheLock(t *testing.T) {
 
 // Two indexes started together run one after the other; neither corrupts the
 // index and both report success.
+//
+// The second waits for the first for at most indexLockWait, and on a loaded
+// machine (a CI runner, the rest of the package beside it) a full index of
+// even this small fixture can hold the lock longer than that: the second
+// then stops with "another index is running", as it should, and the test
+// would be timing the machine. The wait is raised here so the test asserts
+// the ordering, not the speed; changing it is why this test is not parallel.
 func TestConcurrentIndexesAreSerialised(t *testing.T) {
-	parallelTest(t)
+	old := indexLockWait
+	indexLockWait = 10 * time.Minute
+	t.Cleanup(func() { indexLockWait = old })
 	root, _ := builtProject(t)
 
 	var wg sync.WaitGroup
@@ -182,11 +191,11 @@ func TestConcurrentIndexesAreSerialised(t *testing.T) {
 			t.Errorf("concurrent index %d: %v", i, err)
 		}
 	}
-	// The fixture's files over the size limit are a warning: degraded, and
-	// no invariant check fails.
+	// Every check passes, the invariant checks included: the fixture's files
+	// over the size limit are line-scanned and searchable, not a warning.
 	out, err := run(t, root, "doctor", "--verify-index", "--strict")
-	if doctorCode(t, err) != doctorDegraded {
-		t.Fatalf("doctor after concurrent indexes: %v, want exit %d\n%s", err, doctorDegraded, out)
+	if doctorCode(t, err) != doctorHealthy {
+		t.Fatalf("doctor after concurrent indexes: %v, want exit %d\n%s", err, doctorHealthy, out)
 	}
 }
 
