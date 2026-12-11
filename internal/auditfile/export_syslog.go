@@ -137,7 +137,7 @@ type SyslogSink struct {
 
 	// conn belongs to the sender goroutine; Close touches it only after done.
 	conn net.Conn
-	// dial opens conn; net.DialTimeout, replaced only by tests.
+	// dial, when set, opens conn in place of net.DialTimeout. Tests only.
 	dial func(network, addr string, timeout time.Duration) (net.Conn, error)
 }
 
@@ -163,7 +163,7 @@ func NewSyslogSink(addr, app string) (*SyslogSink, error) {
 	}
 	host, _ := os.Hostname()
 	s := &SyslogSink{network: network, addr: addr, host: host, app: app,
-		ch: make(chan []byte, syslogQueue), done: make(chan struct{}), dial: net.DialTimeout}
+		ch: make(chan []byte, syslogQueue), done: make(chan struct{})}
 	go s.loop()
 	return s, nil
 }
@@ -236,7 +236,13 @@ func (s *SyslogSink) loop() {
 
 func (s *SyslogSink) send(msg []byte) error {
 	if s.conn == nil {
-		c, err := s.dial(s.network, s.addr, syslogDialTimeout)
+		var c net.Conn
+		var err error
+		if s.dial != nil {
+			c, err = s.dial(s.network, s.addr, syslogDialTimeout)
+		} else {
+			c, err = net.DialTimeout(s.network, s.addr, syslogDialTimeout)
+		}
 		if err != nil {
 			return err
 		}
