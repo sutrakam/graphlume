@@ -31,6 +31,9 @@ type snapshotState struct {
 	dir     string
 	last    time.Time
 	pending bool
+	// wmu is held for the whole of each write, so StopSnapshot returns only
+	// once no write into the directory it stops is under way.
+	wmu sync.Mutex
 }
 
 // SnapshotInto makes the set keep a snapshot in dir (the index directory).
@@ -49,6 +52,8 @@ func (m *ServeMetrics) FlushSnapshot() error {
 	if m == nil {
 		return nil
 	}
+	m.snap.wmu.Lock()
+	defer m.snap.wmu.Unlock()
 	m.snap.mu.Lock()
 	dir := m.snap.dir
 	m.snap.last = time.Now()
@@ -56,9 +61,34 @@ func (m *ServeMetrics) FlushSnapshot() error {
 	if dir == "" {
 		return nil
 	}
+	return m.writeSnapshot(dir)
+}
+
+func (m *ServeMetrics) writeSnapshot(dir string) error {
 	var buf bytes.Buffer
 	m.write(&buf)
 	return safefile.WriteAtomic(filepath.Join(dir, SnapshotFile), buf.Bytes(), 0o600)
+}
+
+// StopSnapshot ends the snapshots SnapshotInto(dir) started, when dir is
+// still where they go: it writes the last one, and nothing is written into
+// dir after it returns, not even a trailing flush already scheduled. A
+// process that stops watching or serving an index calls it, so the index
+// directory is not written to by a watcher or server that has ended.
+func (m *ServeMetrics) StopSnapshot(dir string) {
+	if m == nil || dir == "" {
+		return
+	}
+	m.snap.wmu.Lock()
+	defer m.snap.wmu.Unlock()
+	m.snap.mu.Lock()
+	if m.snap.dir != dir {
+		m.snap.mu.Unlock()
+		return
+	}
+	m.snap.dir = ""
+	m.snap.mu.Unlock()
+	_ = m.writeSnapshot(dir)
 }
 
 // snapshotSoon flushes at most once per snapshotEvery and schedules one

@@ -82,29 +82,37 @@ func TestWatchNeverReadsThroughASymlinkOutOfTheRoot(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- cmd.ExecuteContext(ctx) }()
 
-	deadline := time.Now().Add(60 * time.Second)
-	for !strings.Contains(out.String(), "Watching ") {
-		if time.Now().After(deadline) {
-			t.Fatalf("watch did not start within 60 s:\n%s", out.String())
+	// How long the watcher takes to start and to finish a pass depends only
+	// on how busy the machine is: its passes queue for the machine's
+	// background slots and the index lock, which every other test of the
+	// package running beside this one also takes. So the waits below have no
+	// budget of their own. They end at what they wait for, at the watcher
+	// stopping, or shortly before the test binary's own -timeout.
+	waitWatch := func(what string, ok func() bool) {
+		t.Helper()
+		deadline, bounded := t.Deadline()
+		for !ok() {
+			select {
+			case err := <-done:
+				t.Fatalf("watch stopped (%v) before %s:\n%s", err, what, out.String())
+			default:
+			}
+			if bounded && time.Until(deadline) < 15*time.Second {
+				t.Fatalf("%s before the test binary's -timeout:\n%s", what, out.String())
+			}
+			time.Sleep(25 * time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
+	waitWatch("watch did not start", func() bool { return strings.Contains(out.String(), "Watching ") })
 
 	// The link first, then a file whose arrival in the index proves a pass ran
 	// after the link existed: every pass compares the whole tree.
 	leakOutside(t, root)
 	writeFiles(t, root, map[string]string{"sentinel.go": "package svc\n\nfunc SentinelSaved() {}\n"})
-	deadline = time.Now().Add(60 * time.Second)
-	for {
+	waitWatch("a file saved while watching was not indexed", func() bool {
 		got, err := run(t, root, "symbol", "SentinelSaved")
-		if err == nil && strings.Contains(got, "SentinelSaved") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("a file saved while watching was not indexed within 60 s: %v\n%s", err, got)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return err == nil && strings.Contains(got, "SentinelSaved")
+	})
 	if got, _ := run(t, root, "symbol", "LeakedSecretFn"); strings.Contains(got, "leak.go") {
 		t.Errorf("watch indexed a definition outside the root through leak.go:\n%s", got)
 	}
