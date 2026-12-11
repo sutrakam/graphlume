@@ -2218,6 +2218,35 @@ function pathView({ from = '', to = '', from_path = '', to_path = '' } = {}) {
   return [...head, pending(ask('trace', args), 'the routes', (a) => answerBlock(a, { relationship: 'Hop', why: 'Where it sits' }))];
 }
 
+/* The changed side of the diff view: the changed symbols grouped by file,
+   each file opening the text the index stored for it (redacted when it was
+   indexed, never the working copy) so the code sits beside what it reaches. */
+function changedHunks(changed) {
+  const byFile = new Map();
+  for (const c of changed) {
+    const key = c.path || '(no file)';
+    if (!byFile.has(key)) byFile.set(key, []);
+    byFile.get(key).push(c);
+  }
+  const files = [...byFile].map(([path, syms]) => {
+    const body = h('div', { class: 'hunk-src' });
+    let loaded = false;
+    const box = h('details', { class: 'hunk-file', ontoggle: (e) => {
+      if (!e.target.open || loaded || path === '(no file)') return;
+      loaded = true;
+      body.append(sourcePanel(path, 0));
+    } },
+      h('summary', null, h('code', { text: path }), ` ${plural(syms.length, 'changed symbol')}`),
+      h('ul', { class: 'hunk-syms' }, ...syms.map((c) => h('li', null, h('code', { text: c.fqn || c.name }), h('span', { class: 'sub', text: ` ${c.why || ''}` })))),
+      body);
+    return box;
+  });
+  return h('section', { class: 'section diff-changed', role: 'region', 'aria-label': 'Changed hunks' },
+    h('h2', { text: 'What changed' }),
+    h('p', { class: 'sub', text: 'Each file opens its stored source, as the index holds it.' }),
+    ...(files.length ? files : [h('p', { class: 'sub', text: 'No indexed symbol changed in this range.' })]));
+}
+
 function prImpactView({ base = '', head = '' } = {}) {
   // A commit range, read from the index: what it changed, what depends on
   // that, and which tests reach it. Nothing here is drawn without an answer.
@@ -2234,6 +2263,12 @@ function prImpactView({ base = '', head = '' } = {}) {
     if (b) location.hash = `#/impact?base=${encodeURIComponent(b)}&head=${encodeURIComponent(hd)}`;
   } }, baseInput, headInput, h('button', { type: 'submit', class: 'top-action-btn', text: 'Analyse range' }));
 
+  // The worktree switch: end the range at what is edited and not yet committed.
+  const live = end === 'WORKTREE';
+  const worktree = h('input', { type: 'checkbox', id: 'impact-worktree', checked: live || undefined, onchange: (e) => {
+    const b = baseInput.value.trim() || start;
+    location.hash = `#/impact?base=${encodeURIComponent(b)}&head=${e.target.checked ? 'WORKTREE' : 'HEAD'}`;
+  } });
   const answer = ask('changes', { base: start, head: end });
   const card = (value, label, sub, tone) => h('div', { class: 'metric-card' },
     h('div', { class: `card-val ${tone}`, text: value }),
@@ -2244,6 +2279,7 @@ function prImpactView({ base = '', head = '' } = {}) {
     h('h1', { class: 'page-title', text: 'PR Blast Radius & Diff Impact' }),
     h('p', { class: 'lede', text: `What ${start}..${end} changed, the code that depends on it, and the tests that reach it, read from the index.` }),
     form,
+    h('label', { class: 'sub impact-worktree' }, worktree, ' Include edits not yet committed (head=WORKTREE)'),
     pending(answer, 'the impact of this range', (a) => {
       if (a.failed) return emptyState(a);
       const items = a.items || [];
@@ -2256,7 +2292,9 @@ function prImpactView({ base = '', head = '' } = {}) {
           card(String(count('reached')) + more, 'Code within reach', 'Depends on a changed symbol', 'val-accent'),
           card(String(count('test')) + more, 'Tests that reach it', 'Run these before merging', 'val-good'),
           card(risk ? `${risk[1]}/100` : '—', 'Highest risk', 'The maximum over the changed symbols, never a total', risk && Number(risk[1]) >= 60 ? 'val-caution' : 'val-ink')),
-        answerBlock(a, { relationship: 'Role', why: 'Why it is listed' }),
+        h('div', { class: 'diff-split' },
+          changedHunks(items.filter((i) => i.kind === 'changed')),
+          h('div', { class: 'diff-reach' }, answerBlock(a, { relationship: 'Role', why: 'Why it is listed' }))),
         h('section', { class: 'section' }, h('h2', { text: 'Put this on the pull request' }),
           h('p', { class: 'sub', text: 'The same analysis as a comment on the pull request, from CI.' }),
           copyable(`graphlume --json impact --base ${start} --head ${end} > impact.json && graphlume report pr --impact impact.json`)));
