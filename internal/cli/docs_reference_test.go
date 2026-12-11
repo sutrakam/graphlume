@@ -240,6 +240,10 @@ var defaultAllowed = map[string]string{
 	"serve --audit-log":              "empty flag; $GRAPHLUME_AUDIT_LOG applies",
 	"serve --profile":                "empty flag; mcp.profile, else minimal (config.DefaultProfile)",
 	"ui --port":                      "7777 unless $GRAPHLUME_UI_PORT is set; the row says both",
+	"resolve --workers":              "zero flag; $GRAPHLUME_GOTYPES_WORKERS applies, else the CPUs",
+	"handoff --client":               "empty flag; the brief is written for claude-code",
+	"affected --head":                "empty flag means HEAD, as for impact",
+	"deprecated --min-confidence":    "empty flag; callers of every tier count",
 }
 
 // docDefault pulls the default a flag-table row states: "(default 50)",
