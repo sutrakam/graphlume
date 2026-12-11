@@ -65,7 +65,7 @@ Exit codes are the point of the command:
   0  pass       every question asked, nothing found
   0  advisory   findings exist, all of them leads
   1  fail       at least one fact
-  2  unverified there was nothing to check against
+  3  unverified there was nothing to check against
 
 'unverified' is deliberately not 'pass'. "We looked and found nothing" and
 "there was nothing to look at" must not render the same, or the gate stops

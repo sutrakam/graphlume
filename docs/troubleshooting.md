@@ -1064,10 +1064,12 @@ the fix is described. A check that is `ok` needs nothing.
 | `os policy` | `/etc/graphlume/policy.json` is present but not accepted | Fix the policy file |
 | `index` | No index exists, or it is unreadable | `graphlume init`, then `graphlume index` |
 | `index location` | The index is on a network file system | Move it to local storage |
+| `set-aside index` | Copies of an older index set aside during a rebuild remain beside it | Informational; they are deleted after 7 days, or delete them sooner if not needed |
 | `sqlite` | The bundled SQLite cannot be opened | Reinstall the binary |
 | `fts5` | The SQLite build lacks full-text search | Reinstall the binary |
 | `schema objects` | Expected tables or indexes are missing | `graphlume index --full` |
 | `storage` | Free pages take a large share of the database | `graphlume doctor --vacuum` |
+| `disk` | The volume holding the index has less free space than the index's own size (warn), or too little for writers to continue (fail) | Free space on that volume; a paused watcher resumes by itself |
 | `vacuum` | Reclaiming free space failed | Check disk space and permissions, then run `graphlume doctor --vacuum` again |
 | `fts optimize` | Optimizing the search index failed | Run `graphlume index --full` |
 | `size limit` | Files over `index.max_file_bytes` are not in the index | See [Files are missing from the index](#files-are-missing-from-the-index) |
@@ -1080,6 +1082,7 @@ the fix is described. A check that is `ok` needs nothing.
 | `staged files` | Files an interrupted compiler pass wrote are still in the repository | Remove the files it names, then run `graphlume index` |
 | `shipped toolchains` | A toolchain file in the full edition is missing or the wrong size | Reinstall the full edition |
 | `offline proof` | This machine cannot index with full compiler proof offline | Install the missing indexer or pack; `doctor` lists them |
+| `compiler proof` | GraphLume has no pinned compiler indexer to download for a language on this platform | Informational; install that indexer yourself for compiler proof |
 | `network trust` | A proxy or certificate blocks downloads | See [Downloads fail with a certificate error](#downloads-fail-with-a-certificate-error-behind-a-proxy) |
 | `audit redaction` | The audit log's redaction did not run as expected | Report it with `graphlume doctor --bundle` |
 | `cache plugins` | Cache-warming plugins are enabled and send requests | Disable them if you do not want the requests |
@@ -1088,6 +1091,7 @@ the fix is described. A check that is `ok` needs nothing.
 | `guidance` | The agent's memory file has no rule for GraphLume | `graphlume init --all` writes the rule |
 | `tool list` | The MCP tool list changes between runs | See [The client shows only some GraphLume tools](#the-client-shows-only-some-graphlume-tools-tool-cap) |
 | `mcp tools` | The profile exposes more tools than the client loads | See the tool cap entry in [Agents and MCP](#agents-and-mcp) |
+| `tool limit` | The profile exposes more tools than an installed client accepts | Set `mcp.profile: standard` in `.graphlume.yml`, or run `graphlume install --profile standard` |
 | `MCP registration` | `.mcp.json` is missing or unreadable | See [The agent has no GraphLume tools](#the-agent-has-no-graphlume-tools) |
 | `stale MCP entries` | A registration names a missing binary | See [binary not found](#the-client-reports-the-graphlume-server-as-failed-to-start-binary-not-found) |
 | `mcp registration` | The agent's MCP entry is missing or unreadable | `graphlume init --all` |

@@ -1,0 +1,55 @@
+# Azure Pipelines recipe for GraphLume. See docs/guides/ci/azure.md.
+trigger: none
+pr:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  GRAPHLUME_VERSION: v1.1.0
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+  - script: |
+      set -e
+      # The installer always checks the release's SHA-256 before installing.
+      curl -fsSL "https://raw.githubusercontent.com/sutrakam/graphlume/${GRAPHLUME_VERSION}/install.sh" \
+        | sh -s -- --dir "$HOME/.local/bin" --version "$GRAPHLUME_VERSION" --no-modify-path
+      echo "##vso[task.prependpath]$HOME/.local/bin"
+    displayName: Install GraphLume
+  - task: Cache@2
+    displayName: Cache the GraphLume index
+    inputs:
+      key: 'graphlume | "$(Agent.OS)" | "$(System.PullRequest.TargetBranch)"'
+      restoreKeys: |
+        graphlume | "$(Agent.OS)"
+      path: $(Build.SourcesDirectory)/.graphlume
+  - script: |
+      set -e
+      # Reports go to an untracked directory that verify must not count as
+      # part of the change.
+      mkdir -p graphlume-out
+      echo "graphlume-out/" >> "$(git rev-parse --git-path info/exclude)"
+      graphlume init
+      graphlume index
+    displayName: Index repository
+  - script: |
+      # verify exits 1 on a fact and 3 when nothing was verified; its report
+      # is still written, so the verdict below is always computed.
+      rc=0
+      graphlume --json verify --base origin/main > graphlume-out/verify.json || rc=$?
+      grep -q '"disposition"' graphlume-out/verify.json || rm -f graphlume-out/verify.json
+      set -- --base origin/main --out graphlume-out/pr-impact.md
+      if [ -f graphlume-out/verify.json ]; then
+        set -- "$@" --verify graphlume-out/verify.json
+      fi
+      gate=0
+      graphlume pr-impact "$@" || gate=$?
+      if [ "$gate" -ne 0 ]; then exit "$gate"; fi
+      exit "$rc"
+    displayName: Verify and PR impact gate
+  - publish: graphlume-out
+    artifact: graphlume
+    condition: always()

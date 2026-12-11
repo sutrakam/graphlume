@@ -450,6 +450,8 @@ jobs:
 
 All inputs and outputs are in [`action.yml`](action.yml).
 
+For GitLab CI, Jenkins and Azure Pipelines, see the recipes in [GitLab CI](docs/guides/ci/gitlab.md), [Jenkins](docs/guides/ci/jenkins.md) and [Azure Pipelines](docs/guides/ci/azure.md).
+
 ## Why the answers can be trusted
 
 | | |
