@@ -240,7 +240,7 @@ func TestImpactSummaryKeysArePinned(t *testing.T) {
 		return strings.Join(k, " ")
 	}
 	const wantTop = "base_rev changed_files completeness detail_hint files format head_rev impacted impacted_total impacted_truncated " +
-		"revision_matches_range risk seeds_found seeds_limit seeds_next_offset seeds_offset seeds_shown seeds_total seeds_truncated " +
+		"revision_matches_range risk schema_version seeds_found seeds_limit seeds_next_offset seeds_offset seeds_shown seeds_total seeds_truncated " +
 		"seeds_unreached truncated unknown"
 	if got := keys(doc); got != wantTop {
 		t.Errorf("top-level keys:\n got %s\nwant %s", got, wantTop)

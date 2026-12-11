@@ -968,6 +968,13 @@ func TestEveryAgentToolHasACommand(t *testing.T) {
 		"scope":      "scope",
 		"stacktrace": "trace-lookup",
 		"dependency": "deps",
+		// compress_diff is the new name of the diff tool above.
+		"compress_diff": "minimize-diff",
+		"deprecated":    "deprecated",
+		// preview_edit has no command of its own: it is the single-file
+		// form of patch, analysing content that is not on disk. It is
+		// reached as `graphlume tool call preview_edit`.
+		"preview_edit": "tool",
 	}
 	root := NewRoot()
 	commands := map[string]bool{}
