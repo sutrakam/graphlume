@@ -239,10 +239,16 @@ func TestInfraReportsEveryFormat(t *testing.T) {
 		}
 	}
 
-	// A CI workflow is YAML and is not a deployment manifest. Reporting one
-	// would make every repository look like it deploys something.
-	if strings.Contains(out, "workflows/ci.yml") {
-		t.Errorf("a CI workflow was reported as a manifest:\n%s", out)
+	// A CI workflow under .github/workflows is read for what it builds,
+	// applies and triggers, and is reported under its own format, never as a
+	// Kubernetes or compose manifest.
+	if !strings.Contains(out, ".github/workflows/ci.yml  [workflow]") {
+		t.Errorf("the CI workflow is not reported as a workflow:\n%s", out)
+	}
+	for _, wrong := range []string{"ci.yml  [kubernetes]", "ci.yml  [compose]", "ci.yml  [helm]"} {
+		if strings.Contains(out, wrong) {
+			t.Errorf("a CI workflow was reported as a deployment manifest (%s):\n%s", wrong, out)
+		}
 	}
 }
 
