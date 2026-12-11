@@ -56,7 +56,7 @@ func newPolicyCheckCmd(g *Global) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "check",
-		Short: "Evaluate every configured policy rule; exit 2 when an error-severity rule is violated",
+		Short: "Evaluate every configured policy rule; exit 1 when an error-severity rule is violated",
 		Long: `Evaluates the rules in the policy: block of .graphlume.yml against the change
 between --base and --head and the committed index, and prints each violation
 with its evidence (file:line where the index has one, and the confidence).
