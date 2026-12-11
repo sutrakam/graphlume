@@ -17,7 +17,7 @@ import (
 
 // Stable symbol ids across an incremental update (engine v2): a changed
 // file's definitions stay on their rows, so edges from files that did not
-// change stay too. See docs/design/stable-symbol-ids.md.
+// change stay too.
 
 var stableTree = map[string]string{
 	"go.mod": "module example.com/p\n\ngo 1.22\n",

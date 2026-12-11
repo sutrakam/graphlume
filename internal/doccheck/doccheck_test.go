@@ -107,7 +107,7 @@ var deliberate = map[string]bool{
 // skipped reports whether a document is history rather than reference: plans
 // and audits describe commands that were proposed, and may name ones never built.
 func skipped(p string) bool {
-	for _, h := range []string{"docs/plans/", "docs/superpowers/", "docs/rfc-review/", "-audit-", "-strategy-", "gap-analysis", "docs/design/"} {
+	for _, h := range []string{"docs/plans/", "docs/superpowers/", "docs/rfc-review/", "-audit-", "-strategy-", "gap-analysis", "docs/design/"} { // publish: private path
 		if strings.Contains(p, h) {
 			return true
 		}
