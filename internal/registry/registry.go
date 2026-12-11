@@ -62,6 +62,10 @@ var ErrNotFound = errors.New("registry: not found")
 type Registry struct {
 	db *store.DB
 
+	// fps caches committed runs' fingerprints by their write position; see
+	// CatalogueFingerprint.
+	fps fingerprintCache
+
 	// now is injectable so tests can control started/finished timestamps.
 	// Timestamps deliberately never feed the digest — see digest.go — but they
 	// do drive abandoned-run reporting.

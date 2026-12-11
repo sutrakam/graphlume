@@ -131,7 +131,48 @@ func loadCatalogue(ctx context.Context, reg Registry, runID int64) (*catalogue, 
 	if err != nil {
 		return nil, err
 	}
+	return buildCatalogue(ctx, reg, runID, files, symbols)
+}
 
+// patchCatalogue builds the catalogue of runID from base, the catalogue of
+// an earlier state of the run, and the rows of the changed files read again:
+// every other file and its symbols are taken from base. The result is what
+// loadCatalogue builds from the run as it is now, because both build from
+// the same rows with buildCatalogue, whose output does not depend on the
+// order of its input; only the reading of the unchanged files is saved.
+func patchCatalogue(ctx context.Context, reg Registry, pr patchSource, base *catalogue, runID int64, changed []int64) (*catalogue, error) {
+	drop := make(map[int64]bool, len(changed))
+	for _, id := range changed {
+		drop[id] = true
+	}
+	fresh, err := pr.FilesByIDs(ctx, runID, changed)
+	if err != nil {
+		return nil, err
+	}
+	freshSyms, err := pr.SymbolsInFiles(ctx, runID, changed)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]model.File, 0, len(base.files)+len(fresh))
+	for id, f := range base.files {
+		if !drop[id] {
+			files = append(files, f)
+		}
+	}
+	files = append(files, fresh...)
+	symbols := make([]model.Symbol, 0, len(base.order)+len(freshSyms))
+	for _, id := range base.order {
+		if s := base.symbols[id]; !drop[s.FileID] {
+			symbols = append(symbols, s)
+		}
+	}
+	symbols = append(symbols, freshSyms...)
+	return buildCatalogue(ctx, reg, runID, files, symbols)
+}
+
+// buildCatalogue builds the catalogue of runID from its files and symbols,
+// in any order.
+func buildCatalogue(ctx context.Context, reg Registry, runID int64, files []model.File, symbols []model.Symbol) (*catalogue, error) {
 	c := &catalogue{
 		files:          make(map[int64]model.File, len(files)),
 		symbols:        make(map[int64]model.Symbol, len(symbols)),

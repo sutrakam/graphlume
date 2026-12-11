@@ -188,28 +188,11 @@ func (r *Registry) Symbols(ctx context.Context, runID int64) ([]model.Symbol, er
 	if err != nil {
 		return nil, fmt.Errorf("registry: list symbols: %w", err)
 	}
-	defer rows.Close()
-
-	var out []model.Symbol
-	for rows.Next() {
-		var s model.Symbol
-		var kind, conf, src string
-		var exported, params, flags int
-		if err := rows.Scan(&s.ID, &s.FileID, &kind, &s.Name, &s.FQN,
-			&s.Range.Start.Line, &s.Range.Start.Col, &s.Range.End.Line, &s.Range.End.Col,
-			&s.Signature, &s.Doc, &exported, &conf, &src, &params, &flags); err != nil {
-			return nil, fmt.Errorf("registry: list symbols: scan: %w", err)
-		}
-		s.Deprecated = flags&model.SymbolFlagDeprecated != 0
-		// The stored value is the Arity encoding itself (zero = unknown).
-		s.ParamCount = model.Arity(params)
-		s.Kind = model.EntityKind(kind)
-		s.Confidence = model.Confidence(conf)
-		s.Source = model.SourceType(src)
-		s.Exported = exported == 1
-		out = append(out, s)
+	out, err := scanSymbolRows(rows, nil)
+	if err != nil {
+		return nil, fmt.Errorf("registry: list symbols: %w", err)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // SymbolDoc returns the doc comment of one symbol, "" when it has none or no

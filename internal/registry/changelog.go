@@ -56,3 +56,47 @@ func (r *Registry) ChangedFilesSince(ctx context.Context, runID, since int64) (f
 	}
 	return files, true, nil
 }
+
+// ChangedVectorFilesSince returns the files whose vectors were written in
+// runID after its vector write count stood at since (Fingerprint.
+// VectorWrites): those graph_vector_change (migration 0044) holds at a
+// later count. ok is false when that is not known: since is past the
+// count, or more than MaxPatchFiles files changed. Vectors deleted with
+// their symbols, and deleted files, are named by ChangedFilesSince.
+func (r *Registry) ChangedVectorFilesSince(ctx context.Context, runID, since int64) (files []int64, ok bool, err error) {
+	tx, end, err := r.db.ReadTx(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("registry: changed vector files: begin: %w", err)
+	}
+	defer end()
+
+	var count int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT vector_writes FROM graph_change_count WHERE index_run_id = ?), 0)`, runID).Scan(&count); err != nil {
+		return nil, false, fmt.Errorf("registry: changed vector files: run %d: %w", runID, err)
+	}
+	if since > count {
+		return nil, false, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT file_id FROM graph_vector_change
+		 WHERE index_run_id = ? AND writes > ? ORDER BY file_id LIMIT ?`, runID, since, MaxPatchFiles+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("registry: changed vector files: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, false, fmt.Errorf("registry: changed vector files: scan: %w", err)
+		}
+		if len(files) >= MaxPatchFiles {
+			return nil, false, nil
+		}
+		files = append(files, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("registry: changed vector files: %w", err)
+	}
+	return files, true, nil
+}

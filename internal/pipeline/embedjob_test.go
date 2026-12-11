@@ -162,3 +162,33 @@ func TestEmbeddingJobStopsWhenItMayNotGoOn(t *testing.T) {
 		t.Error("a stopped job recorded its run")
 	}
 }
+
+// TestEmbeddingJobMovesOnlyTheVectorCount: each step that commits vectors
+// moves the run's vector write count, so the semantic matrix builds its
+// next generation with them, and leaves the mutation sequence and the graph
+// write count alone, so the views that read no vectors (the CSR, the
+// catalogue, the symbol index) are not sent to read the run again.
+func TestEmbeddingJobMovesOnlyTheVectorCount(t *testing.T) {
+	ctx := context.Background()
+	reg, _, run := seedSymbols(t, paymentSymbols())
+	before, err := reg.CatalogueFingerprint(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), semantic.JobFile)
+	if _, err := RunEmbedJob(ctx, reg, EmbedOptions{Model: tinyModel(t), ModelSHA256: "sha-tiny"}, path, EmbedJobConfig{Batch: 2}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := reg.CatalogueFingerprint(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.MutationSeq != before.MutationSeq || after.Writes != before.Writes {
+		t.Errorf("committing vectors moved the graph position: seq %d->%d, writes %d->%d",
+			before.MutationSeq, after.MutationSeq, before.Writes, after.Writes)
+	}
+	if after.VectorWrites <= before.VectorWrites {
+		t.Errorf("vector write count %d after the job, was %d: committing vectors did not move it",
+			after.VectorWrites, before.VectorWrites)
+	}
+}

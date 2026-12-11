@@ -212,3 +212,64 @@ func TestReadersNeverBlockedByRebuild(t *testing.T) {
 		t.Fatalf("a reader after the swap got %+v, %v, want N+1", g, err)
 	}
 }
+
+// baseSource names the changes from the base value instead of its sequence.
+type baseSource struct {
+	fakeSource
+	asked [][]int64
+}
+
+func (b *baseSource) ChangedSince(_ context.Context, base []int64, _ int64) ([]int64, bool, error) {
+	b.asked = append(b.asked, base)
+	return []int64{42}, true, nil
+}
+
+// TestStoreAsksABaseChangerWithTheBaseValue: a Source that names its
+// changes from the published value is asked with it, and Changed is not.
+func TestStoreAsksABaseChangerWithTheBaseValue(t *testing.T) {
+	ctx := context.Background()
+	src := &baseSource{}
+	s := New[[]int64](src)
+	if _, err := s.At(ctx, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	g, err := s.At(ctx, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !g.Patched || len(src.asked) != 1 || len(src.asked[0]) != 1 || src.asked[0][0] != -1 {
+		t.Fatalf("patched %v, asked with %v; want a patch asked with the base value [-1]", g.Patched, src.asked)
+	}
+	if got := g.Value; len(got) != 2 || got[1] != 42 {
+		t.Fatalf("value %v, want the base patched with file 42", got)
+	}
+}
+
+// TestAtDetachedOutlivesItsCaller: a caller that gives up returns at once,
+// and the build it started is still published.
+func TestAtDetachedOutlivesItsCaller(t *testing.T) {
+	src := &fakeSource{changed: map[int64][]int64{1: {7}}, gate: make(chan struct{}), started: make(chan struct{}, 1)}
+	s := New[[]int64](src)
+	if _, err := s.At(context.Background(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.AtDetached(ctx, 1, 2)
+		done <- err
+	}()
+	<-src.started
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a cancelled caller was not let go")
+	}
+	close(src.gate)
+	deadline := time.Now().Add(5 * time.Second)
+	for s.Current().Seq != 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("the detached build was abandoned with its caller")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

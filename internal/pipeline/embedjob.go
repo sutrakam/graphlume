@@ -257,5 +257,9 @@ func writeStep(ctx context.Context, reg *registry.Registry, runID int64, o Embed
 	if err := tx.Commit(); err != nil {
 		return 0, 0, err
 	}
+	// No MarkMutated: the vector writes moved the run's vector write count
+	// (migration 0044), which keys the semantic matrix alone; moving
+	// mutation_seq would send the CSR, the catalogue and the symbol index
+	// to read again files whose rows did not change.
 	return eligible - (len(missing) - written), eligible, nil
 }

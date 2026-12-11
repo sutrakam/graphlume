@@ -140,12 +140,15 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		return EmbedStats{}, err
 	}
 	defer tx.Rollback()
-	return embedPass(ctx, tx, runID, o, false, func(s registry.EmbeddingSource, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
+	st, err := embedPass(ctx, tx, runID, o, false, func(s registry.EmbeddingSource, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
 		if p, ok := planned[s.SymbolID]; ok && p.sum == sum {
 			return p.e
 		}
 		return embedOne(o.Model, s.SymbolID, text, sum)
 	})
+	// No MarkMutated: the vector writes moved the run's vector write count
+	// (migration 0044), which keys the semantic matrix alone.
+	return st, err
 }
 
 // plannedVector is a vector computed before the write lock, with the hash of
