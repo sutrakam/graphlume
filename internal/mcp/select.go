@@ -141,6 +141,13 @@ type symbolQuery struct {
 	// selector in the example call.
 	Rest string
 
+	// Write marks a query that selects a definition to change. A server
+	// narrowed to paths (Deps.PathScope) then sees only the definitions in
+	// those paths: one outside them answers as a name the index does not
+	// hold, before anything is read or written, and is never listed among
+	// candidates.
+	Write bool
+
 	// narrowed is set by selectSymbol: the selectors that were applied and
 	// still left several definitions.
 	narrowed string
@@ -245,6 +252,26 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 		}
 		qualified = total > 0
 	}
+	// scoped narrows a candidate list to the paths a write may touch.
+	scoped := func(list []registry.SymbolCandidate) []registry.SymbolCandidate { return list }
+	if q.Write && len(s.deps.PathScope) > 0 {
+		scope := s.deps.PathScope
+		scoped = func(list []registry.SymbolCandidate) []registry.SymbolCandidate {
+			return keepIn(scope, list, func(c registry.SymbolCandidate) string { return c.FilePath })
+		}
+		kept := scoped(all)
+		if total <= len(all) {
+			total = len(kept)
+		} else {
+			// Rows past the read ones may be in scope; a path selector
+			// reaches them through the store below.
+			total -= len(all) - len(kept)
+		}
+		all = kept
+		if len(all) == 0 && (wantPath == "" || qualified) {
+			total = 0
+		}
+	}
 	if total == 0 {
 		sc, r, _ := s.missingSymbol(ctx, req, runID, status, name)
 		return selection{}, sc, r
@@ -270,7 +297,7 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 				sc, r, _ := failFrom(ierr, "symbol lookup failed: %v", ierr)
 				return selection{}, sc, r
 			}
-			cands = in
+			cands = scoped(in)
 		}
 		cands = matchPath(cands, wantPath)
 		if len(cands) == 0 {
@@ -320,6 +347,10 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 	}
 	if len(how) == 0 {
 		how = []string{"because it is the only one"}
+	}
+	if len(scoped(cands)) == 0 {
+		sc, r, _ := s.missingSymbol(ctx, req, runID, status, name)
+		return selection{}, sc, r
 	}
 	return selection{
 		RunID: runID, Status: status, Target: cands[0],
