@@ -17,6 +17,11 @@ import (
 )
 
 // hubRepo is a directory named name holding a committed (empty) index.
+// The tests that run `ui` take their own HOME (isolateHome) and so run
+// serially. A hub, and every `ui` subcommand that lists projects, opens the
+// index of each project the registry under HOME names; the parallel tests
+// share one HOME, so a hub there opened other tests' indexes (setup's, the
+// tool-call tests') while their temporary directories were being removed.
 func hubRepo(t *testing.T, name string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), name)
@@ -60,7 +65,7 @@ func attachedIDs(t *testing.T) *multirepo.HubState {
 // A second `ui`, in another repository, joins the running hub instead of
 // failing on the port, and that repository is served through it.
 func TestUIJoinsARunningHub(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	a, b := hubRepo(t, "hub-join-a"), hubRepo(t, "hub-join-b")
 
 	ctx, cancel := stdctx.WithCancel(stdctx.Background())
@@ -109,7 +114,7 @@ func TestUIJoinsARunningHub(t *testing.T) {
 }
 
 func TestUIPrintURLNamesTheProjectPath(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := hubRepo(t, "hub-print")
 	id := registered(t, dir, "hub-print")
 	out, err := runUICommand(t, dir, "--port", "7788", "--print-url")
@@ -123,7 +128,7 @@ func TestUIPrintURLNamesTheProjectPath(t *testing.T) {
 }
 
 func TestUIProjectsAttachDetach(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	repo := hubRepo(t, "hub-attach")
 	id := registered(t, repo, "hub-attach")
 	elsewhere := t.TempDir()
@@ -172,7 +177,7 @@ func TestUIProjectsAttachDetach(t *testing.T) {
 }
 
 func TestUIAttachRefusesAnUnindexedProject(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := filepath.Join(t.TempDir(), "hub-unindexed")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
@@ -190,7 +195,7 @@ func TestUIAttachRefusesAnUnindexedProject(t *testing.T) {
 // A name is repository content: two projects may share it, and then the
 // command lists their IDs instead of picking one.
 func TestUIAttachAmbiguousNameListsIDs(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	a := registered(t, hubRepo(t, "hub-amb-1"), "hub-shared-name")
 	b := registered(t, hubRepo(t, "hub-amb-2"), "hub-shared-name")
 	_, err := runUICommand(t, t.TempDir(), "attach", "hub-shared-name")
@@ -202,7 +207,7 @@ func TestUIAttachAmbiguousNameListsIDs(t *testing.T) {
 // Without a terminal, attach with no argument lists and fails instead of
 // waiting for input that cannot come.
 func TestUIAttachWithoutArgumentOrTerminalFails(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	registered(t, hubRepo(t, "hub-noarg"), "hub-noarg")
 	out, err := runUICommand(t, t.TempDir(), "attach")
 	if err == nil {

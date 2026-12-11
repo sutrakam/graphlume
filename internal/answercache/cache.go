@@ -153,6 +153,11 @@ type answerCache struct {
 	askedAt     map[warmCall]time.Time // when a person last asked each remembered call
 	rewarm      bool
 	warmBusy    bool
+	// bg counts the goroutines the cache started: the warm-up and revision
+	// watcher, and each answer computed in the background. closing, once set
+	// by Wait, makes the cache start no more of them.
+	bg      sync.WaitGroup
+	closing bool
 
 	// quiet is how long the revision must stay unchanged before the cache is
 	// warmed again; recentWindow is how recently a call must have been asked
@@ -193,7 +198,7 @@ func newAnswerCache(api http.Handler, revision func(context.Context) string) *an
 // answered from the cache; every other path goes to api unchanged.
 // The same rule applies: api must not authorise per caller. life bounds the
 // warm-up, the revision watcher and every answer computed for the cache; end
-// it before closing what api reads. opening is what the server's own page asks
+// it, and Wait for the handler, before closing what api reads. opening is what the server's own page asks
 // when it opens, as {tool, JSON arguments}: the warm-up asks those. A nil revision returns api as it is.
 func Cached(life context.Context, api http.Handler, revision func(context.Context) string, before func(context.Context), opening [][2]string) http.Handler {
 	if revision == nil {
@@ -207,6 +212,22 @@ func Cached(life context.Context, api http.Handler, revision func(context.Contex
 	}
 	c.startWarm(life, before, nil)
 	return c
+}
+
+// Wait returns once every goroutine Cached started for h has ended: the
+// warm-up, the revision watcher and the answers computed in the background,
+// each of which calls the API and so reads the index. End the life given to
+// Cached first, then Wait, then close what the API reads: an answer still
+// being computed after its server closed would open the index again, after
+// the caller believed it was done with it. A handler Cached did not wrap
+// (a nil revision) has nothing to wait for.
+func Wait(h http.Handler) {
+	if c, ok := h.(*answerCache); ok {
+		c.mu.Lock()
+		c.closing = true
+		c.mu.Unlock()
+		c.bg.Wait()
+	}
 }
 
 // canonicalArgs re-encodes a JSON object with sorted keys, so two calls that
@@ -394,6 +415,11 @@ func (c *answerCache) computeBrief(ctx context.Context, key string, call warmCal
 func (c *answerCache) answer(ctx context.Context, rev string, call warmCall, host string, fresh bool) (*cachedAnswer, string) {
 	key := anonymous + "\x00" + call.Tool + "\x00" + call.Args
 	c.mu.Lock()
+	if c.closing {
+		// Wait has begun: nothing more runs in the background.
+		c.mu.Unlock()
+		return c.compute(ctx, call, host), "bypass"
+	}
 	if rev != c.rev {
 		// The revision moved between reading it and getting here; answer
 		// this call without the cache rather than mix revisions.
@@ -413,7 +439,11 @@ func (c *answerCache) answer(ctx context.Context, rev string, call warmCall, hos
 		// waiting on this key, and the first one hanging up must not cancel
 		// the answer the others are waiting for. fill bounds itself with
 		// computeTimeout.
-		go c.fill(rev, key, call, host, f) //nolint:gosec // G118: see above
+		c.bg.Add(1)
+		go func() { //nolint:gosec // G118: see above
+			defer c.bg.Done()
+			c.fill(rev, key, call, host, f)
+		}()
 	}
 	c.mu.Unlock()
 	select {

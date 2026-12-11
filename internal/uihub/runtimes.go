@@ -81,7 +81,17 @@ type Runtimes struct {
 	// runtimes still serving a request (closed at their last release).
 	held map[string]int
 	busy map[string]int
+	// pending counts the builds in flight and the retired runtimes still
+	// serving a request: each is closed later by whoever holds it, and
+	// Close waits for them (see closeWait).
+	pending sync.WaitGroup
 }
+
+// closeWait bounds how long Close waits for builds in flight and for
+// runtimes still serving a request to close. The hub's server has already
+// shut down by then, so they are ending; the bound only keeps a request that
+// hangs from holding the process open.
+var closeWait = 10 * time.Second
 
 // NewRuntimes returns an empty cache whose builds run under base.
 func NewRuntimes(base context.Context, b Builder, cfg Config) *Runtimes {
@@ -142,6 +152,7 @@ func (r *Runtimes) Acquire(ctx context.Context, p Project, dbPath string) (http.
 		}
 		f := &flight{done: make(chan struct{})}
 		r.flights[p.ID] = f
+		r.pending.Add(1) // done once the build is closed or handed over
 		r.mu.Unlock()
 		closeAll(stale)
 
@@ -158,6 +169,7 @@ func (r *Runtimes) Acquire(ctx context.Context, p Project, dbPath string) (http.
 			f.err = err
 			close(f.done)
 			r.mu.Unlock()
+			r.pending.Done()
 			return nil, nil, err
 		}
 		if r.closed {
@@ -166,6 +178,7 @@ func (r *Runtimes) Acquire(ctx context.Context, p Project, dbPath string) (http.
 			if closeFn != nil {
 				closeFn()
 			}
+			r.pending.Done()
 			return nil, nil, ErrClosed
 		}
 		e := &projectRuntime{id: p.ID, h: h, close: closeFn, refs: 1, lastUsed: r.cfg.Now(), dbPath: dbPath, file: fi}
@@ -174,8 +187,10 @@ func (r *Runtimes) Acquire(ctx context.Context, p Project, dbPath string) (http.
 			// is closed at its release.
 			e.retired = true
 			r.busy[p.ID]++
+			r.pending.Add(1) // done at its last release
 			close(f.done)
 			r.mu.Unlock()
+			r.pending.Done()
 			return e.h, r.releaser(e), nil
 		}
 		e.elem = r.lru.PushFront(e)
@@ -183,6 +198,7 @@ func (r *Runtimes) Acquire(ctx context.Context, p Project, dbPath string) (http.
 		victims := r.trimLocked()
 		close(f.done)
 		r.mu.Unlock()
+		r.pending.Done()
 		closeAll(victims)
 		return e.h, r.releaser(e), nil
 	}
@@ -196,9 +212,11 @@ func (r *Runtimes) releaser(e *projectRuntime) func() {
 			e.refs--
 			e.lastUsed = r.cfg.Now()
 			var victims []*projectRuntime
+			last := false
 			if e.retired {
 				if e.refs == 0 {
 					victims = []*projectRuntime{e}
+					last = true
 					if r.busy[e.id]--; r.busy[e.id] <= 0 {
 						delete(r.busy, e.id)
 					}
@@ -208,6 +226,9 @@ func (r *Runtimes) releaser(e *projectRuntime) func() {
 			}
 			r.mu.Unlock()
 			closeAll(victims)
+			if last {
+				r.pending.Done()
+			}
 		})
 	}
 }
@@ -225,6 +246,7 @@ func (r *Runtimes) retireLocked(e *projectRuntime) []*projectRuntime {
 		return []*projectRuntime{e}
 	}
 	r.busy[e.id]++
+	r.pending.Add(1) // done at its last release
 	return nil
 }
 
@@ -351,7 +373,11 @@ func (r *Runtimes) Open(id string) bool {
 // Max is how many runtimes stay open.
 func (r *Runtimes) Max() int { return r.cfg.Max }
 
-// Close retires every runtime; ones still serving close at their last release.
+// Close retires every runtime; ones still serving close at their last
+// release. It returns once they and every build in flight are closed, or
+// after closeWait: a runtime reads and writes its project's index directory
+// (the metrics snapshot, the answer cache's warm-up), and the caller is done
+// with those directories once Close returns.
 func (r *Runtimes) Close() {
 	r.mu.Lock()
 	r.closed = true
@@ -361,6 +387,17 @@ func (r *Runtimes) Close() {
 	}
 	r.mu.Unlock()
 	closeAll(victims)
+	done := make(chan struct{})
+	go func() {
+		r.pending.Wait()
+		close(done)
+	}()
+	t := time.NewTimer(closeWait)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	}
 }
 
 func replacedOnDisk(e *projectRuntime) bool {

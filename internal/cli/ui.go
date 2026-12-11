@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -281,21 +282,40 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	defer endServe()
 	activity := newHubActivity()
 	idleExit := g.Config().UIIdleExitDuration()
-	go activity.WatchIdle(serveCtx, idleExit, time.Minute, func() {
-		g.Log().Info("the portal hub is idle; exiting", "idle_exit", idleExit.String())
-		endServe()
-		stopHub()
-	})
+	// bg holds the hub's own goroutines. They open projects' indexes (the
+	// catalog refresh reads each one, the first Acquire builds a runtime),
+	// so the hub ends them, and then closes the runtimes, before it returns:
+	// nothing writes into an index directory after the hub has stopped.
+	var bg sync.WaitGroup
+	goBG := func(f func()) {
+		bg.Add(1)
+		go func() {
+			defer bg.Done()
+			f()
+		}()
+	}
 	rts := uihub.NewRuntimes(hubCtx, portalRuntime(g), uihub.DefaultConfig())
 	defer rts.Close()
+	defer func() {
+		endServe()
+		stopHub()
+		bg.Wait()
+	}()
+	goBG(func() {
+		activity.WatchIdle(serveCtx, idleExit, time.Minute, func() {
+			g.Log().Info("the portal hub is idle; exiting", "idle_exit", idleExit.String())
+			endServe()
+			stopHub()
+		})
+	})
 	revs := newHubRevisions(cat)
 	live := uihub.NewLive(cat, func(id string) {
 		rts.Retire(id)
 		revs.Forget(id)
 	})
 	live.Refresh()
-	go rts.Run(hubCtx)
-	go func() {
+	goBG(func() { rts.Run(hubCtx) })
+	goBG(func() {
 		t := time.NewTicker(hubRefreshEvery)
 		defer t.Stop()
 		for {
@@ -306,14 +326,14 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 				live.Refresh()
 			}
 		}
-	}()
+	})
 	// Open the project this hub was started for now, so its first page finds
 	// the answer cache already warming rather than starting it.
-	go func() {
+	goBG(func() {
 		if _, release, err := rts.Acquire(hubCtx, proj, g.DBPath()); err == nil {
 			release()
 		}
-	}()
+	})
 	// The hub audits its tool calls at its own door, one log for every
 	// project it serves (GRAPHLUME_AUDIT_LOG, as for serve); the projects'
 	// servers keep none of their own, so a call is not recorded twice.

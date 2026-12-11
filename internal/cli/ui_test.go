@@ -110,7 +110,7 @@ func TestUIDisplayURLRewritesWildcardBinds(t *testing.T) {
 }
 
 func TestUIPrintURLUsesLoopbackByDefault(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	out, err := runUICommand(t, dir, "--print-url")
 	if err != nil {
@@ -127,14 +127,14 @@ func TestUIPrintURLUsesLoopbackByDefault(t *testing.T) {
 // --print-url names only a URL the portal would serve on: a host it refuses
 // to bind is refused here too.
 func TestUIPrintURLRefusesANonLoopbackHost(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	if out, err := runUICommand(t, t.TempDir(), "--host", "0.0.0.0", "--print-url"); err == nil {
 		t.Fatalf("ui --host 0.0.0.0 --print-url printed %q", strings.TrimSpace(out))
 	}
 }
 
 func TestUIRejectsAnOutOfRangePort(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	if _, err := runUICommand(t, dir, "--port", "70000"); err == nil {
 		t.Fatal("--port 70000 was accepted")
@@ -142,7 +142,7 @@ func TestUIRejectsAnOutOfRangePort(t *testing.T) {
 }
 
 func TestUIWithoutAnIndexNamesTheFix(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	_, err := runUICommand(t, dir)
 	if err == nil {
@@ -157,7 +157,7 @@ func TestUIWithoutAnIndexNamesTheFix(t *testing.T) {
 
 // The portal has no login, so it is never served beyond this machine.
 func TestUIRefusesANonLoopbackHost(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 	for _, args := range [][]string{
@@ -177,7 +177,7 @@ func TestUIRefusesANonLoopbackHost(t *testing.T) {
 // mounts the tool endpoint behind the page, binds where it says it binds, and
 // answers.
 func TestUIServesTheReadOnlyPortalOverAnEphemeralPort(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 
