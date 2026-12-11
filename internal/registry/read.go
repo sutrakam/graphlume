@@ -212,6 +212,22 @@ func (r *Registry) Symbols(ctx context.Context, runID int64) ([]model.Symbol, er
 	return out, rows.Err()
 }
 
+// SymbolDoc returns the doc comment of one symbol, "" when it has none or no
+// longer exists. The context catalogue holds no doc comments and reads the
+// few it shows through this, rather than every symbol's for every run.
+func (r *Registry) SymbolDoc(ctx context.Context, symbolID int64) (string, error) {
+	var doc string
+	err := r.db.QueryRowContext(ctx,
+		`SELECT COALESCE(doc,'') FROM symbols WHERE id = ?`, symbolID).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("registry: symbol doc: %w", err)
+	}
+	return doc, nil
+}
+
 // FileDefinitions is one file of a run with the symbols indexed in it.
 type FileDefinitions struct {
 	File    model.File // ID, Path and ContentHash are set

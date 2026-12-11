@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/symarena"
 )
 
 // Symbol is the hydrated view of a symbol a capability report needs.
@@ -71,12 +72,17 @@ func buildSymbolIndex(runID int64, byName map[string][]registry.SymbolIndexEntry
 		byDir:  make(map[string][]int64, 256),
 		names:  make([]string, 0, len(byName)),
 	}
+	// The context catalogue builds its own view of the same symbols; both
+	// intern through the run's arena so a name, qualified name or path they
+	// share is held once.
+	arena := symarena.ForRun(runID)
 	for name, entries := range byName {
+		name = arena.Intern(name)
 		ids := make([]int64, 0, len(entries))
 		for _, e := range entries {
 			s := Symbol{
-				ID: e.ID, Name: e.Name, FQN: e.FQN, Kind: e.Kind,
-				FilePath: e.FilePath, Exported: e.Exported,
+				ID: e.ID, Name: arena.Intern(e.Name), FQN: arena.Intern(e.FQN), Kind: arena.Intern(e.Kind),
+				FilePath: arena.Intern(e.FilePath), Exported: e.Exported,
 			}
 			idx.byID[s.ID] = s
 			if e.Kind == registry.FileCallerKind {
