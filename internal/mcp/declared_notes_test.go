@@ -84,7 +84,7 @@ func TestDeclaredEdgeAnsweredWithLabel(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reg.BindDeclaredEdges(ctx, run.ID, f); err != nil {
+	if _, err := reg.BindDeclaredEdges(ctx, run.ID, declaredInput(f)); err != nil {
 		t.Fatal(err)
 	}
 	if err := reg.CommitRun(ctx, run.ID); err != nil {

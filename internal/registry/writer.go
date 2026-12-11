@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -188,7 +187,7 @@ func (w *Writer) AddSymbolKeyed(ctx context.Context, s *model.Symbol, stableKey 
 		s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 		nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 		string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-		nullString(stableKey), namefold.Fold(s.Name), nullHash(s.SigHash), nullHash(s.BodyHash))
+		nullString(stableKey), store.FoldName(s.Name), nullHash(s.SigHash), nullHash(s.BodyHash))
 	if err != nil {
 		return 0, w.fail(fmt.Errorf("registry: insert symbol %q: %w", s.FQN, err))
 	}
