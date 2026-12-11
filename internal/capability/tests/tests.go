@@ -829,7 +829,7 @@ func addDispatchHits(ctx context.Context, deps capability.Deps, runID int64, idx
 		}
 		// Callers whose generic arguments rule this implementation out are
 		// not walked (capability.NarrowDispatch, GX11).
-		nw, err := capability.NarrowDispatch(ctx, deps, runID, d.sym, d.edge, graphKinds, opts.MinConfidence)
+		nw, err := capability.NarrowDispatch(ctx, deps, runID, d.sym, []model.Evidence{d.edge}, graphKinds, opts.MinConfidence)
 		if err != nil {
 			return false, "", nil, fmt.Errorf("tests: generic arguments of %s: %w", d.sym.FQN, err)
 		}

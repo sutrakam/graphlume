@@ -301,3 +301,64 @@ func TestGenericDispatchNarrowedStaysWithinMaxNodes(t *testing.T) {
 		t.Fatalf("Truncated = false with %d reachable dispatch rows and MaxNodes=%d", 11, maxNodes)
 	}
 }
+
+// TestGenericDispatchEveryImplementsEdgeCounts: a type can state the same
+// interface twice, at two places, with different arguments (C#
+// `class OrderRepo :\n  IRepo<User>,\n  IRepo<Order>`). A caller is ruled out
+// only when the arguments of EVERY such edge rule it out, whichever edge the
+// graph lists first.
+func TestGenericDispatchEveryImplementsEdgeCounts(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name                string
+		first, second, site string
+		want                []string
+	}{
+		// userJob calls on a Repo<int>; one of the two clauses is Repo<int>.
+		{"matching clause second", "long", "int", "int", []string{"cron", "orderJob", "userJob"}},
+		{"matching clause first", "int", "long", "int", []string{"cron", "orderJob", "userJob"}},
+		// Neither clause can hold userJob's Repo<int>.
+		{"no clause matches", "long", "short", "int", []string{"orderJob"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			deps, runID := genericDispatchTwice(t, tc.first, tc.second, tc.site)
+			if got := dispatchOf(t, deps, runID); !slices.Equal(got, tc.want) {
+				t.Fatalf("Dispatch = %v, want %v (clauses Repo<%s> and Repo<%s>, caller on Repo<%s>)",
+					got, tc.want, tc.first, tc.second, tc.site)
+			}
+		})
+	}
+}
+
+// genericDispatchTwice is the genericDispatch fixture in C# with OrderRepo
+// implementing Repo twice: Repo<first> at line 3 and Repo<second> at line 4,
+// two IMPLEMENTS edges to the same member. orderJob calls on a Repo<first>.
+func genericDispatchTwice(t *testing.T, first, second, site string) (capability.Deps, int64) {
+	t.Helper()
+	impl, user, order, cron := "repo/OrderRepo.cs", "app/UserJob.cs", "app/OrderJob.cs", "app/Cron.cs"
+	refs := realisticRefs
+	refs.Named = []captest.NamedRef{
+		{Name: "Repo", Path: impl, Line: 3, Kind: "reference.implementation", TypeArgs: first, Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "Repo", Path: impl, Line: 4, Kind: "reference.implementation", TypeArgs: second, Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "save", Path: user, Line: 10, TypeArgs: site, Receiver: "Repo", Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "save", Path: order, Line: 10, TypeArgs: first, Receiver: "Repo", Resolution: registry.ResolutionResolved, Target: 1},
+	}
+	return captest.Build(t,
+		[]captest.Sym{
+			captest.S(1, "save", "repo/Repo.cs").WithFQN("repo.Repo#save").WithKind("method").Export(),
+			captest.S(2, "save", impl).WithFQN("repo.OrderRepo#save").WithKind("method").Export(),
+			captest.S(3, "userJob", user),
+			captest.S(4, "orderJob", order),
+			captest.S(5, "cron", cron),
+		},
+		[]captest.Edge{
+			captest.E(2, 1).WithKind(model.EdgeImplements).At(impl, 3),
+			captest.E(2, 1).WithKind(model.EdgeImplements).At(impl, 4),
+			captest.E(3, 1).At(user, 10),
+			captest.E(4, 1).At(order, 10),
+			captest.E(5, 3).At(cron, 4),
+		},
+		refs)
+}

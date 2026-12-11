@@ -11,7 +11,7 @@ import (
 // bounded.
 func TestRuledOutNoteNamesTheCallers(t *testing.T) {
 	n := DispatchNarrowing{
-		Implemented: "Order",
+		Implemented: []string{"Order"},
 		Member:      Symbol{Name: "save", FQN: "repo/Repo.java:repo.Repo#save"},
 		RuledOut:    map[int64]bool{},
 	}
@@ -29,5 +29,19 @@ func TestRuledOutNoteNamesTheCallers(t *testing.T) {
 	}
 	if strings.Contains(got, "caller11") {
 		t.Errorf("note %q names more than the bound", got)
+	}
+}
+
+// TestRuledOutNoteNamesEveryImplementedList: an implementation that states
+// the interface twice is named with both argument lists.
+func TestRuledOutNoteNamesEveryImplementedList(t *testing.T) {
+	n := DispatchNarrowing{
+		Implemented: []string{"int", "long"},
+		Member:      Symbol{Name: "Save", FQN: "repo/IRepo.cs:repo.IRepo#Save"},
+		RuledOut:    map[int64]bool{1: true},
+	}
+	got := n.RuledOutNote("repo.OrderRepo#Save", func(int64) string { return "caller" })
+	if !strings.Contains(got, "<int> or <long>") {
+		t.Fatalf("note %q does not name both implemented argument lists", got)
 	}
 }

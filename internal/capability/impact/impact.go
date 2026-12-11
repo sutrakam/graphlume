@@ -972,13 +972,20 @@ func expandDispatch(
 	// An interface whose callers the generic arguments narrow is not a root:
 	// its remaining callers are (capability.NarrowDispatch, gap GX11).
 	var narrowed []capability.DispatchNarrowing
-	seenIface := make(map[int64]bool, len(ifaces))
+	// One member can be stated by several edges, one per place the type
+	// names it (two clauses of the same interface with different arguments
+	// in C#); every one's evidence goes to the narrowing, which rules a
+	// caller out only when all of them do.
+	ifaceEdges := make(map[int64][]model.Evidence, len(ifaces))
+	var ifaceOrder []graph.Neighbour
 	for _, iface := range ifaces {
 		weakest = weaker(weakest, iface.Confidence)
-		if seenIface[iface.SymbolID] {
-			continue
+		if _, seen := ifaceEdges[iface.SymbolID]; !seen {
+			ifaceOrder = append(ifaceOrder, iface)
 		}
-		seenIface[iface.SymbolID] = true
+		ifaceEdges[iface.SymbolID] = append(ifaceEdges[iface.SymbolID], iface.Evidence)
+	}
+	for _, iface := range ifaceOrder {
 		sym, ok := idx.Lookup(iface.SymbolID)
 		if !ok {
 			sym = capability.Symbol{ID: iface.SymbolID, Name: fmt.Sprintf("symbol#%d", iface.SymbolID)}
@@ -987,7 +994,7 @@ func expandDispatch(
 		// opts.Kinds, not only the caller kinds: the walk from the interface member
 		// crosses incoming subtype edges too (sibling implementations), and
 		// the kept set must hold what that walk would have reached at depth 1.
-		nw, err := capability.NarrowDispatch(ctx, deps, runID, sym, iface.Evidence, opts.Kinds, opts.MinConfidence)
+		nw, err := capability.NarrowDispatch(ctx, deps, runID, sym, ifaceEdges[iface.SymbolID], opts.Kinds, opts.MinConfidence)
 		if err != nil {
 			return out, fmt.Errorf("impact: generic arguments of %s: %w", sym.FQN, err)
 		}

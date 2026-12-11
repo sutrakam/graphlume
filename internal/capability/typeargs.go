@@ -204,8 +204,10 @@ type DispatchNarrowing struct {
 	// Kept are the remaining incoming caller edges, when RuledOut is not
 	// empty; nil otherwise (nothing was narrowed).
 	Kept []graph.Neighbour
-	// Implemented is the implemented argument list read, "" when unknown.
-	Implemented string
+	// Implemented are the distinct argument lists the implementation states
+	// for the interface, one per IMPLEMENTS or EXTENDS edge, sorted; nil when
+	// any of them is unknown.
+	Implemented []string
 	// Member is the interface member whose callers were narrowed.
 	Member Symbol
 	// Truncated is set when the graph cut the member's incoming neighbours
@@ -217,35 +219,55 @@ type DispatchNarrowing struct {
 }
 
 // NarrowDispatch reads the generic arguments an implementation states for
-// member (at implEdge, the evidence of its IMPLEMENTS or EXTENDS edge) and
-// those of every call of member, and returns the callers they rule out. An
-// empty result when either side is unknown, when the registry cannot read
-// arguments, when the member's incoming neighbours were cut, or when no
-// caller is ruled out.
+// member (at implEdges, the evidence of every IMPLEMENTS or EXTENDS edge it
+// has to member) and those of every call of member, and returns the callers
+// they rule out. A type may state the same interface at several places with
+// different arguments (C# `class C : IConv<int>, IConv<string>` over two
+// lines), so a caller is ruled out only when the arguments of EVERY edge rule
+// it out. An empty result when any edge's arguments or the call's are
+// unknown, when there is no edge, when the registry cannot read arguments,
+// when the member's incoming neighbours were cut, or when no caller is ruled
+// out.
 //
 // kinds are the edge kinds a traversal rooted at member would walk. Kept
 // holds every incoming edge of those kinds that is not from a ruled-out
 // caller, subtype edges included: a sibling implementation of member stays a
 // depth-1 neighbour, as it is in the unnarrowed walk.
-func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, implEdge model.Evidence,
+func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, implEdges []model.Evidence,
 	kinds []model.EdgeKind, minConf model.Confidence) (DispatchNarrowing, error) {
 	var out DispatchNarrowing
 	rd, ok := deps.Registry.(typeArgsReader)
-	if !ok || runID == 0 || implEdge.FilePath == "" || len(kinds) == 0 {
+	if !ok || runID == 0 || len(implEdges) == 0 || len(kinds) == 0 {
 		return out, nil
 	}
-	impl, err := rd.TypeArgsAt(ctx, runID, implEdge.FilePath, implEdge.Range.Start.Line, typeNamesOf(member), true)
-	if err != nil || !impl.Known {
-		return out, err
+	// Every edge's arguments, deduplicated: one unknown edge rules nothing
+	// out, since the caller may be the one it implements.
+	var impls []registry.TypeArgs
+	seenImpl := map[[2]string]bool{}
+	for _, e := range implEdges {
+		if e.FilePath == "" {
+			return out, nil
+		}
+		impl, err := rd.TypeArgsAt(ctx, runID, e.FilePath, e.Range.Start.Line, typeNamesOf(member), true)
+		if err != nil || !impl.Known {
+			return out, err
+		}
+		if k := [2]string{impl.Language, impl.Args}; !seenImpl[k] {
+			seenImpl[k] = true
+			impls = append(impls, impl)
+			out.Implemented = append(out.Implemented, impl.Args)
+		}
 	}
-	out.Implemented, out.Member = impl.Args, member
+	sort.Strings(out.Implemented)
+	out.Implemented = slices.Compact(out.Implemented)
+	out.Member = member
 	owners := typeNamesOf(member)[1:]
 	callers, cut, why, err := NeighboursChecked(ctx, deps.Graph, member.ID, graph.Incoming, kinds, minConf)
 	if err != nil {
 		return out, fmt.Errorf("capability: callers of %s: %w", member.FQN, err)
 	}
 	if cut {
-		return DispatchNarrowing{Implemented: impl.Args, Member: member, Truncated: true, Reason: "callers of " + member.Name + ": " + why}, nil
+		return DispatchNarrowing{Implemented: out.Implemented, Member: member, Truncated: true, Reason: "callers of " + member.Name + ": " + why}, nil
 	}
 	// The arguments of every call edge, read one file at a time: a widely
 	// used member has many callers in few files, and one read per edge would
@@ -270,7 +292,8 @@ func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, 
 		sites[f] = got
 	}
 	// A caller is ruled out only when EVERY edge it has to the member is a
-	// call whose arguments are known and incompatible.
+	// call whose arguments are known and incompatible with EVERY argument
+	// list the implementation states.
 	compatible := make(map[int64]bool, len(callers))
 	for _, c := range callers {
 		if compatible[c.SymbolID] {
@@ -288,11 +311,7 @@ func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, 
 			compatible[c.SymbolID] = true
 			continue
 		}
-		lang := site.Language
-		if lang == "" {
-			lang = impl.Language
-		}
-		if !site.Known || lang != impl.Language || !TypeArgsIncompatible(lang, site.Args, impl.Args) {
+		if !site.Known || !incompatibleWithAll(site, impls) {
 			compatible[c.SymbolID] = true
 		}
 	}
@@ -313,6 +332,21 @@ func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, 
 		}
 	}
 	return out, nil
+}
+
+// incompatibleWithAll reports whether a call site's arguments rule out every
+// argument list in impls (none empty), each read in its own language.
+func incompatibleWithAll(site registry.TypeArgs, impls []registry.TypeArgs) bool {
+	for _, impl := range impls {
+		lang := site.Language
+		if lang == "" {
+			lang = impl.Language
+		}
+		if lang != impl.Language || !TypeArgsIncompatible(lang, site.Args, impl.Args) {
+			return false
+		}
+	}
+	return len(impls) > 0
 }
 
 // TargetDisplay is how a ruled-out note names the implementation asked
@@ -357,7 +391,7 @@ func (n DispatchNarrowing) RuledOutNote(impl string, nameOf func(int64) string) 
 	return fmt.Sprintf("%d caller(s) of %s were left out of the dispatch through %s: every call they make is written "+
 		"with generic arguments that cannot hold an implementation of <%s> (%s). This is read from the arguments "+
 		"as written; check these callers if an argument is a type variable the index took for a type.",
-		len(names), member, impl, n.Implemented, list)
+		len(names), member, impl, strings.Join(n.Implemented, "> or <"), list)
 }
 
 // NarrowedReach is what the kept callers of narrowed interface members reach,
