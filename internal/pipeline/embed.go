@@ -146,12 +146,8 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		}
 		return embedOne(o.Model, s.SymbolID, text, sum)
 	})
-	if err == nil && (st.Embedded > 0 || st.Reused > 0 || st.Removed > 0 || st.Invalidated > 0) {
-		// The vectors moved: a new mutation sequence, so the semantic matrix
-		// (and every view keyed on it) builds its next generation from the
-		// files the change log recorded for these writes.
-		reg.MarkMutated(ctx, runID)
-	}
+	// No MarkMutated: the vector writes moved the run's vector write count
+	// (migration 0044), which keys the semantic matrix alone.
 	return st, err
 }
 

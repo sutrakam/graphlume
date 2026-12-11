@@ -213,6 +213,10 @@ SELECT 1 FROM "graph_change_count" WHERE "index_run_id" = ?
 SELECT 1 FROM "graph_change_log" WHERE "index_run_id" = ?
   SEARCH graph_change_log USING PRIMARY KEY (index_run_id=?)
 
+### fk graph_vector_change(index_run_id) -> index_runs
+SELECT 1 FROM "graph_vector_change" WHERE "index_run_id" = ?
+  SEARCH graph_vector_change USING PRIMARY KEY (index_run_id=?)
+
 ### fk import_segments(index_run_id) -> index_runs
 SELECT 1 FROM "import_segments" WHERE "index_run_id" = ?
   SEARCH import_segments USING PRIMARY KEY (index_run_id=?)
@@ -3628,6 +3632,7 @@ DELETE FROM files_fts WHERE rowid IN ( SELECT m.fts_rowid FROM files_fts_map m J
 ### registry.deleteRunRows
 DELETE FROM index_runs WHERE id = ?
   SEARCH index_runs USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH graph_vector_change USING PRIMARY KEY (index_run_id=?)
   SEARCH graph_change_count USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH graph_change_log USING PRIMARY KEY (index_run_id=?)
   SEARCH edges USING COVERING INDEX edges_identity (index_run_id=?)

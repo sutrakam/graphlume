@@ -31,11 +31,13 @@ import (
 // immutable — incremental indexing updates it in place, so the same id can mean
 // different content minute to minute while a developer edits. Keying on the id
 // alone would serve pre-edit answers forever, which is the precise staleness
-// this product exists to remove. registry.CatalogueFingerprint costs four
-// indexed aggregates and is checked on every call. Its mutation_seq and its
-// write count (migration 0044) together make the generation's sequence: the
-// count moves with every write to the run's symbols and files, so a writer
-// that forgets MarkMutated still invalidates the catalogue.
+// this product exists to remove. registry.CatalogueFingerprint is checked on
+// every call (its aggregates are read again only when the run's write
+// position moved). Its mutation_seq and its write count (migration 0044)
+// together make the generation's sequence: the count moves with every write
+// to the run's symbols and files, so a writer that forgets MarkMutated still
+// invalidates the catalogue. The vector write count is left out of the key:
+// the catalogue reads no vectors.
 //
 // GENERATIONS. The catalogue is a snapshot.Store generation. After an edit
 // the next one is patched from the published one with the files the change
@@ -64,36 +66,30 @@ import (
 // Switching registries simply starts a new store and loads, which is correct
 // if not optimal.
 type catalogueCache struct {
+	// view holds the store of generations; its owner is the Registry the
+	// generations came from, compared by identity: two Registry values are
+	// the same store only if they are the same object.
+	view fpView[*catGen]
+
 	mu sync.Mutex
-
-	// reg identifies WHICH database the store's generations came from.
-	// Compared by identity: two Registry values are the same store only if
-	// they are the same object.
-	reg   Registry
-	store *snapshot.Store[*catGen]
-
 	// hits and misses are for the benchmark and for `doctor`, so the cache's
 	// effectiveness is observable rather than assumed. A miss is a build,
 	// patched or whole.
 	hits, misses int64
-
-	// seen is the newest fingerprint a reader of the store read, before it
-	// asked for a build. A build stamps its generation with it rather than
-	// read one again: it was read before any row the build reads.
-	seen registry.Fingerprint
 }
 
-// catGen is one generation's catalogue with the fingerprint read before its
-// rows were: the change log since fp.MutationSeq names every file written
+// catGen is one generation's catalogue with the key read before its rows
+// were: the change log since key.fp.MutationSeq names every file written
 // after it.
 type catGen struct {
 	cat *catalogue
-	fp  registry.Fingerprint
+	key viewKey
 }
 
-// viewSeq is the generation sequence of a fingerprint. Both terms only grow
-// within a run, so their sum grows whenever either does.
-func viewSeq(fp registry.Fingerprint) int64 { return fp.MutationSeq + fp.Writes }
+func catKeyOf(g *catGen) viewKey { return g.key }
+
+// catKey is the catalogue's key of a fingerprint: it reads no vectors.
+func catKey(fp registry.Fingerprint) viewKey { return viewKey{fp: fp.WithoutVectors()} }
 
 // changeSource names the files written since a mutation sequence; the
 // registry's change log (registry.ChangedFilesSince). Optional: a Registry
@@ -108,41 +104,8 @@ type patchSource interface {
 	SymbolsInFiles(ctx stdctx.Context, runID int64, fileIDs []int64) ([]model.Symbol, error)
 }
 
-// storeFor returns the store answering for reg and runID at fp, starting a
-// new one when the registry or the run differs, or when fp's counts moved
-// while its sequence did not: a write the change log did not see, whose
-// files nothing can name.
-func (c *catalogueCache) storeFor(reg Registry, runID int64, fp registry.Fingerprint) *snapshot.Store[*catGen] {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	reset := c.store == nil || c.reg != reg
-	if !reset {
-		if g := c.store.Current(); g != nil &&
-			(g.Run != runID || (viewSeq(g.Value.fp) == viewSeq(fp) && g.Value.fp != fp)) {
-			reset = true
-		}
-	}
-	if reset {
-		c.reg = reg
-		c.store = snapshot.New[*catGen](&catSource{reg: reg, c: c})
-		c.seen = registry.Fingerprint{}
-	}
-	if fp.RunID == runID && viewSeq(fp) >= viewSeq(c.seen) {
-		c.seen = fp
-	}
-	return c.store
-}
-
 // current returns the published generation, or nil.
-func (c *catalogueCache) current() *snapshot.Generation[*catGen] {
-	c.mu.Lock()
-	st := c.store
-	c.mu.Unlock()
-	if st == nil {
-		return nil
-	}
-	return st.Current()
-}
+func (c *catalogueCache) current() *snapshot.Generation[*catGen] { return c.view.current() }
 
 // get returns a catalogue for runID, building one only when the run's content
 // has actually changed.
@@ -157,8 +120,11 @@ func (c *catalogueCache) get(
 		// building fresh, which is always correct, merely slower.
 		return loadCatalogue(ctx, reg, runID)
 	}
-	st := c.storeFor(reg, runID, fp)
-	seq := viewSeq(fp)
+	k := catKey(fp)
+	st := c.view.storeFor(reg, runID, k, catKeyOf, func() snapshot.Source[*catGen] {
+		return &catSource{reg: reg, c: c}
+	})
+	seq := k.seq()
 	if g := st.Current(); g != nil && g.Run == runID && g.Seq >= seq {
 		c.mu.Lock()
 		c.hits++
@@ -191,31 +157,21 @@ func (c *catalogueCache) miss() {
 
 // catSource builds the catalogue generations of one registry.
 type catSource struct {
+	baseChanges
 	reg Registry
 	c   *catalogueCache
-	// next is the fingerprint ChangedSince took before it read the change
-	// log, for the generation Patch then builds. Builds are serialised by
-	// the store, so one field serves.
-	next registry.Fingerprint
-}
-
-// position returns the fingerprint a build of run stamps its generation
-// with: the newest a reader read before asking for it, so the change log
-// since its sequence names every write the build's rows may have missed.
-func (s *catSource) position(ctx stdctx.Context, run int64) (registry.Fingerprint, error) {
-	s.c.mu.Lock()
-	fp := s.c.seen
-	s.c.mu.Unlock()
-	if fp.RunID == run {
-		return fp, nil
-	}
-	return s.reg.CatalogueFingerprint(ctx, run)
 }
 
 var _ snapshot.BaseChanger[*catGen] = (*catSource)(nil)
 
+// read reads the catalogue's key of run, when no reader read one.
+func (s *catSource) read(ctx stdctx.Context, run int64) (viewKey, error) {
+	fp, err := s.reg.CatalogueFingerprint(ctx, run)
+	return catKey(fp), err
+}
+
 func (s *catSource) Load(ctx stdctx.Context, run, _ int64) (*catGen, error) {
-	fp, err := s.position(ctx, run)
+	k, err := s.c.view.position(ctx, run, s.read)
 	if err != nil {
 		return nil, err
 	}
@@ -224,41 +180,32 @@ func (s *catSource) Load(ctx stdctx.Context, run, _ int64) (*catGen, error) {
 		return nil, err
 	}
 	s.c.miss()
-	return &catGen{cat: cat, fp: fp}, nil
-}
-
-// Changed is not used: ChangedSince names the changes from the base value.
-func (s *catSource) Changed(stdctx.Context, int64, int64) ([]int64, bool, error) {
-	return nil, false, nil
+	return &catGen{cat: cat, key: k}, nil
 }
 
 // ChangedSince names the files written since base's rows were read, when the
-// registry keeps a change log and can read some files' rows.
+// registry keeps a change log and can read some files' rows. Vector writes
+// are not in that log: the catalogue reads no vectors.
 func (s *catSource) ChangedSince(ctx stdctx.Context, base *catGen, run int64) ([]int64, bool, error) {
 	cs, ok := s.reg.(changeSource)
 	if _, canPatch := s.reg.(patchSource); !ok || !canPatch {
 		return nil, false, nil
 	}
-	// The fingerprint first: a write after it is recorded at its sequence or
-	// later, so the next patch names it even if this one's log read missed it.
-	fp, err := s.position(ctx, run)
-	if err != nil {
-		return nil, false, err
-	}
-	s.next = fp
-	return cs.ChangedFilesSince(ctx, run, base.fp.MutationSeq)
+	return s.c.view.changedSince(ctx, run, s.read, func(viewKey) ([]int64, bool, error) {
+		return cs.ChangedFilesSince(ctx, run, base.key.fp.MutationSeq)
+	})
 }
 
 func (s *catSource) Patch(ctx stdctx.Context, base *catGen, run int64, files []int64) (*catGen, error) {
-	fp := s.next
+	k := s.c.view.next
 	if len(files) == 0 {
 		// The sequence moved and nothing the catalogue reads changed.
-		return &catGen{cat: base.cat, fp: fp}, nil
+		return &catGen{cat: base.cat, key: k}, nil
 	}
 	cat, err := patchCatalogue(ctx, s.reg, s.reg.(patchSource), base.cat, run, files)
 	if err != nil {
 		return nil, err
 	}
 	s.c.miss()
-	return &catGen{cat: cat, fp: fp}, nil
+	return &catGen{cat: cat, key: k}, nil
 }

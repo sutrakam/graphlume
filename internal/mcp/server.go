@@ -940,7 +940,10 @@ func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
 		// The run's mutation sequence and content fingerprint: its write
 		// count moves with every write to its symbols and files, so a writer
 		// that forgot MarkMutated (and left the run's counts alone) still
-		// moves the stamp and the symbol index is read again.
+		// moves the stamp and the symbol index is read again. The vector
+		// write count is left out: the symbol index reads no vectors, and
+		// the background embedder writes them in steps of thousands, which
+		// would otherwise drop the index on every step.
 		if fp, err := s.deps.Registry.CatalogueFingerprint(ctx, run.ID); err == nil {
 			stamp += fmt.Sprintf("/%d/%d/%d/%d/%d/%d", fp.MutationSeq, fp.Writes, fp.Files, fp.Symbols, fp.MaxFileID, fp.MaxSymbolID)
 		}

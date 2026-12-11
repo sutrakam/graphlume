@@ -262,6 +262,7 @@ var oracleIgnoredTables = map[string]string{
 	"file_rollup_dirty":   "a work queue the rollup drains; its rows are not facts",
 	"graph_change_log":    "which files recent passes changed, for patching snapshots; not facts",
 	"graph_change_count":  "how many writes recent passes made, for keying snapshots; not facts",
+	"graph_vector_change": "which files recent vector writes changed, for patching snapshots; not facts",
 	"defs_fts":            "contentless: the text cannot be read back; it is rebuilt from files_fts",
 	"semantic_meta":       "model settings, not facts about the repository",
 	"index_stamp":         "this machine's mark on the index (a random nonce and its MAC), different on every machine",

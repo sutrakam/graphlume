@@ -119,8 +119,7 @@ type SemanticIndex struct {
 	model semantic.Embedder
 	sha   string
 
-	mu   sync.Mutex
-	snap *snapshot.Store[*semGen]
+	view fpView[*semGen]
 	// wantCode and wantAll record which matrices queries have asked for, so
 	// a generation is built with them before it is published.
 	wantCode, wantAll atomic.Bool
@@ -133,10 +132,9 @@ type SemanticIndex struct {
 // symbols holds one matrix; a matrix first asked for after its generation
 // was published is built then, off the caller's request.
 type semGen struct {
-	// fp is the fingerprint read before the rows were, when the store has
-	// one; meta is semantic_meta's generation then.
-	fp   registry.Fingerprint
-	meta string
+	// key is the fingerprint read before the rows were, when the store has
+	// one, and semantic_meta's generation then.
+	key viewKey
 
 	mu        sync.Mutex
 	code, all *signMatrix
@@ -169,7 +167,8 @@ type fileSigns interface {
 }
 
 // fingerprinter reads the run's fingerprint, whose mutation sequence and
-// write count key the generations.
+// write counts (of the symbols and files, and of the vectors) key the
+// generations.
 type fingerprinter interface {
 	CatalogueFingerprint(ctx context.Context, runID int64) (registry.Fingerprint, error)
 }
@@ -290,9 +289,9 @@ func (x *SemanticIndex) signs(ctx context.Context, runID int64, tests bool) (*se
 			"run `graphlume index` to re-embed", ErrSemanticUnavailable,
 			orUnknown(meta["model_id"]), orUnknown(meta["dim"]), x.model.ModelID(), x.model.Dim())
 	}
-	var fp registry.Fingerprint
+	k := viewKey{meta: meta["generation"]}
 	if f, ok := x.store.(fingerprinter); ok {
-		if fp, err = f.CatalogueFingerprint(ctx, runID); err != nil {
+		if k.fp, err = f.CatalogueFingerprint(ctx, runID); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
 		}
 	}
@@ -301,8 +300,8 @@ func (x *SemanticIndex) signs(ctx context.Context, runID int64, tests bool) (*se
 	} else {
 		x.wantCode.Store(true)
 	}
-	st := x.storeFor(runID, fp, meta["generation"])
-	seq := viewSeq(fp)
+	st := x.view.storeFor(nil, runID, k, semKeyOf, func() snapshot.Source[*semGen] { return &semSource{x: x} })
+	seq := k.seq()
 	g := st.Current()
 	if g == nil || g.Run != runID || g.Seq < seq {
 		if g, err = st.AtDetached(ctx, runID, seq); err != nil {
@@ -311,7 +310,7 @@ func (x *SemanticIndex) signs(ctx context.Context, runID int64, tests bool) (*se
 	}
 	if g.Run != runID {
 		// A newer run's generation: read this older run's bits on their own.
-		g = &snapshot.Generation[*semGen]{Run: runID, Value: &semGen{fp: fp, meta: meta["generation"]}}
+		g = &snapshot.Generation[*semGen]{Run: runID, Value: &semGen{key: k}}
 	}
 	m, err := x.matrix(ctx, runID, g.Value, tests)
 	if err != nil {
@@ -320,36 +319,10 @@ func (x *SemanticIndex) signs(ctx context.Context, runID int64, tests bool) (*se
 	return m.m, nil
 }
 
-// storeFor returns the store of the generations, starting a new one when the
-// run differs from the published generation's, or when what the vectors
-// are moved while the sequence did not (semantic_meta's generation or the
-// fingerprint's counts): a change nothing can name, read whole.
-func (x *SemanticIndex) storeFor(runID int64, fp registry.Fingerprint, meta string) *snapshot.Store[*semGen] {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	reset := x.snap == nil
-	if !reset {
-		if g := x.snap.Current(); g != nil && (g.Run != runID ||
-			(viewSeq(g.Value.fp) == viewSeq(fp) && (g.Value.fp != fp || g.Value.meta != meta))) {
-			reset = true
-		}
-	}
-	if reset {
-		x.snap = snapshot.New[*semGen](&semSource{x: x})
-	}
-	return x.snap
-}
+func semKeyOf(g *semGen) viewKey { return g.key }
 
 // current returns the published generation, or nil.
-func (x *SemanticIndex) current() *snapshot.Generation[*semGen] {
-	x.mu.Lock()
-	st := x.snap
-	x.mu.Unlock()
-	if st == nil {
-		return nil
-	}
-	return st.Current()
-}
+func (x *SemanticIndex) current() *snapshot.Generation[*semGen] { return x.view.current() }
 
 // matrix returns g's matrix. One not built yet (first asked for after g was
 // published) is read under a context the caller's cancellation does not
@@ -494,67 +467,86 @@ func (x *SemanticIndex) patch(base *signMatrix, changed map[int64]bool, fresh []
 
 // semSource builds the generations of one SemanticIndex.
 type semSource struct {
+	baseChanges
 	x *SemanticIndex
-	// next is the fingerprint and meta ChangedSince read before the change
-	// log, for the generation Patch builds; builds are serialised.
-	next     registry.Fingerprint
-	nextMeta string
 }
 
 var _ snapshot.BaseChanger[*semGen] = (*semSource)(nil)
 
-// position reads the fingerprint and meta generation a new generation is
-// stamped with, before any of its rows are read.
-func (s *semSource) position(ctx context.Context, run int64) (registry.Fingerprint, string, error) {
-	var fp registry.Fingerprint
+// vectorChangeSource names the files whose vectors were written since a
+// vector write count (registry.ChangedVectorFilesSince).
+type vectorChangeSource interface {
+	ChangedVectorFilesSince(ctx context.Context, runID, since int64) ([]int64, bool, error)
+}
+
+// read reads the fingerprint and meta generation a new generation is
+// stamped with, when no reader read them.
+func (s *semSource) read(ctx context.Context, run int64) (viewKey, error) {
+	var k viewKey
 	if f, ok := s.x.store.(fingerprinter); ok {
 		var err error
-		if fp, err = f.CatalogueFingerprint(ctx, run); err != nil {
-			return fp, "", err
+		if k.fp, err = f.CatalogueFingerprint(ctx, run); err != nil {
+			return k, err
 		}
 	}
 	meta, err := s.x.store.SemanticMeta(ctx)
 	if err != nil {
-		return fp, "", err
+		return k, err
 	}
-	return fp, meta["generation"], nil
+	k.meta = meta["generation"]
+	return k, nil
 }
 
 // Load reads a generation whole, with every matrix queries have asked for
 // built before it is published.
 func (s *semSource) Load(ctx context.Context, run, _ int64) (*semGen, error) {
-	fp, meta, err := s.position(ctx, run)
+	k, err := s.x.view.position(ctx, run, s.read)
 	if err != nil {
 		return nil, err
 	}
-	g := &semGen{fp: fp, meta: meta}
+	g := &semGen{key: k}
 	if err := s.fill(ctx, run, g); err != nil {
 		return nil, err
 	}
 	return g, nil
 }
 
-// Changed is not used: ChangedSince names the changes from the base value.
-func (s *semSource) Changed(context.Context, int64, int64) ([]int64, bool, error) {
-	return nil, false, nil
-}
-
 // ChangedSince names the files whose vectors or symbols were written since
-// base's rows were read, when the store keeps a change log and reads sign
-// bits by file.
+// base's rows were read, when the store keeps both change logs and reads
+// sign bits by file: the graph log's since base's mutation sequence when
+// the symbols and files moved, the vector log's since base's vector count
+// when the vectors did.
 func (s *semSource) ChangedSince(ctx context.Context, base *semGen, run int64) ([]int64, bool, error) {
 	cs, ok := s.x.store.(changeSource)
+	vs, vok := s.x.store.(vectorChangeSource)
 	_, byFile := s.x.store.(fileSigns)
 	_, hasFP := s.x.store.(fingerprinter)
-	if !ok || !byFile || !hasFP {
+	if !ok || !vok || !byFile || !hasFP {
 		return nil, false, nil
 	}
-	fp, meta, err := s.position(ctx, run)
-	if err != nil {
-		return nil, false, err
-	}
-	s.next, s.nextMeta = fp, meta
-	return cs.ChangedFilesSince(ctx, run, base.fp.MutationSeq)
+	return s.x.view.changedSince(ctx, run, s.read, func(next viewKey) ([]int64, bool, error) {
+		was, now := base.key.fp, next.fp
+		var graph, vectors []int64
+		if now.MutationSeq != was.MutationSeq || now.Writes != was.Writes {
+			files, ok, err := cs.ChangedFilesSince(ctx, run, was.MutationSeq)
+			if err != nil || !ok {
+				return nil, false, err
+			}
+			graph = files
+		}
+		if now.VectorWrites != was.VectorWrites {
+			files, ok, err := vs.ChangedVectorFilesSince(ctx, run, was.VectorWrites)
+			if err != nil || !ok {
+				return nil, false, err
+			}
+			vectors = files
+		}
+		files, ok := unionFiles(graph, vectors)
+		if !ok {
+			return nil, false, nil
+		}
+		return files, true, nil
+	})
 }
 
 // Patch carries base's built matrices forward with the changed files' rows
@@ -574,7 +566,7 @@ func (s *semSource) Patch(ctx context.Context, base *semGen, run int64, files []
 // patched is base's built matrices patched with files, leaving to fill those
 // base lacks or cannot patch.
 func (s *semSource) patched(ctx context.Context, base *semGen, run int64, files []int64) (*semGen, error) {
-	next := &semGen{fp: s.next, meta: s.nextMeta}
+	next := &semGen{key: s.x.view.next}
 	base.mu.Lock()
 	code, all := base.code, base.all
 	base.mu.Unlock()

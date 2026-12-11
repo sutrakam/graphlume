@@ -163,13 +163,15 @@ func TestEmbeddingJobStopsWhenItMayNotGoOn(t *testing.T) {
 	}
 }
 
-// TestEmbeddingJobAdvancesMutationSeq: each step that commits vectors moves
-// the run's mutation sequence, so a view of the run (the semantic matrix)
-// builds its next generation with them rather than answer without them.
-func TestEmbeddingJobAdvancesMutationSeq(t *testing.T) {
+// TestEmbeddingJobMovesOnlyTheVectorCount: each step that commits vectors
+// moves the run's vector write count, so the semantic matrix builds its
+// next generation with them, and leaves the mutation sequence and the graph
+// write count alone, so the views that read no vectors (the CSR, the
+// catalogue, the symbol index) are not sent to read the run again.
+func TestEmbeddingJobMovesOnlyTheVectorCount(t *testing.T) {
 	ctx := context.Background()
 	reg, _, run := seedSymbols(t, paymentSymbols())
-	_, seq0, err := reg.IndexPosition(ctx)
+	before, err := reg.CatalogueFingerprint(ctx, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,11 +179,16 @@ func TestEmbeddingJobAdvancesMutationSeq(t *testing.T) {
 	if _, err := RunEmbedJob(ctx, reg, EmbedOptions{Model: tinyModel(t), ModelSHA256: "sha-tiny"}, path, EmbedJobConfig{Batch: 2}); err != nil {
 		t.Fatal(err)
 	}
-	gotRun, seq1, err := reg.IndexPosition(ctx)
+	after, err := reg.CatalogueFingerprint(ctx, run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotRun != run || seq1 <= seq0 {
-		t.Errorf("mutation sequence %d after the job, was %d: committing vectors did not move it", seq1, seq0)
+	if after.MutationSeq != before.MutationSeq || after.Writes != before.Writes {
+		t.Errorf("committing vectors moved the graph position: seq %d->%d, writes %d->%d",
+			before.MutationSeq, after.MutationSeq, before.Writes, after.Writes)
+	}
+	if after.VectorWrites <= before.VectorWrites {
+		t.Errorf("vector write count %d after the job, was %d: committing vectors did not move it",
+			after.VectorWrites, before.VectorWrites)
 	}
 }

@@ -63,6 +63,10 @@ func passOf(ctx context.Context) *WritePass {
 	return p
 }
 
+// InPass reports whether ctx carries a write pass, whose reads see what it
+// has written and not yet committed.
+func InPass(ctx context.Context) bool { return passOf(ctx) != nil }
+
 // WritePass is an open write pass; see BeginPass.
 type WritePass struct {
 	d    *DB
