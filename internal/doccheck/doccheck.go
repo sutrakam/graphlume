@@ -70,8 +70,9 @@ func mention(s string, line int) (Mention, bool) {
 		}
 	}
 	words := strings.Fields(s)[1:]
-	// "graphlume dev (commit ...)" is the version command's output, not a command.
-	if len(words) == 1 && (words[0] == "dev" || words[0] != "" && words[0][0] >= '0' && words[0][0] <= '9') {
+	// "graphlume dev (commit ...)" is the version command's output, and
+	// "graphlume v1.1.0 → v1.2.0 at ..." is upgrade's: output, not a command.
+	if len(words) == 1 && words[0] == "dev" || len(words) > 0 && isVersion(words[0]) {
 		return Mention{}, false
 	}
 	if len(words) == 0 {
@@ -196,4 +197,10 @@ func hasFlag(cmd *cobra.Command, name string) bool {
 		return true
 	}
 	return lookup(cmd, name) != nil
+}
+
+// isVersion reports whether w reads as a release version: "1.2.0" or "v1.2.0".
+func isVersion(w string) bool {
+	w = strings.TrimPrefix(w, "v")
+	return w != "" && w[0] >= '0' && w[0] <= '9'
 }
