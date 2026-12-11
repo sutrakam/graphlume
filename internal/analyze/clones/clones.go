@@ -118,7 +118,7 @@ func Tokens(src string) []string {
 
 func h64(s string, seed uint64) uint64 {
 	h := fnv.New64a()
-	h.Write([]byte(s))
+	_, _ = h.Write([]byte(s)) // a hash.Hash never returns an error
 	x := h.Sum64() ^ (seed * 0x9E3779B97F4A7C15)
 	x ^= x >> 33
 	x *= 0xff51afd7ed558ccd

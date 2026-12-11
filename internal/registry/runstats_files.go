@@ -104,13 +104,13 @@ func scanFileFigures(ctx context.Context, q queryer, parallel bool, runID int64,
 			var id int64
 			var lang string
 			if err := rows.Scan(&id, &lang); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, fmt.Errorf("registry: file figures: scan: %w", err)
 			}
 			out[id] = fileFigures{Language: strings.ToLower(lang)}
 		}
 		err = rows.Err()
-		rows.Close()
+		_ = rows.Close()
 		if err != nil {
 			return nil, fmt.Errorf("registry: file figures: %w", err)
 		}
@@ -392,7 +392,7 @@ func (r *Registry) liveFigures(ctx context.Context, runID int64) (langs map[stri
 		var f fileFigures
 		if err := rows.Scan(&id, &f.Language, &f.Definitions, &f.Relationships, &f.Hierarchy,
 			&f.Total, &f.Resolved, &f.Ambiguous, &f.Unresolved, &f.Ignored, &f.Pending, &f.ByCompiler); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, 0, false, fmt.Errorf("registry: run stats: %w", err)
 		}
 		if !dirty[id] {
@@ -400,7 +400,7 @@ func (r *Registry) liveFigures(ctx context.Context, runID int64) (langs map[stri
 		}
 	}
 	err = rows.Err()
-	rows.Close()
+	_ = rows.Close()
 	if err != nil {
 		return nil, 0, false, err
 	}
