@@ -23,7 +23,6 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/ratelimit"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	reposync "github.com/satyendrakumarsingh/graphlume/internal/sync"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -610,7 +609,7 @@ func indexFreshness(dbPath string) func(context.Context) (time.Time, error) {
 		if _, err := os.Stat(dbPath); err != nil {
 			return time.Time{}, err
 		}
-		db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+		db, err := openReadOnly(ctx, dbPath)
 		if err != nil {
 			return time.Time{}, err
 		}

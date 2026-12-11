@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // freeDiskBytes is the seam tests replace to simulate a full disk.
@@ -65,7 +64,7 @@ func compactIndex(ctx stdctx.Context, cmd *cobra.Command, g *Global, dbPath stri
 	if err != nil {
 		return append(checks, check{Name: "vacuum", Status: "fail", Detail: err.Error()})
 	}
-	rw, err := store.Open(ctx, store.Options{Path: dbPath})
+	rw, err := openWritableCurrent(ctx, dbPath)
 	if err != nil {
 		unlock()
 		return append(checks, check{Name: "vacuum", Status: "fail", Detail: err.Error()})

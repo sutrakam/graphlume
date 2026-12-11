@@ -21,7 +21,7 @@ func humanDataIn(metaDir string) (invariants int, lessons int) {
 	dbPath := filepath.Join(metaDir, IndexFile)
 	if fi, err := os.Lstat(dbPath); err == nil && fi.Mode().IsRegular() {
 		ctx := stdctx.Background()
-		if db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true}); err == nil {
+		if db, err := openReadOnlyAnyVersion(ctx, dbPath); err == nil {
 			for _, table := range store.HumanTables {
 				var n int
 				q := `SELECT count(*) FROM "` + strings.ReplaceAll(table, `"`, `""`) + `"`

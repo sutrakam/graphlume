@@ -151,7 +151,7 @@ func gitStep(ctx context.Context, root string, args ...string) (string, error) {
 // file is still swapped in, so the index records it and the next sync skips
 // the copy. The caller holds the index lock.
 func stagedUpdate(ctx context.Context, g *Global, root, dbPath string) error {
-	live, err := store.Open(ctx, store.Options{Path: dbPath})
+	live, err := openWritableCurrent(ctx, dbPath)
 	if err != nil {
 		return err
 	}
