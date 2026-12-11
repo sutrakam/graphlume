@@ -364,7 +364,6 @@ func (c *catalogue) resolveEnclosure(syms []model.Symbol) {
 	}
 }
 
-// unit returns the owning declaration's id, falling back to the symbol itself.
 // doc returns the symbol's doc comment: read by id when the catalogue keeps
 // none, else the one it holds. A failed read yields no doc; a missing doc
 // comment costs the pack one line of context, never the request.
@@ -379,6 +378,7 @@ func (c *catalogue) doc(ctx context.Context, symbolID int64) string {
 	return doc
 }
 
+// unit returns the owning declaration's id, falling back to the symbol itself.
 func (c *catalogue) unit(symbolID int64) int64 {
 	if u, ok := c.unitOf[symbolID]; ok {
 		return u

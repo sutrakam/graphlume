@@ -52,7 +52,10 @@ func (a *Arena) Len() int {
 
 // keep is how many runs' arenas the process holds: the current run and the
 // one before it, whose views a reader may still be using while the new run's
-// are built.
+// are built. A process serving more than keep runs at once (the shared
+// store) evicts and recreates arenas, so two views of one run may intern
+// through different arenas and lose the dedup between them; answers are
+// unaffected, only the memory saving.
 const keep = 2
 
 var pool struct {
