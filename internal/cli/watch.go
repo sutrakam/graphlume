@@ -154,6 +154,12 @@ type watchOpts struct {
 	clock watch.Clock
 }
 
+// systemPower reads this machine's battery and thermal state for
+// watch.max_defer. The tests replace it for the whole binary: a test must not
+// read the state of the machine it runs on, or a laptop on low battery defers
+// the refresh the test waits for.
+var systemPower = power.System
+
 // diskFullResumeBytes is the free space on the index's volume at which a
 // watcher paused by a full disk resumes: room for a slice's WAL and pages,
 // not just the one write that failed.
@@ -563,7 +569,7 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 	// On low battery or under thermal pressure a refresh waits, at most
 	// watch.max_defer; the edits are noted in reindex.pending meanwhile, and
 	// the ticker brings the index up to date when the wait ends.
-	var psrc power.Source = power.System()
+	psrc := systemPower()
 	if opts.power != nil {
 		psrc = opts.power
 	}
