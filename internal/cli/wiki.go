@@ -82,7 +82,7 @@ document, and the same index writes the same bytes.
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&out, "out", "docs/wiki", "directory the pages are written to")
+	cmd.Flags().StringVarP(&out, "out", "o", "docs/wiki", "directory the pages are written to")
 	cmd.Flags().IntVarP(&limit, "limit", "n", communities.DefaultLimit, "maximum communities to write a page for, largest first")
 	return cmd
 }

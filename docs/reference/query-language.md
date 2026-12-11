@@ -32,7 +32,8 @@ graphlume query --schema
 |---|---|---|
 | `files` | indexed file | `id`, `index_run_id`, `path`, `language`, `size_bytes`, `parse_status` |
 | `symbols` | definition | `id`, `index_run_id`, `file_id`, `kind`, `name`, `fqn`, `start_line`, `end_line`, `signature`, `doc`, `exported`, `confidence` |
-| `edges` | relationship between two symbols | `src_id`, `dst_id`, `kind` (`CALLS`, ...), `confidence`, `source`, `evidence_file`, `evidence_line` |
+| `edges` | relationship between two symbols, stored compactly | `id`, `index_run_id`, `src_id`, `dst_id`, `kind_id`, `confidence`, `source_id`, `evidence_file_id`, `evidence_line` |
+| `edges_v` | the same edge, with its names resolved | `src_id`, `dst_id`, `kind` (`CALLS`, ...), `confidence`, `source`, `evidence_file`, `evidence_line` |
 | `file_edges` | `(src_file_id, dst_file_id, kind, confidence)` | `n`, the number of edges summed |
 | `file_symbols` | file | `file_id`, `n`, the number of definitions |
 | `symbol_references` | identifier use, resolved or not | `id`, `index_run_id`, `file_id`, `name`, `kind`, `receiver`, `start_line`, `resolved_symbol_id`, `resolution` |
@@ -41,7 +42,7 @@ graphlume query --schema
 
 The `graph` tool's argument text names `references`, `http_routes` and `data_access`. None of the three is a table: `references` is not even a valid bare name in SQL, and the other two are refused as unknown. Use `symbol_references`, `table_accesses` and `client_calls` above.
 
-`edges.src_id` and `edges.dst_id` join to `symbols.id`; `symbols.file_id` joins to `files.id`.
+`edges` holds the kind, source and evidence file as ids; read `edges_v` to filter or group on them by name. `src_id` and `dst_id` join to `symbols.id`; `symbols.file_id` joins to `files.id`.
 
 Confidence is one of `exact`, `high`, `medium`, `low`. Act on `exact` and `high`, verify `medium`, and treat `low` as a hint.
 
@@ -61,7 +62,7 @@ The most called symbols:
 
 ```sql
 SELECT s.name, COUNT(*) AS callers
-FROM edges e
+FROM edges_v e
 JOIN symbols s ON s.id = e.dst_id
 WHERE e.index_run_id = :run AND e.kind = 'CALLS'
 GROUP BY s.id
