@@ -30,8 +30,21 @@ func sharedSocketForTest(t *testing.T) string {
 	return filepath.Join(dir, "run", "serve.sock")
 }
 
+// sharedTestOpts are the tool-shaping options the tests' shared servers run
+// with, and sharedTestFlags the matching flags their relays send.
+var sharedTestOpts = agentServerOptions{Profile: config.MCPFull, CheckEdits: true}
+
+var sharedTestFlags = sharedFlagsOf(sharedTestOpts)
+
 // startSharedForTest runs a shared server for g on sock until the test ends.
 func startSharedForTest(t *testing.T, g *Global, sock string) *sharedServer {
+	t.Helper()
+	return startSharedWith(t, g, sock, sharedTestOpts)
+}
+
+// startSharedWith runs a shared server with opts for g on sock until the
+// test ends.
+func startSharedWith(t *testing.T, g *Global, sock string, opts agentServerOptions) *sharedServer {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -39,7 +52,7 @@ func startSharedForTest(t *testing.T, g *Global, sock string) *sharedServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newSharedServer(ctx, g, agentServerOptions{Profile: config.MCPFull}, multirepo.RuntimePoolConfig{}, 0)
+	s := newSharedServer(ctx, g, opts, multirepo.RuntimePoolConfig{}, 0)
 	done := make(chan struct{})
 	go func() { defer close(done); _ = s.Serve(ln) }()
 	t.Cleanup(func() {
@@ -62,7 +75,7 @@ func relayClient(t *testing.T, sock, root string) *sdk.ClientSession {
 	outR, outW := io.Pipe()
 	relayDone := make(chan error, 1)
 	go func() {
-		err := relayShared(context.Background(), sock, root, inR, outW)
+		err := relayShared(context.Background(), sock, root, sharedTestFlags, inR, outW)
 		_ = outW.Close()
 		relayDone <- err
 	}()
@@ -121,7 +134,20 @@ func TestSharedServerServesTwoClients(t *testing.T) {
 // server on a live socket is refused, and a stale socket is replaced.
 func TestSharedSocketOwnerOnly(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("permission bits do not apply on Windows; the profile directory's ACL does")
+		// Permission bits do not apply; the socket's owner-only door is the
+		// user's profile directory, whose ACL admits the user alone.
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := sharedSocketPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rel, err := filepath.Rel(home, p); err != nil || strings.HasPrefix(rel, "..") {
+			t.Fatalf("the shared socket %s is outside the user's profile %s", p, home)
+		}
+		return
 	}
 	sock := sharedSocketForTest(t)
 	ln, err := listenShared(sock)
@@ -172,8 +198,11 @@ func TestRelayStartsDaemon(t *testing.T) {
 	g := globalFor(t, a, "")
 	var started atomic.Int32
 	prev := startSharedDaemon
-	startSharedDaemon = func(path string) error {
+	startSharedDaemon = func(path string, flags sharedFlags) error {
 		started.Add(1)
+		if flags != sharedTestFlags {
+			t.Errorf("the relay started the server with %+v, want its own flags %+v", flags, sharedTestFlags)
+		}
 		go func() {
 			time.Sleep(200 * time.Millisecond) // the relay must wait, not fail
 			startSharedForTest(t, g, path)
@@ -205,8 +234,103 @@ func TestRelayReportsRefusedRepository(t *testing.T) {
 	sock := sharedSocketForTest(t)
 	startSharedForTest(t, globalFor(t, a, ""), sock)
 	empty := t.TempDir()
-	err := relayShared(context.Background(), sock, empty, strings.NewReader(""), io.Discard)
+	err := relayShared(context.Background(), sock, empty, sharedTestFlags, strings.NewReader(""), io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "index") {
 		t.Fatalf("relay for a repository with no index: %v, want an error naming the index", err)
+	}
+}
+
+// A relay whose flags differ from the running server's is refused, and told
+// which flag differs: a --read-only client never gets the edit tool of a
+// server another client started with --allow-edits.
+func TestRelayRefusesOtherFlags(t *testing.T) {
+	a, _ := twoProjects(t)
+	sock := sharedSocketForTest(t)
+	edits := sharedTestOpts
+	edits.AllowEdits = true
+	startSharedWith(t, globalFor(t, a, ""), sock, edits)
+
+	ro := sharedTestFlags
+	ro.ReadOnly = true
+	err := relayShared(context.Background(), sock, a, ro, strings.NewReader(""), io.Discard)
+	if err == nil {
+		t.Fatal("a --read-only relay was served by a server that allows edits")
+	}
+	for _, want := range []string{"--read-only", "--allow-edits"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not name %s", err, want)
+		}
+	}
+}
+
+// A relative --audit-log is the directory the relay ran in, not the shared
+// server's, and GRAPHLUME's audit variable is passed on as the flag.
+func TestSharedRelayFlagsResolveAuditLog(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv(auditLogEnv, "")
+	f, err := sharedRelayFlags("", "", "audit.jsonl", false, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := filepath.Abs("audit.jsonl")
+	if f.AuditLog != want {
+		t.Errorf("audit log %q, want %q", f.AuditLog, want)
+	}
+	t.Setenv(auditLogEnv, "env.jsonl")
+	f, err = sharedRelayFlags("", "", "", false, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := filepath.Abs("env.jsonl"); f.AuditLog != want {
+		t.Errorf("audit log from the environment %q, want %q", f.AuditLog, want)
+	}
+}
+
+// sharedBenchClients and sharedBenchServerLimit are card 7.12's bench:
+// thirty clients over two repositories. The shared server and the relays'
+// copying stay in one process here and must hold under
+// sharedBenchServerLimit of live memory (measured: about 50 MB live, 85 MB
+// taken from the system). In real use each relay is a process of its own,
+// whose start-up costs about 19 MB of private memory on darwin/arm64 (most
+// of it the binary's relocated data and its packages' initial tables), so
+// thirty clients come to about 655 MB in all, against about 2.7 GB with one
+// whole server per client.
+const (
+	sharedBenchClients     = 30
+	sharedBenchServerLimit = 100 << 20
+)
+
+// Thirty clients share one server's two runtimes, and the memory the server
+// and every relay hold stays under the bench's limit: a session costs its
+// buffers, not a copy of its repository's index.
+func TestSharedServerThirtyClientsMemory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("memory bench")
+	}
+	a, b := twoProjects(t)
+	sock := sharedSocketForTest(t)
+	s := startSharedForTest(t, globalFor(t, a, ""), sock)
+	for i := range sharedBenchClients {
+		root := a
+		if i%2 == 1 {
+			root = b
+		}
+		if text := overviewText(t, relayClient(t, sock, root)); text == "" {
+			t.Fatalf("client %d got an empty overview", i)
+		}
+	}
+	if n := s.builds.Load(); n != 2 {
+		t.Errorf("%d runtimes were built for %d clients of two repositories, want 2", n, sharedBenchClients)
+	}
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	// Live memory, not what the process ever took: earlier tests in the
+	// package raise the latter.
+	live := m.HeapInuse + m.StackInuse
+	t.Logf("%d clients: %d MB live, %d MB taken from the system", sharedBenchClients, live>>20, m.Sys>>20)
+	if live >= sharedBenchServerLimit {
+		t.Errorf("%d clients hold %d MB, want under %d MB", sharedBenchClients, live>>20, sharedBenchServerLimit>>20)
 	}
 }

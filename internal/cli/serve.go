@@ -227,10 +227,13 @@ someone other than you.`,
 				if root == "" {
 					return errors.New("--shared needs a project: run it inside a repository or give --project")
 				}
-				sharedDaemonArgs = sharedServerFlags(profileFlag, toolProfile, auditLog, readOnly, allowEdits, checkEdits)
+				flags, err := sharedRelayFlags(profileFlag, toolProfile, auditLog, readOnly, allowEdits, checkEdits)
+				if err != nil {
+					return err
+				}
 				runCtx, stopWatch := exitWhenParentDies(ctx, parentPollInterval)
 				defer stopWatch()
-				return relayShared(runCtx, path, root, os.Stdin, os.Stdout)
+				return relayShared(runCtx, path, root, flags, os.Stdin, os.Stdout)
 			}
 			// The flag, when given, wins over serve.stateless in user config.
 			if !cmd.Flags().Changed("stateless") {
@@ -535,31 +538,6 @@ func serveSessionMode(httpAddr string, stateless bool) devmcp.SessionMode {
 	default:
 		return devmcp.SessionModeHTTP
 	}
-}
-
-// sharedServerFlags are the flags a relay passes to the shared server it
-// starts, so the server shapes its tools as the relay's command line asked.
-func sharedServerFlags(profile, toolProfile, auditLog string, readOnly, allowEdits, checkEdits bool) []string {
-	var args []string
-	if profile != "" {
-		args = append(args, "--profile", profile)
-	}
-	if toolProfile != "" {
-		args = append(args, "--tool-profile", toolProfile)
-	}
-	if auditLog != "" {
-		args = append(args, "--audit-log", auditLog)
-	}
-	if readOnly {
-		args = append(args, "--read-only")
-	}
-	if allowEdits {
-		args = append(args, "--allow-edits")
-	}
-	if !checkEdits {
-		args = append(args, "--check-edits=false")
-	}
-	return args
 }
 
 // nopWriteCloser adapts stdout to the io.WriteCloser IOTransport wants without

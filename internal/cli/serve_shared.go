@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,11 +48,119 @@ import (
 // The socket is the only door, and only its owner can open it: a request on
 // it is the user's own, as on stdio. Windows has Unix sockets too (Windows
 // 10 1803 on); the socket there sits in the user's profile, which only the
-// user can reach.
+// user can reach. A named pipe would need a dependency the module does not
+// carry, for no stronger door.
 
-// sharedHello is the first line a relay writes: the repository it serves.
+// sharedHello is the first line a relay writes: the repository it serves
+// and the tool-shaping flags its command line gave.
 type sharedHello struct {
-	Root string `json:"root"`
+	Root  string      `json:"root"`
+	Flags sharedFlags `json:"flags"`
+}
+
+// sharedFlags are the serve flags that shape a client's tools. The shared
+// server runs with one set, those of the relay that started it; a relay
+// asking for another set is refused rather than served tools it did not ask
+// for (a --read-only client must never get the edit tool of a server
+// started with --allow-edits).
+type sharedFlags struct {
+	Profile      string `json:"profile,omitempty"`
+	ToolProfile  string `json:"tool_profile,omitempty"`
+	AuditLog     string `json:"audit_log,omitempty"` // absolute
+	ReadOnly     bool   `json:"read_only,omitempty"`
+	AllowEdits   bool   `json:"allow_edits,omitempty"`
+	NoCheckEdits bool   `json:"no_check_edits,omitempty"`
+}
+
+// sharedFlagsOf are the flags behind a server's options.
+func sharedFlagsOf(opts agentServerOptions) sharedFlags {
+	return sharedFlags{
+		Profile:      string(opts.Profile),
+		ToolProfile:  opts.ToolProfile,
+		AuditLog:     opts.AuditPath,
+		ReadOnly:     opts.ReadOnly,
+		AllowEdits:   opts.AllowEdits,
+		NoCheckEdits: !opts.CheckEdits,
+	}
+}
+
+// sharedRelayFlags are a relay's flags as it sends them. The audit log is
+// made absolute against the directory the relay runs in (the shared server
+// runs elsewhere), and the audit variable of the environment is passed on as
+// the flag, since the server's environment is that of whichever relay
+// started it.
+func sharedRelayFlags(profile, toolProfile, auditLog string, readOnly, allowEdits, checkEdits bool) (sharedFlags, error) {
+	if auditLog == "" {
+		auditLog = strings.TrimSpace(os.Getenv(auditLogEnv))
+	}
+	if auditLog != "" && !filepath.IsAbs(auditLog) {
+		abs, err := filepath.Abs(auditLog)
+		if err != nil {
+			return sharedFlags{}, fmt.Errorf("--audit-log: %w", err)
+		}
+		auditLog = abs
+	}
+	return sharedFlags{
+		Profile:      profile,
+		ToolProfile:  toolProfile,
+		AuditLog:     auditLog,
+		ReadOnly:     readOnly,
+		AllowEdits:   allowEdits,
+		NoCheckEdits: !checkEdits,
+	}, nil
+}
+
+// args are the flags as `serve --shared --shared-daemon` takes them.
+func (f sharedFlags) args() []string {
+	var args []string
+	if f.Profile != "" {
+		args = append(args, "--profile", f.Profile)
+	}
+	if f.ToolProfile != "" {
+		args = append(args, "--tool-profile", f.ToolProfile)
+	}
+	if f.AuditLog != "" {
+		args = append(args, "--audit-log", f.AuditLog)
+	}
+	if f.ReadOnly {
+		args = append(args, "--read-only")
+	}
+	if f.AllowEdits {
+		args = append(args, "--allow-edits")
+	}
+	if f.NoCheckEdits {
+		args = append(args, "--check-edits=false")
+	}
+	return args
+}
+
+// differences names each flag a client asked for that the server does not
+// run with, as "--flag: client X, server Y". Empty when they agree.
+func (f sharedFlags) differences(server sharedFlags) []string {
+	var out []string
+	str := func(name, c, s string) {
+		if c != s {
+			if c == "" {
+				c = "unset"
+			}
+			if s == "" {
+				s = "unset"
+			}
+			out = append(out, fmt.Sprintf("%s: this client %s, the server %s", name, c, s))
+		}
+	}
+	flag := func(name string, c, s bool) {
+		if c != s {
+			out = append(out, fmt.Sprintf("%s: this client %t, the server %t", name, c, s))
+		}
+	}
+	str("--profile", f.Profile, server.Profile)
+	str("--tool-profile", f.ToolProfile, server.ToolProfile)
+	str("--audit-log", f.AuditLog, server.AuditLog)
+	flag("--read-only", f.ReadOnly, server.ReadOnly)
+	flag("--allow-edits", f.AllowEdits, server.AllowEdits)
+	flag("--check-edits", !f.NoCheckEdits, !server.NoCheckEdits)
+	return out
 }
 
 // sharedAck is the shared server's one-line answer to the hello. Error is
@@ -125,6 +234,7 @@ type sharedServer struct {
 	cancel context.CancelFunc
 	g      *Global
 	opts   agentServerOptions
+	flags  sharedFlags // the tool-shaping flags it runs with
 	pool   *multirepo.Pool
 	models *semanticModels
 	log    *slog.Logger
@@ -140,11 +250,12 @@ type sharedServer struct {
 
 func newSharedServer(ctx context.Context, g *Global, opts agentServerOptions, poolCfg multirepo.RuntimePoolConfig, idle time.Duration) *sharedServer {
 	ctx, cancel := context.WithCancel(ctx)
+	flags := sharedFlagsOf(opts)
 	// Every client is this user's own, as over stdio; but a session is one
 	// connection, not the process.
 	opts.ListAllProjects = true
 	opts.SessionMode = devmcp.SessionModeSDK
-	s := &sharedServer{ctx: ctx, cancel: cancel, g: g, opts: opts, models: newSemanticModels(), log: g.Log(), idle: idle}
+	s := &sharedServer{ctx: ctx, cancel: cancel, g: g, opts: opts, flags: flags, models: newSemanticModels(), log: g.Log(), idle: idle}
 	s.pool = multirepo.NewPool(poolCfg, s.build)
 	return s
 }
@@ -266,6 +377,11 @@ func (s *sharedServer) handle(conn net.Conn) {
 		_ = ack(sharedAck{Error: "the hello must name the repository's absolute root"})
 		return
 	}
+	if diff := hello.Flags.differences(s.flags); len(diff) > 0 {
+		_ = ack(sharedAck{Error: "the shared server runs with other tool flags than this client asks for (" +
+			strings.Join(diff, "; ") + "); give this client the same flags, or stop the shared server so the next client starts one with its own"})
+		return
+	}
 	root := filepath.Clean(hello.Root)
 	// Hold, not Acquire: a session stays open for as long as its client
 	// runs, and must not take one of the repository's call slots for it.
@@ -322,17 +438,14 @@ func newSharedSessionID() string {
 	return "shared-" + hex.EncodeToString(b[:])
 }
 
-// startSharedDaemon starts a shared server on path when no server answers
-// there. A seam: tests start one in-process.
+// startSharedDaemon starts a shared server on path, with the flags of the
+// relay that starts it, when no server answers there. A seam: tests start
+// one in-process.
 var startSharedDaemon = spawnSharedServer
-
-// sharedDaemonArgs are the tool-shaping flags the relay that starts the
-// shared server passes on to it; a server already running keeps its own.
-var sharedDaemonArgs []string
 
 // spawnSharedServer starts `serve --shared --shared-daemon` detached, its
 // output in serve.log beside the socket.
-func spawnSharedServer(path string) error {
+func spawnSharedServer(path string, flags sharedFlags) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate executable: %w", err)
@@ -341,7 +454,7 @@ func spawnSharedServer(path string) error {
 	if err := safefile.MkdirPrivate(dir); err != nil {
 		return err
 	}
-	args := append([]string{"serve", "--shared", "--shared-daemon", "--shared-socket", path}, sharedDaemonArgs...)
+	args := append([]string{"serve", "--shared", "--shared-daemon", "--shared-socket", path}, flags.args()...)
 	c := exec.Command(exe, args...) //nolint:gosec // G204: this binary, with arguments built here
 	c.Dir = dir
 	if logf, err := openHubLog(filepath.Join(dir, "serve.log")); err == nil {
@@ -353,11 +466,12 @@ func spawnSharedServer(path string) error {
 
 // relayShared connects a client's stdin and stdout to the shared server on
 // path for the repository at root, starting the server when none answers.
-// It returns when either side closes.
-func relayShared(ctx context.Context, path, root string, in io.Reader, out io.Writer) error {
+// The server refuses a relay whose flags are not its own. It returns when
+// either side closes.
+func relayShared(ctx context.Context, path, root string, flags sharedFlags, in io.Reader, out io.Writer) error {
 	conn, err := dialShared(path)
 	if err != nil {
-		if serr := startSharedDaemon(path); serr != nil {
+		if serr := startSharedDaemon(path, flags); serr != nil {
 			return fmt.Errorf("start the shared server: %w", serr)
 		}
 		conn, err = waitShared(ctx, path)
@@ -369,7 +483,7 @@ func relayShared(ctx context.Context, path, root string, in io.Reader, out io.Wr
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 
-	hello, _ := json.Marshal(sharedHello{Root: root})
+	hello, _ := json.Marshal(sharedHello{Root: root, Flags: flags})
 	if _, err := conn.Write(append(hello, '\n')); err != nil {
 		return fmt.Errorf("shared server: %w", err)
 	}
@@ -426,6 +540,14 @@ func runSharedServer(ctx context.Context, g *Global, opts agentServerOptions, pa
 	if err != nil {
 		return err
 	}
+	// One audit log for every repository's runtime, not one writer per
+	// runtime appending to and rotating the same file.
+	closeAudit, err := openOneAudit(g, &opts, nil)
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	defer closeAudit()
 	s := newSharedServer(ctx, g, opts, multirepo.DefaultRuntimePoolConfig(), sharedIdleExit)
 	defer s.Close()
 	g.Log().Info("shared server listening", "socket", path)
