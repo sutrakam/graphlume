@@ -312,10 +312,15 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 	return s.reply(ctx, req, resp)
 }
 
-// resolvedRoot is the project root with symlinks resolved, the form the git
-// layer reports its own root in. See canonicalRoot in internal/cli for why the
-// two must agree.
+// resolvedRoot is the project root made absolute with symlinks resolved, the
+// form the git layer reports its own root in. See canonicalRoot in
+// internal/cli for why the two must agree. A relative root (the default "."
+// of a server built without the CLI) is made absolute first: the git root is
+// always absolute, and no relative path can be located inside it.
 func resolvedRoot(root string) string {
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
 	if real, err := filepath.EvalSymlinks(root); err == nil {
 		return real
 	}
