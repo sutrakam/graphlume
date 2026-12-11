@@ -251,6 +251,110 @@ func incrementalAtomic(
 	return total, err
 }
 
+// incrementalSwitch applies a branch switch's work (every entry a change; see
+// switchChanges) in one write pass: the caller holds the index lock, then
+// BEGIN IMMEDIATE, as AtomicPass orders them, whatever the number of files.
+// The files are evicted and re-added in that transaction one after another
+// (parsed ahead, through the parse cache) and resolved once at its end, over
+// the changed files and the files that refer to them, so edges into a changed
+// file from an unchanged one are kept or bound again.
+//
+// Past twice AtomicPass.Budget the writes stop: what is written is resolved
+// and committed, and the rest goes on in yielding slices, as an atomic pass
+// that overran does. Without the lock, a budget, or a store that can hold a
+// pass, the switch is applied as any change is.
+func incrementalSwitch(
+	ctx context.Context,
+	reg *registry.Registry,
+	runID int64,
+	walker *fs.Walker,
+	work []FileChange,
+	opts IncrementalOptions,
+	batch int,
+	budget time.Duration,
+	a AtomicPass,
+) (IncrementalStats, error) {
+	if len(work) == 0 || a.Budget <= 0 || a.LockHeld == nil || !a.LockHeld() {
+		return incrementalInSlices(ctx, reg, runID, walker, work, opts, batch, budget, a)
+	}
+	defer func() { _ = reg.CheckpointPassive(context.WithoutCancel(ctx)) }()
+	now := a.now
+	if now == nil {
+		now = time.Now
+	}
+	wall := time.Now()
+	pctx, pass, err := reg.BeginPass(ctx)
+	if errors.Is(err, store.ErrNoWritePass) {
+		return incrementalSliced(ctx, reg, runID, walker, work, nil, opts, batch, budget, wall, false, len(work))
+	}
+	if err != nil {
+		return IncrementalStats{}, err
+	}
+	defer func() { _ = pass.Rollback(ctx) }() // after Commit, nothing
+	if a.began != nil {
+		a.began()
+	}
+	began := now()
+	if err := reg.SetPendingChanges(pctx, runID, pendingOf(work)); err != nil {
+		return IncrementalStats{}, err
+	}
+	one := opts
+	one.overrun = func() bool { return now().Sub(began) > 2*a.Budget }
+	total, err := Incremental(pctx, reg, runID, walker, work, one)
+	if err != nil {
+		return total, err
+	}
+	left := unappliedOf(work, total.unapplied)
+	rest := make(map[string]bool, len(left)+len(total.VanishedKept))
+	for _, ch := range left {
+		rest[ch.Path] = true
+	}
+	for _, p := range total.VanishedKept {
+		rest[p] = true
+	}
+	applied := make([]string, 0, len(work))
+	for _, ch := range work {
+		if !rest[ch.Path] {
+			applied = append(applied, ch.Path)
+		}
+	}
+	if err := reg.DropPendingChanges(pctx, runID, applied); err != nil {
+		return total, err
+	}
+	if err := pass.Commit(ctx); err != nil {
+		return IncrementalStats{}, err
+	}
+	total.unapplied = nil
+	if len(left) == 0 {
+		return total, nil
+	}
+	more, err := incrementalSliced(ctx, reg, runID, walker, left, nil, opts, batch, budget, wall, true, len(work))
+	total.add(more)
+	total.Remaining = more.Remaining
+	return total, err
+}
+
+// unappliedOf is the changes a pass stopped before: work's own entries, and a
+// file the pass added to read again (an event-edge neighbour) as modified.
+func unappliedOf(work []FileChange, paths []string) []FileChange {
+	if len(paths) == 0 {
+		return nil
+	}
+	byPath := make(map[string]FileChange, len(work))
+	for _, ch := range work {
+		byPath[ch.Path] = ch
+	}
+	out := make([]FileChange, 0, len(paths))
+	for _, p := range paths {
+		ch, ok := byPath[p]
+		if !ok {
+			ch = FileChange{Path: p, Kind: ChangeModified}
+		}
+		out = append(out, ch)
+	}
+	return out
+}
+
 // keptPending is the pending rows for files a pass left as they were because
 // their symbols vanished unproven: status shows them until a pass applies them.
 func keptPending(paths []string) []registry.PendingChange {
@@ -398,22 +502,14 @@ func (a *parseAhead) stop() { close(a.quit) }
 
 // ErrBulkChange is returned by Refresh when the change is too large to apply
 // in place. The caller rebuilds the index, which reads every file in parallel
-// and is faster per file than an update by a wide margin. A file whose parse
-// result the parse cache already holds costs an update little, so it does not
-// count toward the threshold: a branch switch back to seen content stays in
-// place however many files it touches.
+// and is faster per file than an update by a wide margin.
 type ErrBulkChange struct {
 	Changed   int // files added, modified or deleted
-	Cached    int // of Changed, files the parse cache answers (not counted)
 	Files     int // files in the comparison
 	Threshold int
 }
 
 func (e *ErrBulkChange) Error() string {
-	if e.Cached > 0 {
-		return fmt.Sprintf("%d of %d files changed, %d of them not in the parse cache (an in-place update is used below %d); a rebuild is faster",
-			e.Changed, e.Files, e.Changed-e.Cached, e.Threshold)
-	}
 	return fmt.Sprintf("%d of %d files changed (an in-place update is used below %d); a rebuild is faster",
 		e.Changed, e.Files, e.Threshold)
 }
@@ -430,6 +526,24 @@ func (o RefreshOptions) bulkThreshold(files int) int {
 		n = max(n, files/o.BulkShare)
 	}
 	return n
+}
+
+// switchBulkShare is the bulk threshold of a branch switch whose files the
+// parse cache holds: one in four of the run's files, against one in
+// BulkShare for any other change. Measured (BenchmarkBranchSwitchBack, 620
+// of 3000 files changed, both branches cached): the switch in place took
+// 4.5 s and a cached rebuild with its resolve 10.6 s, so a quarter of the run
+// is still inside what the bench shows faster in place.
+const switchBulkShare = 4
+
+// switchThreshold is the bulk threshold of a cached switch; zero when the
+// bulk check is off.
+func (o RefreshOptions) switchThreshold(files int) int {
+	n := o.bulkThreshold(files)
+	if n == 0 {
+		return 0
+	}
+	return max(n, files/switchBulkShare)
 }
 
 func countWork(changes []FileChange) int {

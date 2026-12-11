@@ -126,6 +126,11 @@ type IncrementalStats struct {
 	// stopped early and produced none, twice. Their stored state is kept,
 	// they stay pending, and the next pass tries them again.
 	VanishedKept []string
+
+	// unapplied is the changed files a pass stopped before because
+	// IncrementalOptions.overrun said so: still different from the index,
+	// left out of the pass's resolve, and handed to the next step.
+	unapplied []string
 }
 
 // DiffOptions adjusts how the working tree is compared with the index.
@@ -419,7 +424,18 @@ type IncrementalOptions struct {
 	// the next; a long-lived process (watch, serve) passes the same one to
 	// every pass. Nil checks each pass from the export-data cache.
 	GoTypes *gotypes.Session
+
+	// overrun, when set, is asked before each changed file after the first
+	// one applied; true stops the writes there. The files written are then
+	// resolved, once, and the rest are reported in IncrementalStats.unapplied
+	// for the caller to apply later. A branch switch uses it to keep its one
+	// write pass within the 2x budget rule of AtomicPass.
+	overrun func() bool
 }
+
+// resolvePassForTest, when set, is called each time a pass starts resolving
+// the references its changes moved.
+var resolvePassForTest func()
 
 // Incremental re-indexes only what changed, in place, on the committed run.
 //
@@ -580,6 +596,23 @@ func Incremental(
 	for i, ch := range changes {
 		if err := ctx.Err(); err != nil {
 			return stats, err
+		}
+		if opts.overrun != nil && ch.Kind != ChangeSame && stats.Added+stats.Modified+stats.Deleted > 0 && opts.overrun() {
+			// Past the budget: what is written is resolved below, the rest
+			// is the caller's. A file not written leaves the plan, as a
+			// file found unchanged does.
+			for _, rest := range changes[i:] {
+				if rest.Kind == ChangeSame {
+					continue
+				}
+				stats.unapplied = append(stats.unapplied, rest.Path)
+				if plan != nil {
+					delete(plan.kinds, rest.Path)
+					delete(plan.before, rest.Path)
+				}
+			}
+			changes = changes[:i]
+			break
 		}
 		stats.Examined++
 
@@ -802,6 +835,9 @@ func Incremental(
 		return stats, err
 	}
 	if opts.Resolve && (stats.Added > 0 || stats.Modified > 0 || stats.Deleted > 0) {
+		if resolvePassForTest != nil {
+			resolvePassForTest()
+		}
 		// Not only the changed files: every file whose references a change
 		// can rebind, so the graph is the one a full index would build.
 		backlog := newResolveBacklog(reg, runID, opts.BacklogDir)
@@ -1091,10 +1127,8 @@ type RefreshOptions struct {
 	// an error (ErrBulkChange), so the caller rebuilds instead. An update
 	// runs at a few files a second and a full build at hundreds, so past a
 	// size the rebuild is the cheaper of the two. The threshold is the larger
-	// of BulkMin files and one in BulkShare of the files in the run. With a
-	// ParseCache, a changed file the cache answers is not counted, so a branch
-	// switch back to seen content is applied in place. Zero BulkMin turns it
-	// off.
+	// of BulkMin files and one in BulkShare of the files in the run. Zero
+	// BulkMin turns it off.
 	BulkMin   int
 	BulkShare int
 	// Batch, when positive, applies a large change in steps of this many
@@ -1121,6 +1155,10 @@ type RefreshOptions struct {
 	// Atomic publishes a small pass whole, as one write transaction; see
 	// AtomicPass. The zero value keeps every pass as Batch and Budget say.
 	Atomic AtomicPass
+	// Switch, when it names two commits, makes the pass a branch switch:
+	// the changes come from git, are written in one write pass and are
+	// resolved once. See Switch.
+	Switch Switch
 }
 
 // Refresh brings a committed run up to date with the working tree, in place,
@@ -1174,15 +1212,33 @@ func Refresh(
 		restamped = true
 	}
 
-	changes, err := DiffWith(ctx, reg, runID, walker, opts.RunningAs, DiffOptions{Rehash: opts.Rehash})
-	if err != nil {
-		return IncrementalStats{}, fmt.Errorf("diff working tree: %w", err)
+	// The verification anchor the pass leaves on the run; see Switch for
+	// why a switch keeps the old one.
+	anchor := started
+	var changes []FileChange
+	files := 0
+	switched := false
+	if !restamped && !opts.Rehash {
+		if changes, files, switched, err = switchChanges(ctx, reg, runID, walker, opts.Switch); err != nil {
+			return IncrementalStats{}, err
+		}
 	}
-	if n := opts.bulkThreshold(len(changes)); n > 0 {
+	if switched {
+		anchor = run.StartedUnix
+	} else {
+		if changes, err = DiffWith(ctx, reg, runID, walker, opts.RunningAs, DiffOptions{Rehash: opts.Rehash}); err != nil {
+			return IncrementalStats{}, fmt.Errorf("diff working tree: %w", err)
+		}
+		files = len(changes)
+	}
+	if n := opts.bulkThreshold(files); n > 0 {
 		if work := countWork(changes); work >= n {
-			cached := cachedChanges(ctx, walker, opts.Parsers, opts.ParseCache, changes, n)
-			if work-cached >= n {
-				return IncrementalStats{}, &ErrBulkChange{Changed: work, Cached: cached, Files: len(changes), Threshold: n}
+			// A switch back to content the parse cache holds is cheaper in
+			// place up to a larger share of the run; see switchBulkShare.
+			cachedSwitch := switched && work < opts.switchThreshold(files) &&
+				sampleCached(walker, opts.Parsers, opts.ParseCache, changes)
+			if !cachedSwitch {
+				return IncrementalStats{}, &ErrBulkChange{Changed: work, Files: files, Threshold: n}
 			}
 		}
 	}
@@ -1192,7 +1248,12 @@ func Refresh(
 		GoTypes: opts.GoTypes, ShouldYield: opts.ShouldYield,
 	}
 	began := time.Now()
-	stats, err := incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget, opts.Atomic)
+	var stats IncrementalStats
+	if switched {
+		stats, err = incrementalSwitch(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget, opts.Atomic)
+	} else {
+		stats, err = incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget, opts.Atomic)
+	}
 	stats.DefinitionsBackfilled = int64(backfilled)
 	if err != nil {
 		return stats, err
@@ -1264,7 +1325,7 @@ func Refresh(
 	if err := reg.StampProducer(ctx, runID, opts.RunningAs); err != nil {
 		return stats, err
 	}
-	if err := reg.MarkUpdated(ctx, runID, started); err != nil {
+	if err := reg.MarkUpdated(ctx, runID, anchor); err != nil {
 		return stats, err
 	}
 	return stats, nil
