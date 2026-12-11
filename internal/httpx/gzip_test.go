@@ -31,7 +31,7 @@ func fetch(t *testing.T, h http.Handler, acceptGzip bool) fetched {
 
 func body(t *testing.T, resp fetched) string {
 	t.Helper()
-	var r io.Reader = resp.Body
+	r := resp.Body
 	if resp.Header.Get("Content-Encoding") == "gzip" {
 		zr, err := gzip.NewReader(resp.Body)
 		if err != nil {
