@@ -1445,7 +1445,7 @@ func (b *builder) addSignatures(ctx context.Context, items []Item, chosen []*can
 		if len(sig) > maxSignatureChars {
 			sig = sig[:maxSignatureChars-1] + "…"
 		}
-		if doc := b.cat.symbols[c.unitID].Doc; doc != "" {
+		if doc := b.cat.doc(ctx, c.unitID); doc != "" {
 			// The first paragraph of the symbol's own doc comment: what it is
 			// for, on one line, where the signature says only how to call it.
 			sig += "\n// " + doc
