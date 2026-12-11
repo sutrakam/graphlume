@@ -407,7 +407,7 @@ func copyBounded(w io.Writer, r io.Reader) error {
 // workflow's identity for this tag, as install.sh does.
 func cosignVerify(ctx context.Context, base, sums, tag string) (string, bool, error) {
 	if _, err := exec.LookPath("cosign"); err != nil {
-		return "not checked (cosign is not on PATH)", false, nil
+		return "not checked (cosign is not on PATH)", false, nil //nolint:nilerr // cosign is optional; its absence is reported, not fatal
 	}
 	bundle := sums + ".sigstore.json"
 	if err := download.Unpinned(ctx, download.Request{URL: base + "/SHA256SUMS.sigstore.json", Dest: bundle, What: "the SHA256SUMS signature of " + tag}, maxBundleBytes); err != nil {

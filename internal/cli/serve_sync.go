@@ -117,13 +117,13 @@ func (s *repoServer) syncRepo(ctx context.Context, id string) error {
 func fetchFastForward(ctx context.Context, root string) error {
 	out, err := gitexec.Command(ctx, root, "remote").Output()
 	if err != nil || strings.TrimSpace(string(out)) == "" {
-		return nil // not a repository, or nothing to fetch from
+		return nil //nolint:nilerr // not a repository, or nothing to fetch from
 	}
 	if out, err := gitStep(ctx, root, "fetch", "--quiet", "--prune"); err != nil {
 		return fmt.Errorf("git fetch: %w: %s", err, out)
 	}
 	if err := gitexec.Command(ctx, root, "rev-parse", "--verify", "--quiet", "@{upstream}").Run(); err != nil {
-		return nil // a detached HEAD or a branch with no upstream
+		return nil //nolint:nilerr // a detached HEAD or a branch with no upstream
 	}
 	if out, err := gitStep(ctx, root, "merge", "--ff-only", "--quiet", "@{upstream}"); err != nil {
 		return fmt.Errorf("fast-forward to upstream: %w: %s", err, out)

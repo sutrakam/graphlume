@@ -721,7 +721,7 @@ func unmergeContinueYAML(existing []byte, name string) ([]byte, bool, error) {
 		} `yaml:"mcpServers"`
 	}
 	if err := yaml.Unmarshal(existing, &doc); err != nil {
-		return nil, false, nil
+		return nil, false, nil //nolint:nilerr // a file that does not parse holds no entry of ours; it is left as it is
 	}
 	for _, s := range doc.MCPServers {
 		if s.Name == name {

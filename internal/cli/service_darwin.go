@@ -66,11 +66,11 @@ func serviceStatus(out io.Writer) error {
 	}
 	if _, err := os.Stat(plist); err != nil {
 		_, _ = fmt.Fprintln(out, "Not installed. Run 'graphlume service install'.")
-		return nil
+		return nil //nolint:nilerr // no plist is the "not installed" status, not a failure
 	}
 	if err := exec.Command("launchctl", "print", launchTarget()+"/"+serviceLabel).Run(); err != nil {
 		_, _ = fmt.Fprintf(out, "Installed (%s) but not loaded. Run 'graphlume service install' again.\n", plist)
-		return nil
+		return nil //nolint:nilerr // a failed print is the "not loaded" status, not a failure
 	}
 	_, _ = fmt.Fprintf(out, "Installed and loaded (%s).\n", plist)
 	return nil

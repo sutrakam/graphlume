@@ -110,7 +110,7 @@ func TestDocsCheckNeverWrites(t *testing.T) {
 		m := map[string][32]byte{}
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
-				return nil
+				return nil //nolint:nilerr // an unreadable entry is not part of the snapshot
 			}
 			rel, _ := filepath.Rel(root, p)
 			if strings.HasPrefix(rel, ".graphlume") {

@@ -184,7 +184,7 @@ func excludedTrees(w *fs.Walker, root string) []planExcludedTree {
 				n := 0
 				_ = iofs.WalkDir(fsys, child, func(_ string, d iofs.DirEntry, err error) error {
 					if err != nil {
-						return nil
+						return nil //nolint:nilerr // an unreadable entry is not counted
 					}
 					if !d.IsDir() {
 						n++

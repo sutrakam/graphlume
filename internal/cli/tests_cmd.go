@@ -96,7 +96,7 @@ func gitOut(cmd *cobra.Command, root string, args ...string) ([]byte, error) {
 func loadSelectionConfigAt(cmd *cobra.Command, root, rev string) (selectionConfig, bool, error) {
 	var cfg selectionConfig
 	if err := gitexec.Command(cmd.Context(), root, "cat-file", "-e", rev+":"+selectionConfigFile).Run(); err != nil {
-		return cfg, false, nil
+		return cfg, false, nil //nolint:nilerr // no such file at rev: the repository has no rules
 	}
 	raw, err := gitOut(cmd, root, "show", rev+":"+selectionConfigFile)
 	if err != nil {

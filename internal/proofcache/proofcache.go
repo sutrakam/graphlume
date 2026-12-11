@@ -121,11 +121,11 @@ func Pending(ctx context.Context, reg *registry.Registry, runID int64, root stri
 	}
 	dir, err := Dir(root)
 	if err != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // no index directory: no cached proof can be pending
 	}
 	sidecars, err := filepath.Glob(filepath.Join(dir, "*.key"))
 	if err != nil || len(sidecars) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilerr // no sidecar (or a bad pattern): nothing is pending
 	}
 	stamps, err := reg.FileStampsAmong(ctx, runID, paths)
 	if err != nil {
