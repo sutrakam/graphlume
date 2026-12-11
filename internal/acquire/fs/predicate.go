@@ -1,9 +1,12 @@
 package fs
 
 import (
+	"errors"
 	iofs "io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 )
 
 // IgnorePredicate returns a function reporting whether a repo-relative path
@@ -86,3 +89,62 @@ func (w *Walker) loadTopLevelIgnoreRules() ruleSet {
 	}
 	return rules
 }
+
+// ShapesWalk reports whether the file at the repo-relative slash path rel is
+// one that decides which files a walk takes or how it classes them: an
+// ignore file at any level, or a .gitattributes file. A caller told only
+// which files changed cannot see the files such a change affects.
+func ShapesWalk(rel string) bool {
+	base := path.Base(rel)
+	return base == ".gitattributes" || slices.Contains(ignoreFileNames, base)
+}
+
+// Probe answers questions about single files of a walker's tree without a
+// walk, through one handle on the root. Close it when done.
+type Probe struct {
+	w    *Walker
+	root *os.Root
+}
+
+// Probe opens a Probe on w's root.
+func (w *Walker) Probe() (*Probe, error) {
+	root, err := os.OpenRoot(w.root)
+	if err != nil {
+		return nil, err
+	}
+	return &Probe{w: w, root: root}, nil
+}
+
+// Close releases the probe's handle on the root.
+func (p *Probe) Close() error { return p.root.Close() }
+
+// Lstat describes rel without following a final symbolic link.
+func (p *Probe) Lstat(rel string) (iofs.FileInfo, error) { return p.root.Lstat(osRel(rel)) }
+
+// HasIgnoreFile reports whether the repo-relative slash directory dir holds
+// an ignore file. IgnorePredicate reads none below the first level; a caller
+// that must judge a path below one tells it apart this way.
+func (p *Probe) HasIgnoreFile(dir string) bool {
+	for _, name := range ignoreFileNames {
+		if _, err := p.root.Lstat(osRel(path.Join(dir, name))); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Hash is the content hash a walk records for the regular file rel. A file
+// the walk records no hash for (not regular, too large, binary, unreadable)
+// reports an error.
+func (p *Probe) Hash(rel string) (string, error) {
+	sum, binary, err := hashFileHead(p.root, rel, p.w.maxFileSize, nil)
+	if err != nil {
+		return "", err
+	}
+	if binary {
+		return "", errBinaryFile
+	}
+	return sum, nil
+}
+
+var errBinaryFile = errors.New("binary file")

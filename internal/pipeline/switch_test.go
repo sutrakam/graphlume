@@ -545,3 +545,95 @@ func TestBranchSwitchRevisionNotOption(t *testing.T) {
 		t.Errorf("git read the revision as an option and wrote %s (stat: %v)", out, err)
 	}
 }
+
+// changeFor is the change switchChanges lists for p, and whether it lists one.
+func changeFor(changes []FileChange, p string) (FileChange, bool) {
+	for _, c := range changes {
+		if c.Path == p {
+			return c, true
+		}
+	}
+	return FileChange{}, false
+}
+
+// TestBranchSwitchIgnoreFileFallsBack: a switch that changes an ignore,
+// attributes or configuration file changes which files the walk takes or how
+// it classes them, and git does not name those files: the tree is compared.
+func TestBranchSwitchIgnoreFileFallsBack(t *testing.T) {
+	for _, name := range []string{".graphlumeignore", ".gitignore", "sub/.gitignore", ".gitattributes", ".graphlume.yml"} {
+		t.Run(name, func(t *testing.T) {
+			main := map[string]string{
+				"a.go":     "package p\n\nfunc A() {}\n",
+				"gen/g.go": "package gen\n\nfunc G() {}\n",
+			}
+			r := newSwitchRepo(t, main, map[string]*string{name: strp("gen/\n")}, Options{})
+			_, _, ok, err := switchChanges(context.Background(), r.reg, r.runID, r.walker, Switch{From: r.main, To: r.away})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok {
+				t.Errorf("switch taken from git though it changes %s; the tree must be compared", name)
+			}
+		})
+	}
+}
+
+// TestBranchSwitchDeeperIgnore: a file git names that an ignore file below
+// the first level leaves out is not taken by the switch, as the walk would
+// not take it.
+func TestBranchSwitchDeeperIgnore(t *testing.T) {
+	main := map[string]string{
+		"a.go":                 "package p\n\nfunc A() {}\n",
+		"a/b/.graphlumeignore": "x.go\n",
+		"a/b/x.go":             "package b\n\nfunc X() {}\n",
+	}
+	r := newSwitchRepo(t, main, map[string]*string{"a/b/x.go": strp("package b\n\nfunc X2() {}\n")}, Options{})
+	changes, _, ok, err := switchChanges(context.Background(), r.reg, r.runID, r.walker, Switch{From: r.main, To: r.away})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, listed := changeFor(changes, "a/b/x.go"); ok && listed {
+		t.Errorf("switch took %s (%s), which a deeper ignore file leaves out", c.Path, c.Kind)
+	}
+}
+
+// TestBranchSwitchCommitOfIndexedEdits: a commit of edits the index already
+// took in changes nothing; the switch lists no file.
+func TestBranchSwitchCommitOfIndexedEdits(t *testing.T) {
+	main := map[string]string{"a.go": "package p\n\nfunc A() {}\n", "b.go": "package p\n\nfunc B() {}\n"}
+	r := newSwitchRepo(t, main, map[string]*string{"b.go": strp("package p\n\nfunc B2() {}\n")}, Options{})
+	r.write("a.go", "package p\n\nfunc A() { B() }\n")
+	if _, err := Refresh(context.Background(), r.reg, r.runID, r.walker, switchOptions("", "")); err != nil {
+		t.Fatal(err)
+	}
+	r.git("commit", "-q", "-am", "edit")
+	head := r.git("rev-parse", "HEAD")
+	changes, _, ok, err := switchChanges(context.Background(), r.reg, r.runID, r.walker, Switch{From: r.main, To: head})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || len(changes) != 0 {
+		t.Errorf("commit of indexed edits: ok=%v changes=%v, want ok and none", ok, changes)
+	}
+}
+
+// TestBranchSwitchDiscardedEdit: an edit the index took in and that was then
+// discarded, on a file neither commit changes, is found by the switch, so
+// back-to-back switches never keep it.
+func TestBranchSwitchDiscardedEdit(t *testing.T) {
+	main := map[string]string{"a.go": "package p\n\nfunc A() {}\n", "c.go": "package p\n\nfunc C() {}\n"}
+	r := newSwitchRepo(t, main, map[string]*string{"a.go": strp("package p\n\nfunc A2() {}\n")}, Options{})
+	r.write("c.go", "package p\n\nfunc CEdited() {}\n")
+	if _, err := Refresh(context.Background(), r.reg, r.runID, r.walker, switchOptions("", "")); err != nil {
+		t.Fatal(err)
+	}
+	r.git("checkout", "-q", "--", "c.go")
+	r.git("checkout", "-q", "away")
+	changes, _, ok, err := switchChanges(context.Background(), r.reg, r.runID, r.walker, Switch{From: r.main, To: r.away})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, listed := changeFor(changes, "c.go"); ok && (!listed || c.Kind != ChangeModified) {
+		t.Errorf("switch did not list the discarded edit to c.go: %v", changes)
+	}
+}
