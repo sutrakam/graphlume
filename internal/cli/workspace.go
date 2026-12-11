@@ -135,9 +135,10 @@ func newWorkspaceListCmd(g *Global) *cobra.Command {
 				active := "-"
 				if cmds := running[multirepo.CanonicalPath(p.RootPath)]; len(cmds) > 0 {
 					for i, c := range cmds {
-						if c == "serve" || c == "ui" {
+						switch c {
+						case "serve", "ui":
 							cmds[i] = "serving"
-						} else if c == "watch" {
+						case "watch":
 							cmds[i] = "watched"
 						}
 					}

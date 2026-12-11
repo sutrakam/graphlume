@@ -63,7 +63,7 @@ func rootsSession(t *testing.T, guess string, roots []string, failFirst int32) (
 		}
 	})
 	for _, r := range roots {
-		client.AddRoots(&sdk.Root{URI: "file://" + r, Name: filepath.Base(r)})
+		client.AddRoots(&sdk.Root{URI: "file://" + r, Name: filepath.Base(r)}) //nolint:staticcheck // SA1019: the deprecated roots path is what this test exercises
 	}
 	cs, err := client.Connect(ctx, clientT, &sdk.ClientSessionOptions{ProtocolVersion: "2025-06-18"})
 	if err != nil {
@@ -125,8 +125,8 @@ func TestRootsChangeMidCall(t *testing.T) {
 	if text := overviewText(t, cs); !strings.Contains(text, "alphaproj") {
 		t.Fatalf("first answer:\n%s", text)
 	}
-	client.RemoveRoots("file://" + a)
-	client.AddRoots(&sdk.Root{URI: "file://" + b, Name: "betaproj"})
+	client.RemoveRoots("file://" + a)                                //nolint:staticcheck // SA1019: the deprecated roots path is what this test exercises
+	client.AddRoots(&sdk.Root{URI: "file://" + b, Name: "betaproj"}) //nolint:staticcheck // SA1019: the deprecated roots path is what this test exercises
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		text := overviewText(t, cs)

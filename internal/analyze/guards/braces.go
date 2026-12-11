@@ -82,7 +82,7 @@ func mask(src []byte, lang string) []byte {
 			i = j - 1
 		case c == '/' && i+1 < len(src) && src[i+1] == '*' && !hashComment:
 			j := i + 2
-			for j+1 < len(src) && !(src[j] == '*' && src[j+1] == '/') {
+			for j+1 < len(src) && (src[j] != '*' || src[j+1] != '/') {
 				j++
 			}
 			j += 2
@@ -99,7 +99,7 @@ func mask(src []byte, lang string) []byte {
 			j := i + 1
 			multi := c == '`'
 			for j < len(src) {
-				if src[j] == '\\' && !(c == '`' && lang == "go") {
+				if src[j] == '\\' && (c != '`' || lang != "go") {
 					j += 2
 					continue
 				}

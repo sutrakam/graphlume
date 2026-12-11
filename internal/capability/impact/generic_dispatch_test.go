@@ -188,7 +188,7 @@ type cutCallersGraph struct {
 
 func (g cutCallersGraph) NeighboursDetailed(ctx context.Context, id int64, dir graph.Direction,
 	kinds []model.EdgeKind, minConf model.Confidence) (graph.NeighboursResult, error) {
-	ns, err := g.Graph.Neighbours(ctx, id, dir, kinds, minConf)
+	ns, err := g.Neighbours(ctx, id, dir, kinds, minConf)
 	res := graph.NeighboursResult{Neighbours: ns}
 	if id == g.cut && dir == graph.Incoming {
 		res.Truncated, res.TruncatedReason = true, "neighbours capped at limit"

@@ -16,7 +16,7 @@ func TestSkillsReferenceRealActions(t *testing.T) {
 	re := regexp.MustCompile(`action='([a-z_]+)'`)
 	files := 0
 	err := fs.WalkDir(packaging.Skills, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !(strings.HasSuffix(p, ".md") || strings.HasSuffix(p, ".mdc")) {
+		if err != nil || d.IsDir() || (!strings.HasSuffix(p, ".md") && !strings.HasSuffix(p, ".mdc")) {
 			return err
 		}
 		b, err := fs.ReadFile(packaging.Skills, p)

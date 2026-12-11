@@ -19,7 +19,7 @@ func (r *Registry) DataVersion(ctx context.Context) (version int64, ok bool) {
 	r.dvMu.Lock()
 	defer r.dvMu.Unlock()
 	if r.dvConn == nil {
-		c, err := r.db.DB.Conn(ctx)
+		c, err := r.db.Conn(ctx)
 		if err != nil {
 			return 0, false
 		}

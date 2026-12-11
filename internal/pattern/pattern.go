@@ -243,10 +243,7 @@ func Compile(lang, snippet string) (*Pattern, error) {
 // [s, e), or else the run of siblings that together do.
 func (p *Pattern) build(root *ts.Node, src []byte, s, e uint32) error {
 	n := root
-	for {
-		if n.StartByte() == s && n.EndByte() == e {
-			break
-		}
+	for n.StartByte() != s || n.EndByte() != e {
 		var next *ts.Node
 		for i := 0; i < n.ChildCount(); i++ {
 			c := n.Child(i)

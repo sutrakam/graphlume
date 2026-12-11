@@ -76,7 +76,7 @@ func Tokens(src string) []string {
 			}
 		case c == '/' && i+1 < len(r) && r[i+1] == '*':
 			i += 2
-			for i+1 < len(r) && !(r[i] == '*' && r[i+1] == '/') {
+			for i+1 < len(r) && (r[i] != '*' || r[i+1] != '/') {
 				i++
 			}
 			i += 2

@@ -80,7 +80,7 @@ func packTaskNames(task string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, w := range packNameRe.FindAllString(task, -1) {
-		if seen[w] || !(strings.Contains(w, "_") || strings.ToLower(w) != w) {
+		if seen[w] || (!strings.Contains(w, "_") && strings.ToLower(w) == w) {
 			continue
 		}
 		seen[w] = true

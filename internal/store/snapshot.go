@@ -33,7 +33,7 @@ func (d *DB) Snapshot(ctx context.Context) (*sql.Tx, func(), error) {
 		return nil, nil, errNoSnapshotSlot
 	}
 	free := func() { <-d.snapSlots }
-	tx, err := d.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		free()
 		return nil, nil, err
@@ -98,7 +98,7 @@ func (d *DB) ReadTx(ctx context.Context) (Reader, func(), error) {
 	if tx := snapshotFrom(ctx); tx != nil {
 		return tx, func() {}, nil
 	}
-	tx, err := d.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}

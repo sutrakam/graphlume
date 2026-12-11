@@ -563,7 +563,7 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 	// On low battery or under thermal pressure a refresh waits, at most
 	// watch.max_defer; the edits are noted in reindex.pending meanwhile, and
 	// the ticker brings the index up to date when the wait ends.
-	var psrc power.Source = power.System()
+	psrc := power.System()
 	if opts.power != nil {
 		psrc = opts.power
 	}

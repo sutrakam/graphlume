@@ -2,9 +2,9 @@ package pdg
 
 import (
 	"context"
+	"go/build"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -13,7 +13,7 @@ import (
 // library's net/http sources (the corpus the batch-3 storage bench reports
 // parse cost on). It reports functions, skipped functions and graph nodes.
 func BenchmarkSurveyNetHTTP(b *testing.B) {
-	dir := filepath.Join(runtime.GOROOT(), "src", "net", "http")
+	dir := filepath.Join(build.Default.GOROOT, "src", "net", "http")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		b.Skip("no net/http sources:", err)

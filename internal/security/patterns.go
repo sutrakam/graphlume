@@ -235,7 +235,7 @@ var detectors = []detector{
 		// A long enough "sk-ant-" key is the Anthropic detector's, which matches
 		// the same span; a shorter one is still redacted, under this name.
 		accept: func(v string) bool {
-			return hasLetterAndDigit(v) && !(strings.HasPrefix(v, "sk-ant-") && len(v) >= len("sk-ant-")+80)
+			return hasLetterAndDigit(v) && (!strings.HasPrefix(v, "sk-ant-") || len(v) < len("sk-ant-")+80)
 		},
 	},
 	{

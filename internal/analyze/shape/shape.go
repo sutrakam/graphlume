@@ -176,9 +176,7 @@ func literalKeys(s string) []string {
 	}
 	lit := balanced(s[i:], '{', '}')
 	inner := lit[1:]
-	if strings.HasSuffix(inner, "}") {
-		inner = inner[:len(inner)-1]
-	}
+	inner = strings.TrimSuffix(inner, "}")
 	var out []string
 	for _, part := range splitTop(inner) {
 		part = strings.TrimSpace(part)
@@ -203,9 +201,10 @@ func splitTop(s string) []string {
 		c := s[i]
 		switch {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '"' || c == '\'' || c == '`':

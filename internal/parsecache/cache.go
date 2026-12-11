@@ -373,7 +373,7 @@ func (c *Cache) reloadLocked() bool {
 		c.idx.fi = fi
 		return true
 	}
-	if !(c.idx.valid && c.idx.fi != nil && os.SameFile(c.idx.fi, fi) && fi.Size() >= c.idx.off && c.sameGen(f)) {
+	if !c.idx.valid || c.idx.fi == nil || !os.SameFile(c.idx.fi, fi) || fi.Size() < c.idx.off || !c.sameGen(f) {
 		c.idx = emptyState()
 	}
 	c.idx.fi = fi

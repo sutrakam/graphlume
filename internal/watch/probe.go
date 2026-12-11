@@ -50,7 +50,7 @@ func probeEvents(b backend, root string, wait time.Duration) bool {
 			if filepath.Clean(ev.Name) == filepath.Clean(path) {
 				return true
 			}
-		case _ = <-b.Errors(): // a backend error is not the probe's event; keep waiting
+		case <-b.Errors(): //nolint:errcheck // a backend error is not the probe's event; keep waiting
 		case <-timer.C:
 			return false
 		}

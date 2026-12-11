@@ -172,7 +172,7 @@ func (s *Store) CommitIndex(commit, settingsHash string, db string) error {
 // '-' and '_' only, so it cannot name another path.
 func safeName(s string) bool {
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
 			return false
 		}
 	}

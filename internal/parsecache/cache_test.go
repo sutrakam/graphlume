@@ -352,7 +352,7 @@ func TestIdentityChangesWhenExtractorChanges(t *testing.T) {
 	if identityOf("extractor sources A", "cgo") == base {
 		t.Error("identity did not change with the parser runtime")
 	}
-	if Identity() != Identity() {
+	if a, b := Identity(), Identity(); a != b {
 		t.Error("Identity is not stable within a build")
 	}
 

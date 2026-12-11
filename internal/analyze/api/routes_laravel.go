@@ -42,16 +42,17 @@ func phpBraceDelta(line string) int {
 		c := line[i]
 		switch {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '\'' || c == '"':
 			quote = c
 		case c == '/' && i+1 < len(line) && line[i+1] == '/':
 			return d
-		case c == '#' && !(i+1 < len(line) && line[i+1] == '['):
+		case c == '#' && (i+1 >= len(line) || line[i+1] != '['):
 			return d
 		case c == '{':
 			d++
@@ -72,9 +73,10 @@ func splitTopLevel(s string) []string {
 		c := s[i]
 		switch {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '\'' || c == '"':
@@ -218,9 +220,10 @@ func balancedArgs(s string) ([]string, string) {
 		c := s[i]
 		switch {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '\'' || c == '"':

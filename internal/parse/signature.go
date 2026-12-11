@@ -93,7 +93,7 @@ func definitionHashes(src []byte, sym *model.Symbol, declStart, nameStart, end i
 	for start > 0 {
 		prev := bytes.LastIndexByte(src[:start-1], '\n') + 1
 		line := bytes.TrimSpace(src[prev : start-1])
-		if len(line) == 0 || !(line[0] == '@' || bytes.HasPrefix(line, []byte("#[")) || line[0] == '[') {
+		if len(line) == 0 || (line[0] != '@' && !bytes.HasPrefix(line, []byte("#[")) && line[0] != '[') {
 			break
 		}
 		start = prev
