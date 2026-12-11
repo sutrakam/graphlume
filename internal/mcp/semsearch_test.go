@@ -392,6 +392,14 @@ func TestSearchSaysDegradedWhileEmbeddingRuns(t *testing.T) {
 	if text := fallback(noVectors); strings.Contains(text, "degraded") || !strings.Contains(text, "graphlume index") {
 		t.Errorf("a job file of another revision changed the no-vectors fallback:\n%s", text)
 	}
+	if err := semantic.WriteJob(job, semantic.JobProgress{RunID: 99, Total: 200, Done: 50, State: semantic.JobRunning}); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"semantic", "hybrid"} {
+		if text, _ := answer(t, fs.sess, "search", map[string]any{"query": "card", "mode": mode}); strings.Contains(text, "degraded") {
+			t.Errorf("mode %s: a job file of another revision reads as degraded:\n%s", mode, text)
+		}
+	}
 
 	if err := semantic.WriteJob(job, semantic.JobProgress{RunID: 1, Total: 200, Done: 200, State: semantic.JobDone}); err != nil {
 		t.Fatal(err)

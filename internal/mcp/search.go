@@ -239,7 +239,7 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 	if mode != searchLexical {
 		resp, err := s.searchByMeaning(ctx, runID, status, mode, args.Query, match, limit, rewritten, expand)
 		if err == nil {
-			if embedNote := s.embeddingJobNote(); embedNote != "" {
+			if embedNote := s.embeddingJobNote(runID); embedNote != "" {
 				resp.Notes = append(resp.Notes, embedNote)
 			}
 			resp.Notes = append(resp.Notes, expandNotes...)
@@ -264,8 +264,7 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		modeNote = "Semantic search could not answer (" + err.Error() + "), so this is a lexical search."
 		if errors.Is(err, devctx.ErrNoVectorsYet) {
 			if p, ok := s.pendingEmbeddingJob(runID); ok {
-				modeNote = fmt.Sprintf("degraded: embeddings %d%% done; no vector is written yet, so this is "+
-					"a lexical search (`graphlume semantic status` shows the job).", p.Percent())
+				modeNote = embeddingProgressNote(p, "no vector is written yet, so this is a lexical search", "")
 			}
 		}
 	}

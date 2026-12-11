@@ -158,18 +158,27 @@ func (s *Server) pendingEmbeddingJob(runID int64) (semantic.JobProgress, bool) {
 // embeddingJobNote is the note a search answered by meaning carries while
 // the embedding job (semantic.JobFile in the index directory) has not
 // finished: the graph was published first, and meaning reaches only the
-// symbols embedded so far. Empty when there is no job or it is done. It
+// symbols embedded so far. Empty when there is no job, it is done, or it is
+// of another revision than runID (see pendingEmbeddingJob). It
 // says how far the vectors are, not that a job is running: one that died
 // is finished by `graphlume semantic embed`. A search that fell back to
 // text does not carry it.
-func (s *Server) embeddingJobNote() string {
-	if s.deps.MetaDir == "" {
+func (s *Server) embeddingJobNote(runID int64) string {
+	p, ok := s.pendingEmbeddingJob(runID)
+	if !ok {
 		return ""
 	}
-	p, ok := semantic.ReadJob(filepath.Join(s.deps.MetaDir, semantic.JobFile))
-	if !ok || p.Finished() {
-		return ""
+	return embeddingProgressNote(p, "results by meaning cover only the symbols embedded so far",
+		"`graphlume semantic embed` finishes one that stopped")
+}
+
+// embeddingProgressNote is the one wording of an unfinished embedding job's
+// progress: what that means for this answer (effect), then where the job is
+// shown, then any further hint.
+func embeddingProgressNote(p semantic.JobProgress, effect, hint string) string {
+	tail := "`graphlume semantic status` shows the job"
+	if hint != "" {
+		tail += "; " + hint
 	}
-	return fmt.Sprintf("degraded: embeddings %d%% done; results by meaning cover only the symbols embedded so far "+
-		"(`graphlume semantic status` shows the job; `graphlume semantic embed` finishes one that stopped).", p.Percent())
+	return fmt.Sprintf("degraded: embeddings %d%% done; %s (%s).", p.Percent(), effect, tail)
 }
