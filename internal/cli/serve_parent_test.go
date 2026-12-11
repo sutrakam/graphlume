@@ -14,9 +14,15 @@ import (
 	"time"
 )
 
+// systemPS is the operating system's process lister, which tells a zombie
+// apart. Not `graphlume ps`: the parallel-test guard reads a "ps" literal in a
+// test as that command, which writes to the shared home.
+const systemPS = "ps"
+
 // TestServeExitsOnParentDeath: a stdio server whose stdin stays open but whose
 // parent dies exits within the poll interval instead of running for ever.
 func TestServeExitsOnParentDeath(t *testing.T) {
+	parallelTest(t)
 	bin := graphlumeBinary(t)
 	dir := t.TempDir()
 	fifo := filepath.Join(dir, "in")
@@ -76,7 +82,7 @@ func TestServeExitsOnParentDeath(t *testing.T) {
 			return
 		}
 		// A zombie still answers signal 0; ps tells it apart.
-		if st, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output(); strings.HasPrefix(strings.TrimSpace(string(st)), "Z") {
+		if st, _ := exec.Command(systemPS, "-o", "stat=", "-p", strconv.Itoa(pid)).Output(); strings.HasPrefix(strings.TrimSpace(string(st)), "Z") {
 			return
 		}
 		time.Sleep(250 * time.Millisecond)

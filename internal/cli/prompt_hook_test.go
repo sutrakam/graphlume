@@ -16,13 +16,19 @@ import (
 // standard output and standard error apart, as a hook runner sees them.
 func runHook(t *testing.T, projectRoot string, stdin io.Reader, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
+	return runHookContext(t, context.Background(), projectRoot, stdin, args...)
+}
+
+// runHookContext is runHook under ctx.
+func runHookContext(t *testing.T, ctx context.Context, projectRoot string, stdin io.Reader, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
 	root := NewRoot()
 	var out, errb bytes.Buffer
 	root.SetIn(stdin)
 	root.SetOut(&out)
 	root.SetErr(&errb)
 	root.SetArgs(append([]string{"--project", projectRoot, "--quiet"}, args...))
-	err = root.ExecuteContext(context.Background())
+	err = root.ExecuteContext(ctx)
 	return out.String(), errb.String(), err
 }
 

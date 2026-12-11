@@ -31,6 +31,25 @@ const (
 	hookWallLimit = 2500 * time.Millisecond
 )
 
+// hookTimes are the pre-tool hook's bounds: the input read, the whole call,
+// the decision and the ledger write.
+type hookTimes struct{ input, wall, decide, record time.Duration }
+
+// hookTimesKey carries hookTimes in a context. Only tests set it: those about
+// what the hook answers, not how fast, lift the bounds, since on a loaded
+// machine under -race a decision can take longer than hookDecide, and the
+// hook then rightly fails open. TestPreToolFailsOpenQuicklyUnderWriteLock
+// runs with the real bounds.
+type hookTimesKey struct{}
+
+// preToolTimes are the bounds for a call made under ctx.
+func preToolTimes(ctx context.Context) hookTimes {
+	if t, ok := ctx.Value(hookTimesKey{}).(hookTimes); ok {
+		return t
+	}
+	return hookTimes{input: hookInputWait, wall: hookWallLimit, decide: hookDecide, record: hookRecord}
+}
+
 // newHookCmd is the parent of what Claude Code runs. It is not `hooks`, which
 // manages this repository's Git hooks.
 func newHookCmd(g *Global) *cobra.Command {
@@ -91,14 +110,15 @@ label and byte counts.`,
 // it has been written.
 func preTool(ctx context.Context, g *Global, stdin io.Reader) (answer []byte, done func()) {
 	done = func() {}
-	deadline := time.Now().Add(hookWallLimit)
+	times := preToolTimes(ctx)
+	deadline := time.Now().Add(times.wall)
 	// A panic here must not fail the user's call.
 	defer func() {
 		if recover() != nil {
 			answer, done = nil, func() {}
 		}
 	}()
-	in, ok := readPreTool(stdin)
+	in, ok := readPreTool(stdin, times.input)
 	if !ok || g.hookReadOnly {
 		return nil, done
 	}
@@ -118,7 +138,8 @@ func preToolFromInput(ctx context.Context, g *Global, in hookrouter.Input, deadl
 	if rem <= 0 {
 		return nil, done
 	}
-	budget := min(hookDecide, rem)
+	times := preToolTimes(ctx)
+	budget := min(times.decide, rem)
 	decideCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
@@ -148,7 +169,7 @@ func preToolFromInput(ctx context.Context, g *Global, in hookrouter.Input, deadl
 	}
 	if res.record {
 		done = func() {
-			wait := min(hookRecord, time.Until(deadline))
+			wait := min(times.record, time.Until(deadline))
 			if wait <= 0 {
 				return
 			}
@@ -168,7 +189,7 @@ func preToolFromInput(ctx context.Context, g *Global, in hookrouter.Input, deadl
 	return res.answer, done
 }
 
-func readPreTool(r io.Reader) (hookrouter.Input, bool) {
+func readPreTool(r io.Reader, wait time.Duration) (hookrouter.Input, bool) {
 	type result struct {
 		in  hookrouter.Input
 		err error
@@ -181,7 +202,7 @@ func readPreTool(r io.Reader) (hookrouter.Input, bool) {
 	select {
 	case res := <-ch:
 		return res.in, res.err == nil
-	case <-time.After(hookInputWait):
+	case <-time.After(wait):
 		return hookrouter.Input{}, false
 	}
 }

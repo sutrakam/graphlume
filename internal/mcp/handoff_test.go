@@ -523,6 +523,31 @@ func TestHandoffGitBudgetDoesNotBoundIndexReads(t *testing.T) {
 	}
 }
 
+// TestHandoffGitBudgetFromDeps: a server whose caller bounds the whole call
+// (the session-start capsule) gives handoff that bound for its git reads, so
+// a slow git is not cut off at handoffGitBudget while the call still has time.
+func TestHandoffGitBudgetFromDeps(t *testing.T) {
+	srv := newHandoffServer(t)
+	old := handoffGitBudget
+	handoffGitBudget = 20 * time.Millisecond
+	t.Cleanup(func() { handoffGitBudget = old })
+	srv.deps.HandoffGitBudget = time.Minute
+
+	g := fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, editMiddle, nil)
+	g.status = func(ctx context.Context, _ string) ([]acquiregit.StatusEntry, []byte, error) {
+		select {
+		case <-time.After(200 * time.Millisecond):
+			return nil, nil, nil
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+	c, text := runHandoff(t, srv, handoffArgs{}, g)
+	if len(c.ChangedSymbols) != 1 || strings.Contains(text, "git status failed") {
+		t.Fatalf("git was cut off at handoffGitBudget, not the server's budget: changed %+v\n%s", c.ChangedSymbols, text)
+	}
+}
+
 // TestHandoffMapsEachFileOnTheSideTheIndexHolds: one changed file the index
 // holds as committed, another it holds in a version that is neither the
 // base's nor the working tree's (edited again after serve re-indexed it).
