@@ -7,6 +7,8 @@
 internal/studio/
 internal/cli/studio.go
 internal/cli/studio_test.go
+internal/cli/studio_hub.go
+internal/cli/studio_hub_test.go
 tests/studio/
 
 # Internal documents: verification logs, designs, plans, strategy.
