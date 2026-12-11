@@ -374,7 +374,7 @@ func portalRuntime(parent *Global) uihub.Builder {
 		cached := answercache.Cached(life, api, portalRevision(pg.DBPath(), pg.Config().RepoRoot), func(c stdctx.Context) {
 			srv.PrewarmIndex(c)
 		}, portalOpening)
-		var h http.Handler = cached
+		h := cached
 		if hubStudio != nil {
 			h = hubStudio(cached, Version)
 		}
