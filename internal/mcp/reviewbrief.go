@@ -112,7 +112,8 @@ func (s *Server) briefPolicy(ctx context.Context, base, head string) ([]reviewbr
 	if err != nil {
 		return nil, false, fmt.Sprintf("Policy violations are unknown: the policy check could not run (%v).", err)
 	}
-	if out.ExitCode != 0 && out.ExitCode != 2 {
+	// Exit 1 is the check's verdict: a violation was found, the report is printed.
+	if out.ExitCode != 0 && out.ExitCode != 1 {
 		return nil, false, fmt.Sprintf("Policy violations are unknown: the policy check exited %d.", out.ExitCode)
 	}
 	var res struct {
