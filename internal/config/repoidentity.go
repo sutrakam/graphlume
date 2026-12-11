@@ -4,11 +4,18 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
-	gogit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/storer"
+	"github.com/go-git/go-git/v5/storage/filesystem"
+	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 )
 
 // RepoIdentity says which repository a consent to run its build was given
@@ -39,12 +46,12 @@ func RepoIdentityOf(root string) RepoIdentity {
 		return RepoIdentity{}
 	}
 	id := RepoIdentity{Inode: dirInode(dir)}
-	repo, err := gogit.PlainOpenWithOptions(dir, &gogit.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
-	if err != nil {
+	repo, ok := openRepoStorage(dir)
+	if !ok {
 		return id
 	}
 	id.Origin = originOf(repo)
-	if head, err := repo.Head(); err == nil {
+	if head, err := storer.ResolveReference(repo, plumbing.HEAD); err == nil {
 		id.RootCommit = rootCommit(repo, head.Hash())
 	}
 	return id
@@ -58,18 +65,88 @@ func RepoOriginOf(root string) string {
 	if dir == "" {
 		return ""
 	}
-	repo, err := gogit.PlainOpenWithOptions(dir, &gogit.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
-	if err != nil {
+	repo, ok := openRepoStorage(dir)
+	if !ok {
 		return ""
 	}
 	return originOf(repo)
 }
 
-func originOf(repo *gogit.Repository) string {
-	if rc, err := repo.Remote("origin"); err == nil {
-		if urls := rc.Config().URLs; len(urls) > 0 {
-			return NormaliseOrigin(urls[0])
+// openRepoStorage opens the object and reference storage of the repository
+// containing dir: the nearest .git at or above it, followed through a .git
+// file (a linked worktree or submodule) and its commondir.
+//
+// It reads storage directly rather than through go-git's top-level package,
+// because that package links every transport, HTTP and TLS included. This
+// package is imported by the hook and by the deps index, which must never
+// reach a network client (tests/architecture: TestTheHookStaysLocal,
+// TestDepsIndexCannotDownload); an identity needs only refs, the config and
+// commits.
+func openRepoStorage(dir string) (*filesystem.Storage, bool) {
+	dot := findDotGit(dir)
+	if dot == "" {
+		return nil, false
+	}
+	fs := osfs.New(dot)
+	if b, err := os.ReadFile(filepath.Join(dot, "commondir")); err == nil {
+		if c := strings.TrimSpace(string(b)); c != "" {
+			if !filepath.IsAbs(c) {
+				c = filepath.Join(dot, c)
+			}
+			if fi, err := os.Stat(c); err != nil || !fi.IsDir() {
+				return nil, false
+			}
+			return filesystem.NewStorage(dotgit.NewRepositoryFilesystem(fs, osfs.New(c)), cache.NewObjectLRUDefault()), true
 		}
+	}
+	return filesystem.NewStorage(fs, cache.NewObjectLRUDefault()), true
+}
+
+// findDotGit is the git directory of the nearest .git at or above dir, or ""
+// when there is none. A .git file ("gitdir: <path>") names the directory, a
+// relative path counting from the file's own directory.
+func findDotGit(dir string) string {
+	for {
+		p := filepath.Join(dir, ".git")
+		if fi, err := os.Stat(p); err == nil {
+			if fi.IsDir() {
+				return p
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return ""
+			}
+			line, _, _ := strings.Cut(string(b), "\n")
+			gd, ok := strings.CutPrefix(line, "gitdir: ")
+			if !ok {
+				return ""
+			}
+			gd = strings.TrimSpace(gd)
+			if !filepath.IsAbs(gd) {
+				gd = filepath.Join(dir, gd)
+			}
+			if fi, err := os.Stat(gd); err != nil || !fi.IsDir() {
+				return ""
+			}
+			return gd
+		} else if !os.IsNotExist(err) {
+			return ""
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+func originOf(repo *filesystem.Storage) string {
+	cfg, err := repo.Config()
+	if err != nil {
+		return ""
+	}
+	if rc, ok := cfg.Remotes["origin"]; ok && len(rc.URLs) > 0 {
+		return NormaliseOrigin(rc.URLs[0])
 	}
 	return ""
 }
@@ -81,17 +158,17 @@ var rootCommits sync.Map // plumbing.Hash -> string
 // rootCommit follows first parents from head to a commit with none. In a
 // shallow clone the walk stops at the boundary, so deepening the clone
 // changes the identity and asks again: safe, if occasionally redundant.
-func rootCommit(repo *gogit.Repository, head plumbing.Hash) string {
+func rootCommit(repo *filesystem.Storage, head plumbing.Hash) string {
 	if v, ok := rootCommits.Load(head); ok {
 		return v.(string)
 	}
 	h := head
 	for {
-		c, err := repo.CommitObject(h)
+		c, err := object.GetCommit(repo, h)
 		if err != nil || len(c.ParentHashes) == 0 {
 			break
 		}
-		if _, err := repo.CommitObject(c.ParentHashes[0]); err != nil {
+		if _, err := object.GetCommit(repo, c.ParentHashes[0]); err != nil {
 			break
 		}
 		h = c.ParentHashes[0]

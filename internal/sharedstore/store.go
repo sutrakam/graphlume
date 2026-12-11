@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -32,7 +31,13 @@ const (
 
 // BaseDir is the directory every store lives under; a test points it
 // elsewhere.
-var BaseDir = func() string { return download.UserDir("stores") }
+var BaseDir = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".graphlume", "stores")
+}
 
 // currentUID is this process's user; a test pretends to be another.
 var currentUID = os.Getuid

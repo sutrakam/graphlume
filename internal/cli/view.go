@@ -22,7 +22,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/portal"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 )
 
@@ -208,7 +207,7 @@ func stageViewRoot(dir string, artifact bool, file ...string) (string, func(), e
 
 // viewIndexedPaths lists the files the index holds: the allowlist's source.
 func viewIndexedPaths(ctx stdctx.Context, dbPath string) ([]string, error) {
-	db, err := store.Open(ctx, store.Options{Path: dbPath, ReadOnly: true})
+	db, err := openReadOnly(ctx, dbPath)
 	if err != nil {
 		return nil, err
 	}

@@ -6,11 +6,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // SymbolsByPrefix lists definitions whose name starts with prefix, case and
-// normalisation folded (see internal/namefold), ordered by name then place so
+// normalisation folded (see store.FoldName), ordered by name then place so
 // a page boundary is stable. It returns up to limit rows after skipping
 // offset, and whether more rows follow. within, when set, narrows to a path
 // prefix in SQL, before the page is cut, as FindSymbolsByNamePaged does.
@@ -24,7 +24,7 @@ func (r *Registry) SymbolsByPrefix(ctx context.Context, runID int64, prefix, kin
 	if offset < 0 {
 		offset = 0
 	}
-	p := namefold.Fold(strings.TrimSpace(prefix))
+	p := store.FoldName(strings.TrimSpace(prefix))
 	if p == "" {
 		return nil, false, nil
 	}
@@ -85,7 +85,7 @@ func (r *Registry) FuzzySymbolsPaged(ctx context.Context, runID int64, name, kin
 	if offset < 0 {
 		offset = 0
 	}
-	q := namefold.Fold(strings.TrimSpace(name))
+	q := store.FoldName(strings.TrimSpace(name))
 	if q == "" {
 		return nil, false, nil
 	}

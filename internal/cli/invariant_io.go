@@ -79,7 +79,7 @@ func carryIntoCandidate(ctx stdctx.Context, dbPath, candidate string) (int, erro
 	if v, _, err := assessIndex(ctx, old, dbPath); err != nil || v == trustForeign {
 		return 0, nil //nolint:nilerr // see above
 	}
-	dst, err := store.Open(ctx, store.Options{Path: candidate, SingleConn: true})
+	dst, err := openCandidateSingle(ctx, candidate)
 	if err != nil {
 		return 0, fmt.Errorf("open the new index: %w", err)
 	}

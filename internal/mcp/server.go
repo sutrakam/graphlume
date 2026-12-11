@@ -28,7 +28,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/revision"
@@ -1522,12 +1522,12 @@ func (s *Server) answerFreshNote(ctx context.Context, r *Response, root string, 
 }
 
 // proofPendingNote marks the files among paths whose compiler proof is
-// outdated (pipeline.ProofPending) and says so in a note.
+// outdated (proofcache.Pending) and says so in a note.
 func (s *Server) proofPendingNote(ctx context.Context, r *Response, root string, paths []string) {
 	if len(paths) == 0 {
 		return
 	}
-	pending, err := pipeline.ProofPending(ctx, s.deps.Registry, r.IndexRevision, root, paths)
+	pending, err := proofcache.Pending(ctx, s.deps.Registry, r.IndexRevision, root, paths)
 	if err != nil || len(pending) == 0 {
 		return
 	}

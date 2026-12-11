@@ -7,13 +7,36 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/declared"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
+// DeclaredLink is one relationship a person declared. internal/declared reads
+// them from .graphlume/links.yml; the caller hands them in, so the registry
+// never depends on the file's reader (tests/architecture:
+// TestRepositoryAdapterDoesNotDependUpward).
+type DeclaredLink struct {
+	From, To, Kind, Reason string
+}
+
+// DeclaredPair is one disputed pair: every edge from From to To is hidden.
+type DeclaredPair struct {
+	From, To, Reason string
+}
+
+// Declared is what the caller read from the declared-links file.
+type Declared struct {
+	// Path is the file's path relative to the repository root, recorded as
+	// each declared edge's evidence.
+	Path     string
+	Links    []DeclaredLink
+	Disputed []DeclaredPair
+	// Invalid names each entry of the file that was left out, and why.
+	Invalid []string
+}
+
 // DeclaredStale is a declared link that wrote no edge, and why.
 type DeclaredStale struct {
-	Link declared.Link
+	Link DeclaredLink
 	Why  string
 }
 
@@ -29,7 +52,7 @@ type DeclaredStats struct {
 	Stale     []DeclaredStale
 	Disputed  []DeclaredDispute
 	Conflicts []string
-	// Invalid are the file's entries that were not applied (declared.File's
+	// Invalid are the file's entries that were not applied (Declared's
 	// Invalid), each with why.
 	Invalid []string
 }
@@ -70,7 +93,7 @@ func (s DeclaredStats) Notes() []string {
 // DeclaredNotes reads the notes for links.yml against the run without writing
 // anything, so an answer can carry them long after the pass that bound the
 // edges. A dispute counts only while both its ends are still indexed.
-func (r *Registry) DeclaredNotes(ctx context.Context, runID int64, f declared.File) ([]string, error) {
+func (r *Registry) DeclaredNotes(ctx context.Context, runID int64, f Declared) ([]string, error) {
 	st := DeclaredStats{Invalid: f.Invalid}
 	for _, d := range f.Disputed {
 		from, to, err := r.declaredEnds(ctx, runID, d.From, d.To)
@@ -119,13 +142,13 @@ func (r *Registry) DeclaredNotes(ctx context.Context, runID int64, f declared.Fi
 // therefore brings its edges back on the next pass, incremental or full,
 // without re-resolving the files they came from. The whole pass is one
 // transaction, so a failure part-way leaves the run as it was.
-func (r *Registry) BindDeclaredEdges(ctx context.Context, runID int64, f declared.File) (DeclaredStats, error) {
+func (r *Registry) BindDeclaredEdges(ctx context.Context, runID int64, f Declared) (DeclaredStats, error) {
 	st := DeclaredStats{Invalid: f.Invalid}
 
 	// Endpoints first: they read symbols, which this pass never writes.
 	type pair struct {
 		from, to int64
-		d        declared.Dispute
+		d        DeclaredPair
 	}
 	var disputes []pair
 	disputed := map[[2]int64]bool{}
@@ -142,7 +165,7 @@ func (r *Registry) BindDeclaredEdges(ctx context.Context, runID int64, f declare
 	}
 	type link struct {
 		from, to int64
-		l        declared.Link
+		l        DeclaredLink
 	}
 	var links []link
 	for _, l := range f.Links {
@@ -198,7 +221,7 @@ func (r *Registry) BindDeclaredEdges(ctx context.Context, runID int64, f declare
 			SrcID: k.from, DstID: k.to, Kind: model.EdgeKind(k.l.Kind),
 			Confidence: model.ConfidenceHigh,
 			Evidence: model.Evidence{
-				FilePath: declared.Path,
+				FilePath: f.Path,
 				Source:   model.SourceDeclared,
 				Detail:   "declared: " + k.l.Reason,
 			},

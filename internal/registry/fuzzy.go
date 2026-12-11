@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // FuzzyHit is a definition whose name resembles the query, with how closely.
@@ -48,7 +48,7 @@ func (r *Registry) FuzzySymbols(ctx context.Context, runID int64, name, kind str
 	if limit <= 0 {
 		limit = 10
 	}
-	q := namefold.Fold(strings.TrimSpace(name))
+	q := store.FoldName(strings.TrimSpace(name))
 	if q == "" {
 		return nil, nil
 	}
@@ -112,7 +112,7 @@ func (r *Registry) fuzzyCandidateNames(ctx context.Context, runID int64, q, kind
 }
 
 // namesLike returns up to fuzzyNamesPerTrigram distinct definition names whose
-// folded form (symbols.name_fold, see internal/namefold) matches a LIKE
+// folded form (symbols.name_fold, see store.FoldName) matches a LIKE
 // pattern. A row with no folded form yet (name_fold ”) is matched on its
 // ASCII-lowered name, so a row written by a path that does not fold is still
 // found by an ASCII query.
@@ -173,8 +173,8 @@ func likeEscape(s string) string {
 // query's letters in order, and a name within a typo or two (one edit per four
 // letters, at least one).
 func FuzzyScore(query, name string) float64 {
-	q := namefold.Fold(query)
-	n := namefold.Fold(name)
+	q := store.FoldName(query)
+	n := store.FoldName(name)
 	if q == "" || n == "" {
 		return 0
 	}

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/declared"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -33,7 +32,7 @@ func declaredFixture(t *testing.T) (*Registry, int64, map[string]int64) {
 func TestDeclaredEdgeAnswered(t *testing.T) {
 	ctx := context.Background()
 	r, run, ids := declaredFixture(t)
-	st, err := r.BindDeclaredEdges(ctx, run, declared.File{Links: []declared.Link{
+	st, err := r.BindDeclaredEdges(ctx, run, Declared{Links: []DeclaredLink{
 		{From: "a.go:Dispatch", To: "Handler", Kind: "CALLS", Reason: "plugin table"},
 	}})
 	if err != nil {
@@ -52,7 +51,7 @@ func TestDeclaredEdgeAnswered(t *testing.T) {
 		t.Fatalf("edge %+v", e)
 	}
 	// Running the pass again does not stack a second copy.
-	if _, err := r.BindDeclaredEdges(ctx, run, declared.File{Links: []declared.Link{
+	if _, err := r.BindDeclaredEdges(ctx, run, Declared{Links: []DeclaredLink{
 		{From: "a.go:Dispatch", To: "Handler", Kind: "CALLS", Reason: "plugin table"},
 	}}); err != nil {
 		t.Fatal(err)
@@ -65,7 +64,7 @@ func TestDeclaredEdgeAnswered(t *testing.T) {
 func TestDeclaredEdgeStaleWhenEndpointGone(t *testing.T) {
 	ctx := context.Background()
 	r, run, ids := declaredFixture(t)
-	st, err := r.BindDeclaredEdges(ctx, run, declared.File{Links: []declared.Link{
+	st, err := r.BindDeclaredEdges(ctx, run, Declared{Links: []DeclaredLink{
 		{From: "a.go:Dispatch", To: "b.go:Removed", Kind: "CALLS", Reason: "gone"},
 	}})
 	if err != nil {
@@ -82,7 +81,7 @@ func TestDeclaredEdgeStaleWhenEndpointGone(t *testing.T) {
 func TestDisputedEdgeHidden(t *testing.T) {
 	ctx := context.Background()
 	r, run, ids := declaredFixture(t)
-	st, err := r.BindDeclaredEdges(ctx, run, declared.File{Disputed: []declared.Dispute{
+	st, err := r.BindDeclaredEdges(ctx, run, Declared{Disputed: []DeclaredPair{
 		{From: "a.go:Dispatch", To: "b.go:Handler", Reason: "dead branch"},
 	}})
 	if err != nil {
@@ -102,7 +101,7 @@ func TestDisputedEdgeHidden(t *testing.T) {
 func TestDeclaredEdgeConflictLabelled(t *testing.T) {
 	ctx := context.Background()
 	r, run, _ := declaredFixture(t)
-	st, err := r.BindDeclaredEdges(ctx, run, declared.File{Links: []declared.Link{
+	st, err := r.BindDeclaredEdges(ctx, run, Declared{Links: []DeclaredLink{
 		{From: "a.go:Dispatch", To: "b.go:Handler", Kind: "CALLS", Reason: "plugin table"},
 	}})
 	if err != nil {
@@ -117,12 +116,12 @@ func TestDeclaredEdgeConflictLabelled(t *testing.T) {
 func TestDeclaredNotesReadOnly(t *testing.T) {
 	ctx := context.Background()
 	r, run, ids := declaredFixture(t)
-	f := declared.File{
-		Links: []declared.Link{
+	f := Declared{
+		Links: []DeclaredLink{
 			{From: "a.go:Dispatch", To: "b.go:Handler", Kind: "CALLS", Reason: "plugin table"},
 			{From: "a.go:Dispatch", To: "b.go:Removed", Kind: "CALLS", Reason: "gone"},
 		},
-		Disputed: []declared.Dispute{{From: "a.go:Dispatch", To: "b.go:Handler", Reason: "dead branch"}},
+		Disputed: []DeclaredPair{{From: "a.go:Dispatch", To: "b.go:Handler", Reason: "dead branch"}},
 	}
 	notes, err := r.DeclaredNotes(ctx, run, f)
 	if err != nil {
@@ -145,13 +144,13 @@ func TestDeclaredNotesReadOnly(t *testing.T) {
 func TestDisputeLiftedRestoresEdges(t *testing.T) {
 	ctx := context.Background()
 	r, run, ids := declaredFixture(t)
-	if _, err := r.BindDeclaredEdges(ctx, run, declared.File{Disputed: []declared.Dispute{
+	if _, err := r.BindDeclaredEdges(ctx, run, Declared{Disputed: []DeclaredPair{
 		{From: "a.go:Dispatch", To: "b.go:Handler", Reason: "dead branch"},
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	// A second pass with the dispute still in place keeps it hidden.
-	if _, err := r.BindDeclaredEdges(ctx, run, declared.File{Disputed: []declared.Dispute{
+	if _, err := r.BindDeclaredEdges(ctx, run, Declared{Disputed: []DeclaredPair{
 		{From: "a.go:Dispatch", To: "b.go:Handler", Reason: "dead branch"},
 	}}); err != nil {
 		t.Fatal(err)
@@ -159,7 +158,7 @@ func TestDisputeLiftedRestoresEdges(t *testing.T) {
 	if edges, _ := r.EdgesFrom(ctx, run, []int64{ids["a.go:Dispatch"]}, model.EdgeReferences); len(edges) != 0 {
 		t.Fatalf("disputed edge answered on the second pass: %v", edges)
 	}
-	if _, err := r.BindDeclaredEdges(ctx, run, declared.File{}); err != nil {
+	if _, err := r.BindDeclaredEdges(ctx, run, Declared{}); err != nil {
 		t.Fatal(err)
 	}
 	r.MarkMutated(ctx, run) // as the pipeline does when its passes are done

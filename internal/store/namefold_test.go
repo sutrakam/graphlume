@@ -1,8 +1,8 @@
-package namefold
+package store
 
 import "testing"
 
-func TestFold(t *testing.T) {
+func TestFoldName(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"Transaction", "transaction"},
 		{"STRASSE", "strasse"},
@@ -15,8 +15,8 @@ func TestFold(t *testing.T) {
 		{"café", "café"}, // decomposed é folds to the composed form
 		{"", ""},
 	} {
-		if got := Fold(c.in); got != c.want {
-			t.Errorf("Fold(%q) = %q, want %q", c.in, got, c.want)
+		if got := FoldName(c.in); got != c.want {
+			t.Errorf("FoldName(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

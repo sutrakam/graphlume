@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/namefold"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
@@ -39,7 +38,7 @@ func backfillNameFold(ctx context.Context, tx *sql.Tx) error {
 			_ = rows.Close()
 			return fmt.Errorf("scan symbol name: %w", err)
 		}
-		changes = append(changes, change{id, namefold.Fold(name)})
+		changes = append(changes, change{id, FoldName(name)})
 	}
 	if err := rows.Close(); err != nil {
 		return err

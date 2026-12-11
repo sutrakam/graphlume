@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
 )
 
 func TestProofPendingMarkedAndCleared(t *testing.T) {
@@ -58,13 +59,13 @@ func TestProofPendingCachesSidecars(t *testing.T) {
 	}
 	keyPath := filepath.Join(dir, slugOf(indexer.Project{Language: "typescript", Dir: "."})+".key")
 	writeSidecarFile(t, keyPath, cacheSidecar{Key: "k", Language: "typescript", Dir: ".", Files: map[string]string{"a.ts": "v0"}})
-	before := proofSidecarDecodes.Load()
+	before := proofcache.Decodes()
 	for range 3 {
 		if got, err := ProofPending(ctx, reg, runID, root, []string{"a.ts"}); err != nil || len(got) != 1 {
 			t.Fatalf("got %v, %v", got, err)
 		}
 	}
-	if n := proofSidecarDecodes.Load() - before; n != 1 {
+	if n := proofcache.Decodes() - before; n != 1 {
 		t.Fatalf("sidecar decoded %d times over three answers, want 1", n)
 	}
 	writeSidecarFile(t, keyPath, cacheSidecar{Key: "k2", Language: "typescript", Dir: ".", Files: map[string]string{"a.ts": "v1"}})

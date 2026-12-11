@@ -21,6 +21,7 @@ import (
 	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scipimport"
@@ -981,27 +982,7 @@ func dirLabelOf(d string) string {
 }
 
 // languageFamily is the file languages an indexer reads.
-func languageFamily(l indexer.Language) map[string]bool {
-	switch l {
-	case indexer.LangTypeScript:
-		return map[string]bool{"typescript": true, "tsx": true, "javascript": true, "jsx": true, "vue": true, "svelte": true}
-	case indexer.LangPython:
-		return map[string]bool{"python": true}
-	case indexer.LangJava:
-		return map[string]bool{"java": true, "kotlin": true, "scala": true}
-	case indexer.LangGo:
-		return map[string]bool{"go": true}
-	case indexer.LangCPP:
-		return map[string]bool{"c": true, "cpp": true}
-	case indexer.LangRust:
-		return map[string]bool{"rust": true}
-	case indexer.LangCSharp:
-		return map[string]bool{"c_sharp": true, "csharp": true}
-	case indexer.LangRuby:
-		return map[string]bool{"ruby": true}
-	}
-	return nil
-}
+func languageFamily(l indexer.Language) map[string]bool { return proofcache.LanguageFamily(string(l)) }
 
 // buildInputs are files whose content decides what an indexer reads without
 // being source: how the project is configured and which dependencies it pins.

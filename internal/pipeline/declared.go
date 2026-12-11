@@ -20,10 +20,22 @@ func BindDeclared(ctx context.Context, reg *registry.Registry, runID int64, root
 	if root == "" {
 		return registry.DeclaredStats{}, nil
 	}
-	f := declared.LoadForIndex(root)
-	st, err := reg.BindDeclaredEdges(ctx, runID, f)
+	st, err := reg.BindDeclaredEdges(ctx, runID, declaredInput(declared.LoadForIndex(root)))
 	if err != nil {
 		return st, fmt.Errorf("declared edges: %w", err)
 	}
 	return st, nil
+}
+
+// declaredInput hands the parsed links.yml to the registry in the registry's
+// own terms: the storage layer takes the entries, never the file's reader.
+func declaredInput(f declared.File) registry.Declared {
+	in := registry.Declared{Path: declared.Path, Invalid: f.Invalid}
+	for _, l := range f.Links {
+		in.Links = append(in.Links, registry.DeclaredLink(l))
+	}
+	for _, d := range f.Disputed {
+		in.Disputed = append(in.Disputed, registry.DeclaredPair(d))
+	}
+	return in
 }
