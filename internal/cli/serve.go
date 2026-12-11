@@ -342,14 +342,24 @@ someone other than you.`,
 					// its own connection; the server reads the committed run
 					// and notices the update on its next request (see
 					// Server.currentRun). Output goes nowhere: on stdio,
-					// stdout is the protocol.
+					// stdout is the protocol. The watcher ends with the server:
+					// serve cancels it and waits for it before returning, so
+					// nothing writes into .graphlume or holds the watch lease
+					// once serve is done.
+					watchCtx, stopWatcher := context.WithCancel(ctx)
+					watcherDone := make(chan struct{})
+					defer func() {
+						stopWatcher()
+						<-watcherDone
+					}()
 					go func() {
-						werr := watchLoop(ctx, g, 300*time.Millisecond, io.Discard, io.Discard)
+						defer close(watcherDone)
+						werr := watchLoop(watchCtx, g, 300*time.Millisecond, io.Discard, io.Discard)
 						if errors.Is(werr, errAlreadyWatched) {
 							g.Log().Info("another GraphLume process already watches this repository; --watch leaves it to that one")
 							return
 						}
-						if werr != nil && ctx.Err() == nil {
+						if werr != nil && watchCtx.Err() == nil {
 							g.Log().Warn("the in-process watcher stopped; answers may describe code from before your edits", "error", werr)
 						}
 					}()

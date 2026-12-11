@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"testing"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/governor"
 )
@@ -79,7 +80,20 @@ func TestServeNotLowered(t *testing.T) {
 	before := debug.SetMemoryLimit(-1)
 	lowered := countLowering(t)
 
-	// An empty stdin ends the MCP session at once.
+	emptyStdin(t)
+	_, _ = run(t, root, "serve", "--watch")
+	if *lowered != 0 {
+		t.Errorf("serve lowered its priority %d times, want never", *lowered)
+	}
+	if got := debug.SetMemoryLimit(-1); got != before {
+		t.Errorf("serve changed the memory limit to %d (was %d)", got, before)
+	}
+}
+
+// emptyStdin gives the test an empty standard input, which ends an MCP
+// session at once.
+func emptyStdin(t *testing.T) {
+	t.Helper()
 	p := filepath.Join(t.TempDir(), "stdin")
 	if err := os.WriteFile(p, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -88,16 +102,29 @@ func TestServeNotLowered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = empty.Close() }()
 	prevIn := os.Stdin
 	os.Stdin = empty
-	t.Cleanup(func() { os.Stdin = prevIn })
+	t.Cleanup(func() {
+		os.Stdin = prevIn
+		_ = empty.Close()
+	})
+}
 
-	_, _ = run(t, root, "serve", "--watch")
-	if *lowered != 0 {
-		t.Errorf("serve lowered its priority %d times, want never", *lowered)
+// TestServeWatchStopsWithTheServer: the watcher `serve --watch` starts is
+// stopped and waited for before serve returns. One left running kept the
+// repository's watch lease and went on writing into .graphlume after the
+// server had gone.
+func TestServeWatchStopsWithTheServer(t *testing.T) {
+	root := isolate(t)
+	if out, err := run(t, root, "init"); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
 	}
-	if got := debug.SetMemoryLimit(-1); got != before {
-		t.Errorf("serve changed the memory limit to %d (was %d)", got, before)
+	emptyStdin(t)
+	_, _ = run(t, root, "serve", "--watch")
+	meta := filepath.Join(root, IndexDir)
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if watchedByOther(meta) {
+			t.Fatal("the watcher serve --watch started still holds the watch lease after serve returned")
+		}
 	}
 }
