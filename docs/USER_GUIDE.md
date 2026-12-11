@@ -368,7 +368,7 @@ post-rewrite:  installed (…/.git/hooks/post-rewrite)
 
 Each hook runs a background re-index that never fails a git operation and logs to `.graphlume/logs/auto-index.log`. The `post-rewrite` hook runs once at the end of a rebase, so the index catches up after `git rebase` and `git commit --amend`. GraphLume writes its own marked block into each hook and leaves the rest of the file alone; `graphlume hooks uninstall` removes only that block.
 
-**Writers and locks.** Two settings keep several processes from writing one index at once, and both are on by default: `freshness.writer_lease` (one `serve` per repository writes the index, the others read it) and `freshness.fair_lock` (commands that wait for the index lock are served in arrival order). Set either to `false` only to rule it out while troubleshooting.
+**Writers and locks.** `reindex.lock` keeps several processes from writing one index at once. Commands that wait for it take it in arrival order, and background work steps aside for a waiting command; both always apply. Two settings tune this, and both are on by default: `freshness.writer_lease` (one `serve` per repository writes the index, the others read it) and `freshness.fair_lock` (writers that wait for `reindex.lock` take it in priority order instead of whoever polls first). Set either to `false` only to rule it out while troubleshooting.
 
 **Worktrees, many agents and many repositories.** Worktrees of one repository share committed indexes through a store under `~/.graphlume/stores/`, `serve --shared` lets all your agents use one server, and `watch --all` covers every registered repository from one process. See [Worktrees, many agents and many repositories](guides/many-agents.md).
 

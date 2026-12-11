@@ -40,14 +40,17 @@ shell you open and close.
 
 ## Writers: one per repository
 
-Two things stop several processes from writing the same index at once:
+`reindex.lock` stops several processes from writing the same index at once. A
+command such as `index` or `resolve` that waits for it takes it in the order
+the commands arrived, and background work steps aside for it. Both always
+apply. Two settings tune how writers share the index:
 
 - **Writer lease.** One `serve` per repository writes the index; the others read
   it. The lease is `.graphlume/writer.lease`. It is on by default
   (`freshness.writer_lease: true`).
-- **Fair lock.** A command such as `index` or `resolve` that waits for
-  `reindex.lock` takes it in the order the commands arrived, and background
-  work steps aside for it. It is on by default (`freshness.fair_lock: true`).
+- **Fair lock.** Writers that wait for `reindex.lock` take it in priority order
+  instead of whoever polls first. It is on by default
+  (`freshness.fair_lock: true`).
 
 Leave both on. Set one to `false` only to rule it out when you suspect it, and
 turn it back on afterwards.
@@ -75,10 +78,11 @@ thirty windows can use gigabytes. `serve --shared` runs one server per user on
 `~/.graphlume/run/serve.sock`. Each client's stdio entry becomes a thin relay to
 that server, which starts on demand the first time a client connects.
 
-Point each agent's MCP entry at the shared relay:
+Point each agent's MCP entry at the shared relay. Each entry still names its
+repository with `--project`:
 
 ```bash
-graphlume serve --shared
+claude mcp add graphlume -- graphlume --project /path/to/repo serve --shared
 ```
 
 The shared server has one model, one writer per repository and one edit check
