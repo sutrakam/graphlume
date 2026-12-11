@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -88,7 +89,7 @@ func openRepoStorage(dir string) (*filesystem.Storage, bool) {
 		return nil, false
 	}
 	fs := osfs.New(dot)
-	if b, err := os.ReadFile(filepath.Join(dot, "commondir")); err == nil {
+	if b, err := readGitPointer(filepath.Join(dot, "commondir")); err == nil {
 		if c := strings.TrimSpace(string(b)); c != "" {
 			if !filepath.IsAbs(c) {
 				c = filepath.Join(dot, c)
@@ -112,7 +113,7 @@ func findDotGit(dir string) string {
 			if fi.IsDir() {
 				return p
 			}
-			b, err := os.ReadFile(p)
+			b, err := readGitPointer(p)
 			if err != nil {
 				return ""
 			}
@@ -317,4 +318,23 @@ func (c Config) RepoBuildConsentProblems() []string {
 		}
 	}
 	return out
+}
+
+// readGitPointer reads a small git pointer file (a ".git" file or
+// "commondir"): a regular file only, and at most 4 KiB, since a path line is
+// all either holds.
+func readGitPointer(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: a git pointer file under the repository being identified
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", path)
+	}
+	return io.ReadAll(io.LimitReader(f, 4<<10))
 }
