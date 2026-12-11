@@ -849,3 +849,11 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 .mp-guide { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 140px); padding: 6px 10px; background: var(--sheet); border: 1px solid var(--accent); border-radius: 10px; color: var(--ink); font-size: 13px; box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
 .mp-guide[hidden] { display: none; }
 .mp-guide-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+.diff-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.diff-changed { margin-top: 20px; }
+.hunk-file { margin: 10px 0; }
+.hunk-file summary { cursor: pointer; }
+.hunk-syms { margin: 6px 0; padding-left: 20px; }
+.impact-worktree { display: block; margin: 8px 0; }
+@media (max-width: 900px) { .diff-split { grid-template-columns: minmax(0, 1fr); } }
