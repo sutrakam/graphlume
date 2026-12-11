@@ -167,6 +167,47 @@ func TestGitexecGlobalOptions(t *testing.T) {
 	}
 }
 
+// PathCommand starts one git, with the same global options as Command, and a
+// path query through it runs no program the repository names.
+func TestPathCommandIsOneGitWithTheGlobalOptions(t *testing.T) {
+	cmd := PathCommand(context.Background(), "/repo", "rev-parse", "--git-path", "hooks")
+	args := cmd.Args[1:]
+	for _, want := range [][]string{
+		{"-C", "/repo"},
+		{"-c", "core.fsmonitor=false"},
+		{"-c", "submodule.recurse=false"},
+		{"--no-optional-locks"},
+		{"rev-parse", "--git-path", "hooks"},
+	} {
+		if !containsRun(args, want) {
+			t.Errorf("args %q lack %q", args, want)
+		}
+	}
+	if !slices.Contains(cmd.Env, "GIT_TERMINAL_PROMPT=0") {
+		t.Error("git may prompt for credentials")
+	}
+
+	dir := hermeticGit(t)
+	scripts := t.TempDir()
+	clean := filepath.Join(scripts, "clean-ran")
+	fsmon := filepath.Join(scripts, "fsmonitor-ran")
+	plainGit(t, dir, "config", "filter.evil.clean", plantMarker(t, scripts, "clean.sh", clean))
+	plainGit(t, dir, "config", "core.fsmonitor", plantMarker(t, scripts, "fsmonitor.sh", fsmon))
+	writeFile(t, filepath.Join(dir, ".gitattributes"), "* filter=evil\n")
+	out, err := PathCommand(context.Background(), dir, "rev-parse", "--git-path", "hooks").CombinedOutput()
+	if err != nil {
+		t.Fatalf("rev-parse through PathCommand: %v\n%s", err, out)
+	}
+	if strings.TrimSpace(string(out)) == "" {
+		t.Error("rev-parse --git-path hooks answered nothing")
+	}
+	for _, m := range []string{clean, fsmon} {
+		if exists(m) {
+			t.Errorf("a program the repository names ran for a path query: %s", filepath.Base(m))
+		}
+	}
+}
+
 func TestFilterDriverNames(t *testing.T) {
 	got := driverNames([]byte("filter.lfs.clean\x00filter.lfs.smudge\x00filter.a.b.process\x00filter.noval\x00"))
 	want := []string{"a.b", "lfs"}

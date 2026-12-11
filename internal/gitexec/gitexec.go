@@ -57,6 +57,19 @@ func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// PathCommand is Command for a query that reads only the repository's
+// configuration and layout, never a file's content, such as
+// `rev-parse --git-path hooks`: no filter driver can run for it, so the
+// separate git run that lists the drivers is skipped. fsmonitor, submodule
+// recursion and optional locks are off as in Command. A caller that may read
+// or write content must use Command.
+func PathCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	full := append(globalOptions(dir), args...)
+	cmd := exec.CommandContext(ctx, program, full...) //nolint:gosec // G204: git on PATH; the options above come first
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	return cmd
+}
+
 // globalOptions are the options every git run starts with.
 func globalOptions(dir string) []string {
 	var out []string

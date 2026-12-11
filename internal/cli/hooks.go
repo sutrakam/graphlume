@@ -312,7 +312,7 @@ func hooksDir(root string) (string, error) {
 	// .git/worktrees/<name>/hooks is never consulted.
 	gitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if out, err := gitexec.Command(gitCtx, root, "rev-parse", "--git-path", "hooks").Output(); err == nil {
+	if out, err := gitexec.PathCommand(gitCtx, root, "rev-parse", "--git-path", "hooks").Output(); err == nil {
 		if p := strings.TrimSpace(string(out)); p != "" {
 			if filepath.IsAbs(p) {
 				return filepath.Clean(p), nil
@@ -628,13 +628,20 @@ func CommitHookStatus(root string) HookState {
 	return checkHook(root, postCommitName)
 }
 
-// AllHooksStatus reports status across post-commit, post-merge, and post-checkout.
+// AllHooksStatus reports status across post-commit, post-merge,
+// post-checkout and post-rewrite. The hooks directory is asked of git once:
+// asking it per hook, two git processes each, was most of what `status`
+// cost.
 func AllHooksStatus(root string) HooksReport {
+	dir, err := hooksDir(root)
+	if err != nil {
+		return HooksReport{}
+	}
 	return HooksReport{
-		PostCommit:   checkHook(root, "post-commit"),
-		PostMerge:    checkHook(root, "post-merge"),
-		PostCheckout: checkHook(root, "post-checkout"),
-		PostRewrite:  checkHook(root, "post-rewrite"),
+		PostCommit:   checkHookIn(root, dir, "post-commit"),
+		PostMerge:    checkHookIn(root, dir, "post-merge"),
+		PostCheckout: checkHookIn(root, dir, "post-checkout"),
+		PostRewrite:  checkHookIn(root, dir, "post-rewrite"),
 	}
 }
 
@@ -643,6 +650,11 @@ func checkHook(root, name string) HookState {
 	if err != nil {
 		return HookState{}
 	}
+	return checkHookIn(root, dir, name)
+}
+
+// checkHookIn is checkHook with the hooks directory already known.
+func checkHookIn(root, dir, name string) HookState {
 	path := filepath.Join(dir, name)
 	auxPath := path + "-graphlume"
 	hasAux := false

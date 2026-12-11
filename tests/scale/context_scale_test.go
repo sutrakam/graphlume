@@ -95,7 +95,12 @@ func TestContextAndStatusStayWithinBudgetOnALargeIndex(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	m = measure(func() {
+	// status starts git, whose start-up time is the machine's, not the
+	// index's: on a loaded machine one run can wait for a core. The fastest
+	// of three runs is what status costs; a cost that changed shape shows in
+	// every run.
+	m = measureBest(3, func() {
+		out.Reset()
 		cmd := cli.NewRoot()
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
