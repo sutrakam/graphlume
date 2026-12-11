@@ -14,11 +14,15 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
 )
 
+// capsuleDeadline bounds everything the session-start hook adds to the
+// guidance, stdin read included. Past it the hook prints the guidance alone: a
+// session start never waits on the index. A variable only so that tests about
+// the capsule's content can lift it (capsuleUntimed): on a loaded test machine
+// the capsule's git runs do not fit in it, which says nothing about the
+// content. TestCapsuleHookFailsOpen keeps it.
+var capsuleDeadline = 2 * time.Second
+
 const (
-	// capsuleDeadline bounds everything the session-start hook adds to the
-	// guidance, stdin read included. Past it the hook prints the guidance
-	// alone: a session start never waits on the index.
-	capsuleDeadline = 2 * time.Second
 	// capsuleMaxBytes is the most the compaction capsule adds to a session.
 	capsuleMaxBytes = 1500
 	// capsuleBudgetTokens is the handoff budget (bytes/4) that fits it, with

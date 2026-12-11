@@ -50,9 +50,19 @@ func capsuleProject(t *testing.T) string {
 	return root
 }
 
+// capsuleUntimed lifts the capsule deadline for a test about the capsule's
+// content, not its latency; TestCapsuleHookFailsOpen checks the deadline.
+func capsuleUntimed(t *testing.T) {
+	t.Helper()
+	old := capsuleDeadline
+	capsuleDeadline = time.Minute
+	t.Cleanup(func() { capsuleDeadline = old })
+}
+
 const compactEvent = `{"hook_event_name":"SessionStart","source":"compact"}`
 
 func TestCompactStartPrintsCapsule(t *testing.T) {
+	capsuleUntimed(t)
 	t.Setenv("CLAUDE_PROJECT_DIR", "/hook")
 	root := capsuleProject(t)
 	plain := runHookEvent(t, root, "", "agent", "--guidance")
@@ -125,6 +135,7 @@ func TestCapsuleHookFailsOpen(t *testing.T) {
 }
 
 func TestCapsuleHookNeverIndexes(t *testing.T) {
+	capsuleUntimed(t)
 	t.Setenv("CLAUDE_PROJECT_DIR", "/hook")
 	root := capsuleProject(t)
 	dbPath := filepath.Join(root, IndexDir, IndexFile)
