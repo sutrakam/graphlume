@@ -54,10 +54,21 @@ type hookAnswer struct {
 	} `json:"hookSpecificOutput"`
 }
 
-// preToolUse runs the hook; ok is false for a passthrough.
+// hookUntimed is a context that lifts the pre-tool hook's bounds, for tests
+// about what it answers, not how fast: under -race on a loaded machine a
+// decision outlasts hookDecide and the hook fails open, which says nothing
+// about the answer. TestPreToolFailsOpenQuicklyUnderWriteLock keeps the
+// bounds.
+func hookUntimed() context.Context {
+	return context.WithValue(context.Background(), hookTimesKey{},
+		hookTimes{input: time.Minute, wall: 2 * time.Minute, decide: time.Minute, record: time.Minute})
+}
+
+// preToolUse runs the hook, without its time bounds; ok is false for a
+// passthrough.
 func preToolUse(t *testing.T, root, tool string, input map[string]any) (a hookAnswer, ok bool) {
 	t.Helper()
-	out, errOut, err := runHook(t, root, strings.NewReader(preToolEvent(t, root, tool, input)), "hook", "pre-tool")
+	out, errOut, err := runHookContext(t, hookUntimed(), root, strings.NewReader(preToolEvent(t, root, tool, input)), "hook", "pre-tool")
 	if err != nil || errOut != "" {
 		t.Fatalf("%v %q", err, errOut)
 	}
@@ -253,6 +264,23 @@ func BenchmarkHookPreTool(b *testing.B) {
 				done()
 			}
 		})
+	}
+}
+
+// The bounds a call runs under come from its context, so a decision past
+// its bound fails open: the Read of a long indexed file is let through.
+func TestPreToolDecisionBoundFailsOpen(t *testing.T) {
+	parallelTest(t)
+	root := hookProject(t)
+	big := filepath.Join(root, "billing", "settle.go")
+	ctx := context.WithValue(context.Background(), hookTimesKey{},
+		hookTimes{input: time.Minute, wall: time.Minute, decide: time.Nanosecond, record: time.Minute})
+	out, errOut, err := runHookContext(t, ctx, root, strings.NewReader(preToolEvent(t, root, "Read", map[string]any{"file_path": big})), "hook", "pre-tool")
+	if err != nil || errOut != "" || out != "" {
+		t.Fatalf("a decision past its bound was not let through: out=%q errOut=%q err=%v", out, errOut, err)
+	}
+	if _, ok := preToolUse(t, root, "Read", map[string]any{"file_path": big}); !ok {
+		t.Fatal("without the bound the same Read was not answered")
 	}
 }
 
