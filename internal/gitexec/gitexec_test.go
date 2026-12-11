@@ -167,6 +167,56 @@ func TestGitexecGlobalOptions(t *testing.T) {
 	}
 }
 
+// A query that reads no working-tree file skips the driver listing (one git
+// run, not two), and still runs no program the repository names; anything
+// that may read content keeps the guard.
+func TestObjectOnlyCommandsSkipTheDriverListing(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		may  bool
+	}{
+		{[]string{"rev-parse", "--git-path", "hooks"}, false},
+		{[]string{"-c", "log.showSignature=false", "--no-pager", "rev-parse", "HEAD"}, false},
+		{[]string{"merge-base", "a", "b"}, false},
+		{[]string{"cat-file", "--batch"}, false},
+		{[]string{"cat-file", "--batch", "--filters"}, true},
+		{[]string{"cat-file", "--textconv", "HEAD:a"}, true},
+		{[]string{"-c", "rev-parse", "status"}, true},
+		{[]string{"status", "--porcelain"}, true},
+		{[]string{"diff"}, true},
+		{[]string{"--no-pager"}, true},
+		{nil, true},
+	} {
+		if got := mayRunFilters(c.args); got != c.may {
+			t.Errorf("mayRunFilters(%q) = %v, want %v", c.args, got, c.may)
+		}
+	}
+
+	dir := hermeticGit(t)
+	scripts := t.TempDir()
+	clean := filepath.Join(scripts, "clean-ran")
+	fsmon := filepath.Join(scripts, "fsmonitor-ran")
+	plainGit(t, dir, "config", "filter.evil.clean", plantMarker(t, scripts, "clean.sh", clean))
+	plainGit(t, dir, "config", "core.fsmonitor", plantMarker(t, scripts, "fsmonitor.sh", fsmon))
+	writeFile(t, filepath.Join(dir, ".gitattributes"), "* filter=evil\n")
+	ctx := context.Background()
+	if args := Command(ctx, dir, "rev-parse", "--git-path", "hooks").Args; slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "filter.") }) {
+		t.Errorf("rev-parse listed the filter drivers: %q", args)
+	}
+	if args := Command(ctx, dir, "status").Args; !slices.Contains(args, "filter.evil.clean=") {
+		t.Errorf("status lacks the filter guard: %q", args)
+	}
+	out, err := Command(ctx, dir, "rev-parse", "--git-path", "hooks").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		t.Fatalf("rev-parse through gitexec: %v\n%s", err, out)
+	}
+	for _, m := range []string{clean, fsmon} {
+		if exists(m) {
+			t.Errorf("a program the repository names ran for rev-parse: %s", filepath.Base(m))
+		}
+	}
+}
+
 func TestFilterDriverNames(t *testing.T) {
 	got := driverNames([]byte("filter.lfs.clean\x00filter.lfs.smudge\x00filter.a.b.process\x00filter.noval\x00"))
 	want := []string{"a.b", "lfs"}

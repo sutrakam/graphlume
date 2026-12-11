@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/governor"
+	"github.com/satyendrakumarsingh/graphlume/internal/power"
 )
 
 // detachedStarts records every command this package's code tried to start
@@ -150,6 +151,11 @@ func TestMain(m *testing.M) {
 	lowerPriority = func() {}
 	machineBudget = func() (governor.Budget, error) { return governor.Budget{}, nil }
 	historyWalkBudget = testHistoryWalkBudget
+	// Mains power and no thermal pressure, whatever the machine running the
+	// tests reports; watch_power_test.go supplies its own readings.
+	systemPower = func() power.Source {
+		return power.SourceFunc(func() power.Status { return power.Status{Percent: -1} })
+	}
 	spawned, err := os.MkdirTemp("", "graphlume-cli-spawned-*")
 	if err != nil {
 		panic(err)

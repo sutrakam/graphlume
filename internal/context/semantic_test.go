@@ -497,6 +497,8 @@ func TestGroundedSemanticSeedCarriesNoConfidence(t *testing.T) {
 	spec, err := GroundPrompt(context.Background(), NewAssembler(), reg, g, run, PromptOptions{
 		RawPrompt: semanticTask, Enabled: true, Mode: PromptModeAuto,
 		Semantic: fakeSemantic{ids: []int64{capture}},
+		// Not a latency test; see TestPromptInjectionSanitizationAndBudget.
+		Timeout: time.Minute,
 	})
 	if err != nil {
 		t.Fatal(err)

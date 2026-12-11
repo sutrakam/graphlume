@@ -40,8 +40,8 @@ func (a *analysis) walk(n *ts.Node, sc int) bool {
 	} else {
 		a.record(n, t, sc)
 	}
-	for i := 0; i < n.NamedChildCount(); i++ {
-		if c := n.NamedChild(i); c != nil && !a.walk(c, sc) {
+	for _, c := range namedChildren(n) {
+		if !a.walk(c, sc) {
 			return false
 		}
 	}
@@ -93,11 +93,7 @@ func (a *analysis) inPythonClass(n *ts.Node) bool {
 // parameter without one (a pattern, a splat, a type alone).
 func (a *analysis) paramNames(list *ts.Node) []string {
 	var out []string
-	for i := 0; i < list.NamedChildCount(); i++ {
-		c := list.NamedChild(i)
-		if c == nil {
-			continue
-		}
+	for _, c := range namedChildren(list) {
 		switch a.typ(c) {
 		case "comment":
 		case "identifier":
@@ -154,8 +150,8 @@ func (a *analysis) declarePattern(sc int, n *ts.Node) {
 		a.declare(sc, a.text(n))
 		return
 	}
-	for i := 0; i < n.NamedChildCount(); i++ {
-		a.declarePattern(sc, n.NamedChild(i))
+	for _, c := range namedChildren(n) {
+		a.declarePattern(sc, c)
 	}
 }
 
@@ -279,8 +275,7 @@ func (a *analysis) record(n *ts.Node, t string, sc int) {
 		}
 		c := call{scope: sc, callee: fn}
 		if args := a.field(n, "arguments"); args != nil {
-			for i := 0; i < args.NamedChildCount(); i++ {
-				x := args.NamedChild(i)
+			for _, x := range namedChildren(args) {
 				switch a.typ(x) {
 				case "comment":
 				case "keyword_argument":
@@ -302,4 +297,21 @@ func unwrapElement(a *analysis, n *ts.Node) *ts.Node {
 		return n.NamedChild(0)
 	}
 	return n
+}
+
+// namedChildren lists n's named children in order, in one pass. A loop of
+// NamedChild(i) up to NamedChildCount() costs time quadratic in the number of
+// children, since each call counts from the first child again, and none of
+// it counts against the work budget.
+func namedChildren(n *ts.Node) []*ts.Node {
+	if n == nil {
+		return nil
+	}
+	var out []*ts.Node
+	for _, c := range n.Children() {
+		if c != nil && c.IsNamed() {
+			out = append(out, c)
+		}
+	}
+	return out
 }

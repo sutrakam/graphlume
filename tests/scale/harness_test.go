@@ -142,6 +142,19 @@ func measure(fn func()) measurement {
 	return measurement{elapsed: elapsed, retained: int64(liveHeap()) - int64(before)}
 }
 
+// measureBest runs fn n times and reports the fastest run, for an operation
+// whose time includes starting another process: the slowest runs measure how
+// busy the machine was. Retained heap is the fastest run's.
+func measureBest(n int, fn func()) measurement {
+	best := measure(fn)
+	for i := 1; i < n; i++ {
+		if m := measure(fn); m.elapsed < best.elapsed {
+			best = m
+		}
+	}
+	return best
+}
+
 // liveHeap is heap in use after the collector has settled. Two collections,
 // because finalizers run by the first can free more for the second.
 func liveHeap() uint64 {

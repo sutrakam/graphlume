@@ -137,6 +137,8 @@ type SyslogSink struct {
 
 	// conn belongs to the sender goroutine; Close touches it only after done.
 	conn net.Conn
+	// dial, when set, opens conn in place of net.DialTimeout. Tests only.
+	dial func(network, addr string, timeout time.Duration) (net.Conn, error)
 }
 
 const (
@@ -178,11 +180,14 @@ func (s *SyslogSink) Emit(lines []byte) {
 			s.dropped++
 			continue
 		}
-		select {
-		case s.ch <- append([]byte(nil), l...):
-		default:
+		// Only Emit sends, under s.mu, so a queue with room keeps it until
+		// the send below. Checking first spares copying a line that would
+		// be dropped: the copy is the only work Emit does per line.
+		if len(s.ch) == cap(s.ch) {
 			s.dropped++
+			continue
 		}
+		s.ch <- append([]byte(nil), l...)
 	}
 }
 
@@ -231,7 +236,13 @@ func (s *SyslogSink) loop() {
 
 func (s *SyslogSink) send(msg []byte) error {
 	if s.conn == nil {
-		c, err := net.DialTimeout(s.network, s.addr, syslogDialTimeout)
+		var c net.Conn
+		var err error
+		if s.dial != nil {
+			c, err = s.dial(s.network, s.addr, syslogDialTimeout)
+		} else {
+			c, err = net.DialTimeout(s.network, s.addr, syslogDialTimeout)
+		}
 		if err != nil {
 			return err
 		}

@@ -46,8 +46,8 @@ const DefaultBudget = 2_000_000
 // the timeout below keep its worst case per file small.
 const MaxSourceBytes = 256 << 10
 
-// parseTimeoutMicros bounds the parse of one file; a parse stopped by it is
-// over budget.
+// parseTimeoutMicros, times raceClockScale, bounds the parse of one file; a
+// parse stopped by it is over budget.
 const parseTimeoutMicros = 500_000
 
 // ErrBudget means the file was too large or too costly to analyse; no site is
@@ -97,6 +97,12 @@ func loadLanguage(grammar string) (*ts.Language, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The first parse in a grammar builds the parser's tables, which can take
+	// longer than the parse of a whole file. Doing it here, unbounded, keeps
+	// that one-off cost off the clock of whichever file happens to come first.
+	if t, err := ts.NewParser(l).Parse(nil); err == nil && t != nil {
+		t.Release()
+	}
 	langCache[grammar] = l
 	return l, nil
 }
@@ -128,7 +134,7 @@ func AnalyzeBudget(ctx context.Context, lang string, src []byte, budget int) ([]
 		return nil, err
 	}
 	ps := ts.NewParser(tl)
-	ps.SetTimeoutMicros(parseTimeoutMicros)
+	ps.SetTimeoutMicros(parseTimeoutMicros * raceClockScale)
 	tree, err := ps.Parse(src)
 	if err != nil {
 		return nil, err

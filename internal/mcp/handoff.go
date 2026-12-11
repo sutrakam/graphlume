@@ -393,6 +393,12 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	}
 
 	repoRoot := s.deps.Config.RepoRoot
+	// The hotspot ranking below reads git history; start it now, so it runs
+	// while the diff is read instead of after it. The later call joins the
+	// same ranking through the cache, which keeps it per HEAD.
+	if repoRoot != "" && s.deps.History != nil {
+		go func() { _, _, _ = s.rankHotspots(context.WithoutCancel(ctx), runID, time.Nanosecond) }()
+	}
 	var lookups []model.Symbol
 	if repoRoot == "" {
 		c.Caveats = append(c.Caveats, "No repository root is configured, so there is no diff to hand off.")
