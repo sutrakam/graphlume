@@ -22,15 +22,30 @@ func TestCorruptIndexSetAsideAndRebuilt(t *testing.T) {
 	if _, err := Migrate(ctx, db.Writer(), time.Now().Unix); err != nil {
 		t.Fatal(err)
 	}
+	// The page to damage is a live table's root, found rather than assumed:
+	// a fixed page number may be a free page, which quick_check never reads,
+	// once a migration changes the schema's layout (0045 did).
+	var root, pageSize int
+	if err := db.Writer().QueryRowContext(ctx,
+		`SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'files'`).Scan(&root); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Writer().QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize); err != nil {
+		t.Fatal(err)
+	}
+	if root < 2 {
+		t.Fatalf("files root page %d: want a page past the header", root)
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// Overwrite a page past the first with junk so the header still reads.
+	// Overwrite that page with junk so the header still reads.
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 4096*2 + 100; i < len(b) && i < 4096*2+3000; i++ {
+	start := (root - 1) * pageSize
+	for i := start; i < len(b) && i < start+pageSize; i++ {
 		b[i] = 0xAB
 	}
 	if err := os.WriteFile(path, b, 0o600); err != nil {

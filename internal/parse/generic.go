@@ -796,6 +796,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// it, and running after the drop is how the first receiver extraction
 	// silently extracted nothing at all. See shape.go.
 	var shapes *shapeFacts
+	// The generic parameters the file declares, read before the tree is
+	// dropped: an argument named like one is a type variable (typeargs.go).
+	typeParams := typeParameterNames(tree.RootNode(), by.lang, src, by.entry.Name)
 	if py == nil {
 		shapes = by.analyzeShapes(tree, src, tags)
 		by.applyStatedTypes(ctx, tree, src, tags, shapes)
@@ -1055,6 +1058,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 						continue
 					default:
 						r.Receiver, r.ReceiverKind = shape.receiver, shape.kind
+						r.TypeArgs = shape.typeArgs
 						if shape.indirect {
 							r.Kind += IndirectCallSuffix
 						}
@@ -1073,6 +1077,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				r.ArgCount = argCounts[site]
 				r.Block = callBlocks[tag.NameRange.StartByte]
 			}
+			if isSupertypeRef(tag.Kind) && typeArgLanguages[p.entry.Name] {
+				// `implements Repo<Order>`: the arguments follow the name.
+				r.TypeArgs = typeArgumentsAfter(src, int(tag.NameRange.StartByte)+len(tag.Name))
+			}
 			if t, ok := implementers[tag.NameRange.StartByte]; ok && isSupertypeRef(tag.Kind) {
 				r.Receiver, r.ReceiverKind = t, model.ReceiverImplementer
 			} else if isSupertypeRef(tag.Kind) {
@@ -1080,6 +1088,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				// supertypeQualifier.
 				r.Receiver = supertypeQualifier(p.entry.Name, src, tag.NameRange.StartByte)
 			}
+			r.TypeArgs = maskTypeParameters(r.TypeArgs, typeParams)
 			res.References = append(res.References, r)
 		}
 	}

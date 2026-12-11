@@ -49,6 +49,11 @@ type Reference struct {
 	// Block is true for a call that passes a block. See migration
 	// migration 0001.
 	Block bool
+
+	// TypeArgs is the canonical generic argument list written with the type
+	// this reference names; "" is unknown. See parse.Reference.TypeArgs and
+	// migration 0045.
+	TypeArgs string
 }
 
 func (r Reference) flags() int {
@@ -88,7 +93,7 @@ func (w *Writer) AddReference(ctx context.Context, fileID int64, r Reference) er
 	}
 	if _, err := w.exec(ctx, w.st.ref,
 		w.runID, fileID, r.Name, r.Kind, r.Receiver, r.ReceiverKind, r.Line, r.Col, int(r.ArgCount),
-		r.ValueLine, r.ValueCol, boolToInt(r.Reassigns), r.flags(),
+		r.ValueLine, r.ValueCol, boolToInt(r.Reassigns), r.flags(), r.TypeArgs,
 	); err != nil {
 		return w.fail(fmt.Errorf("registry: add reference %q: %w", r.Name, err))
 	}
@@ -145,10 +150,10 @@ func replaceFileReferencesTx(
 		if _, err := st.exec(ctx, `
 			INSERT INTO symbol_references
 				(index_run_id, file_id, name, kind, receiver, receiver_kind, start_line, start_col, arg_count,
-				 value_line, value_col, reassigns, flags, resolution)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending')`,
+				 value_line, value_col, reassigns, flags, type_args, resolution)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending')`,
 			runID, fileID, ref.Name, ref.Kind, ref.Receiver, ref.ReceiverKind, ref.Line, ref.Col, int(ref.ArgCount),
-			ref.ValueLine, ref.ValueCol, boolToInt(ref.Reassigns), ref.flags(),
+			ref.ValueLine, ref.ValueCol, boolToInt(ref.Reassigns), ref.flags(), ref.TypeArgs,
 		); err != nil {
 			return fmt.Errorf("registry: re-add reference %q: %w", ref.Name, err)
 		}
@@ -456,7 +461,7 @@ func (r *Registry) importsForFile(ctx context.Context, fileID int64) ([]Import, 
 func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, name, kind, receiver, receiver_kind, start_line, start_col, arg_count,
-		       value_line, value_col, reassigns, flags
+		       value_line, value_col, reassigns, flags, type_args
 		  FROM symbol_references
 		 WHERE file_id = ? AND resolution = 'pending'
 		 ORDER BY start_line, start_col, name`, fileID)
@@ -470,7 +475,7 @@ func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, 
 		ref := Reference{FileID: fileID}
 		var argCount, reassigns, flags int
 		if err := rows.Scan(&ref.ID, &ref.Name, &ref.Kind, &ref.Receiver, &ref.ReceiverKind,
-			&ref.Line, &ref.Col, &argCount, &ref.ValueLine, &ref.ValueCol, &reassigns, &flags); err != nil {
+			&ref.Line, &ref.Col, &argCount, &ref.ValueLine, &ref.ValueCol, &reassigns, &flags, &ref.TypeArgs); err != nil {
 			return nil, err
 		}
 		ref.Block = flags&model.ReferenceFlagBlock != 0
