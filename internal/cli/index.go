@@ -924,6 +924,12 @@ func refreshIndex(
 		// pipeline.ErrBulkChange.
 		ropts.BulkMin, ropts.BulkShare = bulkRebuildMin, bulkRebuildShare
 	}
+	// HEAD moved since the run was stamped: a branch switch (or a commit),
+	// whose files git names; see pipeline.Switch.
+	rev := headRevision(ctx, repoRoot)
+	if rev != "" && current.GitRevision != "" && rev != current.GitRevision {
+		ropts.Switch = pipeline.Switch{From: current.GitRevision, To: rev}
+	}
 	stats, err := pipeline.Refresh(ctx, reg, current.ID, walker, ropts)
 	if g.refreshRemaining != nil {
 		g.refreshRemaining.Store(stats.Remaining)
@@ -931,7 +937,7 @@ func refreshIndex(
 	if err != nil {
 		return stats, 0, err
 	}
-	if rev := headRevision(ctx, repoRoot); rev != "" && rev != current.GitRevision {
+	if rev != "" && rev != current.GitRevision {
 		if err := reg.StampGitRevision(ctx, current.ID, rev); err != nil {
 			return stats, 0, err
 		}
@@ -1049,7 +1055,9 @@ const (
 	// (about 13 files a second) and the rebuild 145 s (about 250 files a
 	// second over the whole index), with identical results, so the two break
 	// even near one file in 20. At one in 50 (2 %) a change that size rebuilt
-	// and took longer than updating.
+	// and took longer than updating. A branch switch whose files the parse
+	// cache holds is applied in place up to one in four files instead; see
+	// pipeline.Switch.
 	bulkRebuildMin   = 300
 	bulkRebuildShare = 20
 )

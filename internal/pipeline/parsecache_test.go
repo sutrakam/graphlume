@@ -43,7 +43,7 @@ func (p parseCounter) Parse(ctx context.Context, path string, src []byte) (*pars
 	return p.Parser.Parse(ctx, path, src)
 }
 
-func openTestParseCache(t *testing.T) *parsecache.Cache {
+func openTestParseCache(t testing.TB) *parsecache.Cache {
 	t.Helper()
 	c, err := parsecache.OpenIdentity(t.TempDir(), sha256.Sum256([]byte("pipeline test parser")))
 	if err != nil {

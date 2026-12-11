@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"sync/atomic"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -139,4 +141,41 @@ func (p cachedParser) Parse(ctx context.Context, path string, src []byte) (*pars
 	}
 	_ = p.owner.cache.Stage(key, res)
 	return res, nil
+}
+
+// cacheSample is how many of a switch's files sampleCached reads.
+const cacheSample = 32
+
+// sampleCached reports whether cache holds the parse results of a sample of
+// the added and modified files among changes: up to cacheSample of them,
+// spread evenly, each read inside the root up to the size limit. One miss is
+// a no. A sample, not every file: the answer only decides whether a switch is
+// applied in place or rebuilt, both correct, and reading every file here and
+// again in the pass doubled the reads of the pass. A change with nothing to
+// parse is a yes; no cache is a no.
+func sampleCached(walker *fs.Walker, parsers parse.Registry, cache ParseCache, changes []FileChange) bool {
+	if cache == nil {
+		return false
+	}
+	if parsers == nil {
+		parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
+	}
+	var todo []string
+	for _, ch := range changes {
+		if (ch.Kind == ChangeAdded || ch.Kind == ChangeModified) && ch.SkipReason == "" && parsers.ForFile(ch.Path) != nil {
+			todo = append(todo, ch.Path)
+		}
+	}
+	step := max(1, (len(todo)+cacheSample-1)/cacheSample)
+	for i := 0; i < len(todo); i += step {
+		p := parsers.ForFile(todo[i])
+		src, _, err := security.ReadFileContained(walker.Root(), todo[i], security.WithMaxBytes(walker.MaxFileSize()))
+		if err != nil {
+			return false
+		}
+		if _, ok := cache.Get(parseCacheKey(p.Language(), todo[i], src)); !ok {
+			return false
+		}
+	}
+	return true
 }
