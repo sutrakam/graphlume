@@ -91,10 +91,14 @@ test.describe('upgrade banner on a real hub', () => {
 
       // Only requests sent after the migration count: one the old page sent
       // while migrate ran read the index before it, and rightly heard 409.
+      // execFileSync blocks this process, so the events of those requests are
+      // delivered only now; the request's own start time tells them apart.
+      const migrated = Date.now();
       const failed: string[] = [];
-      const sentAfter = new Set<object>();
-      page.on('request', (r) => { sentAfter.add(r); });
-      page.on('response', (r) => { if (sentAfter.has(r.request()) && r.url().includes('/api/v1/') && r.status() >= 400) failed.push(`${r.status()} ${r.url()}`); });
+      page.on('response', (r) => {
+        if (r.request().timing().startTime < migrated) return;
+        if (r.url().includes('/api/v1/') && r.status() >= 400) failed.push(`${r.status()} ${r.url()}`);
+      });
       await page.reload();
       await expect(page.getByRole('heading', { level: 2, name: 'The state of this index' })).toBeVisible();
       await expect(page.getByRole('alert')).toHaveCount(0);
