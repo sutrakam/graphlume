@@ -26,7 +26,6 @@ import (
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // One server per user for every stdio client: `serve --shared`.
@@ -67,7 +66,7 @@ type sharedHello struct {
 type sharedFlags struct {
 	Profile      string `json:"profile,omitempty"`
 	ToolProfile  string `json:"tool_profile,omitempty"`
-	AuditLog     string `json:"audit_log,omitempty"` // absolute
+	AuditLog     string `json:"audit_log,omitempty"` // as given; a relative path is each repository's
 	ReadOnly     bool   `json:"read_only,omitempty"`
 	AllowEdits   bool   `json:"allow_edits,omitempty"`
 	NoCheckEdits bool   `json:"no_check_edits,omitempty"`
@@ -86,20 +85,24 @@ func sharedFlagsOf(opts agentServerOptions) sharedFlags {
 }
 
 // sharedRelayFlags are a relay's flags as it sends them. The audit log is
-// made absolute against the directory the relay runs in (the shared server
-// runs elsewhere), and the audit variable of the environment is passed on as
-// the flag, since the server's environment is that of whichever relay
-// started it.
+// passed on as given: the shared server takes a relative path from each
+// repository's root, as stdio serve does, so one committed .mcp.json names
+// the same log in every repository and wherever the agent starts. The audit
+// variable of the environment is passed on as the flag, since the server's
+// environment is that of whichever relay started it. A --tool-profile is
+// checked here, as --profile is: the server the relay starts would only fail
+// in its own log.
 func sharedRelayFlags(profile, toolProfile, auditLog string, readOnly, allowEdits, checkEdits bool) (sharedFlags, error) {
+	if toolProfile != "" {
+		if _, ok := devmcp.ToolProfileNames(toolProfile); !ok {
+			return sharedFlags{}, fmt.Errorf("--tool-profile %q: want scout or analysis", toolProfile)
+		}
+	}
 	if auditLog == "" {
 		auditLog = strings.TrimSpace(os.Getenv(auditLogEnv))
 	}
-	if auditLog != "" && !filepath.IsAbs(auditLog) {
-		abs, err := filepath.Abs(auditLog)
-		if err != nil {
-			return sharedFlags{}, fmt.Errorf("--audit-log: %w", err)
-		}
-		auditLog = abs
+	if auditLog != "" {
+		auditLog = filepath.Clean(auditLog)
 	}
 	return sharedFlags{
 		Profile:      profile,
@@ -176,12 +179,14 @@ const (
 	sharedHelloMax = 64 << 10
 	// sharedHelloWait bounds how long a connection may take to say hello.
 	sharedHelloWait = 10 * time.Second
-	// sharedStartWait bounds how long a relay waits for a server it started.
-	sharedStartWait = 15 * time.Second
 	// sharedIdleExit is how long a started shared server stays up with no
 	// client before it exits and gives its memory back.
 	sharedIdleExit = 30 * time.Minute
 )
+
+// sharedStartWait bounds how long a relay waits for a server it started. A
+// variable for tests.
+var sharedStartWait = 15 * time.Second
 
 // sharedSocketPath is the user's shared server socket.
 func sharedSocketPath() (string, error) {
@@ -257,6 +262,11 @@ type sharedServer struct {
 	active int
 	timer  *time.Timer
 
+	// audits are the open audit logs by file and settings, so repositories
+	// naming one file record through one writer.
+	auditMu sync.Mutex
+	audits  map[string]*sharedAudit
+
 	// builds counts the runtimes opened, for tests.
 	builds atomic.Int64
 }
@@ -268,7 +278,8 @@ func newSharedServer(ctx context.Context, g *Global, opts agentServerOptions, po
 	// connection, not the process.
 	opts.ListAllProjects = true
 	opts.SessionMode = devmcp.SessionModeSDK
-	s := &sharedServer{ctx: ctx, cancel: cancel, g: g, opts: opts, flags: flags, models: newSemanticModels(), log: g.Log(), idle: idle}
+	s := &sharedServer{ctx: ctx, cancel: cancel, g: g, opts: opts, flags: flags, models: newSemanticModels(), log: g.Log(), idle: idle,
+		audits: map[string]*sharedAudit{}}
 	s.pool = multirepo.NewPool(poolCfg, s.build)
 	return s
 }
@@ -296,19 +307,83 @@ func (s *sharedServer) build(_ context.Context, root string) (*multirepo.Runtime
 	if _, err := os.Stat(dbPath); err != nil {
 		return nil, fmt.Errorf("%s has no index yet: run 'graphlume init && graphlume index && graphlume resolve' there", root)
 	}
-	// Taken before the open, so a swap during it is noticed at the next
-	// session.
-	gen := store.CurrentGeneration(dbPath)
-	srv, stop, err := openAgentServer(s.ctx, g, s.opts)
+	// The audit log as stdio serve opens it here: a relative path is the
+	// repository's, and the settings are those loaded at its root.
+	opts := s.opts
+	closeAudit := func() {}
+	if opts.AuditPath == "" {
+		opts.NoAudit = true
+	} else {
+		log, release, err := s.openAudit(g, cfg, root)
+		if err != nil {
+			return nil, err
+		}
+		opts.Audit, closeAudit = log, release
+	}
+	srv, stop, err := openAgentServer(s.ctx, g, opts)
 	if err != nil {
+		closeAudit()
 		return nil, err
 	}
 	s.builds.Add(1)
+	// No Stale: the runtime's server follows a swapped index itself
+	// (indexReopener), for the sessions already open on it as for new ones.
+	// Retiring it would leave open sessions on the old index while new ones
+	// got a second runtime, and a second writer, for the same repository.
 	return &multirepo.Runtime{
 		Value: srv,
 		Bytes: multirepo.EstimateIndexBytes(dbPath),
-		Stale: gen.Replaced,
-		Close: stop,
+		Close: func() { stop(); closeAudit() },
+	}, nil
+}
+
+// sharedAudit is one audit log the shared server keeps open, and how many
+// runtimes record into it.
+type sharedAudit struct {
+	log   *devmcp.AuditLog
+	close func()
+	refs  int
+}
+
+// openAudit returns the audit log of the repository at root, with cfg its
+// configuration: the server's --audit-log, a relative path taken from root.
+// Repositories naming the same file with the same settings share one
+// writer; the returned release closes it after its last runtime.
+func (s *sharedServer) openAudit(g *Global, cfg config.Config, root string) (*devmcp.AuditLog, func(), error) {
+	path := s.opts.AuditPath
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	key := fmt.Sprintf("%s\x00%+v\x00%s\x00%s", path, auditOptions(cfg), cfg.AuditSyslog, cfg.AuditOTLPEndpoint)
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
+	a, ok := s.audits[key]
+	if !ok {
+		log, closeFn, err := openAuditLog(g, cfg, path, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		if closeFn == nil {
+			closeFn = func() {}
+		}
+		a = &sharedAudit{log: log, close: closeFn}
+		s.audits[key] = a
+	}
+	a.refs++
+	var once sync.Once
+	return a.log, func() {
+		once.Do(func() {
+			s.auditMu.Lock()
+			a.refs--
+			last := a.refs == 0
+			if last {
+				delete(s.audits, key)
+			}
+			s.auditMu.Unlock()
+			if last {
+				a.close()
+			}
+		})
 	}, nil
 }
 
@@ -395,7 +470,12 @@ func (s *sharedServer) handle(conn net.Conn) {
 			strings.Join(diff, "; ") + "); give this client the same flags, or stop the shared server so the next client starts one with its own"})
 		return
 	}
+	// One key per repository however the relay spells it (/tmp and
+	// /private/tmp on macOS), so it gets one runtime and one writer.
 	root := filepath.Clean(hello.Root)
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
 	// Hold, not Acquire: a session stays open for as long as its client
 	// runs, and must not take one of the repository's call slots for it.
 	rt, release, err := s.pool.Hold(s.ctx, root)
@@ -482,36 +562,18 @@ func spawnSharedServer(path string, flags sharedFlags) error {
 // The server refuses a relay whose flags are not its own. It returns when
 // either side closes.
 func relayShared(ctx context.Context, path, root string, flags sharedFlags, in io.Reader, out io.Writer) error {
-	conn, err := dialShared(path)
+	conn, br, stop, err := openSharedSession(ctx, path, root, flags)
+	if errors.Is(err, errSharedClosedEarly) && ctx.Err() == nil {
+		// The server was exiting for want of clients as it took this
+		// connection. Nothing of the client's has been read yet: dial
+		// again, starting a fresh server, once.
+		conn, br, stop, err = openSharedSession(ctx, path, root, flags)
+	}
 	if err != nil {
-		if serr := startSharedDaemon(path, flags); serr != nil {
-			return fmt.Errorf("start the shared server: %w", serr)
-		}
-		conn, err = waitShared(ctx, path)
-		if err != nil {
-			return err
-		}
+		return err
 	}
 	defer func() { _ = conn.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-
-	hello, _ := json.Marshal(sharedHello{Root: root, Flags: flags})
-	if _, err := conn.Write(append(hello, '\n')); err != nil {
-		return fmt.Errorf("shared server: %w", err)
-	}
-	br := bufio.NewReaderSize(conn, sharedHelloMax)
-	line, err := br.ReadSlice('\n')
-	if err != nil {
-		return fmt.Errorf("shared server closed before answering: %w", err)
-	}
-	var ack sharedAck
-	if err := json.Unmarshal(line, &ack); err != nil {
-		return fmt.Errorf("shared server answered %q", line)
-	}
-	if !ack.OK {
-		return fmt.Errorf("shared server: %s", ack.Error)
-	}
 
 	go func() {
 		_, _ = io.Copy(conn, in)
@@ -527,7 +589,52 @@ func relayShared(ctx context.Context, path, root string, flags sharedFlags, in i
 	return nil
 }
 
+// errSharedClosedEarly is a shared server closing a connection before it
+// answered the hello.
+var errSharedClosedEarly = errors.New("shared server closed before answering")
+
+// openSharedSession dials the shared server on path, starting one when none
+// answers, and opens the session for root. It returns the connection, the
+// reader past the server's answer, and the stop of the watch that closes
+// the connection when ctx ends.
+func openSharedSession(ctx context.Context, path, root string, flags sharedFlags) (net.Conn, *bufio.Reader, func() bool, error) {
+	conn, err := dialShared(path)
+	if err != nil {
+		if serr := startSharedDaemon(path, flags); serr != nil {
+			return nil, nil, nil, fmt.Errorf("start the shared server: %w", serr)
+		}
+		conn, err = waitShared(ctx, path)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	fail := func(err error) (net.Conn, *bufio.Reader, func() bool, error) {
+		stop()
+		_ = conn.Close()
+		return nil, nil, nil, err
+	}
+	hello, _ := json.Marshal(sharedHello{Root: root, Flags: flags})
+	if _, err := conn.Write(append(hello, '\n')); err != nil {
+		return fail(fmt.Errorf("%w: %w", errSharedClosedEarly, err))
+	}
+	br := bufio.NewReaderSize(conn, sharedHelloMax)
+	line, err := br.ReadSlice('\n')
+	if err != nil {
+		return fail(fmt.Errorf("%w: %w", errSharedClosedEarly, err))
+	}
+	var ack sharedAck
+	if err := json.Unmarshal(line, &ack); err != nil {
+		return fail(fmt.Errorf("shared server answered %q", line))
+	}
+	if !ack.OK {
+		return fail(fmt.Errorf("shared server: %s", ack.Error))
+	}
+	return conn, br, stop, nil
+}
+
 // waitShared dials path until a server answers or sharedStartWait passes.
+// A server that does not answer says why in serve.log beside the socket.
 func waitShared(ctx context.Context, path string) (net.Conn, error) {
 	deadline := time.Now().Add(sharedStartWait)
 	for {
@@ -536,7 +643,8 @@ func waitShared(ctx context.Context, path string) (net.Conn, error) {
 			return conn, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("the shared server did not answer on %s within %s: %w", path, sharedStartWait, err)
+			return nil, fmt.Errorf("the shared server did not answer on %s within %s (its log is %s): %w",
+				path, sharedStartWait, filepath.Join(filepath.Dir(path), "serve.log"), err)
 		}
 		select {
 		case <-ctx.Done():
@@ -553,14 +661,8 @@ func runSharedServer(ctx context.Context, g *Global, opts agentServerOptions, pa
 	if err != nil {
 		return err
 	}
-	// One audit log for every repository's runtime, not one writer per
-	// runtime appending to and rotating the same file.
-	closeAudit, err := openOneAudit(g, &opts, nil)
-	if err != nil {
-		_ = ln.Close()
-		return err
-	}
-	defer closeAudit()
+	// Each repository's runtime opens its audit log as stdio serve does
+	// there (sharedServer.openAudit), sharing a writer where the file is one.
 	s := newSharedServer(ctx, g, opts, multirepo.DefaultRuntimePoolConfig(), sharedIdleExit)
 	defer s.Close()
 	g.Log().Info("shared server listening", "socket", path)

@@ -76,11 +76,17 @@ func startSharedWith(t *testing.T, g *Global, sock string, opts agentServerOptio
 // does for a client, and connects an MCP client to its stdin and stdout.
 func relayClient(t *testing.T, sock, root string) *sdk.ClientSession {
 	t.Helper()
+	return relayClientFlags(t, sock, root, sharedTestFlags)
+}
+
+// relayClientFlags is relayClient for a relay sending flags.
+func relayClientFlags(t *testing.T, sock, root string, flags sharedFlags) *sdk.ClientSession {
+	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	relayDone := make(chan error, 1)
 	go func() {
-		err := relayShared(context.Background(), sock, root, sharedTestFlags, inR, outW)
+		err := relayShared(context.Background(), sock, root, flags, inR, outW)
 		_ = outW.Close()
 		relayDone <- err
 	}()
@@ -268,18 +274,19 @@ func TestRelayRefusesOtherFlags(t *testing.T) {
 	}
 }
 
-// A relative --audit-log is the directory the relay ran in, not the shared
-// server's, and GRAPHLUME's audit variable is passed on as the flag.
+// A relative --audit-log is passed on as the client gave it, to be taken
+// from each repository's root as plain stdio serve takes it: one committed
+// .mcp.json then names the same flag in every repository, wherever the agent
+// starts. GRAPHLUME's audit variable is passed on as the flag.
 func TestSharedRelayFlagsResolveAuditLog(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	t.Setenv(auditLogEnv, "")
-	f, err := sharedRelayFlags("", "", "audit.jsonl", false, false, true)
+	f, err := sharedRelayFlags("", "", "./.graphlume/audit.jsonl", false, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := filepath.Abs("audit.jsonl")
-	if f.AuditLog != want {
+	if want := filepath.Join(".graphlume", "audit.jsonl"); f.AuditLog != want {
 		t.Errorf("audit log %q, want %q", f.AuditLog, want)
 	}
 	t.Setenv(auditLogEnv, "env.jsonl")
@@ -287,8 +294,12 @@ func TestSharedRelayFlagsResolveAuditLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want, _ := filepath.Abs("env.jsonl"); f.AuditLog != want {
-		t.Errorf("audit log from the environment %q, want %q", f.AuditLog, want)
+	if f.AuditLog != "env.jsonl" {
+		t.Errorf("audit log from the environment %q, want env.jsonl", f.AuditLog)
+	}
+	abs := filepath.Join(dir, "a.jsonl")
+	if f, err = sharedRelayFlags("", "", abs, false, false, true); err != nil || f.AuditLog != abs {
+		t.Errorf("absolute audit log %q (%v), want %q", f.AuditLog, err, abs)
 	}
 }
 
