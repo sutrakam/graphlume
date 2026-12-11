@@ -38,7 +38,7 @@ func (m *marshalReader) u32() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return int(int32(binary.LittleEndian.Uint32(b))), nil
+	return int(int32(binary.LittleEndian.Uint32(b))), nil //nolint:gosec // G115: the marshal format's signed 32-bit integer, two's complement
 }
 
 type pyDict struct {
@@ -89,7 +89,7 @@ func (m *marshalReader) read(depth int) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return set(int64(binary.LittleEndian.Uint64(b))), nil
+		return set(int64(binary.LittleEndian.Uint64(b))), nil //nolint:gosec // G115: the marshal format's signed 64-bit integer, two's complement
 	case 'g':
 		reserve()
 		b, err := m.take(8)

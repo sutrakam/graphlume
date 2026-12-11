@@ -116,7 +116,7 @@ func blankCommentRuns(src []byte) ([]byte, bool) {
 		// Walk this line's code to find out which state the next one starts in.
 		var quote byte
 		k := i
-		for k < n && src[k] != '\n' && !(quote == 0 && triple == 0 && src[k] == '#') {
+		for k < n && src[k] != '\n' && (quote != 0 || triple != 0 || src[k] != '#') {
 			c := src[k]
 			switch {
 			case c == '\\':

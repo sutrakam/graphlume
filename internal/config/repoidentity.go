@@ -94,7 +94,7 @@ func openRepoStorage(dir string) (*filesystem.Storage, bool) {
 			if !filepath.IsAbs(c) {
 				c = filepath.Join(dot, c)
 			}
-			if fi, err := os.Stat(c); err != nil || !fi.IsDir() {
+			if fi, err := os.Stat(c); err != nil || !fi.IsDir() { //nolint:gosec // G703: the common directory the repository's own git directory names; only stat'ed
 				return nil, false
 			}
 			return filesystem.NewStorage(dotgit.NewRepositoryFilesystem(fs, osfs.New(c)), cache.NewObjectLRUDefault()), true
@@ -126,7 +126,7 @@ func findDotGit(dir string) string {
 			if !filepath.IsAbs(gd) {
 				gd = filepath.Join(dir, gd)
 			}
-			if fi, err := os.Stat(gd); err != nil || !fi.IsDir() {
+			if fi, err := os.Stat(gd); err != nil || !fi.IsDir() { //nolint:gosec // G703: the git directory the repository's own .git file names; only stat'ed
 				return ""
 			}
 			return gd
@@ -328,7 +328,7 @@ func readGitPointer(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err

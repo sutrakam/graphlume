@@ -195,7 +195,7 @@ func TestFrontdoorRoutesSkeletonAndHandoff(t *testing.T) {
 	if text := resultText(res); res.IsError || !strings.Contains(text, "func Add") {
 		t.Fatalf("skeleton through the front door:\n%s", text)
 	}
-	if res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "skeleton", "path": ".env"}); !(res.IsError || strings.Contains(resultText(res), "[REDACTED:sensitive-file]")) ||
+	if res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "skeleton", "path": ".env"}); (!res.IsError && !strings.Contains(resultText(res), "[REDACTED:sensitive-file]")) ||
 		strings.Contains(resultText(res), skeletonCanary) {
 		t.Fatalf("the front door served a secret-bearing file:\n%s", resultText(res))
 	}

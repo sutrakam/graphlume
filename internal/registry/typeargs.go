@@ -88,13 +88,13 @@ func (r *Registry) TypeArgsAtLines(ctx context.Context, runID int64, path string
 			var line int
 			var s site
 			if err := rows.Scan(&line, &s.name, &s.args, &s.lang, &s.recv); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return nil, err
 			}
 			all[line] = append(all[line], s)
 		}
 		err = rows.Err()
-		rows.Close()
+		_ = rows.Close()
 		if err != nil {
 			return nil, err
 		}

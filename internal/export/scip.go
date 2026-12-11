@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 
@@ -75,7 +76,6 @@ func SCIPSymbol(path string, s model.Symbol) string {
 
 type scipDoc struct {
 	path string
-	lang string
 	syms []*scippb.SymbolInformation
 	occs []*scippb.Occurrence
 	rels map[string]*scippb.SymbolInformation
@@ -120,14 +120,15 @@ func WriteSCIP(ctx context.Context, w io.Writer, in SCIPInput) (SCIPStats, error
 		d.rels[str] = info
 
 		def := &scippb.Occurrence{Symbol: str, SymbolRoles: int32(scippb.SymbolRole_Definition)}
-		l, c := int32(s.Range.Start.Line-1), int32(max(s.Range.Start.Col, 0))
+		l, c := scipInt(s.Range.Start.Line-1), scipInt(max(s.Range.Start.Col, 0))
+		nameEnd := scipInt(max(s.Range.Start.Col, 0) + len(s.Name))
 		def.SetSourceRange(scippb.Range{
 			Start: scippb.Position{Line: l, Character: c},
-			End:   scippb.Position{Line: l, Character: c + int32(len(s.Name))},
+			End:   scippb.Position{Line: l, Character: nameEnd},
 		})
-		el, ec := int32(max(s.Range.End.Line-1, int(l))), int32(max(s.Range.End.Col, 0))
-		if el == l && ec < c+int32(len(s.Name)) {
-			ec = c + int32(len(s.Name))
+		el, ec := scipInt(max(s.Range.End.Line-1, int(l))), scipInt(max(s.Range.End.Col, 0))
+		if el == l && ec < nameEnd {
+			ec = nameEnd
 		}
 		def.SetEnclosingSourceRange(scippb.Range{
 			Start: scippb.Position{Line: l, Character: c},
@@ -186,13 +187,9 @@ func WriteSCIP(ctx context.Context, w io.Writer, in SCIPInput) (SCIPStats, error
 				SCIPTierPrefix + string(e.Confidence),
 			},
 		}
-		width := int32(len(dst.Name))
-		if width < 1 {
-			width = 1
-		}
 		occ.SetSourceRange(scippb.Range{
-			Start: scippb.Position{Line: int32(line - 1), Character: int32(col)},
-			End:   scippb.Position{Line: int32(line - 1), Character: int32(col) + width},
+			Start: scippb.Position{Line: scipInt(line - 1), Character: scipInt(col)},
+			End:   scippb.Position{Line: scipInt(line - 1), Character: scipInt(col + max(len(dst.Name), 1))},
 		})
 		d := docOf(path)
 		d.occs = append(d.occs, occ)
@@ -267,4 +264,17 @@ func writeSCIPMessage(w io.Writer, field protowire.Number, m proto.Message) erro
 		return fmt.Errorf("writing scip: %w", err)
 	}
 	return nil
+}
+
+// scipInt is v as a SCIP position, which is 32-bit: a line or column past
+// the int32 range is pinned to its end rather than wrapped to a negative
+// position.
+func scipInt(v int) int32 {
+	if v > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if v < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(v)
 }

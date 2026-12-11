@@ -200,7 +200,7 @@ func newContentDigester(ctx context.Context, db contentQuerier) (*contentDigeste
 	for rs.Next() {
 		var e entry
 		if err := rs.Scan(&e.name, &e.sql); err != nil {
-			rs.Close()
+			_ = rs.Close()
 			return nil, err
 		}
 		all = append(all, e)
@@ -209,10 +209,10 @@ func newContentDigester(ctx context.Context, db contentQuerier) (*contentDigeste
 		}
 	}
 	if err := rs.Err(); err != nil {
-		rs.Close()
+		_ = rs.Close()
 		return nil, err
 	}
-	rs.Close()
+	_ = rs.Close()
 
 	d := &contentDigester{db: db, tables: map[string]*contentTable{}}
 	for _, e := range all {
@@ -250,7 +250,7 @@ func describeContentTable(ctx context.Context, db contentQuerier, table string) 
 	for rs.Next() {
 		var from, to, toCol string
 		if err := rs.Scan(&from, &to, &toCol); err != nil {
-			rs.Close()
+			_ = rs.Close()
 			return nil, err
 		}
 		if toCol == "" {
@@ -259,10 +259,10 @@ func describeContentTable(ctx context.Context, db contentQuerier, table string) 
 		fks[from] = [2]string{to, toCol}
 	}
 	if err := rs.Err(); err != nil {
-		rs.Close()
+		_ = rs.Close()
 		return nil, err
 	}
-	rs.Close()
+	_ = rs.Close()
 
 	rs, err = db.QueryContext(ctx, `SELECT name, UPPER(type), pk FROM pragma_table_info(?) ORDER BY cid`, table)
 	if err != nil {
@@ -277,7 +277,7 @@ func describeContentTable(ctx context.Context, db contentQuerier, table string) 
 	for rs.Next() {
 		var i info
 		if err := rs.Scan(&i.name, &i.typ, &i.pk); err != nil {
-			rs.Close()
+			_ = rs.Close()
 			return nil, err
 		}
 		if i.pk > 0 {
@@ -286,10 +286,10 @@ func describeContentTable(ctx context.Context, db contentQuerier, table string) 
 		infos = append(infos, i)
 	}
 	if err := rs.Err(); err != nil {
-		rs.Close()
+		_ = rs.Close()
 		return nil, err
 	}
-	rs.Close()
+	_ = rs.Close()
 
 	t := &contentTable{name: table, byKey: map[string]map[string]int{}}
 	for _, i := range infos {

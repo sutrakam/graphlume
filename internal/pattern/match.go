@@ -343,7 +343,7 @@ func (p *Pattern) matchFile(ctx context.Context, path string, data []byte, lim L
 	if room <= 0 {
 		return nil, ""
 	}
-	tree, err := parseBounded(p.lang, data, uint64(lim.FileTimeout.Microseconds()))
+	tree, err := parseBounded(p.lang, data, uint64(lim.FileTimeout.Microseconds())) //nolint:gosec // G115: withDefaults makes FileTimeout positive
 	if err != nil {
 		return nil, "parse: " + err.Error()
 	}

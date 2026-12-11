@@ -35,7 +35,7 @@ func serviceInstall(exe string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(unit), 0o750); err != nil {
 		return err
 	}
 	if err := safefile.WriteAtomic(unit, []byte(systemdUnit(exe)), 0o644); err != nil {
@@ -71,7 +71,7 @@ func serviceStatus(out io.Writer) error {
 	}
 	if _, err := os.Stat(unit); err != nil {
 		_, _ = fmt.Fprintln(out, "Not installed. Run 'graphlume service install'.")
-		return nil
+		return nil //nolint:nilerr // no unit file is the "not installed" status, not a failure
 	}
 	if b, _ := systemctlUser("is-active", serviceUnitName); string(b) == "active\n" {
 		_, _ = fmt.Fprintf(out, "Installed and running (%s).\n", unit)

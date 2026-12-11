@@ -294,7 +294,7 @@ func pointAt(src []byte, off int) ts.Point {
 	head := src[:off]
 	row := bytes.Count(head, []byte{'\n'})
 	col := off - (bytes.LastIndexByte(head, '\n') + 1)
-	return ts.Point{Row: uint32(row), Column: uint32(col)}
+	return ts.Point{Row: uint32(row), Column: uint32(col)} //nolint:gosec // G115: off is inside a source under the parse size limit, far below 4 GiB
 }
 
 // reparse applies edit to old (whose text is oldSrc) and reparses src from
@@ -313,9 +313,9 @@ func (p *genericParser) reparse(ctx context.Context, old *ts.Tree, oldSrc, src [
 		return nil, nil, err
 	}
 	old.Edit(ts.InputEdit{
-		StartByte:   uint32(e.Start),
-		OldEndByte:  uint32(e.OldEnd),
-		NewEndByte:  uint32(e.NewEnd),
+		StartByte:   uint32(e.Start),  //nolint:gosec // G115: editApplies and the source limit bound every offset, far below 4 GiB
+		OldEndByte:  uint32(e.OldEnd), //nolint:gosec // G115: as above
+		NewEndByte:  uint32(e.NewEnd), //nolint:gosec // G115: as above
 		StartPoint:  pointAt(oldSrc, e.Start),
 		OldEndPoint: pointAt(oldSrc, e.OldEnd),
 		NewEndPoint: pointAt(src, e.NewEnd),

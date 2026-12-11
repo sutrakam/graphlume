@@ -35,7 +35,7 @@ func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, arg
 			if sc := scratchFrom(ctx); sc != nil {
 				before = sc.replaced.signatures
 			}
-			res, resp, err := s.getFileOutline(ctx, call, fileOutlineArgs{Path: args.Path})
+			res, resp, err := s.getFileOutline(ctx, call, fileOutlineArgs(args))
 			if sc := scratchFrom(ctx); sc != nil {
 				sc.replaced.skeletons += sc.replaced.signatures - before
 				sc.replaced.signatures = before

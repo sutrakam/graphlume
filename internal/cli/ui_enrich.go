@@ -53,7 +53,7 @@ func (q *enrichQueue) runningLocked(now time.Time) int {
 		s, ok := enrich.Load(dir)
 		switch {
 		case ok && s.Running():
-		case now.Sub(at) < enrichStartGrace && !(ok && s.Phase.Terminal() && s.Started >= at.Unix()):
+		case now.Sub(at) < enrichStartGrace && (!ok || !s.Phase.Terminal() || s.Started < at.Unix()):
 		default:
 			delete(q.active, dir)
 		}

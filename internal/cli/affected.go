@@ -130,7 +130,7 @@ func collectManifests(root string) map[string][]byte {
 	out := map[string][]byte{}
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // an unreadable entry is skipped; manifest collection is best-effort
 		}
 		if d.IsDir() {
 			if p != root && (strings.HasPrefix(d.Name(), ".") || skipManifestDirs[d.Name()]) {
@@ -143,11 +143,11 @@ func collectManifests(root string) map[string][]byte {
 		}
 		rel, rerr := filepath.Rel(root, p)
 		if rerr != nil {
-			return nil
+			return nil //nolint:nilerr // a path outside root is not a manifest of this repository
 		}
 		data, _, rerr := security.ReadFileContained(root, rel, security.WithMaxBytes(maxManifestBytes))
 		if rerr != nil {
-			return nil
+			return nil //nolint:nilerr // an unreadable or oversized manifest is skipped like an absent one
 		}
 		out[filepath.ToSlash(rel)] = data
 		return nil

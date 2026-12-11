@@ -135,9 +135,10 @@ func newWorkspaceListCmd(g *Global) *cobra.Command {
 				active := "-"
 				if cmds := running[multirepo.CanonicalPath(p.RootPath)]; len(cmds) > 0 {
 					for i, c := range cmds {
-						if c == "serve" || c == "ui" {
+						switch c {
+						case "serve", "ui":
 							cmds[i] = "serving"
-						} else if c == "watch" {
+						case "watch":
 							cmds[i] = "watched"
 						}
 					}
@@ -291,7 +292,7 @@ func pruneJVMCache(cfg config.Config) (int, error) {
 // folderGone reports that a project folder does not exist. A folder that
 // cannot be read for another reason is not gone.
 func folderGone(root string) bool {
-	_, err := os.Stat(root)
+	_, err := os.Stat(root) //nolint:gosec // G703: a registered project folder; only stat'ed to see whether it exists
 	return err != nil && errors.Is(err, fs.ErrNotExist)
 }
 

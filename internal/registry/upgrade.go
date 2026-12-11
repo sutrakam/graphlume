@@ -84,6 +84,7 @@ var (
 		`INSERT INTO edge_sources (name) SELECT DISTINCT b_source FROM temp.upgrade_batch
 		  WHERE b_source <> '' AND b_source NOT IN (SELECT name FROM edge_sources)`,
 	}
+	//nolint:gosec // G202: built only from constant SQL expressions in internal/store
 	upgradeResolveSQL = `
 	UPDATE temp.upgrade_batch
 	   SET b_kind_id   = ` + store.KindID("b_kind") + `,
@@ -120,6 +121,8 @@ const upgradeInsertSQL = `
 // overwriting the original claim with an intermediate one; no path produces
 // that today, since exact is the ceiling and only the importer upgrades, but a
 // history column that can be silently rewritten is not a history column.
+//
+//nolint:gosec // G202: built only from constant SQL expressions in internal/store
 var upgradeBatchSQL = `
 	UPDATE edges
 	   SET prior_confidence = CASE WHEN prior_confidence = '' THEN confidence

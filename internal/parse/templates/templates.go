@@ -150,9 +150,6 @@ type scanCfg struct {
 	// sigil is a byte that may open a name and is not part of it ($ or @); 0
 	// when names carry none.
 	sigil byte
-	// wantSigil: only sigil-prefixed names are values (Blade, Elixir assigns).
-	// A name without it is then a call or nothing.
-	wantSigil bool
 	// memberOps are the strings after which a name belongs to another value
 	// and is skipped: ".", "->", "::".
 	memberOps []string

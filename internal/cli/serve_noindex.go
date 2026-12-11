@@ -369,14 +369,14 @@ func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.Ca
 		return
 	}
 	caps := call.ClientCapabilities()
-	if caps == nil || (caps.RootsV2 == nil && !caps.Roots.ListChanged) {
+	if caps == nil || (caps.RootsV2 == nil && !caps.Roots.ListChanged) { //nolint:staticcheck // SA1019: see below; clients on earlier protocol versions still send roots
 		p.markChecked()
 		return
 	}
 	// Roots are deprecated from protocol 2026-07-28 (SEP-2577) but remain the
 	// only way an agent that started us outside its workspace says where that
 	// workspace is; clients on earlier protocol versions still send them.
-	var res *sdk.ListRootsResult
+	var res *sdk.ListRootsResult //nolint:staticcheck // SA1019: see above
 	for i := 0; ; i++ {
 		rctx, cancel := context.WithTimeout(ctx, rootsAskTimeout)
 		r, err := call.Session.ListRoots(rctx, &sdk.ListRootsParams{}) //nolint:staticcheck // SA1019: see above

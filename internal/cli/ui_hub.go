@@ -499,12 +499,12 @@ const hubLogBackups = 3
 // run's log (the output that says why that hub died) is kept as hub.log.1,
 // older ones shifting to .2 and .3, instead of being truncated away.
 func openHubLog(path string) (*os.File, error) {
-	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
-		_ = os.Remove(fmt.Sprintf("%s.%d", path, hubLogBackups))
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 { //nolint:gosec // G703: the hub's own log path under the user's state directory
+		_ = os.Remove(fmt.Sprintf("%s.%d", path, hubLogBackups)) //nolint:gosec // G703: as above
 		for i := hubLogBackups - 1; i >= 1; i-- {
-			_ = os.Rename(fmt.Sprintf("%s.%d", path, i), fmt.Sprintf("%s.%d", path, i+1))
+			_ = os.Rename(fmt.Sprintf("%s.%d", path, i), fmt.Sprintf("%s.%d", path, i+1)) //nolint:gosec // G703: as above
 		}
-		_ = os.Rename(path, path+".1")
+		_ = os.Rename(path, path+".1") //nolint:gosec // G703: as above
 	}
 	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // G304: GraphLume's own log under the user's home
 }

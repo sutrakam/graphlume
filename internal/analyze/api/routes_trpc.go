@@ -36,9 +36,10 @@ func trpcBraceDelta(s string) int {
 		c := s[i]
 		switch {
 		case q != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == q {
+			case q:
 				q = 0
 			}
 		case c == '"' || c == '\'' || c == '`':

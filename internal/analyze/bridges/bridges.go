@@ -140,8 +140,6 @@ var (
 	javaMethod     = relazy.New(`\b(\w+)\s*\([^)]*\)\s*(?:throws\s+[\w.,\s]+)?\{`)
 )
 
-func lineOf(text string, off int) int { return strings.Count(text[:off], "\n") + 1 }
-
 // Exports returns the methods a native file exposes to JS. Objective-C, Swift,
 // Kotlin and Java files are read; any other file yields nothing.
 func Exports(file string, src []byte) []Export {

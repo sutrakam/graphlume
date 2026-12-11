@@ -46,7 +46,7 @@ var globalStateWords = map[string]bool{
 // testSources is this package's Go files (tests and code), parsed once.
 type testSources struct {
 	pkgVars map[string]bool          // package-level variables
-	topVars map[*ast.Object]bool     // their declarations, for file-local resolution
+	topVars map[*ast.Object]bool     //nolint:staticcheck // SA1019: their declarations, for file-local resolution, all a syntax-only guard needs
 	funcs   map[string]*ast.FuncDecl // functions declared in _test.go files
 	imports map[*ast.FuncDecl]map[string]bool
 }
@@ -57,7 +57,7 @@ func loadTestSources(t *testing.T) *testSources {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &testSources{pkgVars: map[string]bool{}, topVars: map[*ast.Object]bool{},
+	s := &testSources{pkgVars: map[string]bool{}, topVars: map[*ast.Object]bool{}, //nolint:staticcheck // SA1019: as above
 		funcs: map[string]*ast.FuncDecl{}, imports: map[*ast.FuncDecl]map[string]bool{}}
 	fset := token.NewFileSet()
 	for _, p := range paths {

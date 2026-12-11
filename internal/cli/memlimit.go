@@ -99,7 +99,7 @@ func checkLimitWithinBudget(limit int64) error {
 	}
 	b, err := machineBudget()
 	if err != nil || b.Bytes == 0 {
-		return nil
+		return nil //nolint:nilerr // an unknown budget cannot refuse a limit
 	}
 	if uint64(limit) > b.Bytes {
 		return fmt.Errorf("%w: %d bytes asked, the machine budget is %d bytes (60%% of the memory this process may use)", governor.ErrOverBudget, limit, b.Bytes)

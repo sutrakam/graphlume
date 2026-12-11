@@ -27,11 +27,11 @@ var (
 )
 
 func readBuildFile(p string) string {
-	f, err := os.Open(p)
+	f, err := os.Open(p) //nolint:gosec // G304: a build file inside the repository being indexed
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
 		return ""
 	}

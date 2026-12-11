@@ -22,7 +22,9 @@ func (p *pb) varint(v uint64) {
 	}
 	p.WriteByte(byte(v))
 }
-func (p *pb) num(field int, v uint64) { p.varint(uint64(field)<<3 | 0); p.varint(v) }
+
+// num writes a varint field: wire type 0, so the key is the bare field shift.
+func (p *pb) num(field int, v uint64) { p.varint(uint64(field) << 3); p.varint(v) }
 func (p *pb) msg(field int, m *pb) {
 	p.varint(uint64(field)<<3 | 2)
 	p.varint(uint64(m.Len()))

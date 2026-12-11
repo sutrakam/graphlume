@@ -46,7 +46,7 @@ func Effective(repoRoot string, opts LoadOptions) (EffectiveSettings, error) {
 	if err != nil {
 		return EffectiveSettings{}, err
 	}
-	defer os.RemoveAll(empty)
+	defer func() { _ = os.RemoveAll(empty) }()
 	user, err := LoadWith(empty, opts)
 	if err != nil {
 		return EffectiveSettings{}, err

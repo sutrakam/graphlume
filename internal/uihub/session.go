@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
@@ -95,12 +96,12 @@ func consumeLoginCode(dir, code string) bool {
 		return false
 	}
 	path := filepath.Join(dir, code)
-	fi, err := os.Lstat(path)
+	fi, err := os.Lstat(path) //nolint:gosec // G703: code is checked by validLoginCode to be a bare hex name
 	if err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
 	fresh := time.Since(fi.ModTime()) <= LoginCodeTTL
-	if err := os.Remove(path); err != nil {
+	if err := os.Remove(path); err != nil { //nolint:gosec // G703: as above
 		return false
 	}
 	return fresh
@@ -171,22 +172,26 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		if rest := q.Encode(); rest != "" {
 			next += "?" + rest
 		}
+		// The request's own path can read as another host ("//host/").
+		next = localPath(next)
 	}
 	if ok {
-		http.SetCookie(w, &http.Cookie{
+		http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: served over plain HTTP on loopback, where Secure would drop the cookie; HttpOnly and SameSite=Strict are set
 			Name: SessionCookie, Value: s.sessionValue(), Path: "/",
 			HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, next, http.StatusFound)
+	http.Redirect(w, r, next, http.StatusFound) //nolint:gosec // G710: localPath keeps next a path on this hub
 }
 
 // localPath is p when it is a path on this hub, otherwise "/": a login never
 // sends the browser to another site.
 func localPath(p string) string {
-	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") || strings.ContainsAny(p, "\r\n") {
+	// A browser drops tabs and other control characters from an address,
+	// so "/<TAB>/host" would become "//host", another site.
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") || strings.ContainsFunc(p, unicode.IsControl) {
 		return "/"
 	}
 	return p

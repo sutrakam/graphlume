@@ -20,20 +20,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// targetArgs names the symbol a capability tool is asked about, with the
-// selectors that choose between definitions sharing its name.
-type targetArgs struct {
-	Symbol string `json:"symbol" jsonschema:"The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'."`
-	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
-	lineArg
-
-	minConfidenceArg
-	hubDegreeLimitArg
-	pageArg
-}
-
-// planArgs is like targetArgs for plan, whose default confidence floor is
-// medium (matching impact.DefaultMinConfidence) rather than low.
+// planArgs names the symbol plan is asked about, with the selectors that
+// choose between definitions sharing its name. Its default confidence floor
+// is medium (matching impact.DefaultMinConfidence) rather than low.
 type planArgs struct {
 	Symbol string `json:"symbol" jsonschema:"The symbol you are about to change, e.g. 'updateStatus' or 'TransactionService'."`
 	Path   string `json:"path,omitempty" jsonschema:"File or directory of the definition, to choose between symbols that share the name."`
@@ -44,7 +33,8 @@ type planArgs struct {
 	pageArg
 }
 
-// testsArgs is targetArgs with the depth tests walks to.
+// testsArgs names the symbol tests is asked about, with the selectors that
+// choose between definitions sharing its name and the depth tests walks to.
 //
 // Symbol names one symbol; Files or Changed name the files whose symbols' tests
 // are wanted instead, so Symbol is optional in the schema.

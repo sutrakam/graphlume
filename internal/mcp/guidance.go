@@ -382,12 +382,12 @@ func (s *Server) completeArgument(ctx context.Context, req *sdk.CompleteRequest)
 	}
 	runID, _, err := s.currentRun(ctx)
 	if err != nil {
-		return none, nil
+		return none, nil //nolint:nilerr // no index yet: a completion offers nothing rather than failing
 	}
 	// Several definitions can share a name, so read more rows than are shown.
 	hits, _, err := s.deps.Registry.SymbolsByPrefix(ctx, runID, last, "", "", maxCompletions*4, 0)
 	if err != nil {
-		return none, nil
+		return none, nil //nolint:nilerr // a failed lookup offers no completions rather than failing
 	}
 	values := make([]string, 0, maxCompletions)
 	for _, h := range hits {

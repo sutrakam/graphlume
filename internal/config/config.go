@@ -2014,7 +2014,7 @@ func validateGoVariants(key string, vals []string) error {
 	for _, v := range vals {
 		ok := v != ""
 		for _, r := range v {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '.') {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '.' {
 				ok = false
 			}
 		}

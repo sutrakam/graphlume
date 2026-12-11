@@ -50,7 +50,7 @@ func hotZone() bool {
 
 // readSmall reads a sysfs attribute, which is a few bytes.
 func readSmall(path string) string {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: a fixed /sys/class attribute path this package globs
 	if err != nil {
 		return ""
 	}

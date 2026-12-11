@@ -25,7 +25,7 @@ func TestShortlistAtLeastEightK(t *testing.T) {
 
 func TestShortlistDeterministic(t *testing.T) {
 	for i := 0; i < 5; i++ {
-		if shortlistSize(123456, 20) != shortlistSize(123456, 20) {
+		if a, b := shortlistSize(123456, 20), shortlistSize(123456, 20); a != b {
 			t.Fatal("not deterministic")
 		}
 	}

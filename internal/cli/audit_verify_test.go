@@ -26,7 +26,7 @@ func TestAuditVerifyCommandReportsBreak(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 20; i++ {
-		if _, err := w.Write([]byte(fmt.Sprintf(`{"tool":"search","n":%d}`+"\n", i))); err != nil {
+		if _, err := fmt.Fprintf(w, `{"tool":"search","n":%d}`+"\n", i); err != nil {
 			t.Fatal(err)
 		}
 	}

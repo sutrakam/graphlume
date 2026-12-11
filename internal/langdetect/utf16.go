@@ -9,7 +9,7 @@ func IsUTF16(src []byte) bool {
 	}
 	switch {
 	case src[0] == 0xFF && src[1] == 0xFE:
-		return !(len(src) >= 4 && src[2] == 0 && src[3] == 0)
+		return len(src) < 4 || src[2] != 0 || src[3] != 0
 	case src[0] == 0xFE && src[1] == 0xFF:
 		return true
 	}

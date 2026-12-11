@@ -268,6 +268,7 @@ func (r *Registry) retractStale(ctx context.Context, runID int64, detail string,
 			continue
 		}
 		if restore == nil {
+			//nolint:gosec // G202: SourceID is a constant expression over a column name; values are bound
 			if restore, err = tx.PrepareContext(ctx, `
 				UPDATE edges SET confidence = prior_confidence, source_id = `+store.SourceID("prior_source")+`,
 				       detail = CASE WHEN prior_detail <> '' THEN prior_detail
@@ -289,7 +290,7 @@ func (r *Registry) retractStale(ctx context.Context, runID int64, detail string,
 		for i, id := range batch {
 			ph[i], ids[i] = "?", id
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE id IN (`+strings.Join(ph, ",")+`)`, ids...); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE id IN (`+strings.Join(ph, ",")+`)`, ids...); err != nil { //nolint:gosec // G202: only ? placeholders are joined; the ids are bound
 			return st, fmt.Errorf("registry: delete %d edges: %w", len(batch), err)
 		}
 		st.Deleted += len(batch)

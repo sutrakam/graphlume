@@ -30,7 +30,7 @@ func TestHookShellSelection(t *testing.T) {
 			path: map[string]string{"git": gitCmd}, expect: gitSh},
 		{name: "windows git cmd dir", goos: "windows", files: []string{gitSh}, path: map[string]string{"git": gitCmd}, expect: gitSh},
 		{name: "windows git mingw dir", goos: "windows", files: []string{gitSh}, path: map[string]string{"git": gitMingw}, expect: gitSh},
-		{name: "windows sh on PATH is not trusted", goos: "windows", path: map[string]string{"sh": `C:\other\sh.exe`, "cmd": `C:\Windows\cmd.exe`}, expect: ""},
+		{name: "windows sh on PATH is not trusted", goos: "windows", path: map[string]string{"sh": `C:\tools\sh.exe`, "cmd": `C:\Windows\cmd.exe`}, expect: ""},
 		{name: "windows nothing", goos: "windows", expect: ""},
 	}
 	for _, c := range cases {

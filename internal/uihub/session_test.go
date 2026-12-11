@@ -173,3 +173,30 @@ func TestLoginRefusesBadCodeAndForeignNext(t *testing.T) {
 		t.Fatalf("next: %d %q", rr.Code, loc)
 	}
 }
+
+// A token in the address of a path that reads as another host ("//host/")
+// never redirects there, whether or not the token is right.
+func TestHubLoginStaysOnTheHub(t *testing.T) {
+	t.Parallel()
+	h := newTestHub(t, "tok")
+	for _, target := range []string{"//evil.example/?hub_token=nope", "//evil.example/?hub_token=tok"} {
+		rr := get(h, target)
+		if loc := rr.Header().Get("Location"); rr.Code != http.StatusFound || loc != "/" {
+			t.Errorf("%s: %d %q, want a redirect to /", target, rr.Code, loc)
+		}
+	}
+}
+
+// A browser drops a tab or other control character from an address, so
+// "/<TAB>/evil.example" would land on "//evil.example", another host.
+func TestLocalPathRefusesControlCharacters(t *testing.T) {
+	t.Parallel()
+	for _, p := range []string{"/\t/evil.example/", "/\x00/evil.example/", "/\x7f/evil.example/", "/a\nb"} {
+		if got := localPath(p); got != "/" {
+			t.Errorf("localPath(%q) = %q, want /", p, got)
+		}
+	}
+	if got := localPath("/repo/main?tab=graph"); got != "/repo/main?tab=graph" {
+		t.Errorf("a local path was changed to %q", got)
+	}
+}

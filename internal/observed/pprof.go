@@ -74,7 +74,7 @@ func (r *pbReader) field() (num int, wire int, varint uint64, data []byte, err e
 // ints reads a repeated integer field, packed or not.
 func ints(wire int, varint uint64, data []byte) ([]int64, error) {
 	if wire == 0 {
-		return []int64{int64(varint)}, nil
+		return []int64{int64(varint)}, nil //nolint:gosec // G115: protobuf int64 fields are encoded as their two's-complement varint
 	}
 	var out []int64
 	pr := &pbReader{b: data}
@@ -83,7 +83,7 @@ func ints(wire int, varint uint64, data []byte) ([]int64, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, int64(v))
+		out = append(out, int64(v)) //nolint:gosec // G115: as above
 	}
 	return out, nil
 }
@@ -136,9 +136,9 @@ func parsePprof(b []byte) ([]Call, error) {
 				}
 				switch n {
 				case 1:
-					t[0] = int64(sv)
+					t[0] = int64(sv) //nolint:gosec // G115: as above
 				case 2:
-					t[1] = int64(sv)
+					t[1] = int64(sv) //nolint:gosec // G115: as above
 				}
 			}
 			types = append(types, t)
@@ -177,7 +177,7 @@ func parsePprof(b []byte) ([]Call, error) {
 				}
 				switch {
 				case n == 1 && w == 0:
-					id = int64(sv)
+					id = int64(sv) //nolint:gosec // G115: as above
 				case n == 4 && w == 2:
 					ln := &pbReader{b: sd}
 					for !ln.done() {
@@ -186,7 +186,7 @@ func parsePprof(b []byte) ([]Call, error) {
 							return nil, fmt.Errorf("decode pprof: %w", err)
 						}
 						if m == 1 {
-							frames = append(frames, int64(lv))
+							frames = append(frames, int64(lv)) //nolint:gosec // G115: as above
 						}
 					}
 				}
@@ -202,11 +202,11 @@ func parsePprof(b []byte) ([]Call, error) {
 				}
 				switch n {
 				case 1:
-					id = int64(fv)
+					id = int64(fv) //nolint:gosec // G115: as above
 				case 2:
-					name = int64(fv)
+					name = int64(fv) //nolint:gosec // G115: as above
 				case 4:
-					file = int64(fv)
+					file = int64(fv) //nolint:gosec // G115: as above
 				}
 			}
 			funcName[id], funcFile[id] = name, file

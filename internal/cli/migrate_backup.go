@@ -31,7 +31,7 @@ func checkMigrateSpace(dbPath string) error {
 	need := migrateSpaceNeeded(dbPath)
 	have, err := freeDiskBytes(filepath.Dir(dbPath))
 	if err != nil || have >= need {
-		return nil
+		return nil //nolint:nilerr // an unknown free size lets the migration go ahead
 	}
 	return errNotEnoughDisk{op: "migrate the index (a safety copy plus the migration)", need: need, have: have}
 }

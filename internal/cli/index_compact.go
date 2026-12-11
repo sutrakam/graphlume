@@ -33,7 +33,7 @@ func compactSpaceNeeded(dbPath string) uint64 {
 	var need uint64
 	for _, p := range []string{dbPath, dbPath + "-wal"} {
 		if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
-			need += uint64(fi.Size())
+			need += uint64(fi.Size()) //nolint:gosec // G115: the size is checked positive above
 		}
 	}
 	return need
@@ -44,7 +44,7 @@ func checkCompactSpace(dbPath string) error {
 	need := compactSpaceNeeded(dbPath)
 	have, err := freeDiskBytes(filepath.Dir(dbPath))
 	if err != nil {
-		return nil // free space unknown: let SQLite report a real failure
+		return nil //nolint:nilerr // free space unknown: let SQLite report a real failure
 	}
 	if have < need {
 		return errNotEnoughDisk{op: "compact the index", need: need, have: have}

@@ -45,7 +45,7 @@ type braceFile struct {
 	src, masked []byte
 	lineStart   []int
 	blocks      []*block
-	earlies     []early
+	earlyExits  []early
 	root        *block
 }
 
@@ -82,7 +82,7 @@ func mask(src []byte, lang string) []byte {
 			i = j - 1
 		case c == '/' && i+1 < len(src) && src[i+1] == '*' && !hashComment:
 			j := i + 2
-			for j+1 < len(src) && !(src[j] == '*' && src[j+1] == '/') {
+			for j+1 < len(src) && (src[j] != '*' || src[j+1] != '/') {
 				j++
 			}
 			j += 2
@@ -99,7 +99,7 @@ func mask(src []byte, lang string) []byte {
 			j := i + 1
 			multi := c == '`'
 			for j < len(src) {
-				if src[j] == '\\' && !(c == '`' && lang == "go") {
+				if src[j] == '\\' && (c != '`' || lang != "go") {
 					j += 2
 					continue
 				}
@@ -324,7 +324,7 @@ func (f *braceFile) finishStmt(cur *block, masked, orig string, at int) {
 	if m := reOneLineIf.FindStringSubmatch(t); m != nil {
 		o := strings.TrimSpace(orig)
 		if body, ok := parenBody(strings.TrimPrefix(o, "if")); ok {
-			f.earlies = append(f.earlies, early{pos: at, parent: cur, cond: body})
+			f.earlyExits = append(f.earlyExits, early{pos: at, parent: cur, cond: body})
 		}
 	}
 }
@@ -346,7 +346,7 @@ func (f *braceFile) closeBlock(b *block, at int) {
 		return
 	}
 	// Remember it as pending until we know no else follows.
-	f.earlies = append(f.earlies, early{pos: -(at + 1), parent: b.parent, cond: b.cond})
+	f.earlyExits = append(f.earlyExits, early{pos: -(at + 1), parent: b.parent, cond: b.cond})
 }
 
 func (f *braceFile) offset(line, col int) (int, bool) {
@@ -466,7 +466,7 @@ func dedup(in []string) []string {
 // off, in source order.
 func (f *braceFile) earlyLabels(b *block, off int) []string {
 	var out []string
-	for _, e := range f.earlies {
+	for _, e := range f.earlyExits {
 		if e.parent != b {
 			continue
 		}

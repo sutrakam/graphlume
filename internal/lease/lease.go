@@ -95,7 +95,7 @@ func (l *Lease) wait(ctx context.Context, poll, watch <-chan time.Time) {
 // that no longer runs. An absent or unreadable pid file is not evidence of
 // death: the regular poll covers it.
 func holderDead(dir string) bool {
-	b, err := os.ReadFile(filepath.Clean(filepath.Join(dir, leaseFile+".pid")))
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(dir, leaseFile+".pid"))) //nolint:gosec // G703: a fixed name in the lease's own directory
 	if err != nil {
 		return false
 	}

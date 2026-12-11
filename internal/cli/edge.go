@@ -54,7 +54,7 @@ func newEdgeDisputeCmd(g *Global) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 				return err
 			}
 			if err := writeFileAtomicMode(path, data, 0o644); err != nil {

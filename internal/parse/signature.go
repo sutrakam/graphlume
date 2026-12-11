@@ -93,7 +93,7 @@ func definitionHashes(src []byte, sym *model.Symbol, declStart, nameStart, end i
 	for start > 0 {
 		prev := bytes.LastIndexByte(src[:start-1], '\n') + 1
 		line := bytes.TrimSpace(src[prev : start-1])
-		if len(line) == 0 || !(line[0] == '@' || bytes.HasPrefix(line, []byte("#[")) || line[0] == '[') {
+		if len(line) == 0 || (line[0] != '@' && !bytes.HasPrefix(line, []byte("#[")) && line[0] != '[') {
 			break
 		}
 		start = prev
@@ -138,7 +138,7 @@ func declarationOpener(src []byte, lineStart, nameStart, end int) int {
 // hash64 is the first eight bytes of a digest as a non-zero int64: 0 is
 // reserved for "not computed".
 func hash64(sum []byte) int64 {
-	if v := int64(binary.BigEndian.Uint64(sum[:8])); v != 0 {
+	if v := int64(binary.BigEndian.Uint64(sum[:8])); v != 0 { //nolint:gosec // G115: reinterpreting eight digest bytes; any value is a valid hash
 		return v
 	}
 	return 1

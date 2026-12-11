@@ -83,7 +83,7 @@ func checkAnswerFreshness(ctx context.Context, root string, files []answerFile, 
 		out.Unchecked = len(files)
 		return out
 	}
-	defer rt.Close()
+	defer func() { _ = rt.Close() }()
 
 	remaining := lim.MaxBytes
 	for i, f := range files {
@@ -98,7 +98,7 @@ func checkAnswerFreshness(ctx context.Context, root string, files []answerFile, 
 			continue
 		}
 		b, err := io.ReadAll(io.LimitReader(fh, remaining+1))
-		fh.Close()
+		_ = fh.Close() // a read: the bytes are already in hand
 		if err != nil || int64(len(b)) > remaining {
 			out.Unchecked = len(files) - i
 			break

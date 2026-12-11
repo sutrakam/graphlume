@@ -19,7 +19,7 @@ func main() {
 		os.Exit(1)
 	}
 	dir := filepath.Join("docs", "reference", "schemas")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: a maintainer tool writing committed docs
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -29,7 +29,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name+".schema.json"), b, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name+".schema.json"), b, 0o644); err != nil { //nolint:gosec // G306: a maintainer tool writing a committed doc
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

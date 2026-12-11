@@ -360,7 +360,7 @@ func rollupDigest(rows []fileRollupRow, nsym int) []byte {
 	h := sha256.New()
 	var buf [8]byte
 	num := func(v int64) {
-		binary.BigEndian.PutUint64(buf[:], uint64(v))
+		binary.BigEndian.PutUint64(buf[:], uint64(v)) //nolint:gosec // G115: hashing the value's bits, sign included
 		_, _ = h.Write(buf[:])
 	}
 	str := func(s string) {

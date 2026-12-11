@@ -32,7 +32,6 @@ func parsePy(src []byte) *pyFile {
 				k := strings.Index(l[j:], in)
 				if k < 0 {
 					l = l[:j] + strings.Repeat(" ", len(l)-j)
-					j = len(l)
 					break
 				}
 				l = l[:j] + strings.Repeat(" ", k+3) + l[j+k+3:]

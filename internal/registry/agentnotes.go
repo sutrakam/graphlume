@@ -81,7 +81,7 @@ func noteDigest(sig, body int64, fileHash string) string {
 	if sig == 0 && body == 0 {
 		return "file:" + fileHash
 	}
-	return fmt.Sprintf("sym:%016x%016x", uint64(sig), uint64(body))
+	return fmt.Sprintf("sym:%016x%016x", uint64(sig), uint64(body)) //nolint:gosec // G115: printing the hash bits, sign included
 }
 
 // AddAgentNote stores a note about a symbol of a run, redacted, and drops the

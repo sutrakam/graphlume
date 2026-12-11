@@ -55,7 +55,7 @@ func parsePullSource(from string, opt pullSourceOptions) (pullProvider, error) {
 		return parseGitLabSource(strings.TrimPrefix(from, "gitlab:"), opt)
 	case strings.HasPrefix(from, "https://"), strings.HasPrefix(from, "http://"):
 		if !download.AllowedURL(from) {
-			return nil, fmt.Errorf("%w: --from %s: %v", errInvalidArgument, download.Redact(from), download.ErrInsecureURL)
+			return nil, fmt.Errorf("%w: --from %s: %w", errInvalidArgument, download.Redact(from), download.ErrInsecureURL)
 		}
 		sum, err := pullDigest(opt.Digest)
 		if err != nil {

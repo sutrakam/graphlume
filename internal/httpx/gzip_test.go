@@ -9,7 +9,14 @@ import (
 	"testing"
 )
 
-func fetch(t *testing.T, h http.Handler, acceptGzip bool) *http.Response {
+// fetched is the part of a response these tests read: its headers and its
+// body as the recorder kept it.
+type fetched struct {
+	Header http.Header
+	Body   io.Reader
+}
+
+func fetch(t *testing.T, h http.Handler, acceptGzip bool) fetched {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	if acceptGzip {
@@ -17,12 +24,14 @@ func fetch(t *testing.T, h http.Handler, acceptGzip bool) *http.Response {
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	return rec.Result()
+	res := rec.Result()
+	defer func() { _ = res.Body.Close() }()
+	return fetched{Header: res.Header, Body: rec.Body}
 }
 
-func body(t *testing.T, resp *http.Response) string {
+func body(t *testing.T, resp fetched) string {
 	t.Helper()
-	var r io.Reader = resp.Body
+	r := resp.Body
 	if resp.Header.Get("Content-Encoding") == "gzip" {
 		zr, err := gzip.NewReader(resp.Body)
 		if err != nil {

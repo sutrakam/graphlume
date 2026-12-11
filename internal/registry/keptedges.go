@@ -22,6 +22,7 @@ func (r *Registry) RevertKeptCompilerEdges(ctx context.Context, runID int64, ids
 	}
 	defer func() { _ = tx.Rollback() }()
 	js := jsonIDs(ids)
+	//nolint:gosec // G202: SourceID is a constant expression over a column name; values are bound
 	a, err := tx.ExecContext(ctx, `
 		UPDATE edges SET confidence = prior_confidence, source_id = `+store.SourceID("prior_source")+`,
 		       prior_confidence = '', prior_source = ''

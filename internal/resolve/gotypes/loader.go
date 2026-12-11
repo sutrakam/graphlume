@@ -186,7 +186,7 @@ func checkVariants(ctx context.Context, opts Options, root string, env func(stri
 		vo.Session = nil // its packages belong to the host configuration
 		vo.CollectErrors = false
 		prev := opts.ctxOverride
-		tags, g := opts.ExtraTags, g
+		tags := opts.ExtraTags
 		vo.ctxOverride = func(c *build.Context) {
 			if prev != nil {
 				prev(c)

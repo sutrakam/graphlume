@@ -778,7 +778,14 @@ func TestSingleTokenServerIsUnchangedWithoutATokensFile(t *testing.T) {
 	}
 }
 
-func rateGet(t *testing.T, f *teamFixture, headers map[string]string) *http.Response {
+// rateReply is what the rate-limit tests read from a response; its body is
+// closed before rateGet returns.
+type rateReply struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func rateGet(t *testing.T, f *teamFixture, headers map[string]string) rateReply {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, f.url+restapi.BasePath+"/tools", nil)
 	if err != nil {
@@ -792,7 +799,7 @@ func rateGet(t *testing.T, f *teamFixture, headers map[string]string) *http.Resp
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	return resp
+	return rateReply{StatusCode: resp.StatusCode, Header: resp.Header}
 }
 
 func TestRateLimit429RetryAfter(t *testing.T) {
