@@ -81,3 +81,21 @@ func TestDocsExitCodesMatchCLI(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifyHelpExitCodesMatchCLI holds the exit codes in verify's help text,
+// and the comment in action.yml that states them, to the codes verify
+// returns: 1 for a fact, 3 (operational) when nothing was verified.
+func TestVerifyHelpExitCodesMatchCLI(t *testing.T) {
+	long := newVerifyCmd(nil).Long
+	unverified := regexp.MustCompile(`(?m)^\s*(\d+)\s+unverified\b`).FindStringSubmatch(long)
+	if unverified == nil || unverified[1] != strconv.Itoa(exitCodeOperational) {
+		t.Errorf("verify help gives unverified as %v; verify returns %d", unverified, exitCodeOperational)
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "action.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "2 when nothing was verified") {
+		t.Error("action.yml says verify exits 2 when nothing was verified; it exits 3")
+	}
+}

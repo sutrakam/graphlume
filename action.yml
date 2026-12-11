@@ -272,7 +272,7 @@ runs:
       env:
         BASE_REF: ${{ github.base_ref }}
       run: |
-        # verify exits 1 on a fact and 2 when nothing was verified, and writes
+        # verify exits 1 on a fact and 3 when nothing was verified, and writes
         # its report either way; the comment states it, and the gate below
         # stays the architecture and blindspot rules. Output that is not a
         # report (an error) is removed, so the comment says "not run".

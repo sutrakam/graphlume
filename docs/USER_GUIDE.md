@@ -974,6 +974,8 @@ graphlume ci check --base origin/main --format sarif --out graphlume.sarif --fai
 
 `ci check` writes `markdown`, `sarif` or `json`, and exits 1 on an architecture violation or an error-severity policy violation. See [CI/CD gates](operations/ci-cd-gates.md).
 
+On GitLab CI, Jenkins or Azure Pipelines, copyable pipelines install a pinned release, run `index`, `verify` and `pr-impact`, and fail on the verdict: [GitLab CI](guides/ci/gitlab.md), [Jenkins](guides/ci/jenkins.md), [Azure Pipelines](guides/ci/azure.md).
+
 ---
 
 ## 14. Scripting: JSON, global flags and exit codes

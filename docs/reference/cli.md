@@ -3803,6 +3803,9 @@ reads the working tree; with one, it reads that commit's files from git, as the
 GitHub App does for a pull request's head. `report pr --verdict <file>`
 shows the verdict in the pull-request comment; the Action's `verdict` output
 and its last step fail the job on `BLOCK`.
+Outside GitHub, the recipes for [GitLab CI](../guides/ci/gitlab.md),
+[Jenkins](../guides/ci/jenkins.md) and [Azure Pipelines](../guides/ci/azure.md) run
+`verify` and `pr-impact` the same way.
 
 The risk level is `low`, `moderate`, `high` or `unknown`, and `none` when the
 range changes no file: there is nothing to be at risk, which is a different
