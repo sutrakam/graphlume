@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -42,6 +43,12 @@ func TestDescriptorBudgetShared(t *testing.T) {
 	}
 	if got := descriptorBudget(1_000_000, 2, 8192); got != 8192 {
 		t.Errorf("a roomy limit is capped at the wanted %d, got %d", 8192, got)
+	}
+	if got := descriptorBudget(math.MaxUint64, 1, 8192); got != 8192 {
+		t.Errorf("an unlimited limit gave %d, want the wanted %d", got, 8192)
+	}
+	if got := descriptorBudget(math.MaxUint64, 1, 0); got <= 0 {
+		t.Errorf("an unlimited limit with no cap gave %d, want a positive share", got)
 	}
 	if got := descriptorBudget(256, 3, 8192); got != 0 {
 		t.Errorf("limit equal to the reserve gave %d, want 0 (refused)", got)

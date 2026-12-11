@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sort"
 	"sync"
@@ -103,7 +104,13 @@ func descriptorBudget(limit uint64, repos, want int) int {
 	if limit <= watchAllDescriptorReserve {
 		return 0
 	}
-	share := int((limit - watchAllDescriptorReserve) / uint64(repos))
+	per := (limit - watchAllDescriptorReserve) / uint64(repos)
+	if per > math.MaxInt {
+		// An unlimited descriptor limit (RLIM_INFINITY) would wrap to a
+		// negative share.
+		per = math.MaxInt
+	}
+	share := int(per)
 	if want > 0 && share > want {
 		share = want
 	}
