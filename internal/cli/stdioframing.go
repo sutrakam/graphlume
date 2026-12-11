@@ -274,13 +274,15 @@ func (s *stdioSession) trackRequest(msg []byte) {
 // newJSONLineFilter wraps r, passing through only lines that are syntactically
 // valid JSON.
 //
-// bufio.Reader's default buffer is 4096 bytes and an MCP frame is routinely
-// larger — a tools/list response carries every schema — so the buffer is sized
-// for a realistic frame. A line beyond even that is passed through untouched
-// rather than truncated: handing the decoder half a frame would manufacture the
-// exact corruption this filter exists to absorb.
+// A frame longer than the read buffer is gathered chunk by chunk up to
+// maxFrameBytes, so the buffer is sized for a common frame, not the largest:
+// a shared server runs one filter per client, and a buffer of maxFrameBytes
+// each held 16 MiB per connection whether or not a frame ever needed it. A
+// line beyond maxFrameBytes is answered as too large rather than truncated:
+// handing the decoder half a frame would manufacture the exact corruption
+// this filter exists to absorb.
 func newJSONLineFilter(r io.Reader, log *slog.Logger) *jsonLineFilter {
-	return &jsonLineFilter{src: bufio.NewReaderSize(r, maxFrameBytes), log: log}
+	return &jsonLineFilter{src: bufio.NewReaderSize(r, frameReadBytes), log: log}
 }
 
 // newSessionFilter is newJSONLineFilter for a live session: it answers what
@@ -293,6 +295,10 @@ func newSessionFilter(r io.Reader, sess *stdioSession, log *slog.Logger) *jsonLi
 
 // maxFrameBytes bounds one buffered frame (16 MiB).
 const maxFrameBytes = 16 << 20
+
+// frameReadBytes is the filter's read buffer (64 KiB); longer frames are
+// gathered across reads.
+const frameReadBytes = 64 << 10
 
 var errFrameTooLarge = errors.New("frame exceeded maximum size")
 

@@ -25,6 +25,8 @@ import (
 var osEnvironAllow = allowList{
 	"internal/gitexec.Command":                               "git needs the user's SSH agent, credential helpers and GIT_* settings to reach remotes; gitexec turns the repository-chosen hooks, filters and fsmonitor off instead",
 	"internal/gitexec.filterDrivers":                         "git config reads driver names and runs no program; same environment as gitexec.Command",
+	"internal/cli.slimRelay":                                 "the stdio relay re-runs itself in place (same process, same binary), so it keeps its own environment, with runtime settings added",
+	"internal/cli.restoreRelayProcessEnv":                    "reads this process's own environment to put the user's values back into it; nothing is handed to a child here",
 	"internal/cli.ghClient.run":                              "gh fetches CI artifacts and needs GH_TOKEN or GITHUB_TOKEN to authenticate; it runs no repository content",
 	"internal/cli.execSetupRunner.Run":                       "an install command the user accepted in guided setup (a package manager), which may need a registry token; it runs no repository content",
 	"internal/cli.listModules":                               "go list -m over the user's own module with GOTOOLCHAIN=local; private-module settings and netrc credentials decide which modules resolve, and go list runs none of the repository's code",

@@ -49,6 +49,40 @@ type semanticRuntime struct {
 	// jobPath is the embedding job's progress file, which a full pass
 	// closes once it has written every vector.
 	jobPath string
+	// models, when set, is the shared server's one copy of each model,
+	// which every repository's runtime reads instead of decoding its own.
+	models *semanticModels
+}
+
+// semanticModels holds one decoded copy of each semantic model for a
+// process that serves many repositories (`serve --shared`). The consent is
+// the user's, so every repository names the same pinned file; decoding it
+// once per repository multiplied the largest allocation a server makes by
+// the number of repositories it holds. Only a successful load is kept, so a
+// model fetched after a failure is picked up by the next repository opened.
+// Each runtime still checks its own repository's restrictions before it
+// asks for the model.
+type semanticModels struct {
+	mu     sync.Mutex
+	loaded map[string]*semantic.Model
+}
+
+func newSemanticModels() *semanticModels {
+	return &semanticModels{loaded: map[string]*semantic.Model{}}
+}
+
+func (c *semanticModels) open(consent config.SemanticConsent, pin semantic.Pin, cacheDir string) (*semantic.Model, string, error) {
+	key := pin.SHA256 + "\x00" + cacheDir
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m, ok := c.loaded[key]; ok {
+		return m, "", nil
+	}
+	m, path, err := fetch.Open(consent, pin, cacheDir)
+	if err == nil {
+		c.loaded[key] = m
+	}
+	return m, path, err
 }
 
 // The models this build knows, as seams: tests pin a tiny committed model
@@ -76,6 +110,7 @@ func (g *Global) semanticRuntime() *semanticRuntime {
 		})
 		g.sem.restrictions = g.cfg.Restrictions
 		g.sem.deferred = g.embedDeferred
+		g.sem.models = g.semModels
 		if g.cfg.RepoRoot != "" {
 			g.sem.jobPath = embedJobPath(g.DBPath())
 		}
@@ -130,7 +165,11 @@ func (s *semanticRuntime) load() {
 	}
 	// One read: the bytes checked against the pin are the bytes decoded, so
 	// the file cannot be replaced between a check and a load.
-	m, path, err := fetch.Open(s.consent, pin, s.cacheDir)
+	open := fetch.Open
+	if s.models != nil {
+		open = s.models.open
+	}
+	m, path, err := open(s.consent, pin, s.cacheDir)
 	switch {
 	case err == nil:
 	case errors.Is(err, fetch.ErrNotConsented), errors.Is(err, fetch.ErrNotCached), errors.Is(err, fetch.ErrModelMismatch):

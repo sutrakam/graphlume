@@ -90,6 +90,9 @@ type Global struct {
 	// sem is the semantic model for this command, loaded on first use.
 	semOnce sync.Once
 	sem     *semanticRuntime
+	// semModels, set by a shared server on each repository's Global, is
+	// the process's one copy of each semantic model.
+	semModels *semanticModels
 	// embedDeferred: index passes publish without vectors; see
 	// setEmbedDeferred.
 	embedDeferred bool

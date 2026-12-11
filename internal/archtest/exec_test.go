@@ -32,6 +32,8 @@ var execAllow = allowList{
 	"internal/cli.spawnEmbedder":       "this graphlume binary (os.Executable), re-run with fixed arguments",
 	"internal/cli.runIndexChild":       "this graphlume binary (os.Executable), re-run as `index` with fixed arguments",
 	"internal/cli.spawnHub":            "this graphlume binary (os.Executable), started with arguments built here",
+	"internal/cli.spawnSharedServer":   "this graphlume binary (os.Executable), started as the shared server with arguments built here",
+	"internal/cli.slimRelay":           "this graphlume binary (os.Executable), re-run in place with its own arguments and a small runtime",
 	"internal/cli.ghClient.run":        "gh as exec.LookPath(\"gh\") found it; arguments are fixed API paths",
 	"internal/deps.runGo":              "the go command the caller named (default \"go\"), resolved with exec.LookPath",
 	"internal/lsp.StartClient":         "a language server binary resolved with LookPath from the fixed server specs in probe.go",

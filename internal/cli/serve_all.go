@@ -621,6 +621,19 @@ func serveAll(ctx context.Context, g *Global, opts agentServerOptions, httpOpts 
 // serve was started in, as no one repository's root is the server's.
 func openServeAllAudit(g *Global, opts *agentServerOptions, httpOpts *httpServeOptions) (func(), error) {
 	gate := &auditGate{}
+	closeAudit, err := openOneAudit(g, opts, gate)
+	if err != nil {
+		return nil, err
+	}
+	httpOpts.AuditReady = gate.Ready
+	return closeAudit, nil
+}
+
+// openOneAudit opens the one audit log a server of several repositories
+// records into and sets it in opts (Audit, or NoAudit when there is none).
+// A relative path is taken from the working directory. gate, when not nil,
+// receives the log's readiness check.
+func openOneAudit(g *Global, opts *agentServerOptions, gate *auditGate) (func(), error) {
 	cfg := g.Config()
 	path := opts.AuditPath
 	if path == "" {
@@ -638,7 +651,6 @@ func openServeAllAudit(g *Global, opts *agentServerOptions, httpOpts *httpServeO
 		return nil, err
 	}
 	opts.Audit, opts.NoAudit = log, log == nil
-	httpOpts.AuditReady = gate.Ready
 	if closeAudit == nil {
 		closeAudit = func() {}
 	}

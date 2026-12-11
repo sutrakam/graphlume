@@ -130,6 +130,9 @@ func enricherChildren(exe, spawnedDir string) ([]string, error) {
 // once (isDetachedChild). If a test starts one anyway, by a path that
 // bypasses startDetached, the run fails naming it (enricherChildren).
 func TestMain(m *testing.M) {
+	if runTestRelayChild() {
+		return
+	}
 	if isDetachedChild(os.Args) {
 		if dir := os.Getenv(spawnedChildrenEnv); dir != "" {
 			_ = recordSpawnedChild(dir, os.Args)
@@ -140,6 +143,8 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	startDetached = recordDetached
+	// A relay run in-process must not replace the test binary.
+	execSlimRelay = func() {}
 	// Commands run in-process here: one that lowered its priority or set a
 	// memory limit would do it to the whole test binary.
 	lowerPriority = func() {}
