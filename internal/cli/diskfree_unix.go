@@ -11,5 +11,5 @@ func diskFreeBytes(dir string) (uint64, error) {
 	if err := unix.Statfs(dir, &st); err != nil {
 		return 0, err
 	}
-	return uint64(st.Bavail) * uint64(st.Bsize), nil //nolint:gosec // both are non-negative
+	return uint64(st.Bavail) * uint64(st.Bsize), nil //nolint:gosec,unconvert // both are non-negative; the field types differ by GOOS
 }
