@@ -15,6 +15,11 @@ type TypeArgs struct {
 	// arguments (migration 0045: '' is unknown), or when the references
 	// there disagree.
 	Known bool
+	// Receiver is, for a call, the receiver recorded on it ("" when none,
+	// or when the references read disagree on it). A call's arguments are
+	// those of its receiver's type, so they speak for the interface only
+	// when the receiver is the interface.
+	Receiver string
 }
 
 // TypeArgsAt reads the generic arguments of the reference behind an edge,
@@ -23,16 +28,18 @@ type TypeArgs struct {
 // otherwise a call.
 //
 // A line can hold several references. Those named one of names are read when
-// there are any, every candidate otherwise; the answer is known only when all
-// of them recorded the same arguments. Anything less is unknown, and an
-// unknown argument never narrows a dispatch.
+// there are any; for a call, every candidate otherwise. A supertype read with
+// no named reference on the line is unknown: the clause there may be for
+// another supertype, whose arguments say nothing about this one. The answer
+// is known only when all references read recorded the same arguments.
+// Anything less is unknown, and an unknown argument never narrows a dispatch.
 func (r *Registry) TypeArgsAt(ctx context.Context, runID int64, path string, line int, names []string, supertype bool) (TypeArgs, error) {
 	kindFilter := `r.kind LIKE 'reference.call%'`
 	if supertype {
 		kindFilter = `(r.kind LIKE '%implementation%' OR r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%')`
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT r.name, r.type_args, f.language
+		SELECT r.name, r.type_args, f.language, r.receiver
 		  FROM symbol_references r JOIN files f ON f.id = r.file_id
 		 WHERE r.index_run_id = ? AND f.path = ? AND r.start_line = ? AND `+kindFilter,
 		runID, path, line)
@@ -45,11 +52,11 @@ func (r *Registry) TypeArgsAt(ctx context.Context, runID int64, path string, lin
 	for _, n := range names {
 		wanted[n] = true
 	}
-	type site struct{ name, args, lang string }
+	type site struct{ name, args, lang, recv string }
 	var all, named []site
 	for rows.Next() {
 		var s site
-		if err := rows.Scan(&s.name, &s.args, &s.lang); err != nil {
+		if err := rows.Scan(&s.name, &s.args, &s.lang, &s.recv); err != nil {
 			return TypeArgs{}, err
 		}
 		all = append(all, s)
@@ -60,17 +67,24 @@ func (r *Registry) TypeArgsAt(ctx context.Context, runID int64, path string, lin
 	if err := rows.Err(); err != nil {
 		return TypeArgs{}, err
 	}
-	pick := all
-	if len(named) > 0 {
-		pick = named
+	pick := named
+	if len(named) == 0 && !supertype {
+		pick = all
 	}
 	if len(pick) == 0 || pick[0].args == "" {
 		return TypeArgs{}, nil
 	}
+	recv := pick[0].recv
 	for _, s := range pick[1:] {
 		if s.args != pick[0].args {
 			return TypeArgs{}, nil
 		}
+		if s.recv != recv {
+			recv = ""
+		}
 	}
-	return TypeArgs{Args: pick[0].args, Language: pick[0].lang, Known: true}, nil
+	if supertype {
+		recv = ""
+	}
+	return TypeArgs{Args: pick[0].args, Language: pick[0].lang, Known: true, Receiver: recv}, nil
 }

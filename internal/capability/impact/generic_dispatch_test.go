@@ -22,13 +22,20 @@ import (
 //	cron           --CALLS-------> userJob
 func genericDispatch(t *testing.T, ext, implArgs, siteArgs string) (capability.Deps, int64) {
 	t.Helper()
+	return genericDispatchVia(t, ext, implArgs, siteArgs, "Repo")
+}
+
+// genericDispatchVia is genericDispatch with userJob's call made on a
+// receiver of type siteRecv.
+func genericDispatchVia(t *testing.T, ext, implArgs, siteArgs, siteRecv string) (capability.Deps, int64) {
+	t.Helper()
 	iface, impl := "repo/Repo"+ext, "repo/OrderRepo"+ext
 	user, order, cron := "app/UserJob"+ext, "app/OrderJob"+ext, "app/Cron"+ext
 	refs := realisticRefs
 	refs.Named = []captest.NamedRef{
 		{Name: "Repo", Path: impl, Line: 3, Kind: "reference.implementation", TypeArgs: implArgs, Resolution: registry.ResolutionResolved, Target: 1},
-		{Name: "save", Path: user, Line: 10, TypeArgs: siteArgs, Resolution: registry.ResolutionResolved, Target: 1},
-		{Name: "save", Path: order, Line: 10, TypeArgs: implArgs, Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "save", Path: user, Line: 10, TypeArgs: siteArgs, Receiver: siteRecv, Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "save", Path: order, Line: 10, TypeArgs: implArgs, Receiver: "Repo", Resolution: registry.ResolutionResolved, Target: 1},
 	}
 	return captest.Build(t,
 		[]captest.Sym{
@@ -118,6 +125,24 @@ func TestCSharpVarianceNotPruned(t *testing.T) {
 	}
 }
 
+// TestGenericDispatchThroughSubtypeKept: a call bound to the interface member
+// through a subtype (`Keyed<User> k; k.save()`) carries the subtype's
+// arguments, which say nothing about the interface's, so it never prunes.
+func TestGenericDispatchThroughSubtypeKept(t *testing.T) {
+	t.Parallel()
+	for _, recv := range []string{"Keyed", "", "com.shop.Keyed"} {
+		deps, runID := genericDispatchVia(t, ".java", "Order", "User", recv)
+		if got := dispatchOf(t, deps, runID); !slices.Equal(got, []string{"cron", "orderJob", "userJob"}) {
+			t.Fatalf("receiver %q: Dispatch = %v, want [cron orderJob userJob]", recv, got)
+		}
+	}
+	// The interface written qualified is still the interface.
+	deps, runID := genericDispatchVia(t, ".java", "Order", "User", "repo.Repo")
+	if got := dispatchOf(t, deps, runID); !slices.Equal(got, []string{"orderJob"}) {
+		t.Fatalf("receiver repo.Repo: Dispatch = %v, want [orderJob]", got)
+	}
+}
+
 func TestTypeArgsIncompatibleRules(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -133,6 +158,12 @@ func TestTypeArgsIncompatibleRules(t *testing.T) {
 		{"c_sharp", "int?", "int", false}, // `?` is not plainly concrete
 		{"c_sharp", "TKey", "int", false},
 		{"c_sharp", "object", "string", false},
+		// A keyword and its framework spelling are one type.
+		{"c_sharp", "int", "System.Int32", false},
+		{"c_sharp", "bool", "Boolean", false},
+		{"c_sharp", "long", "Int64", false},
+		{"c_sharp", "double", "System.Double", false},
+		{"c_sharp", "int", "Int64", true},
 		{"typescript", "string", "number", true},
 		{"typescript", "string", "Foo", false},
 		{"tsx", "boolean", "bigint", true},

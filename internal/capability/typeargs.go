@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -56,6 +57,9 @@ func TypeArgsIncompatible(language, site, impl string) bool {
 }
 
 func argIncompatible(language, a, b string) bool {
+	if language == "c_sharp" {
+		a, b = csharpCanonical(a), csharpCanonical(b)
+	}
 	if a == b || !concreteType(a) || !concreteType(b) {
 		return false
 	}
@@ -132,6 +136,27 @@ var csharpValueTypes = map[string]bool{
 
 func csharpValueType(arg string) bool { return csharpValueTypes[arg] }
 
+// csharpAliases maps each C# keyword type to the framework type it names, so
+// `int` and `Int32` (or `System.Int32`, once qualifiers are dropped) compare
+// as the one type they are.
+var csharpAliases = map[string]string{
+	"bool": "Boolean", "byte": "Byte", "sbyte": "SByte", "char": "Char",
+	"short": "Int16", "ushort": "UInt16", "int": "Int32", "uint": "UInt32",
+	"long": "Int64", "ulong": "UInt64", "float": "Single", "double": "Double",
+	"decimal": "Decimal", "nint": "IntPtr", "nuint": "UIntPtr",
+	"object": "Object", "string": "String",
+}
+
+// csharpCanonical rewrites every keyword type in arg to its framework name.
+func csharpCanonical(arg string) string {
+	return identToken.ReplaceAllStringFunc(arg, func(tok string) string {
+		if full, ok := csharpAliases[tok]; ok {
+			return full
+		}
+		return tok
+	})
+}
+
 var tsPrimitives = map[string]bool{
 	"string": true, "number": true, "boolean": true, "bigint": true, "symbol": true,
 }
@@ -155,6 +180,18 @@ func typeNamesOf(sym Symbol) []string {
 		return []string{sym.Name, segs[len(segs)-2]}
 	}
 	return []string{sym.Name}
+}
+
+// receiverIsOwner reports whether a call's recorded receiver type names one
+// of owners, qualified or not, with or without its arguments.
+func receiverIsOwner(recv string, owners []string) bool {
+	if i := strings.IndexAny(recv, "<["); i >= 0 {
+		recv = recv[:i]
+	}
+	if i := strings.LastIndexAny(recv, ".:"); i >= 0 {
+		recv = recv[i+1:]
+	}
+	return recv != "" && slices.Contains(owners, recv)
 }
 
 // DispatchNarrowing is what the generic arguments say about the callers of an
@@ -187,6 +224,7 @@ func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, 
 		return out, err
 	}
 	out.Implemented = impl.Args
+	owners := typeNamesOf(member)[1:]
 	callers, _, _, err := NeighboursChecked(ctx, deps.Graph, member.ID, graph.Incoming, callerKinds, minConf)
 	if err != nil {
 		return out, fmt.Errorf("capability: callers of %s: %w", member.FQN, err)
@@ -205,6 +243,13 @@ func NarrowDispatch(ctx context.Context, deps Deps, runID int64, member Symbol, 
 		site, err := rd.TypeArgsAt(ctx, runID, c.Evidence.FilePath, c.Evidence.Range.Start.Line, []string{member.Name}, false)
 		if err != nil {
 			return DispatchNarrowing{}, err
+		}
+		// The arguments are those of the receiver's type: they speak for
+		// the interface only when the call is made on the interface itself,
+		// not on a subtype the call was bound through.
+		if !receiverIsOwner(site.Receiver, owners) {
+			compatible[c.SymbolID] = true
+			continue
 		}
 		lang := site.Language
 		if lang == "" {

@@ -19,8 +19,8 @@ func TestDispatchTestsPrunedByGenericArgs(t *testing.T) {
 	refs := realisticRefs
 	refs.Named = []captest.NamedRef{
 		{Name: "Repo", Path: impl, Line: 3, Kind: "reference.implementation", TypeArgs: "Order", Resolution: registry.ResolutionResolved, Target: 1},
-		{Name: "save", Path: "test/AlphaTest.java", Line: 10, TypeArgs: "User", Resolution: registry.ResolutionResolved, Target: 1},
-		{Name: "save", Path: "test/BetaTest.java", Line: 10, TypeArgs: "Order", Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "save", Path: "test/AlphaTest.java", Line: 10, TypeArgs: "User", Receiver: "Repo", Resolution: registry.ResolutionResolved, Target: 1},
+		{Name: "save", Path: "test/BetaTest.java", Line: 10, TypeArgs: "Order", Receiver: "Repo", Resolution: registry.ResolutionResolved, Target: 1},
 		{Name: "save", Path: "test/GammaTest.java", Line: 10, Resolution: registry.ResolutionResolved, Target: 1},
 	}
 	deps, runID := captest.Build(t,

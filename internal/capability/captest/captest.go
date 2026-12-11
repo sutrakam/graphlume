@@ -135,6 +135,9 @@ type NamedRef struct {
 	// generic argument list recorded on it (migration 0045).
 	Kind     string
 	TypeArgs string
+
+	// Receiver is the receiver recorded on a call; empty for none.
+	Receiver string
 }
 
 // Build creates a committed run holding syms and edges and returns Deps over
@@ -364,8 +367,8 @@ func seedNamedRefs(tb testing.TB, db *store.DB, runID int64, fileID func(string)
 	inTx(tb, db, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `
 			INSERT INTO symbol_references (index_run_id, file_id, name, kind, start_line,
-			                               resolution, resolved_symbol_id, type_args)
-			VALUES (?,?,?,?,?,?,?,?)`)
+			                               resolution, resolved_symbol_id, type_args, receiver)
+			VALUES (?,?,?,?,?,?,?,?,?)`)
 		if err != nil {
 			return err
 		}
@@ -384,7 +387,7 @@ func seedNamedRefs(tb testing.TB, db *store.DB, runID int64, fileID func(string)
 				kind = "reference.call"
 			}
 			if _, err := st.ExecContext(ctx, runID, fileID(p), r.Name, kind, r.Line,
-				string(r.Resolution), target, r.TypeArgs); err != nil {
+				string(r.Resolution), target, r.TypeArgs, r.Receiver); err != nil {
 				return err
 			}
 		}
