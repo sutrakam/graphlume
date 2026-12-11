@@ -83,7 +83,8 @@ func TestNoDefaultCLITestExceedsBudget(t *testing.T) {
 
 // slowEndToEndTests were measured over the budget in a default run (2026-12:
 // the provision matrix, index pull against a built binary, the demo-workspace
-// walks, install.sh with a provenance check). Each must stay behind
+// walks, install.sh with a provenance check, every exit-code gate through its
+// real command). Each must stay behind
 // skipUnlessSlow, so the default run stays under the budget.
 var slowEndToEndTests = map[string]string{
 	"TestProvisionPolicyMatrix":                           "policy_matrix_test.go",
@@ -93,6 +94,7 @@ var slowEndToEndTests = map[string]string{
 	"TestIndexPullRefusesHostileZips":                     "index_artifact_test.go",
 	"TestIndexPullRedactsStoredFileText":                  "pull_filetext_redact_test.go",
 	"TestInstallShVerifiesProvenanceWhenItCan":            "installers_test.go",
+	"TestExitCodeGatesThroughRealCommands":                "exitcodes_gates_test.go",
 }
 
 func TestSlowEndToEndTestsAreBehindTheSlowTag(t *testing.T) {

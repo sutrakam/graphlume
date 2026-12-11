@@ -42,6 +42,7 @@ func checkGates(t *testing.T, cases []gateCase) {
 // TestExitCodeGatesThroughRealCommands runs each gate's real command and checks
 // the code it returns under the convention and under legacy.
 func TestExitCodeGatesThroughRealCommands(t *testing.T) {
+	skipUnlessSlow(t)
 	var cases []gateCase
 	add := func(name string, err error, want, legacy int) {
 		cases = append(cases, gateCase{name, err, want, legacy})
