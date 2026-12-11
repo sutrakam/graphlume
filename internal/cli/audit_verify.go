@@ -3,7 +3,6 @@ package cli
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -61,9 +60,7 @@ broken.`,
 				return err
 			}
 			if g.JSON {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				if err := enc.Encode(auditVerifyOutput{Status: rep.Status(), VerifyReport: rep}); err != nil {
+				if err := emitJSON(cmd.OutOrStdout(), auditVerifyOutput{Status: rep.Status(), VerifyReport: rep}); err != nil {
 					return err
 				}
 			} else {

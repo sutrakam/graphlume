@@ -76,9 +76,7 @@ graphlume audit report --format json audit.jsonl`,
 				return err
 			}
 			if format == "json" {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(rows)
+				return emitJSON(cmd.OutOrStdout(), rows)
 			}
 			return writeAuditReportCSV(cmd.OutOrStdout(), rows)
 		},

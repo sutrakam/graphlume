@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 )
 
 // Short readers running all the time must not keep the WAL from being reset:
@@ -25,7 +24,7 @@ func TestWALStaysBoundedUnderReaders(t *testing.T) {
 		t.Skip("soak: skipped with -short")
 	}
 	for _, readers := range []int{0, 4} {
-		t.Run(fmt.Sprintf("readers=%d", readers), func(t *testing.T) { walSoak(t, readers, 10*time.Second, false) })
+		t.Run(fmt.Sprintf("readers=%d", readers), func(t *testing.T) { walSoak(t, readers, false) })
 	}
 }
 
@@ -39,10 +38,10 @@ func TestWriterBoundsWALWithoutGuard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("soak: skipped with -short")
 	}
-	walSoak(t, 4, 4*time.Second, true)
+	walSoak(t, 4, true)
 }
 
-func walSoak(t *testing.T, readers int, dur time.Duration, stopGuard bool) {
+func walSoak(t *testing.T, readers int, stopGuard bool) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "soak.db")
 	db, err := Open(ctx, Options{Path: path})
@@ -74,15 +73,14 @@ func walSoak(t *testing.T, readers int, dur time.Duration, stopGuard bool) {
 		}()
 	}
 	var peak int64
-	blob := make([]byte, 4096)
-	deadline := time.Now().Add(dur)
-	for i := 0; time.Now().Before(deadline); i++ {
+	blob := make([]byte, soakBlobBytes)
+	for i := 0; i < soakCommits; i++ {
 		tx, err := db.BeginWrite(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for j := 0; j < 50; j++ {
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO t (k, v) VALUES (?, ?)`, (i*50+j)%20000, blob); err != nil {
+		for j := 0; j < soakRowsPerCommit; j++ {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO t (k, v) VALUES (?, ?)`, (i*soakRowsPerCommit+j)%soakKeys, blob); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -106,3 +104,19 @@ func walSoak(t *testing.T, readers int, dur time.Duration, stopGuard bool) {
 		t.Fatalf("-wal peaked at %d bytes under short readers, want <= %d", peak, 2*JournalSizeLimitBytes)
 	}
 }
+
+// The soak's work is a fixed amount, not a span of time. A timed run did as
+// many commits as the machine allowed: alone, four readers held it to about
+// 260 commits (55 MB written, under the bound, so it could not fail), and
+// under load it did a different amount again. soakCommits commits of
+// soakRowsPerCommit blobs write half again the 2*JournalSizeLimitBytes bound,
+// so a log that every commit appends to fails whatever the machine's speed
+// (with the guard and the BeginWrite backstop both off it peaks near 160 MB).
+// The rows cycle over soakKeys keys: a smaller table makes each reader so
+// short that the readers leave gaps on their own and the test stops testing.
+const (
+	soakBlobBytes     = 4096
+	soakRowsPerCommit = 50
+	soakKeys          = 20000
+	soakCommits       = 3 * JournalSizeLimitBytes / (soakRowsPerCommit * soakBlobBytes)
+)
