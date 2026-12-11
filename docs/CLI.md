@@ -1272,7 +1272,9 @@ change that. `--json` carries the same under `compiler_checked`.
 The rows from `Parsed` to `Skipped` are the ones [`index`](#index) prints, read
 live from the `files` table. `--json` carries them under `parse`, with
 `largest_too_large`, `incomplete_files` and `failed_files` as lists of paths
-with sizes; `parse_failures` is the files whose indexing was abandoned (failed plus
+with sizes; `too_large` counts every file over the size limit and
+`line_scanned` how many of those are still searchable by text with
+definitions found by a line scan; `parse_failures` is the files whose indexing was abandoned (failed plus
 incomplete, the number that makes an index degraded) and `partial_parses` is the
 files with `parse_status = 'partial'` (syntax errors plus incomplete).
 
@@ -1293,6 +1295,7 @@ with a reason token:
 | `failed` | (the error) | no usable syntax tree |
 | `skipped` | `text_only:` | no definition query for the language; text indexed for search |
 | `skipped` | `too_large:` | over the size limit; the text gives the size and the limit |
+| `skipped` | `oversized:` | over the size limit, under the line-scan bound: not parsed, text searchable, definitions found by a line scan at medium confidence |
 | `skipped` | `no grammar …`, `binary`, `symlink`, `empty`, … | not indexed |
 
 An index written by an older version used `partial` for "no symbol or reference
