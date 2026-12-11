@@ -2,10 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +18,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 )
 
@@ -291,11 +296,10 @@ func TestSharedRelayFlagsResolveAuditLog(t *testing.T) {
 // thirty clients over two repositories. The shared server and the relays'
 // copying stay in one process here and must hold under
 // sharedBenchServerLimit of live memory (measured: about 50 MB live, 85 MB
-// taken from the system). In real use each relay is a process of its own,
-// whose start-up costs about 19 MB of private memory on darwin/arm64 (most
-// of it the binary's relocated data and its packages' initial tables), so
-// thirty clients come to about 655 MB in all, against about 2.7 GB with one
-// whole server per client.
+// taken from the system). In real use each relay is a process of its own;
+// TestSharedThirtyRelayProcessesMemory measures that, against the card's
+// 600 MB in all (measured on darwin/arm64: about 16 MB a slim relay, 560 MB
+// in all, against about 2.7 GB with one whole server per client).
 const (
 	sharedBenchClients     = 30
 	sharedBenchServerLimit = 100 << 20
@@ -333,4 +337,221 @@ func TestSharedServerThirtyClientsMemory(t *testing.T) {
 	if live >= sharedBenchServerLimit {
 		t.Errorf("%d clients hold %d MB, want under %d MB", sharedBenchClients, live>>20, sharedBenchServerLimit>>20)
 	}
+}
+
+// A relay runs again with a small runtime (one processor, a tight heap
+// goal, no allocation sampling), and the environment it hands on, to the
+// shared server it starts, is the user's own again.
+func TestSlimRelayEnv(t *testing.T) {
+	orig := []string{"HOME=/h", "GODEBUG=x=1", "GOGC=off"}
+	slim := slimRelayEnv(orig)
+	want := map[string]string{"GOMAXPROCS": "1", "GOGC": "20", "GODEBUG": "x=1,memprofilerate=0", "HOME": "/h"}
+	got := map[string]string{}
+	for _, kv := range slim {
+		k, v, _ := strings.Cut(kv, "=")
+		got[k] = v
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s=%q in the relay's environment, want %q", k, got[k], v)
+		}
+	}
+	if got[sharedRelayEnv] == "" {
+		t.Errorf("the relay's environment does not record that it is slim: %v", slim)
+	}
+	back, ok := restoreRelayEnv(slim)
+	if !ok {
+		t.Fatal("a slim environment was not recognised")
+	}
+	sortedBack := append([]string(nil), back...)
+	slices.Sort(sortedBack)
+	sortedOrig := append([]string(nil), orig...)
+	slices.Sort(sortedOrig)
+	if !slices.Equal(sortedBack, sortedOrig) {
+		t.Errorf("restored %v, want %v", back, orig)
+	}
+	if _, ok := restoreRelayEnv(orig); ok {
+		t.Error("an environment never made slim was taken for one")
+	}
+}
+
+// Two shared servers starting together must not both remove a stale socket:
+// the second removal would unlink the socket the first just bound. The
+// stale check, the removal and the bind happen under one lock beside the
+// socket, so a server waits while another holds it.
+func TestListenSharedWaitsForStartLock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stale sockets are replaced the same way; the lock is tested on Unix")
+	}
+	sock := sharedSocketForTest(t)
+	sl, err := listenShared(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sl.(interface{ SetUnlinkOnClose(bool) }).SetUnlinkOnClose(false)
+	_ = sl.Close()
+	held, err := lockfile.TryLock(sharedStartLock(sock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		ln, err := listenShared(sock)
+		if err == nil {
+			t.Cleanup(func() { _ = ln.Close() })
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("listenShared returned (%v) while another server held the start lock", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	_ = held.Unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("listenShared after the lock was released: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("listenShared did not take the released lock")
+	}
+	c, err := dialShared(sock)
+	if err != nil {
+		t.Fatalf("the new server is not reachable on its socket: %v", err)
+	}
+	_ = c.Close()
+}
+
+// sharedTestRelayEnv names the socket and root a test binary re-run as a
+// relay serves (see runTestRelayChild).
+const sharedTestRelayEnv = "GRAPHLUME_TEST_SHARED_RELAY"
+
+// runTestRelayChild runs this test binary as a stdio relay when TestMain
+// finds sharedTestRelayEnv set, and reports whether it did.
+func runTestRelayChild() bool {
+	v := os.Getenv(sharedTestRelayEnv)
+	if v == "" {
+		return false
+	}
+	sock, root, _ := strings.Cut(v, "\n")
+	if err := relayShared(context.Background(), sock, root, sharedTestFlags, os.Stdin, os.Stdout); err != nil {
+		_, _ = os.Stderr.WriteString(err.Error() + "\n")
+		os.Exit(1)
+	}
+	os.Exit(0)
+	return true
+}
+
+// sharedBenchTotalLimit is card 7.12's target: thirty clients, with every
+// relay a process of its own, under 600 MB in all.
+const sharedBenchTotalLimit = 600 << 20
+
+// Thirty clients, each through a relay process of its own started the way
+// `serve --shared` re-runs itself (slimRelayEnv), use under 600 MB in total:
+// the relays' private memory, the shared server's live memory, and one more
+// relay's worth for the server process's own start-up cost.
+func TestSharedThirtyRelayProcessesMemory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("memory bench")
+	}
+	if runningTranslated() {
+		t.Skip("this test binary runs translated (Rosetta), whose memory is not a native build's")
+	}
+	if _, err := privateMemory(os.Getpid()); err != nil {
+		t.Skipf("no per-process private memory on this machine: %v", err)
+	}
+	a, b := twoProjects(t)
+	sock := sharedSocketForTest(t)
+	startSharedForTest(t, globalFor(t, a, ""), sock)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := make([]int, 0, sharedBenchClients)
+	for i := range sharedBenchClients {
+		root := a
+		if i%2 == 1 {
+			root = b
+		}
+		cmd := exec.Command(exe, "-test.run=^$")
+		cmd.Env = append(slimRelayEnv(os.Environ()), sharedTestRelayEnv+"="+sock+"\n"+root)
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = in.Close(); _ = cmd.Wait() })
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cs, err := sdk.NewClient(&sdk.Implementation{Name: "relay-bench", Version: "1"}, nil).
+			Connect(ctx, &sdk.IOTransport{Reader: out, Writer: in}, nil)
+		cancel()
+		if err != nil {
+			t.Fatalf("client %d: connect through its relay process: %v", i, err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		if text := overviewText(t, cs); text == "" {
+			t.Fatalf("client %d got an empty overview", i)
+		}
+		pids = append(pids, cmd.Process.Pid)
+	}
+	var relays, most uint64
+	for _, pid := range pids {
+		n, err := privateMemory(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relays += n
+		most = max(most, n)
+	}
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	server := m.HeapInuse + m.StackInuse + most
+	total := relays + server
+	t.Logf("%d relay processes: %d MB (largest %d MB); server: %d MB; total %d MB against %d MB",
+		len(pids), relays>>20, most>>20, server>>20, total>>20, uint64(sharedBenchTotalLimit)>>20)
+	if total >= sharedBenchTotalLimit {
+		t.Errorf("%d clients use %d MB in total, want under %d MB", len(pids), total>>20, sharedBenchTotalLimit>>20)
+	}
+}
+
+// privateMemory is the memory process pid holds for itself alone: its
+// physical footprint on macOS (as footprint(1) reports it), its private
+// pages on Linux.
+func privateMemory(pid int) (uint64, error) {
+	switch runtime.GOOS {
+	case "linux":
+		b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "smaps_rollup"))
+		if err != nil {
+			return 0, err
+		}
+		var total uint64
+		for _, line := range strings.Split(string(b), "\n") {
+			f := strings.Fields(line)
+			if len(f) == 3 && (f[0] == "Private_Clean:" || f[0] == "Private_Dirty:") {
+				kb, _ := strconv.ParseUint(f[1], 10, 64)
+				total += kb << 10
+			}
+		}
+		return total, nil
+	case "darwin":
+		out, err := exec.Command("footprint", "-f", "bytes", strconv.Itoa(pid)).Output()
+		if err != nil {
+			return 0, err
+		}
+		_, after, ok := strings.Cut(string(out), "Footprint: ")
+		if !ok {
+			return 0, errors.New("footprint printed no footprint")
+		}
+		n, _, _ := strings.Cut(after, " ")
+		return strconv.ParseUint(n, 10, 64)
+	}
+	return 0, errors.New("not measured on " + runtime.GOOS)
 }

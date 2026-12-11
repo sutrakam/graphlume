@@ -22,6 +22,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
@@ -199,6 +200,14 @@ func listenShared(path string) (net.Listener, error) {
 	if err := safefile.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return nil, fmt.Errorf("shared server directory: %w", err)
 	}
+	// Servers started together take turns: without the lock both could
+	// find a stale socket and remove it, the second removal unlinking the
+	// socket the first had just bound.
+	lock, err := lockfile.Within(context.Background(), sharedStartLock(path), sharedStartWait)
+	if err != nil {
+		return nil, fmt.Errorf("shared server start lock: %w", err)
+	}
+	defer func() { _ = lock.Unlock() }()
 	if fi, err := os.Lstat(path); err == nil {
 		if fi.Mode()&os.ModeSocket == 0 {
 			return nil, fmt.Errorf("%s exists and is not a socket; remove it to start a shared server", path)
@@ -223,6 +232,10 @@ func listenShared(path string) (net.Listener, error) {
 	}
 	return ln, nil
 }
+
+// sharedStartLock is the lock a shared server holds while it checks for,
+// replaces and binds its socket, in the socket's private directory.
+func sharedStartLock(path string) string { return path + ".lock" }
 
 func dialShared(path string) (net.Conn, error) {
 	return net.DialTimeout("unix", path, 2*time.Second)

@@ -223,6 +223,7 @@ someone other than you.`,
 					defer registerProcess(g, "serve", "shared "+path, "")()
 					return runSharedServer(ctx, g, opts, path)
 				}
+				execSlimRelay()
 				root := cfg.RepoRoot
 				if root == "" {
 					return errors.New("--shared needs a project: run it inside a repository or give --project")
