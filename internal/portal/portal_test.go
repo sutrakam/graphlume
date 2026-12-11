@@ -707,3 +707,43 @@ func TestAssetsCachedAPIsNot(t *testing.T) {
 		t.Errorf("the API answer is cacheable: %q", cc)
 	}
 }
+
+// The diff view's worktree mode: WORKTREE and STAGED are understood by the
+// changes tool in any case, never by the impact command a CI job runs, and a
+// CI job cannot see uncommitted edits anyway. So the pull-request command ends
+// at HEAD whenever the page ends the range at the working tree or the index,
+// the switch reads the head case-blind, and the changed side says its source
+// is the stored text, which may predate the edits.
+func TestTheDiffViewNeverAdvertisesAWorktreeHeadToCI(t *testing.T) {
+	js := asset(t, "app.js")
+	start := strings.Index(js, "function prImpactView(")
+	if start < 0 {
+		t.Fatal("app.js no longer defines prImpactView")
+	}
+	view := js[start:]
+	if end := strings.Index(view, "\nfunction "); end > 0 {
+		view = view[:end]
+	}
+	for _, want := range []string{
+		"end.toUpperCase()",
+		"--head ${ciHead}",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("prImpactView does not contain %q", want)
+		}
+	}
+	if strings.Contains(view, "--head ${end}") {
+		t.Error("prImpactView still puts the page's own head, which may be WORKTREE, in the CI command")
+	}
+	hs := strings.Index(js, "function changedHunks(")
+	if hs < 0 {
+		t.Fatal("app.js no longer defines changedHunks")
+	}
+	hunks := js[hs:start]
+	if strings.Contains(hunks, "'Changed hunks'") {
+		t.Error("the changed side shows whole stored files, not hunks; its region label must not say hunks")
+	}
+	if !strings.Contains(hunks, "may predate") {
+		t.Error("in worktree mode the changed side must say its stored source may predate the edits")
+	}
+}

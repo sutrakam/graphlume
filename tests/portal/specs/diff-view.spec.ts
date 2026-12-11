@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
 
 test('PF7: changed symbols sit beside the blast-radius list and a file opens its stored source', async ({ page }) => {
   await open(page, 'impact?base=HEAD~1&head=HEAD');
-  const changed = page.getByRole('region', { name: 'Changed hunks' });
+  const changed = page.getByRole('region', { name: 'Changed files' });
   await expect(changed).toContainText('writeJSON');
   await expect(changed).toContainText(FILE);
   await expect(page.locator('.diff-reach')).toContainText('Handler');

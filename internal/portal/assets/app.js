@@ -2220,8 +2220,10 @@ function pathView({ from = '', to = '', from_path = '', to_path = '' } = {}) {
 
 /* The changed side of the diff view: the changed symbols grouped by file,
    each file opening the text the index stored for it (redacted when it was
-   indexed, never the working copy) so the code sits beside what it reaches. */
-function changedHunks(changed) {
+   indexed, never the working copy) so the code sits beside what it reaches.
+   Whole stored files, not hunks; with the range ending at the working tree
+   or the index, that text may predate the edits that made a symbol changed. */
+function changedHunks(changed, live) {
   const byFile = new Map();
   for (const c of changed) {
     const key = c.path || '(no file)';
@@ -2241,9 +2243,10 @@ function changedHunks(changed) {
       body);
     return box;
   });
-  return h('section', { class: 'section diff-changed', role: 'region', 'aria-label': 'Changed hunks' },
+  return h('section', { class: 'section diff-changed', role: 'region', 'aria-label': 'Changed files' },
     h('h2', { text: 'What changed' }),
     h('p', { class: 'sub', text: 'Each file opens its stored source, as the index holds it.' }),
+    ...(live ? [h('p', { class: 'sub', text: 'The range ends at uncommitted edits: the stored source may predate them, so it shows the file as last indexed, not the diff.' })] : []),
     ...(files.length ? files : [h('p', { class: 'sub', text: 'No indexed symbol changed in this range.' })]));
 }
 
@@ -2264,7 +2267,12 @@ function prImpactView({ base = '', head = '' } = {}) {
   } }, baseInput, headInput, h('button', { type: 'submit', class: 'top-action-btn', text: 'Analyse range' }));
 
   // The worktree switch: end the range at what is edited and not yet committed.
-  const live = end === 'WORKTREE';
+  const live = end.toUpperCase() === 'WORKTREE';
+  // STAGED, like WORKTREE, ends the range past the last commit. The CI
+  // command cannot name either: the impact command reads git revisions, and
+  // a CI job only ever sees what was committed, so it ends at HEAD.
+  const uncommitted = live || end.toUpperCase() === 'STAGED';
+  const ciHead = uncommitted ? 'HEAD' : end;
   const worktree = h('input', { type: 'checkbox', id: 'impact-worktree', checked: live || undefined, onchange: (e) => {
     const b = baseInput.value.trim() || start;
     location.hash = `#/impact?base=${encodeURIComponent(b)}&head=${e.target.checked ? 'WORKTREE' : 'HEAD'}`;
@@ -2293,11 +2301,13 @@ function prImpactView({ base = '', head = '' } = {}) {
           card(String(count('test')) + more, 'Tests that reach it', 'Run these before merging', 'val-good'),
           card(risk ? `${risk[1]}/100` : '—', 'Highest risk', 'The maximum over the changed symbols, never a total', risk && Number(risk[1]) >= 60 ? 'val-caution' : 'val-ink')),
         h('div', { class: 'diff-split' },
-          changedHunks(items.filter((i) => i.kind === 'changed')),
+          changedHunks(items.filter((i) => i.kind === 'changed'), uncommitted),
           h('div', { class: 'diff-reach' }, answerBlock(a, { relationship: 'Role', why: 'Why it is listed' }))),
         h('section', { class: 'section' }, h('h2', { text: 'Put this on the pull request' }),
-          h('p', { class: 'sub', text: 'The same analysis as a comment on the pull request, from CI.' }),
-          copyable(`graphlume --json impact --base ${start} --head ${end} > impact.json && graphlume report pr --impact impact.json`)));
+          h('p', { class: 'sub', text: uncommitted
+            ? 'The same analysis as a comment on the pull request, from CI. CI sees only what is committed, so the command ends at HEAD: commit the edits first.'
+            : 'The same analysis as a comment on the pull request, from CI.' }),
+          copyable(`graphlume --json impact --base ${start} --head ${ciHead} > impact.json && graphlume report pr --impact impact.json`)));
     }),
   ];
 }
