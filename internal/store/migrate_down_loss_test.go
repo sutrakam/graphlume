@@ -21,7 +21,7 @@ func TestMigrateDownNamesTheDataItDrops(t *testing.T) {
 		t.Fatal(err)
 	}
 	latest, _ := LatestVersion()
-	losses, err := DownLosses(ctx, db.DB, latest-2)
+	losses, err := DownLosses(ctx, db.DB, 41) // before llm_notes (0042)
 	if err != nil {
 		t.Fatal(err)
 	}

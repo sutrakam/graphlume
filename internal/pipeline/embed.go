@@ -140,12 +140,19 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		return EmbedStats{}, err
 	}
 	defer tx.Rollback()
-	return embedPass(ctx, tx, runID, o, false, func(s registry.EmbeddingSource, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
+	st, err := embedPass(ctx, tx, runID, o, false, func(s registry.EmbeddingSource, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
 		if p, ok := planned[s.SymbolID]; ok && p.sum == sum {
 			return p.e
 		}
 		return embedOne(o.Model, s.SymbolID, text, sum)
 	})
+	if err == nil && (st.Embedded > 0 || st.Reused > 0 || st.Removed > 0 || st.Invalidated > 0) {
+		// The vectors moved: a new mutation sequence, so the semantic matrix
+		// (and every view keyed on it) builds its next generation from the
+		// files the change log recorded for these writes.
+		reg.MarkMutated(ctx, runID)
+	}
+	return st, err
 }
 
 // plannedVector is a vector computed before the write lock, with the hash of

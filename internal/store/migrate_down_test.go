@@ -26,25 +26,26 @@ func TestMigrateDownRoundTrip(t *testing.T) {
 			t.Fatalf("%s missing before the down step", tb)
 		}
 	}
-	// Two steps back: the newest migration (agent_notes), then the one before
-	// it (llm_notes).
-	reverted, err := MigrateDown(ctx, db.DB, latest-2)
+	// Back to the version before llm_notes (0042): every migration from the
+	// newest down to it is reverted, newest first.
+	const before = 41
+	reverted, err := MigrateDown(ctx, db.DB, before)
 	if err != nil {
 		t.Fatalf("MigrateDown: %v", err)
 	}
-	if len(reverted) != 2 || reverted[0] != latest || reverted[1] != latest-1 {
-		t.Fatalf("reverted %v, want [%d %d]", reverted, latest, latest-1)
+	if len(reverted) != latest-before || reverted[0] != latest || reverted[len(reverted)-1] != before+1 {
+		t.Fatalf("reverted %v, want %d down to %d", reverted, latest, before+1)
 	}
-	if v, _ := SchemaVersion(ctx, db.DB); v != latest-2 {
-		t.Fatalf("version after down = %d, want %d", v, latest-2)
+	if v, _ := SchemaVersion(ctx, db.DB); v != before {
+		t.Fatalf("version after down = %d, want %d", v, before)
 	}
 	for _, tb := range []string{"llm_notes", "agent_notes"} {
 		if tableExists(t, db, tb) {
 			t.Fatalf("down step left %s behind", tb)
 		}
 	}
-	if applied, err := Migrate(ctx, db.DB, fixedClock()); err != nil || len(applied) != 2 {
-		t.Fatalf("re-migrate applied %v (%v), want two", applied, err)
+	if applied, err := Migrate(ctx, db.DB, fixedClock()); err != nil || len(applied) != latest-before {
+		t.Fatalf("re-migrate applied %v (%v), want %d", applied, err, latest-before)
 	}
 	for _, tb := range []string{"llm_notes", "agent_notes"} {
 		if !tableExists(t, db, tb) {

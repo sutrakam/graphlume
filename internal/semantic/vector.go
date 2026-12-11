@@ -50,6 +50,23 @@ func (m *BitMatrix) Add(id int64, signBits []byte) {
 // Len is the number of vectors held.
 func (m *BitMatrix) Len() int { return len(m.ids) }
 
+// ID is the id of row i.
+func (m *BitMatrix) ID(i int) int64 { return m.ids[i] }
+
+// Row is the packed sign bits of row i, Words words. The caller must not
+// modify it.
+func (m *BitMatrix) Row(i int) []uint64 { return m.data[i*m.Words : (i+1)*m.Words : (i+1)*m.Words] }
+
+// AddRow appends a row already packed as Row returns it, so a matrix can be
+// built from another's rows without unpacking them.
+func (m *BitMatrix) AddRow(id int64, row []uint64) {
+	if len(row) != m.Words {
+		panic("semantic: packed row of another width than the matrix")
+	}
+	m.data = append(m.data, row...)
+	m.ids = append(m.ids, id)
+}
+
 // Candidate is one shortlist entry.
 type Candidate struct {
 	ID       int64

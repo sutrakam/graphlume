@@ -14,6 +14,7 @@ package snapshot
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 )
@@ -52,6 +53,15 @@ type Source[T any] interface {
 	// Patch builds a new value from base, which it must not modify, with
 	// the rows of the given files read again.
 	Patch(ctx context.Context, base T, run int64, files []int64) (T, error)
+}
+
+// BaseChanger is a Source that names the changed files from the published
+// value rather than from its generation's sequence. A view whose sequence is
+// not the run's mutation_seq (the context catalogue keys on mutation_seq and
+// a write count together) keeps in the value where its rows were read from,
+// and Store asks it instead of Changed.
+type BaseChanger[T any] interface {
+	ChangedSince(ctx context.Context, base T, run int64) (files []int64, ok bool, err error)
 }
 
 // Store holds the current generation of one view.
@@ -124,7 +134,14 @@ func (s *Store[T]) buildLocked(ctx context.Context, run, seq int64) (*Generation
 		return base, nil
 	}
 	if base != nil && base.Run == run {
-		files, ok, err := s.src.Changed(ctx, run, base.Seq)
+		var files []int64
+		var ok bool
+		var err error
+		if bc, isBC := s.src.(BaseChanger[T]); isBC {
+			files, ok, err = bc.ChangedSince(ctx, base.Value, run)
+		} else {
+			files, ok, err = s.src.Changed(ctx, run, base.Seq)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -167,5 +184,35 @@ func (s *Store[T]) publish(g *Generation[T]) bool {
 		if s.cur.CompareAndSwap(cur, g) {
 			return true
 		}
+	}
+}
+
+// AtDetached is At with the build kept off the caller's request: it runs
+// under a context that the caller's cancellation does not reach, so a reader
+// that gives up does not abandon a half-built generation the next reader
+// would have to start again. The caller returns when its context ends; the
+// build goes on and is published. A panic in the Source is returned as an
+// error.
+func (s *Store[T]) AtDetached(ctx context.Context, run, seq int64) (*Generation[T], error) {
+	type result struct {
+		g   *Generation[T]
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		var r result
+		defer func() {
+			if p := recover(); p != nil {
+				r = result{err: fmt.Errorf("snapshot: build panicked: %v", p)}
+			}
+			done <- r
+		}()
+		r.g, r.err = s.At(context.WithoutCancel(ctx), run, seq)
+	}()
+	select {
+	case r := <-done:
+		return r.g, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }

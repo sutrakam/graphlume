@@ -16,6 +16,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/satyendrakumarsingh/graphlume/internal/snapshot"
 )
 
 // Semantic search: symbols whose embedded text is close to the task's.
@@ -107,20 +108,54 @@ var _ VectorStore = (*registry.Registry)(nil)
 // IncludingTests ranks every embedded symbol: the search tool's mode
 // semantic, and context packs, which lost one answer without them.
 //
-// It is safe for concurrent use; the bits are reloaded when the run or the
-// vectors' generation changes.
+// It is safe for concurrent use. The bits are a snapshot.Store generation:
+// when the stored vectors change, the next generation is patched from the
+// published one with the files the change log names (their rows are read
+// again, every other row is kept), or read whole when the log cannot name
+// them. Readers arriving meanwhile are answered from the published one.
 type SemanticIndex struct {
 	store VectorStore
 	model semantic.Embedder
 	sha   string
 
-	mu    sync.Mutex
-	run   int64
-	gen   string
-	ready bool
-	// code holds the sign bits of the symbols outside test files, all those
-	// of every embedded symbol.
-	code, all *semantic.BitMatrix
+	mu   sync.Mutex
+	snap *snapshot.Store[*semGen]
+}
+
+// semGen is one generation of the sign bits. code holds those of the symbols
+// outside test files, all those of every embedded symbol; each is built the
+// first time a query asks for it, so an index never asked for test files'
+// symbols holds one matrix. A patch carries forward only the matrices its
+// base had built.
+type semGen struct {
+	// fp is the fingerprint read before the rows were, when the store has
+	// one; meta is semantic_meta's generation then.
+	fp   registry.Fingerprint
+	meta string
+
+	mu        sync.Mutex
+	code, all *signMatrix
+}
+
+// signMatrix is a sign-bit matrix with each row's file (nil when the store
+// cannot say), so a patch can drop the rows of the files it reads again.
+// Rows are in ascending id order, as a fresh read returns them.
+type signMatrix struct {
+	m    *semantic.BitMatrix
+	file []int64
+}
+
+// fileSigns reads sign bits with each row's file, for all files (nil) or
+// some; *registry.Registry implements it. A VectorStore without it, or
+// without changeSource and a fingerprint, is read whole on every change.
+type fileSigns interface {
+	EmbeddingSignsInFiles(ctx context.Context, runID int64, fileIDs []int64) ([]registry.SignRow, error)
+}
+
+// fingerprinter reads the run's fingerprint, whose mutation sequence and
+// write count key the generations.
+type fingerprinter interface {
+	CatalogueFingerprint(ctx context.Context, runID int64) (registry.Fingerprint, error)
 }
 
 var _ TestInclusiveSearcher = (*SemanticIndex)(nil)
@@ -223,8 +258,9 @@ func fixedScale(s float64) int64 {
 }
 
 // signs returns the run's sign-bit matrix, of every embedded symbol with
-// tests and of those outside test files without, reloading it when the
-// stored vectors changed. It also checks that they came from this model.
+// tests and of those outside test files without, from the generation of the
+// stored vectors as they are now. It also checks that they came from this
+// model.
 func (x *SemanticIndex) signs(ctx context.Context, runID int64, tests bool) (*semantic.BitMatrix, error) {
 	meta, err := x.store.SemanticMeta(ctx)
 	if err != nil {
@@ -238,58 +274,252 @@ func (x *SemanticIndex) signs(ctx context.Context, runID int64, tests bool) (*se
 			"run `graphlume index` to re-embed", ErrSemanticUnavailable,
 			orUnknown(meta["model_id"]), orUnknown(meta["dim"]), x.model.ModelID(), x.model.Dim())
 	}
+	var fp registry.Fingerprint
+	if f, ok := x.store.(fingerprinter); ok {
+		if fp, err = f.CatalogueFingerprint(ctx, runID); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
+		}
+	}
+	st := x.storeFor(runID, fp, meta["generation"])
+	seq := viewSeq(fp)
+	g := st.Current()
+	if g == nil || g.Run != runID || g.Seq < seq {
+		if g, err = st.AtDetached(ctx, runID, seq); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
+		}
+	}
+	if g.Run != runID {
+		// A newer run's generation: read this older run's bits on their own.
+		g = &snapshot.Generation[*semGen]{Run: runID, Value: &semGen{fp: fp, meta: meta["generation"]}}
+	}
+	m, err := x.matrix(ctx, runID, g.Value, tests)
+	if err != nil {
+		return nil, err
+	}
+	return m.m, nil
+}
 
+// storeFor returns the store of the generations, starting a new one when the
+// run differs from the published generation's, or when what the vectors
+// are moved while the sequence did not (semantic_meta's generation or the
+// fingerprint's counts): a change nothing can name, read whole.
+func (x *SemanticIndex) storeFor(runID int64, fp registry.Fingerprint, meta string) *snapshot.Store[*semGen] {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if !x.ready || x.run != runID || x.gen != meta["generation"] {
-		x.code, x.all, x.ready = nil, nil, false
+	reset := x.snap == nil
+	if !reset {
+		if g := x.snap.Current(); g != nil && (g.Run != runID ||
+			(viewSeq(g.Value.fp) == viewSeq(fp) && (g.Value.fp != fp || g.Value.meta != meta))) {
+			reset = true
+		}
 	}
-	if (tests && x.all == nil) || (!tests && x.code == nil) {
-		if err := x.load(ctx, runID, tests); err != nil {
+	if reset {
+		x.snap = snapshot.New[*semGen](&semSource{x: x})
+	}
+	return x.snap
+}
+
+// current returns the published generation, or nil.
+func (x *SemanticIndex) current() *snapshot.Generation[*semGen] {
+	x.mu.Lock()
+	st := x.snap
+	x.mu.Unlock()
+	if st == nil {
+		return nil
+	}
+	return st.Current()
+}
+
+// matrix returns g's matrix, building it from the stored vectors the first
+// time it is asked for.
+func (x *SemanticIndex) matrix(ctx context.Context, runID int64, g *semGen, tests bool) (*signMatrix, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	slot := &g.code
+	if tests {
+		slot = &g.all
+	}
+	if *slot == nil {
+		m, err := x.load(ctx, runID, tests)
+		if err != nil {
 			return nil, err
 		}
-		x.run, x.gen, x.ready = runID, meta["generation"], true
+		*slot = m
 	}
-	if tests {
-		return x.all, nil
-	}
-	return x.code, nil
+	return *slot, nil
 }
 
 // load reads the run's sign bits into the matrix of symbols outside test
-// files, or with tests into the one of every embedded symbol. Only the one a
-// query asks for is built, so an index that is never asked for test files'
-// symbols holds one matrix.
-func (x *SemanticIndex) load(ctx context.Context, runID int64, tests bool) error {
+// files, or with tests into the one of every embedded symbol.
+func (x *SemanticIndex) load(ctx context.Context, runID int64, tests bool) (*signMatrix, error) {
+	if fs, ok := x.store.(fileSigns); ok {
+		rows, err := fs.EmbeddingSignsInFiles(ctx, runID, nil)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
+		}
+		out := &signMatrix{m: semantic.NewBitMatrix(x.model.Dim()), file: make([]int64, 0, len(rows))}
+		x.addRows(out, rows, tests, map[string]bool{})
+		return out, nil
+	}
 	ids, signs, paths, err := x.store.EmbeddingSigns(ctx, runID)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrSemanticUnavailable, err)
 	}
-	m := semantic.NewBitMatrix(x.model.Dim())
+	out := &signMatrix{m: semantic.NewBitMatrix(x.model.Dim())}
 	want := (x.model.Dim() + 7) / 8
 	testPath := map[string]bool{}
 	for i, id := range ids {
-		if len(signs[i]) != want {
+		if len(signs[i]) != want || (!tests && isTestPath(testPath, paths[i])) {
 			continue
 		}
-		if !tests {
-			isTest, ok := testPath[paths[i]]
-			if !ok {
-				isTest = capability.IsTestPath(paths[i])
-				testPath[paths[i]] = isTest
-			}
-			if isTest {
-				continue
-			}
+		out.m.Add(id, signs[i])
+	}
+	return out, nil
+}
+
+// addRows adds the rows a matrix holds (of this model's width, and outside
+// test files unless tests) to m, in the given order.
+func (x *SemanticIndex) addRows(m *signMatrix, rows []registry.SignRow, tests bool, testPath map[string]bool) {
+	want := (x.model.Dim() + 7) / 8
+	for _, r := range rows {
+		if len(r.Bits) != want || (!tests && isTestPath(testPath, r.Path)) {
+			continue
 		}
-		m.Add(id, signs[i])
+		m.m.Add(r.SymbolID, r.Bits)
+		m.file = append(m.file, r.FileID)
 	}
-	if tests {
-		x.all = m
-	} else {
-		x.code = m
+}
+
+// isTestPath is capability.IsTestPath, decided once per path.
+func isTestPath(seen map[string]bool, path string) bool {
+	isTest, ok := seen[path]
+	if !ok {
+		isTest = capability.IsTestPath(path)
+		seen[path] = isTest
 	}
-	return nil
+	return isTest
+}
+
+// patch returns base with the rows of the changed files replaced by fresh,
+// the rows those files hold now (in id order), keeping id order.
+func (x *SemanticIndex) patch(base *signMatrix, changed map[int64]bool, fresh []registry.SignRow, tests bool) *signMatrix {
+	add := &signMatrix{m: semantic.NewBitMatrix(x.model.Dim())}
+	x.addRows(add, fresh, tests, map[string]bool{})
+	out := &signMatrix{m: semantic.NewBitMatrix(x.model.Dim()), file: make([]int64, 0, base.m.Len()+add.m.Len())}
+	i, j := 0, 0
+	for i < base.m.Len() || j < add.m.Len() {
+		if i < base.m.Len() && changed[base.file[i]] {
+			i++
+			continue
+		}
+		if j >= add.m.Len() || (i < base.m.Len() && base.m.ID(i) < add.m.ID(j)) {
+			out.m.AddRow(base.m.ID(i), base.m.Row(i))
+			out.file = append(out.file, base.file[i])
+			i++
+			continue
+		}
+		out.m.AddRow(add.m.ID(j), add.m.Row(j))
+		out.file = append(out.file, add.file[j])
+		j++
+	}
+	return out
+}
+
+// semSource builds the generations of one SemanticIndex.
+type semSource struct {
+	x *SemanticIndex
+	// next is the fingerprint and meta ChangedSince read before the change
+	// log, for the generation Patch builds; builds are serialised.
+	next     registry.Fingerprint
+	nextMeta string
+}
+
+var _ snapshot.BaseChanger[*semGen] = (*semSource)(nil)
+
+// position reads the fingerprint and meta generation a new generation is
+// stamped with, before any of its rows are read.
+func (s *semSource) position(ctx context.Context, run int64) (registry.Fingerprint, string, error) {
+	var fp registry.Fingerprint
+	if f, ok := s.x.store.(fingerprinter); ok {
+		var err error
+		if fp, err = f.CatalogueFingerprint(ctx, run); err != nil {
+			return fp, "", err
+		}
+	}
+	meta, err := s.x.store.SemanticMeta(ctx)
+	if err != nil {
+		return fp, "", err
+	}
+	return fp, meta["generation"], nil
+}
+
+// Load starts a generation with no matrix built: the first query builds the
+// one it asks for.
+func (s *semSource) Load(ctx context.Context, run, _ int64) (*semGen, error) {
+	fp, meta, err := s.position(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	return &semGen{fp: fp, meta: meta}, nil
+}
+
+// Changed is not used: ChangedSince names the changes from the base value.
+func (s *semSource) Changed(context.Context, int64, int64) ([]int64, bool, error) {
+	return nil, false, nil
+}
+
+// ChangedSince names the files whose vectors or symbols were written since
+// base's rows were read, when the store keeps a change log and reads sign
+// bits by file.
+func (s *semSource) ChangedSince(ctx context.Context, base *semGen, run int64) ([]int64, bool, error) {
+	cs, ok := s.x.store.(changeSource)
+	_, byFile := s.x.store.(fileSigns)
+	_, hasFP := s.x.store.(fingerprinter)
+	if !ok || !byFile || !hasFP {
+		return nil, false, nil
+	}
+	fp, meta, err := s.position(ctx, run)
+	if err != nil {
+		return nil, false, err
+	}
+	s.next, s.nextMeta = fp, meta
+	return cs.ChangedFilesSince(ctx, run, base.fp.MutationSeq)
+}
+
+// Patch carries base's built matrices forward with the changed files' rows
+// read again.
+func (s *semSource) Patch(ctx context.Context, base *semGen, run int64, files []int64) (*semGen, error) {
+	next := &semGen{fp: s.next, meta: s.nextMeta}
+	base.mu.Lock()
+	code, all := base.code, base.all
+	base.mu.Unlock()
+	if code == nil && all == nil {
+		return next, nil
+	}
+	if len(files) == 0 {
+		// The sequence moved and no vector or symbol the matrices read did.
+		next.code, next.all = code, all
+		return next, nil
+	}
+	if (code != nil && code.file == nil) || (all != nil && all.file == nil) {
+		// Rows without their files cannot be patched: built again on use.
+		return next, nil
+	}
+	fresh, err := s.x.store.(fileSigns).EmbeddingSignsInFiles(ctx, run, files)
+	if err != nil {
+		return nil, err
+	}
+	changed := make(map[int64]bool, len(files))
+	for _, f := range files {
+		changed[f] = true
+	}
+	if code != nil {
+		next.code = s.x.patch(code, changed, fresh, false)
+	}
+	if all != nil {
+		next.all = s.x.patch(all, changed, fresh, true)
+	}
+	return next, nil
 }
 
 func orUnknown(s string) string {

@@ -309,5 +309,12 @@ func markPublishedStale(ctx context.Context, tx *sql.Tx) error {
 		SELECT id, mutation_seq, 0 FROM index_runs WHERE committed = 1`); err != nil {
 		return fmt.Errorf("mark the published graph changed: %w", err)
 	}
+	// And the write count, so a view keyed on the fingerprint reloads too.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO graph_change_count (index_run_id, writes)
+		SELECT id, 1 FROM index_runs WHERE committed = 1
+		    ON CONFLICT (index_run_id) DO UPDATE SET writes = writes + 1`); err != nil {
+		return fmt.Errorf("count the published run's writes: %w", err)
+	}
 	return nil
 }

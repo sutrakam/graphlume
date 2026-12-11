@@ -27,24 +27,32 @@ type Fingerprint struct {
 	MaxSymbolID int64
 	MaxFileID   int64
 	MutationSeq int64
+	// Writes counts the writes to the run's symbols, files and vectors that
+	// the change log saw (migration 0044), one per row. It moves with every
+	// such write even when the writer forgot MarkMutated and the counts above
+	// stayed the same (a rename in place), so a cache keyed on the
+	// fingerprint never answers from what the run held before.
+	Writes int64
 }
 
 // CatalogueFingerprint reads a run's fingerprint.
 //
-// Two indexed aggregate scans — one per table — plus a monotonic sequence lookup,
-// paid on every request in exchange for skipping the rebuild.
+// Two indexed aggregate scans — one per table — plus a monotonic sequence and
+// write-count lookup, paid on every request in exchange for skipping the
+// rebuild.
 func (r *Registry) CatalogueFingerprint(ctx context.Context, runID int64) (Fingerprint, error) {
 	fp := Fingerprint{RunID: runID}
 	err := r.db.QueryRowContext(ctx, `
-		SELECT f.n, s.n, s.m, f.m, COALESCE(r.mutation_seq, 0)
+		SELECT f.n, s.n, s.m, f.m, COALESCE(r.mutation_seq, 0),
+		       COALESCE((SELECT writes FROM graph_change_count WHERE index_run_id = ?), 0)
 		  FROM (SELECT count(*) AS n, COALESCE(max(id),0) AS m
 		          FROM files   WHERE index_run_id = ?) AS f,
 		       (SELECT count(*) AS n, COALESCE(max(id),0) AS m
 		          FROM symbols WHERE index_run_id = ?) AS s,
 		       (SELECT mutation_seq
 		          FROM index_runs WHERE id = ?) AS r`,
-		runID, runID, runID,
-	).Scan(&fp.Files, &fp.Symbols, &fp.MaxSymbolID, &fp.MaxFileID, &fp.MutationSeq)
+		runID, runID, runID, runID,
+	).Scan(&fp.Files, &fp.Symbols, &fp.MaxSymbolID, &fp.MaxFileID, &fp.MutationSeq, &fp.Writes)
 	if err != nil {
 		return fp, fmt.Errorf("registry: catalogue fingerprint for run %d: %w", runID, err)
 	}
