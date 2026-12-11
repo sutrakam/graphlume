@@ -126,7 +126,7 @@ func buildWikiPages(ctx context.Context, src wikiGraph, runID int64, rep *commun
 		idx.WriteString("\nNo communities were found, so there are no pages.\n")
 	}
 	if rep.Omitted > 0 {
-		fmt.Fprintf(&idx, "\n%d more communit(ies), holding %d file(s), are not written; raise --limit.\n", rep.Omitted, rep.OmittedFiles)
+		fmt.Fprintf(&idx, "\n%d more %s, holding %d file(s), %s not written; raise --limit.\n", rep.Omitted, plural(rep.Omitted, "community", "communities"), rep.OmittedFiles, plural(rep.Omitted, "is", "are"))
 	}
 	pages["index.md"] = idx.String()
 	return pages, nil

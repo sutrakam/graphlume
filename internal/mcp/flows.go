@@ -127,7 +127,7 @@ func (s *Server) flowsAction(ctx context.Context, req *sdk.CallToolRequest, args
 		if f.Truncated {
 			truncated++
 		}
-		why := fmt.Sprintf("%d step(s) in %d communit(ies) within %d hop(s)", f.Steps, len(f.Groups), rep.Depth)
+		why := fmt.Sprintf("%d step(s) in %d %s within %d hop(s)", f.Steps, len(f.Groups), communityWord(len(f.Groups)), rep.Depth)
 		if f.Truncated {
 			why += "; truncated: calls remain beyond the bound"
 		}
@@ -190,4 +190,12 @@ func (f filteredFlows) EntryPoints(ctx context.Context) ([]flows.Node, error) {
 		}
 	}
 	return out, nil
+}
+
+// communityWord is "community" or "communities", as n needs.
+func communityWord(n int) string {
+	if n == 1 {
+		return "community"
+	}
+	return "communities"
 }
