@@ -374,13 +374,22 @@ func portalRuntime(parent *Global) uihub.Builder {
 		cached := answercache.Cached(life, api, portalRevision(pg.DBPath(), pg.Config().RepoRoot), func(c stdctx.Context) {
 			srv.PrewarmIndex(c)
 		}, portalOpening)
-		return withStudio(cached, Version), func() {
+		h := cached
+		if hubStudio != nil {
+			h = hubStudio(cached, Version)
+		}
+		return h, func() {
 			stop()
 			_ = inv.Close()
 			closeServer()
 		}, nil
 	}
 }
+
+// hubStudio, when a file of the build sets it (in an init function), adds
+// Studio to a hub project's runtime. A build that leaves that file out serves
+// the API alone, as optionalCommands does for commands.
+var hubStudio func(api http.Handler, version string) http.Handler
 
 // portalOpening is what the portal's pages ask when they open (see
 // internal/portal/assets/app.js), slowest first: the hub asks them in the

@@ -13,7 +13,7 @@ import (
 // symbols.body_hash; gap K7): an edit that moves only the body keeps every
 // edge into the definition and re-resolves only the edited file, while an
 // edit to anything a caller can see re-resolves the callers. Engine v2, the
-// in-place path that keeps definition ids (docs/design/stable-symbol-ids.md).
+// in-place path that keeps definition ids.
 
 var sigTree = map[string]string{
 	"go.mod":      "module example.com/p\n\ngo 1.22\n",

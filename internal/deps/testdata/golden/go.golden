@@ -41,15 +41,30 @@ package go example.com/payments v1.4.0 (module example.com/payments, 1 files ski
   function WithoutCapture [high] client.go:67
     sig: func WithoutCapture() ChargeOption
     doc: WithoutCapture authorises the charge and leaves it to Capture.
+  field Charge.Amount [high] charge.go:8
+    sig: Amount   int64
+    doc: 
   method Charge.Capture [high] charge.go:13
     sig: func (ch *Charge) Capture(ctx context.Context, amount int64) (*Charge, error)
     doc: Capture captures an authorised charge, for at most its amount.
+  field Charge.Currency [high] charge.go:9
+    sig: Currency Currency
+    doc: 
+  field Charge.ID [high] charge.go:7
+    sig: ID       string
+    doc: 
   method Client.Charge [high] client.go:43
     sig: func (c *Client) Charge(ctx context.Context, amount int64, currency Currency, opts ...ChargeOption) (*Charge, error)
     doc: Charge creates a charge and captures it unless opts says otherwise.
   method Client.Ping [high] client.go:59
     sig: func (c *Client) Ping(ctx context.Context) error
     doc: Ping checks that the API answers.
+  field Page.Items [high] client.go:71
+    sig: Items []T
+    doc: 
+  field Page.Next [high] client.go:72
+    sig: Next  string
+    doc: 
   method Refunder.Refund [high] charge.go:20
     sig: Refund(ctx context.Context, ch *Charge, amount int64) error
     doc: Refund returns amount to the customer.

@@ -6,6 +6,8 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/studio"
 )
 
+func init() { hubStudio = withStudio }
+
 // withStudio gives a hub project's runtime a second face: paths under /studio/
 // are Studio (read-only, over the same cached API), everything else is the API
 // as before. The hub serves it at /p/<id>/studio/ behind the hub's session, so

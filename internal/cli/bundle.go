@@ -476,7 +476,7 @@ func newBundleAnonymiser(root, home string) bundleAnonymiser {
 }
 
 // apply rewrites every path the anonymiser knows in data. A path counts only
-// as a whole: /home/al is not replaced inside /home/alex.
+// as a whole: /home/u is not replaced inside /home/user, another directory.
 func (a bundleAnonymiser) apply(data []byte) []byte {
 	for _, r := range a.rules {
 		repl := []byte(strings.ReplaceAll(r.repl, "$", "$$") + "${1}")
