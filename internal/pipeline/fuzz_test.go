@@ -68,18 +68,6 @@ func newFzRepo() *fzRepo {
 	}
 }
 
-func (r *fzRepo) clone() *fzRepo {
-	c := &fzRepo{next: r.next}
-	for _, f := range r.files {
-		nf := fzFile{path: f.path}
-		for _, fn := range f.funcs {
-			nf.funcs = append(nf.funcs, fzFunc{name: fn.name, params: fn.params, calls: append([]string(nil), fn.calls...)})
-		}
-		c.files = append(c.files, nf)
-	}
-	return c
-}
-
 // funcs lists every function as (file index, func index), in file order.
 func (r *fzRepo) funcs() [][2]int {
 	var out [][2]int

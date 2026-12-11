@@ -79,10 +79,6 @@ var adviceAnnos = map[string]bool{
 	"Around": true, "Before": true, "After": true, "AfterReturning": true, "AfterThrowing": true,
 }
 
-var lombokClassAnnos = map[string]bool{
-	"Data": true, "Getter": true, "Setter": true, "Builder": true, "Value": true,
-}
-
 type field struct {
 	name, typ string
 	static    bool
@@ -93,13 +89,12 @@ type field struct {
 }
 
 type class struct {
-	name     string
-	depth    int // brace depth of the class body
-	annos    map[string]bool
-	line     int
-	fields   []field
-	ctors    []ctor
-	injectCT bool
+	name   string
+	depth  int // brace depth of the class body
+	annos  map[string]bool
+	line   int
+	fields []field
+	ctors  []ctor
 }
 
 type ctor struct {

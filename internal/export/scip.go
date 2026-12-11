@@ -76,7 +76,6 @@ func SCIPSymbol(path string, s model.Symbol) string {
 
 type scipDoc struct {
 	path string
-	lang string
 	syms []*scippb.SymbolInformation
 	occs []*scippb.Occurrence
 	rels map[string]*scippb.SymbolInformation

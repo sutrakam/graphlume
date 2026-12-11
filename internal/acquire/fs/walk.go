@@ -1245,17 +1245,12 @@ func (w *Walker) configExcludedPath(rp *relPath, isDir bool) bool {
 	return false
 }
 
-// included reports whether a file matches at least one Include glob.
+// includedPath reports whether a file matches at least one Include glob; the
+// path's split is shared with the exclusion checks before it.
 //
 // Include is only applied to files. A restrictive pattern such as "**/*.go"
 // matches no directory, so testing directories against it would prune the
 // entire tree at depth one.
-func (w *Walker) included(rel string) bool {
-	return w.includedPath(&relPath{rel: rel})
-}
-
-// includedPath is included for a path whose split is shared with the
-// exclusion checks before it.
 func (w *Walker) includedPath(rp *relPath) bool {
 	for i := range w.include {
 		if w.include[i].matchPath(rp, false) {
