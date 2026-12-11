@@ -149,6 +149,19 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 // says how far the vectors are, not that a job is running: one that died
 // is finished by `graphlume semantic embed`. A search that fell back to
 // text does not carry it.
+// pendingEmbeddingJob returns the embedding job's progress when it is
+// unfinished and for revision runID.
+func (s *Server) pendingEmbeddingJob(runID int64) (semantic.JobProgress, bool) {
+	if s.deps.MetaDir == "" {
+		return semantic.JobProgress{}, false
+	}
+	p, ok := semantic.ReadJob(filepath.Join(s.deps.MetaDir, semantic.JobFile))
+	if !ok || p.Finished() || p.RunID != runID {
+		return semantic.JobProgress{}, false
+	}
+	return p, true
+}
+
 func (s *Server) embeddingJobNote() string {
 	if s.deps.MetaDir == "" {
 		return ""

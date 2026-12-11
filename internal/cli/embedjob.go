@@ -177,15 +177,15 @@ func startEmbeddingJob(ctx stdctx.Context, g *Global, ui *UI, out io.Writer) *se
 	}
 	dbPath := g.DBPath()
 	if backgroundEmbedding(g) {
-		if err := spawnEmbedder(g.Config().RepoRoot, filepath.Dir(dbPath)); err == nil {
+		err := spawnEmbedder(g.Config().RepoRoot, filepath.Dir(dbPath))
+		if err == nil {
 			p, _ := semantic.ReadJob(embedJobPath(dbPath))
 			_, _ = fmt.Fprintln(out)
 			ui.Success("The graph is answering. Semantic vectors are being written in the background; " +
 				"search by meaning says how far they are (graphlume semantic status).")
 			return &p
-		} else {
-			ui.Warn("Could not start the embedding job in the background (%v); embedding here.", err)
 		}
+		ui.Warn("Could not start the embedding job in the background (%v); embedding here.", err)
 	}
 	if embedJobPending != nil {
 		embedJobPending(dbPath)
@@ -194,11 +194,8 @@ func startEmbeddingJob(ctx stdctx.Context, g *Global, ui *UI, out io.Writer) *se
 	spin.StartSpinTTYOnly("Writing semantic vectors (the graph already answers)...")
 	p, err := g.runEmbeddingJob(ctx)
 	spin.Stop()
-	if err != nil {
-		if ctx.Err() == nil {
-			ui.Warn("Semantic vectors are %d%% done (%v); the graph is unaffected, and `graphlume semantic embed` finishes them.", p.Percent(), err)
-		}
-		return &p
+	if err != nil && ctx.Err() == nil {
+		ui.Warn("Semantic vectors are %d%% done (%v); the graph is unaffected, and `graphlume semantic embed` finishes them.", p.Percent(), err)
 	}
 	return &p
 }

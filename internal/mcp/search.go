@@ -255,11 +255,19 @@ func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args 
 		if !errors.Is(err, devctx.ErrSemanticUnavailable) {
 			return searchFailure(args.Query, err)
 		}
-		// Fail open: the lexical answer, and one note saying why. The
-		// embedding job's progress is not mentioned: semantic search is off
-		// or has no usable vectors, and a progress file left by a disable
-		// or a job that died would claim vectors are coming.
+		// Fail open: the lexical answer, and one note saying why. With no
+		// vector yet and this revision's embedding job unfinished, the note
+		// is the job's progress, not advice to re-index. Otherwise the job
+		// is not mentioned: semantic search is off or its vectors are
+		// unusable, and a progress file left by a disable or another
+		// revision would claim vectors are coming.
 		modeNote = "Semantic search could not answer (" + err.Error() + "), so this is a lexical search."
+		if errors.Is(err, devctx.ErrNoVectorsYet) {
+			if p, ok := s.pendingEmbeddingJob(runID); ok {
+				modeNote = fmt.Sprintf("degraded: embeddings %d%% done; no vector is written yet, so this is "+
+					"a lexical search (`graphlume semantic status` shows the job).", p.Percent())
+			}
+		}
 	}
 
 	if len(expand) > 0 {
