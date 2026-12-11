@@ -142,7 +142,9 @@ func TestNoPackageLevelMutableStateInTheEngines(t *testing.T) {
 // commands use the same door, so the door is enforced here rather than left to
 // review. init is exempt: it creates the database and migrates it explicitly.
 func TestCLIOpensTheIndexThroughOneDoor(t *testing.T) {
-	out, err := exec.Command("grep", "-rn", "store.Open(", "../../internal/cli/").Output()
+	// internal/store's Open only: sharedstore.Open (and any other package's
+	// Open whose name ends in "store") opens no index and is not this door.
+	out, err := exec.Command("grep", "-rnE", `(^|[^A-Za-z0-9_])store\.Open\(`, "../../internal/cli/").Output()
 	if err != nil && len(out) == 0 {
 		t.Fatalf("grep failed: %v", err)
 	}
@@ -268,8 +270,12 @@ func TestWorkspaceManifestsAreReadNeverRun(t *testing.T) {
 			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — a manifest is read, never run", dep)
 		case dep == "net" || strings.HasPrefix(dep, "net/"):
 			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — nothing a manifest names is fetched", dep)
+		// internal/globmatch is the one "**" matcher every package must use
+		// (internal/archtest: TestArchNoRecursiveDoubleStar); it is pure text
+		// matching, and the checks above still cover what it imports.
 		case strings.HasPrefix(dep, "github.com/satyendrakumarsingh/graphlume/") &&
-			dep != "github.com/satyendrakumarsingh/graphlume/internal/acquire/monorepo":
+			dep != "github.com/satyendrakumarsingh/graphlume/internal/acquire/monorepo" &&
+			dep != "github.com/satyendrakumarsingh/graphlume/internal/globmatch":
 			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — it reads manifests and nothing else", dep)
 		}
 	}
