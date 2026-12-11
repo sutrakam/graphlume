@@ -239,6 +239,21 @@ func TestBranchSwitchMatchesRebuild(t *testing.T) {
 		withExtra[p] = b
 	}
 	compareOracle(t, "switch/untracked", r.harness, oracleFull(t, withExtra, false), opts)
+
+	// An untracked nested repository git names as one entry, "nested/":
+	// its files are taken as a full walk takes them, and no row is left
+	// for the directory itself.
+	r.write("nested/n.go", "package nested\n\nfunc N() {}\n")
+	if out, err := gitexec.Command(context.Background(), filepath.Join(r.root, "nested"), "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init nested: %v\n%s", err, out)
+	}
+	r.git("checkout", "-q", "main")
+	r.checkout("main", r.away, r.main)
+	withNested := map[string]string{"nested/n.go": "package nested\n\nfunc N() {}\n", "b/extra.go": withExtra["b/extra.go"]}
+	for p, b := range main {
+		withNested[p] = b
+	}
+	compareOracle(t, "switch/nested", r.harness, oracleFull(t, withNested, false), opts)
 }
 
 // BenchmarkBranchSwitchBack times a switch back to a branch the index has
@@ -475,5 +490,58 @@ func TestCachedSwitchStaysIncremental(t *testing.T) {
 	}
 	if got := (RefreshOptions{}).switchThreshold(3000); got != 0 {
 		t.Errorf("switchThreshold with the check off = %d, want 0", got)
+	}
+}
+
+// TestBranchSwitchNestedRepository: a directory git names as one entry (an
+// untracked nested repository, "nested/") is not taken as a file change: the
+// switch falls back to comparing the tree, which takes the files inside it.
+func TestBranchSwitchNestedRepository(t *testing.T) {
+	main := map[string]string{
+		"a.go":   "package p\n\nfunc A() { B() }\n",
+		"b.go":   "package p\n\nfunc B() {}\n",
+		"go.mod": "module m\n\ngo 1.22\n",
+	}
+	away := map[string]*string{"b.go": strp("package p\n\nfunc B() { C() }\n\nfunc C() {}\n")}
+	r := newSwitchRepo(t, main, away, Options{})
+	r.fullResolve(false)
+
+	r.write("nested/n.go", "package nested\n\nfunc N() {}\n")
+	if out, err := gitexec.Command(context.Background(), filepath.Join(r.root, "nested"), "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init nested: %v\n%s", err, out)
+	}
+	changes, _, ok, err := switchChanges(context.Background(), r.reg, r.runID, r.walker, Switch{From: r.main, To: r.away})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range changes {
+		if c.Path == "nested" || c.Path == "nested/" {
+			t.Errorf("switch listed the directory %q as a file change (ok=%v)", c.Path, ok)
+		}
+	}
+	if ok {
+		t.Error("switch taken from git with a directory among the names; the tree must be compared")
+	}
+}
+
+// TestBranchSwitchRevisionNotOption: a stamped revision that reads as an
+// option is never handed to git as one; the switch falls back.
+func TestBranchSwitchRevisionNotOption(t *testing.T) {
+	r := newSwitchRepo(t, map[string]string{"a.go": "package p\n\nfunc A() {}\n"},
+		map[string]*string{"a.go": strp("package p\n\nfunc A2() {}\n")}, Options{})
+	out := filepath.Join(t.TempDir(), "written")
+	from := "--output=" + out
+	if err := r.reg.StampGitRevision(context.Background(), r.runID, from); err != nil {
+		t.Fatal(err)
+	}
+	_, _, ok, err := switchChanges(context.Background(), r.reg, r.runID, r.walker, Switch{From: from, To: r.away})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Error("switch taken from git with an option for a revision")
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("git read the revision as an option and wrote %s (stat: %v)", out, err)
 	}
 }

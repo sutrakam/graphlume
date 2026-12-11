@@ -39,7 +39,10 @@ func (s Switch) on() bool { return s.From != "" && s.To != "" && s.From != s.To 
 // switchChanges is the changes of a switch from sw.From to sw.To, and how
 // many files the run holds (for the bulk threshold). ok is false when the
 // switch cannot be taken from git (no repository, a commit git does not know,
-// an index not stamped at sw.From): the caller compares the tree instead.
+// an index not stamped at sw.From, a directory git names as one entry such as
+// a submodule or nested repository): the caller compares the tree instead.
+// The revisions come from the index database, so git is told they are not
+// options (--end-of-options).
 //
 // A path is a change when git names it, the walker would take it, and it is
 // on disk or in the index: added when only on disk, deleted when only in the
@@ -61,7 +64,7 @@ func switchChanges(ctx context.Context, reg *registry.Registry, runID int64, wal
 		return nil, 0, false, err
 	}
 	root := walker.Root()
-	named, err := gitPaths(ctx, root, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--relative", sw.From, sw.To, "--")
+	named, err := gitPaths(ctx, root, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--relative", "--end-of-options", sw.From, sw.To, "--")
 	if err != nil {
 		return nil, 0, false, nil
 	}
@@ -93,13 +96,21 @@ func switchChanges(ctx context.Context, reg *registry.Registry, runID int64, wal
 	ignored := walker.IgnorePredicate()
 	seen := map[string]bool{}
 	for _, p := range named {
+		p = strings.TrimSuffix(p, "/")
 		if p == "" || seen[p] {
 			continue
 		}
 		seen[p] = true
 		taken := !ignoredPath(ignored, p)
 		if taken {
-			if _, err := security.LstatContained(root, p); err != nil {
+			fi, err := security.LstatContained(root, p)
+			if err == nil && fi.IsDir() {
+				// A directory git names as one entry (a submodule, an
+				// untracked nested repository): the walk takes the files
+				// inside it, which git does not name. Compare the tree.
+				return nil, 0, false, nil
+			}
+			if err != nil {
 				if !errors.Is(err, iofs.ErrNotExist) {
 					// Not ours to judge here: reindexOne records a link
 					// escape or an unreadable entry as the walk would.
