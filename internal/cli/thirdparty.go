@@ -99,7 +99,10 @@ func (t releaseTarget) String() string {
 var releaseTargets = []releaseTarget{
 	{GOOS: "darwin", GOARCH: "amd64"}, {GOOS: "darwin", GOARCH: "arm64"},
 	{GOOS: "linux", GOARCH: "amd64"}, {GOOS: "linux", GOARCH: "arm64"},
+	{GOOS: "linux", GOARCH: "arm"}, {GOOS: "linux", GOARCH: "386"},
+	{GOOS: "freebsd", GOARCH: "amd64"},
 	{GOOS: "windows", GOARCH: "amd64"}, {GOOS: "windows", GOARCH: "arm64"},
+	{GOOS: "windows", GOARCH: "386"},
 	{GOOS: "linux", GOARCH: "amd64", Cgo: true}, {GOOS: "linux", GOARCH: "arm64", Cgo: true},
 }
 
