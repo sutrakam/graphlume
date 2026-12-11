@@ -18,7 +18,8 @@ test.describe('runs: with two runs', () => {
       const body = r.request().postDataJSON() as { query?: string };
       if (!String(body.query || '').includes(RUNS)) return r.continue();
       return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-        tool: 'graph', is_error: false, result: {},
+        tool: 'graph', is_error: false,
+        result: { columns: ['id', 'rev', 'status', 'committed'], rows: [[3, '8f3c1abe', 'ready', 0], [4, 'a19d7e0c', 'ready', 1]] },
         text: '| id | rev | status | committed |\n|---|---|---|---|\n| 3 | 8f3c1abe | ready | 0 |\n| 4 | a19d7e0c | ready | 1 |\n',
       }) });
     });
