@@ -343,12 +343,21 @@ func orphan() int {
 	return 1
 }
 
-// passedByValue is never called, but it is handed to register below.
+// passedByValue is never called, but it is handed to register below, which
+// keeps it for a caller outside this file: no call in the index reaches it.
 func passedByValue() {}
 
-func setup() { register(passedByValue) }
+// calledThrough is handed to invoke, which calls it through its parameter:
+// the index records that call (a medium CALLS edge), so it has a caller.
+func calledThrough() {}
 
-func register(f func()) { f() }
+func setup() { register(passedByValue); invoke(calledThrough) }
+
+var hooks []func()
+
+func register(f func()) { hooks = append(hooks, f) }
+
+func invoke(f func()) { f() }
 `,
 		"app/main.go": `package app
 
@@ -382,6 +391,9 @@ func init() { setup() }
 	if !strings.HasPrefix(row, "possible") || !strings.Contains(row, "name appears elsewhere") {
 		t.Errorf("--all should list it as possible, with the reason:\n%s", all)
 	}
+	if r := rowFor(all, "calledThrough"); r != "" {
+		t.Errorf("a function called through a parameter has a recorded caller and must not be listed: %q", r)
+	}
 }
 
 // testOnlyProject is a real indexed project with one definition of each kind
@@ -402,12 +414,15 @@ func legacyParse(s string) int {
 	return len(s)
 }
 
-// registered is called by its test, and handed to register as a value.
+// registered is called by its test, and handed to register as a value,
+// which keeps it for a caller outside this file.
 func registered() {}
 
 func setup() { register(registered) }
 
-func register(f func()) { f() }
+var hooks []func()
+
+func register(f func()) { hooks = append(hooks, f) }
 
 // orphan is called by nothing at all.
 func orphan() int { return 1 }
