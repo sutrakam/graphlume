@@ -41,13 +41,13 @@ var (
 )
 
 func buildSchema(t reflect.Type) *schemaNode {
-	for t.Kind() == reflect.Ptr {
+	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t == yamlNodeType {
 		return &schemaNode{kind: "any"}
 	}
-	if reflect.PtrTo(t).Implements(yamlUnmarshalerTy) {
+	if reflect.PointerTo(t).Implements(yamlUnmarshalerTy) {
 		// A type that decodes itself: its own error reports its keys.
 		return &schemaNode{kind: "object", free: true}
 	}
@@ -83,7 +83,7 @@ func collectProps(t reflect.Type, n *schemaNode) {
 		name, opts, _ := strings.Cut(tag, ",")
 		if strings.Contains(opts, "inline") {
 			ft := f.Type
-			for ft.Kind() == reflect.Ptr {
+			for ft.Kind() == reflect.Pointer {
 				ft = ft.Elem()
 			}
 			if ft.Kind() == reflect.Struct {
