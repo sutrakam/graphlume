@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -46,8 +47,23 @@ var forceColor bool
 // every terminal already interprets them. A test replaces it.
 var enableVT = func(io.Writer) bool { return true }
 
-// colorMode is the --color flag: auto, always or never.
-var colorMode = "auto"
+// colorMode is the --color flag of the command running: auto, always or
+// never. The flag binds to Global.Color, a field of each command tree, and
+// the command's pre-run publishes it here, so building a command tree writes
+// no package state and colorSupported may run on any goroutine.
+var colorMode atomic.Pointer[string]
+
+// setColorMode makes mode the --color value colorSupported reads.
+func setColorMode(mode string) { colorMode.Store(&mode) }
+
+// currentColorMode is the --color value of the command running, auto before
+// one has run.
+func currentColorMode() string {
+	if m := colorMode.Load(); m != nil {
+		return *m
+	}
+	return "auto"
+}
 
 // checkColorMode rejects a --color value other than auto, always or never.
 func checkColorMode(mode string) error {
@@ -75,16 +91,17 @@ func envForcesColor() bool {
 // any writer; otherwise it is on for a terminal. Where escapes cannot be
 // enabled (a Windows console without virtual terminal processing) it is off.
 func colorSupported(w io.Writer) bool {
-	if colorMode == "never" {
+	mode := currentColorMode()
+	if mode == "never" {
 		return false
 	}
-	if colorMode != "always" && (os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb") {
+	if mode != "always" && (os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb") {
 		return false
 	}
 	if !enableVT(w) {
 		return false
 	}
-	if forceColor || colorMode == "always" || envForcesColor() {
+	if forceColor || mode == "always" || envForcesColor() {
 		return true
 	}
 	if f, ok := w.(interface{ Fd() uintptr }); ok {

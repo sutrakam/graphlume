@@ -282,7 +282,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		if maxConns > 1 {
 			d.snapSlots = make(chan struct{}, maxConns-1)
 		}
-		d.guard = startWALGuard(d)
+		startWALGuard(d)
 		writers.Store(db, w)
 		return d, nil
 	}

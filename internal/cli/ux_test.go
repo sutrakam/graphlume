@@ -270,8 +270,8 @@ func TestColorOffWhenVTUnavailable(t *testing.T) {
 }
 
 func TestColorFlagAndEnv(t *testing.T) {
-	oldVT, oldForce, oldMode := enableVT, forceColor, colorMode
-	t.Cleanup(func() { enableVT, forceColor, colorMode = oldVT, oldForce, oldMode })
+	oldVT, oldForce, oldMode := enableVT, forceColor, currentColorMode()
+	t.Cleanup(func() { enableVT, forceColor = oldVT, oldForce; setColorMode(oldMode) })
 	enableVT = func(io.Writer) bool { return true }
 	forceColor = false
 	var buf bytes.Buffer // not a terminal
@@ -301,7 +301,7 @@ func TestColorFlagAndEnv(t *testing.T) {
 			for k, v := range c.env {
 				t.Setenv(k, v)
 			}
-			colorMode = c.mode
+			setColorMode(c.mode)
 			if got := colorSupported(&buf); got != c.want {
 				t.Errorf("colorSupported = %v, want %v", got, c.want)
 			}
@@ -309,7 +309,7 @@ func TestColorFlagAndEnv(t *testing.T) {
 	}
 
 	t.Run("always still needs a terminal that takes escapes", func(t *testing.T) {
-		colorMode = "always"
+		setColorMode("always")
 		enableVT = func(io.Writer) bool { return false }
 		if colorSupported(&buf) {
 			t.Error("colour on where escapes cannot be enabled")

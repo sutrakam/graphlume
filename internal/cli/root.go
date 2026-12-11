@@ -61,6 +61,9 @@ type Global struct {
 	PprofOut string
 	// AllowRoot, set by --allow-root, lets a command run as root.
 	AllowRoot bool
+	// Color, set by --color, is auto, always or never; the pre-run hands it
+	// to colorSupported (setColorMode).
+	Color string
 	// hookReadOnly, set by the hook group's pre-run, is true when a hook runs
 	// as root without --allow-root: it then records and keeps nothing.
 	hookReadOnly bool
@@ -233,9 +236,10 @@ QUICK START:
 			if err := checkExitCodesFlag(g.ExitCodes); err != nil {
 				return err
 			}
-			if err := checkColorMode(colorMode); err != nil {
+			if err := checkColorMode(g.Color); err != nil {
 				return err
 			}
+			setColorMode(g.Color)
 			// A command run as root would leave ~/.graphlume and the index
 			// root-owned (rootguard.go).
 			if err := refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, cmd.CommandPath()); err != nil {
@@ -272,7 +276,7 @@ QUICK START:
 	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|heap-peak|block|mutex (heap-peak: the heap at its largest; read it with go tool pprof)")
 	pf.StringVar(&g.PprofOut, "pprof-out", "", "where --pprof writes (default graphlume-<kind>.pprof)")
 	pf.BoolVar(&g.AllowRoot, "allow-root", false, "run as root (refused otherwise: it would make ~/.graphlume and the index root-owned)")
-	pf.StringVar(&colorMode, "color", "auto", "colour the output: auto (a terminal; FORCE_COLOR and CLICOLOR_FORCE force it, NO_COLOR turns it off), always or never")
+	pf.StringVar(&g.Color, "color", "auto", "colour the output: auto (a terminal; FORCE_COLOR and CLICOLOR_FORCE force it, NO_COLOR turns it off), always or never")
 	pf.StringVar(&g.TraceFile, "trace-file", "", "write where this command's time went to this file, as a Chrome trace (open it in chrome://tracing or ui.perfetto.dev); local only")
 
 	root.AddCommand(

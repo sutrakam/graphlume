@@ -79,10 +79,13 @@ type walGuard struct {
 	mu sync.Mutex
 }
 
-func startWALGuard(d *DB) *walGuard {
+// startWALGuard sets d.guard and then starts it. The guard's goroutine reads
+// d.guard (checkpointWAL serialises on it), so the field is written before the
+// goroutine exists rather than by the caller after it has started.
+func startWALGuard(d *DB) {
 	g := &walGuard{db: d, quit: make(chan struct{}), done: make(chan struct{})}
+	d.guard = g
 	go g.run()
-	return g
 }
 
 // stop ends the guard and waits for it; safe on nil and when repeated.
