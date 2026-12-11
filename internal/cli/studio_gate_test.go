@@ -16,6 +16,16 @@ func studioGateFor(t *testing.T) (http.Handler, string) {
 	return newStudioGate(token, next), token
 }
 
+// A login whose own path reads as another host is sent to "/", never there.
+func TestStudioLoginStaysOnTheServer(t *testing.T) {
+	parallelTest(t)
+	h, token := studioGateFor(t)
+	rec := gateDo(h, "http://127.0.0.1//evil.example/?token="+token, nil)
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusSeeOther || loc != "/" {
+		t.Fatalf("login on //evil.example/: %d %q, want a redirect to /", rec.Code, loc)
+	}
+}
+
 func gateDo(h http.Handler, target string, c *http.Cookie) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, target, nil)
 	if c != nil {

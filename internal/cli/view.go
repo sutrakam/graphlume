@@ -324,11 +324,7 @@ func (v *viewGate) authorised(w http.ResponseWriter, r *http.Request) bool {
 		http.SetCookie(w, &http.Cookie{
 			Name: viewCookie, Value: v.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		})
-		q := r.URL.Query()
-		q.Del("token")
-		next := *r.URL
-		next.RawQuery = q.Encode()
-		http.Redirect(w, r, next.RequestURI(), http.StatusSeeOther)
+		http.Redirect(w, r, withoutToken(r.URL), http.StatusSeeOther)
 		return false
 	}
 	http.Error(w, "this viewer needs the one-time URL 'graphlume view' printed; that URL works once", http.StatusUnauthorized)

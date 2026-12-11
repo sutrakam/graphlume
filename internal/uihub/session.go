@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
@@ -171,6 +172,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		if rest := q.Encode(); rest != "" {
 			next += "?" + rest
 		}
+		// The request's own path can read as another host ("//host/").
+		next = localPath(next)
 	}
 	if ok {
 		http.SetCookie(w, &http.Cookie{
@@ -186,7 +189,9 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 // localPath is p when it is a path on this hub, otherwise "/": a login never
 // sends the browser to another site.
 func localPath(p string) string {
-	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") || strings.ContainsAny(p, "\r\n") {
+	// A browser drops tabs and other control characters from an address,
+	// so "/<TAB>/host" would become "//host", another site.
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") || strings.ContainsFunc(p, unicode.IsControl) {
 		return "/"
 	}
 	return p
