@@ -191,11 +191,12 @@ func TestConcurrentIndexesAreSerialised(t *testing.T) {
 			t.Errorf("concurrent index %d: %v", i, err)
 		}
 	}
-	// Every check passes, the invariant checks included: the fixture's files
-	// over the size limit are line-scanned and searchable, not a warning.
+	// The fixture's files over the size limit are a warning (they stay
+	// searchable by a line scan, and doctor says so): degraded, and no
+	// invariant check fails.
 	out, err := run(t, root, "doctor", "--verify-index", "--strict")
-	if doctorCode(t, err) != doctorHealthy {
-		t.Fatalf("doctor after concurrent indexes: %v, want exit %d\n%s", err, doctorHealthy, out)
+	if doctorCode(t, err) != doctorDegraded {
+		t.Fatalf("doctor after concurrent indexes: %v, want exit %d\n%s", err, doctorDegraded, out)
 	}
 }
 
