@@ -167,24 +167,29 @@ func TestGitexecGlobalOptions(t *testing.T) {
 	}
 }
 
-// PathCommand starts one git, with the same global options as Command, and a
-// path query through it runs no program the repository names.
-func TestPathCommandIsOneGitWithTheGlobalOptions(t *testing.T) {
-	cmd := PathCommand(context.Background(), "/repo", "rev-parse", "--git-path", "hooks")
-	args := cmd.Args[1:]
-	for _, want := range [][]string{
-		{"-C", "/repo"},
-		{"-c", "core.fsmonitor=false"},
-		{"-c", "submodule.recurse=false"},
-		{"--no-optional-locks"},
-		{"rev-parse", "--git-path", "hooks"},
+// A query that reads no working-tree file skips the driver listing (one git
+// run, not two), and still runs no program the repository names; anything
+// that may read content keeps the guard.
+func TestObjectOnlyCommandsSkipTheDriverListing(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		may  bool
+	}{
+		{[]string{"rev-parse", "--git-path", "hooks"}, false},
+		{[]string{"-c", "log.showSignature=false", "--no-pager", "rev-parse", "HEAD"}, false},
+		{[]string{"merge-base", "a", "b"}, false},
+		{[]string{"cat-file", "--batch"}, false},
+		{[]string{"cat-file", "--batch", "--filters"}, true},
+		{[]string{"cat-file", "--textconv", "HEAD:a"}, true},
+		{[]string{"-c", "rev-parse", "status"}, true},
+		{[]string{"status", "--porcelain"}, true},
+		{[]string{"diff"}, true},
+		{[]string{"--no-pager"}, true},
+		{nil, true},
 	} {
-		if !containsRun(args, want) {
-			t.Errorf("args %q lack %q", args, want)
+		if got := mayRunFilters(c.args); got != c.may {
+			t.Errorf("mayRunFilters(%q) = %v, want %v", c.args, got, c.may)
 		}
-	}
-	if !slices.Contains(cmd.Env, "GIT_TERMINAL_PROMPT=0") {
-		t.Error("git may prompt for credentials")
 	}
 
 	dir := hermeticGit(t)
@@ -194,16 +199,20 @@ func TestPathCommandIsOneGitWithTheGlobalOptions(t *testing.T) {
 	plainGit(t, dir, "config", "filter.evil.clean", plantMarker(t, scripts, "clean.sh", clean))
 	plainGit(t, dir, "config", "core.fsmonitor", plantMarker(t, scripts, "fsmonitor.sh", fsmon))
 	writeFile(t, filepath.Join(dir, ".gitattributes"), "* filter=evil\n")
-	out, err := PathCommand(context.Background(), dir, "rev-parse", "--git-path", "hooks").CombinedOutput()
-	if err != nil {
-		t.Fatalf("rev-parse through PathCommand: %v\n%s", err, out)
+	ctx := context.Background()
+	if args := Command(ctx, dir, "rev-parse", "--git-path", "hooks").Args; slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "filter.") }) {
+		t.Errorf("rev-parse listed the filter drivers: %q", args)
 	}
-	if strings.TrimSpace(string(out)) == "" {
-		t.Error("rev-parse --git-path hooks answered nothing")
+	if args := Command(ctx, dir, "status").Args; !slices.Contains(args, "filter.evil.clean=") {
+		t.Errorf("status lacks the filter guard: %q", args)
+	}
+	out, err := Command(ctx, dir, "rev-parse", "--git-path", "hooks").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		t.Fatalf("rev-parse through gitexec: %v\n%s", err, out)
 	}
 	for _, m := range []string{clean, fsmon} {
 		if exists(m) {
-			t.Errorf("a program the repository names ran for a path query: %s", filepath.Base(m))
+			t.Errorf("a program the repository names ran for rev-parse: %s", filepath.Base(m))
 		}
 	}
 }

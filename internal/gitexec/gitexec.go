@@ -46,25 +46,14 @@ func Path() string {
 // may append to cmd.Env.
 func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	full := globalOptions(dir)
-	for _, name := range filterDrivers(ctx, dir) {
-		for _, k := range filterKeys {
-			full = append(full, "-c", "filter."+name+"."+k)
+	if mayRunFilters(args) {
+		for _, name := range filterDrivers(ctx, dir) {
+			for _, k := range filterKeys {
+				full = append(full, "-c", "filter."+name+"."+k)
+			}
 		}
 	}
 	full = append(full, args...)
-	cmd := exec.CommandContext(ctx, program, full...) //nolint:gosec // G204: git on PATH; the options above come first
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
-	return cmd
-}
-
-// PathCommand is Command for a query that reads only the repository's
-// configuration and layout, never a file's content, such as
-// `rev-parse --git-path hooks`: no filter driver can run for it, so the
-// separate git run that lists the drivers is skipped. fsmonitor, submodule
-// recursion and optional locks are off as in Command. A caller that may read
-// or write content must use Command.
-func PathCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	full := append(globalOptions(dir), args...)
 	cmd := exec.CommandContext(ctx, program, full...) //nolint:gosec // G204: git on PATH; the options above come first
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	return cmd
@@ -81,6 +70,38 @@ func globalOptions(dir string) []string {
 		"-c", "core.fsmonitor=false",
 		"-c", "submodule.recurse=false",
 	)
+}
+
+// objectOnly are the subcommands that never read or write a working-tree
+// file, so no filter driver can run for them: they answer from the
+// repository's layout, config and object store. For these, Command skips the
+// separate git run that lists the drivers, which doubled the cost of every
+// such query.
+var objectOnly = map[string]bool{"rev-parse": true, "merge-base": true, "cat-file": true}
+
+// mayRunFilters reports whether git with args could run a filter driver: true
+// unless the subcommand is in objectOnly. cat-file counts only without
+// --filters or --textconv, the options that make it convert content as a
+// checkout would. When in doubt, true.
+func mayRunFilters(args []string) bool {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if args[i] == "-c" || args[i] == "-C" {
+			i++ // the option's value
+		}
+		i++
+	}
+	if i >= len(args) || !objectOnly[args[i]] {
+		return true
+	}
+	if args[i] == "cat-file" {
+		for _, a := range args[i+1:] {
+			if strings.HasPrefix(a, "--filters") || strings.HasPrefix(a, "--textconv") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // filterDrivers names every filter driver configured for dir, at any scope.

@@ -312,7 +312,7 @@ func hooksDir(root string) (string, error) {
 	// .git/worktrees/<name>/hooks is never consulted.
 	gitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if out, err := gitexec.PathCommand(gitCtx, root, "rev-parse", "--git-path", "hooks").Output(); err == nil {
+	if out, err := gitexec.Command(gitCtx, root, "rev-parse", "--git-path", "hooks").Output(); err == nil {
 		if p := strings.TrimSpace(string(out)); p != "" {
 			if filepath.IsAbs(p) {
 				return filepath.Clean(p), nil
@@ -630,8 +630,7 @@ func CommitHookStatus(root string) HookState {
 
 // AllHooksStatus reports status across post-commit, post-merge,
 // post-checkout and post-rewrite. The hooks directory is asked of git once:
-// asking it per hook, two git processes each, was most of what `status`
-// cost.
+// asking it per hook was most of what `status` cost.
 func AllHooksStatus(root string) HooksReport {
 	dir, err := hooksDir(root)
 	if err != nil {
