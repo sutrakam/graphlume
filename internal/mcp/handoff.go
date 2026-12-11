@@ -76,8 +76,8 @@ const (
 
 // handoffGitBudget bounds handoff's git reads (rev-parse, status, diff and
 // the base blobs) together. It bounds nothing else: the index reads that
-// follow run under the call's own deadline. A variable only so a test can
-// shorten it.
+// follow run under the call's own deadline. Deps.HandoffGitBudget replaces
+// it for one server. A variable only so a test can shorten it.
 var handoffGitBudget = 5 * time.Second
 
 // HandoffSymbol is one indexed definition the working tree changed.
@@ -504,11 +504,16 @@ func handoffProvenance(p *Provenance) *Provenance {
 // failed index read: mislabelling every change as unindexed would be worse
 // than no answer.
 //
-// The git reads share handoffGitBudget; the index reads run under ctx. On a
+// The git reads share handoffGitBudget (or Deps.HandoffGitBudget); the index
+// reads run under ctx. On a
 // large index the definitions read alone took seconds, and under the git
 // budget it failed the whole call.
 func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string, c *HandoffCapsule, g handoffGit) ([]model.Symbol, error) {
-	gitCtx, cancel := context.WithTimeout(ctx, handoffGitBudget)
+	budget := handoffGitBudget
+	if s.deps.HandoffGitBudget > 0 {
+		budget = s.deps.HandoffGitBudget
+	}
+	gitCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	explicit := base != ""
 	head, herr := g.revParse(gitCtx, root, "HEAD")

@@ -62,6 +62,12 @@ type Deps struct {
 	Config config.Config
 	Limits Limits
 
+	// HandoffGitBudget, when positive, bounds handoff's git reads in place
+	// of handoffGitBudget. A caller whose own deadline already bounds the
+	// whole call sets it to that deadline, so git is not cut shorter than
+	// the call: the session-start capsule does.
+	HandoffGitBudget time.Duration
+
 	// History supplies recent commits for hotspots. Optional: without it
 	// the tool answers that no history is available rather than failing, which
 	// is also the truth for a directory that is not a git repository.

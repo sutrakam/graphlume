@@ -80,7 +80,13 @@ func compactCapsule(ctx context.Context, g *Global, d time.Duration) string {
 }
 
 func buildCompactCapsule(ctx context.Context, g *Global) string {
-	srv, closeServer, err := openAgentServer(ctx, g, agentServerOptions{Profile: config.MCPFull, NoAudit: true})
+	// The capsule's deadline bounds the whole call, git included: handoff's
+	// own git bound must not cut it shorter.
+	opts := agentServerOptions{Profile: config.MCPFull, NoAudit: true}
+	if dl, ok := ctx.Deadline(); ok {
+		opts.HandoffGitBudget = time.Until(dl)
+	}
+	srv, closeServer, err := openAgentServer(ctx, g, opts)
 	if err != nil {
 		return ""
 	}

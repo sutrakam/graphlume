@@ -96,6 +96,9 @@ type agentServerOptions struct {
 	// estate file: serve --all gives every repository's server the one
 	// estate of all served repositories. The caller closes it.
 	SharedEstate *multirepo.EstateService
+	// HandoffGitBudget replaces the handoff tool's own bound on its git
+	// reads; see mcp.Deps.HandoffGitBudget. Zero keeps it.
+	HandoffGitBudget time.Duration
 	// noReopen is set on the server indexReopener opens for a replaced
 	// index, which must not watch for replacements itself.
 	noReopen bool
@@ -164,13 +167,14 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 		Judgeable:  bindsReferences,
 		MetaDir:    filepath.Dir(dbPath),
 
-		ListAllProjects: opts.ListAllProjects,
-		SessionMode:     opts.SessionMode,
-		Limits:          opts.Limits,
-		Roots:           opts.RootsView.depsFunc(),
-		RootRouter:      opts.RootRouter,
-		Indexer:         serveIndexer(opts, cfg.RepoRoot),
-		OpenRevision:    g.openRevisionFor(cfg),
+		ListAllProjects:  opts.ListAllProjects,
+		SessionMode:      opts.SessionMode,
+		Limits:           opts.Limits,
+		HandoffGitBudget: opts.HandoffGitBudget,
+		Roots:            opts.RootsView.depsFunc(),
+		RootRouter:       opts.RootRouter,
+		Indexer:          serveIndexer(opts, cfg.RepoRoot),
+		OpenRevision:     g.openRevisionFor(cfg),
 	}
 	// Semantic search, when the user consented and the model is cached. The
 	// server only reads it: no tool can enable it or fetch a model.
