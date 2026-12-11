@@ -142,6 +142,19 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 	return resp, nil
 }
 
+// pendingEmbeddingJob returns the embedding job's progress when it is
+// unfinished and for revision runID.
+func (s *Server) pendingEmbeddingJob(runID int64) (semantic.JobProgress, bool) {
+	if s.deps.MetaDir == "" {
+		return semantic.JobProgress{}, false
+	}
+	p, ok := semantic.ReadJob(filepath.Join(s.deps.MetaDir, semantic.JobFile))
+	if !ok || p.Finished() || p.RunID != runID {
+		return semantic.JobProgress{}, false
+	}
+	return p, true
+}
+
 // embeddingJobNote is the note a search answered by meaning carries while
 // the embedding job (semantic.JobFile in the index directory) has not
 // finished: the graph was published first, and meaning reaches only the

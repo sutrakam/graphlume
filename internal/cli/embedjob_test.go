@@ -17,7 +17,9 @@ import (
 // the graph before it writes a vector. When the embedding job is about to
 // start, the index is committed and answers symbol lookups, no vector is
 // written, the progress file says the job is pending at 0%, and a search by
-// meaning would say so; when init returns, the job has finished.
+// meaning answers lexically with "degraded: embeddings 0% done" (not advice
+// to re-index); when init returns, the job has finished and a search by
+// meaning is no longer degraded.
 func TestGraphAnswersWhileEmbeddingPending(t *testing.T) {
 	f := newSemFixture(t, false)
 	root := f.project()
@@ -34,12 +36,12 @@ func TestGraphAnswersWhileEmbeddingPending(t *testing.T) {
 		}
 		defer db.Close()
 		reg := registry.New(db)
-		run, err := reg.CurrentRun(ctx)
+		cur, err := reg.CurrentRun(ctx)
 		if err != nil {
 			t.Fatalf("no committed graph when the embedding job starts: %v", err)
 		}
 		var syms int
-		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM symbols WHERE index_run_id = ?`, run.ID).Scan(&syms); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM symbols WHERE index_run_id = ?`, cur.ID).Scan(&syms); err != nil {
 			t.Fatal(err)
 		}
 		if syms == 0 {
@@ -51,6 +53,13 @@ func TestGraphAnswersWhileEmbeddingPending(t *testing.T) {
 		p, ok := semantic.ReadJob(filepath.Join(filepath.Dir(dbPath), semantic.JobFile))
 		if !ok || p.State != semantic.JobPending || p.Percent() != 0 || p.Total != 3 {
 			t.Errorf("progress file before the job = %+v (ok %v), want pending, 0 of 3", p, ok)
+		}
+		out, err := run(t, root, "tool", "call", "search", "query=charge the card", "mode=semantic")
+		if err != nil {
+			t.Errorf("search by meaning while the job is pending: %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "degraded: embeddings 0% done") || strings.Contains(out, "run `graphlume index`") {
+			t.Errorf("search by meaning while the job is pending does not say it is degraded:\n%s", out)
 		}
 	}
 
@@ -67,6 +76,9 @@ func TestGraphAnswersWhileEmbeddingPending(t *testing.T) {
 	p, ok := semantic.ReadJob(filepath.Join(root, IndexDir, semantic.JobFile))
 	if !ok || !p.Finished() {
 		t.Errorf("progress file after init = %+v (ok %v), want done", p, ok)
+	}
+	if out, err := run(t, root, "tool", "call", "search", "query=charge the card", "mode=semantic"); err != nil || strings.Contains(out, "degraded") {
+		t.Errorf("search by meaning after the job finished (%v):\n%s", err, out)
 	}
 }
 
