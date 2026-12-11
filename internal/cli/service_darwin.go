@@ -30,7 +30,7 @@ func serviceInstall(exe string, out io.Writer) error {
 		return err
 	}
 	for _, d := range []string{filepath.Dir(plist), filepath.Dir(logPath)} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o750); err != nil {
 			return err
 		}
 	}

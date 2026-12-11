@@ -35,7 +35,7 @@ func serviceInstall(exe string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(unit), 0o750); err != nil {
 		return err
 	}
 	if err := safefile.WriteAtomic(unit, []byte(systemdUnit(exe)), 0o644); err != nil {

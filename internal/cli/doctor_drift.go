@@ -79,7 +79,7 @@ func copyRegular(src, dst string) error {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return err
 	}
 	out, err := os.CreateTemp(filepath.Dir(dst), ".snap-*")

@@ -26,7 +26,7 @@ const pollNotice = "no file events here (network or VM filesystem); polling ever
 // odd tree must not be sent to polling by a problem the probe itself caused.
 func probeEvents(b backend, root string, wait time.Duration) bool {
 	dir := filepath.Join(root, ".graphlume")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return true
 	}
 	if err := b.Add(dir); err != nil {
@@ -34,7 +34,7 @@ func probeEvents(b backend, root string, wait time.Duration) bool {
 	}
 	defer func() { _ = b.Remove(dir) }()
 	path := filepath.Join(dir, probeName)
-	if err := os.WriteFile(path, []byte("probe\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("probe\n"), 0o600); err != nil {
 		return true
 	}
 	defer func() { _ = os.Remove(path) }()
