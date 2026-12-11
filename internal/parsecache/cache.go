@@ -314,15 +314,15 @@ func appendLines(path string, off int64, data []byte) error {
 		return err
 	}
 	if err := f.Truncate(off); err != nil {
-		f.Close()
+		_ = f.Close() // the write's own error is the one to report
 		return err
 	}
 	if _, err := f.WriteAt(data, off); err != nil {
-		f.Close()
+		_ = f.Close() // the write's own error is the one to report
 		return err
 	}
 	if err := safefile.Sync(f); err != nil {
-		f.Close()
+		_ = f.Close() // the write's own error is the one to report
 		return err
 	}
 	return f.Close()
@@ -366,7 +366,7 @@ func (c *Cache) reloadLocked() bool {
 		c.idx = emptyState()
 		return true
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxIndexBytes {
 		c.idx = emptyState()

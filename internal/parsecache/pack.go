@@ -134,7 +134,7 @@ func readSection(dir string, e entry) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	buf := make([]byte, e.Len)
 	if _, err := f.ReadAt(buf, e.Off); err != nil {
 		if errors.Is(err, io.EOF) {
@@ -194,7 +194,7 @@ func (a *packAppender) open() error {
 	}
 	fi, err := f.Stat()
 	if err != nil {
-		f.Close()
+		_ = f.Close() // the first error is the one to report
 		return err
 	}
 	a.f, a.size = f, fi.Size()
@@ -209,7 +209,7 @@ func (a *packAppender) close() error {
 	f := a.f
 	a.f = nil
 	if err := safefile.Sync(f); err != nil {
-		f.Close()
+		_ = f.Close() // the first error is the one to report
 		return err
 	}
 	return f.Close()
