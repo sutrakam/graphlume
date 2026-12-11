@@ -145,6 +145,7 @@ graphlume init --all
 | `--client <name>` | Register only these clients when `--agents` runs, for example `--client claude-code` (`--ide` is a deprecated alias) |
 | `--rules` | Inject agent guidance into `AGENTS.md` / `.cursorrules` |
 | `--hooks` / `--no-hooks` | Install GraphLume's git hooks (`--hooks` is implied by `--all`; `--no-hooks` skips them) |
+| `--no-statusline` | With `--all`, do not install GraphLume's Claude Code status line (it is added only when Claude Code is detected and no settings file sets one) |
 | `--semantic` / `--no-semantic` | Turn on semantic search without a question, or leave it out of `--all` |
 | `--dry-run` | Print every file and git hook init would write, and write nothing |
 | `--plan` | Report what indexing would cover (languages, indexers, exclusions, cost) and write nothing |

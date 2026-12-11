@@ -183,10 +183,10 @@ An error that is not otherwise classified is 3. The gates:
 | [`verify`](#verify) | 0 `pass`, 0 `advisory`, 1 `fail`, 3 `unverified` |
 | [`audit verify`](#audit-verify) | 0 `ok` or `unchained`, 1 `broken` |
 | [`arch --fail-on`](#arch) | 1 when a violation at or above that severity exists |
-| [`bench --fail-on-regression`](#bench) | 1 when any case fails |
+| [`bench --fail-on regression`](#bench) | 1 when any case fails |
 | [`docs --check`](#docs) | 1 when the committed documents have drifted |
-| [`policy check`](#policy), [`ci check --fail-on-violations`](#ci-check), [`guard diff`](#guard) | 1 on a violation |
-| [`doctor`](#doctor) | 0 healthy, 1 a warning under `--strict`, 3 a check failed |
+| [`policy check`](#policy), [`ci check --fail-on violations`](#ci-check), [`guard diff`](#guard) | 1 on a violation |
+| [`doctor`](#doctor) | 0 healthy, 1 a warning under `--fail-on warn`, 3 a check failed |
 | [`vulns --fail-on`](#vulns) | 1 findings, 2 usage, 3 advisory data cannot support an answer (missing_db, stale_db, incomplete_db) |
 | [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 4 refused (nothing written); 3 applied but not verified complete |
 | [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 4 refused (nothing written, or everything restored); 3 applied but no build checked it |
@@ -550,6 +550,16 @@ and deployment units the analysers found. A partial parse is a file the parser
 recovered from or got nothing out of; a parse failure is a file with no symbols
 at all. The JSON form carries them as `symbols`, `partial_parses` and
 `parse_failures`.
+
+### `index compact`
+
+**Answers:** can the index give back disk space? Optimizes the full-text index
+and runs SQLite `VACUUM`, which returns free pages to the file system. `VACUUM`
+writes a full copy of the database next to the original, so the command first
+checks that the disk has room for the index and its write-ahead log, and
+refuses, touching nothing, when it does not. `graphlume doctor --vacuum` is an
+alias for it. An index this build creates reclaims its own free space after
+each write, so this is for an older index or after a large deletion.
 
 ### `index export`, `index pull`, `index import`
 
@@ -1197,6 +1207,13 @@ systems). `watch` refuses more than 8,192 directories with a named error before
 that is reached. Hidden tool directories (`.venv`, `.idea`, `.claude` and the
 like) are not watched; see [index](#index).
 
+### `watch stop`
+
+**Answers:** stop the watcher for this project. `graphlume watch stop [repo]`
+asks the `graphlume watch` process for this project, or for the repository
+path given, to finish. Servers and other commands are left alone; use
+[`ps stop`](#ps-and-reload) for those.
+
 ### `service install`, `service uninstall`, `service status`
 
 **Answers:** how do I keep every repository current without leaving a terminal
@@ -1314,7 +1331,7 @@ version re-parses every file and rewrites them.
 | `--baseline` | measure the index into a baseline (JSON): bytes per table and index from dbstat, rows per table, the write-ahead log's size and checkpoint sequence; with `--trace-in`, `--txstats`, `--rss-pid` and the enrichment log, phase times, write-transaction latency (p50, p99, by site), memory and lock waits. Reads only. `--baseline-out` writes it to a file, `--baseline-label` names it, `--baseline-sections` picks what is measured |
 | `--compare-to` | compare a baseline (`--current`, repeatable, compared by median; or the one `--baseline` takes now) with this one, and exit 1 when a measurement grew more than `--tolerance` (default 0.10) and more than its noise floor (1 MiB of disk or WAL, 16 MiB of memory, 5 ms of p99, 50 ms of a phase). For CI |
 | `--verify-toolchains` | re-hash every file of the full edition's `share/graphlume/toolchains` against the SHA-256 recorded when the edition was built. At run time GraphLume only checks that each file is there at its recorded size. Reads files, sends nothing |
-| `--strict` | exit 1 when any check warns, for CI gates; without it warnings alone exit 0 |
+| `--fail-on warn\|none` | `warn`: exit 1 when any check warns, for CI gates; without it, or with `none`, warnings alone exit 0. `--strict` is its deprecated alias |
 | `--locks` | who holds the index and enrichment locks, and the write-ahead log's size: the first thing to look at when something seems stuck |
 | `--engine` | run the v1 and v2 incremental engines (`index.incremental_engine`) on copies of the index and compare them |
 | `--suspect-edges` | list the low-confidence edges that cross languages or communities, each with its reasons, most suspect first; a review aid that reads the index and changes nothing |
@@ -1333,7 +1350,7 @@ lands under `resolution_precision`.
 
 **Exit status.** `0` when every check is ok or only warns (a `[warn]` line,
 which says what to do; the run ends by saying warnings do not fail it), `3`
-when one is blocking (a `[FAIL]` line). With `--strict` a warning exits `1`,
+when one is blocking (a `[FAIL]` line). With `--fail-on warn` a warning exits `1`,
 for a CI gate that should fail on a degraded environment too. A CI step that
 should fail only on a broken index runs plain `graphlume doctor --verify-index`.
 `--json` carries the same value as `exit_code`, with the counts as `failed` and
@@ -1712,7 +1729,8 @@ them? `indexers list` and `indexers install` are the two used most; `pins`,
 `fix`, `bundle` and `stage` are below.
 
 `indexers list` is pure inspection — it changes nothing and installs nothing.
-With `--strict` it exits 1 when any detected language's indexer is not ready,
+With `--fail-on not-ready` (`--strict` is its deprecated alias) it exits 1
+when any detected language's indexer is not ready,
 for a CI step that should fail then.
 
 `--json` prints the plan with snake_case keys and `rows` beside it: `rows` is
@@ -2137,6 +2155,28 @@ are listed after the answer. `--json` carries `"ambiguous": true` and
 `path` and `line`, the one answered for first (`[]` when the name is
 unambiguous); `target` and `summary` name the same definition. `explore` and
 `implementations` (which prefers a type) do the same.
+
+### `edge`, `edge dispute`
+
+**Answers:** how do I tell the index about an edge no parser can see, or that
+one it found is wrong? Relationships a person knows are declared in
+`.graphlume/links.yml` (`links:` entries with `from`, `to`, `kind` and
+`reason`). They are stored as `source=declared` at high confidence, labelled
+`declared` in answers, and go stale (reported, not written) when an endpoint
+disappears. A declared edge whose pair also has an indexed edge of another kind
+is reported as a conflict.
+
+`graphlume edge dispute <from> <to> --reason <text>` records an edge as wrong:
+the dispute is written to `links.yml` (under `disputed:`), so it survives
+reindexing, and every edge from `<from>` to `<to>` is hidden from answers,
+which say the edge was disputed. Endpoints are matched by exact qualified
+name, else by a bare name unique in the index.
+
+| Flag | Effect |
+|---|---|
+| `--reason <text>` | why the edge is wrong (required) |
+
+`edge dispute` is text-only: `--json` is refused.
 
 ### `context`
 
@@ -2808,12 +2848,12 @@ SARIF 2.1.0.
 | `--base REF` / `--head REF` | the change to check |
 | `--format markdown\|sarif\|json` | output format |
 | `--out FILE` | write the report to a file |
-| `--fail-on-violations` | **exit 1** on an architecture violation or an error-severity `policy:` violation |
+| `--fail-on violations\|none` | `violations`: **exit 1** on an architecture violation or an error-severity `policy:` violation; `none` turns the gate off. `--fail-on-violations` is its deprecated alias |
 
 Policy results are added to the Markdown (a `Policy` row and section) and to the
 SARIF run; without a `policy:` block the output is unchanged. When the policy has
 an `architecture:` rule, its severity decides whether architecture violations
-fail the build, so `severity: warning` there stops `--fail-on-violations` from
+fail the build, so `severity: warning` there stops `--fail-on violations` from
 failing on them. A violation that rests on a `low` edge never fails the build
 and is never a SARIF `error`: it is in the report, as a warning or a note.
 
@@ -3338,6 +3378,25 @@ Concepts: mcp, redaction, responses, secret, add; action: add. …
 
 Pipe `--json` into `verify`.
 
+### `audit report`
+
+**Answers:** who used which repositories and tools? `graphlume audit report
+[audit-log]` reads an audit log and prints, for each token name, repository
+and tool, how many calls were made and how many failed (a tool error or a
+protocol error). Calls made without a token are listed as `(no token)`; lines
+written before the log recorded a repository show `(unknown)`. With no file it
+reads the one named by `$GRAPHLUME_AUDIT_LOG`.
+
+| Flag | Effect |
+|---|---|
+| `--since <when>` | count calls from this date (`2026-11-01`), RFC 3339 time or duration back from now (`30d`, `24h`) (default `30d`) |
+| `--format csv\|json` | output format (default `csv`) |
+
+```
+graphlume audit report --since 30d .graphlume/audit.jsonl
+graphlume audit report --format json audit.jsonl
+```
+
 ### `audit verify`
 
 **Answers:** is the audit log complete and unedited? The server's audit log
@@ -3400,7 +3459,7 @@ plan as `test_plan` and the change set as `changed_files`, which is what
 | `--base <rev>` | measure the change from `<rev>` (committed changes included) instead of `HEAD` |
 | `--changed <a,b,c>` | name the changed files instead of reading them from git |
 | `--changed-from <file>` | file holding one changed path per line (`-` for stdin) |
-| `--fail-on-leads` | exit non-zero when only leads were found |
+| `--fail-on leads\|none` | `leads`: exit non-zero when only leads were found; `none` turns the gate off. `--fail-on-leads` is its deprecated alias |
 | `--min-confidence exact\|high\|medium\|low` | raise the confidence floor |
 | `--local-proof-only` | refuse to verify against compiler proof pulled from CI (`scip pull`, `index pull`) or a snapshot, so `exact` means proved on this machine |
 
@@ -3413,7 +3472,7 @@ C say they could not compare it.
 | Code | Disposition | Meaning |
 |---|---|---|
 | 0 | `pass` | every question was asked, nothing was found |
-| 0 | `advisory` | findings exist, all of them leads (`--fail-on-leads` makes this 1) |
+| 0 | `advisory` | findings exist, all of them leads (`--fail-on leads` makes this 1) |
 | 1 | `fail` | at least one finding is a FACT |
 | 3 | `unverified` | there was nothing to check against: no change, or no check engaged it |
 
@@ -3568,6 +3627,7 @@ where the graph is silent, the document says so instead of guessing.
 |---|---|
 | `--out <dir>` | write the two files there (default: stdout) |
 | `--check` | regenerate in memory and compare; **exit 1** on drift |
+| `--fail-on drift\|none` | implies `--check`; `drift` exits 1 on drift, `none` reports it and exits 0 |
 | `--max-components N` / `--max-depth N` / `--max-endpoints N` | caps (0 = default) |
 
 Output is deterministic: the same index regenerates byte-identical files, so
@@ -3602,7 +3662,7 @@ cases through the engine and scores the pack it actually produces.
 
 | Flag | Effect |
 |---|---|
-| `--fail-on-regression` | **exit 1** when any case fails, for CI |
+| `--fail-on regression\|none` | `regression`: **exit 1** when any case fails, for CI; `none` turns the gate off. `--fail-on-regression` is its deprecated alias |
 
 A case names a task, the code a correct answer must contain (`expect`), and the
 code it must not (`forbid`). The second half is what makes the number mean
@@ -4376,6 +4436,7 @@ which works for every project.
 | Flag | Effect |
 |---|---|
 | `--check` | verify the committed file lists the current module graph; non-zero exit if not — the form CI runs. The licence column is not compared, because it depends on what this machine's module cache holds |
+| `--fail-on drift\|none` | implies `--check`; `drift` exits non-zero when the committed file is out of date, `none` reports it and exits 0 |
 | `--gate` | fail on an unknown licence or one outside the allowlist; implies `--check`. Run `go mod download` first, so the module cache holds the licence files |
 | `--gate --policy FILE` | in any project: check every declared dependency against a policy file, conventionally `.graphlume/licenses.yml`. Fails when a licence is denied or needs review; an unknown licence always needs review |
 | `--notice` | write `THIRD_PARTY_NOTICES.md`: the project's declared dependencies, the licence found for each and where it was read |
@@ -5129,7 +5190,7 @@ without `root` is answered as before.
 | `--all` | with `--http`, serve every repository in the registry from one listener: each answers at `/r/<id>/mcp` and `/r/<id>/api/v1` and is opened on its first request, and `/repos` lists the ids. Every tool takes an optional `project` (another served id), and on the `full` profile the `estate` tool answers across all of them. The token is taken only as `Authorization: Bearer`; without `--tokens-file` it comes from `$GRAPHLUME_MCP_TOKEN` or is generated into `~/.graphlume/serve-all-token`. One audit log serves every repository, and its lines and the metrics name each repository by its id. With `--tokens-file`, each token sees only the repositories its `repos` name; any other answers 404, as one that is not served. Not valid with `--estate`, `--watch` or `--allow-path-token-remote` |
 | `--repos FILE` | with `--http`, serve the repositories this file lists as `--all` does: one registry id or repository root per line (relative to the file), blank lines and `#` comments skipped |
 | `--github-app` | with `--all` or `--repos`, answer a GitHub App's pull-request webhooks at `/hooks/github-app`: for an opened, reopened, synchronized or ready-for-review pull request of a served repository, the head is fetched, the `pr-impact` analysis runs against the served index, and a check run carrying the verdict (BLOCK fails, REVIEW is neutral, APPROVE succeeds) and one annotation per guard finding (at most 50) is posted. Credentials come only from the environment: `$GRAPHLUME_GITHUB_APP_ID`, `$GRAPHLUME_GITHUB_APP_KEY_FILE` (path of the App's private key PEM) and `$GRAPHLUME_GITHUB_APP_WEBHOOK_SECRET` (the webhook's `X-Hub-Signature-256` secret); `$GRAPHLUME_GITHUB_API_URL` names a GitHub Enterprise Server API. The webhook does not take the bearer token |
-| `--sync` | with `--all` or `--repos`, keep each repository current with its remote: every `sync.interval` (user config, default `5m`; `0` syncs only on a push) and on a push webhook at `/hooks/sync/<id>`, the server runs `git fetch`, fast-forwards the checked-out branch to its upstream, updates a copy of the index in `<index>.staging` and swaps it in; calls in flight finish on the old index. The webhook exists only when `$GRAPHLUME_SYNC_SECRET` is set and accepts a push signed with it (`X-Hub-Signature-256` or `X-GraphLume-Signature-256`, `sha256=` HMAC of the body) or carrying it in `X-Gitlab-Token`; it does not take the bearer token. A delivery already received (the same `X-GitHub-Delivery`, `X-Gitlab-Event-UUID` or `X-GraphLume-Delivery` id, or the same body under `X-Hub-Signature-256`), at any repository's path, is answered 200 and starts no sync. Pushes during a sync fold into one more sync; `/readyz` answers 503 while no served repository has an index or a repository's last sync failed |
+| `--sync` | with `--all` or `--repos`, keep each repository current with its remote: every `sync.interval` (user config, `5m` unless set; `0` syncs only on a push) and on a push webhook at `/hooks/sync/<id>`, the server runs `git fetch`, fast-forwards the checked-out branch to its upstream, updates a copy of the index in `<index>.staging` and swaps it in; calls in flight finish on the old index. The webhook exists only when `$GRAPHLUME_SYNC_SECRET` is set and accepts a push signed with it (`X-Hub-Signature-256` or `X-GraphLume-Signature-256`, `sha256=` HMAC of the body) or carrying it in `X-Gitlab-Token`; it does not take the bearer token. A delivery already received (the same `X-GitHub-Delivery`, `X-Gitlab-Event-UUID` or `X-GraphLume-Delivery` id, or the same body under `X-Hub-Signature-256`), at any repository's path, is answered 200 and starts no sync. Pushes during a sync fold into one more sync; `/readyz` answers 503 while no served repository has an index or a repository's last sync failed |
 | `--stateless` | with `--http`, keep no sessions, so clients can negotiate MCP 2026-07-28; the default is stateful (2025-11-25). `serve.stateless: true` in user config sets it too, and the flag wins. See [protocols](guides/protocols.md#stateless-http) |
 | `--audit-log FILE` | append one JSON line per tool call (default: `$GRAPHLUME_AUDIT_LOG`); records the call, never the answer. Rotated at `audit.max_mb` in user config, under a lock every writing process shares; see [rotating it](guides/protocols.md#rotating-it) |
 | `--check-edits` | on by default: before every answer, re-index the files changed in the working tree since the last check (except `handoff`, which reads the working tree itself, and `prompt`, whose grounding answers inside its own time budget from the index as it stands); `--check-edits=false` turns it off |
