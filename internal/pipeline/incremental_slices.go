@@ -379,6 +379,7 @@ func pendingOf(work []FileChange) []registry.PendingChange {
 func (s *IncrementalStats) add(o IncrementalStats) {
 	s.Examined += o.Examined
 	s.VanishedKept = append(s.VanishedKept, o.VanishedKept...)
+	s.ParseTooSlow = append(s.ParseTooSlow, o.ParseTooSlow...)
 	s.Added += o.Added
 	s.Modified += o.Modified
 	s.Deleted += o.Deleted

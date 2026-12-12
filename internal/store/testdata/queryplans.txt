@@ -1811,7 +1811,7 @@ SELECT name, fqn FROM symbols WHERE index_run_id = ? AND kind <> 'file'
   SEARCH symbols USING INDEX idx_symbols_fqn (index_run_id=?)
 
 ### registry.(*Registry).ParseSummary
-SELECT path, language, size_bytes, parse_status, COALESCE(parse_error,'') FROM files WHERE index_run_id = ?
+SELECT path, language, size_bytes, parse_status, COALESCE(parse_error,''), content_hash FROM files WHERE index_run_id = ?
   SEARCH files USING INDEX idx_files_lang (index_run_id=?)
 
 ### registry.(*Registry).PendingChangeCount

@@ -126,6 +126,12 @@ type IncrementalStats struct {
 	// stopped early and produced none, twice. Their stored state is kept,
 	// they stay pending, and the next pass tries them again.
 	VanishedKept []string
+	// ParseTooSlow is the modified files left as the index holds them
+	// because the wall clock stopped registry.ClockStopsBeforeSkip parses in
+	// a row of their unchanged content (see skipTooSlow). They are not
+	// pending: a refresh reads them again once they change, the parse limit
+	// is raised, or a full index runs.
+	ParseTooSlow []string
 
 	// unapplied is the changed files a pass stopped before because
 	// IncrementalOptions.overrun said so: still different from the index,
@@ -489,6 +495,9 @@ func Incremental(
 	if parsers == nil {
 		parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
 	}
+	// Asked for the wall-clock allowance (skipTooSlow), which the cache's
+	// wrapper does not report.
+	allowances := parsers
 	parsers, cached := withParseCache(parsers, opts.ParseCache)
 	defer func() {
 		cached.flush()
@@ -512,6 +521,12 @@ func Incremental(
 			}
 			retErr = RecordCapture(ctx, reg, runID, walker)
 		}()
+	}
+
+	// A file the clock keeps stopping on the same content is left as it is.
+	changes, stats.ParseTooSlow, err = skipTooSlow(ctx, reg, runID, walker, allowances, changes)
+	if err != nil {
+		return stats, err
 	}
 
 	// Files whose event edges meet at a topic node a replaced or deleted file
@@ -785,6 +800,11 @@ func Incremental(
 					if err := afterReplaceFileForTest(ch.Path); err != nil {
 						return err
 					}
+				}
+				// Whether the clock stopped this parse, counted per content;
+				// see skipTooSlow.
+				if err := w.NoteParseClock(ctx, f.Path, f.ContentHash, facts.ClockLimit); err != nil {
+					return err
 				}
 				// ApplyFile has written real row ids back into symbols and f, so
 				// the staged analysis rows can be attributed now.
@@ -1538,6 +1558,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	if res.Err != nil {
 		facts.File.ParseError = res.Err.Error()
 	}
+	facts.ClockLimit = res.ClockLimit
 	facts.Symbols = res.Symbols
 	facts.References = res.References
 	facts.Imports = res.Imports

@@ -53,6 +53,11 @@ type ParseSummary struct {
 
 	// LargestTooLarge names the largest files skipped for size, largest first.
 	LargestTooLarge []FileNote `json:"largest_too_large,omitempty"`
+	// TooSlow is how many of Incomplete a refresh no longer reads: the wall
+	// clock stopped ClockStopsBeforeSkip parses in a row of their current
+	// content. Their entries in IncompleteFiles say so and how to retry.
+	TooSlow int64 `json:"parse_too_slow,omitempty"`
+
 	// IncompleteFiles and FailedFiles name the abandoned files, by path.
 	IncompleteFiles []FileNote `json:"incomplete_files,omitempty"`
 	FailedFiles     []FileNote `json:"failed_files,omitempty"`
@@ -94,8 +99,12 @@ func (s ParseSummary) Parsed() int64 {
 // index measured (97,000 files) the pass is tens of milliseconds.
 func (r *Registry) ParseSummary(ctx context.Context, runID int64) (ParseSummary, error) {
 	var s ParseSummary
+	stops, err := r.ClockStops(ctx)
+	if err != nil {
+		return s, err
+	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT path, language, size_bytes, parse_status, COALESCE(parse_error,'')
+		SELECT path, language, size_bytes, parse_status, COALESCE(parse_error,''), content_hash
 		  FROM files WHERE index_run_id = ?`, runID)
 	if err != nil {
 		return s, fmt.Errorf("registry: parse summary for run %d: %w", runID, err)
@@ -106,10 +115,10 @@ func (r *Registry) ParseSummary(ctx context.Context, runID int64) (ParseSummary,
 	otherReasons := map[string]int64{}
 	for rows.Next() {
 		var (
-			path, lang, status, perr string
-			size                     int64
+			path, lang, status, perr, hash string
+			size                           int64
 		)
-		if err := rows.Scan(&path, &lang, &size, &status, &perr); err != nil {
+		if err := rows.Scan(&path, &lang, &size, &status, &perr, &hash); err != nil {
 			return s, fmt.Errorf("registry: parse summary for run %d: %w", runID, err)
 		}
 		s.Files++
@@ -125,6 +134,10 @@ func (r *Registry) ParseSummary(ctx context.Context, runID int64) (ParseSummary,
 			switch reason {
 			case model.ParseReasonBudgetExceeded, model.ParseReasonStoppedEarly:
 				s.Incomplete++
+				if c, ok := stops[path]; ok && c.Stops >= ClockStopsBeforeSkip && c.ContentHash == hash {
+					s.TooSlow++
+					note.Detail = c.TooSlowDetail() + "; last parse: " + perr
+				}
 				s.IncompleteFiles = append(s.IncompleteFiles, note)
 			case model.ParseReasonLegacy:
 				s.LegacyPartial++

@@ -167,6 +167,12 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 	if err != nil {
 		return fmt.Errorf("add file %s: %w", f.Path, err)
 	}
+	// Whether the clock stopped this parse, counted per content. A full
+	// index reads every file whatever the count says; a refresh reads the
+	// count (see skipTooSlow).
+	if err := s.writer.NoteParseClock(ctx, f.Path, f.ContentHash, facts.ClockLimit); err != nil {
+		return fmt.Errorf("clock stop of %s: %w", f.Path, err)
+	}
 
 	// Analysis symbols (endpoints, tables, columns) are written alongside the
 	// parser's, not in a separate pass: they belong to the same file and the

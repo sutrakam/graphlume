@@ -290,6 +290,7 @@ var oracleIgnoredTables = map[string]string{
 	"unresolved_members":  "a view over symbol_references (unresolved or ambiguous, non-external calls on a receiver); derived, so its rows are already hashed through the references section",
 	"run_file_stats":      "each file's share of run_language_stats, which is its sum; the shares are rows of file ids and the sum is compared",
 	"run_stats_dirty":     "a work queue the figures refresh drains; its rows are not facts",
+	"parse_clock_stops":   "how many parses in a row the wall clock stopped on a file's content; a verdict about machine speed kept to stop re-reading a too-slow file, not a repository fact",
 	"pending_changes":     "the changed files an incremental pass has not applied yet; empty once a pass finishes, bookkeeping, not a repository fact",
 }
 
