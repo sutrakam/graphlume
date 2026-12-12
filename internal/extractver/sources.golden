@@ -1,10 +1,11 @@
-d789fca80b5e044dce00d1cdc0d7c09dcd331795b3dd95dd4feb8965d3dd5a94
+6c1d09f5bbf13c38866c70ed03d6b1f9416cd4beb2be33d3e934c48f020b61e2
 shared 10
-apex 1
+apex 2
 c_sharp 2
 cpp 1
 crystal 1
 cuda 1
+d 1
 go 3
 hlsl 1
 java 3
@@ -12,6 +13,6 @@ javascript 1
 php 1
 python 2
 rust 1
-scala 1
+scala 2
 tsx 2
 typescript 3

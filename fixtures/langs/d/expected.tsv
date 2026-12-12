@@ -1,7 +1,8 @@
 # D. A class, struct, union and enum are class, an interface is interface, `alias X = T` is
 # type_alias. A function is function at the module level (nested ones too) and method in the body of
 # a class, struct, union or interface; a constructor is the method `this`. A variable at the top of the
-# module is variable, one in an aggregate is field.
+# module is variable, one in an aggregate is field. A template, and the template of a `mixin template`,
+# is package (a named scope its parameters instantiate); a variable in it is variable, a function function.
 # Not definitions: parameters, locals, enum members, a destructor, `unittest` blocks, import and module.
 sample.d	7	variable	limit
 sample.d	8	variable	greeting
@@ -34,3 +35,9 @@ sample.d	68	method	cost
 sample.d	72	class	Number
 sample.d	73	field	i
 sample.d	74	field	f
+templates.d	3	package	Box
+templates.d	5	variable	value
+templates.d	6	function	get
+templates.d	9	package	Counted
+templates.d	11	variable	count
+templates.d	12	function	bump

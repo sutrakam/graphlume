@@ -4,7 +4,6 @@
 # the others are not definitions, or are wrappers whose inner declaration is extracted.
 # Columns: language, node type, reason (tab-separated).
 apex	accessor_declaration	a get/set accessor: part of the property it belongs to
-apex	constant_declaration	recall gap: Apex extracts no field yet (fixtures/langs/apex/KNOWN_GAPS.md); a constant is a field and waits for that decision
 bash	case_item	one branch of a case statement, declares nothing
 c	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
 c	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
@@ -15,7 +14,7 @@ c_sharp	catch_declaration	the exception variable of a catch clause: a local
 c_sharp	conversion_operator_declaration	not listed by the C# fixture rule: a conversion operator is named only by the type it converts to
 c_sharp	delegate_declaration	not a definition by the C# fixture rule (expected.tsv header)
 c_sharp	enum_member_declaration	an enum member: not listed
-c_sharp	extension_declaration	recall gap: a C# 14 extension block has no name; its members belong to the type it extends, which needs owner rules this grammar does not give
+c_sharp	extension_declaration	a C# 14 extension block has no name (its receiver_parameter names a type and a parameter); its members are extracted, qualified under the static class that declares them, the name C# calls them by
 c_sharp	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
 c_sharp	indexer_declaration	not a definition by the C# fixture rule: an indexer has no name
 cmake	block_def	a block() scope, declares nothing
@@ -61,11 +60,10 @@ d	anonymous_enum_declaration	its members are enum members, not definitions by th
 d	conditional_declaration	a version/static if block: its declarations are extracted from inside it
 d	invariant_declaration	a class invariant block, declares nothing
 d	mixin_declaration	a mixin expansion: code inserted from elsewhere, not a definition
-d	mixin_template_declaration	recall gap: a mixin template is a parameterised scope with no counterpart in the fixture kinds; left for the D fixture to decide
+d	mixin_template_declaration	a wrapper: the template_declaration inside it is extracted (a package, named after the template)
 d	module_declaration	the module header: read as the file's package, not a definition
 d	pragma_declaration	a pragma, declares nothing
 d	static_foreach_declaration	a static foreach: generated declarations a static index cannot name
-d	template_declaration	recall gap: a template is a parameterised scope with no counterpart in the fixture kinds (package? class?); left for the D fixture to decide
 d	unittest_declaration	a unittest block, anonymous
 dart	local_variable_declaration	a local variable
 dart	pattern_variable_declaration	a pattern binding: local

@@ -20,6 +20,10 @@ import (
 //   - a variable written at the top of the module is a variable (`auto x = 1;`,
 //     `int n;`) and one written in the body of an aggregate is a field. A `const`
 //     or `immutable` one is a constant. A local of a function is not a definition.
+//   - a template (`template Foo(T) { ... }`, and the template of a `mixin template
+//     Bar(T) { ... }`) is a module: a named scope its parameters instantiate
+//     (`Foo!int.x`), neither a type nor a function. Its members are qualified
+//     under it (`Foo.x`), a variable in it is a variable as at module level.
 //
 // Not definitions: parameters, enum members, a `unittest` block (its calls belong
 // to the file), a destructor, template parameters.
@@ -43,6 +47,7 @@ func init() {
 	definitionRefiners["d"] = ownersBy(map[string]string{
 		"class_declaration": "identifier", "struct_declaration": "identifier",
 		"union_declaration": "identifier", "interface_declaration": "identifier",
+		"template_declaration": "identifier",
 	})
 }
 
@@ -63,6 +68,9 @@ const dDefinitions = `
 (source_file (variable_declaration (declarator (identifier) @name)) @definition.variable)
 (source_file (auto_declaration (identifier) @name) @definition.variable)
 (aggregate_body (variable_declaration (declarator (identifier) @name)) @definition.field)
+
+(template_declaration (identifier) @name) @definition.module
+(template_declaration (variable_declaration (declarator (identifier) @name)) @definition.variable)
 `
 
 const dCalls = `

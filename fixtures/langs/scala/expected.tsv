@@ -5,8 +5,10 @@
 # a function, the catch-all kind for a kind the query does not name. A call, a
 # `new` and an import are not definitions. A type alias (also an abstract type
 # member) is a type_alias, and an operator def (`def /`) a function. A def local
-# to a block, and a def of an anonymous class, are not definitions. An abstract `val` or `var` in a
-# trait or class (`val name: String`) is a field (Abstract.scala); a concrete one is not listed yet.
+# to a block, and a def of an anonymous class, are not definitions. A `val` or `var` in the body of a
+# class, object or trait is a field, abstract (`val name: String`, Abstract.scala) or with a value
+# (`val step = 1`, Members.scala); one in a def's block or an anonymous class is a local, and a
+# destructuring `val (a, b) = ...` is not listed.
 Sample.scala	6	interface	Shape
 Sample.scala	7	function	area
 Sample.scala	10	class	Circle
@@ -31,3 +33,14 @@ Abstract.scala	1	interface	Settings
 Abstract.scala	2	field	name
 Abstract.scala	3	field	retries
 Abstract.scala	4	field	timeout
+Members.scala	1	class	Counter
+Members.scala	2	field	step
+Members.scala	3	field	current
+Members.scala	4	field	label
+Members.scala	7	function	next
+Members.scala	15	variable	Defaults
+Members.scala	16	field	retries
+Members.scala	17	field	name
+Members.scala	18	function	build
+Members.scala	24	interface	Limits
+Members.scala	25	field	ceiling
