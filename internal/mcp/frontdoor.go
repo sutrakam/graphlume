@@ -13,22 +13,22 @@ import (
 )
 
 type frontdoorArgs struct {
-	Action string `json:"action" jsonschema:"The code intelligence action to execute: 'explore', 'context', 'search', 'symbol', 'callers', 'callees', 'references', 'writers', 'impact', 'tests', 'diff', 'compress_diff', 'changes', 'compare', 'compat', 'implementations', 'overview', 'query', 'outline', 'skeleton', 'handoff', 'pack', 'endpoints', 'outbound', 'tables', 'blindspots', 'plan', 'rename', 'config', 'patch', 'paths', 'flow_verdict', 'traceback', 'mentions', 'history', 'projects', 'estate', 'pattern', 'flows', 'gates', 'flows_to', 'shape_check', 'api_impact', 'index', 'status', or 'batch' (put links, callers or impact in kind and member:symbol in name)."`
+	Action string `json:"action" jsonschema:"What to do: an action the description's examples show. 'estate': links, callers or impact in kind, member:symbol in name."`
 
-	Query   string `json:"query,omitempty" jsonschema:"Search query, natural language task description, SQL graph query, target symbol for 'paths', the session goal for 'handoff', or the snippet for 'pattern'."`
-	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, or config key name to look up or analyze; the git base revision for 'handoff'."`
+	Query   string `json:"query,omitempty" jsonschema:"Search text, task, SQL, 'paths' target, 'handoff' goal or 'pattern' snippet."`
+	Name    string `json:"name,omitempty" jsonschema:"Symbol, table, config key or git revision."`
 	NewName string `json:"new_name,omitempty" jsonschema:"Replacement identifier for 'rename'."`
 
 	PlanToken string `json:"plan_token,omitempty" jsonschema:"rename, pattern: token from a preview; applies it."`
-	Path      string `json:"path,omitempty" jsonschema:"File path to disambiguate or scope the query; the file for 'skeleton'."`
-	Line      int    `json:"line,omitempty" jsonschema:"1-based line number for precise symbol selection."`
+	Path      string `json:"path,omitempty" jsonschema:"File path to scope or disambiguate."`
+	Line      int    `json:"line,omitempty" jsonschema:"1-based line."`
 
-	Diff         string `json:"diff,omitempty" jsonschema:"Unified git diff text for impact or diff compression."`
-	Content      string `json:"content,omitempty" jsonschema:"Proposed file content for patch dry-run or symbol edit actions; 'pattern': rewrite template."`
-	Within       string `json:"within,omitempty" jsonschema:"Path filter for call sites or items in callers, references, endpoints, or tables (e.g. 'src/')."`
+	Diff         string `json:"diff,omitempty" jsonschema:"Unified git diff."`
+	Content      string `json:"content,omitempty" jsonschema:"'patch': file content; 'traceback': stack trace; 'pattern': rewrite template."`
+	Within       string `json:"within,omitempty" jsonschema:"Path filter, e.g. 'src/'."`
 	ExcludeTests bool   `json:"exclude_tests,omitempty" jsonschema:"callers, references, impact: leave out test files."`
 	Lang         string `json:"lang,omitempty" jsonschema:"'search', 'pattern': language."`
-	Kind         string `json:"kind,omitempty" jsonschema:"Optional filter: symbol kind, HTTP method for 'endpoints', blindspot category for 'blindspots', or sub-action for 'estate'."`
+	Kind         string `json:"kind,omitempty" jsonschema:"Filter: symbol kind, HTTP method, blindspot category or estate sub-action."`
 	Match        string `json:"match,omitempty" jsonschema:"For 'symbol': exact (default), prefix or fuzzy name matching."`
 	Status       string `json:"status,omitempty" jsonschema:"Status filter for 'config' listing: undeclared, unread, or declared."`
 
@@ -37,10 +37,10 @@ type frontdoorArgs struct {
 	Offset         int      `json:"offset,omitempty" jsonschema:"Pagination offset."`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
 	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"'context': tokens to gather (1000-64000, 8000)."`
-	HubDegreeLimit int      `json:"hub_degree_limit,omitempty" jsonschema:"Stop graph walks from expanding through symbols with more than this many edges (0 = off)."`
-	DryRun         bool     `json:"dry_run,omitempty" jsonschema:"If true, returns preview and diff without modifying files on disk."`
-	Via            string   `json:"via,omitempty" jsonschema:"Intermediate symbol for path searches."`
-	Exclude        []string `json:"exclude,omitempty" jsonschema:"Symbol names to exclude from path searches."`
+	HubDegreeLimit int      `json:"hub_degree_limit,omitempty" jsonschema:"Graph walks do not expand through symbols with more edges than this (0 = off)."`
+	DryRun         bool     `json:"dry_run,omitempty" jsonschema:"Preview without writing."`
+	Via            string   `json:"via,omitempty" jsonschema:"Symbol 'paths' must pass."`
+	Exclude        []string `json:"exclude,omitempty" jsonschema:"Symbols 'paths' avoids."`
 	MaxDepth       int      `json:"max_depth,omitempty" jsonschema:"Maximum hops for 'paths' (default 6) 'tests' (1 to 8, default 4) or 'flows' (default 8)."`
 	Fresh          bool     `json:"fresh,omitempty" jsonschema:"explore, context, symbol: serve all source in full, even lines already sent."`
 	Expand         []string `json:"expand,omitempty" jsonschema:"For 'search' and 'context': up to 12 identifier names the code may use."`

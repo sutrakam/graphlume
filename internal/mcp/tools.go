@@ -748,14 +748,15 @@ func toolDescriptions() map[string]string {
 
 		// The front door routes a chosen subset of the tools, not all of them:
 		// its schema is held to a measured budget (profilebudget_test.go), so
-		// the description says which tools are missing and where they are
-		// rather than listing the actions a second time (action's schema
-		// lists them).
-		"graphlume": "Compact front-door code intelligence interface: one schema routing a subset of the tools (see action). " +
-			"Others, such as changes, owners, and hotspots, need full (coverage and the reports need standard or full). Use action='context' for task-oriented " +
-			"context packing, 'explore' for single-turn symbol deep dives, 'search' for full-text code search, 'symbol' for definitions, " +
-			"'callers'/'callees'/'references' for graph traversal, 'impact'/'tests'/'plan' for blast-radius analysis, 'query' for SQL graph queries, " +
-			"'skeleton' for a file's signatures without bodies, and 'handoff' for a session handoff capsule from the working tree's diff.",
+		// the description says which tools are missing and where they are.
+		// It opens with the words an agent's tool search matches (who calls,
+		// what breaks, blast radius) and ends with one working call per action
+		// (frontdoor_examples.go), which is also where the action names are
+		// listed: the action argument's schema does not repeat them.
+		"graphlume": "Code intelligence: who calls it (callers), what it calls (callees), its definition (symbol), " +
+			"blast radius and what breaks if it changes (impact), the tests that reach it (tests), full-text search, " +
+			"task context and SQL graph queries. Others, such as changes, owners, and hotspots, need full " +
+			"(coverage and the reports need standard or full). Examples (action args): " + frontdoorExampleList() + ".",
 	}
 }
 
