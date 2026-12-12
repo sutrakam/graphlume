@@ -19,6 +19,11 @@ section — what is **not**.
 The user's own machine and the user's own config file are trusted. The threat is
 the repository, not the operator.
 
+The per-boundary version, with every threat's control and the risks that have
+none, is the [threat model](security/threat-model.md); what data moves where is
+the [data flow](security/data-flow.md). Running a shared server is covered by
+both and by the [Helm chart](../deploy/helm/graphlume/README.md).
+
 ## Repository config cannot grant execution
 
 This is the control the whole config package exists for.

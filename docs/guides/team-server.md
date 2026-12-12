@@ -16,19 +16,28 @@ Neither needs a token and neither names the project, a path or an error.
 
 ## Kubernetes
 
-A Helm chart is in `deploy/helm/graphlume`, and plain manifests of the same
-shape in `deploy/k8s`. The pod runs as uid 10001 with a read-only root
-filesystem, dropped capabilities and a volume claim for the repository and its
-index.
+A Helm chart is in `deploy/helm/graphlume` (see its
+[README](../../deploy/helm/graphlume/README.md)), and plain manifests of the same
+shape in `deploy/k8s`. The pod runs as uid 65532, the user of the image, with a
+read-only root filesystem, dropped capabilities, no service-account token and
+volumes for the repository and its index, for the server's home directory (the
+key that stamps the index) and for `/tmp`. `GRAPHLUME_OFFLINE=1` is set. The
+threats this answers and the ones it does not are in the
+[threat model](../security/threat-model.md).
 
 ```sh
 kubectl create secret generic graphlume-tokens --from-file=tokens.json
-helm install graphlume deploy/helm/graphlume --set allowedHosts={graphlume.example.internal}
+helm install graphlume deploy/helm/graphlume \
+  --set allowedHosts={graphlume.example.internal} --set indexOnStart=true
 ```
 
-Run one replica: one process owns the store. Build the index before the first
-start (`graphlume index` in the volume, for example from a Job); the pod stays
-unready until a run has finished.
+Run one replica: one process owns the store. `graphlume serve --http` exits
+when there is no index, so the pod restarts until one exists: fill the volume
+with the repository (an `extraInitContainers` entry that clones it, for
+example) and either set `indexOnStart=true` or run `graphlume index` in a
+one-off pod that mounts the same volumes. The kubelet's probes send the pod's
+IP as `Host`, which the server refuses, so the chart's probes send
+`Host: localhost`; do the same in any manifest of your own.
 
 ## systemd
 
