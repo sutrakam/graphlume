@@ -2,6 +2,10 @@ package mcp
 
 import (
 	"context"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -35,7 +39,67 @@ func TestProfileSchemaTokenBudget(t *testing.T) {
 	}
 	if got := tools[0].EstimatedTokens; got > compactSchemaTokens {
 		t.Fatalf("the compact profile's schema costs %d tokens, over the measured %d; re-measure with "+
-			"'graphlume tool list --profile compact' and update the figure here and in the docs", got, compactSchemaTokens)
+			"'graphlume tool list --profile compact' and update the figure here; TestCompactSchemaFigureInDocs holds the docs to it", got, compactSchemaTokens)
 	}
 	t.Logf("compact profile: %d tokens of schema", tools[0].EstimatedTokens)
+}
+
+// compactFigureDocs are the documents that state the compact profile's
+// schema cost, from this package's directory.
+var compactFigureDocs = []string{
+	"../../README.md", "../../BENCHMARKS.md", "../../docs/CLI.md", "../../docs/reference/cli.md",
+	"../../docs/ROADMAP.md", "../../docs/USER_GUIDE.md", "../../docs/reference/mcp-tools.md",
+	"../../llms.txt", "../../llms-install.md", "../../llms-full.txt",
+}
+
+// compactFigureRes find the compact profile's token figure the ways the
+// documents state it: "front-door tool of about 1,330 tokens", "router tool,
+// about 1,330 tokens", and BENCHMARKS.md's "**1,330 tokens** (`compact`)" and
+// its table row.
+var compactFigureRes = []*regexp.Regexp{
+	regexp.MustCompile(`(?:front-door|front door|router)[^|.]{0,60}?(?:about|~) ?([0-9][0-9,]*) tokens`),
+	regexp.MustCompile(`\*\*~?([0-9][0-9,]*) tokens\*\* \(` + "`compact`" + `\)`),
+	regexp.MustCompile("`compact` \\| 1 \\([^|]*\\| \\*\\*~?([0-9][0-9,]*) tokens"),
+}
+
+// TestCompactSchemaFigureInDocs holds every document's figure for the
+// compact profile to the schema cost the server measures now, within 3%, so
+// the figure is re-stated when the front door grows rather than left behind.
+func TestCompactSchemaFigureInDocs(t *testing.T) {
+	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
+	ctx := context.Background()
+	inv, err := fs.srv.NewInvoker(ctx, "cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inv.Close()
+	tools, err := inv.Tools(ctx)
+	if err != nil || len(tools) != 1 {
+		t.Fatalf("compact tools: %v %v", tools, err)
+	}
+	measured := float64(tools[0].EstimatedTokens)
+	for _, path := range compactFigureDocs {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(raw)), " ")
+		found := 0
+		for _, re := range compactFigureRes {
+			for _, m := range re.FindAllStringSubmatch(text, -1) {
+				n, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
+				if err != nil {
+					continue
+				}
+				found++
+				if d := float64(n)/measured - 1; d > 0.03 || d < -0.03 {
+					t.Errorf("%s says the compact profile costs %d tokens; the server measures %.0f: %q",
+						path, n, measured, m[0])
+				}
+			}
+		}
+		if found == 0 {
+			t.Errorf("%s states no figure for the compact profile", path)
+		}
+	}
 }
