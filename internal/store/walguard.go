@@ -18,6 +18,9 @@ const WALGuardThresholdBytes = JournalSizeLimitBytes / 4
 // near WALGuardThresholdBytes; this is the backstop for when it cannot keep up
 // (its tick slips on a loaded machine, or it is backing off after readers
 // defeated a RESTART), so the bound holds without depending on scheduling.
+// It is the hard ceiling (64 MiB plus one commit); the guard's own threshold
+// above is the steady state (about 17 MiB while the guard runs). A log seen at
+// 57-67 MiB means the guard was not running, not that the design allows it.
 const walWriterLimitBytes = JournalSizeLimitBytes
 
 const (
@@ -25,7 +28,9 @@ const (
 	// stays short: TestWALStaysBoundedUnderReaders measured the log peaking
 	// at about 17 MB with 5 ms and at 265-650 MB with 100 ms under four
 	// back-to-back readers, because a slower guard lets each reader gap the
-	// RESTART needs go by unseen. A stat every 5 ms is cheap next to that.
+	// RESTART needs go by unseen. The tick is only an os.Stat of the -wal file
+	// (200 a second); a checkpoint is never retried on the tick, only after a
+	// RESTART readers defeated, and then on walGuardBackoff and longer.
 	walGuardInterval = 5 * time.Millisecond
 	// walGuardBusy is how long one RESTART waits for readers to leave the log.
 	walGuardBusy = 2 * time.Second
