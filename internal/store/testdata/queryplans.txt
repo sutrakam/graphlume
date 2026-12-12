@@ -4643,6 +4643,3 @@ SELECT rowid, path, content, NULL, NULL FROM files_fts WHERE rowid > ? ORDER BY 
 SELECT id, COALESCE(signature, ''), COALESCE(doc, '') FROM symbols WHERE signature IS NOT NULL OR doc IS NOT NULL
   SCAN symbols
 
-### store.verifyPragmas.func1
-SELECT foreign_keys FROM pragma_foreign_keys
-  SCAN pragma_foreign_keys VIRTUAL TABLE INDEX 0:
