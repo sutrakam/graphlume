@@ -156,6 +156,7 @@ The questions an agent asks of an index, and the shaping of what comes back.
 | `internal/capability/rename` | Package rename decides where a rename must edit and whether it may. |
 | `internal/capability/reviewbrief` | Package reviewbrief orders the symbols a change touched for a reviewer. |
 | `internal/capability/runtime` | Package runtime correlates observed traces with the indexed graph. |
+| `internal/capability/specdrift` | Package specdrift compares a run's OpenAPI operations with the routes its code serves: which operations no route serves, and which routes no operation declares. |
 | `internal/capability/supplychain` | Package supplychain answers two questions about a project's declared dependencies: what are they, written in a form other tools consume (a CycloneDX SBOM), and — given advisories the user supplies — which of them fall in an affected range, and does the indexed code actually use them. |
 | `internal/capability/testgap` | Package testgap joins the two questions the other capabilities answer separately: "what does changing this reach" and "what covers that". |
 | `internal/capability/tests` | Package tests answers "which tests cover this?" over the shared code knowledge graph. |

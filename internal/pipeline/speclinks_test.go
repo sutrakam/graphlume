@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/capability/specdrift"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -121,6 +122,9 @@ func docLinks(t *testing.T, reg *registry.Registry, runID int64) []docLink {
 		if !ok || e.Kind != model.EdgeDocuments {
 			continue
 		}
+		if e.Evidence.Source != model.SourceDocumentation {
+			t.Errorf("a document's link claims source %q, want %q: %+v", e.Evidence.Source, model.SourceDocumentation, e)
+		}
 		dst, found, err := reg.SymbolByID(ctx, runID, e.DstID)
 		if err != nil || !found {
 			t.Fatalf("edge to a missing symbol: %+v %v", e, err)
@@ -216,5 +220,63 @@ func TestSpecAndDecisionLinksFollowAnIncrementalEdit(t *testing.T) {
 	}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("links after the edit:\n%s\nwant:\n%s", fmtLinks(got), fmtLinks(want))
+	}
+}
+
+// TestEachSpecJudgesOnlyItsOwnService: in a two-service repository each spec
+// is matched against the routes of its own service directory. Both services
+// serve GET /health; only the users spec declares it, so the users handler is
+// linked and the orders route is undocumented, never served by the users spec.
+func TestEachSpecJudgesOnlyItsOwnService(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"go.mod": "module example.com/mono\n\ngo 1.22\n",
+		"services/users/openapi.yaml": "openapi: 3.0.0\npaths:\n  /health:\n    get:\n      operationId: usersHealth\n" +
+			"  /users/{id}:\n    get:\n      operationId: getUser\n",
+		"services/users/server.go": "package users\n\nimport \"net/http\"\n\nfunc Health(w http.ResponseWriter, r *http.Request) {}\n\n" +
+			"func GetUser(w http.ResponseWriter, r *http.Request) {}\n\nfunc Routes(mux *http.ServeMux) {\n" +
+			"\tmux.HandleFunc(\"GET /health\", Health)\n\tmux.HandleFunc(\"GET /users/{id}\", GetUser)\n}\n",
+		"services/orders/api/openapi.yaml": "openapi: 3.0.0\npaths:\n  /orders:\n    post:\n      operationId: createOrder\n",
+		"services/orders/app.py": "from flask import Flask\napp = Flask(__name__)\n\n\n" +
+			"@app.route(\"/orders\", methods=[\"POST\"])\ndef create_order():\n    return \"\"\n\n\n" +
+			"@app.route(\"/health\", methods=[\"GET\"])\ndef orders_health():\n    return \"\"\n",
+	})
+	reg, runID, _ := indexTree(t, root, filepath.Join(t.TempDir(), "index.db"))
+	got := docLinks(t, reg, runID)
+	want := []docLink{
+		{"GET /health", "Health@services/users", model.ConfidenceHigh},
+		{"GET /users/{id}", "GetUser@services/users", model.ConfidenceHigh},
+		{"POST /orders", "create_order@services/orders", model.ConfidenceHigh},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("links:\n%s\nwant:\n%s", fmtLinks(got), fmtLinks(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("link %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	ctx := context.Background()
+	ops, err := reg.SymbolsOfKind(ctx, runID, string(model.KindOperation))
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoints, err := reg.EndpointReport(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, drift := specdrift.Analyse(ops, endpoints)
+	if len(drift.SpecOnly) != 0 {
+		t.Errorf("spec only = %+v", drift.SpecOnly)
+	}
+	var undocumented []string
+	for _, e := range endpoints {
+		if drift.Undocumented[e.SymbolID] {
+			undocumented = append(undocumented, e.Signature+" "+e.FilePath)
+		}
+	}
+	if len(undocumented) != 1 || undocumented[0] != "GET /health services/orders/app.py" {
+		t.Errorf("undocumented = %q, want the orders service's /health only", undocumented)
 	}
 }

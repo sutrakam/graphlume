@@ -192,6 +192,9 @@ type Route struct {
 	ID     int64
 	Method string
 	Path   string
+	// File is the repository path the route is declared in, for scoping a
+	// spec to the service it describes. Match does not read it.
+	File string
 }
 
 // RouteMatch is a route that serves an operation.

@@ -26,3 +26,41 @@ func TestOperationOfReadsTheNodeBack(t *testing.T) {
 		t.Errorf("operation = %+v", op)
 	}
 }
+
+func TestServiceDirIsTheNearestDirectoryWithRoutes(t *testing.T) {
+	routes := []string{"services/users/server.go", "services/orders/app.py", "main.go"}
+	for spec, want := range map[string]string{
+		"services/users/openapi.yaml":     "services/users",
+		"services/orders/api/openapi.yml": "services/orders",
+		"api/openapi.yaml":                "",
+		"openapi.json":                    "",
+	} {
+		if got := ServiceDir(spec, routes); got != want {
+			t.Errorf("ServiceDir(%q) = %q, want %q", spec, got, want)
+		}
+	}
+}
+
+// A spec with a base path judges the routes under it, wherever they are
+// declared, and no other.
+func TestABasePathScopesTheSpec(t *testing.T) {
+	ops := []registry.SymbolHit{
+		{ID: 10, Name: "GET /users/{id}", FilePath: "docs/v2.yaml", Doc: "base /v2"},
+		{ID: 11, Name: "GET /ping", FilePath: "docs/v2.yaml", Doc: "base /v2"},
+	}
+	endpoints := []registry.Endpoint{
+		{SymbolID: 1, Signature: "GET /v2/users/:id", FilePath: "a/server.go"},
+		{SymbolID: 2, Signature: "GET /v2/extra", FilePath: "b/server.go"},
+		{SymbolID: 3, Signature: "GET /ping", FilePath: "docs/handlers.go"},
+	}
+	matches, d := Analyse(ops, endpoints)
+	if len(matches[10]) != 1 || matches[10][0].Route.ID != 1 {
+		t.Errorf("matches of the users op = %+v", matches[10])
+	}
+	if len(d.SpecOnly) != 1 || d.SpecOnly[0].ID != 11 {
+		t.Errorf("a route outside the base path serves the op: %+v", d.SpecOnly)
+	}
+	if !d.Undocumented[2] || d.Undocumented[1] || d.Undocumented[3] {
+		t.Errorf("undocumented = %v, want route 2 only (3 is outside the spec's scope)", d.Undocumented)
+	}
+}

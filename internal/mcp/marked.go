@@ -107,7 +107,7 @@ func (s *Server) docItems(ctx context.Context, runID int64, sym registry.SymbolH
 	}
 	items := make([]Item, 0, len(docs))
 	for _, d := range docs {
-		it := Item{Name: d.Name, Path: d.FilePath, Line: d.StartLine, Confidence: d.EdgeConfidence, Source: d.Source}
+		it := Item{Name: d.Name, Path: d.FilePath, Line: d.StartLine, Confidence: d.EdgeConfidence, Source: d.EdgeSource}
 		switch model.EntityKind(d.Kind) {
 		case model.KindDecision:
 			it.Kind = "decision"

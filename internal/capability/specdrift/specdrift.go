@@ -1,13 +1,22 @@
 // Package specdrift compares a run's OpenAPI operations with the routes its
 // code serves: which operations no route serves, and which routes no
 // operation declares. The matching rule is openapi.Match's; this package
-// reads the run and hands it the two sides. The pass that links operations to
-// their handlers (pipeline.LinkSpecsAndDecisions) reads the routes through the
-// same LiveRoutes, so a route counts as served by one rule everywhere.
+// decides which routes each spec may judge (its scope) and hands Match the two
+// sides. The pass that links operations to their handlers
+// (pipeline.LinkSpecsAndDecisions) matches through the same Analyse, so a
+// route counts as served by one rule everywhere.
+//
+// A spec judges only the routes in its scope: under its base path (Swagger
+// basePath, or the first server URL's path) when it declares one, else in its
+// service directory, the nearest directory above the spec that holds a route
+// (the whole repository when none does). In a repository with one service
+// per directory, each service's spec judges that service alone. A route no
+// spec's scope covers is neither served nor undocumented.
 package specdrift
 
 import (
 	"context"
+	"path"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/analyze/openapi"
@@ -30,7 +39,7 @@ func LiveRoutes(endpoints []registry.Endpoint) []openapi.Route {
 			continue
 		}
 		seen[e.SymbolID] = true
-		out = append(out, openapi.Route{ID: e.SymbolID, Method: method, Path: p})
+		out = append(out, openapi.Route{ID: e.SymbolID, Method: method, Path: p, File: e.FilePath})
 	}
 	return out
 }
@@ -48,25 +57,70 @@ type Drift struct {
 	// Operations is how many operations the specs declare; zero means the
 	// run has no spec and the fields below are empty.
 	Operations int
-	// SpecOnly are the operation nodes no route serves.
+	// SpecOnly are the operation nodes no route in their spec's scope serves.
 	SpecOnly []registry.SymbolHit
-	// Undocumented holds the endpoint symbol ids of the routes no operation
-	// declares.
+	// Undocumented holds the endpoint symbol ids of the routes some spec's
+	// scope covers that no operation of any spec declares.
 	Undocumented map[int64]bool
 }
 
-// Report compares the run's OpenAPI operations with the routes of endpoints
-// (EndpointReport's, narrowed by the caller to the ones it lists).
-func Report(ctx context.Context, reg *registry.Registry, runID int64, endpoints []registry.Endpoint) (Drift, error) {
-	ops, err := reg.SymbolsOfKind(ctx, runID, string(model.KindOperation))
-	if err != nil || len(ops) == 0 {
-		return Drift{}, err
+// ServiceDir is the scope of a spec with no base path: the nearest directory
+// at or above the spec's own that holds one of routeFiles, "" (the whole
+// repository) when none does.
+func ServiceDir(specFile string, routeFiles []string) string {
+	for d := path.Dir(specFile); d != "." && d != "/" && d != ""; d = path.Dir(d) {
+		for _, f := range routeFiles {
+			if strings.HasPrefix(f, d+"/") {
+				return d
+			}
+		}
+	}
+	return ""
+}
+
+// inScope reports whether a spec with base path base and service directory
+// dir judges route r.
+func inScope(base, dir string, r openapi.Route) bool {
+	if base != "" {
+		t, b := openapi.Template(r.Path), openapi.Template(base)
+		return t == b || strings.HasPrefix(t, strings.TrimSuffix(b, "/")+"/")
+	}
+	return dir == "" || strings.HasPrefix(r.File, dir+"/")
+}
+
+// Analyse matches each operation node with the routes of endpoints in its
+// spec's scope, and reports the drift: the operations no route serves, and
+// the routes some spec covers that no operation declares. Matches is keyed by
+// operation symbol id.
+func Analyse(ops []registry.SymbolHit, endpoints []registry.Endpoint) (map[int64][]openapi.RouteMatch, Drift) {
+	if len(ops) == 0 {
+		return nil, Drift{}
 	}
 	routes := LiveRoutes(endpoints)
+	files := make([]string, 0, len(routes))
+	for _, r := range routes {
+		files = append(files, r.File)
+	}
+	dirOf := map[string]string{}
+	matches := map[int64][]openapi.RouteMatch{}
 	d := Drift{Operations: len(ops), Undocumented: map[int64]bool{}}
-	served := map[int64]bool{}
+	covered, served := map[int64]bool{}, map[int64]bool{}
 	for _, s := range ops {
-		ms := openapi.Match(OperationOf(s), routes)
+		op := OperationOf(s)
+		dir, ok := dirOf[s.FilePath]
+		if !ok {
+			dir = ServiceDir(s.FilePath, files)
+			dirOf[s.FilePath] = dir
+		}
+		var scoped []openapi.Route
+		for _, r := range routes {
+			if inScope(op.Base, dir, r) {
+				scoped = append(scoped, r)
+				covered[r.ID] = true
+			}
+		}
+		ms := openapi.Match(op, scoped)
+		matches[s.ID] = ms
 		if len(ms) == 0 {
 			d.SpecOnly = append(d.SpecOnly, s)
 		}
@@ -74,10 +128,22 @@ func Report(ctx context.Context, reg *registry.Registry, runID int64, endpoints 
 			served[m.Route.ID] = true
 		}
 	}
-	for _, rt := range routes {
-		if !served[rt.ID] {
-			d.Undocumented[rt.ID] = true
+	for _, r := range routes {
+		if covered[r.ID] && !served[r.ID] {
+			d.Undocumented[r.ID] = true
 		}
 	}
+	return matches, d
+}
+
+// Report reads the run's OpenAPI operations and analyses them against the
+// routes of endpoints (EndpointReport's, narrowed by the caller to the ones
+// it lists).
+func Report(ctx context.Context, reg *registry.Registry, runID int64, endpoints []registry.Endpoint) (Drift, error) {
+	ops, err := reg.SymbolsOfKind(ctx, runID, string(model.KindOperation))
+	if err != nil {
+		return Drift{}, err
+	}
+	_, d := Analyse(ops, endpoints)
 	return d, nil
 }

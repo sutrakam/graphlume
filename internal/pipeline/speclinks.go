@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/analyze/doclink"
-	"github.com/sutrakam/graphlume/internal/analyze/openapi"
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/capability/specdrift"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -57,7 +56,8 @@ var mentionKinds = map[string]bool{
 //
 //   - an operation to the handler of each route serving it: high when method
 //     and path are written alike, medium when only the parameter-folded
-//     template matches (openapi.Match);
+//     template matches (openapi.Match), among the routes in its spec's scope
+//     (specdrift.Analyse);
 //   - an operation to the type each request or response schema names: high
 //     when exactly one non-test type has the name, low for each of a few;
 //   - an ADR to each symbol or file it names in backticks: high for an
@@ -119,7 +119,7 @@ func docEdge(src, dst int64, conf model.Confidence, file string, line int, detai
 		Evidence: model.Evidence{
 			FilePath: file,
 			Range:    model.Range{Start: model.Position{Line: line}, End: model.Position{Line: line}},
-			Source:   model.SourceSourceCode,
+			Source:   model.SourceDocumentation,
 			Detail:   detail,
 		},
 	}
@@ -134,12 +134,12 @@ func (l *linker) operationEdges(ops []registry.SymbolHit, st *SpecLinkStats) ([]
 	for _, e := range endpoints {
 		handlerOf[e.SymbolID] = append(handlerOf[e.SymbolID], e)
 	}
-	routes := specdrift.LiveRoutes(endpoints)
+	scoped, _ := specdrift.Analyse(ops, endpoints)
 
 	var edges []model.Edge
 	for _, s := range ops {
 		op := specdrift.OperationOf(s)
-		matches := openapi.Match(op, routes)
+		matches := scoped[s.ID]
 		if len(matches) > 0 {
 			st.Served++
 		}

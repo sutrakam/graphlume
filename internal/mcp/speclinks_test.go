@@ -105,7 +105,7 @@ func TestSymbolAndContextShowTheDocumentsThatNameIt(t *testing.T) {
 	if !ok {
 		t.Fatalf("symbol GetUser does not show the ADR naming it:\n%s", resultText(res))
 	}
-	if adr.Path != "docs/adr/0001-users-in-go.md" || adr.Confidence != "high" ||
+	if adr.Path != "docs/adr/0001-users-in-go.md" || adr.Confidence != "high" || adr.Source != "documentation" ||
 		!strings.Contains(adr.Excerpt, "status: accepted") || !strings.Contains(adr.Excerpt, "date: 2024-01-02") {
 		t.Errorf("ADR item = %+v", adr)
 	}

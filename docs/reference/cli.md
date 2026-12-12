@@ -2384,6 +2384,11 @@ declare (`not in the spec:`). A route matches an operation by method and path
 with parameters folded (`{id}`, `:id` and `<int:id>` are one), with or without
 the spec's `basePath` or server path in front. `--json` carries the same under
 `spec_drift` (`operations`, `spec_only`, `undocumented`), `null` with no spec.
+A spec judges only the routes in its scope: under its base path when it
+declares one, else in its service directory (the nearest directory above the
+spec that holds a route, or the whole repository), so in a monorepo each
+service's spec judges that service alone and a route no spec covers is not
+reported.
 **Not covered:** API-gateway configuration files.
 
 ```

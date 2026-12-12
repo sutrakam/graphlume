@@ -59,8 +59,9 @@ type DocSource struct {
 	// Signature its status, Doc its date), or a heading or file of another
 	// document.
 	SymbolHit
-	// Confidence is the edge's, not the source node's.
+	// EdgeConfidence and EdgeSource are the edge's, not the source node's.
 	EdgeConfidence string
+	EdgeSource     string
 	EvidenceFile   string
 	EvidenceLine   int
 	Detail         string
@@ -76,7 +77,7 @@ func (r *Registry) DocSources(ctx context.Context, runID, symbolID int64, floor 
 	q := `
 		SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line,
 		       s.confidence, s.source, s.exported, COALESCE(s.signature, ''), COALESCE(s.doc, ''),
-		       e.confidence, e.evidence_file, e.evidence_line, COALESCE(e.detail, '')
+		       e.confidence, e.source, e.evidence_file, e.evidence_line, COALESCE(e.detail, '')
 		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id
 		  JOIN files f ON f.id = s.file_id
@@ -99,7 +100,7 @@ func (r *Registry) DocSources(ctx context.Context, runID, symbolID int64, floor 
 		var d DocSource
 		if err := rows.Scan(&d.ID, &d.Name, &d.FQN, &d.Kind, &d.FilePath, &d.StartLine, &d.EndLine,
 			&d.Confidence, &d.Source, &d.Exported, &d.Signature, &d.Doc,
-			&d.EdgeConfidence, &d.EvidenceFile, &d.EvidenceLine, &d.Detail); err != nil {
+			&d.EdgeConfidence, &d.EdgeSource, &d.EvidenceFile, &d.EvidenceLine, &d.Detail); err != nil {
 			return nil, fmt.Errorf("registry: scan doc source: %w", err)
 		}
 		// One document naming a symbol on three lines is one source.

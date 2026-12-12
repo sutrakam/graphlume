@@ -74,6 +74,10 @@ const (
 	SourceExternal   SourceType = "external"    // dependency manifests, advisories
 	SourceInferred   SourceType = "inferred"    // heuristic with no direct evidence
 	SourceDeclared   SourceType = "declared"    // stated by a person in .graphlume/links.yml
+	// SourceDocumentation is a link a document states: an OpenAPI operation
+	// to the handler serving it or the type its schema names, an ADR to the
+	// code it names. Evidence that the text says so, not that the code does.
+	SourceDocumentation SourceType = "documentation"
 )
 
 // EntityKind enumerates the node types in the knowledge graph. Spec §8.
