@@ -17,6 +17,7 @@ import (
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -83,17 +84,26 @@ type pendingServer struct {
 	baseProj string
 	baseCfg  config.Config
 
-	// rootsMu serialises asking the client, so concurrent calls make one
-	// round of requests, not several.
-	rootsMu sync.Mutex
+	// discovering counts rounds of asking the client for its roots still
+	// running; discoverStop ends them when the server is released.
+	discovering  sync.WaitGroup
+	discoverCtx  context.Context
+	discoverStop context.CancelFunc
 
 	mu           sync.Mutex
 	rootsChecked bool
-	retired      []func() // servers for a root the client has since left
-	roots        []string // every project folder the client opened
-	others       map[string]*liveRoot
-	live         *devmcp.Invoker // the real server, once an index exists
-	liveStop     func()
+	// rootsAsking is closed when the round of asking for roots in progress
+	// ends; nil when none is, so concurrent calls share one round.
+	rootsAsking chan struct{}
+	// rootsStale: the client said its roots changed during the round.
+	rootsStale bool
+	// released: the server is closing, so no new round starts.
+	released bool
+	retired  []func() // servers for a root the client has since left
+	roots    []string // every project folder the client opened
+	others   map[string]*liveRoot
+	live     *devmcp.Invoker // the real server, once an index exists
+	liveStop func()
 	// liveErr is why an index file that now exists could not be opened, kept
 	// so the answer can say so; retried no more often than retryAfter.
 	liveErr    error
@@ -172,6 +182,7 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 
 // release closes the real server and every one retired from a root change.
 func (p *pendingServer) release() {
+	p.stopDiscovery()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.liveStop != nil {
@@ -351,44 +362,108 @@ var rootsRetryDelays = []time.Duration{500 * time.Millisecond, time.Second, 2 * 
 // rootsAskTimeout bounds one request for the roots.
 var rootsAskTimeout = 500 * time.Millisecond
 
+// rootsCallWait is how long a tool call waits for the client's roots before it
+// answers with what is already known (the working directory's project, or what
+// to run). Asking goes on behind the call through the whole retry schedule, so
+// a client that answers late still moves the next call to its root; only the
+// call no longer waits for that. A client that answers at once, or after a
+// quick retry, is still answered for its root on the first call.
+const rootsCallWait = 750 * time.Millisecond
+
 // resolveRootFromSession asks the client for its roots whenever it advertises
 // them, and binds the server to the one that names a project. A root the
 // client names beats the working directory's guess. Unless --project was
 // given, an answer is kept until the client says its roots changed
 // (notifications/roots/list_changed), which asks again.
+//
+// The asking runs on its own goroutine, one round at a time; the call that
+// starts a round waits for it no longer than rootsCallWait, and a call made
+// while one is running does not wait.
 func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.CallToolRequest) {
 	if call == nil || call.Session == nil || p.pinned {
 		return
 	}
-	p.rootsMu.Lock()
-	defer p.rootsMu.Unlock()
 	p.mu.Lock()
-	checked := p.rootsChecked
+	if p.rootsChecked {
+		p.mu.Unlock()
+		return
+	}
+	done := p.rootsAsking
+	started := done == nil
+	if done == nil && p.released {
+		p.mu.Unlock()
+		return
+	}
+	if done == nil {
+		caps := call.ClientCapabilities()
+		if caps == nil || (caps.RootsV2 == nil && !caps.Roots.ListChanged) { //nolint:staticcheck // SA1019: see below; clients on earlier protocol versions still send roots
+			p.rootsChecked = true
+			p.mu.Unlock()
+			return
+		}
+		if p.discoverCtx == nil {
+			p.discoverCtx, p.discoverStop = context.WithCancel(p.ctx)
+		}
+		done = make(chan struct{})
+		p.rootsAsking, p.rootsStale = done, false
+		p.discovering.Add(1)
+		go p.discoverRoots(p.discoverCtx, call.Session, done)
+	}
 	p.mu.Unlock()
-	if checked {
+	if !started {
+		// Another call started this round and waits for it; this one
+		// answers with what is known now.
 		return
 	}
-	caps := call.ClientCapabilities()
-	if caps == nil || (caps.RootsV2 == nil && !caps.Roots.ListChanged) { //nolint:staticcheck // SA1019: see below; clients on earlier protocol versions still send roots
-		p.markChecked()
-		return
+	wait := time.NewTimer(rootsCallWait)
+	defer wait.Stop()
+	select {
+	case <-done:
+	case <-wait.C:
+	case <-ctx.Done():
 	}
+}
+
+// discoverRoots is one round of asking the client for its roots, retried on
+// rootsRetryDelays until answered. It binds the server before closing done, so
+// a call waiting on done is answered for the root.
+func (p *pendingServer) discoverRoots(ctx context.Context, session *sdk.ServerSession, done chan struct{}) {
+	defer p.discovering.Done()
+	var uris []string
+	defer func() {
+		p.mu.Lock()
+		// A list_changed that arrived during the round asks again on the
+		// next call: this answer may be from before the change.
+		p.rootsChecked = !p.rootsStale && ctx.Err() == nil
+		p.rootsAsking = nil
+		p.mu.Unlock()
+		close(done)
+	}()
 	// Roots are deprecated from protocol 2026-07-28 (SEP-2577) but remain the
 	// only way an agent that started us outside its workspace says where that
 	// workspace is; clients on earlier protocol versions still send them.
-	var res *sdk.ListRootsResult //nolint:staticcheck // SA1019: see above
 	for i := 0; ; i++ {
 		rctx, cancel := context.WithTimeout(ctx, rootsAskTimeout)
-		r, err := call.Session.ListRoots(rctx, &sdk.ListRootsParams{}) //nolint:staticcheck // SA1019: see above
+		r, err := session.ListRoots(rctx, &sdk.ListRootsParams{}) //nolint:staticcheck // SA1019: see above
 		cancel()
 		if err == nil && r != nil {
-			res = r
+			uris = make([]string, 0, len(r.Roots))
+			for _, root := range r.Roots {
+				if root != nil {
+					uris = append(uris, root.URI)
+				}
+			}
 			break
+		}
+		var rpcErr *jsonrpc.Error
+		if errors.As(err, &rpcErr) && rpcErr.Code == jsonrpc.CodeMethodNotFound {
+			// The client says it has no roots: asking again will not change
+			// that, until it says its roots changed.
+			return
 		}
 		if i >= len(rootsRetryDelays) || ctx.Err() != nil {
 			// Never answered: the working directory decides, until the
 			// client says its roots changed.
-			p.markChecked()
 			return
 		}
 		select {
@@ -397,13 +472,6 @@ func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.Ca
 			return
 		}
 	}
-	uris := make([]string, 0, len(res.Roots))
-	for _, r := range res.Roots {
-		if r != nil {
-			uris = append(uris, r.URI)
-		}
-	}
-	p.markChecked()
 	p.setRoots(uris)
 	if picked := pickWorkspaceRoot(uris); picked != "" {
 		p.bindRoot(picked)
@@ -412,16 +480,26 @@ func (p *pendingServer) resolveRootFromSession(ctx context.Context, call *sdk.Ca
 	}
 }
 
-func (p *pendingServer) markChecked() {
+// stopDiscovery ends a round of asking for roots and waits for it, so nothing
+// is bound after the server is released.
+func (p *pendingServer) stopDiscovery() {
 	p.mu.Lock()
-	p.rootsChecked = true
+	p.released = true
+	stop := p.discoverStop
 	p.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	p.discovering.Wait()
 }
 
 // rootsChanged makes the next call ask for the roots again.
 func (p *pendingServer) rootsChanged() {
 	p.mu.Lock()
 	p.rootsChecked = false
+	if p.rootsAsking != nil {
+		p.rootsStale = true
+	}
 	p.mu.Unlock()
 }
 
