@@ -1085,6 +1085,7 @@ the fix is described. A check that is `ok` needs nothing.
 | `compiler proof` | GraphLume has no pinned compiler indexer to download for a language on this platform | Informational; install that indexer yourself for compiler proof |
 | `network trust` | A proxy or certificate blocks downloads | See [Downloads fail with a certificate error](#downloads-fail-with-a-certificate-error-behind-a-proxy) |
 | `audit redaction` | The audit log's redaction did not run as expected | Report it with `graphlume doctor --bundle` |
+| `audit export` | An audit export (`audit.export_file`, `audit.syslog` or OTLP) has an address or file a server would refuse, or offline mode blocks a network export | Fix the path or address it names (syslog takes `udp://`, `tcp://` or `unix:///abs/path`; `unix://` is not supported on Windows; the export file cannot be the audit log itself), or unset `GRAPHLUME_OFFLINE` for a network export. Exports are off unless configured |
 | `cache plugins` | Cache-warming plugins are enabled and send requests | Disable them if you do not want the requests |
 | `semantic model` | The cached semantic model does not match its pin | Remove the cached model and let it download again |
 | `tee ignore rules` | Raw logs of failed commands are not excluded from git | Add the file `doctor` names to the ignore list it names |
