@@ -3000,6 +3000,14 @@ SELECT DISTINCT s.file_id FROM symbols s WHERE s.index_run_id = ? AND s.stable_k
   SEARCH k USING INDEX idx_symbols_file (file_id=?)
   USE TEMP B-TREE FOR DISTINCT
 
+### registry.(*Registry).fuzzyCandidateNames
+SELECT DISTINCT s.name, s.name_fold FROM symbols s WHERE s.index_run_id = ? AND s.kind <> 'file'
+  SEARCH s USING COVERING INDEX idx_symbols_fold (index_run_id=?)
+
+### registry.(*Registry).fuzzyCandidateNames
+SELECT DISTINCT s.name, s.name_fold FROM symbols s WHERE s.index_run_id = ? AND s.kind <> 'file' AND s.kind = ?
+  SEARCH s USING COVERING INDEX idx_symbols_fold (index_run_id=?)
+
 ### registry.(*Registry).goPackageMethods
 SELECT s.id, s.name, s.fqn, s.kind, f.path, s.start_line, s.end_line, s.confidence, s.source, s.exported FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND f.path LIKE '%.go' AND f.path NOT LIKE '%\_test.go' ESCAPE '\' AND f.path LIKE ? ESCAPE '\' AND f.path NOT LIKE ? ESCAPE '\' AND s.kind = ? AND s.exported = 1 AND s.name IN (?) ORDER BY s.name, f.path, s.start_line, s.id
   SEARCH s USING INDEX idx_symbols_name (index_run_id=? AND name=?)
@@ -3068,10 +3076,6 @@ SELECT f.path, f.language, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN
   SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-
-### registry.(*Registry).namesLike
-SELECT DISTINCT s.name FROM symbols s WHERE s.index_run_id = ? AND s.kind <> 'file' AND (s.name_fold LIKE ? ESCAPE '\' OR (s.name_fold = '' AND lower(s.name) LIKE ? ESCAPE '\')) LIMIT 3000
-  SEARCH s USING INDEX idx_symbols_name (index_run_id=?)
 
 ### registry.(*Registry).ormModels
 SELECT lower(s.name), f.path, lower(ta.table_name), s.start_line FROM table_accesses ta JOIN files f ON f.id = ta.file_id JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line WHERE ta.index_run_id = ? AND ta.verb = 'sqlalchemy.__tablename__' ORDER BY f.path, ta.start_line, s.start_line DESC

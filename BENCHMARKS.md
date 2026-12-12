@@ -91,6 +91,8 @@ A lookup that returns nothing scores 0. Rates are means over cases. Five cases p
 
 **Where it misses.** `find_symbols_by_name` ranks `Registry.FindSymbolsByName` 8th, behind seven production interfaces and adapters with the same method name, and `Registry.FindSymbolsByName` ranks it second behind the `capability.Registry` interface. precision@5 is lowest for partial and wrong-case queries (0.27 and 0.61 on this repository) because fuzzy lists every definition of each similar name.
 
+**Speed.** A fuzzy lookup on this repository's index (58,000 definitions) took 0.8 to 1.6 s in the store, 2.7 s for a whole `graphlume` call: each of up to eight trigrams read every symbol row of the run. It now reads the run's names once, from a covering index (migration 0048), in 55 to 130 ms; the whole call takes 0.45 s, and the 25-case self lookup bench runs in 1.7 s instead of 35 s.
+
 ---
 
 ## Speed and memory on real repositories
