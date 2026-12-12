@@ -65,14 +65,29 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
-      - name: unit and integration tests (race detector)
+      - name: unit and integration tests (race detector, coverage)
         # internal/cli runs in test-cli, split across runners: under -race it
-        # takes about 30 minutes on one.
+        # takes about 30 minutes on one. The profile credits each package with
+        # its own tests only; the weekly workflow measures cross-package.
         shell: bash
         run: |
           set -euo pipefail
           mapfile -t pkgs < <(go list ./... | grep -v '/internal/cli$')
-          go test -race -timeout 30m "${pkgs[@]}"
+          go test -race -covermode=atomic -coverprofile=coverage.out -timeout 30m "${pkgs[@]}"
+      - name: coverage by package, held to tests/coverage/ci-floors.txt
+        # The report goes to the job summary; a package more than two points
+        # below its floor fails the job.
+        if: ${{ !cancelled() && hashFiles('coverage.out') != '' }}
+        shell: bash
+        run: |
+          GRAPHLUME_CI_COVER_PROFILE="$PWD/coverage.out" GRAPHLUME_COVER_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            go test -count=1 -run TestCoverageHoldsTheCIFloors ./tests/coverage/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() && hashFiles('coverage.out') != '' }}
+        with:
+          name: coverage
+          path: coverage.out
+          retention-days: 14
       - name: end-to-end on this repository
         shell: bash
         run: |

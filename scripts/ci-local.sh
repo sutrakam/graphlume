@@ -103,10 +103,13 @@ for tool in go gofmt git; do ln -sf "$(command -v "$tool")" "$minbin/$tool"; don
 fullpath="$PATH"
 export PATH="$minbin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-current="unit and integration tests (race detector)"; step "$current"
+current="unit and integration tests (race detector, coverage)"; step "$current"
 pkgs=$(go list ./... | grep -v '/internal/cli$')
 # shellcheck disable=SC2086 # one package path per word
-go test -race -timeout 30m $pkgs
+go test -race -covermode=atomic -coverprofile="$tmp/coverage.out" -timeout 30m $pkgs
+
+current="coverage by package, held to tests/coverage/ci-floors.txt"; step "$current"
+GRAPHLUME_CI_COVER_PROFILE="$tmp/coverage.out" go test -count=1 -run TestCoverageHoldsTheCIFloors ./tests/coverage/
 
 # CI splits internal/cli across three runners (ci.yml test-cli), each with a
 # 25-minute bound. The same split and bound here, run one after another, so a
