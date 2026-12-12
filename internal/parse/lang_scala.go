@@ -54,6 +54,10 @@ func init() {
 (function_declaration (modifiers) . (operator_identifier) @name) @definition.function
 (type_definition . (type_identifier) @name) @definition.type_alias
 (type_definition (modifiers) . (type_identifier) @name) @definition.type_alias
+(val_declaration . (identifier) @name) @definition.field
+(val_declaration (modifiers) . (identifier) @name) @definition.field
+(var_declaration . (identifier) @name) @definition.field
+(var_declaration (modifiers) . (identifier) @name) @definition.field
 `, false)
 	definitionRefiners["scala"] = dropLocalDefinitions
 }

@@ -85,6 +85,11 @@ type Reliability struct {
 
 	// Reasons are the same finding at full length, with every count.
 	Reasons []string `json:"reasons,omitempty"`
+
+	// language is the index language of the symbol the answer is about, when
+	// coverage knew it. unseenClause reads it to count only the unparsed
+	// files that could hold the answer's rows.
+	language string
 }
 
 // Lead words. Each is the first word of an answer's first line.
@@ -571,7 +576,11 @@ func (c coverage) saysWhyNothingIsKnown() bool { return c.level() == Reliability
 
 // reliability is the value Server.reply grades and leads with.
 func (c coverage) reliability(subject string) *Reliability {
-	return &Reliability{Level: c.level(), Lead: c.lead(), Reasons: c.caveat(subject)}
+	r := &Reliability{Level: c.level(), Lead: c.lead(), Reasons: c.caveat(subject)}
+	if c.HasLang {
+		r.language = c.Lang.Language
+	}
+	return r
 }
 
 // worse returns whichever of two reliabilities is the less trustworthy, so a

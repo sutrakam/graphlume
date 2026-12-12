@@ -210,7 +210,12 @@ var supplements = map[string]string{
 (class_specifier name: (type_identifier) @name body: (field_declaration_list)) @definition.class
 (struct_specifier name: (type_identifier) @name body: (field_declaration_list)) @definition.class
 (enum_specifier name: (type_identifier) @name body: (enumerator_list)) @definition.enum
-`,
+` + cppScopes,
+
+	// CUDA and HLSL are C++ grammars; their inferred queries find functions
+	// and types, and these add the scopes and aliases (audit 6.1 check 6).
+	"cuda": cppScopes,
+	"hlsl": cppScopes,
 
 	"c_sharp": `
 (class_declaration name: (identifier) @name) @definition.class
@@ -287,6 +292,7 @@ var supplements = map[string]string{
 	// that type: `reference.type` binds only to a type and, where the org holds
 	// none of the name (String, Account, a standard SObject), is ignored.
 	"apex": `
+(trigger_declaration . (identifier) @name) @definition.class
 (object_creation_expression . (type_identifier) @name @reference.call.new)
 (object_creation_expression . (generic_type . (type_identifier) @name) @reference.call.new)
 (object_creation_expression . (scoped_type_identifier (type_identifier) @name .) @reference.call.new)
@@ -1408,3 +1414,13 @@ func arityDialectFor(language string) (arityDialect, bool) {
 	d, ok := arityDialects[language]
 	return d, ok
 }
+
+// cppScopes are the named declarations of the C++ grammars that are not
+// functions or types: a namespace (package; `namespace a::b` is one named
+// a::b), a `using Name = Type` alias and a C++20 concept (an interface: a set
+// of requirements on a type, the nearest kind in the vocabulary).
+const cppScopes = `
+(namespace_definition name: [(namespace_identifier) (nested_namespace_specifier)] @name) @definition.module
+(alias_declaration name: (type_identifier) @name) @definition.type_alias
+(concept_definition name: (identifier) @name) @definition.interface
+`

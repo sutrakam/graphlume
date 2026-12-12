@@ -178,6 +178,10 @@ func TestEmptyAnswersCarryALeadWhenTheIndexCouldNotSeeEverything(t *testing.T) {
 			git(t, root, "add", "-A")
 			git(t, root, "commit", "-qm", "a caller the index has not seen")
 		}},
+		{"uncommitted edit to an indexed file", func(t *testing.T, root string) {
+			// Not committed and not re-indexed: HEAD has not moved, the file has.
+			write(t, root, "pkg/a.go", "package pkg\n\nfunc Foo() int { return 1 }\n\nfunc Bar() int { return Foo() + Lonely() }\n\nfunc Lonely() int { return 2 }\n")
+		}},
 		{"file skipped for size", func(t *testing.T, root string) {
 			// Over the hard limit for a line scan: not parsed and not
 			// searchable, so nothing about what it calls is in the index.
@@ -261,5 +265,43 @@ func TestUnknownProjectIsRefused(t *testing.T) {
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Errorf("asking an unknown project created it (stat: %v)", err)
+	}
+}
+
+// TestAnOversizeFileWarnsOnlyWhereItCouldHoldTheAnswer: a minified JavaScript
+// bundle too large to parse could hold a call of a JavaScript function, never
+// of a Go one. An empty Go answer stays a plain zero; an empty JavaScript
+// answer says the bundle was not read.
+func TestAnOversizeFileWarnsOnlyWhereItCouldHoldTheAnswer(t *testing.T) {
+	root := repo(t)
+	write(t, root, "web/app.js", "function lonelyJs() { return 1 }\n\nfunction used() { return 2 }\n\nfunction main() { return used() }\n")
+	write(t, root, "web/bundle.js", "function bundled(){return lonelyJs()}"+strings.Repeat(";var x=1", 2200000)+"\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "web")
+	indexed(t, root)
+
+	out := must(t, root, "tool", "call", "callers", "name=Lonely")
+	if first := toolFirstLine(out); hasLead(first) {
+		t.Errorf("Go callers warned about a JavaScript bundle: %q\n%s", first, out)
+	}
+	out = must(t, root, "tool", "call", "callers", "name=lonelyJs")
+	if first := toolFirstLine(out); !strings.HasPrefix(first, "INCOMPLETE") || !strings.Contains(first, "bundle.js") {
+		t.Errorf("JavaScript callers did not name the unread bundle: %q\n%s", first, out)
+	}
+	out = must(t, root, "callers", "lonelyJs")
+	if first := cliFirstLine(out); !strings.HasPrefix(first, "INCOMPLETE") {
+		t.Errorf("CLI JavaScript callers has no INCOMPLETE lead: %q\n%s", first, out)
+	}
+}
+
+// TestAnUncommittedEditTheIndexTookInIsNotReported: a file that differs from
+// HEAD but was indexed as it now stands is not an edit the index missed.
+func TestAnUncommittedEditTheIndexTookInIsNotReported(t *testing.T) {
+	root := repo(t)
+	write(t, root, "pkg/a.go", "package pkg\n\nfunc Foo() int { return 1 }\n\nfunc Bar() int { return Foo() }\n\nfunc Lonely() int { return 3 }\n")
+	indexed(t, root)
+	out := must(t, root, "tool", "call", "callers", "name=Lonely")
+	if first := toolFirstLine(out); hasLead(first) {
+		t.Errorf("an edit the index holds was reported: %q\n%s", first, out)
 	}
 }
