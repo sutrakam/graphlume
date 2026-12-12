@@ -4,10 +4,11 @@ import (
 	"bytes"
 	stdctx "context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
@@ -277,7 +278,7 @@ func writeEvidenceFile(path string, doc evidenceDoc) error {
 	if err := emitJSON(&b, doc); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+	if err := safefile.WriteAtomic(path, b.Bytes(), 0o600); err != nil {
 		return fmt.Errorf("write evidence %s: %w", path, err)
 	}
 	return nil
