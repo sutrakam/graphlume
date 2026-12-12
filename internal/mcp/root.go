@@ -133,7 +133,7 @@ func (s *Server) rootMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		target, err := ResolveRoot(append([]string{r.Self}, registered...), want)
 		if err != nil {
 			res, _, gerr := s.guide(ctx, call, 0, "unknown_root",
-				fmt.Sprintf("%s is not a registered repository or a linked worktree of one.", want),
+				fmt.Sprintf("UNKNOWN — %s is not a registered repository or a linked worktree of one, so this server has nothing to answer from for it.", want),
 				"Register a repository with 'graphlume init' in it; its linked worktrees are then reachable too.",
 				"Omit root to ask the repository this server answers for.")
 			return res, gerr

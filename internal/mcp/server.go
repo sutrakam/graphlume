@@ -1000,7 +1000,7 @@ func (s *Server) noRun(ctx context.Context, req *sdk.CallToolRequest, err error)
 	}
 	if errors.Is(err, errNotIndexed) {
 		return s.guide(ctx, req, 0, "absent",
-			"No index has been built for this project yet, so there is nothing to answer from.",
+			"UNKNOWN — No index has been built for this project yet, so there is nothing to answer from.",
 			"Run 'graphlume index' in the project root, then ask again. This is not a tool "+
 				"failure: GraphLume is working and the index is simply absent.")
 	}
@@ -1032,9 +1032,36 @@ func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, ru
 			"match, check the spelling, or confirm the file is indexed — generated, oversized " +
 			"and excluded files are not. Absence here is not proof the symbol does not exist.",
 	}
-	return s.guide(ctx, req, runID, status,
-		fmt.Sprintf("No symbol named %q in the index.", name),
+	summary := fmt.Sprintf("No symbol named %q in the index.", name)
+	if lead, note := s.unparsedNaming(ctx, runID, name); lead != "" {
+		summary = lead
+		notes = append(notes, note)
+	}
+	return s.guide(ctx, req, runID, status, summary,
 		append(notes, s.nearNameNote(ctx, runID, name))...)
+}
+
+// unparsedNaming is the first line and note of a miss whose name occurs in a
+// file no definition is read from (a text-only language, or a file over the
+// size limit): the definition may well be there, so the miss is UNKNOWN, not
+// an absence. Empty when no such file holds the name.
+func (s *Server) unparsedNaming(ctx context.Context, runID int64, name string) (lead, note string) {
+	if s.deps.Registry == nil || runID == 0 {
+		return "", ""
+	}
+	files, err := s.deps.Registry.UnparsedFilesNaming(ctx, runID, name, 3)
+	if err != nil || len(files) == 0 {
+		return "", ""
+	}
+	where := make([]string, 0, len(files))
+	for _, f := range files {
+		where = append(where, fmt.Sprintf("%s (%s)", f.Path, f.Detail))
+	}
+	lead = fmt.Sprintf("UNKNOWN — no definition named %q is in the index, but the name occurs in %s, "+
+		"which the index holds as text only and reads no definitions from.", name, strings.Join(where, ", "))
+	note = "Files in a language without a definition query, and files over the size limit, are searchable " +
+		"by text but yield no symbols and no relationships: read the file named above, or use search."
+	return lead, note
 }
 
 // nearNameBudget bounds the look for near names: the answer is already a miss,
@@ -1134,6 +1161,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	if r.Provenance == nil {
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)
 	}
+	r.unseenClause = s.unseenClause(ctx, r)
 	s.stampContentHashes(ctx, r)
 	s.attachInvariants(ctx, r)
 	// The tool's own summary, kept so the lead can be recomputed in front of

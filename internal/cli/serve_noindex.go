@@ -257,7 +257,7 @@ const noIndexInstructions = "STATE AT START-UP: this project had no index, so ev
 	"build one until it exists (graphlume init, graphlume index, graphlume resolve). Once it exists the tools answer " +
 	"normally without a restart.\n\n"
 
-const noIndexSummary = "GraphLume is running, but this project has no index yet, so no tool can answer."
+const noIndexSummary = "UNKNOWN — GraphLume is running, but this project has no index yet, so no tool can answer."
 
 // absent is the answer to a tool call while there is no index: what is wrong,
 // what to run, where, and what happens next.
