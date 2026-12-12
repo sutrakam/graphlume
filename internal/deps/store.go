@@ -10,10 +10,10 @@ import (
 	"sort"
 	"strings"
 
-	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Ecosystem names. They are the values dep_packages.ecosystem admits.

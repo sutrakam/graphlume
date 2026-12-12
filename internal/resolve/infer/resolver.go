@@ -31,8 +31,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // MaxCandidates is the point past which a name is treated as too common to
@@ -1497,7 +1497,7 @@ func (r *Resolver) pick(
 	if ref.Receiver != "" {
 		// A5 — before treating the receiver as a TYPE, check whether it is the
 		// local name of an import. `pay.Process()` where the file wrote
-		// `import pay "github.com/satyendrakumarsingh/graphlume/internal/payments"` is not type inference at
+		// `import pay "github.com/sutrakam/graphlume/internal/payments"` is not type inference at
 		// all: the file DECLARED where that name comes from, which is the
 		// strongest evidence available short of a compiler. The alias was
 		// parsed, stored and then discarded here.
@@ -2104,7 +2104,7 @@ func commonSuffixLen(a, b []string) int {
 // there.
 //
 // Restricted to EXPLICIT aliases. An unaliased import also binds a local name
-// in Go — `registry.New()` after `import "github.com/satyendrakumarsingh/graphlume/internal/registry"` — but
+// in Go — `registry.New()` after `import "github.com/sutrakam/graphlume/internal/registry"` — but
 // that name is the package clause, not the last path segment, and the two
 // differ often enough (package `pay` in directory `payments`) that inferring it
 // would be a guess wearing a declaration's confidence. Reading it properly

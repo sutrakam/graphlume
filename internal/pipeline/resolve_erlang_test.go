@@ -3,7 +3,7 @@ package pipeline
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestErlangResolution indexes a small OTP application and its EUnit and Common

@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	manifest "github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	manifest "github.com/sutrakam/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // GoOptions configures SelectGo.

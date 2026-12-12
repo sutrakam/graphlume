@@ -10,8 +10,8 @@ import (
 	"sort"
 	"text/tabwriter"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // Per-file rates used when there is no earlier index to measure. They are the

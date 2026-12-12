@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/arch"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/arch"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Sensitive-data reachability: which endpoints can reach a table classified as

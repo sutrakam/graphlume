@@ -3,7 +3,7 @@ package parse
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // flagsOf returns the Singleton and Conditional bits of each symbol, by name and

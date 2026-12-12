@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // BenchmarkResolveFileMemberCalls resolves calls made on a receiver of no

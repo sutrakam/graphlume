@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/arch"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/compile"
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/arch"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/compile"
+	devctx "github.com/sutrakam/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // The seeded world these tests verify against.

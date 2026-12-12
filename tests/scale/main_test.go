@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/testhome"
+	"github.com/sutrakam/graphlume/internal/testhome"
 )
 
 // TestMain runs this package with a throwaway HOME: indexTree runs

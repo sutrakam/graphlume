@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // compactSchemaTokens is the compact profile's schema cost as `graphlume tool

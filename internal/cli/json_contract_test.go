@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // decodeJSONObject parses a command's stdout as one JSON object.

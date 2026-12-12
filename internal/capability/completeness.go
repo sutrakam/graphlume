@@ -3,7 +3,7 @@ package capability
 import (
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // CoverageFloor is THE published coverage floor, for every surface that

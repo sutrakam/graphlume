@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
+	"github.com/sutrakam/graphlume/internal/procreg"
 )
 
 // TestAutoIndexIsListed: a background auto-index pass registers itself, so

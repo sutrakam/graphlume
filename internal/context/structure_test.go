@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/graph"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/graph"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/search"
 )
 
 // legacyTree is the semantic fixture plus a definition deprecated by an

@@ -4,9 +4,9 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/callableflow"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/resolve/callableflow"
+	"github.com/sutrakam/graphlume/internal/resolve/infer"
 )
 
 // callableFlow returns the resolver hook that follows a file's named functions

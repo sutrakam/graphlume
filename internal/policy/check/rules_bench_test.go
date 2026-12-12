@@ -6,8 +6,8 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // syntheticIndex is 100,000 definitions in 2,000 files across 200 packages,

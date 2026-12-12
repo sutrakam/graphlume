@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/analyze/api"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/missed"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // factoryTree is a small FastAPI service whose routes are built by a router

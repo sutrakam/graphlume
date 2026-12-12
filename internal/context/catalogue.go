@@ -6,9 +6,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
-	"github.com/satyendrakumarsingh/graphlume/internal/symarena"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/symarena"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // catalogue is the whole run's structure, held in memory for one Assemble call.

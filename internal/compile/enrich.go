@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/arch"
+	"github.com/sutrakam/graphlume/internal/arch"
 )
 
 // Bounds on what the two ports may add to a contract.

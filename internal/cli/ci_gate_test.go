@@ -3,8 +3,8 @@ package cli
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 func TestLegacyArchitectureGateCountsOnlyConfidentViolations(t *testing.T) {

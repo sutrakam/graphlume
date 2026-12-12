@@ -43,7 +43,7 @@ package metrics
 import (
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Node is one vertex, identified by a stable key (a symbol FQN or file path).

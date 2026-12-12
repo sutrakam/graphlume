@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/deps"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/deps"
 )
 
 // npmDepsFixture is an indexed TypeScript project that declares, locks,

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/enrich"
 )
 
 func chip(s string) string { return ansiBold + ansiBrightCyan + s + ansiReset }

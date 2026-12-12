@@ -13,8 +13,8 @@ import (
 
 	scippb "github.com/scip-code/scip/bindings/go/scip"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
-	"github.com/satyendrakumarsingh/graphlume/internal/sourcemap"
+	"github.com/sutrakam/graphlume/internal/resolve/scip"
+	"github.com/sutrakam/graphlume/internal/sourcemap"
 )
 
 // svelteShadow is one component's TypeScript mirror for this compiler pass:

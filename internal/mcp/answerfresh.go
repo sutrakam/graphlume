@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	fsx "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	fsx "github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 // Answer freshness: is what an answer rests on still what is on disk?

@@ -18,16 +18,16 @@ import (
 	"strings"
 	"time"
 
-	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scipimport"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/proofcache"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/resolve/scip"
+	"github.com/sutrakam/graphlume/internal/resolve/scipimport"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // DefaultCompilerIndexTimeout bounds one indexer when the user has not chosen

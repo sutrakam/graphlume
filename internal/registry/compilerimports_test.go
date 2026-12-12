@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // proofFixture: web/a.ts defines hello and calls it (one reference), b.py defines greet.

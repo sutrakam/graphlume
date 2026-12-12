@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func TestSvelteProjectsNeedASvelteConfig(t *testing.T) {

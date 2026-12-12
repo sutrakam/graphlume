@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/search"
 )
 
 // TestCompoundFormsEnumeratesPairsAndTheWholeName pins the exact set, because

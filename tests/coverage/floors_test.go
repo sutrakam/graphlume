@@ -17,7 +17,7 @@ import (
 	"testing"
 )
 
-const module = "github.com/satyendrakumarsingh/graphlume/"
+const module = "github.com/sutrakam/graphlume/"
 
 // packageCoverage reads a profile and returns each package's statement
 // coverage and the total. A -coverpkg=./... profile lists one block once per

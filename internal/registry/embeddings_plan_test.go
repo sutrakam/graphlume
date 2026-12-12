@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // TestEmbeddingLookupsProbeByPrimaryKey: SymbolsByIDs and Embeddings fetch

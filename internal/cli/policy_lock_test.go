@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // testPolicy is an accepted OS policy file holding l, as

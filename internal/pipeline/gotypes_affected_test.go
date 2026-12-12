@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // affectedFixture is one module and the edits made to it, each applied on its

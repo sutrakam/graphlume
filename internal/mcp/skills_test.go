@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/packaging"
+	"github.com/sutrakam/graphlume/packaging"
 )
 
 // TestSkillsReferenceRealActions: every action a shipped skill names exists

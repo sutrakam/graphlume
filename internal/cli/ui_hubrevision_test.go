@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
+	"github.com/sutrakam/graphlume/internal/uihub"
 )
 
 // The hub keeps one revision reader per project: a relocate replaces it and a

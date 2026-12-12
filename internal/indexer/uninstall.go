@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/errs"
 )
 
 // Uninstalled is what Uninstall removed.

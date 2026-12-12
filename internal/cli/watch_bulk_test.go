@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 // The watcher's bulk rebuild takes the index's write lock for the whole

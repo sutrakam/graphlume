@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/enrich"
 )
 
 // A control file lets one GraphLume command ask another process of the same

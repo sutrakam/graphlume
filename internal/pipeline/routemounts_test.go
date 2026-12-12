@@ -6,8 +6,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // A FastAPI service whose routers live in their own modules and are mounted by

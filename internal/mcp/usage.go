@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/observe"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/observe"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

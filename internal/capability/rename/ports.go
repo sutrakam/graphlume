@@ -3,8 +3,8 @@ package rename
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // The ports a rename reads through, declared here at the consumer (docs/development.md

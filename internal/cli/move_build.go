@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/move"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/capability/move"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // goTool is the user's Go toolchain, used for two things a move cannot get

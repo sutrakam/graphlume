@@ -3,7 +3,7 @@ package db
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Ent. A schema type embeds ent.Schema; its table is the entsql.Annotation

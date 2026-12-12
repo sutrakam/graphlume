@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/deprecated"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/deprecated"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // policy cannot import multirepo (config, which policy feeds, is imported by

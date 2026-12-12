@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Stamping a run's coverage while it is still staging.

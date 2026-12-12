@@ -17,9 +17,9 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/multirepo"
 )
 
 // sharedSocketForTest is a socket path short enough for every OS's limit on

@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/dx"
-	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
+	"github.com/sutrakam/graphlume/internal/dx"
+	"github.com/sutrakam/graphlume/internal/proofsource"
 )
 
 // A snapshot is an index artifact (the index.db and manifest.json that

@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Risk is a score that shows its work.

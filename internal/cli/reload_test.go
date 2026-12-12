@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/restapi"
 )
 
 // TestReloadReadsTheTokensFileAgain: after graphlume reload (SIGHUP), a token

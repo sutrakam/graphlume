@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // PayloadTypeSource is an optional capability of a [MemberSource]: the names of

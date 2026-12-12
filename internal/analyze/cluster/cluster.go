@@ -52,7 +52,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
 )
 
 // Assignment binds one node to its cluster.

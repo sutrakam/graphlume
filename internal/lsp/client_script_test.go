@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/attrib"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/resolve/attrib"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // scriptedServer answers the way real servers do: it asks the client for

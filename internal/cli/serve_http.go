@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/satyendrakumarsingh/graphlume/internal/githubapp"
+	"github.com/sutrakam/graphlume/internal/githubapp"
 	"io"
 	"log/slog"
 	"net"
@@ -18,12 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
-	"github.com/satyendrakumarsingh/graphlume/internal/observe"
-	"github.com/satyendrakumarsingh/graphlume/internal/ratelimit"
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	reposync "github.com/satyendrakumarsingh/graphlume/internal/sync"
+	"github.com/sutrakam/graphlume/internal/httpx"
+	"github.com/sutrakam/graphlume/internal/observe"
+	"github.com/sutrakam/graphlume/internal/ratelimit"
+	"github.com/sutrakam/graphlume/internal/restapi"
+	"github.com/sutrakam/graphlume/internal/security"
+	reposync "github.com/sutrakam/graphlume/internal/sync"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

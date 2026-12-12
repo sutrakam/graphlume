@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // The incremental-equals-clean fuzzer. A fuzzer-chosen sequence of edits is

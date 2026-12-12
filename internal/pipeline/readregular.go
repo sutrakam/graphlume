@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // readRegular reads rel, a slash path under root, only when the walk would

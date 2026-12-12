@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/config"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // editSession indexes a small Go project and opens the tool server over it,

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // fakeReports answers a report by the first words of its command and records

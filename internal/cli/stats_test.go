@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // flat collapses whitespace, so a sentence is found however it was wrapped.

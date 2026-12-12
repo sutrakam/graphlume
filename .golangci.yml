@@ -34,7 +34,7 @@ linters:
         - (*database/sql.Rows).Close
         - (*database/sql.Stmt).Close
         - (io.Closer).Close
-        - (*github.com/satyendrakumarsingh/graphlume/internal/store.DB).Close
+        - (*github.com/sutrakam/graphlume/internal/store.DB).Close
         - fmt.Fprintf
         - fmt.Fprintln
         - fmt.Fprint

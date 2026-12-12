@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	devctx "github.com/sutrakam/graphlume/internal/context"
 )
 
 // FuzzLoadCases hunts the vacuous green.

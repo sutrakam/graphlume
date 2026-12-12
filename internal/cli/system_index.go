@@ -15,10 +15,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // projectIndexPath is the index file 'graphlume index' writes for the project

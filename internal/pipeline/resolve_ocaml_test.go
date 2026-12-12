@@ -3,7 +3,7 @@ package pipeline
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestOCamlResolution indexes a small dune project (a library, an executable

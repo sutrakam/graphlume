@@ -12,14 +12,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
-	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
+	"github.com/sutrakam/graphlume/internal/semantic/fetch"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // newInitCmd initializes GraphLume for the repository and configures coding agents.

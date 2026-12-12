@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/ticket"
+	"github.com/sutrakam/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/ticket"
 )
 
 // retaker is a writer that takes reindex.lock, holds it briefly, lets go and

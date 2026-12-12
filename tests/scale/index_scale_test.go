@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/cli"
+	"github.com/sutrakam/graphlume/internal/cli"
 )
 
 // The tests above read a graph inserted straight into the store. These build

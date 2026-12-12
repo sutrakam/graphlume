@@ -11,16 +11,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/acquire/git"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
-	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/autorun"
+	"github.com/sutrakam/graphlume/internal/procreg"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // autoIndexRegistered, when set by a test, sees the entry auto-index records.

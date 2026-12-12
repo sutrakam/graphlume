@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 
 	ts "github.com/odvcencio/gotreesitter"
 )

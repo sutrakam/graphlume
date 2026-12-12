@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestGeneratedFromReadsAndSuffixes: header rows come back per file in header

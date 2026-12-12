@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // liveServer returns the path of a language server that is on PATH and

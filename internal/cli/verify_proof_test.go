@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
+	"github.com/sutrakam/graphlume/internal/proofsource"
 )
 
 // --local-proof-only refuses an index whose compiler proof was pulled, so a

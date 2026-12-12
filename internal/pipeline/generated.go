@@ -1,9 +1,9 @@
 package pipeline
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/generated"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/analyze"
+	"github.com/sutrakam/graphlume/internal/analyze/generated"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // generatedRows is a file's generated-code header as migration 0003 stores

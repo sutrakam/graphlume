@@ -8,7 +8,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter/grammars"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestFirstParseOfAGrammarIsOffTheClock: the first parse in a grammar builds

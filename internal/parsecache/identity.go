@@ -26,8 +26,8 @@ import (
 	"crypto/sha256"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/extractver"
+	"github.com/sutrakam/graphlume/internal/parse"
 )
 
 // formatVersion names the section encoding (wireResult). Change it when the

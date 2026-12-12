@@ -3,7 +3,7 @@ package scip
 import (
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Tool identifies the indexer that produced an index.

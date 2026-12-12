@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func TestHookInputDropsUnsubstitutedValues(t *testing.T) {

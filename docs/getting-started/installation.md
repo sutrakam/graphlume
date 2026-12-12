@@ -78,7 +78,7 @@ npx -y @sutrakam/graphlume --project /path/to/repo serve
 
 If you have Go installed (Go 1.26 or newer, which is what `go.mod` requires):
 ```bash
-go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
+go install github.com/sutrakam/graphlume/cmd/graphlume@latest
 ```
 *Compiles the pure-Go binary with embedded Tree-sitter parsers and local SQLite, and puts it in `$(go env GOPATH)/bin`. Installed at a release tag (`@v1.1.0`, or `@latest`, which resolves to one), `graphlume version` reports that tag, read from the module version Go records in the binary; the commit and build time are stamped only by the release build, so they read `none` and `unknown`. A build from a checkout between tags reports `dev`.*
 

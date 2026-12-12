@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/autorun"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // selfHealIndex is what a background writer (a hook's auto-index, a watcher)

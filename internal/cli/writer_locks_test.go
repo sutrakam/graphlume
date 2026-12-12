@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 // migrate, doctor --vacuum, scip import, init and setup write the index but

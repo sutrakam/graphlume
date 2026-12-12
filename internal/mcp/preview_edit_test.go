@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // previewFixture indexes pkg/svc.go (Add, two parameters) and pkg/use.go (Run,

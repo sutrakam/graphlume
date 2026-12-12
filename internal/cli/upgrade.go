@@ -17,11 +17,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // upgradeRepo is the repository releases are published from, as install.sh

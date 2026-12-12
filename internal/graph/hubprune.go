@@ -24,7 +24,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // minHubDegree floors any percentile-derived limit.

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // ErrRepoBuildNotAllowed is returned by Executor.Run for an indexer that would

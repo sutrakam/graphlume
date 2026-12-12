@@ -6,7 +6,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/governor"
+	"github.com/sutrakam/graphlume/internal/governor"
 )
 
 // Admission: how many repository packages are type-checked at once is bounded

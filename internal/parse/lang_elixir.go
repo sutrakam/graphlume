@@ -1,13 +1,13 @@
 package parse
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strconv"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Elixir: modules, protocols and their implementations, functions and macros,

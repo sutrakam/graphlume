@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/mcp"
 )
 
 func withLimitTool(f *fakeInvoker) *fakeInvoker {

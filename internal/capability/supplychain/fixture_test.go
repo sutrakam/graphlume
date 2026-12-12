@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/analyze/deps"
 )
 
 // The fixture is a small polyglot repository: one manifest per ecosystem, the

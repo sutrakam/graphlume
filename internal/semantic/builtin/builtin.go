@@ -10,7 +10,7 @@ package builtin
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/sutrakam/graphlume/internal/semantic"
 )
 
 // Asset returns the model built into this binary when it is pin's asset:

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
-	"github.com/satyendrakumarsingh/graphlume/internal/parsecache"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/parsecache"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // SeedDepth is how far back from HEAD Seed looks for a committed index.

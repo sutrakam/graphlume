@@ -1,7 +1,7 @@
 package pipeline
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/search"
 )
 
 // durable reports whether a changed file takes the coarse (v1) selection

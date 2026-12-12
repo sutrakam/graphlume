@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
 )
 
 // A worktree added on a branch 50 commits past a commit the shared store has

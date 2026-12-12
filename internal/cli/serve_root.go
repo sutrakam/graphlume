@@ -5,10 +5,10 @@ import (
 	"errors"
 	"os"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/config"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // The `root` argument of a one-project server (mcp root.go): a call naming

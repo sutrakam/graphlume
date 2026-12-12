@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
-	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/proofsource"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // scipArtifactPrefix names the artifact the Action's upload-scip input

@@ -193,7 +193,7 @@ func (o *observer) record(site, kind string, began time.Time, err error) {
 	_, _ = o.txOut.Write(append(b, '\n'))
 }
 
-const storePkg = "github.com/satyendrakumarsingh/graphlume/internal/store."
+const storePkg = "github.com/sutrakam/graphlume/internal/store."
 
 // callerSite names the first function outside database/sql, the driver, the
 // runtime, this connector and the write-pass one (and DB.BeginWrite, which only picks the pool):

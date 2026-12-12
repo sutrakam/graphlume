@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // setRedactorForTest installs f as the symbol-text redactor and returns a

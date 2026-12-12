@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
+	"github.com/sutrakam/graphlume/internal/procreg"
 )
 
 // The URL reaches the launcher as one argument, never through a shell: on

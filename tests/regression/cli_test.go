@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/cli"
+	"github.com/sutrakam/graphlume/internal/cli"
 )
 
 // graphlume runs the CLI in-process against root and returns stdout.

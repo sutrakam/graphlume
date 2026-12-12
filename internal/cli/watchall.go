@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/watch"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/watch"
 )
 
 // watchAllDefaultMax is how many repositories `watch --all` keeps watched at

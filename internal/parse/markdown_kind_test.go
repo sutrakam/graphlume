@@ -3,7 +3,7 @@ package parse
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Headings were stored as packages: 175 of pay-core's 673 "definitions" and

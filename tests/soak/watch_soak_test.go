@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
-	"github.com/satyendrakumarsingh/graphlume/internal/watch"
+	"github.com/sutrakam/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/watch"
 
 	"github.com/fsnotify/fsnotify"
 )

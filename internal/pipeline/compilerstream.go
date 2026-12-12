@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // indexStream runs the compiler indexers in the background and hands each

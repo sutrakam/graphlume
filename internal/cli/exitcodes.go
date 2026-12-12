@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability"
 )
 
 // The exit-code convention, documented once in docs/CLI.md "Exit codes".

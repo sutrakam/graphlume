@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/analyze"
+	"github.com/sutrakam/graphlume/internal/analyze/api"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // RegistrySink persists pipeline output into a staging index run.

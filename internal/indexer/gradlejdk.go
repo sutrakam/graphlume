@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // A Gradle build runs on the JDK it is started with, and each Gradle release

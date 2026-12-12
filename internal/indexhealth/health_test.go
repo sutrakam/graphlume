@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/autorun"
 )
 
 func write(t *testing.T, dir, name, body string) {

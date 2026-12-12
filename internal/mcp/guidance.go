@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

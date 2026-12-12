@@ -3,7 +3,7 @@ package supplychain
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/analyze/deps"
 )
 
 // PURL builds a package URL (https://github.com/package-url/purl-spec) for a

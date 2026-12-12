@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func TestOnlyReadOnlyCommandsMayRunAsReports(t *testing.T) {

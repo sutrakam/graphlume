@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/lease"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/lease"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // TestFollowerHintsAndWaitsForTheStamp: a follower writes the hint and

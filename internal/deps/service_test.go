@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 // acmeRepo is an npm repository that declares, locks and installs

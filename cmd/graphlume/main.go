@@ -7,8 +7,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/cli"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/cli"
+	"github.com/sutrakam/graphlume/internal/parse"
 )
 
 func main() {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/download"
 )
 
 // The floor every pulled artifact must clear before it is downloaded.

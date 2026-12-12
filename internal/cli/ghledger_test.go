@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/download"
 )
 
 // TestLedgerRecordsGHFetch: every gh command GraphLume starts may reach the

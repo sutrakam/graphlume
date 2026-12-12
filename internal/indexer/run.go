@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/childenv"
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
-	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/childenv"
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/janitor"
+	"github.com/sutrakam/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Execution is the outcome of running one indexer over one project.

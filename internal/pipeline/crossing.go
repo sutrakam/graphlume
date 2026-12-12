@@ -5,8 +5,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/infer"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/resolve/infer"
 )
 
 // scopedName is a changed name whose definitions number more than any

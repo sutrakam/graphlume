@@ -3,7 +3,7 @@ package db
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Mongoose. A collection is the model()'s third argument when given;

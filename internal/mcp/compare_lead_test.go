@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // TestCompareAndCompatWithoutSnapshotsLeadUnknown pins that a shared store

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/procreg"
 )
 
 // listProcesses is the registry read; a seam for tests.

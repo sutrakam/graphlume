@@ -3,8 +3,8 @@ package cli
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/pipeline"
 )
 
 // TestLeaderPassCarriesTheEngineAndTypeCheckSession: the lease holder's pass

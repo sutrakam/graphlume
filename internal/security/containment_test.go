@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 func TestContainedPathAcceptsAFileInsideTheRoot(t *testing.T) {

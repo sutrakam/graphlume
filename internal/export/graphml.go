@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
 )
 
 // graphMLExporter writes GraphML, the format Gephi, yEd and NetworkX read.

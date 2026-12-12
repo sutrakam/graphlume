@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // openTestIndex opens a fresh, fully migrated index in a temp directory.

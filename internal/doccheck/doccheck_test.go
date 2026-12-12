@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/cli"
+	"github.com/sutrakam/graphlume/internal/cli"
 )
 
 func fixtureTree() *cobra.Command {

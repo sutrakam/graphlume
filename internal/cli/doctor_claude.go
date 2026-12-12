@@ -13,8 +13,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/claudeconfig"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // cachePingers are plugins whose purpose is to send requests that keep the

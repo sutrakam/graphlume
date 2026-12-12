@@ -11,11 +11,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
-	"github.com/satyendrakumarsingh/graphlume/internal/diffgraph"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/internal/diffgraph"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // Finder maps a commit id to the path of its committed index.

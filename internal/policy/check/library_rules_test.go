@@ -3,10 +3,10 @@ package check
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/deprecated"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy/library"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/deprecated"
+	"github.com/sutrakam/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/internal/policy/library"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // libReg builds an index from file paths and calls between them: calls[i] is

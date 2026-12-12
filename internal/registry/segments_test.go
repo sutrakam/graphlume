@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func TestNameSegmentsSplitsLikeReresolution(t *testing.T) {

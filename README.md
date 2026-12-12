@@ -16,7 +16,7 @@ every answer backed by `file:line` evidence and a confidence level.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/sutrakam/graphlume/ci.yml?label=CI&style=flat-square&color=111315)](https://github.com/sutrakam/graphlume/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0a7468)](https://github.com/sutrakam/graphlume/releases/latest)
-[![Go Reference](https://img.shields.io/badge/go-reference-111315?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/satyendrakumarsingh/graphlume)
+[![Go Reference](https://img.shields.io/badge/go-reference-111315?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/sutrakam/graphlume)
 [![MCP tools](https://img.shields.io/badge/MCP-55_tools-111315?style=flat-square)](docs/reference/mcp-tools.md)
 [![Languages](https://img.shields.io/badge/languages-206-111315?style=flat-square)](#languages)
 [![License](https://img.shields.io/badge/license-Apache--2.0-111315?style=flat-square)](LICENSE)
@@ -140,7 +140,7 @@ npm install -g @sutrakam/graphlume    # or: npx -y @sutrakam/graphlume serve
 ```
 
 ```bash
-go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
+go install github.com/sutrakam/graphlume/cmd/graphlume@latest
 ```
 
 ```bash

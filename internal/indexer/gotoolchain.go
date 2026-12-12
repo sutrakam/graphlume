@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Why this file exists.

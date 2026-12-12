@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/symarena"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/symarena"
 )
 
 // Symbol is the hydrated view of a symbol a capability report needs.

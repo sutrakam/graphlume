@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/monorepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/acquire/monorepo"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // addWorkspaceFlag gives a command that walks the repository --workspace.

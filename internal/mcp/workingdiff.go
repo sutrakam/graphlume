@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // The working-tree diff as fusion weighs it (plan §11): the definitions the

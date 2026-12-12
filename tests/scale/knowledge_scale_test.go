@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/knowledge"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/ownership"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/capability/knowledge"
+	"github.com/sutrakam/graphlume/internal/capability/ownership"
+	"github.com/sutrakam/graphlume/internal/config"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // authoredHistory is the synthetic history with an author on every commit.

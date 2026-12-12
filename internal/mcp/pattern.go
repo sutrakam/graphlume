@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
-	"github.com/satyendrakumarsingh/graphlume/internal/pattern"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/pattern"
+	"github.com/sutrakam/graphlume/internal/registry"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

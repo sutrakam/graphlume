@@ -11,7 +11,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // The two MCP protocol generations the HTTP transport serves. 2026-07-28

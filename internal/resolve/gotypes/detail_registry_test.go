@@ -3,7 +3,7 @@ package gotypes
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // The answer layer recognises the type check's edges by this detail, and

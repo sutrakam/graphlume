@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/arch"
+	"github.com/sutrakam/graphlume/internal/arch"
 )
 
 // TestDeterministicRegeneration is the property that makes this artifact worth

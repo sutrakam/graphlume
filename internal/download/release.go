@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // releaseTag is what a release tag must look like: v, a digit, then the

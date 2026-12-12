@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
+	"github.com/sutrakam/graphlume/internal/autorun"
 )
 
 // An agent is told when the last automatic re-index failed: a commit that

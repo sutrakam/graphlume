@@ -11,10 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
-	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
-	"github.com/satyendrakumarsingh/graphlume/internal/report"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // compatFileMaxBytes bounds one .proto or .sql file the command reads.

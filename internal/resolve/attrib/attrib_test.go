@@ -3,8 +3,8 @@ package attrib
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func TestOnlyADirectHitIsExact(t *testing.T) {

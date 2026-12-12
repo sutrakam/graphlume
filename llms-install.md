@@ -30,7 +30,7 @@ irm https://raw.githubusercontent.com/sutrakam/graphlume/main/install.ps1 | iex
 The script verifies the download against the release checksums and installs to
 `~/.local/bin` on macOS and Linux. If `graphlume version` is not found
 afterwards, add that directory to `PATH`. With Go 1.26 or later you can instead
-run `go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest`.
+run `go install github.com/sutrakam/graphlume/cmd/graphlume@latest`.
 
 ## 3. Index the repository and register the server
 

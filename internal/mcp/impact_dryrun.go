@@ -8,8 +8,8 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/planchange"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
+	"github.com/sutrakam/graphlume/internal/capability/planchange"
+	"github.com/sutrakam/graphlume/internal/capability/tests"
 )
 
 // impactModeDryRun is the impact mode that checks a planned edit.

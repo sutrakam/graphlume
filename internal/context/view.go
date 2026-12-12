@@ -5,8 +5,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/snapshot"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/snapshot"
 )
 
 // viewKey is what a view's generation is stamped with, read before its rows

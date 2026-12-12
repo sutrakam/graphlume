@@ -93,7 +93,7 @@ The npm package runs no install script: npm installs the one platform package ho
 ### With the Go toolchain
 
 ```bash
-go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
+go install github.com/sutrakam/graphlume/cmd/graphlume@latest
 ```
 
 ### In a container

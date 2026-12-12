@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // writeLibrary puts a package.json where npm leaves pkg in GraphLume's

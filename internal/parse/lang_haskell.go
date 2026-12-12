@@ -1,7 +1,7 @@
 package parse
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
 )
 

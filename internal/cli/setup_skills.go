@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/packaging"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/packaging"
 )
 
 // skillTargets maps a directory of the embedded skill files to where setup

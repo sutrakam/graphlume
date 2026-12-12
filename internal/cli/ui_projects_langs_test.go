@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/multirepo"
 )
 
 // W-15: `ui projects` printed LANGS — for an indexed Java repository, because

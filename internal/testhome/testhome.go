@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/governor"
+	"github.com/sutrakam/graphlume/internal/governor"
 )
 
 // Vars are cleared before HOME and USERPROFILE are set to the temporary home:

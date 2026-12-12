@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"text/tabwriter"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/parse"
 
 	"github.com/spf13/cobra"
 )

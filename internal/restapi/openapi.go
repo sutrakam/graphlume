@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // OpenAPI builds an OpenAPI 3.1 document for the given tools.

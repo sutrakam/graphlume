@@ -6,9 +6,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/bench"
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
-	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	"github.com/sutrakam/graphlume/internal/bench"
+	devctx "github.com/sutrakam/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/internal/graph"
 
 	"github.com/spf13/cobra"
 )

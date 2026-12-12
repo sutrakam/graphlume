@@ -56,7 +56,7 @@ jobs:
         run: |
           go tool cover -func="$RUNNER_TEMP/cover.out" > "$RUNNER_TEMP/func.txt"
           tail -1 "$RUNNER_TEMP/func.txt"
-          awk '$NF=="0.0%"' "$RUNNER_TEMP/func.txt" | sed 's#github.com/satyendrakumarsingh/graphlume/##' > "$RUNNER_TEMP/zero.txt"
+          awk '$NF=="0.0%"' "$RUNNER_TEMP/func.txt" | sed 's#github.com/sutrakam/graphlume/##' > "$RUNNER_TEMP/zero.txt"
           echo "functions at 0%: $(wc -l < "$RUNNER_TEMP/zero.txt")"
       - uses: actions/upload-artifact@v7
         with:

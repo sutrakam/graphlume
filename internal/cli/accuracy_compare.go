@@ -11,8 +11,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/bench"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/bench"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // toolAccuracy captures the precision, recall, and F1 of an external tool

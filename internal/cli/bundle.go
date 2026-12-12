@@ -19,12 +19,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/procreg"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // bundleLogLines is how many trailing lines of each log the bundle carries.
@@ -155,7 +155,7 @@ func runGenerateBundle(cmd *cobra.Command, g *Global, outPath string) error {
 		Config:           bundleConfig(cfg),
 		Logs:             bundleLogs(filepath.Dir(g.DBPath()), home),
 		SubmitInfo: SubmitDetails{
-			GitHubIssuesURL: "https://github.com/satyendrakumarsingh/graphlume/issues/new",
+			GitHubIssuesURL: "https://github.com/sutrakam/graphlume/issues/new",
 			SupportEmail:    "hi@satyendra.dev",
 			Instructions:    "Attach this file to your GitHub issue or email with a brief summary of the unexpected behavior.",
 		},

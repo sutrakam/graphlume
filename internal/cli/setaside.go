@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // setAsideStamp is the stamp store.SetAside names a set-aside copy with.

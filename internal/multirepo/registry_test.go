@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 func TestGlobalRegistryLifecycle(t *testing.T) {

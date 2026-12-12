@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
 )
 
 // Algorithm names accepted by Options.Algorithm.

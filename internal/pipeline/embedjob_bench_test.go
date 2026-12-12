@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/sutrakam/graphlume/internal/semantic"
 )
 
 // BenchmarkInitTimeToFirstAnswer is the wall time from a cold index to the

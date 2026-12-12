@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // Hub state records which registered projects the GraphLume UI hub serves.

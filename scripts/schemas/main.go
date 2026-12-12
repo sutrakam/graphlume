@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/cli"
-	"github.com/satyendrakumarsingh/graphlume/internal/jsonschema"
+	"github.com/sutrakam/graphlume/internal/cli"
+	"github.com/sutrakam/graphlume/internal/jsonschema"
 )
 
 func main() {

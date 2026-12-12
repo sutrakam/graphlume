@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/baseline"
+	"github.com/sutrakam/graphlume/internal/baseline"
 )
 
 func verdictFromDir(dir string) (baseline.RC6Verdict, error) {

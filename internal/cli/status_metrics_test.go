@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/observe"
+	"github.com/sutrakam/graphlume/internal/observe"
 )
 
 func TestStatusMetrics(t *testing.T) {

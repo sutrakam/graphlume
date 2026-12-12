@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
+	"github.com/sutrakam/graphlume/internal/hookindex"
 )
 
 // The failing-code slice is source text under SOURCE EVIDENCE: chat-template

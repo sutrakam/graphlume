@@ -3,9 +3,9 @@ package parse
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse/templates"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/langdetect"
+	"github.com/sutrakam/graphlume/internal/parse/templates"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // templateLanguages are the languages a view template can be written in. Most

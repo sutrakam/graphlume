@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // changedGoMethods is the method names the Go files of this pass added or

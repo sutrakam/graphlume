@@ -3,8 +3,8 @@ package report
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 // The invariant: SARIF never reports a finding on a `low` edge at level

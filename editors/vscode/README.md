@@ -11,7 +11,7 @@ and has no index of its own.
 ## Requirements
 
 - The `graphlume` binary, on your `PATH` or at the path set in
-  `graphlume.path`. See the [installation guide](https://github.com/satyendrakumarsingh/graphlume/blob/main/docs/getting-started/installation.md).
+  `graphlume.path`. See the [installation guide](https://github.com/sutrakam/graphlume/blob/main/docs/getting-started/installation.md).
   It must be a build whose symbol tools take `path` and `line`. A binary
   that refuses the four questions with "unexpected additional properties" is
   too old, and the extension then says so.

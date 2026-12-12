@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/capability/hotspots"
 )
 
 const (

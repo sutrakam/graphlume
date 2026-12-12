@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // legacyPackageIsDirectory, legacyReceiverIsAType and legacyMemberSeparators are
@@ -303,7 +303,7 @@ func TestGoResolvesThroughProximityNotItsImports(t *testing.T) {
 	)
 	fr := registry.FileRefs{
 		FileID: 90, Path: "internal/config/load.go", Language: "go",
-		Imports: []registry.Import{{Path: "github.com/satyendrakumarsingh/graphlume/internal/store"}},
+		Imports: []registry.Import{{Path: "github.com/sutrakam/graphlume/internal/store"}},
 		Symbols: enclose(91, "Run"),
 		Refs: []registry.Reference{
 			{ID: 1, Name: "Load", Kind: "reference.call", Line: 12},

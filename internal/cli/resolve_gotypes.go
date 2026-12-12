@@ -5,8 +5,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/pipeline"
 )
 
 // goTypesJSON is the machine-readable form of the built-in Go type check.

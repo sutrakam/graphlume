@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
+	"github.com/sutrakam/graphlume/internal/claudeconfig"
 )
 
 // Rules are the permission rules Claude Code has for Bash, from every settings

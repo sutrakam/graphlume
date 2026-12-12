@@ -7,7 +7,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // nearNames is the names of a working diff's definitions, sorted.

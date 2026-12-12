@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // tickOnDemand makes heartbeat and live-line tickers tick only when the test

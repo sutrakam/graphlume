@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
 )
 
 // benchGoFiles is the size of the synthetic module: r02's 2,276 files by

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // TestResolveTargetAcceptsAnOwnerAndAMember is the CLI and library side of

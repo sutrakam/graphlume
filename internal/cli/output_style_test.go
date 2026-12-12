@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 func TestInvocationErrorsShowUsageAndHelp(t *testing.T) {

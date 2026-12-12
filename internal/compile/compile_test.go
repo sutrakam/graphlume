@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	devctx "github.com/sutrakam/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // richPack is the fixture most tests work from: an endpoint, a table, a test

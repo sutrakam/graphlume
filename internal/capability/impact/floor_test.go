@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/captest"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/captest"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // floorFixture is one target reached over one edge of each confidence tier,

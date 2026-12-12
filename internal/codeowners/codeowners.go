@@ -16,7 +16,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // maxFileBytes caps how much of a CODEOWNERS file is read.

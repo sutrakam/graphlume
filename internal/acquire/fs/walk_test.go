@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // minimalCfg keeps the config-level filters out of the way so a test observes

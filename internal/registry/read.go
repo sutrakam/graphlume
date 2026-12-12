@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // CurrentRun returns the committed run, or ErrNoCommittedRun if there is none.

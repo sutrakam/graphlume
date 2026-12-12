@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/tee"
+	"github.com/sutrakam/graphlume/internal/tee"
 )
 
 // maxTeeCheck is the largest log the guard reads to see that it is redacted;

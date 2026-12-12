@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // SessionCookie names the cookie a browser holds once it has shown the hub

@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // seedVectors gives each named symbol a vector whose text hash ends in its own byte,

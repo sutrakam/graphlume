@@ -3,8 +3,8 @@ package infer
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // --- A16: a receiver must OWN the candidate, not merely occur inside its name -
@@ -119,7 +119,7 @@ func TestCallOnAValueNeverBindsToAFreeFunction(t *testing.T) {
 // TestImportAliasResolvesAPackageQualifiedReference pins the evidence that was
 // parsed, stored and discarded.
 //
-// `pay.Process()` after `import pay "github.com/satyendrakumarsingh/graphlume/internal/payments"` is not a
+// `pay.Process()` after `import pay "github.com/sutrakam/graphlume/internal/payments"` is not a
 // receiver-type guess: the file SAID where `pay` comes from. Without reading
 // the alias the reference falls to the type heuristic, which cannot match
 // `pay` against anything in payments/, and then to the weak tiers.
@@ -133,8 +133,8 @@ func TestImportAliasResolvesAPackageQualifiedReference(t *testing.T) {
 	edges, _, _ := resolveOne(t, r, registry.FileRefs{
 		FileID: 50, Path: "cmd/app/main.go", Language: "go",
 		Imports: []registry.Import{
-			{Path: "github.com/satyendrakumarsingh/graphlume/internal/billing"},
-			{Path: "github.com/satyendrakumarsingh/graphlume/internal/payments", Alias: "pay"},
+			{Path: "github.com/sutrakam/graphlume/internal/billing"},
+			{Path: "github.com/sutrakam/graphlume/internal/payments", Alias: "pay"},
 		},
 		Symbols: enclose(60, "main"),
 		Refs: []registry.Reference{
@@ -183,7 +183,7 @@ func TestImportAliasNamingNothingIndexedFallsThrough(t *testing.T) {
 // path segment in general, and inferring it would be a guess carrying a
 // declaration's confidence.
 func TestUnaliasedImportIsNotTreatedAsALocalName(t *testing.T) {
-	set := buildImportSet(NewSpecs().For("go"), []registry.Import{{Path: "github.com/satyendrakumarsingh/graphlume/internal/payments"}})
+	set := buildImportSet(NewSpecs().For("go"), []registry.Import{{Path: "github.com/sutrakam/graphlume/internal/payments"}})
 	if len(set.byLocalName) != 0 {
 		t.Errorf("an unaliased import claimed the local name %v", set.byLocalName)
 	}

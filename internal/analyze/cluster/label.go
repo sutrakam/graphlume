@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
 )
 
 // Label names one cluster, and says how the name was derived.

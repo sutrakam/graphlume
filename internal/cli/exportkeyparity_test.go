@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // keyParityFixture is ../../fixtures/keyparity/nodekeys.json, the one fixture

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/captest"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/captest"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 func targetOf(t *testing.T, deps capability.Deps, runID int64, name string) capability.Target {

@@ -3,8 +3,8 @@ package cli
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/calibration"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/calibration"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func TestCalibratedTiersFollowTheKey(t *testing.T) {

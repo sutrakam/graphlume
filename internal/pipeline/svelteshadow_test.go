@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // fakeNode stands in for `node svelte2tsx.cjs <module> <work>`: it answers

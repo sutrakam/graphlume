@@ -3,8 +3,8 @@ package architecture
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Confidence is the one invariant the whole product rests on, and until this

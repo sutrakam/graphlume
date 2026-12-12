@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
+	"github.com/sutrakam/graphlume/internal/procreg"
 )
 
 func TestPsListsThisProjectsProcesses(t *testing.T) {

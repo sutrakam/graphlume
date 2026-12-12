@@ -1,6 +1,6 @@
 package pipeline
 
-import "github.com/satyendrakumarsingh/graphlume/internal/proofcache"
+import "github.com/sutrakam/graphlume/internal/proofcache"
 
 // LanguageFamily is the file languages the compiler indexer for lang reads
 // (an indexer.Language value, as enrich.Step.Language records it), for

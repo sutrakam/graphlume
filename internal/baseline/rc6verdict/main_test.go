@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/baseline"
+	"github.com/sutrakam/graphlume/internal/baseline"
 )
 
 func TestVerdictFromDir(t *testing.T) {

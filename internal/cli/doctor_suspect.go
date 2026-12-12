@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/suspect"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/analyze/suspect"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // suspectLimit bounds how many candidates doctor --suspect-edges prints.

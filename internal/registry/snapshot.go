@@ -3,7 +3,7 @@ package registry
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // WithSnapshot returns a context under which this registry's reads all see the

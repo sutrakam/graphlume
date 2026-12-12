@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // The verdict is the line a reader who skips the table acts on, so it must

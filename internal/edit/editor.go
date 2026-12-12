@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // DefaultMaxFileBytes bounds one file the editor reads. A source file larger

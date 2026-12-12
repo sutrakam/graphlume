@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/errs"
 )
 
 // Language names a language GraphLume has a compiler-backed indexer for.

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	devctx "github.com/sutrakam/graphlume/internal/context"
 )
 
 // TestSiblingWorktreeAdvisoryOnContextHandoffAndPrompt: context, handoff and

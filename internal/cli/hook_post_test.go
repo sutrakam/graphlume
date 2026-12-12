@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
-	"github.com/satyendrakumarsingh/graphlume/internal/verify"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/verify"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func TestPostToolRecordsFocusAndReads(t *testing.T) {

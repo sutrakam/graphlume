@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/capability/hotspots"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/capability/missed"
+	"github.com/sutrakam/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // PRMarker identifies GraphLume's comment so CI updates it instead of adding a
@@ -28,7 +28,7 @@ const MaxPRCommentChars = 60000
 
 const prTruncatedNote = "\n\n_Report truncated to fit GitHub's comment limit; run `graphlume impact`, `graphlume arch` and `graphlume blindspots` for the full results._\n"
 
-const prFooter = "\n---\n<sub>Reported by [GraphLume](https://github.com/satyendrakumarsingh/graphlume) — Deterministic code intelligence for engineers & agents. Local-first, offline, and verifiable.</sub>\n"
+const prFooter = "\n---\n<sub>Reported by [GraphLume](https://github.com/sutrakam/graphlume) — Deterministic code intelligence for engineers & agents. Local-first, offline, and verifiable.</sub>\n"
 
 // PRInput holds whichever reports CI produced. A nil report renders as
 // "not run", never as zero findings.

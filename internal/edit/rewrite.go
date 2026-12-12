@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 // This file is the editor's second kind of edit. A rename replaces one

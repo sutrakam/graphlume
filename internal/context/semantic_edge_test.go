@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/pipeline"
 )
 
 // Edge and concurrency cases of SemanticIndex (plan §9, concurrency and

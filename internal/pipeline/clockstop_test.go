@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestClockStoppedFileIsReadAgain: a file whose parse the wall clock stopped

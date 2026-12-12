@@ -21,9 +21,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/proc"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/proc"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // OwnerFile is the file in a temporary directory that names its owner's pid.

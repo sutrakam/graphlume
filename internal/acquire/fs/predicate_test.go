@@ -3,7 +3,7 @@ package fs
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func TestIgnorePredicateExcludesNoisyDirectories(t *testing.T) {

@@ -7,8 +7,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // oldFileCallerPaths is the query EnsureFileCallers was before it became one

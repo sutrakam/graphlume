@@ -7,8 +7,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/rename"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/capability/rename"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // TestRenameCollectAgreesWithPlanRename: `graphlume rename` must act on the

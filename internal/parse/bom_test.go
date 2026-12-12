@@ -2,7 +2,7 @@ package parse
 
 import (
 	"bytes"
-	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
+	"github.com/sutrakam/graphlume/internal/langdetect"
 	"strings"
 	"testing"
 )

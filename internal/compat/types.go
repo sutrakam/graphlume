@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Verdict is how a change affects the things that depend on it.

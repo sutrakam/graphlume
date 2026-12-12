@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/sourcemap"
+	"github.com/sutrakam/graphlume/internal/sourcemap"
 )
 
 func rng(l1, c1, l2, c2 int32) scippb.Range {

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
-	"github.com/satyendrakumarsingh/graphlume/internal/studio"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/restapi"
+	"github.com/sutrakam/graphlume/internal/studio"
 
 	"github.com/spf13/cobra"
 )

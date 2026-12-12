@@ -5,8 +5,8 @@
 package attrib
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Match is how an endpoint the compiler reported was found among this

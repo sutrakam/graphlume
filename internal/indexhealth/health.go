@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"time"
 
-	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/autorun"
 )
 
 // The files the indexer keeps beside the index.

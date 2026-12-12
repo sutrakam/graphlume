@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
+	"github.com/sutrakam/graphlume/internal/capability/hotspots"
 )
 
 // gatedHistory is a git log that takes as long as the test says: each call

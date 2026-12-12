@@ -12,7 +12,7 @@ import (
 
 // oracleDigestVersion prefixes every oracle digest and every section digest.
 // Bump it when any section's field set or encoding changes.
-const oracleDigestVersion = "github.com/satyendrakumarsingh/graphlume/registry-oracle/v1"
+const oracleDigestVersion = "github.com/sutrakam/graphlume/registry-oracle/v1"
 
 // OracleOptions narrows what OracleDigest covers.
 type OracleOptions struct {

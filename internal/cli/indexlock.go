@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/phasetrace"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // indexLockWait is how long `index` and `resolve` wait for another writer

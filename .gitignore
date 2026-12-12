@@ -89,3 +89,7 @@ docs/archive/
 /docs/*-gap-analysis-*.md
 /docs/scaling-challenges-for-architect-review.md
 /internal-notes/
+
+# Growth planning working copies (kept local)
+docs/growth/ALIGNMENT.md
+docs/growth/PLAN.md

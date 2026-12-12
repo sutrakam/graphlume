@@ -3,7 +3,7 @@ package mcp
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/codeowners"
+	"github.com/sutrakam/graphlume/internal/codeowners"
 )
 
 // attachCodeowners adds what the repository's CODEOWNERS file names for the

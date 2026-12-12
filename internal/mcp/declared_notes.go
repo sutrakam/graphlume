@@ -3,8 +3,8 @@ package mcp
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/declared"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/declared"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // declaredNotes are the lines an answer carries about .graphlume/links.yml:

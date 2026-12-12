@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 func family(lang string) map[string]bool {

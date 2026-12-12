@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // TestServerEnvKeepsTheRepositoryFromChoosingDownloads: a go.mod or a

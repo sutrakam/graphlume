@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/internal/report"
 )
 
 func writeJSONFixture(t *testing.T, dir, name, body string) string {

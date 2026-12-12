@@ -5,7 +5,7 @@ import (
 	"encoding/csv"
 	"io"
 
-	safe "github.com/satyendrakumarsingh/graphlume/internal/csvcell"
+	safe "github.com/sutrakam/graphlume/internal/csvcell"
 )
 
 const header = "name"

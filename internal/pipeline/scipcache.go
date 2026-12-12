@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
+	"github.com/sutrakam/graphlume/internal/proofcache"
 )
 
 // SCIPCacheEnv overrides where compiler indexes are cached (proofcache.Env).

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // W-15: tool list refused to run without an index, though the tool list does

@@ -3,7 +3,7 @@ package multirepo
 import (
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TraceHop is one crossing of a repository boundary on a trace: a client call

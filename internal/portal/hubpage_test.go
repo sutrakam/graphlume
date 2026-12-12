@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/answercache"
+	"github.com/sutrakam/graphlume/internal/answercache"
 )
 
 // The page keeps some answers until the index changes. An incremental index

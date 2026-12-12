@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
+	"github.com/sutrakam/graphlume/internal/auditfile"
 )
 
 // TestAuditVerifyCommandReportsBreak: `audit verify --dir` walks a chained

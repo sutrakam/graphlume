@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Weights are the ONLY place a ranking coefficient appears.

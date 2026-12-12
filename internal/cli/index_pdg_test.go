@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/pdg"
+	"github.com/sutrakam/graphlume/internal/analyze/pdg"
 )
 
 // TestIndexPDGLeavesRecord: a plain index leaves no PDG record (the analysis

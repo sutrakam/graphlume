@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/jsonschema"
+	"github.com/sutrakam/graphlume/internal/jsonschema"
 )
 
 // TestJSONOutputsCarrySchemaVersion: every --json document that is an object

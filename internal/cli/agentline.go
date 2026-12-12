@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/config"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // agentLine is the first line an agent would read for the same question: the

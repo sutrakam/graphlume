@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // RecordCapture stores walker's index.capture on the run, which a full index

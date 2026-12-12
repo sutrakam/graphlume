@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/stacktrace"
+	"github.com/sutrakam/graphlume/internal/capability/tracelookup"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/stacktrace"
 )
 
 // seedChain holds svc/flow.go with middle at lines 20-30.

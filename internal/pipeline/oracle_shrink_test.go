@@ -5,7 +5,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // ddmin returns a 1-minimal subset of items for which fails holds, by

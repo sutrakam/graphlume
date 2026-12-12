@@ -3,8 +3,8 @@ package diffgraph
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // IndexSource is the port this package needs from the index, declared here at

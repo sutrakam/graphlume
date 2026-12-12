@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // lexicalRepo writes a Go source tree under a temp root: lib.go defines

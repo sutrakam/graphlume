@@ -54,7 +54,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // BasePath is where the API is mounted.

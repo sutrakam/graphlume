@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
-	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/gitexec"
 )
 
 // maxFileBytes bounds one file a change set rewrites, as the editor does.

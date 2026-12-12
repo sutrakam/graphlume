@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/auditfile"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func writeUserConfigT(t *testing.T, body string) {

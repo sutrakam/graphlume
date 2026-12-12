@@ -3,7 +3,7 @@ package analyze
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/db"
+	"github.com/sutrakam/graphlume/internal/analyze/db"
 )
 
 // Finding SQL in a file means two different jobs.

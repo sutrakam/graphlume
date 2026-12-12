@@ -6,10 +6,10 @@ import (
 	"math"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/deprecated"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/deprecated"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // deprecatedCallers implements no_new_deprecated_callers: a dependency, written

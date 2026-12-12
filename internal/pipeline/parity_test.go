@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/cli"
+	"github.com/sutrakam/graphlume/internal/cli"
 )
 
 // graphFingerprint reduces a run's graph to one hash, and returns the rendered

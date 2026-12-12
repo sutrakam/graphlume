@@ -16,7 +16,7 @@ import (
 // It is part of the hashed input, so changing what the digest covers changes
 // every digest — an old value can never be silently compared against a new
 // scheme and appear to match. Bump it whenever the field set below changes.
-const digestVersion = "github.com/satyendrakumarsingh/graphlume/registry-digest/v1"
+const digestVersion = "github.com/sutrakam/graphlume/registry-digest/v1"
 
 // RegistryDigest returns a stable sha256 over the content of one run.
 //

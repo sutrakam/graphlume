@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // equivalenceRules exercise every path the walk takes: sinks matched as a

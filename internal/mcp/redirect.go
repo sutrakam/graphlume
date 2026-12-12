@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/redirect"
+	"github.com/sutrakam/graphlume/internal/capability/redirect"
 )
 
 // redirectPathTextBytes bounds a path a redirect line prints. Redirect paths

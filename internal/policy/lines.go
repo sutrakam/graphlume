@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/arch"
+	"github.com/sutrakam/graphlume/internal/arch"
 )
 
 // RuleLine is one configured rule stated in a line, for a reader who will

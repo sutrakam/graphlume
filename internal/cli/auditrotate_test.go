@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/auditfile"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // TestToolCallAuditLogRotatesAtUserMaxMB: end to end, audit.max_mb in the
