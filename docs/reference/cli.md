@@ -3714,6 +3714,32 @@ notification-failure-handling     pass    100%    1388    —
 **What this does not measure:** whether an agent completed the task. Only whether
 the context contained what a human said it should.
 
+**Symbol lookup cases.** A file whose cases carry a `query` instead of a `task`
+is scored as a symbol lookup bench (a file mixing the two is refused). Each
+query is a name typed the way an agent types it — part of it, the wrong case,
+snake_case, a typo, `Owner.member`, `package.Name` — and `expect` names the
+definitions it means: an FQN or an FQN tail with a colon
+(`TransactionService.java:TransactionService`), `Owner.member`, or a bare
+name. The query goes down the ladder `symbol` offers: exact name, then
+`Owner.member` (or `package.Name`, the package read as the file's directories),
+then `match=fuzzy`. The report gives precision@1, precision@5 and recall@5 per
+case, for the tuning cases, for the `held_out: true` cases apart, and per
+`class`; `--json` carries the same. `--fail-on regression` exits 1 when any
+case misses an expected definition in the top five. This scores entity lookup,
+not free-text search.
+
+```
+$ graphlume bench fixtures/bench/self-lookup.yml
+CASE                     CLASS    QUERY                    RUNG       RANK  P@1   P@5   R@5   MISSING
+held-package (held out)  package  registry.ParseQualified  qualified  1     1.00  1.00  1.00  —
+snake-method             snake    find_symbols_by_name     fuzzy      14    0.00  0.00  0.00  registry/query.go:Registry.FindSymbolsByName
+...
+
+SET              CASES  PASSED  P@1   P@5   R@5
+tuning           20     19      0.85  0.61  0.95
+held out         5      5       1.00  0.84  1.00
+```
+
 ### `trace`
 
 **Answers:** which indexed code did production actually reach? Takes an exported

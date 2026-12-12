@@ -1,0 +1,133 @@
+# Symbol lookup benchmark for the bundled payment-platform fixture.
+#
+# Each case is a name as an agent would type it, and the definition(s) it
+# means. The query goes down the ladder the `symbol` action offers (exact
+# name, then Owner.member, then match=fuzzy); the report gives precision@1,
+# precision@5 and recall@5 per class of imprecision. This scores entity
+# lookup only, not free-text or semantic search over code.
+#
+# expect grammar: an entry with a colon is an FQN or an FQN tail at a path
+# boundary (TransactionService.java:TransactionService names the class, not
+# its constructor); Owner.member; or a bare definition name.
+#
+# held_out cases are kept out of any tuning of the lookup and reported apart.
+#
+# Run with:  graphlume index && graphlume bench fixtures/bench/payment-lookup.yml
+# (from a copy of fixtures/payment-platform, or with that tree indexed).
+
+# ---- partial: the start or a piece of the name
+- id: partial-class
+  query: Callback
+  class: partial
+  expect: [CallbackController.java:CallbackController]
+- id: partial-repository
+  query: TransactionRepo
+  class: partial
+  expect: [TransactionRepository.java:TransactionRepository]
+- id: partial-method
+  query: updateStat
+  class: partial
+  expect: [TransactionService.updateStatus]
+
+# ---- case: the right letters in the wrong case
+- id: case-lower
+  query: transactionservice
+  class: case
+  expect: [TransactionService.java:TransactionService]
+- id: case-upper
+  query: NOTIFICATIONSERVICE
+  class: case
+  expect: [NotificationService.java:NotificationService]
+- id: case-method
+  query: HandleCallback
+  class: case
+  expect: [CallbackController.handleCallback]
+
+# ---- snake: snake_case typed for a camelCase name
+- id: snake-method
+  query: update_status
+  class: snake
+  expect: [TransactionService.updateStatus]
+- id: snake-method-two-words
+  query: find_transaction
+  class: snake
+  expect: [TransactionService.findTransaction]
+- id: snake-class
+  query: transaction_repository
+  class: snake
+  expect: [TransactionRepository.java:TransactionRepository]
+
+# ---- camel: camelCase typed for a snake_case name (SQL tables and columns)
+- id: camel-column
+  query: createdAt
+  class: camel
+  expect: [table:transactions.created_at, table:transaction_events.created_at]
+- id: camel-table
+  query: transactionEvents
+  class: camel
+  expect: [table:transaction_events]
+
+# ---- typo: a letter dropped, doubled or swapped
+- id: typo-class
+  query: TransactonService
+  class: typo
+  expect: [TransactionService.java:TransactionService]
+- id: typo-class-dropped
+  query: NotifcationService
+  class: typo
+  expect: [NotificationService.java:NotificationService]
+- id: typo-method-swapped
+  query: handelCallback
+  class: typo
+  expect: [CallbackController.handleCallback]
+
+# ---- qualified: Owner.member in the separators languages use
+- id: qualified-dot
+  query: TransactionService.updateStatus
+  class: qualified
+  expect: [TransactionService.updateStatus]
+- id: qualified-colons
+  query: TransactionRepository::save
+  class: qualified
+  expect: [TransactionRepository.save]
+- id: qualified-hash
+  query: Transaction#getStatus
+  class: qualified
+  expect: [Transaction.getStatus]
+
+# ---- package: the package (or its last segment) before the name
+- id: package-last-segment
+  query: service.TransactionService
+  class: package
+  expect: [TransactionService.java:TransactionService]
+- id: package-full
+  query: com.pay.repository.TransactionRepository
+  class: package
+  expect: [TransactionRepository.java:TransactionRepository]
+
+# ---- held out: one per class shape, never used to tune the lookup
+- id: held-partial
+  query: MarketingRep
+  class: partial
+  held_out: true
+  expect: [MarketingReport.java:MarketingReport]
+- id: held-typo
+  query: TransactionRepositry
+  class: typo
+  held_out: true
+  expect: [TransactionRepository.java:TransactionRepository]
+- id: held-snake
+  query: render_campaign_summary
+  class: snake
+  held_out: true
+  expect: [MarketingReport.renderCampaignSummary]
+- id: held-qualified
+  query: NotificationService.send
+  class: qualified
+  held_out: true
+  expect: [NotificationService.send]
+- id: held-package
+  query: notification.NotificationService
+  class: package
+  held_out: true
+  expect: [NotificationService.java:NotificationService]

@@ -13,7 +13,7 @@ import (
 // mid-write, and this loader runs in CI. Two failures matter here and they are
 // not the same. The first is a decoder that panics or hangs on malformed input:
 // yaml.v3 has panicked on malformed documents within living memory, which is
-// why decodeCases carries a recover, and a benchmark loader that takes CI down
+// why decodeList carries a recover, and a benchmark loader that takes CI down
 // because someone pasted junk is a denial of service.
 //
 // The second is worse because it is silent. A case that survives Validate but

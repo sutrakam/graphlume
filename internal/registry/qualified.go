@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"path"
 	"strings"
 	"unicode/utf8"
 )
@@ -64,8 +65,15 @@ func MatchesFQN(fqn, form string) bool {
 // that matches anything, so `Serilog.Guard.AgainstNull` finds Guard's member
 // when the index does not hold the namespace.
 //
+// When no spelling matches an owner, the leading segments are read as a
+// package, the way Go and Java code names a definition from another package
+// (`registry.FuzzyScore`, `com.pay.repository.TransactionRepository`): the
+// package is not in the FQN, so it must name the directories the defining file
+// sits in, ending at its parent, and the segments after it must be the
+// definition's owners and name exactly.
+//
 // Nothing is returned when name is not in that form, or when no definition of
-// the member has the owner in its qualified name.
+// the member has the owner, or sits in the package, it names.
 func (r *Registry) SymbolCandidatesQualified(ctx context.Context, runID int64, name string, limit int) ([]SymbolCandidate, int, error) {
 	q, ok := ParseQualified(name)
 	if !ok {
@@ -78,6 +86,46 @@ func (r *Registry) SymbolCandidatesQualified(ctx context.Context, runID int64, n
 		out, total, err := r.symbolCandidatesWhere(ctx, name, where, args, limit)
 		if err != nil || total > 0 {
 			return out, total, err
+		}
+	}
+	return r.packageQualifiedCandidates(ctx, runID, name, q, limit)
+}
+
+// packageQualifiedRows bounds the definitions of one member name read to find
+// the ones in a package; far above any real count of same-named definitions
+// with the same owners.
+const packageQualifiedRows = 2000
+
+// packageQualifiedCandidates reads q as package segments followed by owners
+// and the member, trying the shortest package first, and answers with the
+// first split that matches anything.
+func (r *Registry) packageQualifiedCandidates(ctx context.Context, runID int64, name string, q Qualified, limit int) ([]SymbolCandidate, int, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	for i := 1; i < len(q.Segments); i++ {
+		pkg := strings.Join(q.Segments[:i], "/")
+		rest := strings.Join(q.Segments[i:], ".")
+		where := `s.index_run_id = ? AND s.name = ? AND s.fqn = f.path || ':' || ?`
+		all, total, err := r.symbolCandidatesWhere(ctx, name, where, []any{runID, q.Member(), rest}, packageQualifiedRows)
+		if err != nil {
+			return nil, 0, err
+		}
+		if total == 0 {
+			continue
+		}
+		var out []SymbolCandidate
+		for _, c := range all {
+			if dir := path.Dir(c.FilePath); dir == pkg || strings.HasSuffix(dir, "/"+pkg) {
+				out = append(out, c)
+			}
+		}
+		if len(out) > 0 {
+			n := len(out)
+			if n > limit {
+				out = out[:limit]
+			}
+			return out, n, nil
 		}
 	}
 	return nil, 0, nil
