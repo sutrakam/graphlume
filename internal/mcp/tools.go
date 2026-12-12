@@ -120,9 +120,15 @@ type minConfidenceArg struct {
 }
 
 // contextMinConfidenceArg is like minConfidenceArg for tools whose default
-// floor is medium rather than low (context, plan).
+// floor is medium rather than low (plan).
 type contextMinConfidenceArg struct {
 	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default medium. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."`
+}
+
+// precisionMinConfidenceArg is context's floor, whose default is
+// precisionFloor: medium and low relationships are left out unless asked for.
+type precisionMinConfidenceArg struct {
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default high, so medium and low relationships are left out; pass medium or low to see them."`
 }
 
 // hubDegreeLimitArg carries the hub bound offered by the traversal-backed
@@ -190,14 +196,16 @@ func parseImpactFloor(raw string) (model.Confidence, error) {
 	return parseMinConfidence(raw)
 }
 
-// parseTaskContextMinConfidence decodes the confidence floor for context.
-//
-// When empty or omitted, it defaults to model.ConfidenceMedium (suppressing
-// ungrounded low-tier guesses). If a caller explicitly specifies "low", it still
-// allows model.ConfidenceLow.
-func parseTaskContextMinConfidence(raw string) (model.Confidence, error) {
+// precisionFloor is the confidence floor context and pack apply when the
+// caller names none: medium and low relationships are left out unless asked
+// for. The sweep in contextsweep_test.go is what it was chosen from.
+const precisionFloor = model.ConfidenceHigh
+
+// parseContextMinConfidence is the floor of context and pack: precisionFloor by default,
+// exactly what the caller names otherwise.
+func parseContextMinConfidence(raw string) (model.Confidence, error) {
 	if strings.TrimSpace(raw) == "" {
-		return model.ConfidenceMedium, nil
+		return precisionFloor, nil
 	}
 	return parseMinConfidence(raw)
 }
@@ -458,7 +466,9 @@ func toolDescriptions() map[string]string {
 			"search and symbol when you are starting a change rather than looking up one " +
 			"known symbol. For a vague or plain-English task, pass 3-8 identifier names the code " +
 			"likely uses in expand. With no task it suggests up to 8 questions to start from, drawn from " +
-			"ambiguous references, central files, isolated symbols and loosely held communities.",
+			"ambiguous references, central files, isolated symbols and loosely held communities. Items name " +
+			"their file and line range and carry no source unless view is bodies, and relationships below high " +
+			"confidence are left out unless min_confidence asks for them.",
 
 		"impact": "Before changing a symbol, find out what depends on it. Separates DIRECT " +
 			"callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY " +
@@ -754,7 +764,7 @@ func toolDescriptions() map[string]string {
 		// (frontdoor_examples.go), which is also where the action names are
 		// listed: the action argument's schema does not repeat them.
 		"graphlume": "Code intelligence: who calls it (callers), what it calls (callees), its definition (symbol), " +
-			"blast radius and what breaks if it changes (impact), the tests that reach it (tests), full-text search, " +
+			"blast radius and what breaks if it changes (impact), tests that reach it (tests), full-text search, " +
 			"task context and SQL graph queries. Others, such as changes, owners, and hotspots, need full " +
 			"(coverage and the reports need standard or full). Examples (action args): " + frontdoorExampleList() + ".",
 	}

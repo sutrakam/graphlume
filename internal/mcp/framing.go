@@ -689,6 +689,9 @@ type Item struct {
 	FQN  string `json:"fqn,omitempty"`
 	Path string `json:"path,omitempty"`
 	Line int    `json:"line,omitempty"`
+	// EndLine closes the line range Line starts, set by context so an item
+	// served without its source still says which lines to read.
+	EndLine int `json:"end_line,omitempty"`
 
 	// Confidence and Source travel with every item that came from a
 	// relationship. An agent must be able to distinguish a compiler-proven fact
@@ -1545,6 +1548,9 @@ func inferredLineLen(it Item) int {
 		n += 2 + len(singleLine(it.Path))
 		if it.Line > 0 {
 			n += 1 + decimalLen(it.Line)
+			if it.EndLine > it.Line {
+				n += 1 + decimalLen(it.EndLine)
+			}
 		}
 	}
 	if it.Confidence != "" {
@@ -1751,6 +1757,9 @@ func (r *Response) RenderText() string {
 				fmt.Fprintf(&b, "  %s", singleLine(it.Path))
 				if it.Line > 0 {
 					fmt.Fprintf(&b, ":%d", it.Line)
+					if it.EndLine > it.Line {
+						fmt.Fprintf(&b, "-%d", it.EndLine)
+					}
 				}
 			}
 			if it.Confidence != "" && shared == "" {

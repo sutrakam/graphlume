@@ -597,12 +597,12 @@ func TestImpactFloorIsDocumentedAsItBehaves(t *testing.T) {
 }
 
 func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
-	got, err := parseTaskContextMinConfidence("")
+	got, err := parseContextMinConfidence("")
 	if err != nil {
-		t.Fatalf("parseTaskContextMinConfidence: %v", err)
+		t.Fatalf("parseContextMinConfidence: %v", err)
 	}
-	if got != model.ConfidenceMedium {
-		t.Fatalf("parseTaskContextMinConfidence(\"\") = %q, want %q", got, model.ConfidenceMedium)
+	if got != model.ConfidenceHigh {
+		t.Fatalf("parseContextMinConfidence(\"\") = %q, want %q", got, model.ConfidenceHigh)
 	}
 
 	sess := newGraphTestServer(t, seedMixedConfidence)
@@ -621,8 +621,8 @@ func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
 		}
 		schemaText = string(b)
 	}
-	if !strings.Contains(schemaText, "Default medium") {
-		t.Errorf("context's schema does not say \"Default medium\":\n%s", schemaText)
+	if !strings.Contains(schemaText, "Default high") {
+		t.Errorf("context's schema does not say \"Default high\":\n%s", schemaText)
 	}
 }
 

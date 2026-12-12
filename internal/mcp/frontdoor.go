@@ -36,7 +36,7 @@ type frontdoorArgs struct {
 	Limit          int      `json:"limit,omitempty" jsonschema:"Maximum items to return."`
 	Offset         int      `json:"offset,omitempty" jsonschema:"Pagination offset."`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
-	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"'context': tokens to gather (1000-64000, 8000)."`
+	MaxTokens      int      `json:"max_tokens,omitempty" jsonschema:"'context': tokens to gather (1000-64000, 1000)."`
 	HubDegreeLimit int      `json:"hub_degree_limit,omitempty" jsonschema:"Graph walks do not expand through symbols with more edges than this (0 = off)."`
 	DryRun         bool     `json:"dry_run,omitempty" jsonschema:"Preview without writing."`
 	Via            string   `json:"via,omitempty" jsonschema:"Symbol 'paths' must pass."`
@@ -57,7 +57,7 @@ type frontdoorArgs struct {
 
 	Budget int `json:"budget,omitempty" jsonschema:"Most tokens the answer may use: search, callers, callees, impact, context, pack, handoff, changes view=review."`
 
-	View string `json:"view,omitempty" jsonschema:"'changes': review."`
+	View string `json:"view,omitempty" jsonschema:"'changes': review; context, pack: bodies."`
 
 	IfNoneMatch string `json:"if_none_match,omitempty" jsonschema:"Read actions: etag of an earlier answer; unchanged index and arguments reply not_modified."`
 }
@@ -179,15 +179,16 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 				"Pass query: the change you intend to make")
 		}
 		return s.getTaskContext(ctx, req, taskContextArgs{
-			Task:                    task,
-			MaxFiles:                args.Limit,
-			MaxTokens:               args.MaxTokens,
-			Within:                  args.Within,
-			pageArg:                 pageArg{Cursor: args.Cursor},
-			contextMinConfidenceArg: contextMinConfidenceArg{MinConfidence: args.MinConfidence},
-			hubDegreeLimitArg:       hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
-			freshArg:                freshArg{Fresh: args.Fresh},
-			expandArg:               expandArg{Expand: args.Expand},
+			Task:                      task,
+			MaxFiles:                  args.Limit,
+			MaxTokens:                 args.MaxTokens,
+			Within:                    args.Within,
+			pageArg:                   pageArg{Cursor: args.Cursor},
+			precisionMinConfidenceArg: precisionMinConfidenceArg{MinConfidence: args.MinConfidence},
+			hubDegreeLimitArg:         hubDegreeLimitArg{HubDegreeLimit: args.HubDegreeLimit},
+			freshArg:                  freshArg{Fresh: args.Fresh},
+			expandArg:                 expandArg{Expand: args.Expand},
+			View:                      args.View,
 		})
 
 	case "search":
@@ -427,7 +428,8 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		})
 
 	case "pack":
-		return s.packAction(ctx, req, packArgs{Task: args.Query, Files: args.Files, Symbols: args.Symbols, Budget: answerBudget(args)})
+		return s.packAction(ctx, req, packArgs{Task: args.Query, Files: args.Files, Symbols: args.Symbols, Budget: answerBudget(args),
+			MinConfidence: args.MinConfidence, View: args.View})
 
 	case "handoff":
 		if s.deps.Graph == nil {

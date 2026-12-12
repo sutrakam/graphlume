@@ -959,6 +959,9 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 			Why:        b.why(c),
 			Confidence: string(c.relates),
 		}
+		if sym, ok := b.cat.symbols[c.unitID]; ok && c.unitID > 0 && sym.Range.End.Line > c.line {
+			it.EndLine = sym.Range.End.Line
+		}
 		if c.via == admitSemantic {
 			// Found by meaning, corroborated by one task word: a discovery
 			// mode, never a confidence (plan §2, invariant 3). admit puts a

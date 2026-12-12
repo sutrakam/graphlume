@@ -8,13 +8,15 @@ import (
 // limit is an alias of max_files, and max_tokens wins over both.
 func TestContextSizeKnobPrecedence(t *testing.T) {
 	const maxItems = 50
+	// With no size given, the item cap is the one of the default budget.
+	def := budgetForTokens(contextDefaultTokens).MaxFiles
 	cases := []struct {
 		name      string
 		args      taskContextArgs
 		wantFiles int
 		wantNote  bool
 	}{
-		{"neither", taskContextArgs{}, 0, false},
+		{"neither", taskContextArgs{}, def, false},
 		{"max_files", taskContextArgs{MaxFiles: 7}, 7, false},
 		{"limit alias", taskContextArgs{pageArg: pageArg{Limit: 5}}, 5, false},
 		{"max_files beats limit", taskContextArgs{MaxFiles: 7, pageArg: pageArg{Limit: 5}}, 7, false},

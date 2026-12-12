@@ -29,7 +29,7 @@ type taskContextArgs struct {
 	// MaxTokens is the budget the pack is assembled for. Without it every pack
 	// was built for the default 8,000 whatever the caller planned to spend, so
 	// a larger budget changed nothing and a smaller one was overrun.
-	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 8000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes."`
+	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"Estimated token budget (characters divided by 4) to assemble the pack for, 1000 to 64000. Default 1000. A larger budget carries more source and more items; a smaller one fewer. The rows of the answer are held to max_tokens x 4 bytes."`
 
 	pageArg
 
@@ -42,7 +42,7 @@ type taskContextArgs struct {
 	// shrink the reachable set instead. What a caller asking for compiler-grade
 	// context wants is the items it can defend, which is a question about the
 	// answer, not about the search.
-	contextMinConfidenceArg
+	precisionMinConfidenceArg
 
 	// Unlike the floor above, this one DOES apply to the traversal — it is the
 	// only knob here that can. The expansion follows every edge by design, so
@@ -52,6 +52,8 @@ type taskContextArgs struct {
 
 	freshArg
 	expandArg
+
+	View string `json:"view,omitempty" jsonschema:"'bodies' serves each item's source. By default an item gives its file and line range only, which an agent reads when it needs the code."`
 
 	Seeds []string `json:"seeds,omitempty" jsonschema:"Symbols to build the pack around, each a symbol id or a name or qualified name such as 'billing.Process'. They start the walk whatever the task says. A name that matches more than one definition is refused with its candidates: re-send the id or a qualified name. At most 10."`
 }
@@ -79,12 +81,16 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if strings.TrimSpace(args.Task) == "" {
 		return s.suggestedQuestions(ctx, call)
 	}
-	minConf, err := parseTaskContextMinConfidence(args.MinConfidence)
+	minConf, err := parseContextMinConfidence(args.MinConfidence)
 	if err != nil {
 		return failFrom(err, "%v", err)
 	}
 	if err := parseHubDegreeLimit(args.HubDegreeLimit); err != nil {
 		return failFrom(err, "%v", err)
+	}
+	bodies, err := contextBodies(args.View)
+	if err != nil {
+		return failWith("invalid_argument", "Pass view=bodies to get each item's source, or omit view.", "%v", err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -180,6 +186,23 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		pack.TokenEstimate = pack.EstimateTokens()
 	}
 
+	// Line ranges unless the source was asked for: the pack names what to
+	// read and the agent reads what it needs. A copy, since the pack may be
+	// the cached one.
+	ranged := 0
+	if !bodies {
+		items := make([]devctx.Item, len(pack.Items))
+		for i, it := range pack.Items {
+			if it.Excerpt != "" {
+				it.Excerpt = ""
+				ranged++
+			}
+			items[i] = it
+		}
+		pack.Items = items
+		pack.TokenEstimate = pack.EstimateTokens()
+	}
+
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
@@ -205,6 +228,10 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	}
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
+	}
+	if ranged > 0 {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"%d item(s) give their line range, not their source; read those lines, or pass view=bodies for the source.", ranged))
 	}
 	if outside > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
@@ -234,6 +261,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 			FQN:        it.FQN,
 			Path:       it.Path,
 			Line:       it.Line,
+			EndLine:    it.EndLine,
 			Confidence: it.Confidence,
 			Why:        it.Why,
 			Relevance:  it.Relevance,
@@ -313,6 +341,18 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	return s.replyDeduped(ctx, call, resp, args.freshArg)
 }
 
+// contextBodies reads context's view argument: true when the caller asked for
+// each item's source, false for the default of line ranges.
+func contextBodies(view string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(view)) {
+	case "":
+		return false, nil
+	case "bodies":
+		return true, nil
+	}
+	return false, fmt.Errorf("view %q is not bodies", view)
+}
+
 // packTokens is the token budget a pack is assembled for: the caller's, or
 // the default when the caller named none.
 func packTokens(b devctx.Budget) int {
@@ -338,12 +378,19 @@ func contextBudget(args taskContextArgs, maxItems int) (devctx.Budget, string) {
 		}
 		return budgetForTokens(args.MaxTokens), note
 	}
-	var b devctx.Budget
+	b := budgetForTokens(contextDefaultTokens)
 	if files > 0 {
 		b.MaxFiles = min(files, maxItems)
 	}
 	return b, ""
 }
+
+// contextDefaultTokens is the budget context is assembled for when the
+// caller gives no max_tokens. Chosen from the sweep in contextsweep_test.go:
+// the smallest budget whose recall is within two points of the best. Over
+// fixtures/bench, recall was flat from 1000 to 8000 tokens at every floor and
+// view, so the smallest the range allows.
+const contextDefaultTokens = 1000
 
 // budgetForTokens is the pack budget for a caller's token figure. The token
 // ceiling is the figure itself, clamped; the item and file counts follow the

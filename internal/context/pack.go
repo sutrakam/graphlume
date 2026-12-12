@@ -57,6 +57,9 @@ type Item struct {
 	FQN  string `json:"fqn,omitempty"`
 	Path string `json:"path"`
 	Line int    `json:"line,omitempty"`
+	// EndLine is the last line of the item's symbol when the index holds its
+	// range, so a caller served no excerpt can read exactly Line..EndLine.
+	EndLine int `json:"end_line,omitempty"`
 
 	// Relevance is the composite score. Comparable within one pack only: it is
 	// not a probability and carries no meaning across tasks.

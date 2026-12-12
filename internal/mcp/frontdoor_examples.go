@@ -21,7 +21,7 @@ type frontdoorExample struct {
 // same order.
 var frontdoorExamples = []frontdoorExample{
 	{"explore", map[string]any{"name": "Run"}},
-	{"context", map[string]any{"query": "add retry to fetch"}},
+	{"context", map[string]any{"query": "add retry"}},
 	{"search", map[string]any{"query": "retry backoff"}},
 	{"symbol", map[string]any{"name": "Run"}},
 	{"callers", map[string]any{"name": "Run"}},
@@ -37,10 +37,10 @@ var frontdoorExamples = []frontdoorExample{
 	{"compat", map[string]any{"name": "v1.0", "query": "HEAD"}},
 	{"implementations", map[string]any{"name": "Store"}},
 	{"overview", nil},
-	{"query", map[string]any{"query": "SELECT name FROM symbols_v LIMIT 5"}},
+	{"query", map[string]any{"query": "SELECT name FROM symbols_v"}},
 	{"outline", map[string]any{"path": "main.go"}},
 	{"skeleton", map[string]any{"path": "main.go"}},
-	{"handoff", map[string]any{"query": "finish the refactor"}},
+	{"handoff", map[string]any{"query": "finish refactor"}},
 	{"pack", map[string]any{"query": "fix login"}},
 	{"endpoints", map[string]any{"kind": "GET"}},
 	{"outbound", nil},

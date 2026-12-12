@@ -10,26 +10,26 @@ import (
 )
 
 func TestTaskContextParseMinConfidenceHelper(t *testing.T) {
-	t.Run("empty or whitespace defaults to medium", func(t *testing.T) {
+	t.Run("empty or whitespace defaults to high", func(t *testing.T) {
 		for _, raw := range []string{"", "   ", "\t\n"} {
-			got, err := parseTaskContextMinConfidence(raw)
+			got, err := parseContextMinConfidence(raw)
 			if err != nil {
-				t.Fatalf("parseTaskContextMinConfidence(%q): unexpected error: %v", raw, err)
+				t.Fatalf("parseContextMinConfidence(%q): unexpected error: %v", raw, err)
 			}
-			if got != model.ConfidenceMedium {
-				t.Errorf("parseTaskContextMinConfidence(%q) = %q, want %q", raw, got, model.ConfidenceMedium)
+			if got != model.ConfidenceHigh {
+				t.Errorf("parseContextMinConfidence(%q) = %q, want %q", raw, got, model.ConfidenceHigh)
 			}
 		}
 	})
 
 	t.Run("explicit low is preserved", func(t *testing.T) {
 		for _, raw := range []string{"low", "LOW", "  low  "} {
-			got, err := parseTaskContextMinConfidence(raw)
+			got, err := parseContextMinConfidence(raw)
 			if err != nil {
-				t.Fatalf("parseTaskContextMinConfidence(%q): unexpected error: %v", raw, err)
+				t.Fatalf("parseContextMinConfidence(%q): unexpected error: %v", raw, err)
 			}
 			if got != model.ConfidenceLow {
-				t.Errorf("parseTaskContextMinConfidence(%q) = %q, want %q", raw, got, model.ConfidenceLow)
+				t.Errorf("parseContextMinConfidence(%q) = %q, want %q", raw, got, model.ConfidenceLow)
 			}
 		}
 	})
@@ -41,19 +41,19 @@ func TestTaskContextParseMinConfidenceHelper(t *testing.T) {
 			"exact":  model.ConfidenceExact,
 		}
 		for raw, want := range cases {
-			got, err := parseTaskContextMinConfidence(raw)
+			got, err := parseContextMinConfidence(raw)
 			if err != nil {
-				t.Errorf("parseTaskContextMinConfidence(%q): unexpected error: %v", raw, err)
+				t.Errorf("parseContextMinConfidence(%q): unexpected error: %v", raw, err)
 				continue
 			}
 			if got != want {
-				t.Errorf("parseTaskContextMinConfidence(%q) = %q, want %q", raw, got, want)
+				t.Errorf("parseContextMinConfidence(%q) = %q, want %q", raw, got, want)
 			}
 		}
 	})
 
 	t.Run("rejects unknown tier", func(t *testing.T) {
-		if _, err := parseTaskContextMinConfidence("probable"); err == nil {
+		if _, err := parseContextMinConfidence("probable"); err == nil {
 			t.Fatal("expected error for unknown tier, got nil")
 		}
 	})
@@ -115,28 +115,28 @@ func seedTaskContextWithTiers(ctx context.Context, reg *registry.Registry, runID
 	}
 }
 
-func TestTaskContextDefaultsToMediumConfidence(t *testing.T) {
+func TestTaskContextDefaultsToHighConfidence(t *testing.T) {
 	sess := newGraphTestServer(t, seedTaskContextWithTiers)
 
 	task := "update the Service"
 
-	// 1. Calling without min_confidence: defaults to medium, suppressing low tier.
+	// 1. Calling without min_confidence: defaults to high, suppressing medium and low.
 	resDefault := resultText(callTool(t, sess, "context", map[string]any{
 		"task": task,
 	}))
 
-	// 2. Calling with explicit min_confidence="medium": must produce the exact same text.
-	resMedium := resultText(callTool(t, sess, "context", map[string]any{
+	// 2. Calling with explicit min_confidence="high": must produce the exact same text.
+	resHigh := resultText(callTool(t, sess, "context", map[string]any{
 		"task":           task,
-		"min_confidence": "medium",
+		"min_confidence": "high",
 	}))
 
-	if resDefault != resMedium {
-		t.Errorf("omitting min_confidence differs from min_confidence='medium':\ndefault:\n%s\nmedium:\n%s",
-			resDefault, resMedium)
+	if resDefault != resHigh {
+		t.Errorf("omitting min_confidence differs from min_confidence='high':\ndefault:\n%s\nhigh:\n%s",
+			resDefault, resHigh)
 	}
 
-	// 3. Low tier callers should NOT be included in default medium floor.
+	// 3. Low tier callers should NOT be included in the default high floor.
 	if strings.Contains(resDefault, "WeakCaller") {
 		t.Errorf("default context should suppress low-tier WeakCaller, got:\n%s", resDefault)
 	}
@@ -159,7 +159,7 @@ func TestTaskContextDefaultsToMediumConfidence(t *testing.T) {
 		t.Errorf("min_confidence='low' should include low-tier WeakCaller, got:\n%s", resLow)
 	}
 
-	// 5. Default medium response discloses omitted lower-confidence results.
+	// 5. The default response discloses omitted lower-confidence results.
 	if !strings.Contains(resDefault, "lower-confidence result(s) were omitted") {
 		t.Errorf("default context should report omitted low-confidence results, got:\n%s", resDefault)
 	}
