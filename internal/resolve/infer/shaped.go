@@ -1577,6 +1577,9 @@ func (r *Resolver) callNamed(c call, stats *Stats) decision {
 			// re-exports. A class is found below, as a type. A namespace is
 			// the file of that name beneath the module.
 			if _, isType, _ := r.typeNamed(c, name); !isType {
+				if d, ok := r.instanceImported(c, m, name); ok {
+					return d
+				}
 				if d, ok := ownedByImported(c, m, name); ok {
 					return d
 				}
@@ -1585,6 +1588,47 @@ func (r *Resolver) callNamed(c call, stats *Stats) decision {
 		}
 	}
 	return r.callOnTypeOrValue(c, name, stats)
+}
+
+// ruleImportedInstance is the reason an edge bound through an imported
+// instance carries.
+const ruleImportedInstance = "declared on the class of the instance the receiver imports"
+
+// instanceImported binds `store.save()` where store was imported by name from
+// a module that declares it at its top level as an instance of one class:
+// `export const store = new Store()` (the parser records Store as the
+// constant's ReturnType, parse/returns.go). The class is found from where the
+// constant is, as a return type is, and the call binds its member. Nothing is
+// claimed when the module declares no such constant, or more than one.
+func (r *Resolver) instanceImported(c call, m module, local string) (decision, bool) {
+	exported := local
+	if ren, ok := c.imports.renamed[local]; ok {
+		exported = ren.exported
+	}
+	var held []registry.SymbolIndexEntry
+	for _, s := range c.symbols[exported] {
+		if s.ReturnType == "" || !isModuleLevel(s) || (s.Kind != string(model.KindConstant) && s.Kind != string(model.KindVariable)) {
+			continue
+		}
+		if (m.contains != nil && m.contains(s)) || (m.beneath != nil && m.beneath(s)) {
+			held = append(held, s)
+		}
+	}
+	if len(held) != 1 {
+		return decision{}, false
+	}
+	t, ok := c.returnedType(held[0])
+	if !ok {
+		return decision{}, false
+	}
+	d, ok := c.bindMember(t, ruleImportedInstance+" ("+exported+")")
+	if !ok || d.verdict != verdictBound {
+		return decision{}, false
+	}
+	if d.best.confidence == model.ConfidenceExact {
+		d.best.confidence = model.ConfidenceHigh
+	}
+	return d, true
 }
 
 // ownExports binds `exports.f()` and `module.exports.f()`: the module is the

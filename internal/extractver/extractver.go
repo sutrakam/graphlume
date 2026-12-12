@@ -69,7 +69,10 @@ const Shared = "10"
 // java 2, c_sharp 1, typescript 2, tsx 1: references keep the generic
 // arguments of supertype clauses and stated receiver types, with the file's
 // own type parameters recorded as "?" (parse/typeargs.go).
-var perLanguage = map[string]int{"go": 3, "java": 2, "python": 1, "typescript": 2, "c_sharp": 1, "tsx": 1}
+//
+// typescript 3, tsx 2, javascript 1: a top-level constant built by `new C()`,
+// or declared with a type, records that type (parse/returns.go).
+var perLanguage = map[string]int{"go": 3, "java": 2, "python": 1, "typescript": 3, "c_sharp": 1, "tsx": 2, "javascript": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

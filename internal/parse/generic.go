@@ -896,6 +896,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// The type each function declares it returns, read from the same tree for
 	// the same reason. See returns.go.
 	returnTypes := by.definitionReturnTypes(tree, src, tags)
+	by.scriptInstanceTypes(tree, src, tags, &returnTypes)
 	defFlags := by.definitionFlags(tree, src, origSrc, tags)
 	// A Python test's parameters are uses of the fixtures of their names.
 	pytest := by.pytestFacts(tree, src)
