@@ -75,7 +75,7 @@ func outsideAnyRepository(dir string) bool {
 		return false
 	}
 	for {
-		if _, err := os.Lstat(filepath.Join(abs, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(abs, ".git")); !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // G703: only probed for existence, never opened
 			return false
 		}
 		parent := filepath.Dir(abs)
