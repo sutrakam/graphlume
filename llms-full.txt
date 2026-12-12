@@ -3879,7 +3879,8 @@ is kept, and the previous file as `settings.json.graphlume.bak`), writes a defau
 `.graphlume/pipeline.toml` when there is none, and lists `.graphlume/tee/` in
 `.gitignore` and `.claudeignore`. It changes how Claude Code's tool calls run, so
 `--all` does not imply it. See [`hook pre-tool`](#hook-pre-tool); `clean --agents`
-takes it out.
+takes it out. With `--personal` the hooks go into `.claude/settings.local.json`
+instead, for a developer who wants them without committing them for the team.
 
 The indexing step of `init` also takes:
 
@@ -3941,6 +3942,7 @@ the compiler; it never stops the onboarding.
 | `--dry-run` | print every file init would write and every git hook it would install (with `--json`, one document with `"dry_run": true`), and write nothing: not the index, the agent configs, the guidance files nor the hooks |
 | `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
+| `--personal` | with `--claude` (refused without it): register the hooks in `.claude/settings.local.json`, the settings file Claude Code keeps out of the repository, instead of the shared `.claude/settings.json`; the content is the same, `.claude/settings.json` is not touched, and `doctor --claude` and `clean --agents` read both files |
 | `--hook command\|mcp` | with `--claude` (refused without it): how the hook runs. `command` (default) starts `graphlume hook pre-tool` per tool call; `mcp` asks the running `graphlume serve` instead, which needs a Claude Code that runs `mcp_tool` PreToolUse hooks and has not yet been verified against one |
 | `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
 | `--keep-nested` | keep the indexes of sub-folders this index covers; see [Sub-folders of an indexed project](#sub-folders-of-an-indexed-project) |
