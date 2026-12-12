@@ -451,7 +451,7 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 
 	resp := &Response{IndexRevision: runID, IndexStatus: status}
 	if found == nil {
-		resp.Summary = fmt.Sprintf("No configuration key named %q.", args.Key)
+		resp.Summary = fmt.Sprintf("Found no configuration key named %q in the index.", args.Key)
 		resp.Notes = append(resp.Notes,
 			"No such key is declared or read anywhere in the index. Declarations are read "+
 				"from .env, YAML, JSON, TOML and .properties files; usage from os.Getenv, "+
