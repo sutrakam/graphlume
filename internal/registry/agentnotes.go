@@ -10,11 +10,14 @@ import (
 
 // Agent notes (gap TK3): what one agent learned about a symbol, kept for the
 // next. A note is evidence with a digest: it is stored against the symbol's
-// stable key and the digest of the symbol's content when it was written, and
-// it is shown only while that digest still matches. An index pass deletes the
-// notes whose symbol is gone or changed (PruneAgentNotes). The text is the
-// agent's, never proved by the index, and is redacted with the stored-text
-// secret filter before it is written.
+// stable key and the digest of the symbol's content when it was written (or
+// last confirmed). Every read compares that digest with the symbol as the run
+// holds it and gives the note a state (notestate.go): current, stale (the
+// symbol changed since), orphaned (no symbol under the key) or unverified (no
+// digest). A stale note is shown as stale, never as current, until an agent
+// confirms it (ConfirmNotes). The text is the agent's, never proved by the
+// index, and is redacted with the stored-text secret filter before it is
+// written.
 
 const (
 	// MaxAgentNoteLen bounds a note's text, in characters, as the agent sent it.
@@ -32,6 +35,12 @@ type AgentNote struct {
 	Text      string `json:"text"`
 	Session   string `json:"session,omitempty"`
 	CreatedAt int64  `json:"created_at"`
+	// ConfirmedAt is when an agent last confirmed the note against its
+	// symbol; zero when never.
+	ConfirmedAt int64 `json:"confirmed_at,omitempty"`
+	// State is the note's state against the run it was read from: NoteCurrent,
+	// NoteStale, NoteOrphaned or NoteUnverified.
+	State string `json:"state"`
 }
 
 // symbolNoteIdentity returns a symbol's stable key and content digest in a
@@ -127,18 +136,46 @@ func (r *Registry) AddAgentNote(ctx context.Context, runID, symbolID int64, text
 	return n, nil
 }
 
-// AgentNotesFor returns the notes about a symbol of a run whose digest matches
-// the symbol as the run holds it, oldest first. A note about an earlier
-// version of the symbol is never returned.
+// AgentNotesFor returns every note about a symbol of a run, oldest first,
+// each with its state: current when its digest matches the symbol as the run
+// holds it, stale when it does not, unverified when it has none.
 func (r *Registry) AgentNotesFor(ctx context.Context, runID, symbolID int64) ([]AgentNote, error) {
 	key, digest, err := r.symbolNoteIdentity(ctx, runID, symbolID)
 	if err != nil || key == "" {
 		return nil, err
 	}
+	notes, err := r.readAgentNotes(ctx, `WHERE symbol_key = ?`, key)
+	for i := range notes {
+		notes[i].State = noteState(notes[i].Digest, digest, true)
+	}
+	return notes, err
+}
+
+// AgentNotesInFile returns every note whose symbol key is in path, ordered by
+// key then age, each with its state; a note whose symbol the run no longer
+// holds is orphaned.
+func (r *Registry) AgentNotesInFile(ctx context.Context, runID int64, path string) ([]AgentNote, error) {
+	lo, hi := fileKeyRange(path)
+	notes, err := r.readAgentNotes(ctx, `WHERE symbol_key >= ? AND symbol_key < ?`, lo, hi)
+	if err != nil {
+		return nil, err
+	}
+	cur := map[string]*keyDigest{}
+	for i := range notes {
+		d, err := r.cachedNoteDigest(ctx, runID, notes[i].SymbolKey, cur)
+		if err != nil {
+			return nil, err
+		}
+		notes[i].State = noteState(notes[i].Digest, d.digest, d.present)
+	}
+	return notes, nil
+}
+
+func (r *Registry) readAgentNotes(ctx context.Context, where string, args ...any) ([]AgentNote, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, symbol_key, digest, text, session, created_at FROM agent_notes
-		 WHERE symbol_key = ? AND digest = ?
-		 ORDER BY created_at, id`, key, digest)
+		SELECT id, symbol_key, digest, text, session, created_at, COALESCE(confirmed_at, 0) FROM agent_notes
+		 `+where+`
+		 ORDER BY symbol_key, created_at, id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: read agent notes: %w", err)
 	}
@@ -146,73 +183,10 @@ func (r *Registry) AgentNotesFor(ctx context.Context, runID, symbolID int64) ([]
 	var out []AgentNote
 	for rows.Next() {
 		var n AgentNote
-		if err := rows.Scan(&n.ID, &n.SymbolKey, &n.Digest, &n.Text, &n.Session, &n.CreatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.SymbolKey, &n.Digest, &n.Text, &n.Session, &n.CreatedAt, &n.ConfirmedAt); err != nil {
 			return nil, fmt.Errorf("registry: read agent notes: %w", err)
 		}
 		out = append(out, n)
 	}
 	return out, rows.Err()
-}
-
-// PruneAgentNotes deletes the notes whose symbol the run no longer holds or
-// holds with a different digest, and returns how many it deleted. An index
-// pass calls it after publishing; a pass that left a symbol alone leaves its
-// notes alone.
-func (r *Registry) PruneAgentNotes(ctx context.Context, runID int64) (int, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT symbol_key, digest FROM agent_notes ORDER BY 1, 2`)
-	if err != nil {
-		return 0, fmt.Errorf("registry: read agent notes: %w", err)
-	}
-	type pair struct{ key, digest string }
-	var all []pair
-	for rows.Next() {
-		var p pair
-		if err := rows.Scan(&p.key, &p.digest); err != nil {
-			_ = rows.Close()
-			return 0, fmt.Errorf("registry: read agent notes: %w", err)
-		}
-		all = append(all, p)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
-	current := map[string]string{}
-	var stale []pair
-	for _, p := range all {
-		cur, seen := current[p.key]
-		if !seen {
-			d, ok, err := r.currentNoteDigest(ctx, runID, p.key)
-			if err != nil {
-				return 0, err
-			}
-			if !ok {
-				d = ""
-			}
-			current[p.key], cur = d, d
-		}
-		if cur != p.digest {
-			stale = append(stale, p)
-		}
-	}
-	if len(stale) == 0 {
-		return 0, nil
-	}
-	tx, err := r.db.BeginWrite(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("registry: prune agent notes: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	deleted := 0
-	for _, p := range stale {
-		res, err := tx.ExecContext(ctx, `DELETE FROM agent_notes WHERE symbol_key = ? AND digest = ?`, p.key, p.digest)
-		if err != nil {
-			return 0, fmt.Errorf("registry: prune agent notes: %w", err)
-		}
-		n, _ := res.RowsAffected()
-		deleted += int(n)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("registry: prune agent notes: commit: %w", err)
-	}
-	return deleted, nil
 }

@@ -218,7 +218,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// the task. What the byte bound cuts is therefore the least relevant tail,
 	// and a caller that wants the rest pages for it (limit, offset).
 	// Agent notes go in after the cache: a note whose symbol changed since
-	// is never served, even from a pack kept from an earlier call.
+	// is never served as current, even from a pack kept from an earlier call.
 	packItems := s.withAgentNotes(ctx, runID, pack.Items)
 	items := make([]Item, 0, len(packItems))
 	secret := 0
@@ -240,6 +240,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 			Excerpt:    it.Excerpt,
 
 			DiscoveryMode: it.DiscoveryMode,
+			NoteState:     it.NoteState,
 		})
 	}
 	if secret > 0 {

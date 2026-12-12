@@ -19,7 +19,7 @@ func TestAnnotateStoresWithProvenance(t *testing.T) {
 	if _, err := r.AddLLMNote(ctx, LLMNote{SymbolKey: key, Kind: LLMNoteRemark, Text: "retries once"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := r.LLMNotesFor(ctx, key)
+	got, err := r.LLMNotesFor(ctx, 0, key)
 	if err != nil {
 		t.Fatal(err)
 	}

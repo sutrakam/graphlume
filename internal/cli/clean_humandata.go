@@ -9,8 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // humanDataIn counts what people wrote into the index directory metaDir: the
@@ -22,12 +20,11 @@ func humanDataIn(metaDir string) (invariants int, lessons int) {
 	if fi, err := os.Lstat(dbPath); err == nil && fi.Mode().IsRegular() {
 		ctx := stdctx.Background()
 		if db, err := openReadOnlyAnyVersion(ctx, dbPath); err == nil {
-			for _, table := range store.HumanTables {
-				var n int
-				q := `SELECT count(*) FROM "` + strings.ReplaceAll(table, `"`, `""`) + `"`
-				if err := db.DB.QueryRowContext(ctx, q).Scan(&n); err == nil {
-					invariants += n
-				}
+			// Only the invariants: the count is reported as invariants, and
+			// store.HumanTables also holds agent notes.
+			var n int
+			if err := db.DB.QueryRowContext(ctx, `SELECT count(*) FROM invariants`).Scan(&n); err == nil {
+				invariants += n
 			}
 			_ = db.Close()
 		}

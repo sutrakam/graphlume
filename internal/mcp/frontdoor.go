@@ -761,7 +761,7 @@ type editArgs struct {
 	Content string          `json:"content,omitempty" jsonschema:"The new body for 'replace_body', or the code to insert for 'insert_after'."`
 	Edits   []batchEditItem `json:"edits,omitempty" jsonschema:"For 'batch_edit': the symbols to change, each {name, path, line, content}. Applied together or not at all."`
 	DryRun  bool            `json:"dry_run,omitempty" jsonschema:"If true, returns the diff without modifying files on disk."`
-	Kind    string          `json:"kind,omitempty" jsonschema:"'annotate': 'summary' (default) or 'remark'."`
+	Kind    string          `json:"kind,omitempty" jsonschema:"'annotate': 'summary' (default) or 'remark'. 'note': 'confirm' re-confirms the symbol's notes against its code now; 'list' shows the notes in path with their state (current, stale, orphaned, unverified)."`
 	Model   string          `json:"model,omitempty" jsonschema:"'annotate': the name of the model that wrote the content."`
 }
 
@@ -815,7 +815,7 @@ func (s *Server) graphlumeEdit(ctx context.Context, req *sdk.CallToolRequest, ar
 	case "annotate":
 		return s.annotateSymbol(ctx, req, annotateArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind, Model: args.Model})
 	case "note":
-		return s.noteSymbol(ctx, req, noteArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content})
+		return s.noteSymbol(ctx, req, noteArgs{Name: name, Path: args.Path, Line: args.Line, Text: args.Content, Kind: args.Kind})
 	}
 	return failWith("invalid_argument", "Pass action: 'replace_body', 'insert_after', 'safe_delete', 'edit_symbol', 'batch_edit', 'annotate' or 'note'.", "unknown action: %s", action)
 }

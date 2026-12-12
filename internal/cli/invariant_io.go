@@ -67,9 +67,26 @@ func holdHumanRows(ctx stdctx.Context, path string) (*heldRows, error) {
 	return &heldRows{db: mem, n: n}, nil
 }
 
-// carryIntoCandidate copies the human tables of the installed index at
-// dbPath into candidate, before candidate replaces it. An old index that
-// does not open, or was not built on this machine, gives nothing.
+// clearCandidateHumanRows deletes the invariants and notes a candidate index
+// arrived with (store.HumanTables): they are whoever exported it, not this
+// machine's.
+func clearCandidateHumanRows(ctx stdctx.Context, candidate string) error {
+	dst, err := openCandidateSingle(ctx, candidate)
+	if err != nil {
+		return fmt.Errorf("open the new index: %w", err)
+	}
+	if err := store.ClearHumanTables(ctx, dst); err != nil {
+		_ = dst.Close()
+		return fmt.Errorf("drop the pulled index's invariants and notes: %w", err)
+	}
+	_, _ = dst.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	return dst.Close()
+}
+
+// carryIntoCandidate copies the human tables (invariants and notes) of the
+// installed index at dbPath into candidate, before candidate replaces it. An
+// old index that does not open, or was not built on this machine, gives
+// nothing.
 func carryIntoCandidate(ctx stdctx.Context, dbPath, candidate string) (int, error) {
 	old, err := openForTrustCheck(ctx, dbPath)
 	if err != nil {
@@ -86,7 +103,7 @@ func carryIntoCandidate(ctx stdctx.Context, dbPath, candidate string) (int, erro
 	n, err := store.CarryHumanTables(ctx, old.DB, dst)
 	if err != nil {
 		_ = dst.Close()
-		return 0, fmt.Errorf("carry the invariants into the new index: %w", err)
+		return 0, fmt.Errorf("carry the invariants and notes into the new index: %w", err)
 	}
 	// Fold the log into the file: installIndex renames the file alone.
 	_, _ = dst.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)

@@ -54,7 +54,10 @@ func (s *Server) annotateSymbol(ctx context.Context, req *sdk.CallToolRequest, a
 			"This symbol has no stable identity in the index yet, so a note could not follow it. Re-index, then call annotate again.",
 			"symbol %s has no stable key", sel.Target.Name)
 	}
-	n, err := s.deps.Registry.AddLLMNote(ctx, registry.LLMNote{SymbolKey: key, Kind: args.Kind, Text: args.Text, Model: args.Model})
+	// The digest of the symbol as it is now, so a later answer can tell the
+	// note went stale. A failed read stores none: the note reads unverified.
+	_, digest, _ := s.deps.Registry.NoteIdentity(ctx, sel.RunID, sel.Target.ID)
+	n, err := s.deps.Registry.AddLLMNote(ctx, registry.LLMNote{SymbolKey: key, Kind: args.Kind, Text: args.Text, Model: args.Model, Digest: digest})
 	if err != nil {
 		return failWith("invalid_argument", "Fix the note (kind is summary or remark; content is 1 to 1200 characters; model is at most 80), then call annotate again.", "the note was refused")
 	}
@@ -63,7 +66,7 @@ func (s *Server) annotateSymbol(ctx context.Context, req *sdk.CallToolRequest, a
 		IndexStatus:   sel.Status,
 		Summary: fmt.Sprintf("Stored a %s for %s (%s), provenance %s.",
 			n.Kind, sel.Target.Name, sel.Target.Kind, registry.LLMProvenance),
-		Notes: []string{"The note is model-written. The symbol answer shows it labelled llm; it is not an edge and the index did not prove it. It follows the symbol across re-indexes of this index, but not across a rebuild of a damaged index that was set aside."},
+		Notes: []string{"The note is model-written. The symbol answer shows it labelled llm; it is not an edge and the index did not prove it. It follows the symbol across re-indexes of this index, but not across a rebuild of a damaged index that was set aside. Once the symbol changes the note is shown marked STALE until it is checked and confirmed with the note action, kind 'confirm'."},
 	})
 }
 
@@ -73,7 +76,8 @@ const maxLLMNoteSymbols = 5
 
 // llmNotes are the notes annotate stored for the first shown definitions,
 // each labelled with its provenance: a model wrote it, the index did not
-// prove it. A note follows a symbol's stable key, so it survives a re-index
+// prove it. A note that is not current (stale, or unverified when written
+// before notes kept a digest) leads with its state marker. A note follows a symbol's stable key, so it survives a re-index
 // of the same index file; a damaged index that is set aside takes its notes
 // with it.
 func (s *Server) llmNotes(ctx context.Context, runID int64, syms []registry.SymbolHit) []string {
@@ -86,7 +90,7 @@ func (s *Server) llmNotes(ctx context.Context, runID int64, syms []registry.Symb
 		if err != nil || key == "" {
 			continue
 		}
-		notes, err := s.deps.Registry.LLMNotesFor(ctx, key)
+		notes, err := s.deps.Registry.LLMNotesFor(ctx, runID, key)
 		if err != nil {
 			continue
 		}
@@ -96,7 +100,7 @@ func (s *Server) llmNotes(ctx context.Context, runID int64, syms []registry.Symb
 				by = ", written by " + n.Model
 			}
 			out = append(out, fmt.Sprintf("[%s %s of %s%s; not proved by the index] %s",
-				registry.LLMProvenance, n.Kind, sym.Name, by, n.Text))
+				registry.LLMProvenance, n.Kind, sym.Name, by, markedNote(n.State, sym.Name, n.Text)))
 		}
 	}
 	return out

@@ -29,7 +29,7 @@ func TestAnnotateActionStoresLabelledNote(t *testing.T) {
 	if err != nil || key == "" {
 		t.Fatalf("key: %q %v", key, err)
 	}
-	notes, err := fs.reg.LLMNotesFor(ctx, key)
+	notes, err := fs.reg.LLMNotesFor(ctx, run.ID, key)
 	if err != nil || len(notes) != 1 || notes[0].Text != "adds two numbers" || notes[0].Model != "test-model" {
 		t.Fatalf("stored notes = %+v, err %v", notes, err)
 	}

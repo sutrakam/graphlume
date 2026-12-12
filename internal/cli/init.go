@@ -237,8 +237,8 @@ func newInitCmd(g *Global) *cobra.Command {
 					}
 				}
 			} else if err == nil && force {
-				// Invariants are written by people; a rebuild cannot recreate
-				// them. They are held in memory across the remove and put into
+				// Invariants and notes are written by people and their agents;
+				// a rebuild cannot recreate them. They are held in memory across the remove and put into
 				// the new index, and the old file is kept as index.db.pre-force
 				// until the next successful index.
 				kept, err := holdHumanRows(ctx, primary)
@@ -310,11 +310,13 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 			keptInvariants := 0
 			if carried != nil && carried.db != nil {
-				if keptInvariants, err = store.CarryHumanTables(ctx, carried.db.DB, db); err != nil {
+				var kept map[string]int
+				if kept, err = store.CarryHumanTablesByTable(ctx, carried.db.DB, db); err != nil {
 					_ = db.Close()
 					releaseInit()
-					return fmt.Errorf("put the invariants back (they are still in %s): %w", primary+preForceSuffix, err)
+					return fmt.Errorf("put the invariants and notes back (they are still in %s): %w", primary+preForceSuffix, err)
 				}
+				keptInvariants = kept["invariants"]
 			}
 			_ = db.Close()
 			releaseInit()

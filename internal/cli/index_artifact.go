@@ -1602,8 +1602,9 @@ func schemaObjects(ctx context.Context, db *store.DB) (map[string]string, error)
 // was cut off; without it, .bak is a finished install's recovery copy.
 const installingSuffix = ".installing"
 
-// installIndex moves a verified database into place. The old index's
-// invariants are carried into the new one first. The old index, if any, is
+// installIndex moves a verified database into place. The invariants and
+// notes the new one arrived with are dropped, and the old index's are carried
+// into it first. The old index, if any, is
 // kept as index.db.bak, put back if the rename fails, and otherwise kept
 // until the next successful index as a recovery copy, so a failed pull never
 // leaves the project without an index. The project is without index.db only
@@ -1620,10 +1621,17 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 	if err := stampIndexFile(ctx, candidate); err != nil {
 		return fmt.Errorf("stamp the index: %w", err)
 	}
+	// Invariants and notes in a pulled index were written on another machine
+	// (VACUUM INTO exports every table): they are dropped, and only this
+	// machine's are carried in.
+	if err := clearCandidateHumanRows(ctx, candidate); err != nil {
+		return err
+	}
 	hadOld := fileExists(dbPath)
 	if hadOld {
-		// Invariants are written by people and are not in a pulled index:
-		// they go into the candidate before it replaces the old one.
+		// Invariants and notes are written by people and their agents and no
+		// rebuild recreates them: they go into the candidate before it
+		// replaces the old one.
 		if _, err := carryIntoCandidate(ctx, dbPath, candidate); err != nil {
 			return err
 		}

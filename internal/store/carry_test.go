@@ -87,3 +87,43 @@ func TestCarryHumanTablesSharedColumnsOnly(t *testing.T) {
 		t.Fatalf("severity=%q err=%v", sev, err)
 	}
 }
+
+// TestCarryHumanTablesCopiesNotes: agent and annotate notes are carried with
+// their digests; an agent note is numbered again by the new index, so one
+// already there under the same id is not a reason to drop it. ClearHumanTables
+// empties every human table.
+func TestCarryHumanTablesCopiesNotes(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	from := openMigrated(t, filepath.Join(dir, "from.db"))
+	to := openMigrated(t, filepath.Join(dir, "to.db"))
+	insertInvariant(t, from, "no-db-in-handlers", "approved")
+	for _, db := range []*DB{from, to} {
+		if _, err := db.Writer().ExecContext(ctx, `INSERT INTO agent_notes (id, symbol_key, digest, text, created_at) VALUES (1, 'k', 'sym:01', 'a note', 1)`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := from.Writer().ExecContext(ctx, `INSERT INTO llm_notes (symbol_key, kind, written_at, id, text, digest) VALUES ('k', 'summary', 1, 1, 'saves', 'sym:01')`); err != nil {
+		t.Fatal(err)
+	}
+	by, err := CarryHumanTablesByTable(ctx, from.DB, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if by["invariants"] != 1 || by["agent_notes"] != 1 || by["llm_notes"] != 1 {
+		t.Fatalf("carried %v, want one row of each", by)
+	}
+	if got := countRows(t, to, "agent_notes"); got != 2 {
+		t.Errorf("agent_notes has %d rows, want the carried note beside the one already there", got)
+	}
+	var digest string
+	if err := to.Writer().QueryRowContext(ctx, `SELECT digest FROM llm_notes`).Scan(&digest); err != nil || digest != "sym:01" {
+		t.Errorf("llm note digest = %q, %v", digest, err)
+	}
+	if err := ClearHumanTables(ctx, to); err != nil {
+		t.Fatal(err)
+	}
+	if countRows(t, to, "agent_notes")+countRows(t, to, "llm_notes")+countRows(t, to, "invariants") != 0 {
+		t.Error("ClearHumanTables left rows behind")
+	}
+}
