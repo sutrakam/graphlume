@@ -19,9 +19,12 @@
 // invites exactly the re-litigation the feature exists to prevent. Freshness is
 // a human judgement and stays one.
 //
-// It does not link ADRs to code. There is no path from "Use Postgres" to the
-// packages that talk to it that does not rest on guessing, and a fabricated edge
-// in a dependency graph is indistinguishable from a real one downstream.
+// It does not link ADRs to code by meaning. There is no path from "Use
+// Postgres" to the packages that talk to it that does not rest on guessing,
+// and a fabricated edge in a dependency graph is indistinguishable from a real
+// one downstream. What a record names outright, a file path or an identifier
+// in backticks, is linked by pipeline.LinkSpecsAndDecisions: high for an exact
+// path or a name one definition has, low when several share it.
 //
 // It does not resolve supersession into a graph. [Record.Supersedes] reports the
 // numbers a record CLAIMS to replace, exactly as written. Whether those records

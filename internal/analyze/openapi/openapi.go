@@ -38,6 +38,15 @@ type Operation struct {
 	OperationID string
 	// Line is the 1-based line the operation's verb key is on.
 	Line int
+	// EndLine is the last line of the operation's block.
+	EndLine int
+	// Base is the path prefix the whole spec declares (Swagger basePath, or
+	// the path of the first OpenAPI server URL), without a trailing slash. A
+	// server answers the operation at Base+Path.
+	Base string
+	// Schemas are the named schemas the operation's request and responses
+	// refer to, in file order.
+	Schemas []Schema
 	// Source is always "spec".
 	Source string
 	// Confidence is high: a spec states the endpoint outright. It says nothing
@@ -88,6 +97,7 @@ func Parse(data []byte) (ops []Operation, err error) {
 	if value(root, "openapi") == nil && value(root, "swagger") == nil {
 		return nil, errors.New("openapi: no openapi or swagger version key")
 	}
+	base := basePath(root)
 	paths := value(root, "paths")
 	if paths == nil || paths.Kind != yaml.MappingNode {
 		return nil, nil
@@ -106,6 +116,7 @@ func Parse(data []byte) (ops []Operation, err error) {
 				continue
 			}
 			op := Operation{Method: strings.ToUpper(k.Value), Path: p, Line: k.Line,
+				EndLine: lastLine(v, k.Line), Base: base, Schemas: schemasOf(v),
 				Source: Source, Confidence: model.ConfidenceHigh}
 			if id := value(v, "operationId"); id != nil && id.Kind == yaml.ScalarNode {
 				op.OperationID = id.Value

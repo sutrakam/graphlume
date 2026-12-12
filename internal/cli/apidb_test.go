@@ -256,3 +256,66 @@ func TestDBTableListsColumnsWithTheirSource(t *testing.T) {
 		}
 	}
 }
+
+// TestAPIReportsOpenAPIDrift: with a spec in the repository, `api` names the
+// operations no route serves and the routes the spec leaves out, in text and
+// in JSON.
+func TestAPIReportsOpenAPIDrift(t *testing.T) {
+	parallelTest(t)
+	root := isolate(t)
+	files := map[string]string{
+		"go.mod": "module example.com/shop\n\ngo 1.22\n",
+		"api/openapi.yaml": "openapi: 3.0.0\npaths:\n  /users/{id}:\n    get:\n      operationId: getUser\n" +
+			"  /health:\n    get:\n      operationId: health\n",
+		"server/users.go": "package server\n\nimport \"net/http\"\n\nfunc GetUser(w http.ResponseWriter, r *http.Request) {}\n\n" +
+			"func ListAll(w http.ResponseWriter, r *http.Request) {}\n\nfunc Routes(mux *http.ServeMux) {\n" +
+			"\tmux.HandleFunc(\"GET /users/:id\", GetUser)\n\tmux.HandleFunc(\"GET /all\", ListAll)\n}\n",
+	}
+	for path, body := range files {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init"}, {"index"}, {"resolve"}} {
+		if out, err := run(t, root, args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	out, err := run(t, root, "api")
+	if err != nil {
+		t.Fatalf("api: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "OpenAPI drift") || !strings.Contains(out, "GET /health") ||
+		!strings.Contains(out, "api/openapi.yaml:7") {
+		t.Errorf("the unserved operation is not reported:\n%s", out)
+	}
+	if !strings.Contains(out, "not in the spec: GET /all") {
+		t.Errorf("the undocumented route is not reported:\n%s", out)
+	}
+	if strings.Contains(out, "not in the spec: GET /users") {
+		t.Errorf("a route served under a folded template is reported as undocumented:\n%s", out)
+	}
+
+	out, err = run(t, root, "api", "--json")
+	if err != nil {
+		t.Fatalf("api --json: %v\n%s", err, out)
+	}
+	var got struct {
+		Drift struct {
+			Operations   int                                `json:"operations"`
+			SpecOnly     []struct{ Operation, Path string } `json:"spec_only"`
+			Undocumented []struct{ Signature string }       `json:"undocumented"`
+		} `json:"spec_drift"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got.Drift.Operations != 2 || len(got.Drift.SpecOnly) != 1 || got.Drift.SpecOnly[0].Operation != "GET /health" ||
+		len(got.Drift.Undocumented) != 1 || got.Drift.Undocumented[0].Signature != "GET /all" {
+		t.Errorf("spec_drift = %+v", got.Drift)
+	}
+}

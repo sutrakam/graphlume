@@ -505,7 +505,7 @@ func toolDescriptions() map[string]string {
 			"Express member call — never from a string that merely looks like a path, which is what " +
 			"keeps a log message mentioning 'GET /users' out of the result. Pass method to filter to " +
 			"one HTTP verb, query to match part of a path or handler name, within to keep one folder; " +
-			"the answer is paged (limit, offset, next_offset) and states the total. NOT covered: OpenAPI documents, GraphQL schemas, gRPC service definitions " +
+			"the answer is paged (limit, offset, next_offset) and states the total. An OpenAPI spec's operations no route serves are listed as spec_operation. NOT covered: GraphQL schemas, gRPC service definitions " +
 			"and API-gateway configuration — a service defined entirely in those reports no endpoints " +
 			"here, which is a coverage limit, not a finding about the code. Prefer this over grepping " +
 			"route decorators by hand.",
@@ -1148,6 +1148,14 @@ func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args 
 			Excerpt:    withDoc(sym.Signature, sym.Doc),
 		})
 	}
+	// The documents naming each definition: ADRs, the OpenAPI operations it
+	// serves. Only for an answer short enough to be about one thing; a
+	// listing by kind or folder is not.
+	if len(syms) <= maxSymbolExcerpts && strings.TrimSpace(args.Name) != "" {
+		for _, sym := range syms {
+			resp.Items = append(resp.Items, s.docItems(ctx, runID, sym, docFloor(args.MinConfidence, minConf))...)
+		}
+	}
 	resp.Notes = append(resp.Notes, s.llmNotes(ctx, runID, syms)...)
 	if len(syms) == 0 {
 		resp.Notes = append(resp.Notes,
@@ -1400,9 +1408,7 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 		}
 	}
 	for _, sym := range shown {
-		if note := s.docNote(ctx, runID, sym); note != "" {
-			resp.Notes = append(resp.Notes, note)
-		}
+		resp.Items = append(resp.Items, s.docItems(ctx, runID, sym, docFloor(args.MinConfidence, minConf))...)
 	}
 	resp.Notes = append(resp.Notes, s.llmNotes(ctx, runID, shown)...)
 	if rest := len(syms) - len(shown); rest > 0 {
