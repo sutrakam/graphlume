@@ -815,6 +815,14 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	case !t.strong:
 		confidence = c.spec.Calls.Measured.uniqueTypeName()
 		reason = rule + ", the only type of that name (" + t.name + ")"
+		if ns, ok := c.libraryTypeInScope(t.name); ok && confidence != model.ConfidenceLow {
+			// The file imports a library namespace that exports a type of
+			// this name, and nothing shows the repository's type is in scope
+			// instead: which of the two the call means is not known.
+			confidence = model.ConfidenceMedium
+			reason = rule + ", the only type of that name in the repository, but the file imports " +
+				ns + ", which has one too (" + t.name + ")"
+		}
 	case crossKind:
 		// Only the other kind of method of that name is declared here: a
 		// class method called from an instance method, or the reverse. Ruby
@@ -842,6 +850,23 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		reason = rule + ", declared in another directory (" + t.name + ")"
 	}
 	return bound(candidate{first, confidence, reason}), true
+}
+
+// libraryTypeInScope reports the namespace through which the file imports a
+// library type called name (LibraryTypes), or false.
+func (c call) libraryTypeInScope(name string) (string, bool) {
+	if len(c.spec.Calls.LibraryTypes) == 0 {
+		return "", false
+	}
+	for _, imp := range c.imports.imports {
+		if imp.alias != "" {
+			continue
+		}
+		if containsString(c.spec.Calls.LibraryTypes[imp.raw], name) {
+			return imp.raw, true
+		}
+	}
+	return "", false
 }
 
 // redefined reports whether the group holds two members of one kind: the same
