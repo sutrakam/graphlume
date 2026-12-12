@@ -100,8 +100,8 @@ func TestInjectAgentGuidance(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 
-	// Creates AGENTS.md, which most agents read, when no file exists
-	if err := injectAgentGuidance(cmd, root, false, false); err != nil {
+	// With agentsMD, creates AGENTS.md, which most agents read, when no file exists
+	if err := injectAgentGuidance(cmd, root, false, true); err != nil {
 		t.Fatalf("injectAgentGuidance: %v", err)
 	}
 	content, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
@@ -120,21 +120,21 @@ func TestInjectAgentGuidance(t *testing.T) {
 
 	// Re-running does not duplicate
 	out.Reset()
-	if err := injectAgentGuidance(cmd, root, false, false); err != nil {
+	if err := injectAgentGuidance(cmd, root, false, true); err != nil {
 		t.Fatalf("re-inject guidance: %v", err)
 	}
 	if !strings.Contains(out.String(), "already present") {
 		t.Errorf("expected 'already present', got %s", out.String())
 	}
 
-	// noAgentsMD skips creating AGENTS.md
+	// Without agentsMD, AGENTS.md is not created
 	root2 := t.TempDir()
 	out.Reset()
-	if err := injectAgentGuidance(cmd, root2, false, true); err != nil {
-		t.Fatalf("injectAgentGuidance with noAgentsMD: %v", err)
+	if err := injectAgentGuidance(cmd, root2, false, false); err != nil {
+		t.Fatalf("injectAgentGuidance without agentsMD: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root2, "AGENTS.md")); err == nil {
-		t.Error("AGENTS.md was created when noAgentsMD was true")
+		t.Error("AGENTS.md was created without agentsMD")
 	}
 }
 

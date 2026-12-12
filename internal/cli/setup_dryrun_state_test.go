@@ -14,14 +14,14 @@ import (
 func TestSetupDryRunReportsTheRealState(t *testing.T) {
 	isolateHome(t)
 	root := isolate(t)
-	if out, err := run(t, root, "setup", "--no-index"); err != nil {
+	if out, err := run(t, root, "setup", "--no-index", "--agents-md"); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
 	latest, err := store.LatestVersion()
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := run(t, root, "setup", "--dry-run")
+	out, err := run(t, root, "setup", "--dry-run", "--agents-md")
 	if err != nil {
 		t.Fatalf("setup --dry-run: %v\n%s", err, out)
 	}
@@ -35,7 +35,7 @@ func TestSetupDryRunReportsTheRealState(t *testing.T) {
 		t.Errorf("the dry run does not say the guidance is present:\n%s", out)
 	}
 
-	out, err = run(t, root, "--json", "setup", "--dry-run")
+	out, err = run(t, root, "--json", "setup", "--dry-run", "--agents-md")
 	if err != nil {
 		t.Fatalf("setup --dry-run --json: %v\n%s", err, out)
 	}

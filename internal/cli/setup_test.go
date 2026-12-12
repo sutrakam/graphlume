@@ -60,8 +60,11 @@ func TestSetupExecution(t *testing.T) {
 	}
 
 	agentsMD := filepath.Join(dir, "AGENTS.md")
-	if _, err := os.Stat(agentsMD); err != nil {
-		t.Fatalf("expected AGENTS.md to be created: %v", err)
+	if _, err := os.Stat(agentsMD); err == nil {
+		t.Fatalf("setup created AGENTS.md without --agents-md")
+	}
+	if !bytes.Contains(out.Bytes(), []byte(agentsMDSkipped)) {
+		t.Errorf("setup does not say AGENTS.md was skipped:\n%s", out.String())
 	}
 }
 

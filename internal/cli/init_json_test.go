@@ -29,7 +29,10 @@ func TestInitAllJSONDoesTheWholeOnboarding(t *testing.T) {
 	if doc["indexed"] != true {
 		t.Errorf("indexed = %v, want true", doc["indexed"])
 	}
-	if _, err := os.Stat(filepath.Join(root, "AGENTS.md")); err != nil {
-		t.Errorf("--all --json wrote no agent guidance: %v", err)
+	if _, err := os.Stat(filepath.Join(root, "AGENTS.md")); err == nil {
+		t.Errorf("--all --json created AGENTS.md without --agents-md")
+	}
+	if doc["agents_md"] != agentsMDSkipped {
+		t.Errorf("agents_md = %v, want the opt-in note %q", doc["agents_md"], agentsMDSkipped)
 	}
 }

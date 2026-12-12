@@ -134,7 +134,7 @@ graphlume init --all
 4. Indexes the repository and binds each reference to its definition.
 5. Installs GraphLume's git hooks (`post-commit`, `post-merge`, `post-checkout`, `post-rewrite`) so the index stays current in the background (`--no-hooks` skips this).
 6. Registers the MCP server with every coding agent it detects.
-7. Adds a short guidance block to `AGENTS.md`, so the agent reaches for GraphLume before it falls back to grep.
+7. Adds a short guidance block to the agent instruction files you already have (`CLAUDE.md`, `.cursorrules`, ...), so the agent reaches for GraphLume before it falls back to grep. `AGENTS.md` is opt-in: add `--agents-md` to create it or write the block into it.
 
 | Flag | What it does |
 |---|---|
@@ -143,7 +143,8 @@ graphlume init --all
 | `--indexers` | Walk through the compiler indexers detected languages need before indexing (implied by `--all`) |
 | `--agents` | Auto-register the MCP server with detected coding agents |
 | `--client <name>` | Register only these clients when `--agents` runs, for example `--client claude-code` (`--ide` is a deprecated alias) |
-| `--rules` | Inject agent guidance into `AGENTS.md` / `.cursorrules` |
+| `--rules` | Inject agent guidance into existing instruction files (`CLAUDE.md`, `.cursorrules`, ...) |
+| `--agents-md` | Also create `AGENTS.md` or write the guidance block into it (opt-in; implies `--rules`) |
 | `--hooks` / `--no-hooks` | Install GraphLume's git hooks (`--hooks` is implied by `--all`; `--no-hooks` skips them) |
 | `--no-statusline` | With `--all`, do not install GraphLume's Claude Code status line (it is added only when Claude Code is detected and no settings file sets one) |
 | `--semantic` / `--no-semantic` | Turn on semantic search without a question, or leave it out of `--all` |
@@ -213,7 +214,7 @@ graphlume resolve
 |---|---|---|
 | `.graphlume/` | The index, logs and the audit log | No. It carries its own `.gitignore`, so git ignores it |
 | `.graphlume.yml` | Indexing settings, architecture rules and policy, shared by the team | Yes |
-| `AGENTS.md` (and `CLAUDE.md` when present) | The guidance block, marked `<!-- graphlume:guidance -->` | Yes |
+| `CLAUDE.md` and other instruction files when present, `AGENTS.md` with `--agents-md` | The guidance block, marked `<!-- graphlume:guidance -->` | Yes |
 | `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` | Project-scoped agent registrations | Your choice |
 | User config directory | Machine-wide settings (`graphlume doctor` prints the path) | Not in the repository |
 
@@ -239,6 +240,7 @@ graphlume install               # write it
 | `--create` | Write every supported client's config, even where the client is not installed |
 | `--profile <name>` | The MCP profile to register |
 | `--no-rules` | Do not touch `AGENTS.md` or instruction files |
+| `--agents-md` | Also create `AGENTS.md` or write the guidance block into it (opt-in) |
 
 `graphlume setup` does the setup and the registration in one pass, with the `minimal` profile by default. Add `--session-hook` to also install a Claude Code SessionStart hook that shows the agent the guidance at every session start and after compaction.
 

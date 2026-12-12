@@ -20,6 +20,7 @@ type setupOptions struct {
 	dryRun      bool
 	noIndex     bool
 	noRules     bool
+	agentsMD    bool
 	hooks       bool
 	skills      bool
 	subagent    bool
@@ -40,7 +41,8 @@ func newSetupCmd(g *Global) *cobra.Command {
 		Long: `One-stop zero-config setup command for developers and teams.
 1. Initializes GraphLume registry and schema (.graphlume/index.db).
 2. Auto-detects installed coding agents (Claude Code, Cursor, Windsurf, VS Code, Zed, Copilot, etc.) and registers the GraphLume MCP server idempotently.
-3. Injects canonical agent guidance into AGENTS.md, CLAUDE.md, and .cursorrules.
+3. Injects canonical agent guidance into the agent instruction files the project
+   already has (CLAUDE.md, .cursorrules, ...); AGENTS.md only with --agents-md.
 4. Performs initial codebase indexing and reference resolution so the knowledge graph is queryable immediately.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runSetup(cmd, g, opts)
@@ -50,6 +52,7 @@ func newSetupCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolP("yes", "y", false, "accepted for uniformity with the other commands: setup never prompts")
 	cmd.Flags().BoolVar(&opts.noIndex, "no-index", false, "skip initial indexing and resolution")
 	cmd.Flags().BoolVar(&opts.noRules, "no-rules", false, "skip injecting AGENTS.md / CLAUDE.md guidance")
+	cmd.Flags().BoolVar(&opts.agentsMD, "agents-md", false, "also create AGENTS.md or write the GraphLume block into it (opt-in)")
 	cmd.Flags().BoolVar(&opts.hooks, "session-hook", false,
 		"also add a Claude Code SessionStart hook (.claude/settings.json) that puts the GraphLume guidance in front of the agent at every session start and after compaction")
 	// --hooks meant git hooks in init and clean; the old spelling stays one
@@ -74,6 +77,9 @@ func newSetupCmd(g *Global) *cobra.Command {
 func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 	if err := checkProfileFlag(opts.profile); err != nil {
 		return err
+	}
+	if opts.agentsMD && opts.noRules {
+		return fmt.Errorf("%w: --agents-md writes guidance into AGENTS.md and --no-rules skips it; pass one", errInvalidArgument)
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		if err := checkOnlyClients(home, g.cfg.RepoRoot, opts.onlyClients); err != nil {
@@ -189,7 +195,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 	rulesInjected := false
 	var guidanceSaid bytes.Buffer
 	if !opts.noRules {
-		err := injectAgentGuidanceTo(&guidanceSaid, cfg.RepoRoot, opts.dryRun, false)
+		err := injectAgentGuidanceTo(&guidanceSaid, cfg.RepoRoot, opts.dryRun, opts.agentsMD)
 		if err != nil {
 			failures = append(failures, "write agent guidance: "+err.Error())
 		} else {
@@ -281,7 +287,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 	}
 
 	if g.JSON {
-		if err := emitJSON(out, map[string]any{
+		doc := map[string]any{
 			"project":              cfg.ProjectName,
 			"index_path":           primary,
 			"index_schema_version": version,
@@ -296,7 +302,11 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 			"resolve":              nestedJSON(resJSON.Bytes()),
 			"nested_indexes":       nested,
 			"errors":               failures,
-		}); err != nil {
+		}
+		if note := agentsMDSkipNote(guidanceSaid.String()); note != "" {
+			doc["agents_md"] = note
+		}
+		if err := emitJSON(out, doc); err != nil {
 			return err
 		}
 		if failed != nil {
@@ -343,7 +353,9 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 	if guidanceSaid.Len() > 0 {
 		for _, l := range strings.Split(strings.TrimSpace(guidanceSaid.String()), "\n") {
 			kind := "same"
-			if strings.HasPrefix(l, "skipped ") || strings.Contains(l, "no end marker") {
+			if strings.HasSuffix(l, agentsMDSkipped) {
+				kind = "info"
+			} else if strings.HasPrefix(l, "skipped ") || strings.Contains(l, "no end marker") {
 				kind = "warn"
 			} else if guidanceChanges(l) {
 				kind = "done"
