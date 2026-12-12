@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh 
 cd your-project && graphlume init --all
 ```
 
-`init --all` asks before it downloads anything (compiler indexers, the optional semantic search model), then builds the index in `.graphlume/`, registers the MCP server with the coding agents it finds, adds a short guidance block to the instruction files you already have (`CLAUDE.md`, `.cursorrules`, ...), installs Git hooks that keep the index fresh, and installs the Claude Code status line. It writes `AGENTS.md` only with `--agents-md`. To do less, run the single steps instead (`--index`, `--agents`, `--rules`, `--hooks`) or skip parts of `--all` with `--no-hooks`, `--no-statusline` and `--no-semantic`; `--dry-run` prints every file it would write.
+`init --all` asks before it downloads anything (compiler indexers, the optional semantic search model), then builds the index in `.graphlume/`, registers the MCP server with the coding agents it finds, adds a short guidance block to the instruction files you already have (`CLAUDE.md`, `.cursorrules`, ...), installs Git hooks that keep the index fresh, and, when Claude Code is detected and has no status line, installs GraphLume's. It writes `AGENTS.md` only with `--agents-md`. To do less, run the single steps instead (`--index`, `--agents`, `--rules`, `--hooks`) or skip parts of `--all` with `--no-hooks`, `--no-statusline` and `--no-semantic`; `--dry-run` prints every file it would write.
 
 Then check the wiring with `graphlume agent --check`, and ask your agent:
 
@@ -154,7 +154,7 @@ Methods, raw results and what is weak: [BENCHMARKS.md](BENCHMARKS.md) and [docs/
 
 ## When not to use GraphLume
 
-- **When a cold index must be fast.** GraphLume's first index is 3 to 6 times
+- **When a cold index must be fast.** GraphLume's first index is 2 to 6 times
   slower than the fastest tool in our comparison (prometheus: 42.7 s against
   7.6 s; GraphLume's own source: 19.8 s against 8.1 s), because it resolves
   references across files before it answers. Incremental updates after that
@@ -186,7 +186,7 @@ Methods, raw results and what is weak: [BENCHMARKS.md](BENCHMARKS.md) and [docs/
 
 | Agent | `--client` | Hooks |
 |---|---|---|
-| Claude Code | `claude-code` | pre-tool, post-tool and session (`graphlume hooks install`) |
+| Claude Code | `claude-code` | pre-tool, post-tool and session (`graphlume init --claude`) |
 | Codex CLI | `codex-cli` | none |
 | Cursor | `cursor` | not yet (the client has hooks GraphLume does not read yet) |
 | VS Code (Copilot) | `vs-code-copilot` | none |
@@ -198,7 +198,7 @@ Methods, raw results and what is weak: [BENCHMARKS.md](BENCHMARKS.md) and [docs/
 <details>
 <summary>All agents and editors</summary>
 
-**Registered automatically:** Amp, Antigravity, Augment (Auggie), Claude Code, Claude Desktop, Cline CLI, CodeBuddy CLI, Codebuff, Codex CLI, Continue, Copilot CLI, Cursor, Devin Desktop, Factory Droid, Gemini CLI, Goose, Junie (JetBrains), Kilo Code, Kimi Code CLI, Kiro, LM Studio, mcphub.nvim (Neovim: avante, CodeCompanion), Qoder CLI, Qwen Code, Tabnine CLI, VS Code (Copilot), Warp, Windsurf, Windsurf Next and Zed (Visual Studio instead of Zed on Windows). Claude Code, Cursor and VS Code can also be registered for one project only (`--local`).
+**Registered automatically:** Amp, Antigravity, Augment (Auggie), Claude Code, Claude Desktop, Cline CLI, CodeBuddy CLI, Codebuff, Codex CLI, Continue, Copilot CLI, Cursor, Devin Desktop, Factory Droid, Gemini CLI, Goose, Junie (JetBrains), Kilo Code, Kimi Code CLI, Kiro, LM Studio, mcphub.nvim (Neovim: avante, CodeCompanion), Qoder CLI, Qwen Code, Tabnine CLI, VS Code (Copilot), Warp, Windsurf, Windsurf Next and Zed (Visual Studio instead of Zed on Windows). Claude Code, Cursor and VS Code can also be registered for one project only (`--local`); Continue is registered per project.
 
 **Set up by hand** (`install --list` prints the exact step): Amazon Q Developer CLI, Cline (VS Code extension), JetBrains AI Assistant, Crush, Jan, Eclipse (Copilot), OpenCode, Qoder, Lingma, CodeBuddy and Trae IDEs, Raycast, Msty, Cherry Studio, 5ire, and Roo Code.
 
@@ -244,10 +244,10 @@ PHP, Swift and Dart have no compiler indexer and stay heuristic. `graphlume inde
 | Pillar | What it answers | Key commands |
 |---|---|---|
 | **Understand the code** | Who calls this, what it calls, how A reaches B, where to start reading | `callers` `references` `explore` `path` `tour` |
-| **Change it safely** | What a change breaks, which tests to run, whether a finished change matches its task | `scope` `impact` `pr-impact` `plan-change` `rename` `compile` → `verify` `handoff` |
+| **Change it safely** | What a change breaks, which tests to run, what a finished change broke and which tests to run | `scope` `impact` `pr-impact` `plan-change` `rename` `compile` → `verify` `handoff` |
 | **See the whole system** | Routes, tables, events, config and deployments, and links across repositories | `api` `db` `events` `infra` `system` `trace` |
 | **Govern and secure** | Architecture and policy as failing checks, blind spots, owners, dependencies, licences, vulnerabilities, SBOM | `arch` `policy` `ci check` `blindspots` `owners` `vulns` `sbom` `stats` |
-| **Smaller, exact context** | Exactly the context a task needs, within a budget | `context` `scope` `pack` `outline` `minimize-diff` `serve --profile compact` |
+| **Bounded context** | The files, symbols and tests a task touches, within a token budget you set | `context` `scope` `pack` `outline` `minimize-diff` `serve --profile compact` |
 | **Keep it current, share it** | A fresh index as you edit, a CI-built index, a team server, graph exports and generated docs | `watch` `hooks install` `index pull` `snapshot` `serve --http` `docs` |
 
 Every command, by task: [capabilities](docs/capabilities.md). The same answers are served over MCP (stdio or Streamable HTTP), a REST API with OpenAPI 3.1, the CLI (`--json` everywhere), the GitHub Action and a local read-only portal (`graphlume ui`).

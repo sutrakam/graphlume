@@ -9,10 +9,10 @@ Six pillars:
 | Pillar | What it answers | Key commands |
 |---|---|---|
 | **Understand the code** | Who calls this, what it calls, how A reaches B, where to start reading | `callers` `references` `explore` `path` `tour` |
-| **Change it safely** | What a change breaks, which tests to run, whether a finished change matches its task | `scope` `impact` `pr-impact` `plan-change` `rename` `compile` → `verify` `handoff` |
+| **Change it safely** | What a change breaks, which tests to run, what a finished change broke and which tests to run | `scope` `impact` `pr-impact` `plan-change` `rename` `compile` → `verify` `handoff` |
 | **See the whole system** | Routes, tables, events, config and deployments, and links across repositories | `api` `db` `events` `infra` `system` `trace` |
 | **Govern and secure** | Architecture and policy as failing checks, blind spots, owners, dependencies, licences, vulnerabilities, SBOM | `arch` `policy` `ci check` `blindspots` `owners` `vulns` `sbom` `stats` |
-| **Smaller, exact context** | Exactly the context a task needs, within a budget | `context` `scope` `pack` `outline` `minimize-diff` `serve --profile compact` |
+| **Bounded context** | The files, symbols and tests a task touches, within a token budget you set | `context` `scope` `pack` `outline` `minimize-diff` `serve --profile compact` |
 | **Keep it current, share it** | A fresh index as you edit, a CI-built index, a team server, graph exports and generated docs | `watch` `hooks install` `index pull` `snapshot` `serve --http` `docs` |
 
 ## 1. Understand the code
@@ -91,7 +91,7 @@ Turn architecture and policy into checks that fail a build, and see the supply c
 | `deps`, `licenses`, `vulns`, `sbom` | Declared dependencies and whether they are imported, their licences, advisories that affect them, and a CycloneDX SBOM |
 | `arch adr` | The architecture decision records the repository keeps |
 
-## 5. Smaller, exact context
+## 5. Bounded context
 
 Give the agent exactly what a task needs, and nothing it does not.
 
