@@ -140,9 +140,15 @@ func Analyse(ops []registry.SymbolHit, endpoints []registry.Endpoint) (map[int64
 // routes of endpoints (EndpointReport's, narrowed by the caller to the ones
 // it lists).
 func Report(ctx context.Context, reg *registry.Registry, runID int64, endpoints []registry.Endpoint) (Drift, error) {
-	ops, err := reg.SymbolsOfKind(ctx, runID, string(model.KindOperation))
+	nodes, err := reg.DocNodes(ctx, runID)
 	if err != nil {
 		return Drift{}, err
+	}
+	var ops []registry.SymbolHit
+	for _, n := range nodes {
+		if n.Kind == string(model.KindOperation) {
+			ops = append(ops, n)
+		}
 	}
 	_, d := Analyse(ops, endpoints)
 	return d, nil

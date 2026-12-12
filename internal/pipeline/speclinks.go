@@ -65,24 +65,29 @@ var mentionKinds = map[string]bool{
 //     for each of a few same-named definitions.
 //
 // Low links are kept for an agent that asks for them; answers drop them at
-// their default floors. The links are replaced as a set on every run.
+// their default floors. Each run makes the stored links equal to the ones the
+// documents state now, writing only the difference.
 func LinkSpecsAndDecisions(ctx context.Context, reg *registry.Registry, runID int64) (SpecLinkStats, error) {
 	var st SpecLinkStats
-	if _, err := reg.ClearDocLinks(ctx, runID); err != nil {
+	// One read of an index that holds document nodes only (migration 0049).
+	// A run with no spec and no ADR stops here: no edge can start at a node
+	// that does not exist, so there is nothing to delete either.
+	nodes, err := reg.DocNodes(ctx, runID)
+	if err != nil || len(nodes) == 0 {
 		return st, err
 	}
-	ops, err := reg.SymbolsOfKind(ctx, runID, string(model.KindOperation))
-	if err != nil {
-		return st, err
-	}
-	decisions, err := reg.SymbolsOfKind(ctx, runID, string(model.KindDecision))
-	if err != nil {
-		return st, err
+	var ops, decisions []registry.SymbolHit
+	ids := make([]int64, 0, len(nodes))
+	for _, n := range nodes {
+		ids = append(ids, n.ID)
+		switch model.EntityKind(n.Kind) {
+		case model.KindOperation:
+			ops = append(ops, n)
+		case model.KindDecision:
+			decisions = append(decisions, n)
+		}
 	}
 	st.Operations, st.Decisions = len(ops), len(decisions)
-	if len(ops) == 0 && len(decisions) == 0 {
-		return st, nil
-	}
 	l := &linker{ctx: ctx, reg: reg, runID: runID, byName: map[string][]registry.SymbolHit{}}
 
 	var edges []model.Edge
@@ -100,10 +105,60 @@ func LinkSpecsAndDecisions(ctx context.Context, reg *registry.Registry, runID in
 		}
 		edges = append(edges, e...)
 	}
-	if _, err := reg.AddResolvedEdges(ctx, runID, edges); err != nil {
-		return st, fmt.Errorf("write spec and decision links: %w", err)
+	if err := syncDocLinks(ctx, reg, runID, ids, edges); err != nil {
+		return st, err
 	}
 	return st, nil
+}
+
+// docLinkKey is what makes two document links the same link.
+type docLinkKey struct {
+	src, dst         int64
+	kind, conf, file string
+	source, detail   string
+	line             int
+}
+
+// syncDocLinks makes the stored links of the document nodes ids equal to
+// want: it deletes the stored links want no longer has and writes the ones it
+// adds, so a resolve in which no spec, ADR, route or named definition changed
+// writes nothing. Links of a node whose file changed went with the node.
+func syncDocLinks(ctx context.Context, reg *registry.Registry, runID int64, ids []int64, want []model.Edge) error {
+	have, err := reg.DocLinks(ctx, runID, ids)
+	if err != nil {
+		return err
+	}
+	wanted := make(map[docLinkKey]bool, len(want))
+	for _, e := range want {
+		wanted[docLinkKey{e.SrcID, e.DstID, string(e.Kind), string(e.Confidence), e.Evidence.FilePath,
+			string(e.Evidence.Source), e.Evidence.Detail, e.Evidence.Range.Start.Line}] = true
+	}
+	stored := make(map[docLinkKey]bool, len(have))
+	var stale []int64
+	for _, h := range have {
+		k := docLinkKey{h.SrcID, h.DstID, h.Kind, h.Confidence, h.EvidenceFile, h.Source, h.Detail, h.EvidenceLine}
+		if !wanted[k] || stored[k] {
+			stale = append(stale, h.ID)
+			continue
+		}
+		stored[k] = true
+	}
+	var add []model.Edge
+	for _, e := range want {
+		k := docLinkKey{e.SrcID, e.DstID, string(e.Kind), string(e.Confidence), e.Evidence.FilePath,
+			string(e.Evidence.Source), e.Evidence.Detail, e.Evidence.Range.Start.Line}
+		if !stored[k] {
+			stored[k] = true
+			add = append(add, e)
+		}
+	}
+	if _, err := reg.DeleteDocLinks(ctx, runID, stale); err != nil {
+		return err
+	}
+	if _, err := reg.AddResolvedEdges(ctx, runID, add); err != nil {
+		return fmt.Errorf("write spec and decision links: %w", err)
+	}
+	return nil
 }
 
 type linker struct {
@@ -182,14 +237,6 @@ func (l *linker) operationEdges(ops []registry.SymbolHit, st *SpecLinkStats) ([]
 }
 
 func (l *linker) decisionEdges(decisions []registry.SymbolHit, st *SpecLinkStats) ([]model.Edge, error) {
-	files, err := l.reg.Files(l.ctx, l.runID)
-	if err != nil {
-		return nil, err
-	}
-	fileID := make(map[string]int64, len(files))
-	for _, f := range files {
-		fileID[f.Path] = f.ID
-	}
 	var edges []model.Edge
 	for _, d := range decisions {
 		text, err := l.reg.FileContent(l.ctx, l.runID, d.FilePath)
@@ -209,15 +256,14 @@ func (l *linker) decisionEdges(decisions []registry.SymbolHit, st *SpecLinkStats
 			seen[ref.Text] = true
 			switch ref.Kind {
 			case doclink.RefPath:
-				id, ok := fileID[strings.TrimPrefix(ref.Text, "./")]
-				if !ok || ref.Text == d.FilePath {
+				node, err := l.fileNode(strings.TrimPrefix(ref.Text, "./"), d.FilePath)
+				if err != nil {
+					return nil, err
+				}
+				if node == 0 {
 					// A directory, a file the index does not hold, or the
 					// record itself: nothing exact to link to.
 					continue
-				}
-				node, err := l.reg.FileCaller(l.ctx, l.runID, id, strings.TrimPrefix(ref.Text, "./"))
-				if err != nil {
-					return nil, err
 				}
 				edges = append(edges, docEdge(d.ID, node, model.ConfidenceHigh, d.FilePath, ref.Line, "adr names this file"))
 				st.DecisionLinks++
@@ -241,6 +287,27 @@ func (l *linker) decisionEdges(decisions []registry.SymbolHit, st *SpecLinkStats
 		}
 	}
 	return edges, nil
+}
+
+// fileNode is the node of the indexed file at p, created when the file has
+// none, or 0 when p is self or no file the run holds. It reads first, so a
+// file whose node exists costs no write.
+func (l *linker) fileNode(p, self string) (int64, error) {
+	if p == self {
+		return 0, nil
+	}
+	ids, err := l.reg.FileIDsByPath(l.ctx, l.runID, []string{p})
+	if err != nil {
+		return 0, err
+	}
+	id, ok := ids[p]
+	if !ok {
+		return 0, nil
+	}
+	if node, err := l.reg.FileNode(l.ctx, l.runID, id); err != nil || node != 0 {
+		return node, err
+	}
+	return l.reg.FileCaller(l.ctx, l.runID, id, p)
 }
 
 // definitions returns the non-test definitions of the kinds given that a
