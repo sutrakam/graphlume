@@ -7,27 +7,56 @@ fields and where a collector that speaks ECS (Elastic Common Schema) or OCSF
 
 ## Sending the log elsewhere
 
-The file stays the record. Two optional outputs also send each line as it is
-written, from the user config (`~/.config/graphlume/config.yml`):
+The file stays the record. Three optional outputs also send each line as it is
+written, from the user config (`~/.config/graphlume/config.yml`; a repository's
+`.graphlume.yml` cannot set them):
 
 ```yaml
 audit:
-  syslog: udp://logs.example.com:514      # or tcp://host:6514
+  syslog: udp://logs.example.com:514      # or tcp://host:6514, or unix:///dev/log
   otlp_endpoint: http://collector.example.com:4318
+  export_file: /var/log/graphlume/audit.jsonl
 ```
 
-Neither is on by default, and both are refused when `GRAPHLUME_OFFLINE` is set.
-A line a collector does not take is dropped, never retried into a queue that
-could slow a tool call; compare the file with the collector if completeness
-matters.
+None is on by default, and each runs only while an audit log is kept
+(`--audit-log` or `GRAPHLUME_AUDIT_LOG`). A network output (`udp://`, `tcp://`,
+`otlp_endpoint`) is refused when `GRAPHLUME_OFFLINE` is set; a `unix://` socket
+and the export file are local and allowed. Before a line reaches any output,
+every string value in it is passed through the same redactor the index uses,
+so a key that turned up in a client's user agent or a token name leaves as
+`[REDACTED:<kind>]`; the audit log itself is not rewritten.
+
+Exporting never fails or slows a tool call. Each output has a bounded queue
+and its own sender; a line that does not fit, or that the collector or disk
+does not take, is dropped and counted. The server logs one warning the first
+time an output drops a line and the total when it exits; compare the log with
+the collector if completeness matters. `graphlume doctor` reports the outputs
+configured (`audit export`) and fails one a server would refuse to start with,
+without sending anything.
+
+**JSON-lines file.** `audit.export_file`, or `GRAPHLUME_AUDIT_EXPORT_FILE`
+(which wins), names a file for a log shipper to collect; a relative path is
+the project's. Each line is one JSON object: the audit line's fields under
+their own names (the table below), keys sorted, plus `"schema":
+"graphlume.audit/v1"`. A change that renames or retypes a field will carry a
+new schema id. The file is created mode 0600, never written through a link, and
+opened, appended to and closed for each batch of lines, never held open: after
+logrotate (or anything else) renames it, the next line creates a new file at
+the path, so no `copytruncate` or signal is needed. Several servers may append
+to one file; each batch is one append-mode write. It may not be the audit log
+itself.
 
 **Syslog (RFC 5424).** One message per line: facility 13 (log audit); severity
 6 for `ok`, 4 for `tool_error`, 3 for `protocol_error`. The header is
 `<PRI>1 TIMESTAMP HOSTNAME graphlume PID tool_call`. The structured data
 `[graphlume@32473 ...]` carries `tool`, `outcome`, `transport`, `token_name`,
 `session`, `repo` and `duration_ms` when present; the message is the whole JSON
-line. Over TCP each message is prefixed with its length (RFC 6587 octet
-counting).
+line. Over UDP each message is one datagram; over TCP each message is prefixed
+with its length (RFC 6587 octet counting). `unix:///dev/log` (an absolute
+socket path) sends to the local syslog daemon: one datagram per message, or,
+when the socket is a stream one, framed as over TCP. Windows has no syslog
+socket, so a `unix://` address is refused there with an error saying so.
+Only the Go standard library is used; there is nothing to install.
 
 **OTLP logs.** A POST of JSON to `<endpoint>/v1/logs`. Resource attribute
 `service.name` is `graphlume`; each line is one log record whose body is the

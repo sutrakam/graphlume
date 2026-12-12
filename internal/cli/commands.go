@@ -1498,6 +1498,9 @@ func doctorChecks(cmd *cobra.Command, g *Global, opts doctorOptions) ([]check, *
 	if c, ok := auditRedactionCheck(cfg); ok {
 		checks = append(checks, c)
 	}
+	if c, ok := auditExportCheck(cfg); ok {
+		checks = append(checks, c)
+	}
 	checks = append(checks, depsDoctorCheck(ctx, cfg))
 	if home, err := os.UserHomeDir(); err == nil {
 		checks = append(checks, hookChecks(ctx, home, cfg.RepoRoot, exec.LookPath)...)

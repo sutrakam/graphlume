@@ -109,9 +109,9 @@ type OTLPSink struct {
 	ch           chan []byte
 	done         chan struct{}
 
-	mu      sync.RWMutex
-	closed  bool
-	dropped uint64
+	mu     sync.RWMutex
+	closed bool
+	drops  dropCount
 }
 
 // NewOTLPSink returns a sink for endpoint, the collector's base URL
@@ -140,23 +140,22 @@ func (s *OTLPSink) Emit(lines []byte) {
 			continue
 		}
 		if s.closed {
-			s.dropped++
+			s.drops.add(1)
 			continue
 		}
 		select {
 		case s.ch <- append([]byte(nil), l...):
 		default:
-			s.dropped++
+			s.drops.add(1)
 		}
 	}
 }
 
 // Dropped is how many lines were not delivered.
-func (s *OTLPSink) Dropped() uint64 {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.dropped
-}
+func (s *OTLPSink) Dropped() uint64 { return s.drops.load() }
+
+// SetDropNotice runs f once, on the first line the sink drops.
+func (s *OTLPSink) SetDropNotice(f func()) { s.drops.set(f) }
 
 func (s *OTLPSink) loop() {
 	defer close(s.done)
@@ -168,9 +167,7 @@ func (s *OTLPSink) loop() {
 			return
 		}
 		if s.post(batch) != nil {
-			s.mu.Lock()
-			s.dropped += uint64(len(batch))
-			s.mu.Unlock()
+			s.drops.add(uint64(len(batch)))
 		}
 		batch = batch[:0]
 	}

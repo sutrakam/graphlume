@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,7 +124,9 @@ func syslogEscape(s string) string {
 
 // SyslogSink sends audit lines to a syslog collector as RFC 5424 messages.
 // UDP sends one datagram per message; TCP frames each message with its octet
-// count (RFC 6587) and redials after a failure. Emit only queues: one
+// count (RFC 6587) and redials after a failure. A unix socket (the local
+// daemon's /dev/log) is tried as a datagram socket first, then as a stream
+// one, framed like TCP; Windows has no syslog socket and refuses unix://. Emit only queues: one
 // goroutine dials and writes, so a collector that is down or blackholed costs
 // the audit writer nothing. A full queue or a failed send drops the line
 // (Dropped counts them).
@@ -131,12 +135,14 @@ type SyslogSink struct {
 	ch                       chan []byte
 	done                     chan struct{}
 
-	mu      sync.RWMutex
-	closed  bool
-	dropped uint64
+	mu     sync.RWMutex
+	closed bool
+	drops  dropCount
 
 	// conn belongs to the sender goroutine; Close touches it only after done.
-	conn net.Conn
+	// stream says it frames messages (TCP, or a unix stream socket).
+	conn   net.Conn
+	stream bool
 	// dial, when set, opens conn in place of net.DialTimeout. Tests only.
 	dial func(network, addr string, timeout time.Duration) (net.Conn, error)
 }
@@ -148,18 +154,38 @@ const (
 	syslogCloseGrace = time.Second
 )
 
-// NewSyslogSink returns a sink for addr, "udp://host:514" or "tcp://host:6514";
-// a bare host:port is UDP. Nothing is dialled until the first line.
-func NewSyslogSink(addr, app string) (*SyslogSink, error) {
-	network := "udp"
+// ParseSyslogAddr splits a syslog address into the network and the address
+// to dial: "udp://host:514", "tcp://host:6514", a bare host:port (UDP), or
+// "unix:///dev/log" (an absolute socket path; not on Windows).
+func ParseSyslogAddr(addr string) (network, address string, err error) {
+	network, address = "udp", addr
 	if i := strings.Index(addr, "://"); i >= 0 {
-		network, addr = addr[:i], addr[i+3:]
+		network, address = addr[:i], addr[i+3:]
 	}
-	if network != "udp" && network != "tcp" {
-		return nil, fmt.Errorf("syslog address: scheme %q: want udp or tcp", network)
+	switch network {
+	case "udp", "tcp":
+		if _, _, err := net.SplitHostPort(address); err != nil {
+			return "", "", fmt.Errorf("syslog address %q: want host:port", addr)
+		}
+	case "unix":
+		if runtime.GOOS == "windows" {
+			return "", "", fmt.Errorf("syslog address %q: unix sockets are not supported on Windows; use udp:// or tcp://", addr)
+		}
+		if address == "" || !filepath.IsAbs(address) {
+			return "", "", fmt.Errorf("syslog address %q: want unix:// and an absolute socket path, such as unix:///dev/log", addr)
+		}
+	default:
+		return "", "", fmt.Errorf("syslog address: scheme %q: want udp, tcp or unix", network)
 	}
-	if _, _, err := net.SplitHostPort(addr); err != nil {
-		return nil, fmt.Errorf("syslog address %q: want host:port", addr)
+	return network, address, nil
+}
+
+// NewSyslogSink returns a sink for addr (see ParseSyslogAddr). Nothing is
+// dialled until the first line.
+func NewSyslogSink(addr, app string) (*SyslogSink, error) {
+	network, addr, err := ParseSyslogAddr(addr)
+	if err != nil {
+		return nil, err
 	}
 	host, _ := os.Hostname()
 	s := &SyslogSink{network: network, addr: addr, host: host, app: app,
@@ -177,14 +203,14 @@ func (s *SyslogSink) Emit(lines []byte) {
 			continue
 		}
 		if s.closed {
-			s.dropped++
+			s.drops.add(1)
 			continue
 		}
 		// Only Emit sends, under s.mu, so a queue with room keeps it until
 		// the send below. Checking first spares copying a line that would
 		// be dropped: the copy is the only work Emit does per line.
 		if len(s.ch) == cap(s.ch) {
-			s.dropped++
+			s.drops.add(1)
 			continue
 		}
 		s.ch <- append([]byte(nil), l...)
@@ -192,17 +218,12 @@ func (s *SyslogSink) Emit(lines []byte) {
 }
 
 // Dropped is how many lines were not delivered.
-func (s *SyslogSink) Dropped() uint64 {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.dropped
-}
+func (s *SyslogSink) Dropped() uint64 { return s.drops.load() }
 
-func (s *SyslogSink) addDropped(n uint64) {
-	s.mu.Lock()
-	s.dropped += n
-	s.mu.Unlock()
-}
+// SetDropNotice runs f once, on the first line the sink drops.
+func (s *SyslogSink) SetDropNotice(f func()) { s.drops.set(f) }
+
+func (s *SyslogSink) addDropped(n uint64) { s.drops.add(n) }
 
 func (s *SyslogSink) loop() {
 	defer close(s.done)
@@ -220,9 +241,6 @@ func (s *SyslogSink) loop() {
 			continue
 		}
 		msg := FormatSyslog(l, s.host, s.app, os.Getpid(), time.Now())
-		if s.network == "tcp" {
-			msg = append([]byte(strconv.Itoa(len(msg))+" "), msg...)
-		}
 		if s.send(msg) != nil {
 			s.drop()
 			if s.send(msg) != nil { // one redial, then the line is dropped
@@ -236,17 +254,34 @@ func (s *SyslogSink) loop() {
 
 func (s *SyslogSink) send(msg []byte) error {
 	if s.conn == nil {
+		dial := func(network string) (net.Conn, error) {
+			if s.dial != nil {
+				return s.dial(network, s.addr, syslogDialTimeout)
+			}
+			return net.DialTimeout(network, s.addr, syslogDialTimeout)
+		}
 		var c net.Conn
 		var err error
-		if s.dial != nil {
-			c, err = s.dial(s.network, s.addr, syslogDialTimeout)
-		} else {
-			c, err = net.DialTimeout(s.network, s.addr, syslogDialTimeout)
+		switch s.network {
+		case "unix":
+			// The local daemon's socket is a datagram one on most systems
+			// and a stream one on some; try them in that order.
+			if c, err = dial("unixgram"); err == nil {
+				s.stream = false
+			} else if c, err = dial("unix"); err == nil {
+				s.stream = true
+			}
+		default:
+			c, err = dial(s.network)
+			s.stream = s.network == "tcp"
 		}
 		if err != nil {
 			return err
 		}
 		s.conn = c
+	}
+	if s.stream {
+		msg = append([]byte(strconv.Itoa(len(msg))+" "), msg...)
 	}
 	_ = s.conn.SetWriteDeadline(time.Now().Add(syslogWriteTimeout))
 	_, err := s.conn.Write(msg)

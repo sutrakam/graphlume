@@ -41,33 +41,64 @@ func openAuditLog(g *Global, cfg config.Config, auditPath string, gate *auditGat
 	} else {
 		g.Log().Warn("audit log: the seals of rotated files will not be signed", "error", err)
 	}
-	if (cfg.AuditSyslog != "" || cfg.AuditOTLPEndpoint != "") && download.Offline() {
+	if (auditSyslogIsNetwork(cfg.AuditSyslog) || cfg.AuditOTLPEndpoint != "") && download.Offline() {
 		cleanup()
-		return nil, nil, errors.New("audit.syslog and audit.otlp_endpoint send audit lines over the network, which " + download.OfflineEnv + " forbids; unset one or the other")
+		return nil, nil, errors.New("audit.syslog (udp:// or tcp://) and audit.otlp_endpoint send audit lines over the network, which " + download.OfflineEnv + " forbids; unset one or the other")
 	}
-	for _, mk := range []func() (auditfile.Sink, error){
-		func() (auditfile.Sink, error) {
+	exportFile := auditExportFile(cfg)
+	if exportFile != "" && filepath.Clean(exportFile) == filepath.Clean(auditPath) {
+		cleanup()
+		return nil, nil, fmt.Errorf("audit: the export file %s is the audit log itself; name another file", exportFile)
+	}
+	for _, mk := range []struct {
+		name string
+		make func() (auditfile.Sink, error)
+	}{
+		{"audit.syslog", func() (auditfile.Sink, error) {
 			if cfg.AuditSyslog == "" {
 				return nil, nil
 			}
 			return auditfile.NewSyslogSink(cfg.AuditSyslog, "graphlume")
-		},
-		func() (auditfile.Sink, error) {
+		}},
+		{"audit.otlp_endpoint", func() (auditfile.Sink, error) {
 			if cfg.AuditOTLPEndpoint == "" {
 				return nil, nil
 			}
 			return auditfile.NewOTLPSink(cfg.AuditOTLPEndpoint, "graphlume")
-		},
+		}},
+		{"audit.export_file", func() (auditfile.Sink, error) {
+			if exportFile == "" {
+				return nil, nil
+			}
+			return auditfile.NewFileSink(exportFile)
+		}},
 	} {
-		sink, err := mk()
+		sink, err := mk.make()
 		if err != nil {
 			cleanup()
 			return nil, nil, fmt.Errorf("audit: %w", err)
 		}
-		if sink != nil {
-			aopts.Sinks = append(aopts.Sinks, sink)
-			closers = append(closers, func() { _ = sink.Close() })
+		if sink == nil {
+			continue
 		}
+		name := mk.name
+		// Exporting never fails a call: a line a sink cannot deliver is
+		// dropped and counted. The first drop is said once, the total when
+		// the log closes.
+		if dr, ok := sink.(auditfile.DropReporter); ok {
+			dr.SetDropNotice(func() {
+				g.Log().Warn("audit export: dropping lines; the audit log keeps them, the export does not", "sink", name)
+			})
+		}
+		aopts.Sinks = append(aopts.Sinks, sink)
+		closers = append(closers, func() {
+			if err := sink.Close(); err != nil {
+				g.Log().Warn("audit export: close", "sink", name, "error", err)
+			}
+			if dr, ok := sink.(auditfile.DropReporter); ok && dr.Dropped() > 0 {
+				g.Log().Warn("audit export: lines dropped", "sink", name, "dropped", dr.Dropped())
+			}
+		})
 	}
 	w, err := auditfile.Open(auditPath, aopts)
 	if err != nil {
@@ -98,4 +129,28 @@ func openAuditLog(g *Global, cfg config.Config, auditPath string, gate *auditGat
 	}
 
 	return audit, cleanup, nil
+}
+
+// auditExportEnv names a JSON-lines file every audit line is also appended
+// to; it wins over audit.export_file in the user config.
+const auditExportEnv = "GRAPHLUME_AUDIT_EXPORT_FILE"
+
+// auditExportFile is the export file in force: GRAPHLUME_AUDIT_EXPORT_FILE,
+// else audit.export_file, a relative path taken from the project's root.
+// Empty means no file export.
+func auditExportFile(cfg config.Config) string {
+	p := strings.TrimSpace(os.Getenv(auditExportEnv))
+	if p == "" {
+		p = cfg.AuditExportFile
+	}
+	if p != "" && !filepath.IsAbs(p) && cfg.RepoRoot != "" {
+		p = filepath.Join(cfg.RepoRoot, p)
+	}
+	return p
+}
+
+// auditSyslogIsNetwork reports whether the syslog address leaves the machine:
+// anything but a unix:// socket.
+func auditSyslogIsNetwork(addr string) bool {
+	return addr != "" && !strings.HasPrefix(addr, "unix://")
 }

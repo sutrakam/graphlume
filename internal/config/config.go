@@ -619,12 +619,17 @@ type AuditUserConfig struct {
 	// Compliance turns on the regulated mode: retention_days below 365 is
 	// refused, and a server answers 503 while the log cannot be written.
 	Compliance bool `yaml:"compliance,omitempty"`
-	// Syslog, "udp://host:514" or "tcp://host:6514", also sends every audit
-	// line there as an RFC 5424 message.
+	// Syslog, "udp://host:514", "tcp://host:6514" or "unix:///dev/log",
+	// also sends every audit line there as an RFC 5424 message.
 	Syslog string `yaml:"syslog,omitempty"`
 	// OTLPEndpoint, an OTLP/HTTP collector such as http://host:4318, also
 	// receives every audit line as a log record.
 	OTLPEndpoint string `yaml:"otlp_endpoint,omitempty"`
+	// ExportFile also appends every audit line to this JSON-lines file, each
+	// line carrying "schema": "graphlume.audit/v1", for a log shipper to
+	// collect. A relative path is the project's. GRAPHLUME_AUDIT_EXPORT_FILE
+	// wins over it.
+	ExportFile string `yaml:"export_file,omitempty"`
 }
 
 // MinComplianceRetentionDays is the shortest audit.retention_days that
@@ -961,11 +966,12 @@ type Config struct {
 	AuditMaxMB         int
 	AuditMaxBackups    int
 	AuditRetentionDays int
-	// AuditCompliance, AuditSyslog and AuditOTLPEndpoint are the rest of
-	// the audit: block; see AuditUserConfig.
+	// AuditCompliance, AuditSyslog, AuditOTLPEndpoint and AuditExportFile
+	// are the rest of the audit: block; see AuditUserConfig.
 	AuditCompliance   bool
 	AuditSyslog       string
 	AuditOTLPEndpoint string
+	AuditExportFile   string
 
 	// Freshness is the user's freshness: block, as written.
 	Freshness FreshnessUserConfig
@@ -1529,6 +1535,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 	cfg.AuditCompliance = uc.Audit.Compliance
 	cfg.AuditSyslog = strings.TrimSpace(uc.Audit.Syslog)
 	cfg.AuditOTLPEndpoint = strings.TrimSpace(uc.Audit.OTLPEndpoint)
+	cfg.AuditExportFile = strings.TrimSpace(uc.Audit.ExportFile)
 	if uc.Accuracy.Mode != "" {
 		cfg.Accuracy = uc.Accuracy.Mode
 	}
