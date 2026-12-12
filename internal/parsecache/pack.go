@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/sutrakam/graphlume/internal/parse"
@@ -56,6 +57,7 @@ type wireResult struct {
 	ConstructsMasked   int
 	RecoveredByShape   int
 	RecoveredByBackend int
+	ClockLimit         time.Duration
 	HasErr             bool
 	ErrText            string
 }
@@ -69,6 +71,7 @@ func toWire(r *parse.Result) wireResult {
 		Qualifiers: r.Qualifiers, MacrosMasked: r.MacrosMasked,
 		BranchesBlanked: r.BranchesBlanked, ConstructsMasked: r.ConstructsMasked,
 		RecoveredByShape: r.RecoveredByShape, RecoveredByBackend: r.RecoveredByBackend,
+		ClockLimit: r.ClockLimit,
 	}
 	if r.Err != nil {
 		w.HasErr, w.ErrText = true, r.Err.Error()
@@ -85,6 +88,7 @@ func (w wireResult) result() *parse.Result {
 		Qualifiers: w.Qualifiers, MacrosMasked: w.MacrosMasked,
 		BranchesBlanked: w.BranchesBlanked, ConstructsMasked: w.ConstructsMasked,
 		RecoveredByShape: w.RecoveredByShape, RecoveredByBackend: w.RecoveredByBackend,
+		ClockLimit: w.ClockLimit,
 	}
 	if w.HasErr {
 		r.Err = errors.New(w.ErrText)

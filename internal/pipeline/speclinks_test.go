@@ -107,14 +107,12 @@ func docLinks(t *testing.T, reg *registry.Registry, runID int64) []docLink {
 		t.Fatal(err)
 	}
 	names := map[int64]string{}
-	for _, k := range []model.EntityKind{model.KindOperation, model.KindDecision} {
-		syms, err := reg.SymbolsOfKind(ctx, runID, string(k))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, s := range syms {
-			names[s.ID] = s.Name
-		}
+	syms, err := reg.DocNodes(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range syms {
+		names[s.ID] = s.Name
 	}
 	var out []docLink
 	for _, e := range edges {
@@ -171,15 +169,45 @@ func TestSpecOperationsAndDecisionsLinkToCode(t *testing.T) {
 		}
 	}
 
-	// A second resolve replaces the links rather than adding to them.
+	// A second resolve with nothing changed keeps the very same rows: it
+	// neither adds to the links nor deletes and rewrites them.
+	linkIDs := func() map[int64]bool {
+		nodes, err := reg.DocNodes(context.Background(), runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]int64, 0, len(nodes))
+		for _, n := range nodes {
+			ids = append(ids, n.ID)
+		}
+		links, err := reg.DocLinks(context.Background(), runID, ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[int64]bool{}
+		for _, l := range links {
+			out[l.ID] = true
+		}
+		return out
+	}
+	before := linkIDs()
 	if _, err := Resolve(context.Background(), reg, runID, ResolveOptions{}); err != nil {
 		t.Fatal(err)
+	}
+	if after := linkIDs(); len(after) != len(before) {
+		t.Errorf("links before %d, after %d", len(before), len(after))
+	} else {
+		for id := range before {
+			if !after[id] {
+				t.Errorf("an unchanged resolve rewrote link %d", id)
+			}
+		}
 	}
 	if again := docLinks(t, reg, runID); len(again) != len(want) {
 		t.Errorf("a second resolve left %d links, want %d:\n%s", len(again), len(want), fmtLinks(again))
 	}
 
-	decisions, err := reg.SymbolsOfKind(context.Background(), runID, string(model.KindDecision))
+	decisions, err := docNodesOfKind(reg, runID, model.KindDecision)
 	if err != nil || len(decisions) != 2 {
 		t.Fatalf("decisions: %v %+v", err, decisions)
 	}
@@ -258,7 +286,7 @@ func TestEachSpecJudgesOnlyItsOwnService(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	ops, err := reg.SymbolsOfKind(ctx, runID, string(model.KindOperation))
+	ops, err := docNodesOfKind(reg, runID, model.KindOperation)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,4 +307,15 @@ func TestEachSpecJudgesOnlyItsOwnService(t *testing.T) {
 	if len(undocumented) != 1 || undocumented[0] != "GET /health services/orders/app.py" {
 		t.Errorf("undocumented = %q, want the orders service's /health only", undocumented)
 	}
+}
+
+func docNodesOfKind(reg *registry.Registry, runID int64, kind model.EntityKind) ([]registry.SymbolHit, error) {
+	nodes, err := reg.DocNodes(context.Background(), runID)
+	var out []registry.SymbolHit
+	for _, n := range nodes {
+		if n.Kind == string(kind) {
+			out = append(out, n)
+		}
+	}
+	return out, err
 }

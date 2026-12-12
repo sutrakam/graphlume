@@ -32,8 +32,8 @@ import (
 
 // formatVersion names the section encoding (wireResult). Change it when the
 // encoding changes; it is part of the identity, so old sections are simply
-// never asked for.
-const formatVersion = "1"
+// never asked for. 2: a section carries Result.ClockLimit.
+const formatVersion = "2"
 
 var identity = sync.OnceValue(func() [32]byte {
 	return identityOf(extractver.BuildIdentity(), parse.ActiveBackendName)
