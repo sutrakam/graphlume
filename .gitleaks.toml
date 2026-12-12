@@ -1,0 +1,11 @@
+# Secret-scan settings: the scanner's default rules, plus one pattern that is
+# not a secret. Single findings checked by hand are in .gitleaksignore.
+title = "GraphLume secret scan"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "A 40-hex git commit SHA or tool pin matches the shape of one access-token rule; docs and test records quote commits and pins."
+targetRules = ["sourcegraph-access-token"]
+regexes = ['''^[0-9a-f]{40}$''']
