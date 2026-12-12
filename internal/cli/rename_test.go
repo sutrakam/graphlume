@@ -390,34 +390,7 @@ func fixtureCopyHeuristic(t *testing.T, name string) string {
 
 func fixtureCopyArgs(t *testing.T, name string, edit func(dst string), resolveArgs []string) string {
 	t.Helper()
-	src, err := filepath.Abs(filepath.Join("..", "..", "fixtures", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dst := isolate(t)
-	if err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && d.Name() == IndexDir {
-			return filepath.SkipDir
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o750)
-		}
-		b, err := os.ReadFile(p) //nolint:gosec // a fixture inside this repository
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, b, 0o600)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	dst := copyFixture(t, name)
 	if edit != nil {
 		edit(dst)
 	}
