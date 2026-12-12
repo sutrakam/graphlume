@@ -214,10 +214,10 @@ func (s *RegistrySink) writeFileRows(ctx context.Context, facts FileFacts) error
 			return fmt.Errorf("add symbol %s in %s: %w", sym.Name, f.Path, err)
 		}
 		fqnToID[sym.FQN] = id
-		if registry.HasDefinitionText(sym.Kind) {
-			defSpans = append(defSpans, registry.DefinitionSpan{ID: id, Name: sym.Name,
-				Start: sym.Range.Start.Line, End: sym.Range.End.Line,
-				StartCol: sym.Range.Start.Col, EndCol: sym.Range.End.Col})
+		withID := sym
+		withID.ID = id
+		if sp, ok := registry.DefinitionSpanOf(withID); ok {
+			defSpans = append(defSpans, sp)
 		}
 		if sym.Name != "" {
 			// Also keyed by bare name, so a route naming its handler

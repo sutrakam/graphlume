@@ -18,7 +18,14 @@ import (
 // the wrong grain twice over. bm25 ranks the file below short files that say
 // a word once, and when it does match, nothing tells its functions apart.
 // defs_fts holds one row per function or method, so a context pack can rank
-// the definition that uses the task's words rather than the file around it.
+// the definition that uses the task's words rather than the file around it,
+// and one per documented type, constant or variable.
+//
+// A row holds the definition's name, its doc comment and, for a function or
+// method, its body. The doc comment is the definition's own account of what
+// it is for, in the words a person asks with: "a default blast radius built
+// mostly from noise" is in DefaultMinConfidence's comment and nowhere in its
+// body, and a Go doc comment sits above the span the body is cut from.
 
 // DefinitionSpan is one definition whose body is indexed: its symbol id, name,
 // 1-based inclusive line range and, when the parser knew them, the 0-based
@@ -29,13 +36,77 @@ type DefinitionSpan struct {
 	Name             string
 	Start, End       int
 	StartCol, EndCol int
+	// Doc is the definition's doc comment, indexed with its name.
+	Doc string
+	// DocOnly marks a type, constant or variable: its name and doc comment
+	// are indexed, its body is not.
+	DocOnly bool
 }
 
 // HasDefinitionText reports whether a symbol of this kind gets a defs_fts
-// row. Functions and methods: the units a task's change lands in. A class
-// would repeat its methods' text, and a test is not where a change lands.
+// row with its body. Functions and methods: the units a task's change lands
+// in. A class would repeat its methods' text, and a test is not where a
+// change lands.
 func HasDefinitionText(k model.EntityKind) bool {
 	return k == model.KindFunction || k == model.KindMethod
+}
+
+// hasDocText reports whether a symbol of this kind gets a defs_fts row for
+// its doc comment alone, when it has one: the declarations whose comment
+// says what a part of the code is for without a body worth indexing.
+func hasDocText(k model.EntityKind) bool {
+	switch k {
+	case model.KindClass, model.KindInterface, model.KindTypeAlias, model.KindConstant, model.KindVariable:
+		return true
+	}
+	return false
+}
+
+// DefinitionSpanOf returns the span a symbol is indexed under in defs_fts,
+// and false when its kind gets no row: a function or method always, a type,
+// constant or variable when it has a doc comment (definitionTexts decides).
+func DefinitionSpanOf(s model.Symbol) (DefinitionSpan, bool) {
+	sp := DefinitionSpan{ID: s.ID, Name: s.Name, Doc: s.Doc,
+		Start: s.Range.Start.Line, End: s.Range.End.Line,
+		StartCol: s.Range.Start.Col, EndCol: s.Range.End.Col}
+	switch {
+	case HasDefinitionText(s.Kind):
+		return sp, true
+	case hasDocText(s.Kind):
+		// Whether it has a comment is decided against the file's text
+		// (definitionTexts): a type or constant without one gets no row.
+		sp.DocOnly = true
+		return sp, true
+	}
+	return DefinitionSpan{}, false
+}
+
+// definitionKinds is every kind DefinitionSpanOf can index, for the queries
+// that read spans back from symbols.
+var definitionKinds = []model.EntityKind{
+	model.KindFunction, model.KindMethod,
+	model.KindClass, model.KindInterface, model.KindTypeAlias, model.KindConstant, model.KindVariable,
+}
+
+// definitionKindsJSON is definitionKinds for `IN (SELECT value FROM json_each(?))`.
+func definitionKindsJSON() string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, k := range definitionKinds {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`"` + string(k) + `"`)
+	}
+	b.WriteByte(']')
+	return b.String()
+}
+
+// spanFromRow builds the span of a symbol read back from the table, and
+// false when DefinitionSpanOf would give its kind no row.
+func spanFromRow(id int64, name, kind, doc string, start, end, startCol, endCol int) (DefinitionSpan, bool) {
+	return DefinitionSpanOf(model.Symbol{ID: id, Name: name, Kind: model.EntityKind(kind), Doc: doc,
+		Range: model.Range{Start: model.Position{Line: start, Col: startCol}, End: model.Position{Line: end, Col: endCol}}})
 }
 
 // definitionTextBudget is how many bytes of body text, across all of a
@@ -60,6 +131,9 @@ func definitionTexts(content string, spans []DefinitionSpan) []string {
 	lens := make([]int, len(spans))
 	total := 0
 	for i, sp := range spans {
+		if sp.DocOnly {
+			continue
+		}
 		bodies[i] = spanBody(lines, sp)
 		lens[i] = len(bodies[i])
 		total += lens[i]
@@ -76,8 +150,19 @@ func definitionTexts(content string, spans []DefinitionSpan) []string {
 		if capLen >= 0 && len(body) > capLen {
 			body = cutAtWord(body, capLen)
 		}
+		doc := leadingComment(lines, sp.Start)
+		if doc == "" {
+			doc = strings.TrimSpace(sp.Doc)
+		}
+		if sp.DocOnly && doc == "" {
+			continue // an undocumented type or constant gets no row
+		}
 		b.Reset()
 		b.WriteString(sp.Name)
+		if doc != "" {
+			b.WriteByte('\n')
+			b.WriteString(doc)
+		}
 		if body != "" {
 			b.WriteByte('\n')
 			b.WriteString(body)
@@ -85,6 +170,57 @@ func definitionTexts(content string, spans []DefinitionSpan) []string {
 		out[i] = search.ExpandIdentifiers(b.String())
 	}
 	return out
+}
+
+// maxCommentBytes bounds the leading comment indexed with a definition.
+const maxCommentBytes = 2000
+
+// leadingComment is the comment block that ends on the line above line start
+// (1-based), skipping annotation and attribute lines in between, in source
+// order and cut to maxCommentBytes from its end. It returns "" when the line
+// above is not a comment.
+//
+// Read from the file, not from the symbol's stored doc: that keeps only the
+// first paragraph, and not every extractor records one for a constant. The
+// paragraphs after the first are where a comment says why: the words a
+// person asking about the code uses.
+func leadingComment(lines []string, start int) string {
+	if start < 2 || start-2 >= len(lines) {
+		return ""
+	}
+	i := start - 2
+	for i >= 0 {
+		t := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(t, "@") || strings.HasPrefix(t, "#[") {
+			i--
+			continue
+		}
+		break
+	}
+	end := i
+	size := 0
+	for ; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if !isCommentLine(t) || size+len(t) > maxCommentBytes {
+			break
+		}
+		size += len(t) + 1
+	}
+	if end < 0 || i == end {
+		return ""
+	}
+	return strings.Join(lines[i+1:end+1], "\n")
+}
+
+// isCommentLine reports whether a trimmed line belongs to a line or block
+// comment in the common comment syntaxes.
+func isCommentLine(t string) bool {
+	for _, p := range []string{"//", "#", "/*", "*", "--", ";"} {
+		if strings.HasPrefix(t, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // spanBody is the text of the span's lines, cut to its columns where they are
@@ -165,10 +301,11 @@ func isWordByte(c byte) bool {
 func DefinitionSpansOf(symbols []model.Symbol) []DefinitionSpan {
 	var out []DefinitionSpan
 	for _, s := range symbols {
-		if s.ID > 0 && HasDefinitionText(s.Kind) {
-			out = append(out, DefinitionSpan{ID: s.ID, Name: s.Name,
-				Start: s.Range.Start.Line, End: s.Range.End.Line,
-				StartCol: s.Range.Start.Col, EndCol: s.Range.End.Col})
+		if s.ID <= 0 {
+			continue
+		}
+		if sp, ok := DefinitionSpanOf(s); ok {
+			out = append(out, sp)
 		}
 	}
 	return out
@@ -396,22 +533,25 @@ func (r *Registry) backfillDefinitionSlice(ctx context.Context, runID, after int
 
 	spans := make(map[int64][]DefinitionSpan, len(fileIDs))
 	srows, err := tx.QueryContext(ctx, `
-		SELECT s.file_id, s.id, s.name, s.start_line, s.end_line, s.start_col, s.end_col
+		SELECT s.file_id, s.id, s.name, s.kind, COALESCE(s.doc, ''), s.start_line, s.end_line, s.start_col, s.end_col
 		  FROM symbols s
-		 WHERE s.index_run_id = ? AND s.kind IN (?, ?)
+		 WHERE s.index_run_id = ? AND s.kind IN (SELECT value FROM json_each(?))
 		   AND s.file_id IN (SELECT value FROM json_each(?))
-		 ORDER BY s.file_id, s.id`, runID, fn, method, slice)
+		 ORDER BY s.file_id, s.id`, runID, definitionKindsJSON(), slice)
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("registry: backfill definitions: symbols: %w", err)
 	}
 	for srows.Next() {
-		var fileID int64
-		var sp DefinitionSpan
-		if err := srows.Scan(&fileID, &sp.ID, &sp.Name, &sp.Start, &sp.End, &sp.StartCol, &sp.EndCol); err != nil {
+		var fileID, id int64
+		var name, kind, doc string
+		var start, end, startCol, endCol int
+		if err := srows.Scan(&fileID, &id, &name, &kind, &doc, &start, &end, &startCol, &endCol); err != nil {
 			_ = srows.Close()
 			return 0, 0, false, fmt.Errorf("registry: backfill definitions: scan: %w", err)
 		}
-		spans[fileID] = append(spans[fileID], sp)
+		if sp, ok := spanFromRow(id, name, kind, doc, start, end, startCol, endCol); ok {
+			spans[fileID] = append(spans[fileID], sp)
+		}
 	}
 	if err := srows.Close(); err != nil {
 		return 0, 0, false, fmt.Errorf("registry: backfill definitions: symbols: %w", err)

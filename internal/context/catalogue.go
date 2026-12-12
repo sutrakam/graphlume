@@ -446,7 +446,21 @@ func (c *catalogue) isTestUnit(symbolID int64) bool {
 	} else if isTestFilePath(c.path(symbolID)) {
 		return true
 	}
-	return isTestName(s.Name)
+	return testTypeKind(s.Kind) && isTestName(s.Name)
+}
+
+// testTypeKind reports whether a symbol of this kind can be a test by its
+// name alone. The name conventions isTestName knows (CallbackControllerTest,
+// UserServiceSpec, TestPayments) name test TYPES. A function or method is a
+// test by where it lives — a Go TestX outside a _test.go file does not run —
+// so FindTests, a function that finds tests, is code, not a test: read as a
+// test it never roots the walk and is cut with the tests it is not.
+func testTypeKind(k model.EntityKind) bool {
+	switch k {
+	case model.KindClass, model.KindInterface, model.KindTypeAlias, model.KindTest:
+		return true
+	}
+	return false
 }
 
 // isTestFilePath is the path half of isTestUnit.
@@ -551,8 +565,71 @@ func nameSignal(name string, terms []Term) (score float64, matched []string) {
 	if score > 1 {
 		score = 1
 	}
+	score *= nameCoverageFloor + (1-nameCoverageFloor)*nameCoverage(lower, parts, terms)
 	sort.Strings(matched)
 	return score, matched
+}
+
+// nameCoverageFloor is what a name keeps of its score when the task accounts
+// for none of its words beyond the ones that matched; see nameCoverage.
+//
+// 0.6 keeps a two-word name the task half-names (CallbackController for
+// "callback") above SeedName, as it always was, and puts a three-word name the
+// task names one word of below it: one word in three is how a common word
+// reaches every symbol that happens to spell it.
+const nameCoverageFloor = 0.6
+
+// nameCoverage is the share of a name's words the task accounts for, in
+// [0,1]: 1 when the task names the whole symbol, less the more of the name is
+// words the task never used.
+//
+// The task naming a symbol and the task naming a word the symbol contains are
+// different strengths of evidence, and the second weakens as the name grows.
+// "find the tests" names FindTests outright and FindTestsForTarget only in
+// part; a test function whose name is a sentence matches some word of almost
+// any task, and on a large repository those names took every seed slot from
+// the symbols the task described.
+//
+// Words too short or too common to ever be a task term ("of", "the", "for")
+// are not counted against a name: no task could have supplied them.
+func nameCoverage(lower string, parts []string, terms []Term) float64 {
+	whole := strings.Join(parts, "")
+	for _, t := range terms {
+		if matchesTerm(lower, t) > 0 || matchesTerm(whole, t) > 0 {
+			return 1
+		}
+	}
+	counted, covered := 0, 0
+	for i, p := range parts {
+		if len([]rune(p)) < minTermRunes || stopwords[p] {
+			continue
+		}
+		counted++
+		if partCovered(parts, i, terms) {
+			covered++
+		}
+	}
+	if counted == 0 {
+		return 1
+	}
+	return float64(covered) / float64(counted)
+}
+
+// partCovered reports whether a term matches parts[i] itself or a compound
+// form (see compoundForms) that includes it.
+func partCovered(parts []string, i int, terms []Term) bool {
+	for _, t := range terms {
+		if matchesTerm(parts[i], t) > 0 {
+			return true
+		}
+		if i > 0 && matchesTerm(parts[i-1]+parts[i], t) > 0 {
+			return true
+		}
+		if i+1 < len(parts) && matchesTerm(parts[i]+parts[i+1], t) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // packagePrefix is the leading path segments used for module affinity.
