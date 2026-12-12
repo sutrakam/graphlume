@@ -40,6 +40,21 @@ repository, the fixture benchmark, a `CGO_ENABLED=0` build of all five release
 targets and govulncheck. `--quick` stops after the tests. CI itself is started
 by a maintainer from the Actions tab.
 
+## No secrets in commits
+
+A pull request's new commits are scanned for credentials (the Secret scan
+check, using `.gitleaks.toml` and `.gitleaksignore`). To check before you push:
+
+```bash
+gitleaks git . --log-opts="origin/dev..HEAD" --redact
+```
+
+A test that needs a secret-shaped value uses an obvious fake, such as a
+documentation example key. If the scanner flags a fake you need, add its
+fingerprint to `.gitleaksignore` with a comment saying why. A real secret
+that was pushed is revoked at its provider; removing the commit does not make
+it safe.
+
 ## Sign your work (DCO)
 
 Every commit in a pull request must be signed off under the
