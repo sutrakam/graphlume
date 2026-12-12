@@ -74,7 +74,7 @@ func TestContextExplicitSeeds(t *testing.T) {
 	srv := newSeedServer(t)
 	const task = "tidy up the quarterly report"
 
-	_, base, err := srv.getTaskContext(ctx, nil, taskContextArgs{Task: task})
+	_, base, err := srv.getTaskContext(ctx, nil, taskContextArgs{Task: task, precisionMinConfidenceArg: precisionMinConfidenceArg{MinConfidence: "low"}})
 	if err != nil || base == nil {
 		t.Fatalf("unseeded: %v", err)
 	}
@@ -82,7 +82,9 @@ func TestContextExplicitSeeds(t *testing.T) {
 		t.Fatalf("the task alone already reaches leaf; the test proves nothing: %+v", base.Items)
 	}
 
-	_, resp, err := srv.getTaskContext(ctx, nil, taskContextArgs{Task: task, Seeds: []string{"svc.leaf"}})
+	_, resp, err := srv.getTaskContext(ctx, nil, taskContextArgs{Task: task, Seeds: []string{"svc.leaf"},
+		// Every tier: the walk to the seed's caller is what is under test.
+		precisionMinConfidenceArg: precisionMinConfidenceArg{MinConfidence: "low"}})
 	if err != nil || resp == nil {
 		t.Fatalf("seeded: %v", err)
 	}

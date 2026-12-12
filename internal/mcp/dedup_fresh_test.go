@@ -23,7 +23,9 @@ func TestFreshServesFullExcerpts(t *testing.T) {
 	}{
 		{"definition", map[string]any{"name": dedupSymbol}},
 		{"explore", map[string]any{"name": dedupSymbol}},
-		{"context", map[string]any{"task": "change how the Ledger settle method works"}},
+		// Source is served only when asked for (line ranges have nothing to
+		// withhold), and whole only at a budget that has room for it.
+		{"context", map[string]any{"task": "change how the Ledger settle method works", "view": "bodies", "max_tokens": 8000}},
 	} {
 		tool, args := c.tool, c.args
 		t.Run(tool, func(t *testing.T) {

@@ -5218,7 +5218,7 @@ without `root` is answered as before.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~980 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (21 tools, ~7.2k tokens), `full` (54 tools, ~16.7k tokens) |
+| `--profile PROFILE` | MCP profile exposed to the agent: `compact` (one front-door tool, ~1,330 tokens), `minimal` (8 tools, ~2.7k tokens, the default), `standard` (21 tools, ~7.2k tokens), `full` (54 tools, ~16.7k tokens) |
 
 | `--list-tools` | print the exposed tools and exit |
 | `--workspace <name\|dir>` | narrow the index the server keeps current to one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |

@@ -20,6 +20,14 @@
 # NOTE: run this against an index of THIS repository. Running it against another
 # project's index reports failures that are only a missing corpus — the stale
 # index this was first measured against reported 1/3 for exactly that reason.
+#
+# MEASURED 2026-12-12 (TestContextDefaultsSweep in internal/mcp, an in-memory
+# index of this repository): 0/5 at every budget, floor and view, and 0/5 for
+# the engine's whole pack at each case's max_tokens. Every expected name is
+# defined in that index and the scorer matches it when it is returned (the
+# impact/ prefix is found at 32000 tokens), so the misses are the engine's
+# ranking, not stale cases. They are kept as they are: they are the cases a
+# retrieval change has to win.
 
 - id: confidence-floor-on-impact
   task: stop the blast radius expanding through unreliable edges

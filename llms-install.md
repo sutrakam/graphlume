@@ -103,7 +103,7 @@ agent on this machine.
 `graphlume serve` exposes 8 tools (`minimal`, about 2,650 tokens of schema).
 Add `--profile standard` (19 tools, adds impact, tests and rename planning),
 `--profile full` (50 tools) or `--profile compact` (one front-door tool, about
-980 tokens) to the `args`. `graphlume init --all` registers `compact`.
+1,330 tokens) to the `args`. `graphlume init --all` registers `compact`.
 
 
 ## Removing it

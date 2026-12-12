@@ -308,7 +308,7 @@ Give the agent exactly what a task needs, and nothing it does not.
 | `pack` | The repository, or part of it, as one XML, Markdown or JSON prompt with secrets redacted |
 | `minimize-diff` | A unified diff compressed for an agent |
 | `lesson` | A local memory of what context missed, so ranking improves over time |
-| `serve --profile compact` | One front-door MCP tool of about 980 tokens instead of the full schema |
+| `serve --profile compact` | One front-door MCP tool of about 1,330 tokens instead of the full schema |
 | `init --claude` | A Claude Code hook that shortens noisy command output (the raw output of a failure is kept in `.graphlume/tee`) and answers a whole-file read or an identifier grep from the index; `gain` adds up what it saved and `discover` what it missed. Not part of `init --all` |
 | `statusline install` | Claude Code's status line shows the prompt cache: how long it stays warm, its hit ratio and context used |
 
@@ -344,7 +344,7 @@ Fresh on your machine, shared across your team and CI.
 | `minimal` | 8 | `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `coverage`, `blindspots`, `changes`, `implementations` |
 | `full` | 55 | standard plus `trace`, `callees`, `diff` (the old name of `compress_diff`), `patch`, `preview_edit`, `owners`, `hotspots`, `deadcode`, `deprecated`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `dependency`, `licenses`, `vulns`, `sbom`, `events`, `upkeep`, `rundiff`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint`, `stacktrace` and more |
-| `compact` | 1 | a single front-door tool of about 980 tokens, which also routes `skeleton` and `handoff` |
+| `compact` | 1 | a single front-door tool of about 1,330 tokens, which also routes `skeleton` and `handoff` |
 
 
 > [!NOTE]

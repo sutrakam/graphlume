@@ -120,9 +120,15 @@ type minConfidenceArg struct {
 }
 
 // contextMinConfidenceArg is like minConfidenceArg for tools whose default
-// floor is medium rather than low (context, plan).
+// floor is medium rather than low (plan).
 type contextMinConfidenceArg struct {
 	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default medium. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives."`
+}
+
+// precisionMinConfidenceArg is context's floor, whose default is
+// precisionFloor: low relationships are left out unless asked for.
+type precisionMinConfidenceArg struct {
+	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to return: exact, high, medium or low. Default medium, so low relationships are left out; pass low to see them, or high for proven and strong ones only."`
 }
 
 // hubDegreeLimitArg carries the hub bound offered by the traversal-backed
@@ -190,14 +196,17 @@ func parseImpactFloor(raw string) (model.Confidence, error) {
 	return parseMinConfidence(raw)
 }
 
-// parseTaskContextMinConfidence decodes the confidence floor for context.
-//
-// When empty or omitted, it defaults to model.ConfidenceMedium (suppressing
-// ungrounded low-tier guesses). If a caller explicitly specifies "low", it still
-// allows model.ConfidenceLow.
-func parseTaskContextMinConfidence(raw string) (model.Confidence, error) {
+// precisionFloor is the confidence floor context and pack apply when the
+// caller names none: low relationships are left out unless asked for. It is
+// the sweep's best point (contextsweep_test.go): medium kept the recall of
+// low, while high lost a table reached only through a medium edge.
+const precisionFloor = model.ConfidenceMedium
+
+// parseContextMinConfidence is the floor of context and pack: precisionFloor by default,
+// exactly what the caller names otherwise.
+func parseContextMinConfidence(raw string) (model.Confidence, error) {
 	if strings.TrimSpace(raw) == "" {
-		return model.ConfidenceMedium, nil
+		return precisionFloor, nil
 	}
 	return parseMinConfidence(raw)
 }
@@ -458,7 +467,9 @@ func toolDescriptions() map[string]string {
 			"search and symbol when you are starting a change rather than looking up one " +
 			"known symbol. For a vague or plain-English task, pass 3-8 identifier names the code " +
 			"likely uses in expand. With no task it suggests up to 8 questions to start from, drawn from " +
-			"ambiguous references, central files, isolated symbols and loosely held communities.",
+			"ambiguous references, central files, isolated symbols and loosely held communities. Items name " +
+			"their file and line range and carry no source unless view is bodies, and relationships below medium " +
+			"confidence are left out unless min_confidence asks for them.",
 
 		"impact": "Before changing a symbol, find out what depends on it. Separates DIRECT " +
 			"callers (a proven call edge) from INDIRECT reach and from dispatch rows the runtime MAY " +
@@ -748,14 +759,15 @@ func toolDescriptions() map[string]string {
 
 		// The front door routes a chosen subset of the tools, not all of them:
 		// its schema is held to a measured budget (profilebudget_test.go), so
-		// the description says which tools are missing and where they are
-		// rather than listing the actions a second time (action's schema
-		// lists them).
-		"graphlume": "Compact front-door code intelligence interface: one schema routing a subset of the tools (see action). " +
-			"Others, such as changes, owners, and hotspots, need full (coverage and the reports need standard or full). Use action='context' for task-oriented " +
-			"context packing, 'explore' for single-turn symbol deep dives, 'search' for full-text code search, 'symbol' for definitions, " +
-			"'callers'/'callees'/'references' for graph traversal, 'impact'/'tests'/'plan' for blast-radius analysis, 'query' for SQL graph queries, " +
-			"'skeleton' for a file's signatures without bodies, and 'handoff' for a session handoff capsule from the working tree's diff.",
+		// the description says which tools are missing and where they are.
+		// It opens with the words an agent's tool search matches (who calls,
+		// what breaks, blast radius) and ends with one working call per action
+		// (frontdoor_examples.go), which is also where the action names are
+		// listed: the action argument's schema does not repeat them.
+		"graphlume": "Code intelligence: who calls it (callers), what it calls (callees), its definition (symbol), " +
+			"blast radius and what breaks if it changes (impact), tests that reach it (tests), full-text search, " +
+			"task context and SQL graph queries. Others, such as changes, owners, and hotspots, need full " +
+			"(coverage and the reports need standard or full). Examples (action args): " + frontdoorExampleList() + ".",
 	}
 }
 

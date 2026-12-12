@@ -597,12 +597,12 @@ func TestImpactFloorIsDocumentedAsItBehaves(t *testing.T) {
 }
 
 func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
-	got, err := parseTaskContextMinConfidence("")
+	got, err := parseContextMinConfidence("")
 	if err != nil {
-		t.Fatalf("parseTaskContextMinConfidence: %v", err)
+		t.Fatalf("parseContextMinConfidence: %v", err)
 	}
 	if got != model.ConfidenceMedium {
-		t.Fatalf("parseTaskContextMinConfidence(\"\") = %q, want %q", got, model.ConfidenceMedium)
+		t.Fatalf("parseContextMinConfidence(\"\") = %q, want %q", got, model.ConfidenceMedium)
 	}
 
 	sess := newGraphTestServer(t, seedMixedConfidence)

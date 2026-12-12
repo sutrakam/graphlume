@@ -174,7 +174,8 @@ func TestResponseCapDerivedFromMaxTokens(t *testing.T) {
 	if len(small.Items) == 0 {
 		t.Error("max_tokens 1000 answered with no rows: the pack's notes took the rows' budget")
 	}
-	size, big := ask(map[string]any{"task": task, "max_tokens": 64000})
+	// With source: line ranges alone never come near a 64,000-token cap.
+	size, big := ask(map[string]any{"task": task, "max_tokens": 64000, "view": "bodies"})
 	if got := rowsLen(big.Items); got > MaxBytesForTokens(64000) {
 		t.Errorf("max_tokens 64000 answered with %d bytes of rows, over %d", got, MaxBytesForTokens(64000))
 	}
@@ -182,9 +183,9 @@ func TestResponseCapDerivedFromMaxTokens(t *testing.T) {
 		t.Errorf("max_tokens 64000 answered with %d bytes, held to the %d of tools that take no budget",
 			size, DefaultLimits().MaxTotalBytes)
 	}
-	if _, def := ask(map[string]any{"task": task}); rowsLen(def.Items) > MaxBytesForTokens(8000) {
-		t.Errorf("the default budget answered with %d bytes of rows, over the %d its 8,000 tokens allow",
-			rowsLen(def.Items), MaxBytesForTokens(8000))
+	if _, def := ask(map[string]any{"task": task, "view": "bodies"}); rowsLen(def.Items) > MaxBytesForTokens(contextDefaultTokens) {
+		t.Errorf("the default budget answered with %d bytes of rows, over the %d its %d tokens allow",
+			rowsLen(def.Items), MaxBytesForTokens(contextDefaultTokens), contextDefaultTokens)
 	}
 }
 

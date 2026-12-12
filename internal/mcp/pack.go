@@ -25,7 +25,18 @@ type packArgs struct {
 	Files   []string
 	Symbols []string
 	Budget  int
+	// MinConfidence is the floor of the relationships listed, default high.
+	MinConfidence string
+	// View "bodies" adds each symbol's condensed source; by default a symbol
+	// gives its line range only.
+	View string
 }
+
+// packDefaultTokens is the budget pack fills when the caller names none. The
+// sweep in contextsweep_test.go kept it at the engine's 4000: the share of
+// sections that fit still rose at every step up to it (35% at 1000, 43% at
+// 3000, 56% at 4000), so no smaller budget came within two points.
+const packDefaultTokens = gctx.DefaultPackBudget
 
 const (
 	// packMaxCitedLines bounds one cited range, so "a.go:1-99999" cannot
@@ -111,11 +122,19 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 	budget := args.Budget
 	switch {
 	case budget == 0:
-		budget = gctx.DefaultPackBudget
+		budget = packDefaultTokens
 	case budget < gctx.MinPackBudget || budget > gctx.MaxPackBudget:
 		return failWith("invalid_argument",
 			fmt.Sprintf("Pass max_tokens between %d and %d, or omit it.", gctx.MinPackBudget, gctx.MaxPackBudget),
 			"max_tokens %d is out of range", budget)
+	}
+	floor, err := parseContextMinConfidence(args.MinConfidence)
+	if err != nil {
+		return failFrom(err, "%v", err)
+	}
+	bodies, err := contextBodies(args.View)
+	if err != nil {
+		return failWith("invalid_argument", "Pass view=bodies to get each symbol's source, or omit view.", "%v", err)
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -178,10 +197,16 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 		}
 		for _, sym := range hits {
 			files[sym.FilePath] = true
-			secs = append(secs, s.packRelations(ctx, runID, sym, header)...)
-			if body := s.packBody(ctx, runID, sym); body != "" {
-				secs = append(secs, gctx.PackSection{Part: gctx.PackPartBodies,
-					Label: fmt.Sprintf("%s (%s:%d-%d)", sym.Name, sym.FilePath, sym.StartLine, sym.EndLine), Body: body})
+			secs = append(secs, s.packRelations(ctx, runID, sym, header, floor)...)
+			label := fmt.Sprintf("%s (%s:%d-%d)", sym.Name, sym.FilePath, sym.StartLine, sym.EndLine)
+			switch {
+			case !bodies:
+				// The line range alone: the agent reads it when it needs it.
+				secs = append(secs, gctx.PackSection{Part: gctx.PackPartBodies, Label: label})
+			default:
+				if body := s.packBody(ctx, runID, sym); body != "" {
+					secs = append(secs, gctx.PackSection{Part: gctx.PackPartBodies, Label: label, Body: body})
+				}
 			}
 			if sec, ok := s.packNoteSection(ctx, runID, sym); ok {
 				secs = append(secs, sec)
@@ -221,6 +246,13 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 	for _, row := range plan.Rows {
 		resp.Notes = append(resp.Notes, fmt.Sprintf("%s: %d included, %d cut", row.Part, row.Included, row.Cut))
 	}
+	if !bodies {
+		resp.Notes = append(resp.Notes, "Symbols give their line range, not their source; pass view=bodies for the source.")
+	}
+	if floor != model.ConfidenceLow {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"Relationships below %s confidence are left out; pass min_confidence=low for all of them.", floor))
+	}
 	if plan.Cut > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"INCOMPLETE: %d section(s) were cut to fit %d estimated tokens; ask with a larger max_tokens or for the part itself.",
@@ -242,14 +274,14 @@ func numberedLines(text string, start, end int) string {
 // packRelations are the callers and callees of sym, one section per direction
 // and confidence tier so exact and high edges are paid for before medium ones.
 // Low confidence edges are never fetched.
-func (s *Server) packRelations(ctx context.Context, runID int64, sym registry.SymbolHit, header string) []gctx.PackSection {
+func (s *Server) packRelations(ctx context.Context, runID int64, sym registry.SymbolHit, header string, floor model.Confidence) []gctx.PackSection {
 	var out []gctx.PackSection
 	for _, dir := range []struct {
 		incoming bool
 		label    string
 	}{{true, "callers of "}, {false, "callees of "}} {
 		hits, _, err := s.deps.Registry.EdgePage(ctx, runID, sym.ID, dir.incoming, packEdgeLimit, 0,
-			registry.EdgeFilter{Kinds: []string{"CALLS"}, MinConfidence: model.ConfidenceMedium})
+			registry.EdgeFilter{Kinds: []string{"CALLS"}, MinConfidence: floor})
 		if err != nil {
 			out = append(out, gctx.PackSection{Part: gctx.PackPartRelations, Label: dir.label + sym.Name,
 				Header: "UNKNOWN: the relationships could not be read"})

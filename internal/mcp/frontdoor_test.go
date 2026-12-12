@@ -181,13 +181,12 @@ func TestFrontdoorRoutesSkeletonAndHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := listed.Tools[0]
-	schema, _ := json.Marshal(tool.InputSchema)
 	for _, action := range []string{"skeleton", "handoff"} {
 		if !strings.Contains(tool.Description, action) {
 			t.Errorf("the front door's description does not name %q:\n%s", action, tool.Description)
 		}
-		if !strings.Contains(string(schema), "'"+action+"'") {
-			t.Errorf("the action argument does not list %q:\n%s", action, schema)
+		if !strings.Contains(tool.Description, "; "+action+" ") {
+			t.Errorf("the description's examples do not show %q:\n%s", action, tool.Description)
 		}
 	}
 
@@ -219,8 +218,8 @@ func TestFrontdoorRoutesSkeletonAndHandoff(t *testing.T) {
 	}
 }
 
-// TestFrontdoorNamesEveryActionItRoutes: the action list is written in the
-// argument's schema, and the two refusals name the actions from one list. An
+// TestFrontdoorNamesEveryActionItRoutes: the description's examples show
+// every action, and the two refusals name the actions from one list. An
 // action routed but left out of that list is one an agent never learns of.
 func TestFrontdoorNamesEveryActionItRoutes(t *testing.T) {
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
@@ -228,12 +227,12 @@ func TestFrontdoorNamesEveryActionItRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema, _ := json.Marshal(listed.Tools[0].InputSchema)
+	desc := listed.Tools[0].Description
 	empty := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": ""}))
 	unknown := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "nope"}))
 	for _, action := range frontdoorActions {
-		if !strings.Contains(string(schema), "'"+action+"'") {
-			t.Errorf("the action argument does not list %q", action)
+		if !strings.Contains(desc, " "+action+" ") && !strings.Contains(desc, " "+action+";") {
+			t.Errorf("the description's examples do not show %q", action)
 		}
 		if !strings.Contains(empty, "'"+action+"'") || !strings.Contains(unknown, "'"+action+"'") {
 			t.Errorf("the refusals do not name %q:\n%s\n%s", action, empty, unknown)
