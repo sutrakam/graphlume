@@ -68,6 +68,7 @@ key. This page lists every page once, in five groups.
 | [Data flow](security/data-flow.md) | What data goes where, by activity, and what forbids the network paths |
 | [Helm chart](../deploy/helm/graphlume/README.md) | Running the team server on Kubernetes |
 | [Development](development.md) | Setting up, the test tiers, the correctness gates and the engineering rules |
+| [Package map](development/package-map.md) | Every Go package by layer, with what it owns (generated) |
 | [Git workflow](git-workflow.md) | Branches, commits, releases and migrations |
 | [Contributing](../.github/CONTRIBUTING.md) | How to propose a change |
 | [Brand kit](brand/README.md) | The logo and card artwork |

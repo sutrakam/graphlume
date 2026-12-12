@@ -2,12 +2,14 @@ package doccheck
 
 import (
 	"bytes"
+	"context"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/gitexec"
 )
 
 // VisibleFiles lists the files of the repository at root that belong to it:
@@ -18,8 +20,7 @@ import (
 // node_modules.
 func VisibleFiles(root string) []string {
 	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
-		cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-		cmd.Dir = root
+		cmd := gitexec.Command(context.Background(), root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 		if out, err := cmd.Output(); err == nil {
 			var files []string
 			for _, f := range bytes.Split(out, []byte{0}) {
