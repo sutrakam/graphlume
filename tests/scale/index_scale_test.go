@@ -277,7 +277,31 @@ func queriesOnIndexedTree(t *testing.T, root string, n int, load float64) {
 	}
 	requireWithin(t, "tool call impact", m, q, n)
 
-	// Re-indexing an unchanged tree must not redo the work.
-	m = measure(func() { graphlume(t, root, "index") })
-	requireWithin(t, "re-index, nothing changed", m, budget{fixed: 2 * time.Second, perUnit: 4 * time.Millisecond}.scaled(load), n)
+	// Re-indexing an unchanged tree must not redo the work. That is asserted
+	// on the work the run reports, not on its wall clock: on a quiet machine it
+	// takes about 0.25s, but it is the one step here that commits and syncs the
+	// index, and with other test suites writing to the same disk (load average
+	// near 30) it was measured at 5.1s against a load-scaled budget of 4.4s
+	// while reading queries on the same tree took 0.06-0.75s. The time is
+	// logged against the budget it used to be held to.
+	var reindex struct {
+		Examined  int `json:"files_examined"`
+		Added     int `json:"files_added"`
+		Modified  int `json:"files_modified"`
+		Deleted   int `json:"files_deleted"`
+		Unchanged int `json:"files_unchanged"`
+		Symbols   int `json:"symbols_written"`
+	}
+	m = measure(func() {
+		raw := graphlume(t, root, "--json", "index")
+		if err := json.Unmarshal([]byte(raw), &reindex); err != nil {
+			t.Fatalf("index --json: %v\n%s", err, raw)
+		}
+	})
+	if reindex.Added+reindex.Modified+reindex.Deleted != 0 || reindex.Symbols != 0 || reindex.Unchanged != reindex.Examined || reindex.Examined == 0 {
+		t.Errorf("re-indexing an unchanged tree redid work: %+v", reindex)
+	}
+	t.Logf("%-34s %10s  (logged; it was held to %s at %d units)  %d files unchanged",
+		"re-index, nothing changed", m.elapsed.Round(time.Microsecond),
+		budget{fixed: 2 * time.Second, perUnit: 4 * time.Millisecond}.scaled(load).at(n).Round(time.Millisecond), n, reindex.Unchanged)
 }
