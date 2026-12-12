@@ -333,19 +333,29 @@ type accessBinding struct {
 }
 
 func (r *Registry) markBindings(ctx context.Context, bindings []accessBinding) error {
+	return r.writeBindings(ctx, "bindings",
+		`UPDATE table_accesses SET bound_symbol_id = ?, binding = ? WHERE id = ?`, bindings)
+}
+
+// writeBindings records each staged row's outcome with update, a statement
+// taking (bound symbol id or NULL, "bound" or "unbound", row id), all in one
+// write transaction. what names the rows in an error.
+//
+// The table is in the statement, which each caller passes as a constant, so no
+// SQL identifier is ever built from a variable.
+func (r *Registry) writeBindings(ctx context.Context, what, update string, bindings []accessBinding) error {
 	if len(bindings) == 0 {
 		return nil
 	}
 	tx, err := r.db.BeginWrite(ctx)
 	if err != nil {
-		return fmt.Errorf("registry: mark bindings: begin: %w", err)
+		return fmt.Errorf("registry: mark %s: begin: %w", what, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	stmt, err := tx.PrepareContext(ctx,
-		`UPDATE table_accesses SET bound_symbol_id = ?, binding = ? WHERE id = ?`)
+	stmt, err := tx.PrepareContext(ctx, update)
 	if err != nil {
-		return fmt.Errorf("registry: mark bindings: prepare: %w", err)
+		return fmt.Errorf("registry: mark %s: prepare: %w", what, err)
 	}
 	defer func() { _ = stmt.Close() }()
 
@@ -357,7 +367,7 @@ func (r *Registry) markBindings(ctx context.Context, bindings []accessBinding) e
 			status = "bound"
 		}
 		if _, err := stmt.ExecContext(ctx, target, status, b.id); err != nil {
-			return fmt.Errorf("registry: mark binding %d: %w", b.id, err)
+			return fmt.Errorf("registry: mark %s, row %d: %w", what, b.id, err)
 		}
 	}
 	return tx.Commit()

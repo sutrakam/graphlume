@@ -196,34 +196,8 @@ func (r *Registry) symbolsByName(ctx context.Context, runID int64, kind model.En
 }
 
 func (r *Registry) markConfigBindings(ctx context.Context, bindings []accessBinding) error {
-	if len(bindings) == 0 {
-		return nil
-	}
-	tx, err := r.db.BeginWrite(ctx)
-	if err != nil {
-		return fmt.Errorf("registry: mark config bindings: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	stmt, err := tx.PrepareContext(ctx,
-		`UPDATE config_usages SET bound_symbol_id = ?, binding = ? WHERE id = ?`)
-	if err != nil {
-		return fmt.Errorf("registry: mark config bindings: prepare: %w", err)
-	}
-	defer func() { _ = stmt.Close() }()
-
-	for _, b := range bindings {
-		var target any
-		status := "unbound"
-		if b.boundTo > 0 {
-			target = b.boundTo
-			status = "bound"
-		}
-		if _, err := stmt.ExecContext(ctx, target, status, b.id); err != nil {
-			return fmt.Errorf("registry: mark config binding %d: %w", b.id, err)
-		}
-	}
-	return tx.Commit()
+	return r.writeBindings(ctx, "config bindings",
+		`UPDATE config_usages SET bound_symbol_id = ?, binding = ? WHERE id = ?`, bindings)
 }
 
 // ConfigKeyUsage is one configuration key and how it is used.
