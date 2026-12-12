@@ -243,7 +243,7 @@ downloaded, where it comes from and about how big it is, then asks:
 | C/C++: generate `compile_commands.json` | `[y/N]` | CMake: configures into `.graphlume/compdb` with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` and copies the file beside the code; make or SCons: runs the build under `bear` (installing `bear` with Homebrew first when missing). This runs the repository's own build scripts |
 
 `--all` ends its setup by turning on **semantic search** (see
-[`semantic`](#semantic-enable-semantic-disable-semantic-status)). Release builds
+[`semantic`](#semantic-enable-semantic-disable-semantic-status-semantic-embed)). Release builds
 carry the model, so this downloads nothing and asks nothing; `--no-semantic`
 leaves it off, and an earlier no at this step is kept. A build without the model
 (`go install`, a source build) has no default place to get it from: it uses a
@@ -294,7 +294,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 `files_unchanged` and `symbols_written`. Both carry `project`, `index_run`,
 `duration_ms`, `reclaimed_bytes` and `parse`.
 | `--indexers` | walk through the compiler indexers detected languages need, before indexing (implied by `--all`); says what each download is and asks first |
-| `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status) and embed the index, without asking (the flag is the consent); a build without the built-in model installs it from `--model-dir` or `GRAPHLUME_MODEL_MIRROR`, verified first, and fails if neither is given. On an existing repository this is `semantic enable` |
+| `--semantic` | turn on [semantic search](#semantic-enable-semantic-disable-semantic-status-semantic-embed) and embed the index, without asking (the flag is the consent); a build without the built-in model installs it from `--model-dir` or `GRAPHLUME_MODEL_MIRROR`, verified first, and fails if neither is given. On an existing repository this is `semantic enable` |
 | `--no-semantic` | with `--all`, do everything except the semantic search model |
 | `--hooks` | install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background after commits, merges, branch switches and the end of a rebase (implied by `--all`); hooks kept in the work tree (`core.hooksPath`, shared with the team) are left for `hooks install` |
 | `--no-hooks` | with `--all`, do everything except installing git hooks |
@@ -1301,7 +1301,7 @@ either kind. See [performance.md](performance.md#automatic-compaction).
 it is on, the model, how many of the eligible symbols have vectors, the bytes
 they take, and whether they are current with the index (`STALE` with the reason
 when they are not). `--json` carries it under `semantic`; [`semantic
-status`](#semantic-enable-semantic-disable-semantic-status) has the detail.
+status`](#semantic-enable-semantic-disable-semantic-status-semantic-embed) has the detail.
 
 Below `Relationships`, one `<Language> graph:` line per language with
 definitions says whether a compiler stands behind it: `Go graph:` for the
@@ -2034,7 +2034,7 @@ graphlume scip pull [--commit SHA] [--repo OWNER/NAME] [--lookback N] [--workflo
 ```
 
 `--attestation auto|required|off` checks the artifact's build-provenance
-attestation, as for [`index pull`](#index-export-index-pull) (default `auto`).
+attestation, as for [`index pull`](#index-export-index-pull-index-import) (default `auto`).
 `--from DIR` imports an artifact already downloaded and unpacked, with no
 network. The download is checked like `index pull`'s: only flat `.scip` and
 `.key` files, in pairs, within a 4 GiB cap. An index whose SHA-256 is not the one
@@ -2720,7 +2720,7 @@ code imports anyway (a transitive dependency used directly). It has no declared
 version, so it is always `could_not_compare`, shown as `NOT DECLARED in any
 manifest`.
 
-**`--fail-on`** follows [`blindspots --fail-on`](#missed). A dependency whose
+**`--fail-on`** follows [`blindspots --fail-on`](#blindspots). A dependency whose
 version could not be compared fails the gate exactly as an affected one does,
 `import_use_unknown` counts as imported, and an advisory file that could not be
 read fails every level. `--fail-on` without `--advisories` is an error: a gate

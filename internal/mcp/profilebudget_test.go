@@ -121,10 +121,10 @@ var profileCountDocs = []string{
 // count groups, since the prose forms put the number first.
 var profileCountRes = []*regexp.Regexp{
 	regexp.MustCompile("`(?P<p>minimal|standard|full)`(?: \\(default[^)]*\\))? \\| (?P<n>[0-9]+)"),
-	regexp.MustCompile("--profile (?P<p>standard|full) \\((?P<n>[0-9]+) tools"),
+	regexp.MustCompile(`--profile (?P<p>standard|full) \((?P<n>[0-9]+) tools`),
 	regexp.MustCompile("`(?P<p>minimal|standard|full)` \\((?P<n>[0-9]+) tools"),
 	regexp.MustCompile("(?:^|[^0-9,.])(?P<n>[0-9]+)(?: tools)?(?: by default)? \\(`(?P<p>minimal|standard|full)`"),
-	regexp.MustCompile("\\b(?P<p>minimal|standard|full) \\((?P<n>[0-9]+)[,)]"),
+	regexp.MustCompile(`\b(?P<p>minimal|standard|full) \((?P<n>[0-9]+)[,)]`),
 }
 
 // profileCountMatches returns (profile, count) for every match of re.
@@ -181,7 +181,7 @@ func TestProfileToolCountsInDocs(t *testing.T) {
 		for _, re := range profileCountRes {
 			for _, m := range profileCountMatches(re, text) {
 				n, _ := strconv.Atoi(m[1])
-				if n != base[m[0]] && !(m[0] == "full" && n == withEst) {
+				if n != base[m[0]] && (m[0] != "full" || n != withEst) {
 					t.Errorf("%s says the %s profile has %d tools; the server registers %d (%d with an estate)",
 						path, m[0], n, base[m[0]], withEst)
 				}

@@ -184,9 +184,7 @@ func agentCounts() (auto []string, manual []string) {
 			name = name[:i]
 		}
 		name = strings.TrimSuffix(name, " IDEs")
-		for _, p := range strings.Split(strings.ReplaceAll(name, " and ", ", "), ", ") {
-			manual = append(manual, p)
-		}
+		manual = append(manual, strings.Split(strings.ReplaceAll(name, " and ", ", "), ", ")...)
 	}
 	return auto, manual
 }
