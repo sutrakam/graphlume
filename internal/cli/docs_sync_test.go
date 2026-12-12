@@ -36,7 +36,7 @@ func TestGateWorkflowCanFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(wf)
+	text := unpinActions(string(wf))
 	if strings.Contains(text, "|| true") {
 		t.Error("gate workflow swallows failures with '|| true'")
 	}

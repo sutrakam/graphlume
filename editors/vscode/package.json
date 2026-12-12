@@ -42,7 +42,7 @@
     "context-engineering",
     "local-first",
     "developer-tools",
-    "antigravity"
+    "gemini-cli-extension"
   ],
   "main": "./out/src/extension.js",
   "extensionKind": [

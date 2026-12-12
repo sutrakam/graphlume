@@ -218,7 +218,7 @@ runs:
     - name: Upload Index Artifact
       id: upload-index
       if: inputs.upload-index == 'true'
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: graphlume-index-${{ github.sha }}
         path: ${{ runner.temp }}/graphlume-index-artifact
@@ -229,7 +229,7 @@ runs:
     - name: Attest Index Artifact
       if: inputs.upload-index == 'true' && inputs.attest != 'off' && steps.upload-index.outputs.artifact-digest != ''
       continue-on-error: true
-      uses: actions/attest@v4
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
       with:
         subject-name: graphlume-index-${{ github.sha }}.zip
         subject-digest: sha256:${{ steps.upload-index.outputs.artifact-digest }}
@@ -237,7 +237,7 @@ runs:
     - name: Upload Compiler Index Artifact
       id: upload-scip
       if: inputs.upload-scip == 'true' && hashFiles('.graphlume/scip/*.key') != ''
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: graphlume-scip-${{ github.sha }}
         path: |
@@ -251,7 +251,7 @@ runs:
     - name: Attest Compiler Index Artifact
       if: inputs.upload-scip == 'true' && inputs.attest != 'off' && steps.upload-scip.outputs.artifact-digest != ''
       continue-on-error: true
-      uses: actions/attest@v4
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
       with:
         subject-name: graphlume-scip-${{ github.sha }}.zip
         subject-digest: sha256:${{ steps.upload-scip.outputs.artifact-digest }}
@@ -338,7 +338,7 @@ runs:
     - name: Upload Evidence Artifact
       id: upload-evidence
       if: (inputs.upload-evidence == 'true' || inputs.cross-pr == 'true') && github.event_name == 'pull_request'
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: graphlume-evidence-${{ github.sha }}
         path: |

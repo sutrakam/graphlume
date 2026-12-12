@@ -152,7 +152,7 @@ disclosure, **D**enial of service, **E**levation of privilege.
 | T | Another pull request's evidence misleads the overlap note | `cross-pr` is off by default, reads only evidence JSON, never runs anything from another pull request, skipped for forks | `TestActionCrossPRIsOffByDefault`, `TestActionCrossPRScriptReadsOnlyEvidence` |
 | I | The comment leaks source | The comment is rendered from GraphLume's own JSON, with no network, model or service call | `action.yml` header |
 | E | The action installs a tampered GraphLume | The installer verifies the release signature when cosign or a signed-in `gh` is present; `verify-provenance: require` fails closed | `TestActionInstallsRequestedVersionAndSupportsWindows`; but see [open risks](#open-risks) |
-| E | A third-party action in the workflow is replaced | Partly: some actions are pinned by commit, many by tag | [Open risks](#open-risks) |
+| E | A third-party action in the workflow is replaced | Every third-party `uses:` is pinned to a full commit SHA with its tag as a comment; `TestWorkflowActionsArePinned` (internal/cli/actionpins_test.go) fails on an unpinned one | — |
 
 ### B7 Release pipeline
 
@@ -208,7 +208,6 @@ accepted today and listed so nobody has to find it.
 | Secret redaction is pattern-based | B1, B2 | A credential with no recognisable shape is not found | Exclude secret-bearing files |
 | Prompt-injection framing is mitigation | B1 | A capable model can still be steered by evidence text | Do not let an agent act on tool output without judgement |
 | A repository can commit agent hook settings | B5 | `.claude/settings.json` in a clone can register any hook; that is the agent client's trust prompt, not GraphLume's | Review a repository's agent settings before trusting it in your client |
-| Third-party actions pinned by tag | B6, B7 | In `.github/workflows/*.yml` and `action.yml`, 17 `uses:` lines are pinned by commit and about 84 by tag (count with `grep -rn 'uses:' .github action.yml`); no test enforces pinning | Pin by commit in your own workflows; `Dependabot` for actions is a repository setting, not code |
 | A release can ship without a signature | B7 | By design, so an outage at the signing service cannot hold back a fix. The installer's default `verify-provenance: auto` warns when neither cosign nor `gh` is available | Verify every download; use `verify-provenance: require` |
 | Dependency review is a checksum, not a review | B7 | `go.sum` and the checksum database, plus `govulncheck` | Read the SBOM; pin the version |
 
