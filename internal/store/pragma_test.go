@@ -3,9 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
+
+	"modernc.org/sqlite"
 )
 
 // TestForeignKeysOnEveryConnection guards against a data-integrity
@@ -226,5 +231,103 @@ func TestPragmasHardened(t *testing.T) {
 		if trusted != 0 || cellCheck != 1 {
 			t.Errorf("%s: trusted_schema=%d cell_size_check=%d, want 0 and 1", name, trusted, cellCheck)
 		}
+	}
+}
+
+// goodPragmas is the DSN query of a connection that passes wantFor(Options{}, wal).
+func goodPragmas(wal bool) string {
+	q := "_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&_pragma=trusted_schema(0)&_pragma=cell_size_check(1)"
+	if wal {
+		q += "&_pragma=journal_mode(WAL)"
+	}
+	return q
+}
+
+// A connection on which a DSN pragma did not take effect is refused when it
+// is created, so no query ever runs on it.
+func TestConnectionWithWrongPragmaIsRefused(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, query, pragma string
+		wal                 bool
+	}{
+		{"foreign_keys_off", "_pragma=busy_timeout(10000)&_pragma=trusted_schema(0)&_pragma=cell_size_check(1)", "foreign_keys", false},
+		{"busy_timeout_wrong", "_pragma=foreign_keys(1)&_pragma=busy_timeout(5)&_pragma=trusted_schema(0)&_pragma=cell_size_check(1)", "busy_timeout", false},
+		{"trusted_schema_on", "_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&_pragma=cell_size_check(1)", "trusted_schema", false},
+		{"not_wal", goodPragmas(false), "journal_mode", true},
+		{"good", goodPragmas(true), "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := sqlite.NewConnector("file:" + filepath.Join(t.TempDir(), "p.db") + "?" + tc.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db := sql.OpenDB(&checkedConnector{base: base, want: wantFor(Options{}, tc.wal)})
+			defer func() { _ = db.Close() }()
+			err = db.PingContext(ctx)
+			if tc.pragma == "" {
+				if err != nil {
+					t.Fatalf("a correctly configured connection was refused: %v", err)
+				}
+				return
+			}
+			var e *ErrPragmaNotApplied
+			if !errors.As(err, &e) || e.Pragma != tc.pragma {
+				t.Fatalf("err = %v, want ErrPragmaNotApplied for %s", err, tc.pragma)
+			}
+		})
+	}
+}
+
+// flipConnector hands out correctly configured connections first, then ones
+// with foreign keys off.
+type flipConnector struct {
+	good, bad driver.Connector
+	n         atomic.Int32
+	goodFirst int32
+}
+
+func (f *flipConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	if f.n.Add(1) <= f.goodFirst {
+		return f.good.Connect(ctx)
+	}
+	return f.bad.Connect(ctx)
+}
+
+func (f *flipConnector) Driver() driver.Driver { return f.good.Driver() }
+
+// A connection the pool opens after its first ones is checked too: the
+// check is not a sample taken at Open.
+func TestPragmaCheckedOnLaterConnections(t *testing.T) {
+	ctx := context.Background()
+	file := "file:" + filepath.Join(t.TempDir(), "p.db") + "?"
+	good, err := sqlite.NewConnector(file + goodPragmas(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad, err := sqlite.NewConnector(file + "_pragma=busy_timeout(10000)&_pragma=trusted_schema(0)&_pragma=cell_size_check(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sql.OpenDB(&checkedConnector{base: &flipConnector{good: good, bad: bad, goodFirst: 2}, want: wantFor(Options{}, false)})
+	defer func() { _ = db.Close() }()
+
+	var held []*sql.Conn
+	defer func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+	}()
+	for i := 0; i < 2; i++ {
+		c, err := db.Conn(ctx)
+		if err != nil {
+			t.Fatalf("connection %d: %v", i+1, err)
+		}
+		held = append(held, c)
+	}
+	_, err = db.Conn(ctx)
+	var e *ErrPragmaNotApplied
+	if !errors.As(err, &e) || e.Pragma != "foreign_keys" {
+		t.Fatalf("third connection: err = %v, want ErrPragmaNotApplied for foreign_keys", err)
 	}
 }
