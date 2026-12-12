@@ -26,17 +26,20 @@
 # the engine's whole pack at each case's max_tokens. Every expected name is
 # defined in that index and the scorer matches it when it is returned (the
 # impact/ prefix is found at 32000 tokens), so the misses were the engine's
-# ranking, not stale cases. After term rarity, whole-file term sets and name
-# coverage, the engine's whole pack finds 3 of the 6 names the first five
-# cases expect (impact/, Redact, FindTests). The first page, over all eleven
-# cases, finds 4 of 12 from 6000 tokens and none below: the right symbols are
-# now in the pack, but not yet near its top.
+# ranking, not stale cases.
+#
+# After term rarity, whole-file term sets, name coverage, leading comments in
+# the definition text index and fixture trees ranked below code, the context
+# tool's first page at its 1000-token default finds 4 of the 6 names the
+# first five cases expect (impact/ and DefaultMinConfidence, Redact,
+# FindTests), as does the engine's whole pack. RegistryDigest and
+# ResolutionStats are still missed.
 # They are kept as they are: they are the cases a retrieval change has to win.
 #
 # HELD OUT. The six cases after the first five were written before that
 # ranking change and kept out of its tuning: they measure whether it
-# generalises rather than fits. The engine's whole pack found 1/6 of them
-# before and 2/6 after.
+# generalises rather than fits. First page at 1000 tokens: 0/6 before,
+# 1/6 after; the engine's whole pack: 1/6 before, 2/6 after.
 
 - id: confidence-floor-on-impact
   task: stop the blast radius expanding through unreliable edges
