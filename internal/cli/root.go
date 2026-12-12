@@ -309,6 +309,7 @@ QUICK START:
 		newWhoCmd(g),
 		newImpactCmd(g),
 		newPRImpactCmd(g),
+		newOverlapCmd(g),
 		newAffectedCmd(g),
 		newInfraCmd(g),
 		newSystemCmd(g),

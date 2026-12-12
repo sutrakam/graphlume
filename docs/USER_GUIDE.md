@@ -968,12 +968,13 @@ jobs:
 | `fail-on` | `high` | Lowest severity that fails the check: `high`, `medium`, `low` or `none` |
 | `version` | `v1.1.0` | The GraphLume release to run |
 | `accuracy` | `auto` | `auto` imports compiler facts; `fast` uses heuristics only |
-| `comment-pr` | `true` | Post or update the sticky pull request comment. It is the only step that reads `github-token`, and it is skipped for a fork's pull request |
+| `comment-pr` | `true` | Post or update the sticky pull request comment. It is the only step that reads `github-token` (besides `cross-pr`, when that is on), and it is skipped for a fork's pull request |
 | `sarif-out` | `graphlume-out/graphlume.sarif` | Where the SARIF report is written |
 | `pr-report-out` | `graphlume-out/pr-report.md` | Where the Markdown report is written |
 | `upload-index` | `false` | Upload the index as `graphlume-index-<sha>` for `graphlume index pull`. Use it on `push` runs |
 | `upload-scip` | `false` | Upload the compiler indexes as `graphlume-scip-<sha>` for `graphlume scip pull`. Use it on `push` runs |
 | `upload-evidence` | `false` | On pull requests, write the [evidence files](CLI.md#evidence-files) of `verify` and `pr-impact`, upload them as `graphlume-evidence-<sha>` and link them in the report |
+| `cross-pr` | `false` | On pull requests, name the other open pull requests that change the same symbols or their direct callers and callees ([`overlap`](CLI.md#overlap), exact and high edges only) in the report. It uploads this pull request's evidence and reads what the newest 20 other open pull requests uploaded, within 2 minutes; the workflow adds `actions: read`. A failure skips the note with one line; it never fails the job. Skipped for a fork's pull request |
 
 **In any other CI,** run the same check with the CLI:
 

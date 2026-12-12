@@ -445,6 +445,7 @@ jobs:
 | `comment-pr` | `true` | Post or update the sticky pull request report |
 | `upload-index` | `false` | Upload the verified index as an artifact for `graphlume index pull` |
 | `upload-scip` | `false` | Upload the compiler indexes as an artifact for `graphlume scip pull` |
+| `cross-pr` | `false` | Name other open pull requests that change the same symbols or their direct callers and callees, in the report (needs `actions: read`) |
 
 </details>
 

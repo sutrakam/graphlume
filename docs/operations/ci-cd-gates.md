@@ -53,7 +53,7 @@ blast radius and the change checks, and writes
 `graphlume-out/graphlume.sarif`. `fetch-depth: 0` is required: the gate compares
 against the base branch and reads history. Its inputs (`fail-on`, `version`,
 `accuracy`, `comment-pr`, `sarif-out`, `pr-report-out`, `upload-index`, `upload-scip`,
-`upload-evidence`) are listed
+`upload-evidence`, `cross-pr`) are listed
 in the [user guide](../USER_GUIDE.md#13-gate-pull-requests-in-ci) and in
 [`action.yml`](../../action.yml).
 
@@ -102,6 +102,55 @@ rendered from the JSON files alone, deterministically: the same inputs give
 the same bytes. Every table is bounded and the whole comment is capped below
 GitHub's limit, and nothing in it comes from a network, a service or a model.
 
+### Overlapping pull requests (`cross-pr`, off by default)
+
+With `cross-pr: true`, the comment also names the other open pull requests
+that change the same symbols as this one, or their direct callers and callees
+(exact and high edges only), in one short section:
+
+```
+#### Overlapping pull requests
+
+- Overlaps with #123 (alice): ChargeCard changed in both
+- Overlaps with #130 (bob): changes Checkout, a caller of Refund
+```
+
+Each run writes and uploads its own `pr-impact` evidence; the action then
+lists the newest 20 other open pull requests, downloads the
+`graphlume-evidence-<sha>` artifact of each one's newest run, and compares the
+files with [`graphlume overlap`](../CLI.md#overlap). Pull requests without
+evidence are skipped, the search stops after 2 minutes, and only the JSON is
+read: nothing from another pull request is run. Any failure prints one notice
+and skips the section; the job does not fail. The step reads the token, so it
+is skipped for a fork's pull request, and it needs one more read permission:
+
+```yaml
+name: GraphLume
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+  actions: read # cross-pr reads other runs' evidence artifacts
+
+jobs:
+  change-safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: sutrakam/graphlume@v1
+        with:
+          cross-pr: true
+```
+
+Overlaps are found between pull requests whose runs both had `cross-pr` (or
+`upload-evidence`) on, so turn it on for the whole repository.
+
 ---
 
 ## 3. Security of the workflow
@@ -113,10 +162,13 @@ GitHub's limit, and nothing in it comes from a network, a service or a model.
   checked out. On `pull_request`, a fork's pull request gets a read-only token
   and no secrets.
 - **Least privilege.** Grant `contents: read`, `pull-requests: write` (the
-  comment) and `security-events: write` (SARIF), and nothing else.
+  comment) and `security-events: write` (SARIF), and nothing else; add
+  `actions: read` only when `cross-pr` is on.
 - **The token is used for the comment only.** The action reads `github-token`
   in one step, the one that posts or updates the sticky comment, and skips
-  that step for a fork's pull request. Every other step works on the
+  that step for a fork's pull request. With `cross-pr: true` a second step
+  reads it, read-only, to list open pull requests and download their evidence;
+  it is skipped for a fork's pull request too. Every other step works on the
   checkout and `graphlume-out/`.
 
 A test in the GraphLume repository

@@ -18,7 +18,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   runs and holds repository-relative paths only. Standard output and exit codes
   do not change. The Action's `upload-evidence` input (off by default) writes
   both files on pull requests, uploads them as `graphlume-evidence-<sha>` and
-  links them in the report.
+  links them in the report. Evidence files also list the `changed` symbols.
+- `graphlume overlap <this-evidence> [label=]<other-evidence>...` names the
+  other pull requests that change the same symbols as this one, or their
+  direct callers and callees (exact and high edges only), from evidence files
+  alone; `--json` prints `overlaps[]` (`other`, `kind`, `ours`, `theirs`,
+  `confidence`) and `skipped[]` with reasons. `report pr --overlap` adds a
+  short "Overlapping pull requests" section to the comment. The Action's
+  `cross-pr` input (off by default; needs `actions: read`) uploads each pull
+  request's evidence and compares it with what the newest 20 other open pull
+  requests uploaded, within 2 minutes, read-only; a failure skips the note and
+  never fails the job.
 
 ## [1.1.0] - 2026-12-07
 

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "schema": "graphlume.evidence/v1",
+  "command": "pr-impact",
+  "index": {
+    "commit": "abc"
+  },
+  "range": {
+    "base": "origin/main",
+    "head": "HEAD"
+  },
+  "changed": [
+    {
+      "symbol": "Other",
+      "fqn": "x.Other",
+      "file": "x/o.go",
+      "line": 1
+    }
+  ],
+  "confidence_floor": "medium",
+  "edge_count": 0,
+  "edges": []
+}

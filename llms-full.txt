@@ -2218,8 +2218,9 @@ Nothing was written. Run without --dry-run to apply.
 - Agents without detection are skipped; `--create` writes them anyway.
 
 **Useful flags:** `--dry-run`, `--list`, `--create` (write configs for agents
-not detected), `--rules` (add guidance to `AGENTS.md` and to any agent
-instruction file the project already has).
+not detected), `--rules` (add guidance to any agent instruction file the project
+already has), `--agents-md` (also create `AGENTS.md` or write the block into it;
+opt-in).
 
 ### `graphlume context`
 
@@ -3917,7 +3918,8 @@ the compiler; it never stops the onboarding.
 | `--client NAME` | register only the named clients (comma-separated or repeatable); implies `--agents`. An unknown name is refused with `invalid_argument`, naming the clients |
 | `--ide all` (deprecated) | the same as `--agents`, under the name people ask for: registers the MCP server in every supported client detected on this machine (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Zed, Cline and the rest `graphlume install --list` names). A client that is not installed gets nothing, and `--local` still writes only the project's own files. `all` is the only value; for named clients use `--client <name>` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
-| `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
+| `--rules` | inject agent guidance into the agent instruction files the project already has (`CLAUDE.md`, `.cursorrules`, ...); `AGENTS.md` only with `--agents-md` |
+| `--agents-md` | also create `AGENTS.md`, or write or update the GraphLume block in it; implies `--rules`. Opt-in: without it `AGENTS.md` is not created and a block already there is left as it is, and init prints one line saying so (`agents_md` under `--json`) when the file would have been written |
 | `--dry-run` | print every file init would write and every git hook it would install (with `--json`, one document with `"dry_run": true`), and write nothing: not the index, the agent configs, the guidance files nor the hooks |
 | `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
@@ -3967,7 +3969,8 @@ C# stays graded, not proven, until a compiler indexer runs for it. graphlume ind
 $ graphlume init --all
 Initialized GraphLume for "payfix2"
 Registered GraphLume MCP server in detected coding agents.
-✔ Agent guidance: created AGENTS.md; added to CLAUDE.md
+✔ Agent guidance: added to CLAUDE.md
+ℹ AGENTS.md skipped: the GraphLume block there is opt-in; pass --agents-md to write it
 
 Indexing codebase files...
 Indexed payfix2
@@ -3980,7 +3983,8 @@ Indexed payfix2
 
 **Answers:** set this project up in one step. It initializes `.graphlume/`,
 registers the MCP server with the coding agents it detects (idempotently),
-writes the agent guidance into `AGENTS.md`, `CLAUDE.md` and `.cursorrules`, and
+writes the agent guidance into the instruction files the project already has
+(`CLAUDE.md`, `.cursorrules`, ...; `AGENTS.md` only with `--agents-md`), and
 indexes and resolves the project so it is queryable at once.
 
 | Flag | Effect |
@@ -3996,6 +4000,7 @@ indexes and resolves the project so it is queryable at once.
 | `-y`, `--yes` | accepted so scripts can pass the same flag to every command; `setup` never prompts |
 | `--no-index` | skip the first index and resolve |
 | `--no-rules` | do not write the guidance files |
+| `--agents-md` | also create `AGENTS.md`, or write or update the GraphLume block in it. Opt-in: without it `AGENTS.md` is not created and a block already there is left as it is; setup prints one line saying so (`agents_md` under `--json`) when the file would have been written. Refused with `--no-rules` |
 | `--dry-run` | show what would change, change nothing |
 
 ### `index`
@@ -7552,6 +7557,7 @@ is `docs/reference/schemas/evidence.schema.json`.
 | `index.commit` | the commit the index was built from (empty for an index built outside git); every `file:line` below is read at this commit |
 | `index.proof_source` | where pulled compiler proof came from (a CI run or a snapshot); absent when the proof was computed on this machine |
 | `range` | the revisions compared, as named on the command line (`verify`: the base and `working tree`) |
+| `changed` | the changed symbols the answer started from (symbol, qualified name, `file`, `line`): for `pr-impact` every changed symbol the diff mapped, for `verify` the changed definitions its walks started from; [`overlap`](#overlap) compares it across pull requests |
 | `confidence_floor` | the lowest tier an edge needed to be used |
 | `edges[]` | `kind`, `confidence` (the tier), `from` and `to` (symbol, qualified name, `file`, `line` of each definition), `site` (the `file` and `line` that record the edge, such as the call), and `provenance` |
 | `edges[].provenance` | `source` (`compiler` for proof, otherwise the producer), `detail` (the compiler indexer or the resolver's rule) and, when a compiler upgraded the edge, the `prior_confidence` and `prior_source` it had before |
@@ -7567,7 +7573,40 @@ Edges are sorted by their `from`, `to`, kind and site; paths are relative to
 the repository (a path the index holds outside it is written as
 `(outside repository)`), and nothing is read from a file body beyond the names
 the answer already shows. The Action writes and uploads both files when its
-`upload-evidence` input is `true`.
+`upload-evidence` input is `true`, and the `pr-impact` file when `cross-pr` is
+`true`.
+
+### `overlap`
+
+**Answers:** which other pull requests change the same symbols as this one, or
+their direct callers and callees? It compares this pull request's
+[evidence file](#evidence-files) (`pr-impact --evidence`) with the evidence
+files of others and names where they meet: a symbol both change
+(`same_symbol`), a symbol the other changes that directly calls one this one
+changes (`changes_caller`), or one that a symbol this one changes calls
+directly (`changes_callee`). Only `exact` and `high` edges count, read from
+either file. It has no flags of its own: the first argument is this pull
+request's file, and each further argument is another's, as `label=path` (the
+label names it in the output; with no `=`, the path is the label).
+
+```
+graphlume pr-impact --base origin/main --evidence mine.json
+graphlume overlap mine.json '#123 (alice)=pr123.json' '#130 (bob)=pr130.json'
+graphlume --json overlap mine.json pr123.json
+```
+
+The text form prints one line per other pull request, such as `Overlaps with
+#123 (alice): ChargeCard changed in both; changes Checkout, a caller of
+Refund`, and nothing when nothing overlaps. A file another schema, another
+command (`verify`) or an older GraphLume wrote (no `changed` list) is skipped
+with its reason on standard error; this pull request's own file must be
+readable, or the command fails. `--json` prints `this`, `compared` (the other
+files read), `overlaps[]` (`other`, `kind`, `ours` and `theirs` as symbol,
+`fqn`, `file`, `line`, and `confidence`, the tier of the joining edge, absent
+for `same_symbol`) and `skipped[]` (`other`, `reason`). It reads only the
+files: no index, git or network. `report pr --overlap` puts the result in the
+pull-request comment, and the Action's `cross-pr` input runs it over the
+evidence other open pull requests uploaded.
 
 ### `affected`
 
@@ -7657,6 +7696,7 @@ the same checks. A range that changes no file has risk level `none`.
 | `--hotspots FILE` | output of `graphlume --json hotspots` |
 | `--verdict FILE` | output of `graphlume --json pr-impact`; its verdict leads the comment, and it is an input on its own |
 | `--compat FILE` | output of `graphlume --json compat`; a `BREAKING` or `RISKY` result turns a saved `APPROVE` verdict into `REVIEW` |
+| `--overlap FILE` | output of `graphlume --json overlap`; adds an "Overlapping pull requests" section, one line per other pull request with at most three overlaps (and a count of the rest); nothing when nothing overlaps |
 | `--arch FILE` | output of `graphlume --json arch` |
 | `--blindspots FILE` | output of `graphlume --json blindspots` |
 | `--max-rows N` | rows per table before the rest are counted (default 20) |
@@ -9231,10 +9271,11 @@ each config file.
 | `--list` | list every supported agent, whether it is detected, its config file, and the manual step for agents set up by hand |
 | `--create` | also write configs for agents that are not detected |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, ...) |
-| `--rules` | add guidance to `AGENTS.md` (created if missing) and to agent instruction files that already exist (default true) |
+| `--rules` | add guidance to agent instruction files that already exist, and to `AGENTS.md` with `--agents-md` (default true) |
+| `--agents-md` | also create `AGENTS.md`, or write or update the GraphLume block in it. Opt-in: without it `AGENTS.md` is not created and a block already there is left as it is. Refused with `--no-rules` or `--no-agents-md` |
 | `--no-rules` | skip creating or updating `AGENTS.md` and instruction files |
 | `--client CLIENT` | restrict configuration to specific clients (repeatable, e.g. `--client claude-code`; `--only` is a deprecated alias, and `--client` wins if both are given). A name that matches no supported client is refused with `invalid_argument`, naming the clients, rather than filtering out every agent |
-| `--no-agents-md` | skip creating or updating `AGENTS.md` when `--rules` is specified |
+| `--no-agents-md` (deprecated) | no effect: `AGENTS.md` is skipped unless `--agents-md` is given |
 
 Covers 30 agents automatically, including Claude Code, Codex CLI, Copilot CLI,
 Gemini CLI, Cursor, VS Code, Windsurf, Antigravity, Zed, Goose and Kiro. A file

@@ -3916,6 +3916,7 @@ is `docs/reference/schemas/evidence.schema.json`.
 | `index.commit` | the commit the index was built from (empty for an index built outside git); every `file:line` below is read at this commit |
 | `index.proof_source` | where pulled compiler proof came from (a CI run or a snapshot); absent when the proof was computed on this machine |
 | `range` | the revisions compared, as named on the command line (`verify`: the base and `working tree`) |
+| `changed` | the changed symbols the answer started from (symbol, qualified name, `file`, `line`): for `pr-impact` every changed symbol the diff mapped, for `verify` the changed definitions its walks started from; [`overlap`](#overlap) compares it across pull requests |
 | `confidence_floor` | the lowest tier an edge needed to be used |
 | `edges[]` | `kind`, `confidence` (the tier), `from` and `to` (symbol, qualified name, `file`, `line` of each definition), `site` (the `file` and `line` that record the edge, such as the call), and `provenance` |
 | `edges[].provenance` | `source` (`compiler` for proof, otherwise the producer), `detail` (the compiler indexer or the resolver's rule) and, when a compiler upgraded the edge, the `prior_confidence` and `prior_source` it had before |
@@ -3931,7 +3932,40 @@ Edges are sorted by their `from`, `to`, kind and site; paths are relative to
 the repository (a path the index holds outside it is written as
 `(outside repository)`), and nothing is read from a file body beyond the names
 the answer already shows. The Action writes and uploads both files when its
-`upload-evidence` input is `true`.
+`upload-evidence` input is `true`, and the `pr-impact` file when `cross-pr` is
+`true`.
+
+### `overlap`
+
+**Answers:** which other pull requests change the same symbols as this one, or
+their direct callers and callees? It compares this pull request's
+[evidence file](#evidence-files) (`pr-impact --evidence`) with the evidence
+files of others and names where they meet: a symbol both change
+(`same_symbol`), a symbol the other changes that directly calls one this one
+changes (`changes_caller`), or one that a symbol this one changes calls
+directly (`changes_callee`). Only `exact` and `high` edges count, read from
+either file. It has no flags of its own: the first argument is this pull
+request's file, and each further argument is another's, as `label=path` (the
+label names it in the output; with no `=`, the path is the label).
+
+```
+graphlume pr-impact --base origin/main --evidence mine.json
+graphlume overlap mine.json '#123 (alice)=pr123.json' '#130 (bob)=pr130.json'
+graphlume --json overlap mine.json pr123.json
+```
+
+The text form prints one line per other pull request, such as `Overlaps with
+#123 (alice): ChargeCard changed in both; changes Checkout, a caller of
+Refund`, and nothing when nothing overlaps. A file another schema, another
+command (`verify`) or an older GraphLume wrote (no `changed` list) is skipped
+with its reason on standard error; this pull request's own file must be
+readable, or the command fails. `--json` prints `this`, `compared` (the other
+files read), `overlaps[]` (`other`, `kind`, `ours` and `theirs` as symbol,
+`fqn`, `file`, `line`, and `confidence`, the tier of the joining edge, absent
+for `same_symbol`) and `skipped[]` (`other`, `reason`). It reads only the
+files: no index, git or network. `report pr --overlap` puts the result in the
+pull-request comment, and the Action's `cross-pr` input runs it over the
+evidence other open pull requests uploaded.
 
 ### `affected`
 
@@ -4021,6 +4055,7 @@ the same checks. A range that changes no file has risk level `none`.
 | `--hotspots FILE` | output of `graphlume --json hotspots` |
 | `--verdict FILE` | output of `graphlume --json pr-impact`; its verdict leads the comment, and it is an input on its own |
 | `--compat FILE` | output of `graphlume --json compat`; a `BREAKING` or `RISKY` result turns a saved `APPROVE` verdict into `REVIEW` |
+| `--overlap FILE` | output of `graphlume --json overlap`; adds an "Overlapping pull requests" section, one line per other pull request with at most three overlaps (and a count of the rest); nothing when nothing overlaps |
 | `--arch FILE` | output of `graphlume --json arch` |
 | `--blindspots FILE` | output of `graphlume --json blindspots` |
 | `--max-rows N` | rows per table before the rest are counted (default 20) |
