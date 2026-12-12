@@ -24,3 +24,5 @@ sample.R	77	method	enqueue
 sample.R	83	method	check
 sample.R	87	class	Counter
 sample.R	89	method	increment
+uses.R	3	function	center
+uses.R	7	function	scaled

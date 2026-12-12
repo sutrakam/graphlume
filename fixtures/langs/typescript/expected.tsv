@@ -37,3 +37,5 @@ module.ts	47	method	read
 module.ts	51	class	Account
 module.ts	52	method	balance
 module.ts	53	method	balance
+uses.ts	3	function	load
+uses.ts	7	function	parse
