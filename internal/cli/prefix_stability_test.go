@@ -33,24 +33,33 @@ func listing(t *testing.T, srv *devmcp.Server) string {
 // repository holds, and whether or not it has an index yet.
 func TestToolListDoesNotDependOnTheIndex(t *testing.T) {
 	isolateHome(t)
+	// One project of each kind, indexed once and opened under every profile:
+	// opening a server changes nothing its tool list is read from.
+	roots := map[string]string{}
+	for _, kind := range []string{"go", "python", "no index"} {
+		root := isolate(t)
+		file, body := "main.go", "package main\n\nfunc main() {}\n"
+		if kind == "python" {
+			file, body = "app.py", "def handler():\n    return 1\n"
+		}
+		if err := os.WriteFile(filepath.Join(root, file), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if kind != "no index" {
+			for _, args := range [][]string{{"init"}, {"index"}} {
+				if out, err := run(t, root, args...); err != nil {
+					t.Fatalf("%v: %v\n%s", args, err, out)
+				}
+			}
+		}
+		roots[kind] = root
+	}
 	for _, p := range []config.MCPProfile{config.MCPCompact, config.MCPMinimal, config.MCPStandard, config.MCPFull} {
 		var want string
 		for _, kind := range []string{"go", "python", "no index"} {
-			root := isolate(t)
-			file, body := "main.go", "package main\n\nfunc main() {}\n"
-			if kind == "python" {
-				file, body = "app.py", "def handler():\n    return 1\n"
-			}
-			if err := os.WriteFile(filepath.Join(root, file), []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			root := roots[kind]
 			open := openPendingAgentServer
 			if kind != "no index" {
-				for _, args := range [][]string{{"init"}, {"index"}} {
-					if out, err := run(t, root, args...); err != nil {
-						t.Fatalf("%v: %v\n%s", args, err, out)
-					}
-				}
 				open = openAgentServer
 			}
 			g := &Global{Project: root, Quiet: true}
