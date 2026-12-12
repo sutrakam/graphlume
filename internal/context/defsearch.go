@@ -19,7 +19,7 @@ import (
 // definition in a matching file also carried the file's evidence alike, so a
 // long file's 300 functions could not be told apart.
 //
-// The registry keeps each function's and method's own text (defs_fts), and
+// The registry keeps each function's and method's own text, and each definition's doc comment (defs_fts), and
 // this searches it. A definition's evidence lifts the unit that owns it: a
 // method's class, a free function itself.
 

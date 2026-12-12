@@ -44,7 +44,11 @@ import (
 // languages, so every file is re-read once. The per-language bumps below for
 // generic arguments (java 2, c_sharp 1, typescript 2, tsx 1) are covered by
 // this one too.
-const Shared = "7"
+//
+// 8: the definition text index holds each definition's doc comment beside its
+// name, and a row for each documented type, constant and variable. That
+// changes stored rows in every language, so every file is re-read once.
+const Shared = "8"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
