@@ -22,6 +22,7 @@ type setupOptions struct {
 	noRules     bool
 	hooks       bool
 	skills      bool
+	subagent    bool
 	local       bool
 	profile     string
 	onlyClients []string
@@ -56,6 +57,8 @@ func newSetupCmd(g *Global) *cobra.Command {
 	_ = cmd.Flags().MarkDeprecated("hooks", "use --session-hook")
 	cmd.Flags().BoolVar(&opts.skills, "skills", false,
 		"also install the GraphLume agent skills (explore, impact, refactor, debug, pr-review) into .claude/skills, .cursor/rules and .factory/skills")
+	cmd.Flags().BoolVar(&opts.subagent, "subagent", false,
+		"also install the read-only graphlume-explorer subagent into .claude/agents (an existing file is kept)")
 	cmd.Flags().BoolVar(&opts.local, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&opts.local, "project-scope", false, "alias for --local")
 	addProfileFlag(cmd, &opts.profile, string(config.DefaultProfile))
@@ -211,6 +214,16 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		skillsDid = d
 	}
 
+	var subagentPath string
+	var subagentWrote bool
+	if opts.subagent {
+		p, w, err := installSubagent(cfg.RepoRoot, opts.dryRun)
+		if err != nil {
+			failures = append(failures, "install subagent: "+err.Error())
+		}
+		subagentPath, subagentWrote = p, w
+	}
+
 	// Under --json the index and resolve steps write their own JSON documents;
 	// they are kept and nested in setup's one document instead of printed.
 	var idxJSON, resJSON bytes.Buffer
@@ -341,6 +354,9 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 
 	if opts.skills {
 		printSkillsInstall(out, skillsDid, opts.dryRun)
+	}
+	if opts.subagent {
+		printSubagentInstall(out, subagentPath, subagentWrote, opts.dryRun)
 	}
 
 	if failed != nil {

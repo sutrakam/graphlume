@@ -73,6 +73,12 @@ Code expands to the project you have open:
 The plugin does **not** ship the `graphlume` binary. Build or install it first
 and make sure it is on `PATH`.
 
+The plugin also ships `graphlume-explorer`, a read-only subagent (tools: `Read`
+and the GraphLume tool) that answers callers, impact and test questions and
+returns paths, line ranges and confidence tiers instead of file bodies. Without
+the plugin, `graphlume setup --subagent` installs it into `.claude/agents/`; see
+`packaging/claude-plugin/README.md`.
+
 ### Any other MCP client
 
 GraphLume speaks MCP over stdio, and over Streamable HTTP with
