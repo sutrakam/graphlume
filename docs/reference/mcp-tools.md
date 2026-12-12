@@ -1362,6 +1362,7 @@ The first line under `SYSTEM METADATA` is the summary. It is written to be safe 
 | `UNVERIFIED` | Some rows are probably bound to the wrong definition: the index records a call made on something that cannot reach it, such as a Go function called through a value | Read how each row's call is written; discard the ones made on a value, an instance or an expression |
 | `INCOMPLETE` | The rows are sound and the list is known to be short: rows were cut, references spelled like the symbol were left unbound, its name occurs where no call is recorded, the confidence floor left callers out, or supertype references did not become subtypes | Use the rows, conclude nothing from what is absent, read on with `offset` |
 | `AMBIGUOUS` | The name matched several definitions and nothing was analysed | Pass `path` and `line` from one of the listed rows |
+| `AMBIGUOUS` (on one overload) | Calls of the name were bound to the first of several overloads by choice, because their argument types did not decide it; any of them may reach another overload | Read the call sites the answer counts before relying on the list |
 
 A first line with none of these words has no known problem. It is still a lower bound: static analysis does not see reflection, dependency injection or code in other repositories.
 

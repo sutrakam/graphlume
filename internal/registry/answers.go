@@ -633,6 +633,30 @@ func (r *Registry) BoundSites(ctx context.Context, runID, symbolID int64, limit 
 	return out, rows.Err()
 }
 
+// OverloadMarker is the text the resolver puts in an edge's detail when it
+// bound a call to one of several overloads by choice, because the call site
+// did not say which (infer.overloadedReason; a test there keeps the two equal,
+// since this package cannot import that one).
+const OverloadMarker = ", overloaded: "
+
+// OverloadChoices counts the call edges bound by that choice to a definition
+// sharing fqn: an overload of the one asked about, or that one. Any of them
+// may be a call of the other overloads, so an answer about one overload is
+// ambiguous while the count is above zero.
+func (r *Registry) OverloadChoices(ctx context.Context, runID int64, fqn string) (int64, error) {
+	var n int64
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		  FROM symbols s
+		  JOIN edges_v e ON e.dst_id = s.id AND e.index_run_id = ?
+		 WHERE s.index_run_id = ? AND s.fqn = ?
+		   AND e.kind = 'CALLS' AND instr(COALESCE(e.detail, ''), ?) > 0`,
+		runID, runID, fqn, OverloadMarker).Scan(&n); err != nil {
+		return 0, fmt.Errorf("registry: overload choices for %q: %w", fqn, err)
+	}
+	return n, nil
+}
+
 // checkedArgs are the placeholders of settleByGoTypes' first query: the
 // symbol, then the run and the type check's detail for each of its three tests.
 func checkedArgs(symbolID, runID int64) []any {

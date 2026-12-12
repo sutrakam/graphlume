@@ -254,6 +254,15 @@ type CallTraits struct {
 	// external. Deliberately short: the names every program in the language
 	// can use without declaring anything, not a model of a standard library.
 	Builtins []string
+
+	// LibraryTypes maps a library namespace to type names it exports that a
+	// project also commonly declares (`Path`, `File`, `Task`). A file that
+	// imports the namespace by name (`using System.IO;`) has that library
+	// type in scope, so a call on the name binds to the repository's one type
+	// of that name only as a lead: see libraryTypeInScope. Only the namespaces
+	// whose types are called by their bare name, and only types with members
+	// that are called on the type itself.
+	LibraryTypes map[string][]string
 }
 
 // ruleTiers are the confidence tiers of the rules whose precision is a fact
@@ -466,6 +475,27 @@ var (
 		"Activator", "Environment", "GC", "Nullable", "Tuple", "Task", "Interlocked",
 		"string", "int", "long", "double", "decimal", "bool", "char", "object", "byte", "float",
 	}
+	// csharpLibraryTypes are the types of the base class library whose static
+	// members are called on the bare type name after a `using`, and whose
+	// names a project declares too. Measured by audit check 3: `Path.Combine`
+	// under `using System.IO;` was bound at high to a project's own `Path`
+	// in a namespace the file never imported.
+	csharpLibraryTypes = map[string][]string{
+		"System": {"Console", "Math", "Convert", "Environment", "Guid", "DateTime", "TimeSpan",
+			"Activator", "Random", "Uri", "Array", "String", "BitConverter", "Buffer", "GC",
+			"Version", "Lazy", "Tuple", "Enum", "TimeZoneInfo", "Nullable", "AppDomain"},
+		"System.IO": {"Path", "File", "Directory", "FileInfo", "DirectoryInfo", "Stream",
+			"StreamReader", "StreamWriter", "MemoryStream", "FileStream", "TextReader", "TextWriter"},
+		"System.Collections.Generic":     {"List", "Dictionary", "HashSet", "Queue", "Stack", "Comparer", "EqualityComparer"},
+		"System.Linq":                    {"Enumerable", "Queryable"},
+		"System.Text":                    {"StringBuilder", "Encoding"},
+		"System.Text.RegularExpressions": {"Regex"},
+		"System.Text.Json":               {"JsonSerializer"},
+		"System.Threading":               {"Thread", "Interlocked", "Monitor", "Timer", "Volatile"},
+		"System.Threading.Tasks":         {"Task", "Parallel", "ValueTask"},
+		"System.Net.Http":                {"HttpClient"},
+		"System.Diagnostics":             {"Debug", "Trace", "Process", "Stopwatch", "Debugger"},
+	}
 	swiftBuiltins = []string{
 		"String", "Int", "Double", "Float", "Bool", "Array", "Dictionary", "Set", "Character",
 		"Optional", "Result", "Date", "Data", "URL", "UUID", "Error", "Substring", "Range",
@@ -515,7 +545,7 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"astro":      {TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"rust":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, CallConstructs: true, OpenTypes: true, TypesAreCapitalised: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "core", "alloc"}, Builtins: rustBuiltins},
 	"ruby":       {Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, DynamicSelf: true, OpenTypes: true, TypesAreCapitalised: true, Builtins: rubyBuiltins},
-	"c_sharp":    {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceLow, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, ExternalRoots: []string{"System", "Microsoft"}, Builtins: csharpBuiltins},
+	"c_sharp":    {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceLow, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, ExternalRoots: []string{"System", "Microsoft"}, Builtins: csharpBuiltins, LibraryTypes: csharpLibraryTypes},
 	"cpp":        {PreprocessedVariants: true, Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, Neighbour: model.ConfidenceLow}, CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, ScopeNamesModule: true, ExternalRoots: []string{"std"}},
 	// C reads a neighbour the include did not name at low, as C++ does: a `static`
 	// function of another file is not linkable, and a same-directory definition is

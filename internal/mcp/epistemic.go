@@ -4,6 +4,9 @@ import (
 	stdctx "context"
 	"fmt"
 	"sort"
+
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Epistemic states of an impact or context answer.
@@ -59,6 +62,36 @@ func (s *Server) setEpistemic(ctx stdctx.Context, r *Response, runID int64, name
 				"%d call(s) of %s match more than one overload and are not attributed to any", g.Ambiguous, n))
 		}
 	}
+}
+
+// overloadChoice marks an answer about one overload when calls of the name
+// were bound to one of its overloads by choice (registry.OverloadChoices): the
+// first line says AMBIGUOUS, and the answer is a lower bound, since any of
+// those calls may reach another overload than the one it is listed under. A
+// failed read marks nothing.
+func (s *Server) overloadChoice(ctx stdctx.Context, r *Response, runID int64, target registry.SymbolCandidate) {
+	if s.deps.Registry == nil || target.FQN == "" || !callableKind(target.Kind) {
+		return
+	}
+	n, err := s.deps.Registry.OverloadChoices(ctx, runID, target.FQN)
+	if err != nil || n == 0 {
+		return
+	}
+	r.ambiguousClause = fmt.Sprintf("%d call(s) of %s match more than one of its overloads and were bound to "+
+		"the first declaration by choice; which overload each one reaches is not known", n, target.Name)
+	r.Epistemic = epistemicLowerBound
+	r.Causes = append(r.Causes, fmt.Sprintf("%d call(s) of %s were bound to one overload by choice, not by the "+
+		"argument types", n, target.Name))
+}
+
+// callableKind reports whether a definition of this kind is used by calling
+// it, which is what the epistemic claim counts.
+func callableKind(kind string) bool {
+	switch model.EntityKind(kind) {
+	case model.KindFunction, model.KindMethod, model.KindTest:
+		return true
+	}
+	return false
 }
 
 // reconcileEpistemic keeps the epistemic claim no stronger than the coverage
