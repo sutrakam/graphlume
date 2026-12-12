@@ -1081,14 +1081,14 @@ func TestTraceFileShowsTheEmbeddingPass(t *testing.T) {
 	t.Fatalf("no embedding phase in the trace: %s", b)
 }
 
-// TestInitAllLeavesTheIndexCurrent: init writes AGENTS.md (and the agent
+// TestInitAllLeavesTheIndexCurrent: init --agents-md writes AGENTS.md (and the agent
 // configs of any agent found) after its index pass, and indexes them too, so the next index has nothing to do
 // (release checklist D4: `--quiet index` after init prints one line).
 func TestInitAllLeavesTheIndexCurrent(t *testing.T) {
 	f := newSemFixture(t, false)
 	root := f.project()
-	if out, errOut, err := runHook(t, root, strings.NewReader(""), "init", "--all", "--yes", "--local"); err != nil {
-		t.Fatalf("init --all --yes: %v\n%s%s", err, out, errOut)
+	if out, errOut, err := runHook(t, root, strings.NewReader(""), "init", "--all", "--agents-md", "--yes", "--local"); err != nil {
+		t.Fatalf("init --all --agents-md --yes: %v\n%s%s", err, out, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(root, "AGENTS.md")); err != nil {
 		t.Fatalf("init did not write AGENTS.md: %v", err)

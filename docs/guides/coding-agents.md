@@ -149,7 +149,7 @@ An MCP server alone does not make an agent use it; the agent also needs to know
 
 | File | When it is written |
 |---|---|
-| `AGENTS.md` | Always; created if missing. Read by Codex, Copilot, Cursor, Amp, Jules, Factory, Kilo, OpenCode, Zed, Warp, Devin and others. |
+| `AGENTS.md` | Only with `--agents-md` (opt-in); then created if missing. Without it, an existing block is left as it is. Read by Codex, Copilot, Cursor, Amp, Jules, Factory, Kilo, OpenCode, Zed, Warp, Devin and others. |
 | `CLAUDE.md`, `GEMINI.md`, `QWEN.md`, `CODEBUDDY.md`, `WARP.md` | Updated only if the file already exists |
 | `.cursorrules`, `.windsurfrules`, `.clinerules`, `.roorules`, `.github/copilot-instructions.md` | Updated only if the file already exists |
 | `CONVENTIONS.md` | For Aider: created when `aider` is installed, otherwise updated if it exists. Holds CLI commands, not MCP tools. |

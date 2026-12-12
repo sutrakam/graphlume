@@ -24,7 +24,7 @@ func TestInitWizardBasic(t *testing.T) {
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
-	cmd.SetArgs([]string{"--rules"})
+	cmd.SetArgs([]string{"--rules", "--agents-md"})
 
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("graphlume init failed: %v\nstderr: %s", err, errOut.String())
@@ -79,14 +79,14 @@ func TestInitWizardFlags(t *testing.T) {
 		t.Errorf("running init twice must succeed and keep the index, got %v", err)
 	}
 
-	// Re-running with --force and --all should succeed and create AGENTS.md
+	// --all does not create AGENTS.md: the block there is opt-in.
 	cmd3 := newInitCmd(g)
 	cmd3.SetArgs([]string{"--force", "--all"})
 	if err := cmd3.Execute(); err != nil {
 		t.Errorf("expected init --force --all to succeed, got %v", err)
 	}
-	if _, err := os.Stat(agentsMD); err != nil {
-		t.Errorf("expected AGENTS.md to exist with --all, got err: %v", err)
+	if _, err := os.Stat(agentsMD); err == nil {
+		t.Errorf("init --all created AGENTS.md without --agents-md")
 	}
 }
 

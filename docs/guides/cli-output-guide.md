@@ -2165,8 +2165,9 @@ Nothing was written. Run without --dry-run to apply.
 - Agents without detection are skipped; `--create` writes them anyway.
 
 **Useful flags:** `--dry-run`, `--list`, `--create` (write configs for agents
-not detected), `--rules` (add guidance to `AGENTS.md` and to any agent
-instruction file the project already has).
+not detected), `--rules` (add guidance to any agent instruction file the project
+already has), `--agents-md` (also create `AGENTS.md` or write the block into it;
+opt-in).
 
 ### `graphlume context`
 

@@ -168,7 +168,7 @@ func TestBriefAgentsMDCompliance(t *testing.T) {
 	}
 
 	// init --rules refreshes the guidance and keeps the brief.
-	if err := injectAgentGuidanceTo(io.Discard, root, false, false); err != nil {
+	if err := injectAgentGuidanceTo(io.Discard, root, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := readText(t, filepath.Join(root, "AGENTS.md")); got != content {

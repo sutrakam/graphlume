@@ -277,7 +277,8 @@ the compiler; it never stops the onboarding.
 | `--client NAME` | register only the named clients (comma-separated or repeatable); implies `--agents`. An unknown name is refused with `invalid_argument`, naming the clients |
 | `--ide all` (deprecated) | the same as `--agents`, under the name people ask for: registers the MCP server in every supported client detected on this machine (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI, Windsurf, Zed, Cline and the rest `graphlume install --list` names). A client that is not installed gets nothing, and `--local` still writes only the project's own files. `all` is the only value; for named clients use `--client <name>` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
-| `--rules` | inject agent guidance into `AGENTS.md` and `.cursorrules` |
+| `--rules` | inject agent guidance into the agent instruction files the project already has (`CLAUDE.md`, `.cursorrules`, ...); `AGENTS.md` only with `--agents-md` |
+| `--agents-md` | also create `AGENTS.md`, or write or update the GraphLume block in it; implies `--rules`. Opt-in: without it `AGENTS.md` is not created and a block already there is left as it is, and init prints one line saying so (`agents_md` under `--json`) when the file would have been written |
 | `--dry-run` | print every file init would write and every git hook it would install (with `--json`, one document with `"dry_run": true`), and write nothing: not the index, the agent configs, the guidance files nor the hooks |
 | `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
@@ -327,7 +328,8 @@ C# stays graded, not proven, until a compiler indexer runs for it. graphlume ind
 $ graphlume init --all
 Initialized GraphLume for "payfix2"
 Registered GraphLume MCP server in detected coding agents.
-✔ Agent guidance: created AGENTS.md; added to CLAUDE.md
+✔ Agent guidance: added to CLAUDE.md
+ℹ AGENTS.md skipped: the GraphLume block there is opt-in; pass --agents-md to write it
 
 Indexing codebase files...
 Indexed payfix2
@@ -340,7 +342,8 @@ Indexed payfix2
 
 **Answers:** set this project up in one step. It initializes `.graphlume/`,
 registers the MCP server with the coding agents it detects (idempotently),
-writes the agent guidance into `AGENTS.md`, `CLAUDE.md` and `.cursorrules`, and
+writes the agent guidance into the instruction files the project already has
+(`CLAUDE.md`, `.cursorrules`, ...; `AGENTS.md` only with `--agents-md`), and
 indexes and resolves the project so it is queryable at once.
 
 | Flag | Effect |
@@ -356,6 +359,7 @@ indexes and resolves the project so it is queryable at once.
 | `-y`, `--yes` | accepted so scripts can pass the same flag to every command; `setup` never prompts |
 | `--no-index` | skip the first index and resolve |
 | `--no-rules` | do not write the guidance files |
+| `--agents-md` | also create `AGENTS.md`, or write or update the GraphLume block in it. Opt-in: without it `AGENTS.md` is not created and a block already there is left as it is; setup prints one line saying so (`agents_md` under `--json`) when the file would have been written. Refused with `--no-rules` |
 | `--dry-run` | show what would change, change nothing |
 
 ### `index`
@@ -5591,10 +5595,11 @@ each config file.
 | `--list` | list every supported agent, whether it is detected, its config file, and the manual step for agents set up by hand |
 | `--create` | also write configs for agents that are not detected |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, ...) |
-| `--rules` | add guidance to `AGENTS.md` (created if missing) and to agent instruction files that already exist (default true) |
+| `--rules` | add guidance to agent instruction files that already exist, and to `AGENTS.md` with `--agents-md` (default true) |
+| `--agents-md` | also create `AGENTS.md`, or write or update the GraphLume block in it. Opt-in: without it `AGENTS.md` is not created and a block already there is left as it is. Refused with `--no-rules` or `--no-agents-md` |
 | `--no-rules` | skip creating or updating `AGENTS.md` and instruction files |
 | `--client CLIENT` | restrict configuration to specific clients (repeatable, e.g. `--client claude-code`; `--only` is a deprecated alias, and `--client` wins if both are given). A name that matches no supported client is refused with `invalid_argument`, naming the clients, rather than filtering out every agent |
-| `--no-agents-md` | skip creating or updating `AGENTS.md` when `--rules` is specified |
+| `--no-agents-md` (deprecated) | no effect: `AGENTS.md` is skipped unless `--agents-md` is given |
 
 Covers 30 agents automatically, including Claude Code, Codex CLI, Copilot CLI,
 Gemini CLI, Cursor, VS Code, Windsurf, Antigravity, Zed, Goose and Kiro. A file

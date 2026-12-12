@@ -18,6 +18,7 @@ type initPlan struct {
 	index        bool
 	agents       bool
 	rules        bool
+	agentsMD     bool
 	hooks        bool
 	claude       bool
 	hookMode     string
@@ -72,7 +73,7 @@ func runInitDryRun(out io.Writer, jsonOut bool, p initPlan) error {
 
 	var guidance strings.Builder
 	if p.rules {
-		_ = injectAgentGuidanceTo(&guidance, p.root, true, false)
+		_ = injectAgentGuidanceTo(&guidance, p.root, true, p.agentsMD)
 	}
 
 	var hooks []string

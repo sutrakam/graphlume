@@ -334,7 +334,7 @@ func TestRulesUpdateExistingAgentFilesAndWriteCLIGuidanceForAider(t *testing.T) 
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	if err := injectAgentGuidance(cmd, root, false, false); err != nil {
+	if err := injectAgentGuidance(cmd, root, false, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md"} {

@@ -45,7 +45,7 @@ func TestGuidanceNeverWritesThroughASymlink(t *testing.T) {
 	putFile(t, filepath.Join(root, "GEMINI.md"), "# gemini\n")
 
 	var out bytes.Buffer
-	if err := injectAgentGuidanceTo(&out, root, false, false); err != nil {
+	if err := injectAgentGuidanceTo(&out, root, false, true); err != nil {
 		t.Fatalf("a refused file is not a failure: %v\n%s", err, out.String())
 	}
 	if got := readFileT(t, outside); got != "# victim\n" {
@@ -91,7 +91,7 @@ func TestGuidanceLeavesAHardLinkedFileAlone(t *testing.T) {
 	before, _ := os.Stat(inside)
 
 	var out bytes.Buffer
-	if err := injectAgentGuidanceTo(&out, root, false, true); err != nil {
+	if err := injectAgentGuidanceTo(&out, root, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFileT(t, outside); got != "shared rules\n" {
@@ -115,7 +115,7 @@ func TestAReadOnlyInstructionFileIsSkippedNotFatal(t *testing.T) {
 	putFile(t, filepath.Join(root, "GEMINI.md"), "# gemini\n")
 
 	var out bytes.Buffer
-	if err := injectAgentGuidanceTo(&out, root, false, true); err != nil {
+	if err := injectAgentGuidanceTo(&out, root, false, false); err != nil {
 		t.Fatalf("a read-only file is a skip: %v\n%s", err, out.String())
 	}
 	if got := readFileT(t, ro); got != "# mine\n" {
@@ -158,7 +158,7 @@ func TestAnOversizedInstructionFileIsNotAppendedTo(t *testing.T) {
 	putFile(t, filepath.Join(root, "CLAUDE.md"), big)
 
 	var out bytes.Buffer
-	if err := injectAgentGuidanceTo(&out, root, false, true); err != nil {
+	if err := injectAgentGuidanceTo(&out, root, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFileT(t, filepath.Join(root, "CLAUDE.md")); got != big {

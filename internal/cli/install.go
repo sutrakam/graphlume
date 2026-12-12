@@ -96,11 +96,28 @@ anything else is a lead to check. An empty result means nothing was found, not
 that nothing exists. If the index is missing, run ` + "`graphlume index`" + ` then ` + "`graphlume resolve`" + `.
 ` + cliGuidanceClose + "\n"
 
-// injectAgentGuidance writes the guidance block into AGENTS.md (created when
-// missing, unless noAgentsMD is true) and into every agent-specific instruction file the repository
-// already has. Files that already carry the block are left alone.
-func injectAgentGuidance(cmd *cobra.Command, root string, dryRun, noAgentsMD bool) error {
-	return injectAgentGuidanceTo(cmd.OutOrStdout(), root, dryRun, noAgentsMD)
+// injectAgentGuidance writes the guidance block into every agent-specific
+// instruction file the repository already has and, only when agentsMD is true,
+// into AGENTS.md (created when missing). Files that already carry the block are
+// left alone.
+func injectAgentGuidance(cmd *cobra.Command, root string, dryRun, agentsMD bool) error {
+	return injectAgentGuidanceTo(cmd.OutOrStdout(), root, dryRun, agentsMD)
+}
+
+// agentsMDSkipped is the one line the guidance step prints when AGENTS.md
+// would have been created or changed but --agents-md was not given. An
+// always-on context file costs the agent tokens on every task, so the generic
+// block is opt-in.
+const agentsMDSkipped = "AGENTS.md skipped: the GraphLume block there is opt-in; pass --agents-md to write it"
+
+// agentsMDSkipNote is the skip line among the guidance step's lines, or "".
+func agentsMDSkipNote(lines string) string {
+	for _, l := range strings.Split(lines, "\n") {
+		if strings.HasSuffix(strings.TrimSpace(l), agentsMDSkipped) {
+			return agentsMDSkipped
+		}
+	}
+	return ""
 }
 
 // guidanceBlock and cliBlock are the two blocks GraphLume writes.
@@ -118,15 +135,24 @@ type guidanceTarget struct {
 
 // injectAgentGuidanceTo is injectAgentGuidance writing its per-file lines to
 // out, so `init` can say it in one line instead.
-func injectAgentGuidanceTo(out io.Writer, root string, dryRun, noAgentsMD bool) error {
+func injectAgentGuidanceTo(out io.Writer, root string, dryRun, agentsMD bool) error {
 	t, err := instrfile.OpenTree(root)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = t.Close() }()
-	if !noAgentsMD {
-		if err := ensureTarget(out, t, guidanceTarget{rel: guidanceCreate, block: guidanceBlock, create: true}, dryRun); err != nil {
+	agentsTarget := guidanceTarget{rel: guidanceCreate, block: guidanceBlock, create: true}
+	if agentsMD {
+		if err := ensureTarget(out, t, agentsTarget, dryRun); err != nil {
 			return err
+		}
+	} else {
+		// Without --agents-md AGENTS.md is neither created nor changed, and
+		// a block already there is left as it is. The skip is said only when
+		// the file would have been written.
+		var would strings.Builder
+		if err := ensureTarget(&would, t, agentsTarget, true); err == nil && guidanceChanges(would.String()) {
+			guidanceLine(out, "info", agentsMDSkipped)
 		}
 	}
 	for _, name := range guidanceUpdate {
@@ -543,6 +569,7 @@ func newInstallCmd(g *Global) *cobra.Command {
 		onlyClients []string
 		clientFlag  []string
 		noAgentsMD  bool
+		agentsMD    bool
 		noRules     bool
 		localOnly   bool
 	)
@@ -566,9 +593,10 @@ step and left untouched.
 
 Pass --only <name> to restrict configuration to specific clients (e.g. --only claude-code).
 
-Pass --rules to add guidance to AGENTS.md and to any agent instruction file the
-project already has (CLAUDE.md, GEMINI.md, .cursorrules, ...), so the agent asks
-GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
+Guidance goes into any agent instruction file the project already has
+(CLAUDE.md, GEMINI.md, .cursorrules, ...), so the agent asks GraphLume before it
+searches; --no-rules skips it. AGENTS.md is opt-in: pass --agents-md to create
+it or add the GraphLume block to it.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home, err := os.UserHomeDir()
 			if err != nil {
@@ -609,6 +637,9 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 				return nil
 			}
 
+			if agentsMD && (noRules || noAgentsMD) {
+				return fmt.Errorf("%w: --agents-md writes guidance into AGENTS.md and --no-rules/--no-agents-md skip it; pass one", errInvalidArgument)
+			}
 			onlyClients = pickClients(cmd, clientFlag, onlyClients, "only")
 			if err := checkOnlyClients(home, root, onlyClients); err != nil {
 				return err
@@ -620,7 +651,7 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 			}
 
 			if withRules && !noRules {
-				if err := injectAgentGuidance(cmd, root, dryRun, noAgentsMD); err != nil {
+				if err := injectAgentGuidance(cmd, root, dryRun, agentsMD); err != nil {
 					return err
 				}
 			}
@@ -642,15 +673,17 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "report what would be written without writing it")
 	cmd.Flags().BoolVar(&createAll, "create", false, "write every supported client's config, even where the client was not detected")
-	cmd.Flags().BoolVar(&withRules, "rules", true, "add agent guidance to AGENTS.md and to existing agent instruction files")
+	cmd.Flags().BoolVar(&withRules, "rules", true, "add agent guidance to existing agent instruction files (and to AGENTS.md with --agents-md)")
 	cmd.Flags().BoolVar(&noRules, "no-rules", false, "skip creating or updating AGENTS.md and instruction files")
+	cmd.Flags().BoolVar(&agentsMD, "agents-md", false, "also create AGENTS.md or write the GraphLume block into it (opt-in)")
 	cmd.Flags().BoolVar(&list, "list", false, "list every supported agent, whether it is detected, and manual steps for the rest")
 	cmd.Flags().BoolVar(&links, "links", false, "display 1-click install deep links for Cursor, VS Code, Windsurf and LM Studio")
 	addProfileFlag(cmd, &profileFlag, "")
 	cmd.Flags().StringSliceVar(&clientFlag, "client", nil, "install only for specific clients (e.g. --client claude-code, --client cursor)")
 	cmd.Flags().StringSliceVar(&onlyClients, "only", nil, "deprecated alias for --client")
 	_ = cmd.Flags().MarkDeprecated("only", "use --client")
-	cmd.Flags().BoolVar(&noAgentsMD, "no-agents-md", false, "skip creating or updating AGENTS.md when --rules is specified")
+	cmd.Flags().BoolVar(&noAgentsMD, "no-agents-md", false, "deprecated: AGENTS.md is skipped unless --agents-md is given")
+	_ = cmd.Flags().MarkDeprecated("no-agents-md", "AGENTS.md is skipped unless --agents-md is given")
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
 	return cmd

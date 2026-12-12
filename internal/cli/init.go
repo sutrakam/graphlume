@@ -30,6 +30,7 @@ func newInitCmd(g *Global) *cobra.Command {
 		withIndex    bool
 		withAgents   bool
 		withRules    bool
+		agentsMD     bool
 		withIndexers bool
 		withSemantic bool
 		withClaude   bool
@@ -57,7 +58,8 @@ func newInitCmd(g *Global) *cobra.Command {
 2. Auto-registers GraphLume in detected coding agents (when --agents, --ide all or --all is
    passed). Only clients installed on this machine are written, and --local keeps it to the
    project's own files.
-3. Injects agent guidance into AGENTS.md (when --rules or --all is passed).
+3. Injects agent guidance into the agent instruction files the project already has
+   (when --rules or --all is passed); AGENTS.md only with --agents-md, which implies --rules.
 4. Walks you through the compiler indexers the detected languages need, before indexing (when
    --indexers or --all is passed, and at a terminal before --index). Compilers prove most
    relationships; without one a language's answers are graded, not proven. For each language
@@ -135,6 +137,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				return fmt.Errorf("%w: --ide %q: the only value is all (every supported client detected on this machine, as --agents); "+
 					"for named clients, use --client <name>", errInvalidArgument, ide)
 			}
+			if agentsMD {
+				withRules = true
+			}
 			wizard := withAll
 			if withAll {
 				withIndex = true
@@ -170,7 +175,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 			if dryRun {
 				return runInitDryRun(cmd.OutOrStdout(), g.JSON, initPlan{
-					root: cfg.RepoRoot, force: force, index: withIndex, agents: withAgents, rules: withRules,
+					root: cfg.RepoRoot, force: force, index: withIndex, agents: withAgents, rules: withRules, agentsMD: agentsMD,
 					hooks: withHooks, claude: withClaude, hookMode: hookMode, indexers: withIndexers,
 					semantic: withSemantic || (wizard && !noSemantic), profile: profileFlag,
 					localOnly: localOnly, clients: clientFlag, auditLogPath: filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"),
@@ -573,7 +578,7 @@ func newInitCmd(g *Global) *cobra.Command {
 
 			if withRules {
 				var said strings.Builder
-				if err := injectAgentGuidanceTo(&said, cfg.RepoRoot, false, false); err != nil {
+				if err := injectAgentGuidanceTo(&said, cfg.RepoRoot, false, agentsMD); err != nil {
 					g.Log().Warn("inject agent guidance", "error", err)
 					if doc != nil {
 						doc["rules"] = "failed: " + err.Error()
@@ -582,8 +587,15 @@ func newInitCmd(g *Global) *cobra.Command {
 					if line := guidanceSummary(said.String()); line != "" {
 						ui.Success("%s", line)
 					}
+					note := agentsMDSkipNote(said.String())
+					if note != "" {
+						noteLine(out, "Note: ", note)
+					}
 					if doc != nil {
 						doc["rules"] = guidanceSummary(said.String())
+						if note != "" {
+							doc["agents_md"] = note
+						}
 					}
 				}
 			} else if doc != nil {
@@ -694,7 +706,8 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().StringSliceVar(&clientFlag, "client", nil, "register the MCP server only in the named clients (e.g. --client cursor,claude-code); implies --agents")
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
 	_ = cmd.Flags().MarkDeprecated("ide", "use --agents, or --client <name>")
-	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
+	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into existing agent instruction files (CLAUDE.md, .cursorrules, ...)")
+	cmd.Flags().BoolVar(&agentsMD, "agents-md", false, "also create AGENTS.md or write the GraphLume block into it (opt-in; implies --rules)")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
 	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search and embed the index, without asking (the flag is the consent); a build without the built-in model takes it from --model-dir or GRAPHLUME_MODEL_MIRROR, verified first (on an existing repository, run \"graphlume semantic enable\" instead)")
 	cmd.Flags().BoolVar(&withHooks, "hooks", false, "install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background (implied by --all)")
