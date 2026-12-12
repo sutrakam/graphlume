@@ -4,34 +4,32 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 )
 
-// supersededDocs maps each superseded page to the page that replaced it. The
-// old path stays as a one-line pointer so existing links still land somewhere
-// useful; the content lives only in the successor.
+// supersededDocs are pages that were merged into a successor and deleted. A
+// page left at the old path would be a second copy that drifts, and every link
+// to it is a link to a stale answer, so the paths stay empty.
 var supersededDocs = map[string]string{
-	"docs/operations/troubleshooting.md": "docs/troubleshooting.md",
-	"docs/concepts/architecture.md":      "docs/DESIGN_AND_ARCHITECTURE.md",
-	"docs/operations/performance.md":     "docs/performance.md",
+	"docs/operations/troubleshooting.md":        "docs/troubleshooting.md",
+	"docs/operations/performance.md":            "docs/performance.md",
+	"docs/concepts/architecture.md":             "docs/architecture.md",
+	"docs/concepts/why-not-vector-rag.md":       "docs/WHY_NOT_VECTOR_RAG.md",
+	"docs/DESIGN_AND_ARCHITECTURE.md":           "docs/architecture.md",
+	"docs/architecture-and-implementation.md":   "docs/architecture.md",
+	"docs/GUIDE.md":                             "docs/USER_GUIDE.md",
+	"docs/user-manual.md":                       "docs/USER_GUIDE.md",
+	"docs/getting-started/quickstart.md":        "docs/USER_GUIDE.md",
+	"docs/getting-started/agent-integration.md": "docs/agent-integration.md",
+	"docs/reference/accuracy-and-benchmarks.md": "docs/accuracy.md",
 }
 
-// TestNoSupersededDocs fails while a superseded page carries its own content
-// again: a pointer is under 5 lines and links to the successor, which exists.
+// TestNoSupersededDocs fails while a superseded page exists again, and while
+// the page that replaced it is missing.
 func TestNoSupersededDocs(t *testing.T) {
 	for old, successor := range supersededDocs {
-		body := repoFile(t, old)
-		lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
-		if len(lines) >= 5 {
-			t.Errorf("%s has %d lines; a superseded page must be a pointer under 5 lines", old, len(lines))
-		}
-		rel, err := filepath.Rel(filepath.Dir(filepath.FromSlash(old)), filepath.FromSlash(successor))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(body, "("+filepath.ToSlash(rel)+")") {
-			t.Errorf("%s does not link to its successor as (%s)", old, filepath.ToSlash(rel))
+		if _, err := os.Stat(filepath.Join("..", "..", filepath.FromSlash(old))); err == nil {
+			t.Errorf("%s exists again; its content lives in %s", old, successor)
 		}
 		if _, err := os.Stat(filepath.Join("..", "..", filepath.FromSlash(successor))); err != nil {
 			t.Errorf("successor %s of %s is missing: %v", successor, old, err)
