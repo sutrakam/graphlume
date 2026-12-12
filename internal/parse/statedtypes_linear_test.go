@@ -118,19 +118,37 @@ func TestStatedTypesSameResults(t *testing.T) {
 	}
 }
 
-// TestStatedTypesLinear: a 2 MiB method with 200k distinct receivers. Reading
-// one regexp per receiver over the whole method is quadratic; one pass per scope
-// keeps applyStatedTypes well under a second.
+// TestStatedTypesLinear: one method with n distinct receivers, all under
+// statedReceiverCap. Reading one regexp per receiver over the whole method is
+// quadratic in n; one pass per scope is linear. The test compares two sizes on
+// the same machine at the same moment instead of holding one size to a wall-clock
+// bound, which a loaded machine missed (1.06 s against 1 s with a load average
+// near 40) while the code was linear: eight times the receivers costs about
+// eight times as long when linear and sixty-four times when quadratic.
 func TestStatedTypesLinear(t *testing.T) {
-	if testing.Short() {
-		t.Skip("parses a 2 MiB file")
+	const small, large = 1_000, 8_000
+	if large > statedReceiverCap {
+		t.Fatalf("the large size (%d) must stay under statedReceiverCap (%d), or the cap hides the growth", large, statedReceiverCap)
 	}
-	if raceEnabled {
-		t.Skip("wall-clock sensitive: under the race detector the 2 MiB parse runs past the parse allowance and the 1s bound means nothing; CI runs this test without -race")
+	tSmall := statedTypesTime(t, small)
+	tLarge := statedTypesTime(t, large)
+	ratio := float64(tLarge) / float64(max(tSmall, time.Microsecond))
+	t.Logf("applyStatedTypes: %d receivers %v, %d receivers %v, ratio %.1f", small, tSmall, large, tLarge, ratio)
+	// Linear is 8; quadratic is 64. 24 leaves room for noise either way.
+	if ratio > 24 {
+		t.Errorf("applyStatedTypes over %d receivers took %.1fx as long as over %d (%v against %v): want about %dx, as a linear pass gives",
+			large, ratio, small, tLarge, tSmall, large/small)
 	}
+}
+
+// statedTypesTime parses one method with n distinct receivers and returns the
+// fastest of several applyStatedTypes runs over it, each on fresh shapes: the
+// minimum is the run the rest of the machine disturbed least.
+func statedTypesTime(t *testing.T, n int) time.Duration {
+	t.Helper()
 	var b strings.Builder
 	b.WriteString("def big(seed : Money)\n")
-	for i := 0; b.Len() < 2<<20 && i < 200_000; i++ {
+	for i := 0; i < n; i++ {
 		fmt.Fprintf(&b, "v%d.f\n", i)
 	}
 	b.WriteString("end\n")
@@ -145,24 +163,28 @@ func TestStatedTypesLinear(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tags: %v", err)
 	}
-	shapes := by.analyzeShapes(tree, src, tags)
-	if shapes == nil {
-		t.Fatalf("no shapes for the fixture (%d tags)", len(tags))
-	}
-	receivers := 0
-	for _, s := range shapes.calls {
-		if s.receiver != "" {
-			receivers++
+	best := time.Duration(-1)
+	for run := 0; run < 7; run++ {
+		shapes := by.analyzeShapes(tree, src, tags)
+		if shapes == nil {
+			t.Fatalf("no shapes for the fixture (%d tags)", len(tags))
+		}
+		receivers := 0
+		for _, s := range shapes.calls {
+			if s.receiver != "" {
+				receivers++
+			}
+		}
+		if receivers < n {
+			t.Fatalf("fixture has %d receivers, want %d", receivers, n)
+		}
+		start := time.Now()
+		by.applyStatedTypes(context.Background(), tree, src, tags, shapes)
+		if d := time.Since(start); best < 0 || d < best {
+			best = d
 		}
 	}
-	if receivers < 100_000 {
-		t.Fatalf("fixture has %d receivers, want a large method", receivers)
-	}
-	start := time.Now()
-	by.applyStatedTypes(context.Background(), tree, src, tags, shapes)
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("applyStatedTypes over %d receivers took %v, want under 1s", receivers, d)
-	}
+	return best
 }
 
 // statedTypeGolden is the output of the per-identifier implementation on the fixtures above.
@@ -288,5 +310,31 @@ func TestStatedDeclsHonoursContext(t *testing.T) {
 	}
 	if got := statedDecls(context.Background(), text, 0, statedTypes["crystal"].patterns); len(got["x"]) != 5_000 {
 		t.Errorf("statedDecls read %d declarations, want 5000", len(got["x"]))
+	}
+}
+
+// The innermost scope is found through nesting: a range after a nested scope
+// ends belongs to the scope around it, and a range outside every scope to none.
+func TestInnermostStatedScope(t *testing.T) {
+	// 0 [0,100) holds 1 [10,40) and 2 [50,60); 3 [120,130) stands alone.
+	scopes := []statedScope{
+		{start: 0, end: 100, parent: -1},
+		{start: 10, end: 40, parent: 0},
+		{start: 50, end: 60, parent: 0},
+		{start: 120, end: 130, parent: -1},
+	}
+	for _, c := range []struct {
+		start, end uint32
+		want       int
+	}{
+		{5, 6, 0}, {10, 12, 1}, {38, 40, 1}, {45, 47, 0}, {55, 57, 2}, {70, 72, 0},
+		{100, 102, -1}, {125, 126, 3}, {140, 141, -1}, {35, 45, 0},
+	} {
+		if got := innermostStatedScope(scopes, c.start, c.end); got != c.want {
+			t.Errorf("[%d,%d): scope %d, want %d", c.start, c.end, got, c.want)
+		}
+	}
+	if got := innermostStatedScope(nil, 1, 2); got != -1 {
+		t.Errorf("no scopes: %d, want -1", got)
 	}
 }

@@ -2,6 +2,7 @@ package parse
 
 import (
 	"context"
+	"sort"
 
 	ts "github.com/odvcencio/gotreesitter"
 
@@ -195,7 +196,10 @@ func statedDecls(ctx context.Context, text string, base int, patterns []statedPa
 // Each scope's text is read once, into identifier → declared types, however many
 // receivers it holds; the file's fields likewise. The context is checked every
 // statedCtxEvery tags and every statedCtxEvery searches of a scan, and at most statedReceiverCap receivers are read per file,
-// so a generated file of a million calls costs a bounded, linear pass.
+// so a generated file of a million calls costs a bounded, linear pass. A
+// receiver's scope comes from one walk of the tree (statedScopes), not from a
+// descent per receiver: a descent reads a node's children one by one, so in a
+// method of n statements n descents cost n².
 func (p *genericParser) applyStatedTypes(ctx context.Context, tree *ts.Tree, src []byte, tags []ts.Tag, facts *shapeFacts) {
 	rule, ok := statedTypes[p.entry.Name]
 	if !ok || tree == nil || facts == nil {
@@ -203,6 +207,8 @@ func (p *genericParser) applyStatedTypes(ctx context.Context, tree *ts.Tree, src
 	}
 	defer recoverPanic()
 	root := tree.RootNode()
+	var scopes []statedScope
+	scopesRead := false
 
 	scopeDecls := map[uint32]map[string][]statedDecl{}
 	var fileDecls map[string][]statedDecl
@@ -223,13 +229,15 @@ func (p *genericParser) applyStatedTypes(ctx context.Context, tree *ts.Tree, src
 		if receivers++; receivers > statedReceiverCap {
 			return
 		}
-		n := root.NamedDescendantForByteRange(at, tag.NameRange.EndByte)
-		var scope *ts.Node
-		for a := n; a != nil; a = a.Parent() {
-			if rule.scopes[a.Type(p.lang)] {
-				scope = a
-				break
+		if !scopesRead {
+			if scopes, ok = p.statedScopes(ctx, root, rule.scopes); !ok {
+				return
 			}
+			scopesRead = true
+		}
+		var scope *ts.Node
+		if j := innermostStatedScope(scopes, at, tag.NameRange.EndByte); j >= 0 {
+			scope = scopes[j].node
 		}
 		found := map[string]struct{}{}
 		if scope != nil {
@@ -269,4 +277,56 @@ func (p *genericParser) applyStatedTypes(ctx context.Context, tree *ts.Tree, src
 			facts.calls[at] = callShape{kind: model.ReceiverType, receiver: typ}
 		}
 	}
+}
+
+// statedScope is one scope node of a statedTypeRule, with the index of the
+// innermost scope that encloses it (-1 for none).
+type statedScope struct {
+	node       *ts.Node
+	start, end uint32
+	parent     int
+}
+
+// statedScopes lists the nodes whose type is in scopes, in source order, each
+// with its enclosing scope, in one walk of the tree. It reports false when ctx
+// ended during the walk.
+func (p *genericParser) statedScopes(ctx context.Context, root *ts.Node, scopes map[string]bool) ([]statedScope, bool) {
+	type item struct {
+		n      *ts.Node
+		parent int
+	}
+	var out []statedScope
+	stack := []item{{root, -1}}
+	for visited := 1; len(stack) > 0; visited++ {
+		if visited%statedCtxEvery == 0 && ctx.Err() != nil {
+			return nil, false
+		}
+		it := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		parent := it.parent
+		if scopes[it.n.Type(p.lang)] {
+			out = append(out, statedScope{node: it.n, start: it.n.StartByte(), end: it.n.EndByte(), parent: it.parent})
+			parent = len(out) - 1
+		}
+		// Children go on in reverse so they come off in source order.
+		for i := it.n.ChildCount() - 1; i >= 0; i-- {
+			if c := it.n.Child(i); c != nil {
+				stack = append(stack, item{c, parent})
+			}
+		}
+	}
+	return out, true
+}
+
+// innermostStatedScope is the index of the smallest scope holding [start,
+// end), or -1.
+// Tree nodes nest or are disjoint, so every scope holding the range encloses
+// the last scope that starts at or before it: the answer is on that scope's
+// chain of parents.
+func innermostStatedScope(scopes []statedScope, start, end uint32) int {
+	i := sort.Search(len(scopes), func(i int) bool { return scopes[i].start > start }) - 1
+	for i >= 0 && scopes[i].end < end {
+		i = scopes[i].parent
+	}
+	return i
 }
