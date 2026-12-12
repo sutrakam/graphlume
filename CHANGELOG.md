@@ -142,6 +142,31 @@ default* below.
 - The walker opens files through the repository root, skips a `.gitignore` linked outside it, and never blocks on a FIFO. Download errors name their kind; an offline loopback model mirror is allowed.
 - Managed Node is installed and used in one pass, including in place of a Node older than 18; `provision: never` holds for packs, `--from` bundles and setup; a failed install exits non-zero; installs stage in their own folders; `doctor --offline` and `--verify-toolchains` report real gaps. A network request the ledger cannot record is still not sent; one to this machine only warns.
 
+### Self-hosting and security documentation
+
+- `docs/security/threat-model.md` lists the assets, actors and eight trust
+  boundaries (agent and server, CLI and index, `serve --http`, the shared
+  server, hooks, the Action on pull requests, the release pipeline, index
+  transport), each threat with the control in code and its test, and the risks
+  that have none. `docs/security/data-flow.md` follows the data by activity,
+  with a diagram, and states where the code enforces `GRAPHLUME_OFFLINE` and
+  where it does not.
+- `docs/operations/egress.md` lists three paths it left out: `version --check`
+  and `upgrade`, the GitHub App, and `serve --sync`. The `git fetch` of
+  `serve --sync` now honours `GRAPHLUME_OFFLINE` and download restrictions and
+  records each remote host in `~/.graphlume/network.jsonl` before it runs.
+- The Helm chart (`deploy/helm/graphlume`, chart 0.2.0) and `deploy/k8s` now run
+  as the image's own user (65532, not 10001), give the read-only root
+  filesystem the writable `/tmp` and home directory the server needs (the
+  index-trust key lives in the home directory), send `Host: localhost` in
+  probes (the server checks `Host` before it answers, so the kubelet's probe
+  was refused with 403), set `GRAPHLUME_OFFLINE`, `--read-only` and an audit
+  log, and add `values.schema.json`, `NOTES.txt`, a README, an optional
+  NetworkPolicy and an `indexOnStart` init container. `tests/deploy` renders the
+  templates without Helm and holds values, schema, binary flags and the plain
+  manifests together. The team-server guide no longer says a pod without an
+  index stays unready: `serve --http` exits.
+
 ### Cleaning up
 
 `graphlume clean` now removes everything GraphLume put in a project: besides the

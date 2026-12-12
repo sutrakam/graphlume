@@ -37,6 +37,11 @@ lists every document, grouped by what you are trying to do.
 | [Verifying a release](operations/verifying-a-release.md) | Checking a download's signature, provenance and SBOM |
 | [Release checklist](operations/release-checklist.md) | Every user journey a release must pass, and the test that holds it |
 | [Security](security.md) | The threat model, path containment, secret redaction and what a repository can never make GraphLume run |
+| [Threat model](security/threat-model.md) | Assets, actors, trust boundaries, and each threat with the control in code or the open risk |
+| [Data flow](security/data-flow.md) | What data goes where, by activity, and what forbids the network paths |
+| [Team server](guides/team-server.md) | Running `serve --http --tokens-file` as a service: probes, Kubernetes, systemd, TLS |
+| [Network egress](operations/egress.md) | Every way GraphLume reaches the network, and what forbids it |
+| [Helm chart](../deploy/helm/graphlume/README.md) | Running the team server on Kubernetes |
 
 ## Understand it
 

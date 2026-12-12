@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,8 +14,11 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/download"
 	"github.com/sutrakam/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/indexer"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/security"
 	"github.com/sutrakam/graphlume/internal/store"
 	reposync "github.com/sutrakam/graphlume/internal/sync"
 )
@@ -105,7 +109,8 @@ func (s *repoServer) syncRepo(ctx context.Context, id string) error {
 	}
 	defer func() { _ = lock.Unlock() }()
 
-	if err := fetchFastForward(ctx, repo.Root); err != nil {
+	forbiddenBy := indexer.DownloadsForbiddenBy(g.Config().Restrictions)
+	if err := fetchFastForward(ctx, repo.Root, forbiddenBy); err != nil {
 		return err
 	}
 	return stagedUpdate(ctx, g, repo.Root, repo.DBPath)
@@ -117,7 +122,14 @@ func (s *repoServer) syncRepo(ctx context.Context, id string) error {
 // has diverged is an error (the server's clone is never merged or reset), and
 // so is a `git remote` that fails: a sync that could not even list the
 // remotes did not find nothing to fetch.
-func fetchFastForward(ctx context.Context, root string) error {
+//
+// git reaches the remote itself, not through internal/download, so the
+// download restriction is applied here: forbiddenBy is what forbids downloads
+// ("" when nothing does), and GRAPHLUME_OFFLINE is read directly. A remote on
+// this machine (a path or file:// URL) is not the network and is fetched
+// regardless. Each remote host gets its line in the network ledger before git
+// starts, as a program that dials by itself does.
+func fetchFastForward(ctx context.Context, root, forbiddenBy string) error {
 	if outsideAnyRepository(root) {
 		return nil
 	}
@@ -131,6 +143,9 @@ func fetchFastForward(ctx context.Context, root string) error {
 	}
 	if strings.TrimSpace(string(out)) == "" {
 		return nil // no remote configured: nothing to fetch from
+	}
+	if err := allowRemoteFetch(ctx, root, strings.Fields(string(out)), forbiddenBy); err != nil {
+		return err
 	}
 	if out, err := gitStep(ctx, root, "fetch", "--quiet", "--prune"); err != nil {
 		return fmt.Errorf("git fetch: %w: %s", err, out)
@@ -227,4 +242,63 @@ func refreshStaging(ctx context.Context, g *Global, root string, db *store.DB) (
 	}
 	// refreshIndex stamps HEAD's commit on the run when it moved.
 	return stats.Added+stats.Modified+stats.Deleted > 0 || current.GitRevision != before, nil
+}
+
+// allowRemoteFetch refuses a fetch the download restriction forbids and
+// records each remote host in the network ledger. A fetch that cannot be
+// recorded is not made.
+func allowRemoteFetch(ctx context.Context, root string, remotes []string, forbiddenBy string) error {
+	seen := map[string]bool{}
+	for _, name := range remotes {
+		out, err := gitexec.Command(ctx, root, "remote", "get-url", name).Output()
+		if err != nil {
+			continue // git fetch will say what is wrong with it
+		}
+		host := remoteHost(strings.TrimSpace(string(out)))
+		if host == "" || seen[host] {
+			continue
+		}
+		seen[host] = true
+		if download.Offline() {
+			return fmt.Errorf("%w: not running git fetch against %s", download.ErrOffline, host)
+		}
+		if forbiddenBy != "" {
+			return fmt.Errorf("%w: %s sets %s: false; not running git fetch against %s",
+				security.ErrRestricted, forbiddenBy, security.KeyAllowNetworkDownloads, host)
+		}
+		if err := download.RecordSubprocess("git", host, "git fetch"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// remoteHost is the host a git remote URL names, without user, port or path;
+// "" for a path or file:// URL, which is on this machine.
+func remoteHost(url string) string {
+	if rest, ok := strings.CutPrefix(url, "file://"); ok && rest != "" {
+		return ""
+	}
+	if i := strings.Index(url, "://"); i >= 0 {
+		host := url[i+3:]
+		if j := strings.IndexAny(host, "/?#"); j >= 0 {
+			host = host[:j]
+		}
+		if j := strings.LastIndex(host, "@"); j >= 0 {
+			host = host[j+1:]
+		}
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		return strings.ToLower(strings.Trim(host, "[]"))
+	}
+	// scp-like: [user@]host:path, unless the part before the colon is a path.
+	if i := strings.Index(url, ":"); i > 0 && !strings.ContainsAny(url[:i], "/\\") {
+		host := url[:i]
+		if j := strings.LastIndex(host, "@"); j >= 0 {
+			host = host[j+1:]
+		}
+		return strings.ToLower(host)
+	}
+	return ""
 }
