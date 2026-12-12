@@ -9,7 +9,6 @@ import (
 	"fmt"
 
 	"github.com/sutrakam/graphlume/internal/search"
-	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // StoredFileText is the searchable text one file should hold in place of what
@@ -205,25 +204,29 @@ func rewriteStoredFileTextTx(ctx context.Context, tx *sql.Tx, changes []StoredFi
 	return nil
 }
 
-// fileDefinitionSpans returns the spans of one file's functions and methods,
-// as BackfillDefinitionText reads them.
+// fileDefinitionSpans returns the spans of one file's indexed definitions
+// (DefinitionSpanOf), as BackfillDefinitionText reads them.
 func fileDefinitionSpans(ctx context.Context, tx *sql.Tx, fileID int64) ([]DefinitionSpan, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, name, start_line, end_line, start_col, end_col
+		SELECT id, name, kind, COALESCE(doc, ''), start_line, end_line, start_col, end_col
 		  FROM symbols
-		 WHERE file_id = ? AND kind IN (?, ?)
-		 ORDER BY id`, fileID, string(model.KindFunction), string(model.KindMethod))
+		 WHERE file_id = ? AND kind IN (SELECT value FROM json_each(?))
+		 ORDER BY id`, fileID, definitionKindsJSON())
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var out []DefinitionSpan
 	for rows.Next() {
-		var sp DefinitionSpan
-		if err := rows.Scan(&sp.ID, &sp.Name, &sp.Start, &sp.End, &sp.StartCol, &sp.EndCol); err != nil {
+		var id int64
+		var name, kind, doc string
+		var start, end, startCol, endCol int
+		if err := rows.Scan(&id, &name, &kind, &doc, &start, &end, &startCol, &endCol); err != nil {
 			return nil, err
 		}
-		out = append(out, sp)
+		if sp, ok := spanFromRow(id, name, kind, doc, start, end, startCol, endCol); ok {
+			out = append(out, sp)
+		}
 	}
 	return out, rows.Err()
 }

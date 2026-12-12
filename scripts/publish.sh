@@ -42,7 +42,7 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 case "$out" in "$repo"|"$repo"/*) die "the output directory must be outside the repository" ;; esac
 
-from=github.com/satyendrakumarsingh/graphlume
+from=github.com/sutrakam/graphlume
 to=github.com/sutrakam/graphlume
 
 printf 'publish: exporting %s\n' "$(git rev-parse --short HEAD)"

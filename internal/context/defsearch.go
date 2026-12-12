@@ -19,7 +19,7 @@ import (
 // definition in a matching file also carried the file's evidence alike, so a
 // long file's 300 functions could not be told apart.
 //
-// The registry keeps each function's and method's own text (defs_fts), and
+// The registry keeps each function's and method's own text, and each definition's doc comment (defs_fts), and
 // this searches it. A definition's evidence lifts the unit that owns it: a
 // method's class, a free function itself.
 
@@ -95,7 +95,7 @@ func searchDefinitions(ctx context.Context, reg Registry, in Intent, th Threshol
 			h := hits[id]
 			if h != nil && !contains(h.terms, t.Text) {
 				h.terms = append(h.terms, t.Text)
-				h.weight += t.Weight
+				h.weight += t.textWeight()
 			}
 		}
 	}
@@ -128,7 +128,7 @@ func definitionEvidence(cat *catalogue, in Intent, hits map[int64]*defHit) map[i
 			best = h.score
 		}
 	}
-	total := in.TotalWeight()
+	total := in.textTotal()
 	ids := make([]int64, 0, len(hits))
 	for id := range hits {
 		ids = append(ids, id)

@@ -99,6 +99,15 @@ type Weights struct {
 	// cost. Half, not less, because the words could equally be in the code.
 	WorthTextOnly float64
 
+	// SampleData scales the score of a unit under a fixture or test-data tree
+	// (fixtures/, testdata/, __fixtures__/), unless the task names that tree.
+	// Such code is input to tests, not the code a task changes: on a
+	// repository that carries sample programs in many languages, a sample's
+	// one-word class ("Config", "Print", "Circle" for "radius") matched a task
+	// word as well as the real code and took the first page from it. Scaled
+	// rather than excluded, because a task about a fixture still finds it.
+	SampleData float64
+
 	// Semantic weighs semantic similarity (0..1, from the hit's rank). It
 	// only ever ranks a candidate some other signal corroborates; see admit.
 	Semantic float64
@@ -294,6 +303,7 @@ func DefaultTuning() Tuning {
 			MaxMemberBonus:  0.45,
 			WorthGenerated:  0.2,
 			WorthTextOnly:   0.5,
+			SampleData:      0.5,
 			Semantic:        0.9,
 			AgentExpansion:  0.54,
 		},
@@ -383,6 +393,10 @@ type candidate struct {
 	// Signals, each normalised to [0,1] before weighting.
 	nameScore float64
 	nameTerms []string
+
+	// sampleData marks a unit under a fixture or test-data tree the task does
+	// not name (Weights.SampleData).
+	sampleData bool
 	// nameFromText is true when the seed behind nameScore was chosen for its
 	// text, not its name (see seed.fromText).
 	nameFromText bool
@@ -506,6 +520,39 @@ func (c *candidate) computeScore(w Weights) {
 		return
 	}
 	c.score = base + w.Centrality*c.centrality + w.ModuleAffinity*c.affinity + w.Recency*c.recency + w.Hotness*c.hot
+	if c.sampleData && w.SampleData > 0 {
+		c.score *= w.SampleData
+	}
+}
+
+// sampleDataSegments are the directory names that hold input to tests rather
+// than the code under test.
+var sampleDataSegments = []string{"fixtures", "fixture", "testdata", "__fixtures__", "__snapshots__"}
+
+// sampleDataPath reports whether a path sits under a fixture or test-data
+// tree that no task term names. A term naming the tree ("fixture") or any
+// directory between it and the file (a task about "langs" samples) keeps the
+// path at full weight.
+func sampleDataPath(p string, in Intent) bool {
+	segs := strings.Split(strings.ToLower(p), "/")
+	dirs := segs[:len(segs)-1]
+	sample := false
+	for _, d := range dirs {
+		if contains(sampleDataSegments, d) {
+			sample = true
+		}
+	}
+	if !sample {
+		return false
+	}
+	for _, d := range dirs {
+		for _, t := range in.Terms {
+			if matchesTerm(d, t) > 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // admit decides whether a candidate belongs in the pack at all.
