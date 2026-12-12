@@ -1,13 +1,12 @@
 package indexer
 
 import (
-	"io"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
 // DefaultMaxFoldModules caps the modules folded under one build root
@@ -26,16 +25,15 @@ var (
 	slnxProjectRe  = regexp.MustCompile(`<Project\s+[^>]*Path="([^"]+)"`)
 )
 
-func readBuildFile(p string) string {
-	f, err := os.Open(p) //nolint:gosec // G304: a build file inside the repository being indexed
+// readBuildFile is the build file at rel (slash-separated, relative to
+// repoRoot), or "" when it cannot be read. The file is repository content, so
+// it is read through the root: a link leading outside the checkout, a FIFO or
+// a file over maxBuildFileBytes reads as no file.
+func readBuildFile(repoRoot, rel string) string {
+	b, _, err := security.ReadFileContained(repoRoot, rel, security.WithMaxBytes(maxBuildFileBytes))
 	if err != nil {
 		return ""
 	}
-	defer func() { _ = f.Close() }()
-	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
-		return ""
-	}
-	b, _ := io.ReadAll(io.LimitReader(f, maxBuildFileBytes))
 	return string(b)
 }
 
@@ -69,17 +67,16 @@ func foldBuildRoots(repoRoot string, projects []Project, max int) []Project {
 		}
 	}
 	for i, p := range projects {
-		abs := filepath.Join(repoRoot, filepath.FromSlash(p.Dir))
 		switch p.Language {
 		case LangJava:
 			var dirs []string
 			if p.hasMarker("pom.xml") {
-				for _, m := range mavenModuleRe.FindAllStringSubmatch(readBuildFile(filepath.Join(abs, "pom.xml")), -1) {
+				for _, m := range mavenModuleRe.FindAllStringSubmatch(readBuildFile(repoRoot, path.Join(p.Dir, "pom.xml")), -1) {
 					dirs = append(dirs, joinRel(p.Dir, strings.TrimSuffix(m[1], "/pom.xml")))
 				}
 			}
 			for _, name := range []string{"settings.gradle", "settings.gradle.kts"} {
-				src := readBuildFile(filepath.Join(abs, name))
+				src := readBuildFile(repoRoot, path.Join(p.Dir, name))
 				for _, line := range gradleIncludeR.FindAllStringSubmatch(src, -1) {
 					for _, q := range quotedRe.FindAllStringSubmatch(line[1], -1) {
 						dirs = append(dirs, joinRel(p.Dir, strings.ReplaceAll(strings.Trim(q[1], ":"), ":", "/")))
@@ -99,7 +96,7 @@ func foldBuildRoots(repoRoot string, projects []Project, max int) []Project {
 				default:
 					continue
 				}
-				for _, g := range re.FindAllStringSubmatch(readBuildFile(filepath.Join(abs, m)), -1) {
+				for _, g := range re.FindAllStringSubmatch(readBuildFile(repoRoot, path.Join(p.Dir, m)), -1) {
 					proj := strings.ReplaceAll(g[1], `\`, "/")
 					if strings.HasSuffix(strings.ToLower(proj), ".csproj") {
 						dirs = append(dirs, joinRel(p.Dir, path.Dir(proj)))

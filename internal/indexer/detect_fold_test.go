@@ -84,3 +84,23 @@ func TestFoldCapRespected(t *testing.T) {
 		t.Fatalf("root plus 3 unfolded expected, got %v", got)
 	}
 }
+
+// A settings.gradle that is a link to a file outside the repository is not
+// read: the build file is repository content, and its module list must come
+// from inside the checkout.
+func TestFoldIgnoresBuildFileLinkedOutside(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "settings.gradle")
+	if err := os.WriteFile(outside, []byte("include 'app'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	foldWrite(t, root, "build.gradle", "")
+	foldWrite(t, root, "app/build.gradle", "")
+	if err := os.Symlink(outside, filepath.Join(root, "settings.gradle")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	got := strings.Join(foldDirs(t, root, 200), ",")
+	if got != string(LangJava)+":.,"+string(LangJava)+":app" {
+		t.Fatalf("a build file linked outside the repository folded modules: got %s", got)
+	}
+}
