@@ -1,4 +1,4 @@
-# Apex: classes and enums (class), interfaces, methods including interface signatures, constructors (method, named after the class).
+# Apex: classes, enums and triggers (class), interfaces, methods including interface signatures, constructors (method, named after the class).
 # Not definitions: a local, a call, a for-loop variable. Fields are not extracted yet; see KNOWN_GAPS.md.
 OrderService.cls	1	class	OrderService
 OrderService.cls	5	method	OrderService
@@ -7,3 +7,4 @@ OrderService.cls	17	method	round
 OrderService.cls	21	interface	Pricing
 OrderService.cls	22	method	price
 OrderService.cls	25	class	Status
+OrderTrigger.trigger	1	class	OrderTrigger

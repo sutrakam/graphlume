@@ -69,7 +69,15 @@ const Shared = "10"
 // java 2, c_sharp 1, typescript 2, tsx 1: references keep the generic
 // arguments of supertype clauses and stated receiver types, with the file's
 // own type parameters recorded as "?" (parse/typeargs.go).
-var perLanguage = map[string]int{"go": 3, "java": 2, "python": 1, "typescript": 2, "c_sharp": 1, "tsx": 1}
+//
+// c_sharp 2, cpp 1, cuda 1, hlsl 1, php 1, java 3, scala 1, crystal 1, apex 1:
+// named declarations that were recall gaps are definitions (audit 6.1 check
+// 6): namespaces (C#, C++, CUDA, HLSL, PHP), C# operators and finalizers, C++
+// `using` aliases and concepts, PHP constants, Java annotation elements and
+// interface constants, Scala abstract vals and vars, Crystal annotation types
+// and Apex triggers.
+var perLanguage = map[string]int{"go": 3, "java": 3, "python": 1, "typescript": 2, "c_sharp": 2, "tsx": 1,
+	"cpp": 1, "cuda": 1, "hlsl": 1, "php": 1, "scala": 1, "crystal": 1, "apex": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

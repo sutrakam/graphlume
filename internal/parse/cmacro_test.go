@@ -361,6 +361,8 @@ char* name(int a) { return 0; }
 		"Make":  {model.KindMethod, ":Table.Make"},
 		"Close": {model.KindMethod, ":Table.Close"},
 		"name":  {model.KindFunction, ""},
+		// The namespace is a definition itself (audit 6.1 check 6).
+		"ns": {model.KindPackage, ""},
 	}
 	for _, s := range res.Symbols {
 		w, ok := want[s.Name]

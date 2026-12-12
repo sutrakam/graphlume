@@ -1,5 +1,7 @@
 # C#: classes, structs, records and enums (listed as classes), interfaces, methods, constructors (listed as methods, named after the class),
 # properties and events (listed as fields; auto, full, init-only and expression-bodied alike). Not definitions: a field, an indexer (it has no name), a delegate,
+# a namespace, block or file-scoped, is package; a user-defined operator is a method named by its symbol (`+`), and a
+# finalizer the method `~Money`; a conversion operator has no name of its own and is not listed (Scopes.cs, FileScoped.cs).
 # a return type (`ILogger Logger()` defines Logger and no method called ILogger), a call, `new X(...)`, an `if` or `return` in a body.
 Sample.cs	6	interface	IRepository
 Sample.cs	8	method	Find
@@ -52,3 +54,12 @@ returns.cs	29	method	Maybe
 returns.cs	31	method	LaterAsync
 returns.cs	33	method	All
 returns.cs	35	method	Self
+Scopes.cs	1	package	Shop.Pricing
+Scopes.cs	3	class	Money
+Scopes.cs	5	method	+
+Scopes.cs	7	method	~Money
+FileScoped.cs	1	package	Shop.Files
+FileScoped.cs	3	class	Store
+Sample.cs	4	package	Shop.Orders
+conditional.cs	1	package	Fixture.Conditional
+returns.cs	1	package	Fixture.Returns

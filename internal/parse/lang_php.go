@@ -37,6 +37,8 @@ func init() {
 (scoped_call_expression name: (name) @name) @reference.call
 (object_creation_expression (name) @name @reference.call.new)
 (object_creation_expression (qualified_name (name) @name .) @reference.call.new)
+(namespace_definition name: (namespace_name) @name) @definition.module
+(const_declaration (const_element (name) @name) @definition.constant)
 `, false)
 }
 

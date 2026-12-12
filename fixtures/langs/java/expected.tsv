@@ -1,7 +1,8 @@
 # Java: classes, interfaces, enums, records, annotation types, methods,
 # constructors and fields. An enum's constants are not extracted. A `new`
 # expression and an anonymous class are not definitions; the anonymous class's
-# own method is.
+# own method is. An element of an annotation type is a method, and a constant of an interface a field
+# (Annotations.java).
 Sample.java	6	class	Sample
 Sample.java	7	field	names
 Sample.java	9	method	Sample
@@ -17,3 +18,10 @@ Sample.java	39	interface	Marker
 Uses.java	3	class	Uses
 Uses.java	4	method	size
 Uses.java	8	method	count
+Annotations.java	1	interface	Audited
+Annotations.java	2	method	level
+Annotations.java	3	method	owner
+Annotations.java	6	interface	Limits
+Annotations.java	7	field	MAX
+Annotations.java	8	field	UNIT
+Annotations.java	8	field	ZONE
