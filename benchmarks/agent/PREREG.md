@@ -2,6 +2,8 @@
 
 Written before any run. Change it only by adding a dated amendment below, never in place.
 
+The method around this file, with power reasoning, threats and what is not yet built, is in [METHOD.md](METHOD.md).
+
 ## 1. Questions
 
 - (E1) Does `compact`, `minimal` or `compact` with `anthropic/alwaysLoad` serve agents best, with Claude Code tool search on?
@@ -51,3 +53,9 @@ At $0.3-2.4 per run (the published range of another code-graph tool, an estimate
 
 Raw `results.jsonl` and transcripts, the per-task table, and this file's commit sha.
 **MAINTAINER ACTION:** tag the commit (for example `bench-prereg-r1`) before the first run. Tagging is left to the maintainer.
+
+## Amendments
+
+### 2026-12-12 (before any run): which secondary metrics are tested
+
+Section 6 lists `wall_s`, `read_bytes`, `truncating_writes`, `blind_writes`, `interlock_fires` and `contamination` as secondary metrics. Section 7 says the analysis is `analyze.py`, which computes paired differences with intervals only for `success`, `cost_usd`, `total_tokens`, `turns` and `residual_context_tokens`, and counts `truncating_writes` per arm. The others are recorded in every row of `results.jsonl` and are reported as per-arm means, as description, with no interval and no decision rule. No decision in section 8 uses them except `truncating_writes`. Nothing else in this file changes. See [METHOD.md](METHOD.md).
