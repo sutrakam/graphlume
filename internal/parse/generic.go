@@ -631,7 +631,11 @@ func normalizeLoneCR(src []byte) []byte {
 // hands a file that runtime failed on or ran out of budget for to the C
 // runtime (see withBackendFallback). A clean parse is never replaced.
 func (p *genericParser) Parse(ctx context.Context, path string, src []byte) (*Result, error) {
-	res, err := p.parseFile(ctx, path, src)
+	parse := p.parseFile
+	if indentFromLineOne[p.entry.Name] && bytes.HasPrefix(src, utf8Mark) {
+		parse = p.parseShiftedBOM
+	}
+	res, err := parse(ctx, path, src)
 	if err != nil || res == nil {
 		return res, err
 	}
