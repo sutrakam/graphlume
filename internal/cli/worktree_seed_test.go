@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,15 +24,24 @@ func TestWorktreeAddSeedsFromStore(t *testing.T) {
 	}
 	base := strings.TrimSpace(gitRun(t, root, "rev-parse", "HEAD"))
 
-	gitRun(t, root, "checkout", "-q", "-b", "feature")
+	// Branch feature: 50 commits on base, each adding one file. One
+	// fast-import run writes them; a commit per git run took 100 runs.
+	var stream strings.Builder
 	for i := range 50 {
-		writeFiles(t, root, map[string]string{
-			fmt.Sprintf("f%02d.go", i): fmt.Sprintf("package main\n\nfunc F%02d() { helper() }\n", i),
-		})
-		gitRun(t, root, "add", "-A")
-		gitRun(t, root, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", fmt.Sprintf("c%d", i))
+		body := fmt.Sprintf("package main\n\nfunc F%02d() { helper() }\n", i)
+		msg := fmt.Sprintf("c%d", i)
+		fmt.Fprintf(&stream, "commit refs/heads/feature\ncommitter t <t@example.com> %d +0000\ndata %d\n%s\n", 1700000000+i, len(msg), msg)
+		if i == 0 {
+			fmt.Fprintf(&stream, "from %s\n", base)
+		}
+		fmt.Fprintf(&stream, "M 100644 inline f%02d.go\ndata %d\n%s\n", i, len(body), body)
 	}
-	gitRun(t, root, "checkout", "-q", "main")
+	imp := exec.Command("git", "-C", root, "fast-import", "--quiet")
+	imp.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	imp.Stdin = strings.NewReader(stream.String())
+	if out, err := imp.CombinedOutput(); err != nil {
+		t.Fatalf("fast-import: %v\n%s", err, out)
+	}
 
 	// What the post-checkout hook of `git worktree add` runs in the new tree.
 	wt := filepath.Join(t.TempDir(), "wt")
