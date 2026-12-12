@@ -1,1 +1,0 @@
-EXTENDS|medium|src/Monolog/JsonSerializableDateTimeImmutable.php|22|src/Monolog/DateTimeImmutable.php:DateTimeImmutable

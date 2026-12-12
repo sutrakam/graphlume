@@ -77,3 +77,15 @@ docs/archive/
 
 # The built-in semantic model: rebuilt by scripts/release/build-model.sh, never committed
 /internal/semantic/builtin/*.glsm
+
+# Internal notes: plans, reviews, verification logs and dated analyses stay
+# on disk for the maintainer but are not part of the product tree.
+/docs/superpowers/
+/docs/plans/
+/docs/rfc-review/
+/docs/verification/
+/docs/architecture-gtm-audit-*.md
+/docs/competitive-cto-strategy-*.md
+/docs/*-gap-analysis-*.md
+/docs/scaling-challenges-for-architect-review.md
+/internal-notes/
