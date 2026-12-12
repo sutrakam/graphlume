@@ -538,6 +538,22 @@ func Incremental(
 		return stats, err
 	}
 
+	// The files this pass does not change keep every definition they have;
+	// see ErrSilentShrink. Counted before any file is replaced, checked once
+	// the pass is done.
+	guard, err := newShrinkGuard(ctx, reg, runID, changes)
+	if err != nil {
+		return stats, err
+	}
+	defer func() {
+		if retErr != nil {
+			return
+		}
+		if err := guard.check(ctx, reg, runID); err != nil {
+			retErr = err
+		}
+	}()
+
 	// What the run holds for the files about to be replaced, read before they
 	// are: choosing which references to resolve again compares it with what
 	// replaces it. See reresolve.go.
@@ -860,6 +876,9 @@ func Incremental(
 	if err := reg.RestatFiles(ctx, runID, touched); err != nil {
 		return stats, err
 	}
+	if afterApplyForTest != nil {
+		afterApplyForTest(ctx, reg, runID)
+	}
 	if opts.Resolve && (stats.Added > 0 || stats.Modified > 0 || stats.Deleted > 0) {
 		if resolvePassForTest != nil {
 			resolvePassForTest()
@@ -871,7 +890,7 @@ func Incremental(
 		if err != nil {
 			return stats, fmt.Errorf("read the resolve queue: %w", err)
 		}
-		lim := resolveLimit{backlog: backlog, owed: owed, cap: opts.ResolveCap, take: opts.ResolveCap > 0}
+		lim := resolveLimit{backlog: backlog, owed: owed, cap: opts.ResolveCap, take: opts.ResolveCap > 0, root: opts.Root}
 		paths, err := reresolveIncremental(ctx, reg, runID, plan, routeTouched, lim)
 		if err != nil {
 			return stats, fmt.Errorf("incremental resolve: %w", err)

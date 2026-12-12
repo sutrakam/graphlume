@@ -47,7 +47,11 @@ func fullOver(t testing.TB, prev *harness, tree map[string]string, withTypes boo
 		t.Fatal(err)
 	}
 	// What `graphlume index` binds before publishing.
-	if _, err := Resolve(ctx, reg, run.ID, ResolveOptions{}); err != nil {
+	ropts := ResolveOptions{}
+	if withTypes {
+		ropts.RepoRoot = root
+	}
+	if _, err := Resolve(ctx, reg, run.ID, ropts); err != nil {
 		t.Fatal(err)
 	}
 	if withTypes {

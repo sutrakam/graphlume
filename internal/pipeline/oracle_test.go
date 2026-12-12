@@ -26,7 +26,14 @@ func oracleFull(t testing.TB, tree map[string]string, withTypes bool) *harness {
 func (h *harness) fullResolve(withTypes bool) {
 	h.t.Helper()
 	ctx := context.Background()
-	if _, err := Resolve(ctx, h.reg, h.runID, ResolveOptions{}); err != nil {
+	// The typed tier is the one production runs: the repository root is
+	// given, so the import aliases and PSR-4 maps are read, as an
+	// incremental pass given the root reads them.
+	ropts := ResolveOptions{}
+	if withTypes {
+		ropts.RepoRoot = h.root
+	}
+	if _, err := Resolve(ctx, h.reg, h.runID, ropts); err != nil {
 		h.t.Fatal(err)
 	}
 	if _, err := h.reg.BindTableAccesses(ctx, h.runID); err != nil {
