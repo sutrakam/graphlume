@@ -36,7 +36,7 @@ func TestDoctorWarningsAloneExitZeroUnlessStrict(t *testing.T) {
 		if !strings.Contains(text, "1 of 2 checks need attention") {
 			t.Errorf("no summary line:\n%s", text)
 		}
-		if !tc.strict && !strings.Contains(text, "--strict") {
+		if !tc.strict && !strings.Contains(text, "--fail-on warn") {
 			t.Errorf("a warn-only run must say how to make warnings fail:\n%s", text)
 		}
 

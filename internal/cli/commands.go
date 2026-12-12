@@ -1216,7 +1216,8 @@ its pin and the policy's allow-list. That check reads the file only; doctor
 never makes a network request.
 
 Exit status: 0 when every check is ok or only warns, 1 when one warns and
---strict is given, 2 when one is blocking (a failure).
+--fail-on warn is given (--strict is its deprecated alias), 3 when one is
+blocking (a failure).
 
 --secrets rescans the text the index stores with the current redaction rules and
 lists the files that would still change (paths only, never the text); it exits 1
