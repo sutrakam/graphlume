@@ -402,12 +402,17 @@ func addLexicalSeeds(ctx context.Context, c *catalogue, in Intent, seeds []seed,
 	for _, e := range defBest {
 		strongestDef = min(strongestDef, e.hit.score)
 	}
+	// The stronger of the file's own text and its best definition's: a
+	// definition that says most of the task in a few lines — its name, its
+	// comment, its body — is the most specific text evidence there is, and
+	// its long file must not hide it.
 	value := func(h *lexicalHit) float64 {
 		strength := 0.0
 		if hit, ok := hits[h.fileID]; ok && hit == h && strongestFile < 0 {
 			strength = h.best / strongestFile
-		} else if e, ok := defBest[h.fileID]; ok && strongestDef < 0 {
-			strength = e.hit.score / strongestDef
+		}
+		if e, ok := defBest[h.fileID]; ok && strongestDef < 0 {
+			strength = max(strength, e.hit.score/strongestDef)
 		}
 		return h.weight * (0.5 + 0.5*strength)
 	}
@@ -480,8 +485,17 @@ func addLexicalSeeds(ctx context.Context, c *catalogue, in Intent, seeds []seed,
 			}
 		}
 		if best != 0 {
+			// A seed chosen for its own definition — its name, comment and
+			// body say the task's words — is evidence about that symbol, as
+			// a partial name match is, and ranks by how much of the task it
+			// says. A seed chosen only for its file's text keeps the
+			// weakest admissible score.
+			score := th.SeedName
+			if fromDefinition {
+				score = max(score, defBest[h.fileID].value)
+			}
 			seen[best] = struct{}{}
-			seeds = append(seeds, seed{symbolID: best, score: th.SeedName, matched: h.terms, fromText: true})
+			seeds = append(seeds, seed{symbolID: best, score: score, matched: h.terms, fromText: true})
 			room--
 		}
 	}

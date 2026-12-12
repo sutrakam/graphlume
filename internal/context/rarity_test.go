@@ -105,3 +105,16 @@ func TestOnlyTypesAreTestsByName(t *testing.T) {
 		t.Error("CallbackControllerTest, a class, is a test by its name")
 	}
 }
+
+func TestSampleDataIsDownRankedUnlessTheTaskNamesIt(t *testing.T) {
+	plain := ParseTask("stop the blast radius at unreliable edges")
+	if !sampleDataPath("fixtures/langs/dart/shapes.dart", plain) {
+		t.Error("a fixture tree is sample data for a task that does not name it")
+	}
+	if sampleDataPath("internal/capability/impact/impact.go", plain) {
+		t.Error("code outside a fixture tree is not sample data")
+	}
+	if sampleDataPath("fixtures/langs/dart/shapes.dart", ParseTask("the dart fixture parses shapes")) {
+		t.Error("a task that names the fixture keeps it at full weight")
+	}
+}

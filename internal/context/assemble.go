@@ -765,6 +765,7 @@ func (b *builder) finishSignals(seeds []seed) {
 				c.recency = float64(f.ModTimeUnix-b.cat.minMod) / float64(span)
 			}
 		}
+		c.sampleData = sampleDataPath(c.path, b.intent)
 		if c.relates == "" {
 			switch {
 			case c.pathConf != "":
