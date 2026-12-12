@@ -72,7 +72,10 @@ const Shared = "10"
 //
 // typescript 3, tsx 2, javascript 1: a top-level constant built by `new C()`,
 // or declared with a type, records that type (parse/returns.go).
-var perLanguage = map[string]int{"go": 3, "java": 2, "python": 1, "typescript": 3, "c_sharp": 1, "tsx": 2, "javascript": 1}
+//
+// rust 1: calls inside the arguments of an expression macro (`assert_eq!`,
+// `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).
+var perLanguage = map[string]int{"go": 3, "java": 2, "python": 1, "typescript": 3, "c_sharp": 1, "tsx": 2, "javascript": 1, "rust": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {
