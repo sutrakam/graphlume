@@ -3748,6 +3748,10 @@ whose names a standard fixes (the SARIF log of `report sarif` and
 progress goes to stderr. A group of commands run without one of its
 subcommands (`graphlume hooks --json`, `graphlume --json`) fails with
 `invalid_argument` naming the subcommands, rather than printing its help.
+A word after a group that is none of its subcommands (`graphlume hook
+nosuchcmd`) is an unknown command: it exits 2 with the error on stderr and
+nothing on stdout (under `--json`, the error document), so a hook that names a
+subcommand an older binary lacks fails visibly instead of running as a no-op.
 `graphlume --version --json` prints the same document as
 `graphlume version --json`. A name that matches nothing still prints its empty list:
 `symbol nonexist --json` prints `"symbols": []` on stdout and exits 1, so a
@@ -5175,8 +5179,15 @@ $ graphlume version
 graphlume dev (commit none, built unknown, darwin/amd64)
 ```
 
+A binary built with build tags names them at the end of the line, as in
+`graphlume v1.1.0 (commit abc1234, built 2026-12-12, linux/amd64, tags cgo_parser,embedmodel)`,
+so two builds of one commit with different features (the C parser backend, the
+built-in semantic model, OTLP export) print different lines; `--version` adds
+`(tags ...)` the same way.
+
 `--json` (also `graphlume --version --json`) prints `version`, `commit`,
-`build_time`, `go_os` and `go_arch`.
+`build_time`, `go_os`, `go_arch` and `build_tags` (comma separated, empty for a
+build with none).
 
 `--check` also looks up the latest release (one request, recorded in the
 network ledger) and says whether `graphlume upgrade`, or the package manager

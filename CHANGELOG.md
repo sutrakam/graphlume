@@ -380,6 +380,8 @@ These change how the index is written or which edges are claimed, and each is of
 - The measurement tools are published: `bench/` builds an image with a deterministic track on public repositories and a pre-registered agent evaluation (`benchmarks/agent/PREREG.md`), and `scripts/bench/calibrate` reproduces the tier table. `docs/how-to/moving-snapshots.md` shows how to move snapshots with S3, ORAS or GitLab artifacts.
 
 ### Fixed
+- An unknown subcommand of a group (`graphlume hook nosuchcmd`, `graphlume indexers nosuchcmd`, ...) exits 2 with the error on stderr and nothing on stdout; it printed the group's help and exited 0, so a Claude Code hook naming a subcommand an older binary lacked ran as a silent no-op. A group alone, or with `--help`, still prints its help.
+- `graphlume version` names the build tags a binary was built with (`..., linux/amd64, tags cgo_parser,embedmodel)`), and `version --json` adds `build_tags`, so two builds of one commit with different features no longer print the same version.
 - `enrich wait` follows the enrichment it started with: when that one is replaced and its end was not recorded it exits 3 instead of following each new run, so it no longer waits indefinitely under a stream of edits. `graphlume --json enrich` prints one JSON document.
 - `resolve` no longer freezes on a FIFO named `*.go`, and `outline` refuses anything that is not a regular file.
 - `blindspots` no longer reports Markdown mentions as unbound calls, fills each category to the limit, and sets `completeness.truncated` when one was cut. The first `resolve` of an index reports the same reference figures as every later one.

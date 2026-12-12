@@ -2,6 +2,8 @@ package cli
 
 import (
 	"runtime/debug"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -28,5 +30,64 @@ func TestModuleReleaseVersion(t *testing.T) {
 	}
 	if got := moduleReleaseVersion(nil, false); got != "" {
 		t.Errorf("without build information: %q, want empty", got)
+	}
+}
+
+// TestBuildsWithDifferentTagsPrintDifferentVersions (audit 14a): two builds of
+// one commit, one with -tags cgo_parser,embedmodel and one without, printed
+// the same version line. The tags Go records are now part of it and of
+// version --json.
+func TestBuildsWithDifferentTagsPrintDifferentVersions(t *testing.T) {
+	parallelTest(t)
+	info := func(tags string) *debug.BuildInfo {
+		bi := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "CGO_ENABLED", Value: "1"}}}
+		if tags != "" {
+			bi.Settings = append(bi.Settings, debug.BuildSetting{Key: "-tags", Value: tags})
+		}
+		return bi
+	}
+	cases := []struct {
+		tags string
+		want []string
+	}{
+		{"", nil},
+		{"embedmodel", []string{"embedmodel"}},
+		{"embedmodel,cgo_parser", []string{"cgo_parser", "embedmodel"}},
+		{"cgo_parser,embedmodel,cgo_parser", []string{"cgo_parser", "embedmodel"}},
+		{"otel graphlume_nootlp", []string{"graphlume_nootlp", "otel"}},
+	}
+	lines := map[string]string{}
+	for _, c := range cases {
+		got := buildTags(info(c.tags), true)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("buildTags(%q) = %v, want %v", c.tags, got, c.want)
+		}
+		line := versionLine(got)
+		if prev, dup := lines[line]; dup && buildTagsText(got) != prev {
+			t.Errorf("tags %q and %q print the same line %q", prev, c.tags, line)
+		}
+		lines[line] = buildTagsText(got)
+	}
+	if len(lines) != 4 {
+		t.Errorf("distinct lines: %v", lines)
+	}
+	if got := versionLine(nil); strings.Contains(got, "tags") {
+		t.Errorf("a build with no tags names some: %q", got)
+	}
+	if got := versionLine([]string{"cgo_parser", "embedmodel"}); !strings.HasSuffix(got, ", tags cgo_parser,embedmodel)") {
+		t.Errorf("line = %q", got)
+	}
+	if buildTags(nil, false) != nil {
+		t.Error("no build information gave tags")
+	}
+}
+
+// TestVersionJSONNamesTheBuildTags: version --json carries build_tags.
+func TestVersionJSONNamesTheBuildTags(t *testing.T) {
+	saved := BuildTags
+	t.Cleanup(func() { BuildTags = saved })
+	BuildTags = []string{"cgo_parser", "embedmodel"}
+	if got := versionDoc()["build_tags"]; got != "cgo_parser,embedmodel" {
+		t.Errorf("build_tags = %q", got)
 	}
 }

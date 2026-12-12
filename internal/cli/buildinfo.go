@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"fmt"
 	"regexp"
 	"runtime/debug"
+	"sort"
+	"strings"
 )
 
 // A release build stamps Version with -ldflags. `go install
@@ -38,4 +41,55 @@ func moduleReleaseVersion(info *debug.BuildInfo, ok bool) string {
 		return ""
 	}
 	return v
+}
+
+// BuildTags are the build tags this binary was compiled with (cgo_parser,
+// embedmodel, otel, ...), sorted, as Go recorded them. Two builds of one
+// commit with different tags carry different features (the parser backend,
+// the built-in model, telemetry export), so `version` names them: without
+// them the two printed the same line.
+var BuildTags = buildTags(debug.ReadBuildInfo())
+
+// buildTags returns the -tags build setting of info, split, sorted and
+// without duplicates; nil when there were none.
+func buildTags(info *debug.BuildInfo, ok bool) []string {
+	if !ok || info == nil {
+		return nil
+	}
+	var raw string
+	for _, s := range info.Settings {
+		if s.Key == "-tags" {
+			raw = s.Value
+		}
+	}
+	return splitTags(raw)
+}
+
+// splitTags splits a -tags value (comma separated; a space separated list is
+// still accepted by the go command) into its sorted, distinct tags.
+func splitTags(raw string) []string {
+	seen := map[string]bool{}
+	var tags []string
+	for _, t := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' }) {
+		if !seen[t] {
+			seen[t] = true
+			tags = append(tags, t)
+		}
+	}
+	sort.Strings(tags)
+	return tags
+}
+
+// buildTagsText is the tag list as the version line and --json show it:
+// comma separated, "" for none.
+func buildTagsText(tags []string) string { return strings.Join(tags, ",") }
+
+// versionLine is what `graphlume version` prints first. A build with tags
+// names them, so builds from one commit with different features differ.
+func versionLine(tags []string) string {
+	line := fmt.Sprintf("graphlume %s (commit %s, built %s, %s/%s", Version, Commit, BuildTime, osName(), archName())
+	if len(tags) > 0 {
+		line += ", tags " + buildTagsText(tags)
+	}
+	return line + ")"
 }
