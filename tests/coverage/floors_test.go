@@ -157,24 +157,96 @@ func TestCoverageMeetsTheFloors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := make([]string, 0, len(floors))
-	for name := range floors {
+	report, failures := checkFloors(got, total, floors, 0)
+	t.Log("\n" + report)
+	for _, f := range failures {
+		t.Error(f)
+	}
+}
+
+// TestCoverageHoldsTheCIFloors checks the profile the CI test job makes
+// (go test -coverprofile, each package credited only with its own tests, and
+// internal/cli left out because it runs sharded) against ci-floors.txt, with a
+// margin of two points: a run fails on a real drop, not on noise. It skips
+// unless GRAPHLUME_CI_COVER_PROFILE names the profile, and appends its report
+// to the file GRAPHLUME_COVER_SUMMARY names (the job summary in CI).
+func TestCoverageHoldsTheCIFloors(t *testing.T) {
+	profile := os.Getenv("GRAPHLUME_CI_COVER_PROFILE")
+	if profile == "" {
+		t.Skip("set GRAPHLUME_CI_COVER_PROFILE to the CI test job's go test -coverprofile profile")
+	}
+	got, total, err := packageCoverage(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	floors, err := readFloors("ci-floors.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, failures := checkFloors(got, total, floors, ciMargin)
+	if out := os.Getenv("GRAPHLUME_COVER_SUMMARY"); out != "" {
+		f, err := os.OpenFile(out, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: a path the caller names
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, werr := f.WriteString(report)
+		if cerr := f.Close(); werr != nil || cerr != nil {
+			t.Fatal(werr, cerr)
+		}
+	}
+	t.Log("\n" + report)
+	for _, f := range failures {
+		t.Error(f)
+	}
+}
+
+// ciMargin is how far below its CI floor a package may fall before the run
+// fails.
+const ciMargin = 2
+
+// checkFloors holds each floored package (TOTAL is the whole profile) to its
+// floor less margin. It returns a Markdown report listing every package in
+// the profile, and one failure per package below its floor or missing from the
+// profile.
+func checkFloors(got map[string]float64, total float64, floors map[string]float64, margin float64) (string, []string) {
+	var b strings.Builder
+	var failures []string
+	fmt.Fprintf(&b, "### Coverage by package\n\nTotal: %.1f%% of statements. ", total)
+	fmt.Fprintf(&b, "A floored package fails the run when it is more than %g points below its floor.\n\n", margin)
+	b.WriteString("| Package | Coverage | Floor | |\n|---|---:|---:|---|\n")
+	if floor, ok := floors["TOTAL"]; ok {
+		mark := "ok"
+		if total < floor-margin {
+			mark = "**below floor**"
+			failures = append(failures, fmt.Sprintf("TOTAL: %.1f%% of statements covered, below its floor of %.1f%%", total, floor))
+		}
+		fmt.Fprintf(&b, "| TOTAL | %.1f%% | %.1f%% | %s |\n", total, floor, mark)
+	}
+	names := make([]string, 0, len(got)+len(floors))
+	for name := range got {
 		names = append(names, name)
+	}
+	for name := range floors {
+		if _, ok := got[name]; !ok && name != "TOTAL" {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		floor := floors[name]
-		have, ok := total, true
-		if name != "TOTAL" {
-			have, ok = got[name]
-		}
-		if !ok {
-			t.Errorf("%s has a floor and no statements in the profile; fix its path or remove the line", name)
-			continue
-		}
-		t.Logf("%-32s %5.1f%%  (floor %.1f%%)", name, have, floor)
-		if have < floor {
-			t.Errorf("%s: %.1f%% of statements covered, below its floor of %.1f%%", name, have, floor)
+		have, measured := got[name]
+		floor, floored := floors[name]
+		switch {
+		case !measured:
+			fmt.Fprintf(&b, "| %s | not in this run | %.1f%% | **missing** |\n", name, floor)
+			failures = append(failures, fmt.Sprintf("%s has a floor and no statements in the profile; fix its path or remove the line", name))
+		case !floored:
+			fmt.Fprintf(&b, "| %s | %.1f%% | | |\n", name, have)
+		case have < floor-margin:
+			fmt.Fprintf(&b, "| %s | %.1f%% | %.1f%% | **below floor** |\n", name, have, floor)
+			failures = append(failures, fmt.Sprintf("%s: %.1f%% of statements covered, below its floor of %.1f%%", name, have, floor))
+		default:
+			fmt.Fprintf(&b, "| %s | %.1f%% | %.1f%% | ok |\n", name, have, floor)
 		}
 	}
+	return b.String(), failures
 }

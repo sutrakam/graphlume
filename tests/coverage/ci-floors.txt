@@ -1,0 +1,24 @@
+# Statement coverage floors for the CI test job's profile: go test -race
+# -covermode=atomic -coverprofile, each package credited with its own tests
+# only (not the cross-package figures in floors.txt). A run fails when a package
+# is more than two points below its floor (TestCoverageHoldsTheCIFloors).
+#
+# First set 2026-12-12, from a run without -race on darwin/amd64 at 9f6d7d90,
+# rounded down to the half point. Only the packages measured then have a floor;
+# add others from a CI run's job summary. internal/parse is left out: nine of
+# its test files skip under the race detector, so its CI figure is lower than
+# the one measured here. Raise a floor when a package's coverage rises; lower
+# one only with a reason in the commit.
+internal/answercache    79.5
+internal/config         75.5
+internal/doccheck       92
+internal/extractver     100
+internal/gitexec        91
+internal/graph          91.5
+internal/lease          93
+internal/mcp            85
+internal/safefile       63
+internal/search         97
+internal/security       87.5
+internal/store          78.5
+internal/uihub          86.5

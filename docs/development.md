@@ -105,6 +105,83 @@ the risk. Three of them are hidden from `go test ./...` by a build tag, which is
 the point — and also the hazard, so read "Tagged code rots silently" below before
 adding to any of them.
 
+### Test kinds at a glance
+
+`scripts/ci-local.sh` is the one local entry point: it runs what the CI chain
+runs, in the same order. The table is for running one kind on its own. Times are
+rough, for a laptop with nothing else running; a loaded machine takes two to
+three times as long.
+
+| Kind | What it covers | Command | CI job | Rough time |
+|---|---|---|---|---|
+| Unit | Each package's own tests, beside the code | `go test ./internal/<pkg>/` | `test` (with `-race`), `macos` (`-short`) | seconds to 2 min a package |
+| Race | The unit and integration tests under the race detector | `go test -race ./...` (leave `internal/cli` out; run it sharded as `test-cli` does) | `test`, `test-cli` (3 shards) | 25 to 30 min each |
+| Integration | Cross-package suites in `tests/` (`tests/integration`, `tests/architecture`, `tests/regression`). A directory, not a build tag: `go test ./...` runs them | `go test ./tests/integration/` | `test`, `macos` | 15 s to 2 min |
+| Slow (`-tags slow`) | `internal/cli` end-to-end tests behind `skipUnlessSlow`; the default run skips them to stay inside its budget | `go test -tags slow ./internal/cli/` | `test-cli`, `windows` | 20 to 30 min |
+| End to end | The built binary on this repository (init, index, resolve, compile, verify, accuracy, docs determinism) and the retrieval benchmark on `fixtures/payment-platform` | the "end-to-end" steps in `scripts/ci-local.sh` | `test` | 3 to 5 min |
+| Portal | `graphlume ui` in Chromium through Playwright, at 1280, 1440 and 1920 wide | `make portal-test` | `portal-e2e` | 5 to 10 min |
+| Wall-clock parser | Parser time bounds, without the race detector (they skip under it) | the `go test -count=1 -run '...' ./internal/parse/` line in `ci.yml` | `build` | under 1 min |
+| CGO parser (`-tags cgo_parser`) | The CGO and pure-Go parsers agree | `CGO_ENABLED=1 go test -tags cgo_parser -run 'Differential\|TestBothBackendsLoadAndParse\|TestCGO' ./internal/parse/` | `cgo-differential` | 2 to 5 min |
+| Zero egress | No network connection during index, resolve and serve, every connect traced | `scripts/verify-zero-egress.sh --model-asset <file>` | `zero-egress` | 10 to 20 min |
+| Fuzz | Untrusted-input parsers; see Tier 4 | `go test -run=NONE -fuzz=FuzzSplitIdentifier -fuzztime=5m ./internal/search/` | `deep` (on demand) | 5 to 10 min a target |
+| Scale | Index and query budgets on generated repositories | `go test ./tests/scale/` | `deep` (on demand, larger sizes) | 1 to 4 min default |
+| Soak (`-tags soak`) | Long-running watcher and indexing; see Tier 3 | `go test -tags soak -race ./tests/soak/...` | `deep` (on demand) | 2 min short, 8 min a test in CI |
+| Latency (`-tags perf`) | p95 context assembly on a large registry; see Tier 5 | `go test -tags perf -run 'TestP95\|TestCatalogueCacheRemoves' ./internal/context/` | `deep` (on demand) | 10 to 25 min |
+| Coverage floors | Each package's own-test coverage against `tests/coverage/ci-floors.txt` | see "Coverage" below | `test` | seconds (after the race run) |
+
+### Coverage
+
+Every CI run measures coverage in the `test` job (`go test -race
+-covermode=atomic -coverprofile=coverage.out`, every package but `internal/cli`,
+which runs sharded). The job summary lists each package's figure and the
+profile is kept as the `coverage` artifact for 14 days. These figures credit a
+package only with its own tests.
+
+`tests/coverage/ci-floors.txt` holds floors for some packages; a run fails when
+one of them is more than two points below its floor
+(`TestCoverageHoldsTheCIFloors`), so noise never fails it and a real drop does.
+A package without a floor is reported and never fails the run. The first floors
+were measured on 2026-12-12 without `-race` on 15 packages only (not the whole
+repository): together 86.0% of their statements, from 63.4% (`internal/safefile`)
+to 100% (`internal/extractver`); `internal/mcp` 85.2%, `internal/store` 78.5%,
+`internal/parse` 89.6% (no floor: nine of its test files skip under the race
+detector, so its CI figure is lower). To add or raise a
+floor, take the figure from a CI run's summary; lower one only with a reason in
+the commit. To check a profile by hand:
+
+```bash
+go test -covermode=atomic -coverprofile=/tmp/cover.out ./internal/mcp/ ./internal/store/
+GRAPHLUME_CI_COVER_PROFILE=/tmp/cover.out go test -count=1 -v -run TestCoverageHoldsTheCIFloors ./tests/coverage/
+```
+
+The weekly workflow measures the other way, cross-package (`-coverpkg=./...`:
+a function counts as covered when any test in the module ran it), and holds
+those figures to `tests/coverage/floors.txt` with no margin. The two files hold
+different numbers on purpose: do not copy one into the other.
+
+### Flaky tests
+
+A test that fails only on a loaded machine is a bug in the test or in the
+product, never a reason to rerun. In order of likelihood:
+
+- **Background work after return.** A command or server returns while a
+  goroutine still writes into `.graphlume`, and `t.TempDir` cleanup fails with
+  "directory not empty". Fix the product: the command waits for, or stops, its
+  background work before it returns.
+- **A wall-clock bound.** Assert on work done rather than elapsed time, scale
+  the bound for the race detector (`raceClockScale`, the scale suite's
+  `raceFactor`) or by measured machine slowness, or lift a deadline that the
+  test is not about (as `capsuleUntimed` does) while one test keeps the real
+  deadline. Never raise a timeout without the reason in the commit.
+- **Time in the answer.** Two calls straddle a second boundary; leave fields
+  such as `age_seconds` out of an equality check.
+- **Process-wide state.** Tests that call `parallelTest` must not set
+  environment variables, the working directory or package variables
+  (`TestParallelTestsTouchNoProcessGlobalState` enforces this in `internal/cli`).
+
+A fix is shown with `-count=20` and `-race -count=5` while something else loads
+the machine.
+
 ### Tier 1 — unit and integration, with the race detector
 
 ```bash
