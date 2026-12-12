@@ -1,11 +1,12 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/doccheck"
 )
 
 // Shipped docs make no claim the project has not measured or does not meet.
@@ -26,25 +27,20 @@ func TestShippedDocsMakeNoBannedClaims(t *testing.T) {
 		"docs/architecture-and-implementation.md", "docs/scaling-challenges-for-architect-review.md", "CHANGELOG.md"} // publish: private path
 	root := filepath.Join("..", "..")
 	var files []string
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
+	for _, rel := range doccheck.VisibleFiles(root) {
+		if !strings.HasSuffix(rel, ".md") || strings.Contains(rel, "node_modules/") {
+			continue
 		}
-		rel, _ := filepath.Rel(root, p)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() && (rel == ".git" || rel == ".claude" || rel == "dist" || strings.Contains(rel, "node_modules")) {
-			return filepath.SkipDir
-		}
-		if !d.IsDir() && strings.HasSuffix(rel, ".md") {
-			for _, s := range skip {
-				if strings.HasPrefix(rel, s) {
-					return nil
-				}
+		skipped := false
+		for _, sk := range skip {
+			if strings.HasPrefix(rel, sk) {
+				skipped = true
 			}
+		}
+		if !skipped {
 			files = append(files, rel)
 		}
-		return nil
-	})
+	}
 	for _, f := range files {
 		for i, line := range strings.Split(repoFile(t, f), "\n") {
 			for _, re := range banned {
