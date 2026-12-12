@@ -42,7 +42,7 @@ func TestApexResolution(t *testing.T) {
 		{cls + "svc/CartService.cls:CartService.checkout", cls + "util/Logger.cls:Logger.info", high},
 		// Another class's static method, from a trigger-handler.
 		{cls + "handlers/AccountHandler.cls:AccountHandler.onInsert", cls + "svc/CartService.cls:CartService.checkout", high},
-		{"force-app/main/default/triggers/AccountTrigger.trigger:(top level)", cls + "handlers/AccountHandler.cls:AccountHandler.onInsert", high},
+		{"force-app/main/default/triggers/AccountTrigger.trigger:AccountTrigger", cls + "handlers/AccountHandler.cls:AccountHandler.onInsert", high},
 		{cls + "handlers/AccountHandler.cls:AccountHandler.onInsert", cls + "util/Money.cls:Money.zero", high},
 		// An @isTest class.
 		{cls + "svc/CartServiceTest.cls:CartServiceTest.testCheckout", cls + "svc/CartService.cls:CartService", high},
