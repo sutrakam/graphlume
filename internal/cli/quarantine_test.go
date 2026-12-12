@@ -2,10 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // An index that fails its integrity check is never deleted: init moves it to
@@ -42,5 +45,53 @@ func TestADamagedIndexIsQuarantinedNotDeleted(t *testing.T) {
 	}
 	if out, err := run(t, root, "doctor", "--verify-index"); err != nil {
 		t.Fatalf("doctor after the rebuild: %v\n%s", err, out)
+	}
+}
+
+// init --force on an index with no invariants or notes to carry sets the old
+// index aside as index.db.replaced-<timestamp>, byte for byte, instead of
+// deleting it (audit 10).
+func TestInitForceSetsTheOldIndexAside(t *testing.T) {
+	parallelTest(t)
+	root, dbPath := builtProject(t)
+	// The log folded into the file, as init's own checkpoint does first.
+	db, err := store.Open(context.Background(), store.Options{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecWrite(context.Background(), `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(dbPath) //nolint:gosec // G304: the test's own index
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, root, "init", "--force"); err != nil {
+		t.Fatalf("init --force: %v\n%s", err, out)
+	}
+	moved, err := filepath.Glob(dbPath + ".replaced-*")
+	if err != nil || len(moved) != 1 {
+		t.Fatalf("set-aside copies: %v (%v), want one index.db.replaced-<timestamp>", moved, err)
+	}
+	got, err := os.ReadFile(moved[0]) //nolint:gosec // G304: a path the glob found
+	if err != nil {
+		t.Fatal(err)
+	}
+	// init opens the old index to look for invariants and notes, and SQLite
+	// bumps the header's file change counter (bytes 24-27, mirrored at 92-95)
+	// on that open; every page is otherwise the old one.
+	for _, off := range []int{24, 92} {
+		if len(got) >= off+4 && len(old) >= off+4 {
+			copy(got[off:off+4], old[off:off+4])
+		}
+	}
+	if !bytes.Equal(got, old) {
+		t.Errorf("%s is not the old index byte for byte", moved[0])
+	}
+	if out, err := run(t, root, "doctor", "--verify-index"); err != nil {
+		t.Fatalf("doctor after init --force: %v\n%s", err, out)
 	}
 }
