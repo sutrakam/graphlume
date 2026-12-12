@@ -1,6 +1,6 @@
 # Studio test harness
 
-End-to-end, audit and visual tests for Studio, the new GraphLume web application. Test-only: Playwright is a dev dependency and ships nowhere. Plan: `docs/internal/studio-ui-implementation-plan.md` (sections 7 and 9). The mock in `docs/design/studio-mock/` is the specification.
+End-to-end, audit and visual tests for Studio, the new GraphLume web application. Test-only: Playwright is a dev dependency and ships nowhere. Plan: `docs/internal/studio-ui-implementation-plan.md` (sections 7 and 9). The mock in `internal-notes/docs/design/studio-mock/` is the specification.
 
 ## Setup
 
@@ -124,7 +124,7 @@ The CSV has `board,id,kind,label,goes_to,state_handler` from the mock, and `expe
 npm run baselines     # renders the mock into baseline/: 22 boards at 1440x960 + Rail, RailSlim, TopBar crops
 ```
 
-The mock needs its canvas runtime (`support.js`), which is not in `docs/design/studio-mock/`. Baselines render from `STUDIO_MOCK_DIR` (default `<acceptance>/mock-render`) through a tiny static server. Fonts are fetched once from the mock's own links and cached in `.out/fontcache/` (shared by runs). In a spec:
+The mock needs its canvas runtime (`support.js`), which is not in `internal-notes/docs/design/studio-mock/`. Baselines render from `STUDIO_MOCK_DIR` (default `<acceptance>/mock-render`) through a tiny static server. Fonts are fetched once from the mock's own links and cached in `.out/fontcache/` (shared by runs). In a spec:
 
 ```ts
 import { expectMatchesBaseline } from '../visual/compare';

@@ -2,7 +2,7 @@
 
 Studio is the new GraphLume web application. It replaces the old portal (`internal/portal/`) in one cutover. Until then it is developed here and reached through a hidden command, `graphlume studio`. **Nothing in this package imports, copies or links to `internal/portal/`.** Read these first:
 
-- Specification: `docs/design/studio-mock/` (markup and copy are the spec; `studio.css` has the tokens).
+- Specification: `internal-notes/docs/design/studio-mock/` (markup and copy are the spec; `studio.css` has the tokens).
 - Plan: `docs/internal/studio-ui-implementation-plan.md`. Backend needs: `docs/internal/studio-backend-plan.md`.
 - Every click to build: `docs/internal/studio-click-inventory.csv`.
 

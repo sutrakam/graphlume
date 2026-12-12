@@ -95,3 +95,12 @@ docs/archive/
 # Growth planning working copies (kept local)
 docs/growth/ALIGNMENT.md
 docs/growth/PLAN.md
+
+# Maintainer-only documents kept on disk under internal-notes/ (never published)
+/docs/design/
+/docs/corpus.md
+/docs/growth/SUBMISSIONS.md
+/docs/growth/ALIGNMENT.md
+/docs/growth/PLAN.md
+/docs/internal/
+/RELEASE_READINESS_REPORT.md

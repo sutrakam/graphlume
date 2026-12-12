@@ -1,5 +1,5 @@
 /* GraphLume Studio design tokens.
-   Ported from docs/design/studio-mock/studio.css. Every colour, radius, font size and shadow
+   Ported from internal-notes/docs/design/studio-mock/studio.css. Every colour, radius, font size and shadow
    used anywhere in Studio is a custom property defined here. Spacing is 0, 4, 8, 12, 16, 24
    or 32 px and nothing else (a 1 px border excepted). */
 :root {

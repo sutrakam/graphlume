@@ -1,4 +1,4 @@
-/* Symbol page. Tokens only; spacing 0/4/8/12/16/24/32. Layout follows docs/design/studio-mock/Symbol.dc.html. */
+/* Symbol page. Tokens only; spacing 0/4/8/12/16/24/32. Layout follows internal-notes/docs/design/studio-mock/Symbol.dc.html. */
 .sym-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s4); }
 .sym-id { max-width: 760px; min-width: 0; }
 .sym-name { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }

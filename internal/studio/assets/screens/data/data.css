@@ -1,4 +1,4 @@
-/* Routes and data. Tokens only; spacing 0/4/8/12/16/24/32. Layout follows docs/design/studio-mock/Inventory.dc.html. */
+/* Routes and data. Tokens only; spacing 0/4/8/12/16/24/32. Layout follows internal-notes/docs/design/studio-mock/Inventory.dc.html. */
 /* As in the mock, the screen fits the window: the list scrolls inside its card and the pager stays at the card's foot (g2 F19). */
 .page.data { flex: 1 1 0; min-height: 0; }
 .data-main > .data-panel { flex: 1; min-height: 0; }

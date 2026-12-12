@@ -549,6 +549,6 @@ func TestPublicFactsDockerCatalogTools(t *testing.T) {
 	sort.Strings(a)
 	sort.Strings(b)
 	if strings.Join(a, ",") != strings.Join(b, ",") {
-		t.Errorf("packaging/docker-mcp/tools.json lists %v; the minimal profile serves %v. Regenerate it as docs/growth/SUBMISSIONS.md says", b, a)
+		t.Errorf("packaging/docker-mcp/tools.json lists %v; the minimal profile serves %v. Regenerate it from `graphlume tool list --profile minimal --json` (name, description and arguments of each tool)", b, a)
 	}
 }

@@ -1,4 +1,4 @@
-/* Reset, typography, layout primitives. Measurements are those of docs/design/studio-mock/studio.css. */
+/* Reset, typography, layout primitives. Measurements are those of internal-notes/docs/design/studio-mock/studio.css. */
 @font-face { font-family: 'Inter'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('fonts/inter-latin-var.woff2') format('woff2'); }
 @font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/jetbrains-mono-latin-400.woff2') format('woff2'); }
 @font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/jetbrains-mono-latin-500.woff2') format('woff2'); }
