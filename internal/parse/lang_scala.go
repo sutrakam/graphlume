@@ -58,6 +58,8 @@ func init() {
 (val_declaration (modifiers) . (identifier) @name) @definition.field
 (var_declaration . (identifier) @name) @definition.field
 (var_declaration (modifiers) . (identifier) @name) @definition.field
+(val_definition pattern: (identifier) @name) @definition.field
+(var_definition pattern: (identifier) @name) @definition.field
 `, false)
 	definitionRefiners["scala"] = dropLocalDefinitions
 }
@@ -76,6 +78,11 @@ func init() {
 //
 //	def run(a: Int) = { def helper(b: Int) = b + 1; helper(a) }    helper is local
 //	val r = new Runnable { def run(): Unit = () }                  an anonymous class's
+//
+// A `val` or `var` with a value is a field on the same terms: one in the body
+// of a class, object or trait is a member (`Widget.default`), one in a def's
+// block is a local and is dropped. A destructuring `val (a, b) = ...` is not
+// taken: its pattern names several values and none is a declaration's name.
 //
 // A local def cannot be named from outside its block, and the members of an
 // anonymous class are reached only through the type it extends, so neither
@@ -96,7 +103,7 @@ func dropLocalDefinitions(root *ts.Node, lang *ts.Language, _ string, _ []byte, 
 			continue
 		}
 		switch decl.Type(lang) {
-		case "function_definition", "function_declaration", "type_definition":
+		case "function_definition", "function_declaration", "type_definition", "val_definition", "var_definition":
 		default:
 			continue
 		}

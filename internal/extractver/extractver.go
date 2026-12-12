@@ -76,8 +76,12 @@ const Shared = "10"
 // `using` aliases and concepts, PHP constants, Java annotation elements and
 // interface constants, Scala abstract vals and vars, Crystal annotation types
 // and Apex triggers.
+//
+// scala 2, apex 2, d 1: Scala vals and vars with a value in a class, object or
+// trait body are fields; Apex fields, constants and properties are fields; a D
+// template (and a mixin template's) is a package that owns its members.
 var perLanguage = map[string]int{"go": 3, "java": 3, "python": 1, "typescript": 2, "c_sharp": 2, "tsx": 1,
-	"cpp": 1, "cuda": 1, "hlsl": 1, "php": 1, "scala": 1, "crystal": 1, "apex": 1}
+	"cpp": 1, "cuda": 1, "hlsl": 1, "php": 1, "scala": 2, "crystal": 1, "apex": 2, "d": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

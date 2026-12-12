@@ -1,15 +1,16 @@
-a9f0fed9e7896dbc87560e6705188215a6bd8c83db1b2dfedb19ea0ed14465a1
+ef384b23670863e5ad009c23748d72e37d5ff7a3f3e0404bbc2fa038806a5da2
 shared 10
-apex 1
+apex 2
 c_sharp 2
 cpp 1
 crystal 1
 cuda 1
+d 1
 go 3
 hlsl 1
 java 3
 php 1
 python 1
-scala 1
+scala 2
 tsx 1
 typescript 2

@@ -291,8 +291,15 @@ var supplements = map[string]string{
 	// field, a parameter, a local, a return type, a type argument) is a use of
 	// that type: `reference.type` binds only to a type and, where the org holds
 	// none of the name (String, Account, a standard SObject), is ignored.
+	//
+	// A field is a field, as Java's is: `private Integer count;`, a constant
+	// (`static final`, or one declared in an interface) and a property with
+	// accessors (`String name { get; set; }`) alike, each declarator its own.
+	// A local of a method is a local_variable_declaration and is not taken.
 	"apex": `
 (trigger_declaration . (identifier) @name) @definition.class
+(field_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field
+(constant_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field
 (object_creation_expression . (type_identifier) @name @reference.call.new)
 (object_creation_expression . (generic_type . (type_identifier) @name) @reference.call.new)
 (object_creation_expression . (scoped_type_identifier (type_identifier) @name .) @reference.call.new)
