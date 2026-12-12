@@ -16,17 +16,26 @@ import (
 func newHookPostToolCmd(g *Global) *cobra.Command {
 	return &cobra.Command{
 		Use:   "post-tool",
-		Short: "Record what a GraphLume answer named and what a Read returned (PostToolUse)",
-		Long: `Reads a PostToolUse event as JSON on standard input and prints nothing.
+		Short: "Record what a GraphLume answer named and what a Read returned, and name callers an edit may have broken (PostToolUse)",
+		Long: `Reads a PostToolUse event as JSON on standard input.
 
   mcp__graphlume__*  The files and lines the answer named are kept, per
                      session, so the Read guard can point at the part of a
                      file the agent just asked about.
   Read               The size of what the Read returned is kept, so 'gain'
                      can subtract the reads that followed an outline.
+  Edit, Write,       The edited file is parsed once and its definitions
+  MultiEdit          compared with the ones the index recorded. A definition
+                     whose parameter count or signature changed, or that is
+                     gone, and that other files call at high or exact
+                     confidence, is named with those call sites (up to 10 per
+                     definition) as context added to the call. Nothing is
+                     printed when nothing may be broken. Nothing is
+                     re-indexed.
 
 It keeps hashes, line numbers and byte counts in .graphlume/hooks.db: never a
-path, a name or file contents. It always exits 0.`,
+path, a name or file contents. It never blocks or changes a call, prints
+nothing on any error or past its time bound, and always exits 0.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if out := postTool(cmd.Context(), g, cmd.InOrStdin(), time.Now()); len(out) > 0 {
@@ -37,27 +46,33 @@ path, a name or file contents. It always exits 0.`,
 	}
 }
 
-// postTool records one PostToolUse event, best effort and bounded. Its answer
-// is the note to add to the call, nil for none: only in hook_mode = "enrich",
-// and only on a Read of a file the index parsed in part.
+// postTool records one PostToolUse event, best effort and bounded by the
+// bounds in ctx (preToolTimes). Its answer is the note to add to the call, nil
+// for none: after an Edit, Write or MultiEdit of an indexed file, the callers
+// it may have broken (editAnswer); and in hook_mode = "enrich", on a Read of a
+// file the index parsed in part.
 func postTool(ctx context.Context, g *Global, stdin io.Reader, now time.Time) (answer []byte) {
 	defer func() {
 		if recover() != nil {
 			answer = nil // a recorder must never fail the user's call
 		}
 	}()
-	if g.hookReadOnly {
-		return nil // as root, a record would leave a root-owned ledger behind
-	}
-	ctx, cancel := context.WithTimeout(ctx, hookWallLimit)
+	times := preToolTimes(ctx)
+	ctx, cancel := context.WithTimeout(ctx, times.wall)
 	defer cancel()
-	in, ok := readPostTool(stdin)
+	in, ok := readPostTool(stdin, times.input)
 	if !ok || in.SessionID == "" {
 		return nil
 	}
 	root := hookRoot(g, in.CWD)
 	if root == "" {
 		return nil
+	}
+	if editTool(in.ToolName) {
+		return editAnswer(ctx, root, in) // reads the index and writes nothing
+	}
+	if g.hookReadOnly {
+		return nil // as root, a record would leave a root-owned ledger behind
 	}
 	switch {
 	case hookrouter.GraphLumeTool(in.ToolName):
@@ -129,7 +144,7 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-func readPostTool(r io.Reader) (hookrouter.PostInput, bool) {
+func readPostTool(r io.Reader, wait time.Duration) (hookrouter.PostInput, bool) {
 	type result struct {
 		in  hookrouter.PostInput
 		err error
@@ -142,7 +157,7 @@ func readPostTool(r io.Reader) (hookrouter.PostInput, bool) {
 	select {
 	case res := <-ch:
 		return res.in, res.err == nil
-	case <-time.After(hookInputWait):
+	case <-time.After(wait):
 		return hookrouter.PostInput{}, false
 	}
 }
