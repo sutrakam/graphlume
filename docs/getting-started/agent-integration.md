@@ -34,24 +34,16 @@ you can paste it rather than editing it.
 
 ### Claude Code, as a plugin
 
-This repository ships a plugin manifest at `.claude-plugin/plugin.json`. It
-registers the same MCP server *and* installs the guidance as a skill, so one
-step delivers both halves:
+This repository ships a plugin in `packaging/claude-plugin/` (manifest at
+`packaging/claude-plugin/.claude-plugin/plugin.json`). It registers the same MCP
+server *and* installs the guidance as skills, so one step delivers both halves:
 
 ```
-claude --plugin-dir /path/to/graphlume
+claude --plugin-dir /path/to/graphlume/packaging/claude-plugin
 ```
 
 `--plugin-dir` loads a plugin straight from a directory, without installing it.
-To install it properly, or to hand it to a team, add the repository as a
-marketplace — `.claude-plugin/marketplace.json` is there for that:
-
-```
-/plugin marketplace add /path/to/graphlume
-/plugin install graphlume@graphlume
-```
-
-The manifest pins the project root with `${CLAUDE_PROJECT_DIR}`, which Claude
+The plugin's `.mcp.json` pins the project root with `${CLAUDE_PROJECT_DIR}`, which Claude
 Code expands to the project you have open:
 
 ```json
