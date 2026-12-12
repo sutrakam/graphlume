@@ -97,4 +97,4 @@ when you need a per-client setting such as `--tool-profile` or `--allow-edits`.
 4. Check `graphlume doctor` when one repository looks stale.
 
 For the individual flags, see the [CLI reference](../CLI.md). For the
-configuration keys, see the [user manual](../user-manual.md).
+configuration keys, see the [user guide](../USER_GUIDE.md#25-configuration-reference).

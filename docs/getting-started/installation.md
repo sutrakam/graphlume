@@ -276,5 +276,5 @@ A build from source prints `graphlume dev (commit none, built unknown, darwin/ar
 ---
 
 ## Next Steps
-- Follow the [60-Second Quickstart](../USER_GUIDE.md) to index your first repository.
+- Follow the [user guide](../USER_GUIDE.md) to index your first repository.
 - Wire your coding environment with the [Agent Integration Guide](../agent-integration.md).

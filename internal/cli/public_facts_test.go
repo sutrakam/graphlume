@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/doccheck"
 )
 
 // The public text (README, llms.txt, docs/growth/messaging.md and the package
@@ -376,33 +378,23 @@ func TestPublicFactsNoPlaceholderHashes(t *testing.T) {
 	parallelTest(t)
 	zero := regexp.MustCompile(`"fileSha256"\s*:\s*"0{64}"`)
 	root := filepath.Join("..", "..")
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, p)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			switch {
-			case rel == ".git", rel == "dist", rel == ".graphlume", strings.Contains(rel, "node_modules"), strings.HasSuffix(rel, "/testdata"):
-				return filepath.SkipDir
-			}
-			return nil
+	for _, rel := range doccheck.VisibleFiles(root) {
+		if strings.HasSuffix(rel, "/testdata") || strings.Contains(rel, "/testdata/") || strings.HasPrefix(rel, ".graphlume/") {
+			continue
 		}
 		if rel == "server.json" || strings.HasSuffix(rel, "_test.go") {
-			return nil
+			continue
 		}
 		switch filepath.Ext(rel) {
 		case ".json", ".yaml", ".yml", ".md", ".txt", ".sh", ".rb", ".in", ".nix":
 		default:
-			return nil
+			continue
 		}
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		if err == nil && zero.Match(b) {
 			t.Errorf("%s has a placeholder fileSha256; only the server.json template may", rel)
 		}
-		return nil
-	})
+	}
 }
 
 // TestPublicFactsRepositoryLinks: the module, the installers and the MCP
@@ -410,30 +402,73 @@ func TestPublicFactsNoPlaceholderHashes(t *testing.T) {
 // repository must too.
 func TestPublicFactsRepositoryLinks(t *testing.T) {
 	parallelTest(t)
+	for _, p := range repoLinkProblems(filepath.Join("..", "..")) {
+		t.Error(p)
+	}
+}
+
+// repoLinkProblems reports every link to the repository under root that names
+// another owner. It reads the named release files and the pages of docs that
+// the repository holds (doccheck.VisibleFiles): notes ignored by .gitignore
+// are on the maintainer's disk only and are not checked.
+func repoLinkProblems(root string) []string {
 	link := regexp.MustCompile(`github\.com/([A-Za-z0-9_.-]+)/graphlume\b`)
 	files := []string{"README.md", "llms.txt", "llms-install.md", "go.mod", "server.json", "action.yml",
 		"packaging/npm/graphlume/package.json", "packaging/mcpb/manifest.json", "editors/vscode/package.json",
 		".github/SECURITY.md", ".github/ISSUE_TEMPLATE/config.yml", "Dockerfile", "Dockerfile.full"}
-	docs, _ := filepath.Glob(filepath.Join("..", "..", "docs", "*.md"))
-	more, _ := filepath.Glob(filepath.Join("..", "..", "docs", "*", "*.md"))
-	for _, p := range append(docs, more...) {
-		rel, _ := filepath.Rel(filepath.Join("..", ".."), p)
-		rel = filepath.ToSlash(rel)
-		if rel == "docs/growth/ALIGNMENT.md" || rel == "docs/growth/PLAN.md" { // local planning copies, not tracked
-			continue
-		}
-		files = append(files, rel)
+	seen := map[string]bool{}
+	for _, f := range files {
+		seen[f] = true
 	}
-	for _, rel := range files {
-		text, ok := optionalRepoFile(t, rel)
-		if !ok {
-			continue
+	for _, rel := range doccheck.VisibleFiles(root) {
+		if strings.HasPrefix(rel, "docs/") && strings.HasSuffix(rel, ".md") && strings.Count(rel, "/") <= 2 && !seen[rel] {
+			files = append(files, rel)
 		}
-		for _, m := range link.FindAllStringSubmatch(text, -1) {
+	}
+	var out []string
+	for _, rel := range files {
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			continue // the public export may leave a file out
+		}
+		for _, m := range link.FindAllStringSubmatch(string(b), -1) {
 			if m[1] != "sutrakam" {
-				t.Errorf("%s links %s; the repository is github.com/sutrakam/graphlume", rel, m[0])
+				out = append(out, fmt.Sprintf("%s links %s; the repository is github.com/sutrakam/graphlume", rel, m[0]))
 			}
 		}
+	}
+	return out
+}
+
+// An ignored note with a bad link is not part of the repository, so it must
+// not fail the check; the same link in a tracked page must.
+func TestPublicFactsRepositoryLinksReadOnlyVisibleFiles(t *testing.T) {
+	parallelTest(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".gitignore", "/docs/notes/\n")
+	write("docs/notes/old.md", "see github.com/satyendrakumarsingh/graphlume\n")
+	write("docs/ok.md", "see github.com/sutrakam/graphlume\n")
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	if got := repoLinkProblems(root); len(got) != 0 {
+		t.Fatalf("an ignored file failed the check: %v", got)
+	}
+	write("docs/bad.md", "see github.com/satyendrakumarsingh/graphlume\n")
+	if got := repoLinkProblems(root); len(got) != 1 || !strings.HasPrefix(got[0], "docs/bad.md") {
+		t.Fatalf("a bad link in a visible page was not reported once: %v", got)
 	}
 }
 

@@ -26,7 +26,7 @@ import (
 // The samples are not vendored: they are several thousand files under many
 // licences, and the table-driven tests in detect_test.go carry the snippets
 // the rules are held to. This run is the accuracy check behind the table in
-// docs/user-manual.md, "How a file's language is decided".
+// docs/USER_GUIDE.md, "How a file's language is decided".
 const linguistSamplesEnv = "GRAPHLUME_LINGUIST_SAMPLES"
 
 // linguistGrammar maps a Linguist language to the grammar that should read it,

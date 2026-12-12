@@ -366,7 +366,7 @@ value is in the joins — "what breaks if I change this?" needs symbols *and* AP
 require a second store, a second source of truth, or a non-reproducible pass is
 a candidate for this page rather than for the roadmap.
 
-See [GUIDE.md](USER_GUIDE.md) for what it does do, and [FAQ.md](FAQ.md) for the
+See the [user guide](USER_GUIDE.md) for what it does do, and [FAQ.md](FAQ.md) for the
 questions these decisions raise.
 
 ## Semantic (embedding-based) code search — not now, and the condition that would change it

@@ -4,7 +4,7 @@
 # Run from the repository root after editing any of the files below.
 set -eu
 
-files="llms.txt docs/guides/cli-output-guide.md docs/guides/portal-guide.md docs/agent-integration.md docs/CLI.md docs/DESIGN_AND_ARCHITECTURE.md docs/FAQ.md docs/accuracy.md docs/WHY_NOT_VECTOR_RAG.md"
+files="llms.txt docs/guides/cli-output-guide.md docs/guides/portal-guide.md docs/agent-integration.md docs/CLI.md docs/architecture.md docs/FAQ.md docs/accuracy.md docs/WHY_NOT_VECTOR_RAG.md"
 
 {
   printf '# GraphLume: complete reference\n'

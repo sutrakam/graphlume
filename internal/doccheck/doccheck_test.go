@@ -1,7 +1,6 @@
 package doccheck
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,12 +73,11 @@ func TestDocsNameRealFlags(t *testing.T) {
 	root := cli.NewRoot()
 	var files []string
 	files = append(files, filepath.Join(repo, "README.md"))
-	_ = filepath.WalkDir(filepath.Join(repo, "docs"), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".md") && !skipped(filepath.ToSlash(p)) {
-			files = append(files, p)
+	for _, rel := range VisibleFiles(repo) {
+		if strings.HasPrefix(rel, "docs/") && strings.HasSuffix(rel, ".md") && !skipped(rel) {
+			files = append(files, filepath.Join(repo, filepath.FromSlash(rel)))
 		}
-		return nil
-	})
+	}
 	var problems []Problem
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
