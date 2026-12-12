@@ -23,7 +23,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/cli"
+	"github.com/sutrakam/graphlume/internal/cli"
 )
 
 const chartDir = "../../deploy/helm/graphlume"
@@ -583,5 +583,74 @@ func TestPlainManifestsMatchTheChartDefaults(t *testing.T) {
 	}
 	if a, b := strip(strs(pc["args"])), strip(strs(cc["args"])); strings.Join(a, " ") != strings.Join(b, " ") {
 		t.Errorf("args differ:\n plain %v\n chart %v", a, b)
+	}
+}
+
+// The systemd unit hides /home and makes the rest read-only, so everything
+// the server writes has to be in a path the unit leaves writable: the index
+// directory, the audit log, and HOME, where ~/.graphlume keeps the key that
+// stamps the index (without it the index is rebuilt at every start).
+func TestSystemdUnitCoversWhereTheServerWrites(t *testing.T) {
+	unit := string(readFile(t, "../../deploy/systemd/graphlume.service"))
+	kv := func(key string) []string {
+		var out []string
+		for _, l := range strings.Split(unit, "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), key+"="); ok {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	if strings.Join(kv("ProtectSystem"), "") != "strict" || strings.Join(kv("ProtectHome"), "") != "yes" {
+		t.Fatal("the unit no longer sets ProtectSystem=strict and ProtectHome=yes; this test assumes both")
+	}
+	writable := strings.Fields(strings.Join(kv("ReadWritePaths"), " "))
+	for _, d := range kv("StateDirectory") {
+		writable = append(writable, "/var/lib/"+d)
+	}
+	covered := func(p string) bool {
+		for _, w := range writable {
+			if p == w || strings.HasPrefix(p, strings.TrimSuffix(w, "/")+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	home := ""
+	for _, e := range kv("Environment") {
+		if v, ok := strings.CutPrefix(e, "HOME="); ok {
+			home = v
+		}
+	}
+	exec := strings.Join(kv("ExecStart"), " ")
+	field := func(flag string) string {
+		f := strings.Fields(exec)
+		for i, w := range f {
+			if w == flag && i+1 < len(f) {
+				return f[i+1]
+			}
+			if v, ok := strings.CutPrefix(w, flag+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	project, audit := field("--project"), field("--audit-log")
+	if project == "" || audit == "" || home == "" {
+		t.Fatalf("the unit needs --project, --audit-log and Environment=HOME: %q %q %q", project, audit, home)
+	}
+	for what, p := range map[string]string{
+		"the index directory": project + "/.graphlume",
+		"the audit log":       audit,
+		"the index-trust key": home + "/.graphlume/index-trust.key",
+		"the audit salt":      home + "/.config/graphlume/audit.salt",
+		"the network ledger":  home + "/.graphlume/network.jsonl",
+	} {
+		if !covered(p) {
+			t.Errorf("%s (%s) is outside every writable path of the unit: %v", what, p, writable)
+		}
+	}
+	if covered("/etc/graphlume/tokens.json") {
+		t.Error("the tokens file is writable by the service")
 	}
 }

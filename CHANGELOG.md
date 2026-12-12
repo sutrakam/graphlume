@@ -152,8 +152,9 @@ default* below.
   with a diagram, and states where the code enforces `GRAPHLUME_OFFLINE` and
   where it does not.
 - `docs/operations/egress.md` lists three paths it left out: `version --check`
-  and `upgrade`, the GitHub App, and `serve --sync`, whose `git fetch` is not
-  covered by `GRAPHLUME_OFFLINE`.
+  and `upgrade`, the GitHub App, and `serve --sync`. The `git fetch` of
+  `serve --sync` now honours `GRAPHLUME_OFFLINE` and download restrictions and
+  records each remote host in `~/.graphlume/network.jsonl` before it runs.
 - The Helm chart (`deploy/helm/graphlume`, chart 0.2.0) and `deploy/k8s` now run
   as the image's own user (65532, not 10001), give the read-only root
   filesystem the writable `/tmp` and home directory the server needs (the

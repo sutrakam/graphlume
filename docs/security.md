@@ -473,8 +473,11 @@ By default, nothing GraphLume does makes a network request.
   subcommand with the repository's own fsmonitor, signature, external-diff and
   textconv hooks turned off, and git never prompts or takes an optional lock. A
   binary that is absent makes those answers unresolved, never wrong.
-- The single binary has no update check, no analytics, and no telemetry
-  destination configured.
+- The single binary has no analytics and no telemetry destination configured,
+  and checks for nothing on its own. `graphlume version --check` and
+  `graphlume upgrade` make one request to the release host, only when you run
+  them (recorded in the network ledger, refused under `GRAPHLUME_OFFLINE`). See
+  [egress](operations/egress.md).
 - The requests it does make once you consent (indexer provisioning, the
   semantic model) all leave through one download path, which records each one
   in `~/.graphlume/network.jsonl` (time, host, file) before sending it and does

@@ -334,6 +334,7 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 - **Secrets are redacted** (`.env*` files, keys and credential patterns) before anything is stored or returned, and the audit log records a salted hash and the shape of each call's arguments, never the arguments.
 - **Safe on untrusted repositories.** A repository's own `.graphlume.yml` can only choose what to index; running a compiler indexer is allowed only by your user configuration, compiler indexes are kept in your user cache directory, and reads are confined to the repository root.
 - **Verifiable releases.** Every release ships SHA-256 checksums signed with Sigstore, signed build provenance (SLSA Build L2) and CycloneDX SBOMs; the installers verify the signature when cosign or gh is installed. See [verifying a release](docs/operations/verifying-a-release.md).
+- **Self-hosting.** The [threat model](docs/security/threat-model.md) lists each trust boundary, the control in code for every threat and the risks that have none; the [data flow](docs/security/data-flow.md) follows what goes where. The [team server guide](docs/guides/team-server.md) and the [Helm chart](deploy/helm/graphlume/README.md) run it with named, scoped tokens on a read-only root filesystem.
 
 Report a vulnerability privately as described in [SECURITY.md](.github/SECURITY.md). Details: [security model](docs/security.md).
 

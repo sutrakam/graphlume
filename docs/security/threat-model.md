@@ -118,6 +118,7 @@ disclosure, **D**enial of service, **E**levation of privilege.
 | I | Audit export sends data somewhere unintended | Off by default, user config only; a network output is refused under `GRAPHLUME_OFFLINE`; every string is redacted first; an export that is down drops lines, never delays a call | `internal/cli/auditopen.go`, `TestAuditExportKeysAreUserConfigOnly`, `TestSyslogSinkRedacts`, `TestFileSinkStalledDiskDropsWithoutBlocking` |
 | T | A forged push webhook makes the server fetch and re-index (`--sync`) | The webhook needs a valid HMAC-SHA256 signature under `GRAPHLUME_SYNC_SECRET`; without the secret there is no webhook route | `TestWebhookHMACRequired` (`internal/sync`) |
 | T | A forged GitHub App webhook (`--github-app`) | Signature check with the app's webhook secret | `TestGitHubAppWebhookSignature` (`internal/githubapp`) |
+| I | `--sync` makes the server fetch where it should not | The fetch is refused under `GRAPHLUME_OFFLINE` or a download restriction, and each remote host is written to the network ledger before git starts | `TestSyncFetchRefusedUnderOffline`, `TestSyncFetchRefusedByARestriction`, `TestSyncFetchIsRecordedInTheLedgerBeforeItRuns` |
 | I | Traffic is read or altered in transit | **No control in the binary.** The server speaks plain HTTP | [Open risks](#open-risks) |
 
 ### B4 Shared server (`serve --shared`)
@@ -201,7 +202,7 @@ accepted today and listed so nobody has to find it.
 | Rate limit is per process and in memory | B3 | It does not span replicas or restarts | One replica; a rate limit at the proxy |
 | The audit chain detects, it does not prevent | B3 | A process that can write the log can rewrite the whole chain; the log sits on the volume the server writes | Ship it off the machine with `audit.export_file` or `audit.syslog` (user config), set `audit.compliance` (refuses a retention under 365 days) |
 | `/healthz` and `/readyz` are unauthenticated | B3 | They need a loopback or allowed `Host`, and answer only liveness, `indexed_at` and `age_seconds` | Keep them off the public host name |
-| `serve --sync` runs `git fetch` | B3 | The fetch is made by the `git` binary, outside `internal/download`, so `GRAPHLUME_OFFLINE` and the network ledger do not cover it. Not in the zero-egress script | Do not use `--sync` where egress must be zero; restrict egress with a NetworkPolicy |
+| `serve --sync` fetches by the `git` binary | B3 | `GRAPHLUME_OFFLINE` and restrictions refuse it and each remote host is recorded (`TestSyncFetchRefusedUnderOffline`), but git's own transport (ssh, credential helpers, a remote helper) is not governed beyond that, and `verify-zero-egress.sh` does not run it | Leave `--sync` off where egress must be zero; restrict egress with a NetworkPolicy |
 | Same-account processes are trusted | B2, B4 | They can read the index, the trust key, the hub token and the socket | Run the server as its own account (the chart does) |
 | The index is not encrypted | B2 | It holds symbol names, signatures, doc comments and a redacted copy of source | Encrypt the volume; filesystem permissions |
 | Secret redaction is pattern-based | B1, B2 | A credential with no recognisable shape is not found | Exclude secret-bearing files |
@@ -210,7 +211,6 @@ accepted today and listed so nobody has to find it.
 | Third-party actions pinned by tag | B6, B7 | In `.github/workflows/*.yml` and `action.yml`, 17 `uses:` lines are pinned by commit and about 84 by tag (count with `grep -rn 'uses:' .github action.yml`); no test enforces pinning | Pin by commit in your own workflows; `Dependabot` for actions is a repository setting, not code |
 | A release can ship without a signature | B7 | By design, so an outage at the signing service cannot hold back a fix. The installer's default `verify-provenance: auto` warns when neither cosign nor `gh` is available | Verify every download; use `verify-provenance: require` |
 | Dependency review is a checksum, not a review | B7 | `go.sum` and the checksum database, plus `govulncheck` | Read the SBOM; pin the version |
-| The systemd unit's home directory | deployment | `deploy/systemd/graphlume.service` sets `ProtectHome=yes` and grants write access to `.graphlume` only, while the server keeps its trust key in `~/.graphlume`; not verified by a test | Give the service user a `HOME` outside `/home` and add it to `ReadWritePaths`; not verified here |
 
 ## Keeping this current
 

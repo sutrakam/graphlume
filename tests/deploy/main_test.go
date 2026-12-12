@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/testhome"
+	"github.com/sutrakam/graphlume/internal/testhome"
 )
 
 // TestMain gives the package a throwaway HOME: the tests build the command

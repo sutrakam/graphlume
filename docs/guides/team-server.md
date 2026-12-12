@@ -43,7 +43,10 @@ IP as `Host`, which the server refuses, so the chart's probes send
 
 `deploy/systemd/graphlume.service` runs the server as an unprivileged user with
 `ProtectSystem=strict`, no new privileges, a system call filter and write access
-to `.graphlume` only. It listens on 127.0.0.1; a reverse proxy faces the network.
+to `.graphlume` and its own state directory, `/var/lib/graphlume`, only. That
+directory is the service's `HOME`: it holds the key that stamps the index and
+the audit salt, which a hidden `/home` could not. The unit sets
+`GRAPHLUME_OFFLINE=1` and writes an audit log. It listens on 127.0.0.1; a reverse proxy faces the network.
 
 ```sh
 sudo useradd --system graphlume

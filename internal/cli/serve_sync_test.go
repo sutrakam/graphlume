@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"github.com/sutrakam/graphlume/internal/download"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -156,13 +159,13 @@ func TestFetchFastForward(t *testing.T) {
 	git(work, "push", "--quiet", "origin", "HEAD:main")
 	want := git(work, "rev-parse", "HEAD")
 
-	if err := fetchFastForward(ctx, clone); err != nil {
+	if err := fetchFastForward(ctx, clone, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := git(clone, "rev-parse", "HEAD"); got != want {
 		t.Fatalf("clone HEAD %s after the sync; want %s", got, want)
 	}
-	if err := fetchFastForward(ctx, t.TempDir()); err != nil {
+	if err := fetchFastForward(ctx, t.TempDir(), ""); err != nil {
 		t.Fatalf("a folder with no remote: %v", err)
 	}
 
@@ -170,7 +173,7 @@ func TestFetchFastForward(t *testing.T) {
 	// error, so a stalled remote does not hold the index lock.
 	defer func(d time.Duration) { syncGitTimeout = d }(syncGitTimeout)
 	syncGitTimeout = time.Nanosecond
-	err := fetchFastForward(ctx, clone)
+	err := fetchFastForward(ctx, clone, "")
 	if err == nil || !strings.Contains(err.Error(), "timed out after") {
 		t.Fatalf("fetch past its deadline: %v; want a timed-out error", err)
 	}
@@ -187,8 +190,73 @@ func TestFetchFastForwardReportsAGitFailure(t *testing.T) {
 	if err := os.WriteFile(repo+"/.git/config", []byte("[core\n\tbroken = = =\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := fetchFastForward(ctx, repo)
+	err := fetchFastForward(ctx, repo, "")
 	if err == nil || !strings.Contains(err.Error(), "git remote") {
 		t.Fatalf("fetchFastForward = %v; want the git remote failure reported", err)
+	}
+}
+
+// serve --sync runs git fetch, which no download client sees, so it has to
+// honour the download restriction itself and write the ledger line a
+// download would: GRAPHLUME_OFFLINE, a restriction, then the ledger.
+func syncRemoteRepo(t *testing.T, url string) string {
+	t.Helper()
+	git := syncTestGit(t)
+	dir := t.TempDir()
+	git(dir, "init", "--quiet")
+	git(dir, "remote", "add", "origin", url)
+	return dir
+}
+
+func TestSyncFetchRefusedUnderOffline(t *testing.T) {
+	ledger := filepath.Join(t.TempDir(), download.LedgerFile)
+	download.SetLedger(ledger)
+	t.Cleanup(func() { download.SetLedger("") })
+	t.Setenv(download.OfflineEnv, "1")
+	root := syncRemoteRepo(t, "https://git.example.invalid/team/repo.git")
+	err := fetchFastForward(context.Background(), root, "")
+	if !errors.Is(err, download.ErrOffline) {
+		t.Fatalf("offline fetch: %v; want download.ErrOffline", err)
+	}
+	if b, _ := os.ReadFile(ledger); len(b) != 0 {
+		t.Errorf("a refused fetch was recorded as made: %s", b)
+	}
+}
+
+func TestSyncFetchRefusedByARestriction(t *testing.T) {
+	root := syncRemoteRepo(t, "https://git.example.invalid/team/repo.git")
+	err := fetchFastForward(context.Background(), root, "the user config")
+	if err == nil || !strings.Contains(err.Error(), "the user config") || !strings.Contains(err.Error(), "git fetch") {
+		t.Fatalf("restricted fetch: %v; want an error naming the restriction and git fetch", err)
+	}
+}
+
+func TestSyncFetchIsRecordedInTheLedgerBeforeItRuns(t *testing.T) {
+	ledger := filepath.Join(t.TempDir(), download.LedgerFile)
+	download.SetLedger(ledger)
+	t.Cleanup(func() { download.SetLedger("") })
+	root := syncRemoteRepo(t, "https://127.0.0.1:1/team/repo.git") // refuses the connection
+	_ = fetchFastForward(context.Background(), root, "")
+	b, err := os.ReadFile(ledger)
+	if err != nil || !strings.Contains(string(b), `"tool":"git"`) || !strings.Contains(string(b), `"host":"127.0.0.1"`) {
+		t.Fatalf("ledger %q (%v); want one line naming git and 127.0.0.1", b, err)
+	}
+	if strings.Contains(string(b), "team/repo") {
+		t.Errorf("the ledger holds the repository path: %s", b)
+	}
+}
+
+func TestRemoteHost(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://user:pw@git.example.com:8443/a/b.git": "git.example.com",
+		"ssh://git@git.example.com/a/b.git":            "git.example.com",
+		"git@github.com:org/repo.git":                  "github.com",
+		"/srv/git/repo.git":                            "",
+		"file:///srv/git/repo.git":                     "",
+		"../sibling":                                   "",
+	} {
+		if got := remoteHost(url); got != want {
+			t.Errorf("remoteHost(%q) = %q, want %q", url, got, want)
+		}
 	}
 }

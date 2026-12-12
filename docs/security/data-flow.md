@@ -60,7 +60,7 @@ holds only where the code enforces it.
 | Index push | n/a | n/a | There is no `index push` command. CI uploads the index with the GitHub Action's `upload-index: true` (Actions artifact, kept for `index-retention-days`); you can also move a file made by `snapshot pack` or `index export` yourself | n/a | `action.yml`; `snapshot pull --from FILE` and `index import` read a local file |
 | Snapshots (`snapshot pack`, `snapshot pull --from`) | the index; a local file | a file; the installed index | none: moving the file is yours | n/a | `TestSnapshotPullInstallsAVerifiedSnapshot`; [moving snapshots](../how-to/moving-snapshots.md) |
 | Hooks (`hook ...`, `prompt --hook`) | the agent's JSON on stdin; the index (read-only); read-only `git` | a decision on stdout; a hooks ledger (a local SQLite file); command output under `.graphlume/tee` (redacted) | none: the hook answers from the local index | n/a | `internal/hookrouter`, `internal/hookledger`; `TestReadGuardDeniesTeeDir` |
-| `--sync` and webhooks (`serve --all`/`--repos`) | the repository's remotes; a push webhook | the checkout (fast-forward) and a staged index swapped in | `git fetch` to the repository's remotes | **no**: run by the `git` binary outside `internal/download` | `internal/cli/serve_sync.go` (`fetchFastForward`); listed in [egress](../operations/egress.md) |
+| `--sync` and webhooks (`serve --all`/`--repos`) | the repository's remotes; a push webhook | the checkout (fast-forward) and a staged index swapped in | `git fetch` to the repository's remotes | yes: `fetchFastForward` refuses under `GRAPHLUME_OFFLINE` or a restriction and records each remote host in the ledger before `git` runs; a remote on this machine is not the network | `internal/cli/serve_sync.go` (`allowRemoteFetch`), `TestSyncFetchRefusedUnderOffline`, `TestSyncFetchIsRecordedInTheLedgerBeforeItRuns`; [egress](../operations/egress.md) |
 | GitHub App (`serve --github-app`) | a pull-request webhook; the index | a check run on GitHub | to the GitHub API with the App's credentials | yes: requests go through `internal/download` | `internal/githubapp/client.go`, `TestGitHubAppWebhookSignature` |
 | Semantic search (`semantic enable`) | one pinned model file | `~/.graphlume/models`; vectors in `index.db` | one download, only if you opt in and your build does not embed the model; release binaries embed it | yes | `TestPolicyForbidsSemanticDownloadEvenWithYes`; [security.md](../security.md#the-semantic-search-model) |
 | Indexer provisioning (`indexers install`) | pinned release metadata | `~/.graphlume/indexers`, the ledger | to the pinned URL, or a package manager you let run | yes | `TestPolicyForbidsIndexerProvisioning`; [egress](../operations/egress.md) |
@@ -87,6 +87,6 @@ it is pattern-based: see
 - That serving is private. A token holder reads what its scope allows.
 - That `GRAPHLUME_OFFLINE` stops everything. It governs the paths that go through
   `internal/download`, which an architecture test holds every in-process client
-  to. It does not stop `git fetch` under `--sync`, a package manager or build the
-  repository runs, or an agent client that has its own network access.
+  to, and the `git fetch` of `--sync`, which checks it itself. It does not stop a
+  package manager or build the repository runs, or an agent client that has its own network access.
 - That the index is encrypted at rest. It is not.

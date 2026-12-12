@@ -116,8 +116,8 @@ Every key is in [values.yaml](values.yaml) and [values.schema.json](values.schem
   It is on the `workspace` volume. To keep a copy off the pod, set `audit.syslog`
   or `audit.export_file` in a user config the pod can read; a network output
   needs `offline: false`, because it is refused under `GRAPHLUME_OFFLINE`.
-- **`graphlume serve --sync`** runs `git fetch`, which `GRAPHLUME_OFFLINE` does
-  not cover. This chart serves one project and does not use it.
+- **`graphlume serve --sync`** runs `git fetch`, which `GRAPHLUME_OFFLINE`
+  refuses (the default here). This chart serves one project and does not use it.
 - **One project.** The chart serves the repository at `/workspace` (`--project`).
   It does not set up `--all` or `--repos`.
 - **Upgrades** replace the pod (`Recreate`). Read the CHANGELOG for index schema
