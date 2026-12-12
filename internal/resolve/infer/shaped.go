@@ -1866,6 +1866,9 @@ func (r *Resolver) callScoped(c call, stats *Stats) decision {
 	if d, ok := r.rustScopedCall(c, segs); ok {
 		return d
 	}
+	if d, ok := r.rustPathTypeCall(c, segs, stats); ok {
+		return d
+	}
 	if c.spec.hasExternalRoot(segs) {
 		return externalCall
 	}
