@@ -1,9 +1,6 @@
 # GraphLume
 
-A local code graph for AI coding agents, served over MCP, a CLI and REST.
-GraphLume indexes a repository into a SQLite graph of symbols, references,
-APIs, database access, tests, configuration and Git history. Every
-relationship carries a confidence level and the source location behind it.
+Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary.
 
 ```bash
 npm install -g @sutrakam/graphlume

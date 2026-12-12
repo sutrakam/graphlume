@@ -1,11 +1,27 @@
 # GraphLume Claude Code plugin
 
-Ships the GraphLume skills, an MCP server entry (`graphlume --project
-${CLAUDE_PROJECT_DIR} serve`, the same command `graphlume agent` prints) and the
-`graphlume-explorer` subagent. The plugin does not ship the `graphlume` binary:
-install it and put it on `PATH` first.
+Compiler-proven code intelligence in Claude Code: the GraphLume MCP server, five skills (explore, impact, refactor, debug, pr-review) and a read-only explorer subagent.
 
-## Install
+The MCP server entry runs `scripts/graphlume-mcp`, a short launcher inside the
+plugin that starts the `graphlume` you installed (`graphlume --project
+${CLAUDE_PROJECT_DIR} serve`, the same command `graphlume agent` prints). It
+looks on `PATH`, then in `~/.local/bin`, `~/go/bin`, `/opt/homebrew/bin`,
+`/usr/local/bin` and `/usr/bin`. The plugin does not ship or download the
+binary: install it first (see the [quickstart](../../README.md#quickstart)).
+The launcher runs under `sh`, so on Windows Claude Code needs Git Bash or
+another `sh` on `PATH`.
+
+## Install from the marketplace
+
+The repository is its own Claude Code marketplace
+([`.claude-plugin/marketplace.json`](../../.claude-plugin/marketplace.json)):
+
+```
+/plugin marketplace add sutrakam/graphlume
+/plugin install graphlume@sutrakam
+```
+
+## Install from the binary
 
 Write the plugin built into the binary to `.graphlume/claude-plugin` and load
 it:

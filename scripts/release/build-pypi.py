@@ -33,7 +33,8 @@ import tarfile
 import zipfile
 
 NAME = "graphlume"
-SUMMARY = "Deterministic code intelligence and change safety for AI coding agents"
+SUMMARY = "Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary."
+KEYWORDS = "code-intelligence,scip,mcp-server,mcp,model-context-protocol,claude-code,codex,cursor,coding-agents,ai-coding,knowledge-graph,code-graph,call-graph,impact-analysis,static-analysis,tree-sitter,context-engineering,local-first,developer-tools,antigravity"
 HOMEPAGE = "https://github.com/sutrakam/graphlume"
 
 PLATFORMS = [
@@ -75,6 +76,7 @@ def metadata(version, readme):
         "Name: " + NAME,
         "Version: " + version,
         "Summary: " + SUMMARY,
+        "Keywords: " + KEYWORDS,
         "Home-page: " + HOMEPAGE,
         "License: Apache-2.0",
         "Project-URL: Source, " + HOMEPAGE,

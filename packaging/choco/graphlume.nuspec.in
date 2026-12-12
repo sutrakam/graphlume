@@ -11,7 +11,7 @@
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <projectSourceUrl>https://github.com/sutrakam/graphlume</projectSourceUrl>
     <tags>cli mcp code-intelligence code-graph ai-agents</tags>
-    <summary>Deterministic code intelligence and change safety for AI coding agents.</summary>
+    <summary>Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary.</summary>
     <description>A local code graph served over MCP, a CLI and REST. The package installs the release binary and puts it on PATH.</description>
     <releaseNotes>https://github.com/sutrakam/graphlume/releases/tag/v@PKGVER@</releaseNotes>
   </metadata>

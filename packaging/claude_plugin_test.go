@@ -41,9 +41,23 @@ func TestClaudePluginMCPEntry(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatalf(".mcp.json is not valid JSON: %v", err)
 	}
+	// The Claude directory wants the server started from a file inside the
+	// plugin, with plain arguments; the launcher runs the installed graphlume.
+	// It goes through sh because embedded files are written without the
+	// executable bit.
+	const launcher = "scripts/graphlume-mcp"
 	s, ok := m.Servers["graphlume"]
-	if !ok || s.Command != "graphlume" || len(s.Args) == 0 || s.Args[len(s.Args)-1] != "serve" {
-		t.Errorf("mcp entry must run `graphlume ... serve`: %+v", m.Servers)
+	if !ok || s.Command != "sh" || len(s.Args) < 2 || s.Args[0] != "${CLAUDE_PLUGIN_ROOT}/"+launcher || s.Args[len(s.Args)-1] != "serve" {
+		t.Errorf("mcp entry must run `sh ${CLAUDE_PLUGIN_ROOT}/%s ... serve`: %+v", launcher, m.Servers)
+	}
+	script, err := fs.ReadFile(Skills, "claude-plugin/"+launcher)
+	if err != nil {
+		t.Fatalf("the launcher %s is not in the plugin: %v", launcher, err)
+	}
+	for _, want := range []string{"#!/bin/sh", `exec "$candidate" "$@"`, "exit 127"} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("%s lacks %q", launcher, want)
+		}
 	}
 }
 
