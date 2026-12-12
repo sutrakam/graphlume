@@ -12,7 +12,7 @@ import (
 // touched recorded in file_rollup_dirty, and their rollup rows behind the
 // edges and symbols. That is work queued for the next update, not damage:
 // doctor --verify-index passes. The same disagreement with nothing queued is
-// still a failure (audit 10).
+// still a failure.
 func TestDoctorCountsAQueuedRollupAsPending(t *testing.T) {
 	parallelTest(t)
 	root, dbPath := builtProject(t)

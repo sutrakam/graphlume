@@ -121,7 +121,7 @@ func (r *Registry) RetractStaleProtected(ctx context.Context, runID int64, detai
 //
 // Without it an incremental pass that withdraws a proof (an import that no
 // longer type-checks) left an edge and references that a full index of the
-// same tree does not have (audit 1).
+// same tree does not have.
 func restoreHeuristicSite(ctx context.Context, tx *sql.Tx, edgeID int64) error {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE edges

@@ -165,7 +165,7 @@ func (s *Server) clock() time.Time {
 // The sites are lines the index read in run runID. A file whose bytes on disk
 // are not the bytes the index read (its content hash differs) has moved on:
 // its line may now hold some other occurrence of the name, so it gets no
-// token, and an apply never edits by stale lines (audit 14). A server with
+// token, and an apply never edits by stale lines. A server with
 // no registry has no index to compare with and skips that check.
 func (s *Server) grantRename(ctx context.Context, runID int64, name, newName string, sites []RenameEdit, heuristic bool) (token, note string) {
 	if !s.deps.Config.AllowEdits {

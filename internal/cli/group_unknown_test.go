@@ -46,7 +46,7 @@ func answersOnlyAsAGroup(c *cobra.Command) bool {
 	return ok
 }
 
-// TestAnUnknownSubcommandOfAGroupFails (audit 14a): `graphlume hook nosuchcmd`
+// TestAnUnknownSubcommandOfAGroupFails: `graphlume hook nosuchcmd`
 // printed the group's help on stdout and exited 0, so a hook registered under
 // a subcommand an older binary lacks ran silently as a no-op. An unknown
 // subcommand of every group now fails with a usage exit code, nothing on

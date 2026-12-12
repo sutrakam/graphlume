@@ -270,7 +270,7 @@ func newInitCmd(g *Global) *cobra.Command {
 					// Nothing to carry, and still never deleted: the old index
 					// is set aside as index.db.replaced-<timestamp>, -wal and
 					// -shm with it, and kept as long as any set-aside copy
-					// (pruneSetAside) (audit 10).
+					// (pruneSetAside).
 					checkpointForBackup(ctx, primary)
 					moved, err := store.SetAside(primary, "replaced", time.Now())
 					if err != nil {

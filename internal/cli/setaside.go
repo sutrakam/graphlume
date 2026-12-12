@@ -74,7 +74,7 @@ func listSetAside(primary string) []setAsideCopy {
 // the paths it deleted. Nothing but those copies is touched.
 //
 // It is one of the only two deletions of an index's files GraphLume makes
-// (audit 10); the other is the -wal and -shm of index.db.pre-force, removed by
+// ; the other is the -wal and -shm of index.db.pre-force, removed by
 // init --force once checkpointForBackup has folded the log into the file. A
 // damaged, foreign or replaced index is always set aside (store.SetAside),
 // never deleted, and stays at least until a newer copy is set aside.

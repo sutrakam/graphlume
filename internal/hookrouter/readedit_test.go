@@ -82,7 +82,7 @@ func TestReadsThatAlwaysPassThrough(t *testing.T) {
 	}
 }
 
-// Audit 14b: an outline says once, on one line, that it stands for the file
+// An outline says once, on one line, that it stands for the file
 // and how to read the rest, even when its own list is cut.
 func TestAnOutlineSaysOnceThatItIsShortened(t *testing.T) {
 	many := &hookindex.File{Path: "big.go", Bytes: 900000, Lines: 9000}

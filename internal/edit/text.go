@@ -17,7 +17,7 @@ var ErrNotText = errors.New("edit: not plain UTF-8 text with one line ending")
 // order mark, every line ended by "\n". Bytes turns an edited view back into
 // the file's own form, so the bytes outside the edit are the bytes that were
 // read, and the inserted text takes the file's line ending, BOM and final
-// newline state (audit 14).
+// newline state.
 type Text struct {
 	View     string
 	bom      bool

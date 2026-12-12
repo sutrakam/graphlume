@@ -11,7 +11,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/registry"
 )
 
-// The incremental-equals-full differential harness (audit 1).
+// The incremental-equals-full differential harness.
 //
 // Every case is a small repository in one language and one edit. The
 // incremental index of the edited tree must hold what a fresh full index of it
@@ -29,7 +29,7 @@ import (
 //     larger than one call: a rename's delete and add land in different steps.
 //
 // The default suite runs every case through Refresh under both engines; the
-// stepped path runs under the `slow` build tag (audit_differential_slow_test.go).
+// stepped path runs under the `slow` build tag (differential_slow_test.go).
 
 // diffCase is one edit to one base tree.
 type diffCase struct {
@@ -332,7 +332,7 @@ func TestDifferentialFixturesHaveEdges(t *testing.T) {
 }
 
 // TestDifferentialIncrementalEqualsFull runs every case through Refresh under
-// both engines (audit 1). -short keeps the first case of each language.
+// both engines. -short keeps the first case of each language.
 func TestDifferentialIncrementalEqualsFull(t *testing.T) {
 	for _, lang := range diffLangs {
 		cases := lang.cases

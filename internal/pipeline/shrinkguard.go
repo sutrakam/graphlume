@@ -9,7 +9,7 @@ import (
 )
 
 // ErrSilentShrink is returned by an incremental pass that would have left the
-// files it did not change with fewer definitions than they had (audit 2).
+// files it did not change with fewer definitions than they had.
 //
 // An incremental pass replaces only the files it was given; nothing it does
 // may remove a definition from any other file. If that happens anyway (a
@@ -20,7 +20,7 @@ import (
 // error names the files' loss. Edges are not counted here: an unchanged
 // file's edges can rightly go (its target was deleted, a new candidate made
 // the call ambiguous, the compiler withdrew a guess), and the differential
-// harness (audit_differential_test.go) compares them with a full index.
+// harness (differential_test.go) compares them with a full index.
 var ErrSilentShrink = errors.New("an incremental pass removed definitions from files it did not change")
 
 // shrinkGuard holds what the files outside a pass's change set defined before

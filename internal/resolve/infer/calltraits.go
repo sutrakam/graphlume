@@ -477,7 +477,7 @@ var (
 	}
 	// csharpLibraryTypes are the types of the base class library whose static
 	// members are called on the bare type name after a `using`, and whose
-	// names a project declares too. Measured by audit check 3: `Path.Combine`
+	// names a project declares too. Measured by `Path.Combine`
 	// under `using System.IO;` was bound at high to a project's own `Path`
 	// in a namespace the file never imported.
 	csharpLibraryTypes = map[string][]string{

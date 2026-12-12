@@ -71,8 +71,8 @@ const Shared = "10"
 // own type parameters recorded as "?" (parse/typeargs.go).
 //
 // c_sharp 2, cpp 1, cuda 1, hlsl 1, php 1, java 3, scala 1, crystal 1, apex 1:
-// named declarations that were recall gaps are definitions (audit 6.1 check
-// 6): namespaces (C#, C++, CUDA, HLSL, PHP), C# operators and finalizers, C++
+// named declarations that were recall gaps are definitions:
+// namespaces (C#, C++, CUDA, HLSL, PHP), C# operators and finalizers, C++
 // `using` aliases and concepts, PHP constants, Java annotation elements and
 // interface constants, Scala abstract vals and vars, Crystal annotation types
 // and Apex triggers.

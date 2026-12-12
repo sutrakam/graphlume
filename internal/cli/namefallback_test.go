@@ -12,7 +12,7 @@ import (
 
 // The namefallback fixture (fixtures/namefallback) holds the shapes in which a
 // resolver that falls back to "the only project symbol with this name" binds a
-// call to something unrelated (audit check 3):
+// call to something unrelated:
 //
 //   - a runtime or library call (a map's get, a list's Add, a builder's
 //     WriteString, a string's format) whose method name has exactly one

@@ -334,7 +334,7 @@ func TestNoShellRunsTheArgsDirectly(t *testing.T) {
 	}
 }
 
-// Audit 14b: output cut to its budget carries exactly one line saying it was
+// Output cut to its budget carries exactly one line saying it was
 // shortened and how to get the rest; output shown whole carries none.
 func TestShortenedOutputSaysSoOnce(t *testing.T) {
 	root := t.TempDir()

@@ -1,6 +1,5 @@
 // Package claims scans the text GraphLume ships for wording that tells an
-// agent something does not exist, or that it need not look again (audit 6.1
-// check 9). An index answers what it found; it cannot see what it failed to
+// agent something does not exist, or that it need not look again. An index answers what it found; it cannot see what it failed to
 // parse, what it could not bind, or what lives outside it, so an empty answer
 // is never evidence of absence. Shipped text says "found no X in the index",
 // not "there is no X".

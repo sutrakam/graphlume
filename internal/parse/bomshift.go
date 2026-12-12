@@ -14,7 +14,7 @@ var utf8Mark = []byte("\xEF\xBB\xBF")
 // line. A byte order mark is otherwise blanked in place to three spaces
 // (langdetect.BlankBOM), which keeps every offset but indents line 1 by three
 // columns: Nim then ended each proc at its signature, without its body, and
-// YAML read a document as an error (audit 6.1 check 7). For these grammars
+// YAML read a document as an error. For these grammars
 // the mark is moved instead (shiftBOM).
 var indentFromLineOne = map[string]bool{"nim": true, "yaml": true}
 

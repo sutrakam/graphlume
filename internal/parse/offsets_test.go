@@ -13,7 +13,7 @@ import (
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
-// Audit 6.1 check 7: a non-ASCII comment before the symbols, CRLF line endings
+// a non-ASCII comment before the symbols, CRLF line endings
 // and a byte order mark must not change what a file's definitions and
 // references are called or where they are.
 //

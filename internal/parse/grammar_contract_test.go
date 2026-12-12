@@ -17,7 +17,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// The grammar contract (audit 6.1 check 6): what the extractors ask of a
+// The grammar contract: what the extractors ask of a
 // grammar must be in the grammar, and what a grammar can declare must be
 // either extracted or listed as ignored with a reason.
 //

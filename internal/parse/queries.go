@@ -156,7 +156,7 @@ var supplements = map[string]string{
 	// are identical to typescript/tsx because the JS, TS and TSX grammars
 	// share these node types for variable declarations and function values.
 	// The inferred query has no generator declaration, so `function* ids()`
-	// and `async function* pages()` were lost (audit 6.1 check 6).
+	// and `async function* pages()` were lost.
 	"javascript": `
 (generator_function_declaration name: (identifier) @name) @definition.function
 (lexical_declaration
@@ -213,7 +213,7 @@ var supplements = map[string]string{
 ` + cppScopes,
 
 	// CUDA and HLSL are C++ grammars; their inferred queries find functions
-	// and types, and these add the scopes and aliases (audit 6.1 check 6).
+	// and types, and these add the scopes and aliases.
 	"cuda": cppScopes,
 	"hlsl": cppScopes,
 

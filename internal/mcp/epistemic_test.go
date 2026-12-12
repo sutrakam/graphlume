@@ -78,7 +78,7 @@ func TestImpactExactWhenFullyResolved(t *testing.T) {
 // was attributed. A module-level constant is read, not called, and reads are
 // not recorded as references, so a constant that a hundred files import has
 // no calls to miss and would be called "exact" with every one of its users
-// out of sight (audit check 4, the import fan-out case).
+// out of sight (, the import fan-out case).
 func TestImpactOnAValueClaimsNoCompleteness(t *testing.T) {
 	sess := newGraphTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
@@ -109,7 +109,7 @@ func TestImpactOnAValueClaimsNoCompleteness(t *testing.T) {
 // one argument each, and a call whose argument type the resolver cannot read
 // is bound to the first declaration by choice (low). Asked about either
 // overload, impact must say AMBIGUOUS and must not claim it saw every call:
-// the call may be the other overload's (audit check 4, the Java and C#
+// the call may be the other overload's (, the Java and C#
 // same-arity overload case).
 func TestImpactOnAnOverloadChosenByGuessIsAmbiguous(t *testing.T) {
 	sess := newGraphTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {

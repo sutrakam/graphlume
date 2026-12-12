@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// Audit check 5: recall of GraphLume's callers against a plain text search.
+// recall of GraphLume's callers against a plain text search.
 //
 // The ground truth is the hand-written markers of the fixtures that carry
 // them (fixtures/receivers, fixtures/pycalls): each marked line states the

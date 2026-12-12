@@ -18,7 +18,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
-// The kill -9 harness (audit 10).
+// The kill -9 harness.
 //
 // crash_test.go stops a child at each write-transaction boundary with
 // os.Exit, deterministically. This one is the blunt version a user's machine

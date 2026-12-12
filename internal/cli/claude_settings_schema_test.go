@@ -127,7 +127,7 @@ func loadClaudeSettingsConstraints(t *testing.T) claudeSettingsConstraints {
 	return c
 }
 
-// TestInitClaudeSettingsMeetClaudeCodesSchema (audit 13): the
+// TestInitClaudeSettingsMeetClaudeCodesSchema: the
 // .claude/settings.json `init --claude` writes, into an empty project and
 // into one with settings of its own, meets the parts of Claude Code's settings
 // schema the fixture holds.

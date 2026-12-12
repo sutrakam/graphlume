@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare GraphLume's Go callers with gopls's call hierarchy (audit check 5).
+"""Compare GraphLume's Go callers with gopls's call hierarchy.
 
 Usage: gopls-callers-compare.py <repo> [count] [path-prefix]
 

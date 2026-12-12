@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Audit check 4: import fan-out is not certainty, and a call that more than
+// import fan-out is not certainty, and a call that more than
 // one overload could take is ambiguous.
 
 func writeTree(t *testing.T, files map[string]string) string {

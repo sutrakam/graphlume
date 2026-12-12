@@ -25,7 +25,7 @@ func dropUnchangedDefinition(t *testing.T, h *harness) {
 // TestSilentShrinkFailsAndPublishesNothing: an incremental pass that leaves a
 // file it did not change with fewer definitions fails, and inside an atomic
 // pass nothing it wrote is published: the unchanged file keeps its
-// definition, and the changed file is still what the index held (audit 2).
+// definition, and the changed file is still what the index held.
 func TestSilentShrinkFailsAndPublishesNothing(t *testing.T) {
 	for _, engine := range []Engine{EngineV1, EngineV2} {
 		t.Run(string(engine), func(t *testing.T) {
@@ -79,7 +79,7 @@ func TestSilentShrinkFailsASlicedPass(t *testing.T) {
 }
 
 // TestNoSilentShrinkOnRealEdits: the guard does not fire on the edits the
-// differential harness makes; every pass there runs it (audit 2).
+// differential harness makes; every pass there runs it.
 func TestNoSilentShrinkOnRealEdits(t *testing.T) {
 	for _, lang := range diffLangs {
 		for _, c := range lang.cases {

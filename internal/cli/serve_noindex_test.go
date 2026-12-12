@@ -65,7 +65,7 @@ func TestServeWithoutAnIndexAnswersWithWhatToRun(t *testing.T) {
 			t.Errorf("%s: a missing index is not a tool failure:\n%s", tool, res.Text)
 		}
 		// Not a bare answer either: an agent acts on a first line without a
-		// lead word (audit check 8).
+		// lead word.
 		if !strings.HasPrefix(res.Text, "UNKNOWN — ") {
 			t.Errorf("%s: the answer does not open UNKNOWN:\n%s", tool, res.Text)
 		}

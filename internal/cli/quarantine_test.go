@@ -13,7 +13,7 @@ import (
 
 // An index that fails its integrity check is never deleted: init moves it to
 // index.db.damaged-<timestamp>, byte for byte, and builds a new one beside it
-// (audit 10). The automatic repair after a git hook (selfHealIndex) moves it
+// . The automatic repair after a git hook (selfHealIndex) moves it
 // the same way, through setAsideIfCorrupt.
 func TestADamagedIndexIsQuarantinedNotDeleted(t *testing.T) {
 	parallelTest(t)
@@ -50,7 +50,7 @@ func TestADamagedIndexIsQuarantinedNotDeleted(t *testing.T) {
 
 // init --force on an index with no invariants or notes to carry sets the old
 // index aside as index.db.replaced-<timestamp>, byte for byte, instead of
-// deleting it (audit 10).
+// deleting it.
 func TestInitForceSetsTheOldIndexAside(t *testing.T) {
 	parallelTest(t)
 	root, dbPath := builtProject(t)

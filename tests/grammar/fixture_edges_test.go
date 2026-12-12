@@ -15,7 +15,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/parse"
 )
 
-// Audit 6.1 check 6, third part: every Typed and Resolved language has a
+//, third part: every Typed and Resolved language has a
 // conformance fixture (fixtures/langs/<language>), and indexing that fixture
 // on its own yields more than zero CALLS edges and more than zero imports.
 //

@@ -247,7 +247,7 @@ func (e *Editor) prepareOne(ctx context.Context, root *os.Root, fe FileEdit) (Pr
 // It verifies that the file inside the project root matches wantHash, the hash
 // the index recorded, is regular and writable, and does not exceed maxBytes. An
 // empty wantHash is refused: a write with nothing to compare against could
-// land on a file that changed since its edit was computed (audit 14).
+// land on a file that changed since its edit was computed.
 func (e *Editor) PrepareDirect(ctx context.Context, filePath, wantHash string, newData []byte) (Prepared, []Problem, error) {
 	root, err := os.OpenRoot(e.root)
 	if err != nil {

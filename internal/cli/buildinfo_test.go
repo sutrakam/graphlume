@@ -33,7 +33,7 @@ func TestModuleReleaseVersion(t *testing.T) {
 	}
 }
 
-// TestBuildsWithDifferentTagsPrintDifferentVersions (audit 14a): two builds of
+// TestBuildsWithDifferentTagsPrintDifferentVersions: two builds of
 // one commit, one with -tags cgo_parser,embedmodel and one without, printed
 // the same version line. The tags Go records are now part of it and of
 // version --json.

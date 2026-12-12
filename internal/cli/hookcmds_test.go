@@ -42,7 +42,7 @@ func registeredHookCommands(t *testing.T, path string) map[string][]string {
 	return out
 }
 
-// TestEveryHookInitClaudeRegistersIsARealSubcommand (audit 14a): the 1.1.0
+// TestEveryHookInitClaudeRegistersIsARealSubcommand: the 1.1.0
 // build registered `hook post-tool` and `hook freshness` without having them.
 // Every command `init --claude` writes into .claude/settings.json must name a
 // runnable subcommand of this binary's command tree, with no word left over.

@@ -561,7 +561,7 @@ func generateUnifiedDiff(filePath string, before, after string) string {
 // readIndexedText reads path for a symbol editor: contained through os.Root
 // (the file may have been swapped for a symlink since it was indexed), only
 // if the index holds it, and only if its bytes are the bytes the index read,
-// because the symbol's line range is the index's (audit 14). The text is
+// because the symbol's line range is the index's. The text is
 // refused unless it is UTF-8 with one line ending, so inserted text can take
 // the file's own form. On failure, fail returns the tool's answer.
 func (s *Server) readIndexedText(ctx context.Context, runID int64, root, path string) (raw []byte, hash string, text edit.Text, fail func() (*sdk.CallToolResult, *Response, error)) {

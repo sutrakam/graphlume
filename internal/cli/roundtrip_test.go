@@ -78,7 +78,7 @@ func clientFixtures(c mcpClient) map[string]string {
 	return nil
 }
 
-// TestInstallerRoundTripIsBytePreservingForEveryClientFormat (audit 12): for
+// TestInstallerRoundTripIsBytePreservingForEveryClientFormat: for
 // every client file `install` writes, an existing file survives install,
 // install again and uninstall byte for byte.
 func TestInstallerRoundTripIsBytePreservingForEveryClientFormat(t *testing.T) {
@@ -139,7 +139,7 @@ var instructionFixtures = map[string]string{
 	"trailing-ws": "# Project\n\nUse tabs.\n\n\n",
 }
 
-// TestGuidanceRoundTripIsBytePreserving (audit 12): the guidance block in
+// TestGuidanceRoundTripIsBytePreserving: the guidance block in
 // CLAUDE.md and AGENTS.md: added twice is added once, removed gives back the
 // original bytes, CRLF stays CRLF.
 func TestGuidanceRoundTripIsBytePreserving(t *testing.T) {
@@ -159,7 +159,7 @@ var settingsFixtures = map[string]string{
 		"    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"done.sh\"}]}]\n  }\n}\n",
 }
 
-// TestClaudeSettingsRoundTripIsBytePreserving (audit 12): the hooks
+// TestClaudeSettingsRoundTripIsBytePreserving: the hooks
 // `init --claude` registers in .claude/settings.json.
 func TestClaudeSettingsRoundTripIsBytePreserving(t *testing.T) {
 	parallelTest(t)
@@ -174,7 +174,7 @@ func TestClaudeSettingsRoundTripIsBytePreserving(t *testing.T) {
 	}
 }
 
-// TestInstallInitAndUninstallKeepTheUsersFiles (audit 12) runs the commands:
+// TestInstallInitAndUninstallKeepTheUsersFiles runs the commands:
 // `install --create --agents-md` and `init --claude`, each twice, then what
 // uninstall does in a project. CLAUDE.md (CRLF), AGENTS.md and
 // .claude/settings.json come back byte for byte, and nothing is written to
@@ -235,7 +235,7 @@ func TestInstallInitAndUninstallKeepTheUsersFiles(t *testing.T) {
 	}
 }
 
-// TestNothingIsWrittenToHomeAGENTSmd (audit 12): run from the home directory,
+// TestNothingIsWrittenToHomeAGENTSmd: run from the home directory,
 // install and init refuse it as a project, so $HOME/AGENTS.md is never made.
 func TestNothingIsWrittenToHomeAGENTSmd(t *testing.T) {
 	home := isolateHome(t)

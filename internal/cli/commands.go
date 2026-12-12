@@ -2511,7 +2511,7 @@ func verifyGraph(cmd *cobra.Command, dbPath string) []check {
 			// (file_rollup_dirty), nor any file of a run marked to be summed
 			// whole (file_id 0): those rows are queued for the next update,
 			// which is where a writer killed before its own update leaves
-			// them (audit 10).
+			// them.
 			name: "stale file rollup",
 			desc: "file_edges or file_symbols rows that disagree with the edges and symbols they sum",
 			sql: `WITH run(id) AS (SELECT id FROM index_runs WHERE committed = 1

@@ -1,5 +1,5 @@
 # Declaration-like node types of Typed and Resolved grammars that are not extracted, each with the reason.
-# Read by TestEveryDeclarationNodeIsExtractedOrIgnored (grammar_contract_test.go, audit 6.1 check 6).
+# Read by TestEveryDeclarationNodeIsExtractedOrIgnored (grammar_contract_test.go).
 # A reason starting "recall gap" is a declaration a developer would expect in the index that is not extracted yet, with why;
 # the others are not definitions, or are wrappers whose inner declaration is extracted.
 # Columns: language, node type, reason (tab-separated).

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestInitClaudePersonalWritesSettingsLocal (audit 12): `init --claude
+// TestInitClaudePersonalWritesSettingsLocal: `init --claude
 // --personal` registers the hooks in .claude/settings.local.json, the file
 // Claude Code keeps out of the repository, with what --claude writes into
 // .claude/settings.json; .claude/settings.json is not touched. clean takes the

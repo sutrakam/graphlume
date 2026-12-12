@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// TestEveryInstallTargetMatchesItsGolden (audit 13): for every client
+// TestEveryInstallTargetMatchesItsGolden: for every client
 // `install --list` names, the file GraphLume writes, its top-level key and the
 // shape of the entry, as written into a missing file, byte for byte against
 // testdata/install_targets.golden; and the manual steps for the rest. A change

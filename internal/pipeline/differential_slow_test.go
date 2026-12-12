@@ -6,7 +6,7 @@ import "testing"
 
 // TestDifferentialSteppedEntry runs every differential case through the MCP
 // edit check's background path, one changed file per Incremental step, under
-// both engines (audit 1). `go test -tags slow`.
+// both engines. `go test -tags slow`.
 func TestDifferentialSteppedEntry(t *testing.T) {
 	for _, lang := range diffLangs {
 		for _, c := range lang.cases {
