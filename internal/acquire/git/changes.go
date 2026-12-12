@@ -85,15 +85,16 @@ func (r *Repo) ChangedSince(ctx context.Context, from, to string) (out []Change,
 	if err != nil {
 		return nil, err
 	}
-	// Two revisions with the same tree differ in nothing. The tree differ
-	// does not stop at equal root hashes: it lists every child of both roots
-	// and loads each subdirectory's tree to count its children, which on a
-	// repository with loose objects is seconds of reads to learn "nothing".
+	// Two revisions with the same tree differ in nothing. diffTrees stops at
+	// equal hashes on its own; returning here also skips the rename pass.
 	if fromTree != nil && toTree != nil && fromTree.Hash == toTree.Hash {
 		return []Change{}, nil
 	}
 
-	changes, err := object.DiffTreeWithOptions(ctx, fromTree, toTree, &object.DiffTreeOptions{
+	// diffTrees, not object.DiffTreeWithOptions: go-git's differ reads every
+	// subdirectory tree of every directory it compares, equal or not. See
+	// treediff.go.
+	changes, err := diffTreesWithOptions(ctx, fromTree, toTree, &object.DiffTreeOptions{
 		DetectRenames: true,
 		RenameScore:   60, // go-git's recommended default; matches git's -M50..60 range
 		RenameLimit:   renameLimit,
