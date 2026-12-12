@@ -103,3 +103,63 @@ func TestCompactSchemaFigureInDocs(t *testing.T) {
 		}
 	}
 }
+
+// profileCountDocs are the documents that state how many tools a profile
+// exposes, from this package's directory.
+var profileCountDocs = []string{
+	"../../README.md", "../../BENCHMARKS.md", "../../docs/USER_GUIDE.md",
+	"../../docs/guides/protocols.md", "../../llms-install.md", "../../llms.txt",
+}
+
+// profileCountRes find a profile's tool count the ways the documents state
+// it: a table row "| `full` | 55 |" (minimal's carries "(default ...)"), and
+// llms-install.md's "(`--profile full` (55 tools)".
+var profileCountRes = []*regexp.Regexp{
+	regexp.MustCompile("`(minimal|standard|full)`(?: \\(default[^)]*\\))? \\| ([0-9]+)"),
+	regexp.MustCompile("--profile (standard|full) \\(([0-9]+) tools"),
+}
+
+// TestProfileToolCountsInDocs holds every document's tool count for the
+// minimal, standard and full profiles to what the server registers, so a
+// tool added to a profile cannot leave 52, 55 and 56 side by side. The full
+// profile gains `estate` when an estate is configured; both counts are
+// accepted, and the unqualified "N tools in all" is held to the full count.
+func TestProfileToolCountsInDocs(t *testing.T) {
+	count := func(id config.MCPProfile, opts ...fullOption) int {
+		fs := newFullServer(t, seedChain, append([]fullOption{withProfile(id), withReports(&fakeReports{})}, opts...)...)
+		res, err := fs.sess.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(res.Tools)
+	}
+	base := map[string]int{
+		"minimal":  count(config.MCPMinimal),
+		"standard": count(config.MCPStandard),
+		"full":     count(config.MCPFull),
+	}
+	withEst := count(config.MCPFull, withEstate(newFakeEstate()))
+	allRe := regexp.MustCompile(`(?:There are|exposes) ([0-9]+) tools in (?:all|four profiles)|([0-9]+) tools in four profiles`)
+	for _, path := range profileCountDocs {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(raw)), " ")
+		for _, re := range profileCountRes {
+			for _, m := range re.FindAllStringSubmatch(text, -1) {
+				n, _ := strconv.Atoi(m[2])
+				if n != base[m[1]] && !(m[1] == "full" && n == withEst) {
+					t.Errorf("%s says the %s profile has %d tools; the server registers %d (%d with an estate): %q",
+						path, m[1], n, base[m[1]], withEst, m[0])
+				}
+			}
+		}
+		for _, m := range allRe.FindAllStringSubmatch(text, -1) {
+			s := m[1] + m[2]
+			if n, _ := strconv.Atoi(s); n != base["full"] {
+				t.Errorf("%s says %d tools in all; the full profile registers %d: %q", path, n, base["full"], m[0])
+			}
+		}
+	}
+}

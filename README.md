@@ -373,7 +373,7 @@ Every capability is implemented once and served through each interface with the 
 
 ### Coding agents
 
-`graphlume init --all` (or `graphlume setup`) detects and configures 40+ agents and editors, and prints the steps for those set up by hand (`graphlume install --list` shows which), including Claude Code, Claude Desktop, Cursor, Codex CLI, VS Code with GitHub Copilot, Windsurf, Zed, Gemini CLI, JetBrains AI and Junie, Cline, Roo Code, Kilo Code, Continue, Goose, Amp, Warp, Kiro, OpenCode, Qwen Code, Amazon Q and Augment. Use `--local` to write project-scoped configuration only.
+`graphlume init --all` (or `graphlume setup`) detects and configures 30 agents and editors, and prints the steps for 16 more that are set up by hand, over 40 in all (`graphlume install --list` shows which), including Claude Code, Claude Desktop, Cursor, Codex CLI, VS Code with GitHub Copilot, Windsurf, Zed, Gemini CLI, JetBrains AI and Junie, Cline, Roo Code, Kilo Code, Continue, Goose, Amp, Warp, Kiro, OpenCode, Qwen Code, Amazon Q and Augment. Use `--local` to write project-scoped configuration only.
 
 <details>
 <summary>Manual configuration (Claude Code, Cursor, Codex, CLI, REST)</summary>
@@ -545,7 +545,7 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 
 | Tier | Count | What you get |
 |---|---:|---|
-| **Typed** | 12 | Definitions, imports and receiver-aware references that reach `high`, and `exact` with a compiler indexer: Go, TypeScript, JavaScript, Python, Java, Kotlin, C#, C++, Rust, Ruby, PHP, Scala |
+| **Typed** | 12 | Definitions, imports and receiver-aware references that reach `high`, and `exact` with a compiler indexer (not PHP, which has none and stays at `high`; Kotlin only under a Gradle build): Go, TypeScript, JavaScript, Python, Java, Kotlin, C#, C++, Rust, Ruby, PHP, Scala |
 | **Resolved** | 35 | Definitions and references bound across files: Swift, Dart, Elixir, Lua, Bash, Zig, Haskell, Solidity, Vue, Svelte and more |
 | **Parsed** | 68 | Definitions and search |
 | **Text only** | 91 | Full-text search |
