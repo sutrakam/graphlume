@@ -18,11 +18,15 @@ const (
 	// overwrite after a Read the hook narrowed (hookrouter, read_rewrite).
 	HookMatcher = "Bash|Read|Grep|Glob|Write"
 	// PostHookCommand records what GraphLume answers named and what Reads
-	// returned (graphlume hook post-tool).
+	// returned, and names the callers an edit may have broken (graphlume hook
+	// post-tool).
 	PostHookCommand = "graphlume hook post-tool"
 	// PostHookMatcher is a regular expression, anchored because Claude Code
 	// runs matchers unanchored: "Read" alone would also match mcp__x__ReadFile.
-	PostHookMatcher = "^(Read|mcp__graphlume__.*)$"
+	PostHookMatcher = "^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$"
+	// PostEditMatcher is the entry an install from before the edit check
+	// gains for the edit tools alone.
+	PostEditMatcher = "^(Edit|Write|MultiEdit)$"
 	// FreshnessHookCommand is the SessionStart hook, and the PostToolUse hook
 	// after a Bash git commit, merge or rebase, that add a line when the index
 	// is behind HEAD or has diverged from it. They never index.
@@ -260,16 +264,26 @@ func SetHooksMCP(data []byte) ([]byte, error) {
 }
 
 // SetPostHook returns data with GraphLume's PostToolUse recorder added after
-// every other; a file that already has it comes back as it is.
+// every other. A file that already has one covering Edit comes back as it
+// is; one from before the edit check gains a second entry for the edit tools
+// alone, so nothing of the user's is rewritten.
 func SetPostHook(data []byte) ([]byte, error) {
 	have, err := PostToolHooks(data)
 	if err != nil {
 		return nil, err
 	}
+	ours, edit := false, false
 	for _, h := range have {
 		if h.OursPost() {
-			return data, nil
+			ours = true
+			edit = edit || h.Covers("Edit")
 		}
+	}
+	switch {
+	case ours && edit:
+		return data, nil
+	case ours:
+		return addEntry(data, postTool, hookEntry(PostEditMatcher, PostHookCommand))
 	}
 	return addEntry(data, postTool, hookEntry(PostHookMatcher, PostHookCommand))
 }

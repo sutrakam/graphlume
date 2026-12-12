@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const postEntry = `{"matcher": "^(Read|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}`
+const postEntry = `{"matcher": "^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}`
 
 func TestSetHooksAddsBoth(t *testing.T) {
 	got, err := SetHooks([]byte(`{}`))
@@ -36,6 +36,29 @@ func TestSetHookAddsWriteToAnOldInstall(t *testing.T) {
 	}
 	if again, _ := SetHook(got); string(again) != string(got) {
 		t.Fatalf("a second run changed it again: %s", again)
+	}
+}
+
+// An install from before the edit check keeps its PostToolUse entry and
+// gains one for the edit tools alone, and the matchers cover what they name.
+func TestSetPostHookAddsEditsToAnOldInstall(t *testing.T) {
+	old := `{"hooks": {"PostToolUse": [{"matcher": "^(Read|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}]}}`
+	got, err := SetPostHook([]byte(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"hooks": {"PostToolUse": [{"matcher": "^(Read|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}, {"matcher": "^(Edit|Write|MultiEdit)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]}]}}`
+	if string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if again, _ := SetPostHook(got); string(again) != string(got) {
+		t.Fatalf("a second run changed it again: %s", again)
+	}
+	for _, m := range []string{PostHookMatcher, PostEditMatcher} {
+		h := Hook{Matcher: m}
+		if !h.Covers("Edit") || !h.Covers("Write") || !h.Covers("MultiEdit") || h.Covers("mcp__x__EditFile") || h.Covers("NotebookEdit") {
+			t.Errorf("%s covers the wrong tools", m)
+		}
 	}
 }
 

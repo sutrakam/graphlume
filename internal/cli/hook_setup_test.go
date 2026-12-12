@@ -35,7 +35,7 @@ func TestInitClaude(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	got := readText(t, filepath.Join(root, ".claude", "settings.json"))
-	want := strings.Replace(settings, "}]}\n    ]", "}]},\n      "+`{"matcher": "Bash|Read|Grep|Glob|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]}`+"\n    ],\n    \"PostToolUse\": [{\"matcher\": \"^(Read|mcp__graphlume__.*)$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook post-tool\", \"timeout\": 5}]}, {\"matcher\": \"^Bash$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}],\n    \"SessionStart\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}]", 1)
+	want := strings.Replace(settings, "}]}\n    ]", "}]},\n      "+`{"matcher": "Bash|Read|Grep|Glob|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]}`+"\n    ],\n    \"PostToolUse\": [{\"matcher\": \"^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook post-tool\", \"timeout\": 5}]}, {\"matcher\": \"^Bash$\", \"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}],\n    \"SessionStart\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"graphlume hook freshness\", \"timeout\": 5}]}]", 1)
 	if got != want {
 		t.Errorf("settings.json:\n%s", got)
 	}
