@@ -855,6 +855,12 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		}
 		reason = rule + ", declared in another directory (" + t.name + ")"
 	}
+	if crate, ok := c.rustExternalType(t.name); ok && (confidence == model.ConfidenceHigh || confidence == model.ConfidenceExact) {
+		// `use indicatif::ProgressBar;` and a field of that type: the call is
+		// on the library's type, whatever this repository declares of the name.
+		confidence = model.ConfidenceMedium
+		reason = rule + ", but the file imports " + t.name + " from the crate " + crate + ", which has one too (" + t.name + ")"
+	}
 	return bound(candidate{first, confidence, reason}), true
 }
 

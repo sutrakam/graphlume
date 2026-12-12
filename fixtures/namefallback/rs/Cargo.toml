@@ -2,3 +2,6 @@
 name = "ledger-kit"
 version = "0.1.0"
 edition = "2021"
+
+[dependencies]
+meterkit = "1"
