@@ -22,7 +22,7 @@ func (p *Pool) Reset() {} // def go.Pool.Reset
 
 func Render(parts []string) string {
 	var b strings.Builder
-	b.WriteString("x") // cap WriteString -> go.Writer.WriteString
+	b.WriteString("x")           // cap WriteString -> go.Writer.WriteString
 	new(strings.Builder).Reset() // cap Reset -> go.Pool.Reset
 	return b.String()
 }

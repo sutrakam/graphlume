@@ -31,7 +31,7 @@ func TestOrphansFindsAnUnlinkedPage(t *testing.T) {
 	write("docs/guides/b.md", "# B\n")
 	write("docs/c.md", "# C\n")
 	write("docs/lonely.md", "# Lonely\n")
-	write("docs/design/note.md", "# Internal\n")
+	write("docs/design/note.md", "# Internal\n") // publish: private path
 	got := strings.Join(Orphans(root), "\n")
 	for _, want := range []string{
 		"docs/lonely.md: no page links to it",

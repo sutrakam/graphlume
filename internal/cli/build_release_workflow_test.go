@@ -1,6 +1,10 @@
 package cli
 
 import (
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -225,4 +229,120 @@ func TestBuildReleaseBuildsExtraTargets(t *testing.T) {
 			t.Errorf("build-release.yml lacks %q", want)
 		}
 	}
+}
+
+// The images build `go build ./cmd/graphlume` from the Docker context, and the
+// binary embeds the skill files under packaging/. Every non-test Go file under
+// packaging/, and every file its //go:embed lines name, stays in the context.
+func TestBuildReleaseImageContextKeepsEmbeddedFiles(t *testing.T) {
+	parallelTest(t)
+	rules := parseDockerignore(repoFile(t, ".dockerignore"))
+	root := filepath.Join("..", "..")
+	var need []string
+	goFiles, err := filepath.Glob(filepath.Join(root, "packaging", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gf := range goFiles {
+		if strings.HasSuffix(gf, "_test.go") {
+			continue
+		}
+		rel, _ := filepath.Rel(root, gf)
+		need = append(need, filepath.ToSlash(rel))
+		src, err := os.ReadFile(gf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`(?m)^//go:embed (.+)$`).FindAllStringSubmatch(string(src), -1) {
+			for _, pat := range strings.Fields(m[1]) {
+				pat = strings.TrimPrefix(pat, "all:")
+				hits, err := filepath.Glob(filepath.Join(filepath.Dir(gf), filepath.FromSlash(pat)))
+				if err != nil || len(hits) == 0 {
+					t.Fatalf("%s: //go:embed %s matches nothing", gf, pat)
+				}
+				for _, h := range hits {
+					err := filepath.WalkDir(h, func(p string, d fs.DirEntry, err error) error {
+						if err != nil || d.IsDir() {
+							return err
+						}
+						r, _ := filepath.Rel(root, p)
+						need = append(need, filepath.ToSlash(r))
+						return nil
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+	}
+	if len(need) < 2 {
+		t.Fatalf("found no embedded files under packaging/: %v", need)
+	}
+	for _, p := range need {
+		if dockerignored(rules, p) {
+			t.Errorf(".dockerignore leaves %s out of the image build context, and the Go build needs it", p)
+		}
+	}
+}
+
+// dockerRule is one .dockerignore line: a pattern, and whether it re-includes.
+type dockerRule struct {
+	re      *regexp.Regexp
+	include bool
+}
+
+// parseDockerignore reads .dockerignore the way Docker does: patterns are
+// anchored at the context root, `**` crosses directories, `*` and `?` do not,
+// and a leading `!` re-includes.
+func parseDockerignore(s string) []dockerRule {
+	var rules []dockerRule
+	for _, line := range strings.Split(s, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		r := dockerRule{}
+		if strings.HasPrefix(l, "!") {
+			r.include, l = true, strings.TrimSpace(l[1:])
+		}
+		l = strings.TrimSuffix(strings.TrimPrefix(path.Clean("/"+l), "/"), "/")
+		var b strings.Builder
+		b.WriteString("^")
+		for i := 0; i < len(l); i++ {
+			switch {
+			case strings.HasPrefix(l[i:], "**/"):
+				b.WriteString("(.*/)?")
+				i += 2
+			case strings.HasPrefix(l[i:], "**"):
+				b.WriteString(".*")
+				i++
+			case l[i] == '*':
+				b.WriteString("[^/]*")
+			case l[i] == '?':
+				b.WriteString("[^/]")
+			default:
+				b.WriteString(regexp.QuoteMeta(l[i : i+1]))
+			}
+		}
+		b.WriteString("$")
+		r.re = regexp.MustCompile(b.String())
+		rules = append(rules, r)
+	}
+	return rules
+}
+
+// dockerignored reports whether p (slash-separated, from the context root) is
+// left out: the last rule matching p or one of its parent directories wins.
+func dockerignored(rules []dockerRule, p string) bool {
+	out := false
+	for _, r := range rules {
+		for q := p; q != "." && q != "/" && q != ""; q = path.Dir(q) {
+			if r.re.MatchString(q) {
+				out = !r.include
+				break
+			}
+		}
+	}
+	return out
 }

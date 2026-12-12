@@ -47,9 +47,9 @@ func TestProfileSchemaTokenBudget(t *testing.T) {
 // compactFigureDocs are the documents that state the compact profile's
 // schema cost, from this package's directory.
 var compactFigureDocs = []string{
-	"../../README.md", "../../BENCHMARKS.md", "../../docs/CLI.md", "../../docs/reference/cli.md",
+	"../../README.md", "../../BENCHMARKS.md", "../../docs/CLI.md", "../../docs/reference/cli.md", // publish: private path
 	"../../docs/ROADMAP.md", "../../docs/USER_GUIDE.md", "../../docs/reference/mcp-tools.md",
-	"../../llms.txt", "../../llms-install.md", "../../llms-full.txt",
+	"../../llms.txt", "../../llms-install.md", "../../llms-full.txt", // publish: private path
 }
 
 // compactFigureRes find the compact profile's token figure the ways the
@@ -109,8 +109,8 @@ func TestCompactSchemaFigureInDocs(t *testing.T) {
 var profileCountDocs = []string{
 	"../../README.md", "../../BENCHMARKS.md", "../../docs/USER_GUIDE.md",
 	"../../docs/guides/protocols.md", "../../llms-install.md", "../../llms.txt",
-	"../../docs/CLI.md", "../../docs/reference/cli.md", "../../docs/growth/messaging.md",
-	"../../llms-full.txt",
+	"../../docs/CLI.md", "../../docs/reference/cli.md", "../../docs/growth/messaging.md", // publish: private path
+	"../../llms-full.txt", // publish: private path
 }
 
 // profileCountRes find a profile's tool count the ways the documents state
@@ -138,12 +138,12 @@ func profileCountMatches(re *regexp.Regexp, text string) [][2]string {
 }
 
 // readDoc reads a document named from this package's directory. The public
-// export leaves out llms-full.txt and docs/reference/cli.md (see
-// scripts/publish-exclude.txt), so a missing one of those is skipped.
+// export leaves out the generated full-text llms file and the reference copy
+// of the CLI guide (the publish exclude list), so a missing one is skipped.
 func readDoc(t *testing.T, path string) (string, bool) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) && (strings.HasSuffix(path, "llms-full.txt") || strings.HasSuffix(path, "reference/cli.md")) {
+	if os.IsNotExist(err) && (strings.HasSuffix(path, "llms-full.txt") || strings.HasSuffix(path, "reference/cli.md")) { // publish: private path
 		return "", false
 	}
 	if err != nil {
@@ -201,7 +201,7 @@ func TestProfileToolCountsInDocs(t *testing.T) {
 // ~19,240 tokens |") and its at-a-glance line ("to 19,240 (`full`)"), and
 // the CLI reference's "`full` (55 tools, 56 with an estate, ~19.2k tokens)".
 var profileSchemaDocs = []string{
-	"../../BENCHMARKS.md", "../../docs/CLI.md", "../../docs/reference/cli.md",
+	"../../BENCHMARKS.md", "../../docs/CLI.md", "../../docs/reference/cli.md", // publish: private path
 }
 
 var profileSchemaRes = []*regexp.Regexp{

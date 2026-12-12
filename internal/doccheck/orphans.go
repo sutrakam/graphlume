@@ -13,7 +13,7 @@ import (
 // material rather than user documentation: design notes, the marketing
 // source of record and the corpus gate's rationale. None is in the public
 // tree's index.
-var notIndexed = []string{"docs/design/", "docs/growth/", "docs/corpus.md"}
+var notIndexed = []string{"docs/design/", "docs/growth/", "docs/corpus.md"} // publish: private path
 
 var mdLink = regexp.MustCompile(`\]\(([^)\s]+)\)`)
 

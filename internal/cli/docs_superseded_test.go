@@ -16,7 +16,7 @@ var supersededDocs = map[string]string{
 	"docs/concepts/architecture.md":             "docs/architecture.md",
 	"docs/concepts/why-not-vector-rag.md":       "docs/WHY_NOT_VECTOR_RAG.md",
 	"docs/DESIGN_AND_ARCHITECTURE.md":           "docs/architecture.md",
-	"docs/architecture-and-implementation.md":   "docs/architecture.md",
+	"docs/architecture-and-implementation.md":   "docs/architecture.md", // publish: private path
 	"docs/GUIDE.md":                             "docs/USER_GUIDE.md",
 	"docs/user-manual.md":                       "docs/USER_GUIDE.md",
 	"docs/getting-started/quickstart.md":        "docs/USER_GUIDE.md",

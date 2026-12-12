@@ -76,6 +76,11 @@ done)
 # public one. The private tree proved the migration against them first.
 (cd "$out" && GRAPHLUME_UPDATE_GOLDEN=1 go test -count=1 -run '^TestGoldenV7MigratesForward$' ./internal/pipeline/ >/dev/null) \
   || die "could not reseal the v7 migration manifests in the export"
+# The package map is generated from the packages present, and the export
+# leaves some out (Studio, maintainer tools), so it is regenerated here, before
+# step 4 checks the export for paths it no longer has.
+(cd "$out" && go test -count=1 -run '^TestPackageMapIsCurrent$' ./internal/archtest/ -update-package-map >/dev/null) \
+  || die "could not regenerate the package map in the export"
 
 # 4. Nothing private may remain.
 # The GitHub username is public on purpose (the owner-only CI guard and
