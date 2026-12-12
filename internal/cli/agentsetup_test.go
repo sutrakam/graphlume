@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -15,39 +14,12 @@ import (
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/store"
-
-	"github.com/spf13/cobra"
 )
 
 // runAgent executes the agent command against an isolated project root.
-//
-// It builds its own root rather than using the shared run() helper because
-// NewRoot does not expose the *Global it owns, and this command needs one that
-// PersistentPreRunE has resolved. Replace this with run() once root.go
-// registers newAgentCmd.
 func runAgent(t *testing.T, projectRoot string, args ...string) (string, error) {
 	t.Helper()
-
-	g := &Global{}
-	root := &cobra.Command{
-		Use:               "graphlume",
-		SilenceUsage:      true,
-		SilenceErrors:     true,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return g.setup(cmd) },
-	}
-	pf := root.PersistentFlags()
-	pf.BoolVar(&g.JSON, "json", false, "")
-	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "")
-	pf.StringVar(&g.Project, "project", "", "")
-	root.AddCommand(newAgentCmd(g))
-
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs(append([]string{"--project", projectRoot, "--quiet", "agent"}, args...))
-	err := root.ExecuteContext(context.Background())
-	return out.String(), err
+	return runAlone(t, projectRoot, "agent", newAgentCmd, args...)
 }
 
 // ------------------------------------------------------------------ drift

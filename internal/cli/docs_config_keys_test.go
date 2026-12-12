@@ -13,14 +13,14 @@ import (
 	"github.com/sutrakam/graphlume/internal/config"
 )
 
-// TestConfigKeyListsMatchTheStructs: the user manual has a section per
+// TestConfigKeyListsMatchTheStructs: the user guide has a section per
 // config file headed "every key that exists". The repository example carried
 // a storage: block, which RepoConfig refuses, and the user example lacked a
 // dozen keys (allow_edits, prompt_grounding, freshness, npm_install, ...).
 // Both examples are compared with the yaml tags of the structs that read the
 // files.
 func TestConfigKeyListsMatchTheStructs(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "user-manual.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "USER_GUIDE.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func firstYAMLBlockAfter(t *testing.T, text, heading string) string {
 	t.Helper()
 	i := strings.Index(text, heading)
 	if i < 0 {
-		t.Fatalf("docs/user-manual.md has no heading %q", heading)
+		t.Fatalf("docs/USER_GUIDE.md has no heading %q", heading)
 	}
 	rest := text[i:]
 	start := strings.Index(rest, "```yaml\n")

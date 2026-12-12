@@ -27,7 +27,7 @@ edges are claimed ship off by default and are listed under *Opt-in, off by
 default* below.
 
 ### Upgrading from 1.0
-- The index schema is v23. Run `graphlume migrate` once in each indexed project (`graphlume index` also upgrades it). Until then read-only commands, `status`, `serve` (the agent's MCP server does not start), the portal and the `ui` hub name the fix; the hub answers `409` with `code: schema_outdated` and both versions instead of failing every call.
+- The index schema is v48. Run `graphlume migrate` once in each indexed project (`graphlume index` also upgrades it). Until then read-only commands, `status`, `serve` (the agent's MCP server does not start), the portal and the `ui` hub name the fix; the hub answers `409` with `code: schema_outdated` and both versions instead of failing every call.
 - An index is read only when this machine built it (see *Security*). An index 1.0 built here, registered in `~/.graphlume/registry.json`, is checked once, with the checks a pulled snapshot passes, the first time 1.1.0 opens it (after its schema upgrade), and stamped; nothing is rebuilt. An index that fails that check, or that no registry entry names (copied from another machine, or built by 1.0 without `init`), is set aside as `index.db.untrusted-<time>` by the next `graphlume index`, which builds a new one.
 - The first `graphlume index` after upgrading reads every file once more, because 1.0 indexes record no extractor version. After that, a new GraphLume build re-reads only the files whose extractor changed and re-binds the rest in slices.
 - Compiler indexes are now kept in the user cache directory (`<cache>/graphlume/scip/<repository key>/`, or `GRAPHLUME_SCIP_CACHE_DIR`), not in `.graphlume/scip`, so the first `resolve` builds them there again. Standalone indexers install under `<cache>/graphlume/toolchains` (`GRAPHLUME_TOOLCHAIN_DIR`); a 1.0 copy of exactly the pinned release is moved there rather than downloaded again.
@@ -110,6 +110,10 @@ default* below.
 - The guided lookup traces Python, Lua, Dart and Zig imports, named and renamed, by each language's own module rules; every Python import (`from pkg.mod import x`, `from .mod import x`) had reported no target.
 - Every `exact` edge the indexer fixtures produce is checked against the compiler's own facts by a provenance test (`GRAPHLUME_PROVENANCE_TESTS=1` adds a generated corpus and the repositories in `GRAPHLUME_PROVENANCE_REPOS`). Static rules keep server binds naming their host, MCP tools registering only through the scope gate, child `PATH`s free of unvouched directories, repository reads bounded and `exact` written only where a line-level match is held.
 - `resolve` gives the same answer on every run, and an incremental index the same answer as a full one: files are stored in path order, and a choice between same-named definitions goes by file path and position, never by internal id.
+- **Symbol lookup bench.** A `graphlume bench` case file whose cases carry a `query` instead of a `task` scores entity lookup: each query is a name typed the way an agent types it (part of it, wrong case, snake_case, a typo, `Owner.member`, `package.Name`), run down the `symbol` ladder (exact, qualified, fuzzy), and reported as precision@1, precision@5 and recall@5 per case, per class and for held-out cases apart, in text and `--json`. `fixtures/bench/self-lookup.yml` (25 cases) and `payment-lookup.yml` (24) are bundled; current numbers are in `BENCHMARKS.md`. Free-text and semantic search are not scored.
+- A name written `package.Name` or `package.Owner.member` (`registry.FuzzyScore`, `com.pay.repository.TransactionRepository`) finds the definition in `symbol` and every command that takes a name: the package is matched against the directories the file sits in. It found nothing before, because a qualified name holds the owners but not the package.
+- A lookup by name lists production definitions before tests, test fakes and mocks (`fakeRegistry`, `mocks/`, `*_mock.go`) and fixture and test-data trees, then exported first and by path, in `symbol` (exact, qualified and fuzzy), in the candidates a tool lists for an ambiguous name, and in every command that resolves a name. Nothing is filtered out.
+- `symbol match=fuzzy` and the "did you mean" behind a lookup that found nothing are about 15 times faster on a large index (1.5 s to 0.1 s on 58,000 definitions): the run's names are read once, from a covering index (migration 0048, schema v48), instead of once per trigram from every symbol row.
 
 ### Evidence files and overlapping pull requests
 - `verify --evidence <file>` and `pr-impact --evidence <file>` write the edges
@@ -142,6 +146,31 @@ default* below.
 - SCIP: invalid ranges are dropped, wide columns cannot overflow, a forward definition is a reference, and a path that differs only in case matches when exactly one file does. `gotypes` reads workspace `replace` paths from the folder that declares them, build constraints through overlays, and type errors at their written position, listed once. Tied overloads are never bound at high confidence, and path aliases such as `@/` stay inside the importing project.
 - The walker opens files through the repository root, skips a `.gitignore` linked outside it, and never blocks on a FIFO. Download errors name their kind; an offline loopback model mirror is allowed.
 - Managed Node is installed and used in one pass, including in place of a Node older than 18; `provision: never` holds for packs, `--from` bundles and setup; a failed install exits non-zero; installs stage in their own folders; `doctor --offline` and `--verify-toolchains` report real gaps. A network request the ledger cannot record is still not sent; one to this machine only warns.
+
+### Self-hosting and security documentation
+
+- `docs/security/threat-model.md` lists the assets, actors and eight trust
+  boundaries (agent and server, CLI and index, `serve --http`, the shared
+  server, hooks, the Action on pull requests, the release pipeline, index
+  transport), each threat with the control in code and its test, and the risks
+  that have none. `docs/security/data-flow.md` follows the data by activity,
+  with a diagram, and states where the code enforces `GRAPHLUME_OFFLINE` and
+  where it does not.
+- `docs/operations/egress.md` lists three paths it left out: `version --check`
+  and `upgrade`, the GitHub App, and `serve --sync`. The `git fetch` of
+  `serve --sync` now honours `GRAPHLUME_OFFLINE` and download restrictions and
+  records each remote host in `~/.graphlume/network.jsonl` before it runs.
+- The Helm chart (`deploy/helm/graphlume`, chart 0.2.0) and `deploy/k8s` now run
+  as the image's own user (65532, not 10001), give the read-only root
+  filesystem the writable `/tmp` and home directory the server needs (the
+  index-trust key lives in the home directory), send `Host: localhost` in
+  probes (the server checks `Host` before it answers, so the kubelet's probe
+  was refused with 403), set `GRAPHLUME_OFFLINE`, `--read-only` and an audit
+  log, and add `values.schema.json`, `NOTES.txt`, a README, an optional
+  NetworkPolicy and an `indexOnStart` init container. `tests/deploy` renders the
+  templates without Helm and holds values, schema, binary flags and the plain
+  manifests together. The team-server guide no longer says a pod without an
+  index stays unready: `serve --http` exits.
 
 ### Cleaning up
 

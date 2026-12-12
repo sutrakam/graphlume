@@ -36,7 +36,7 @@ import (
 func Run() { fmt.Println(a.X, b.Y, cobra.Command{}) }
 `
 
-func TestPortFileGoKeepsPrivatePathsAndTakesTheChange(t *testing.T) {
+func TestPortFileGoTakesTheChange(t *testing.T) {
 	out, err := portFile([]byte(privGo), []byte(pubNewGo), true)
 	if err != nil {
 		t.Fatal(err)
@@ -52,9 +52,8 @@ func TestPortFileGoKeepsPrivatePathsAndTakesTheChange(t *testing.T) {
 			t.Errorf("ported file lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, `"github.com/sutrakam/graphlume/`) {
-		t.Errorf("a public import path survived:\n%s", got)
-	}
+	// The private and public module paths are the same since the module moved
+	// to github.com/sutrakam/graphlume, so no import path is rewritten back.
 	// Publishing the result gives back exactly the public file.
 	if fwd := forwardFile(got); fwd != pubNewGo {
 		t.Errorf("forward(port) != public new:\n%s", fwd)

@@ -636,39 +636,9 @@ func matchByPrefix(routes []routeCandidate, method, rawPath string, segs []strin
 }
 
 // markCallBindings records each call's outcome.
-//
-// Mirrors markBindings for table accesses rather than sharing it: the two write
-// different tables, and parameterising the table name into the UPDATE would put
-// a SQL identifier in a variable for the sake of six saved lines.
 func (r *Registry) markCallBindings(ctx context.Context, bindings []accessBinding) error {
-	if len(bindings) == 0 {
-		return nil
-	}
-	tx, err := r.db.BeginWrite(ctx)
-	if err != nil {
-		return fmt.Errorf("registry: mark call bindings: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	stmt, err := tx.PrepareContext(ctx,
-		`UPDATE client_calls SET bound_symbol_id = ?, binding = ? WHERE id = ?`)
-	if err != nil {
-		return fmt.Errorf("registry: mark call bindings: prepare: %w", err)
-	}
-	defer func() { _ = stmt.Close() }()
-
-	for _, b := range bindings {
-		var target any
-		status := "unbound"
-		if b.boundTo > 0 {
-			target = b.boundTo
-			status = "bound"
-		}
-		if _, err := stmt.ExecContext(ctx, target, status, b.id); err != nil {
-			return fmt.Errorf("registry: mark call binding %d: %w", b.id, err)
-		}
-	}
-	return tx.Commit()
+	return r.writeBindings(ctx, "call bindings",
+		`UPDATE client_calls SET bound_symbol_id = ?, binding = ? WHERE id = ?`, bindings)
 }
 
 // ClientCallUsage is one staged call and what it resolved to, for reporting.

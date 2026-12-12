@@ -2,8 +2,6 @@
 
 The terms GraphLume's documentation uses, each in a sentence or two.
 
-Updated: 2026-12-12, for v1.1.0.
-
 **Blast radius.** The code a change can reach: the direct and indirect
 dependents of the changed symbols, and the tests that reach them.
 `graphlume impact` and `graphlume pr-impact` report it, with a risk score and

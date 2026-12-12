@@ -2,8 +2,8 @@
 
 One entry per command: the question it answers, its flags, one example that was
 actually run, and the exit code where it is load-bearing. This is a lookup table.
-For "which of these do I need", start at [GUIDE.md](USER_GUIDE.md); for the reasoning
-and the longer worked examples, [user-manual.md](user-manual.md).
+For "which of these do I need", start at the [user guide](USER_GUIDE.md); for the reasoning
+and the longer worked examples, its [worked paths](USER_GUIDE.md#26-worked-paths).
 
 Where a command's own `--help` argues its design, that argument is not repeated
 here. Run `graphlume <command> --help` — the help text in this tool is written to
@@ -412,7 +412,7 @@ hidden data or temporary files such as `.syms.json`, `.DS_Store` and `.x.swp`.
 `.graphlume.yml` removes more, and an `index.include` pattern that names a
 hidden path with a dot of its own (`.claude/**`, `.syms.json`) brings it back.
 The full rule is in the
-[user manual](user-manual.md#hidden-files-and-directories).
+[user guide](USER_GUIDE.md#hidden-files-and-directories).
 
 `status` "Last indexed", and the `provenance.age_seconds` every tool answer
 carries, are the time of the latest run, full or incremental, including a run
@@ -487,7 +487,7 @@ root's tooling, stay in, and a member that contains or sits inside something in
 scope is never excluded.
 
 `<name>` is a workspace from `workspaces:` in your user config or in
-`.graphlume.yml` (see the [configuration reference](user-manual.md#configuration-reference));
+`.graphlume.yml` (see the [configuration reference](USER_GUIDE.md#25-configuration-reference));
 anything else is taken as a directory of the repository. A repository with no
 workspace manifests is refused rather than indexed whole. `watch`, `serve` and
 `init` take the same flag; the scope applies to the command it is given to, so
@@ -3722,6 +3722,32 @@ notification-failure-handling     pass    100%    1388    —
 
 **What this does not measure:** whether an agent completed the task. Only whether
 the context contained what a human said it should.
+
+**Symbol lookup cases.** A file whose cases carry a `query` instead of a `task`
+is scored as a symbol lookup bench (a file mixing the two is refused). Each
+query is a name typed the way an agent types it — part of it, the wrong case,
+snake_case, a typo, `Owner.member`, `package.Name` — and `expect` names the
+definitions it means: an FQN or an FQN tail with a colon
+(`TransactionService.java:TransactionService`), `Owner.member`, or a bare
+name. The query goes down the ladder `symbol` offers: exact name, then
+`Owner.member` (or `package.Name`, the package read as the file's directories),
+then `match=fuzzy`. The report gives precision@1, precision@5 and recall@5 per
+case, for the tuning cases, for the `held_out: true` cases apart, and per
+`class`; `--json` carries the same. `--fail-on regression` exits 1 when any
+case misses an expected definition in the top five. This scores entity lookup,
+not free-text search.
+
+```
+$ graphlume bench fixtures/bench/self-lookup.yml
+CASE                     CLASS    QUERY                    RUNG       RANK  P@1   P@5   R@5   MISSING
+held-package (held out)  package  registry.ParseQualified  qualified  1     1.00  1.00  1.00  —
+snake-method             snake    find_symbols_by_name     fuzzy      14    0.00  0.00  0.00  registry/query.go:Registry.FindSymbolsByName
+...
+
+SET              CASES  PASSED  P@1   P@5   R@5
+tuning           20     19      0.85  0.61  0.95
+held out         5      5       1.00  0.84  1.00
+```
 
 ### `trace`
 

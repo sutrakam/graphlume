@@ -2,14 +2,11 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/spf13/cobra"
 )
 
 // runInfra executes `infra` against a project root.
@@ -25,24 +22,7 @@ func runInfra(t *testing.T, projectRoot string, args ...string) (string, error) 
 		return run(t, projectRoot, append([]string{"infra"}, args...)...)
 	}
 
-	g := &Global{}
-	root := &cobra.Command{
-		Use: "graphlume", SilenceUsage: true, SilenceErrors: true,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return g.setup(cmd) },
-	}
-	pf := root.PersistentFlags()
-	pf.BoolVar(&g.JSON, "json", false, "emit machine-readable JSON on stdout")
-	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
-	pf.StringVar(&g.Project, "project", "", "project root")
-	root.AddCommand(newInfraCmd(g))
-
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs(append([]string{"--project", projectRoot, "--quiet", "infra"}, args...))
-	err := root.ExecuteContext(context.Background())
-	return out.String(), err
+	return runAlone(t, projectRoot, "infra", newInfraCmd, args...)
 }
 
 // infraSecrets are the values planted in the fixture. Not one of them may ever

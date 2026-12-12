@@ -139,7 +139,7 @@ A tool, a command and a flag each have exactly one name. Nothing has an alias.
 
 ## Go code
 
-The full standard is in [design and architecture](../DESIGN_AND_ARCHITECTURE.md#3-code-conventions--engineering-standards).
+The full standard is in [architecture](../architecture.md#code-conventions).
 The parts about names:
 
 | Thing | Rule | Example |

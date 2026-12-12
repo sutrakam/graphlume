@@ -39,6 +39,9 @@ Key facts:
 - [Accuracy](https://github.com/sutrakam/graphlume/blob/main/docs/accuracy.md): how each confidence level is defined and measured
 - [Security model](https://github.com/sutrakam/graphlume/blob/main/docs/security.md): redaction, path containment and the trust boundary for untrusted repositories
 - [Egress inventory](https://github.com/sutrakam/graphlume/blob/main/docs/operations/egress.md): every command that can reach the network, and what forbids it
+- [Threat model](https://github.com/sutrakam/graphlume/blob/main/docs/security/threat-model.md): trust boundaries, the control and test for each threat, and the open risks
+- [Data flow](https://github.com/sutrakam/graphlume/blob/main/docs/security/data-flow.md): what data goes where, by activity
+- [Team server](https://github.com/sutrakam/graphlume/blob/main/docs/guides/team-server.md) and [Helm chart](https://github.com/sutrakam/graphlume/blob/main/deploy/helm/graphlume/README.md): running a shared server on Kubernetes or systemd
 - [Verifying a release](https://github.com/sutrakam/graphlume/blob/main/docs/operations/verifying-a-release.md): checksums, Sigstore signatures, provenance and SBOMs
 
 ## Optional

@@ -1,7 +1,5 @@
 # FAQ
 
-Updated: 2026-12-12, for v1.1.0.
-
 The questions an evaluator actually asks. Where the honest answer is
 unflattering, it is here in full — a tool whose limits you have to discover by
 being burned by them is one you stop using.
@@ -488,8 +486,8 @@ does not widen its MCP tool surface.
 
 | You want | Go to |
 |---|---|
-| A route through the tool for your role | [GUIDE.md](USER_GUIDE.md) |
+| A route through the tool for your role | [User guide: worked paths](USER_GUIDE.md#26-worked-paths) |
 | Flags and exit codes | [CLI.md](CLI.md) |
 | To reproduce a published number | [BENCHMARKING.md](BENCHMARKING.md) |
-| The full reference | [user-manual.md](user-manual.md) |
+| Every configuration key | [User guide: configuration reference](USER_GUIDE.md#25-configuration-reference) |
 | An error message you just saw | [troubleshooting.md](troubleshooting.md) |

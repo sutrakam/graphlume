@@ -1140,7 +1140,7 @@ fix the cause.
 
 ## Index size by `index.capture` family
 
-`index.capture` (see the user manual) leaves families of nodes and edges out of
+`index.capture` (see the [user guide](USER_GUIDE.md#25-configuration-reference)) leaves families of nodes and edges out of
 the index. Measured on a synthetic repository of 300 TypeScript classes with 12
 fields each and 300 Go files with two table accesses each, indexed from scratch
 with `graphlume init` then `graphlume index`, `index.db` size on disk:

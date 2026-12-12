@@ -16,10 +16,8 @@ import (
 var precisionClaimDocs = []string{
 	"README.md",
 	"BENCHMARKS.md",
-	"docs/getting-started/quickstart.md",
-	"docs/concepts/architecture.md",
 	"docs/WHY_NOT_VECTOR_RAG.md",
-	"docs/DESIGN_AND_ARCHITECTURE.md",
+	"docs/architecture.md",
 	"docs/FAQ.md",
 }
 

@@ -9,7 +9,15 @@ User=graphlume
 Group=graphlume
 # The repository to serve. Its index lives in .graphlume inside it.
 WorkingDirectory=/srv/graphlume/repo
-ExecStart=/usr/local/bin/graphlume serve --project /srv/graphlume/repo --http 127.0.0.1:7788 --tokens-file /etc/graphlume/tokens.json --allowed-host graphlume.example.internal
+# HOME is the service's state directory, not /home (ProtectHome hides that):
+# ~/.graphlume holds the key that stamps the index, ~/.config/graphlume the
+# audit salt. StateDirectory creates /var/lib/graphlume for the service user
+# and keeps it writable under ProtectSystem=strict. Lose it and the index is
+# treated as foreign and rebuilt.
+StateDirectory=graphlume
+Environment=HOME=/var/lib/graphlume
+Environment=GRAPHLUME_OFFLINE=1
+ExecStart=/usr/local/bin/graphlume serve --project /srv/graphlume/repo --http 127.0.0.1:7788 --tokens-file /etc/graphlume/tokens.json --audit-log /srv/graphlume/repo/.graphlume/audit.jsonl --read-only --allowed-host graphlume.example.internal
 Restart=on-failure
 RestartSec=5
 

@@ -1,17 +1,3 @@
-package scipimport
-
-import (
-	"context"
-	"fmt"
-	"sort"
-	"strings"
-
-	"github.com/sutrakam/graphlume/internal/registry"
-	"github.com/sutrakam/graphlume/internal/resolve/attrib"
-	"github.com/sutrakam/graphlume/internal/resolve/scip"
-	"github.com/sutrakam/graphlume/pkg/model"
-)
-
 // Package scipimport attaches a pre-built SCIP index to a repository GraphLume
 // has already indexed.
 //
@@ -41,6 +27,19 @@ import (
 // invented, and the edges that needed it are counted as unattached rather than
 // quietly dropped. An import that matches nothing must look like a failure, not
 // like a repository with no relationships.
+package scipimport
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/resolve/attrib"
+	"github.com/sutrakam/graphlume/internal/resolve/scip"
+	"github.com/sutrakam/graphlume/pkg/model"
+)
 
 // ImportResult is the full report of an import.
 //

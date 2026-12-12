@@ -4,8 +4,6 @@ Every GraphLume command, grouped by the job it does, with the MCP tool that
 serves the same answer. The [README](../README.md#capabilities) has the
 summary; the [CLI reference](CLI.md) has every flag.
 
-Updated: 2026-12-12, for v1.1.0.
-
 Six pillars:
 
 | Pillar | What it answers | Key commands |

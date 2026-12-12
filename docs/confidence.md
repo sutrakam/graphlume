@@ -3,8 +3,6 @@
 Every relationship GraphLume returns carries one of four confidence levels,
 which say how the link was established and how far an agent should trust it.
 
-Updated: 2026-12-12, for v1.1.0.
-
 ## The four levels
 
 | Level | Where it comes from | What an agent should do |

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,38 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // runAccuracyCmd executes `graphlume accuracy` against an isolated project root.
-//
-// It builds its own root rather than using NewRoot's, because the command tree
-// is assembled elsewhere and a test that waits for registration is a test that
-// cannot be written first. The persistent flags mirror NewRoot's, since the
-// command reads --json through them.
 func runAccuracyCmd(t *testing.T, projectRoot string, args ...string) (string, error) {
 	t.Helper()
-	g := &Global{}
-	root := &cobra.Command{
-		Use:               "graphlume",
-		SilenceUsage:      true,
-		SilenceErrors:     true,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return g.setup(cmd) },
-	}
-	pf := root.PersistentFlags()
-	pf.BoolVar(&g.JSON, "json", false, "")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "")
-	pf.StringVar(&g.Project, "project", "", "")
-	root.AddCommand(newAccuracyCmd(g))
-
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs(append([]string{"accuracy", "--project", projectRoot, "--quiet"}, args...))
-	err := root.ExecuteContext(context.Background())
-	return out.String(), err
+	return runAlone(t, projectRoot, "accuracy", newAccuracyCmd, args...)
 }
 
 // seedAccuracy builds an index whose accuracy report has known arithmetic.

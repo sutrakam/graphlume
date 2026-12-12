@@ -1,19 +1,3 @@
-package answercache
-
-import (
-	"bytes"
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"sync"
-	"time"
-)
-
 // Package answercache keeps the answers a local page asks of one index.
 //
 // Most of what the portal shows is the same few questions asked of one index:
@@ -44,6 +28,21 @@ import (
 // a tool whose answer depends on the working tree, the session or the clock is
 // always forwarded. A tool's own error (is_error) is never kept, so a failure
 // is asked again next time.
+package answercache
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"time"
+)
 
 // APIPrefix is where the tool API is mounted.
 const APIPrefix = "/api/v1"

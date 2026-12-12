@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,45 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sutrakam/graphlume/internal/diffgraph"
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // runDiffCLI executes `graphlume diff` in-process against an isolated project.
-//
-// The command is assembled here rather than fetched out of NewRoot so the test
-// exercises newDiffCmd itself and does not depend on where in the root tree the
-// command happens to be registered. The persistent flags are the ones the root
-// declares, because the command reads --json through cobra's inherited flag set
-// exactly as `docs` and `verify` do.
 func runDiffCLI(t *testing.T, projectRoot string, args ...string) (string, error) {
 	t.Helper()
-
-	g := &Global{}
-	root := &cobra.Command{
-		Use:           "graphlume",
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return g.setup(cmd)
-		},
-	}
-	pf := root.PersistentFlags()
-	pf.BoolVar(&g.JSON, "json", false, "emit machine-readable JSON on stdout")
-	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
-	pf.StringVar(&g.Project, "project", "", "project root")
-	root.AddCommand(newDiffCmd(g))
-
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs(append([]string{"--project", projectRoot, "--quiet", "diff"}, args...))
-
-	err := root.ExecuteContext(context.Background())
-	return out.String(), err
+	return runAlone(t, projectRoot, "diff", newDiffCmd, args...)
 }
 
 // diffSeed describes one run to write into the fixture index.

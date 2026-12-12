@@ -1021,38 +1021,12 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 			return res, errs.Wrap(errs.KindCancelled, "indexer.Execute", err)
 		}
 
-		inst := s.Installed
-		if inst.Path == "" && inst.Image == "" {
-			var err error
-			endInstall := func() {}
-			if opts.OnInstall != nil {
-				endInstall = opts.OnInstall(s)
-			}
-			inst, err = prov.Ensure(ctx, s.Pin)
-			endInstall()
-			if err != nil {
-				// In exact mode a failed install is fatal; the plan said this
-				// step was required and it did not happen.
-				if plan.Accuracy == config.AccuracyExact {
-					return res, errs.Wrap(errs.KindOf(err), "indexer.Execute",
-						fmt.Errorf("accuracy.mode=exact needs %s for %s: %w", s.Pin.Indexer, s.Project, err))
-				}
-				skip := Skip{
-					Project: s.Project, Indexer: s.Indexer,
-					Reason: "could not install " + s.Pin.Ref(), Err: err, NotInstalled: true,
-				}
-				res.Skipped = append(res.Skipped, skip)
-				if opts.OnStepDone != nil {
-					opts.OnStepDone(s, idx+1, len(runnable), 0, err)
-				}
-				if opts.OnStepResult != nil {
-					opts.OnStepResult(s, nil, &skip)
-				}
-				continue
-			}
-			if !inst.Preexisting {
-				res.Provisioned = append(res.Provisioned, inst)
-			}
+		inst, ran, err := installStep(ctx, plan, s, idx+1, len(runnable), prov, &res, opts)
+		if err != nil {
+			return res, err
+		}
+		if !ran {
+			continue
 		}
 
 		if opts.OnStepStart != nil {

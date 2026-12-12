@@ -121,8 +121,9 @@ func (r *Registry) symbolCandidates(ctx context.Context, runID int64, column, va
 }
 
 // symbolCandidatesWhere is the shared read: the rows matching where, their
-// count, and the same projection whichever way they were selected. value is
-// what the caller asked for, for the error messages.
+// count, and the same projection whichever way they were selected, production
+// definitions before tests, fakes and fixtures, then by path. value is what the
+// caller asked for, for the error messages.
 func (r *Registry) symbolCandidatesWhere(ctx context.Context, value, where string, args []any, limit int) ([]SymbolCandidate, int, error) {
 	if limit <= 0 {
 		limit = 50
@@ -140,7 +141,7 @@ func (r *Registry) symbolCandidatesWhere(ctx context.Context, value, where strin
 
 	rows, err := r.db.QueryContext(ctx, symbolCandidateSelect+`
 		 WHERE `+where+`
-		 ORDER BY f.path, s.start_line, s.id
+		 ORDER BY `+nonProductionSQL("f.path", "s.fqn")+`, f.path, s.start_line, s.id
 		 LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("registry: definitions of %q: %w", value, err)

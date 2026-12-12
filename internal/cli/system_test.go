@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,43 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // runSystemCLI executes `graphlume system` in-process.
-//
-// The command is assembled here rather than fetched out of NewRoot so the test
-// exercises newSystemCmd itself and does not depend on where in the root tree
-// the command happens to be registered — the same reason runDiffCLI does it.
 func runSystemCLI(t *testing.T, projectRoot string, args ...string) (string, error) {
 	t.Helper()
-
-	g := &Global{}
-	root := &cobra.Command{
-		Use:           "graphlume",
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return g.setup(cmd)
-		},
-	}
-	pf := root.PersistentFlags()
-	pf.BoolVar(&g.JSON, "json", false, "emit machine-readable JSON on stdout")
-	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
-	pf.StringVar(&g.Project, "project", "", "project root")
-	root.AddCommand(newSystemCmd(g))
-
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&out)
-	root.SetArgs(append([]string{"--project", projectRoot, "--quiet", "system"}, args...))
-
-	err := root.ExecuteContext(context.Background())
-	return out.String(), err
+	return runAlone(t, projectRoot, "system", newSystemCmd, args...)
 }
 
 // execSeed applies raw INSERTs to a freshly initialised index.

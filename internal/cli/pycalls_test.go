@@ -108,35 +108,7 @@ func readPyCallMarkers(t *testing.T, root string) (map[string]pyDefSite, []pyCal
 // pyCallsRoot copies fixtures/pycalls into a temporary project.
 func pyCallsRoot(t *testing.T) string {
 	t.Helper()
-	src, err := filepath.Abs(filepath.Join("..", "..", "fixtures", "pycalls"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(src); err != nil {
-		t.Fatalf("pycalls fixture missing at %s: %v", src, err)
-	}
-	dst := isolate(t)
-	if err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o750)
-		}
-		b, err := os.ReadFile(p) //nolint:gosec // a fixture inside this repository
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, b, 0o600)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return dst
+	return copyFixture(t, "pycalls")
 }
 
 func TestPythonCallGroundTruth(t *testing.T) {

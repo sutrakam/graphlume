@@ -12,6 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/sutrakam/graphlume/internal/doccheck"
 	"github.com/sutrakam/graphlume/internal/report"
 )
 
@@ -246,28 +247,14 @@ func shippedWorkflows(t *testing.T) map[string][]byte {
 		}
 		return nil
 	}
-	err := filepath.WalkDir(filepath.Join(repo, "docs"), func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			// Planning and review notes quote workflows that are not shipped
-			// or recommended to users, so they are not checked.
-			if rel, rerr := filepath.Rel(repo, p); rerr == nil {
-				switch filepath.ToSlash(rel) {
-				case "docs/superpowers", "docs/rfc-review": // publish: private path
-					return filepath.SkipDir
-				}
+	for _, rel := range doccheck.VisibleFiles(repo) {
+		// Planning and review notes quote workflows that are not shipped
+		// or recommended to users; they are ignored by git and not listed.
+		if strings.HasPrefix(rel, "docs/") && strings.HasSuffix(rel, ".md") {
+			if err := blocks(filepath.Join(repo, filepath.FromSlash(rel))); err != nil {
+				t.Fatal(err)
 			}
-			return nil
 		}
-		if !strings.HasSuffix(p, ".md") {
-			return nil
-		}
-		return blocks(p)
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	rootFiles := []string{filepath.Join(repo, "README.md")}
 	if llms, err := filepath.Glob(filepath.Join(repo, "llms*")); err == nil {

@@ -3,13 +3,20 @@ package store
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -24,6 +31,12 @@ import (
 // packages' tests with GRAPHLUME_SQL_CAPTURE set and then this test with
 // -update, which plans the captured statements against a fresh schema.
 // -update alone re-plans the statements already in the file.
+//
+// The file also records a fingerprint of the SQL the captured packages write
+// (queryPlansFingerprintPrefix). The plan check above only re-plans what is
+// recorded, so a statement that was rewritten or added since the last capture
+// would never be seen; TestQueryPlansFollowTheSQLInTheSource fails when the
+// fingerprint no longer matches, and only a full capture rewrites it.
 
 var updateQueryPlans = flag.Bool("update", false, "rewrite testdata/queryplans.txt")
 
@@ -177,10 +190,11 @@ func fkProbes(t *testing.T, ctx context.Context, db *DB) []plannedQuery {
 	return out
 }
 
-func writeQueryPlans(t *testing.T, qs []plannedQuery) {
+func writeQueryPlans(t *testing.T, qs []plannedQuery, fingerprint string) {
 	t.Helper()
 	var b strings.Builder
 	b.WriteString(queryPlansHeader)
+	b.WriteString(queryPlansFingerprintPrefix + fingerprint + "\n")
 	for _, q := range qs {
 		fmt.Fprintf(&b, "\n### %s\n%s\n", q.site, q.sql)
 		for _, l := range q.plan {
@@ -265,7 +279,13 @@ func TestEveryIndexIsUsed(t *testing.T) {
 		return strings.Compare(a.sql, b.sql)
 	})
 	if *updateQueryPlans {
-		writeQueryPlans(t, kept)
+		// Only a capture saw the statements the source writes now; -update
+		// alone keeps the fingerprint of the last capture.
+		fp := recordedFingerprint(t)
+		if os.Getenv(EnvIndexAuditCapture) != "" {
+			fp = sourceSQLFingerprint(t)
+		}
+		writeQueryPlans(t, kept, fp)
 	}
 
 	used := map[string]bool{}
@@ -342,5 +362,122 @@ func TestMigration0024DropsUnusedIndexes(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s survived 0024 (in the schema or in deferred_schema)", name)
 		}
+	}
+}
+
+// queryPlansFingerprintPrefix starts the header line that holds the
+// fingerprint of the SQL in the packages whose tests the capture runs.
+const queryPlansFingerprintPrefix = "# source-fingerprint: "
+
+// queryPlanSourceDirs are the packages scripts/indexaudit-capture.sh runs the
+// tests of; the statements those tests run are what queryplans.txt records.
+var queryPlanSourceDirs = []string{"../registry", "../mcp", "../graph"}
+
+var sqlSpaceRe = regexp.MustCompile(`\s+`)
+
+// sqlWords are what marks a constant string as SQL, or a piece of it.
+var sqlWords = []string{"SELECT ", "INSERT ", "UPDATE ", "DELETE ", "REPLACE ", " FROM ", " WHERE ", " JOIN ", " SET ", " INTO "}
+
+// stringConst folds a string literal or a "+" of them, the two shapes SQL
+// written in the source takes.
+func stringConst(e ast.Expr) (string, bool) {
+	switch e := e.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
+		}
+		s, err := strconv.Unquote(e.Value)
+		return s, err == nil
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return "", false
+		}
+		l, ok := stringConst(e.X)
+		if !ok {
+			return "", false
+		}
+		r, ok := stringConst(e.Y)
+		return l + r, ok
+	case *ast.ParenExpr:
+		return stringConst(e.X)
+	}
+	return "", false
+}
+
+// sourceSQLFingerprint hashes every constant string of queryPlanSourceDirs'
+// non-test files that holds SQL, whitespace folded and sorted, so a change to
+// any statement the capture could record changes it and nothing else does.
+func sourceSQLFingerprint(t *testing.T) string {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, dir := range queryPlanSourceDirs {
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				return err
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				e, ok := n.(ast.Expr)
+				if !ok {
+					return true
+				}
+				s, ok := stringConst(e)
+				if !ok {
+					return true
+				}
+				for _, w := range sqlWords {
+					if strings.Contains(s, w) {
+						seen[strings.TrimSpace(sqlSpaceRe.ReplaceAllString(s, " "))] = true
+						break
+					}
+				}
+				return true
+			})
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := make([]string, 0, len(seen))
+	for s := range seen {
+		all = append(all, s)
+	}
+	slices.Sort(all)
+	sum := sha256.Sum256([]byte(strings.Join(all, "\x00")))
+	return hex.EncodeToString(sum[:8])
+}
+
+func recordedFingerprint(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(queryPlansPath)
+	if err != nil {
+		return ""
+	}
+	for l := range strings.SplitSeq(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, queryPlansFingerprintPrefix); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// TestQueryPlansFollowTheSQLInTheSource is what makes queryplans.txt go stale
+// loudly: TestEveryIndexIsUsed re-plans only the statements recorded, so a
+// statement changed or added in the source since the last capture is never
+// seen by it, and the audit would judge the schema by statements the code no
+// longer runs.
+func TestQueryPlansFollowTheSQLInTheSource(t *testing.T) {
+	want, have := sourceSQLFingerprint(t), recordedFingerprint(t)
+	if have != want {
+		t.Fatalf("%s was captured against other SQL (recorded fingerprint %q, source %q).\n"+
+			"The SQL in %s changed since: run scripts/indexaudit-capture.sh and review the diff.",
+			queryPlansPath, have, want, strings.Join(queryPlanSourceDirs, ", "))
 	}
 }
