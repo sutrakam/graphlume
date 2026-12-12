@@ -87,7 +87,8 @@ func jsonKeyRuns(in jsonKeyInputs) []jsonKeyRun {
 		r("languages"), r("lesson report"), r("licenses"),
 		r("mentions", "mentions", "updateStatus"), r("minimize-diff", "minimize-diff", in.patch),
 		r("move", "move", "updateStatus", file, "src/main/java/com/pay/service/Moved.java"),
-		r("outline", "outline", file), r("owners", "owners", "updateStatus"), r("pack"),
+		r("outline", "outline", file),
+		r("overlap", "overlap", overlapFixtureAbs("this.json"), "other="+overlapFixtureAbs("same.json")), r("owners", "owners", "updateStatus"), r("pack"),
 		r("partition", "partition", "updateStatus"), r("path", "path", "updateStatus", "save"),
 		r("pattern", "pattern", "--lang", "go", "foo($$$A)"),
 		r("plan-change", "plan-change", "updateStatus"), r("policy check"), r("pr-impact"),
@@ -199,6 +200,13 @@ var jsonDataKeys = []struct {
 	{"report sarif", regexp.MustCompile(``), "a SARIF 2.1.0 log, whose property names the standard fixes"},
 	{"tool list", regexp.MustCompile(`\.input_schema\.`), "JSON Schema keywords (additionalProperties)"},
 	{"tool describe", regexp.MustCompile(`\.input_schema\.`), "JSON Schema keywords (additionalProperties)"},
+}
+
+// overlapFixtureAbs is an overlap evidence fixture by absolute path, since
+// the JSON-key runs start in the indexed fixture repository.
+func overlapFixtureAbs(name string) string {
+	p, _ := filepath.Abs(overlapFixture(name))
+	return p
 }
 
 var jsonIndex = regexp.MustCompile(`\[\d+\]`)

@@ -65,7 +65,7 @@ func commandGroupOf() map[string]string {
 		"trace-lookup": groupAsk,
 
 		// Before and after a change.
-		"impact": groupChange, "pr-impact": groupChange, "plan-change": groupChange, "rename": groupChange,
+		"impact": groupChange, "pr-impact": groupChange, "overlap": groupChange, "plan-change": groupChange, "rename": groupChange,
 		"move":   groupChange,
 		"owners": groupChange, "compile": groupChange, "verify": groupChange,
 		"diff": groupChange, "compat": groupChange, "compare": groupChange, "affected": groupChange, "minimize-diff": groupChange, "handoff": groupChange, "partition": groupChange, "guard": groupChange,

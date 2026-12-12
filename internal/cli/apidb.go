@@ -178,11 +178,8 @@ result.`,
 }
 
 // specDriftJSON is `api --json`'s spec_drift: where the OpenAPI specs and the
-// routes disagree. Null when the repository has no spec.
+// routes disagree. With no spec, operations is 0 and both lists are empty.
 func specDriftJSON(d specdrift.Drift, endpoints []registry.Endpoint) any {
-	if d.Operations == 0 {
-		return nil
-	}
 	type specOnly struct {
 		Operation   string `json:"operation"`
 		OperationID string `json:"operation_id,omitempty"`
