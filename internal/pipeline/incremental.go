@@ -871,7 +871,7 @@ func Incremental(
 		if err != nil {
 			return stats, fmt.Errorf("read the resolve queue: %w", err)
 		}
-		lim := resolveLimit{backlog: backlog, owed: owed, cap: opts.ResolveCap, take: opts.ResolveCap > 0}
+		lim := resolveLimit{backlog: backlog, owed: owed, cap: opts.ResolveCap, take: opts.ResolveCap > 0, root: opts.Root}
 		paths, err := reresolveIncremental(ctx, reg, runID, plan, routeTouched, lim)
 		if err != nil {
 			return stats, fmt.Errorf("incremental resolve: %w", err)

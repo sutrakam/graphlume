@@ -124,6 +124,10 @@ type reresolvePlan struct {
 	// namespacesBefore holds the namespace groups a modified or deleted C#
 	// file declared before the pass (rule 5).
 	namespacesBefore map[string][]string
+	// configBefore holds the fields the resolver reads of a modified layout
+	// config file (package.json, composer.json, tsconfig), as the index held
+	// them before the pass; see rule 7 in reresolve_config.go.
+	configBefore map[string]string
 }
 
 // planReresolve reads what the committed run holds for the files a pass is
@@ -171,6 +175,11 @@ func planReresolveFor(ctx context.Context, reg *registry.Registry, runID int64, 
 				if ok {
 					p.namespacesBefore[ch.Path] = infer.DeclaredNamespaces(text)
 				}
+			}
+		}
+		if ch.Kind == ChangeModified {
+			if err := p.noteLayoutConfigBefore(ctx, reg, runID, ch.Path); err != nil {
+				return nil, err
 			}
 		}
 		if ch.Kind == ChangeAdded || (p.lazy && ch.Kind == ChangeModified) {
@@ -529,6 +538,13 @@ func reresolveIncremental(
 			classes[lang] = struct{}{}
 		}
 	}
+	// Rule 7: a file the resolver reads for its layout. Without the root
+	// Resolve reads none of them, so none can rebind anything.
+	if lim.root != "" {
+		if err := layoutConfigClasses(ctx, reg, runID, p, changed, classes); err != nil {
+			return nil, err
+		}
+	}
 	for _, f := range files {
 		if _, ok := classes[f.Language]; ok {
 			sel.from(ctx, "language-class", byID, f.ID)
@@ -674,7 +690,7 @@ func reresolveIncremental(
 		} else if _, _, err := reg.ResetFileResolutions(ctx, runID, ids); err != nil {
 			return nil, err
 		}
-		ropts := ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched, SkipRunWide: true}
+		ropts := ResolveOptions{SkipGoMounts: !goChanged, SkipRouteMounts: !routesTouched, SkipRunWide: true, RepoRoot: lim.root}
 		if lim.cap > 0 {
 			// Only what this step took. Without it Resolve would bind every
 			// pending reference in the run, including those of the files just
@@ -1279,6 +1295,12 @@ type resolveLimit struct {
 	backlog *resolveBacklog
 	// owed is what the run already owed before this step.
 	owed registry.ResolveOwed
+	// root is the repository root (IncrementalOptions.Root), handed to
+	// Resolve as RepoRoot: the import aliases of tsconfig and workspace files
+	// and the Composer PSR-4 maps are read from it. A full resolve reads them,
+	// so a re-resolved file must bind under them too, or it loses every edge
+	// an alias or a namespace map gave it.
+	root string
 }
 
 // orderFirst returns ids (a sorted selection) with the members of each group,

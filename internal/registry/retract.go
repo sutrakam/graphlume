@@ -107,6 +107,53 @@ func (r *Registry) RetractStaleProtected(ctx context.Context, runID int64, detai
 	return r.retractStale(ctx, runID, detail, keep, files, touched, protect)
 }
 
+// restoreHeuristicSite puts back the rest of the heuristic claim an edge had
+// before a compiler pass upgraded it, once its tier and source are restored:
+//
+//   - its evidence column. The upgrade moved it to the compiler's column (the
+//     member name rather than the start of the call), and no prior column is
+//     kept; the resolver places an edge at the reference it bound, so the
+//     column is that reference's start.
+//   - the references the compiler had marked as its own at the edge's site
+//     (MarkCompilerResolutions), when no other compiler edge there still
+//     proves them: they go back to the resolution they had and to the
+//     resolver's source.
+//
+// Without it an incremental pass that withdraws a proof (an import that no
+// longer type-checks) left an edge and references that a full index of the
+// same tree does not have (audit 1).
+func restoreHeuristicSite(ctx context.Context, tx *sql.Tx, edgeID int64) error {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE edges
+		   SET evidence_col = COALESCE((
+		           SELECT MIN(r.start_col) FROM symbol_references r
+		            WHERE r.index_run_id = edges.index_run_id AND r.file_id = edges.evidence_file_id
+		              AND r.start_line = edges.evidence_line AND r.resolved_symbol_id = edges.dst_id), evidence_col)
+		 WHERE id = ?`, edgeID); err != nil {
+		return fmt.Errorf("registry: restore the column of edge %d: %w", edgeID, err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE symbol_references
+		   SET resolution = CASE WHEN prior_resolution <> '' THEN prior_resolution ELSE resolution END,
+		       resolution_source = '', prior_resolution = ''
+		 WHERE resolution_source = 'compiler'
+		   AND id IN (
+		       SELECT r.id FROM edges e
+		         JOIN symbol_references r
+		           ON r.index_run_id = e.index_run_id AND r.file_id = e.evidence_file_id
+		          AND r.start_line = e.evidence_line AND r.resolved_symbol_id = e.dst_id
+		        WHERE e.id = ?1)
+		   AND NOT EXISTS (
+		       SELECT 1 FROM edges c
+		        WHERE c.index_run_id = symbol_references.index_run_id AND c.source_id = 1
+		          AND c.evidence_file_id = symbol_references.file_id
+		          AND c.evidence_line = symbol_references.start_line
+		          AND c.dst_id = symbol_references.resolved_symbol_id)`, edgeID); err != nil {
+		return fmt.Errorf("registry: restore the references of edge %d: %w", edgeID, err)
+	}
+	return nil
+}
+
 // retractBatch is how many edge ids one DELETE names.
 const retractBatch = 500
 
@@ -281,6 +328,9 @@ func (r *Registry) retractStale(ctx context.Context, runID int64, detail string,
 		}
 		if _, err := restore.ExecContext(ctx, d.id); err != nil {
 			return st, fmt.Errorf("registry: restore edge %d: %w", d.id, err)
+		}
+		if err := restoreHeuristicSite(ctx, tx, d.id); err != nil {
+			return st, err
 		}
 		st.Restored++
 	}
