@@ -259,11 +259,6 @@ const maxCaseFileBytes = 4 << 20
 // runs in CI.
 const maxNestDepth = 64
 
-// caseFile is the object form: cases under a "cases" key.
-type caseFile struct {
-	Cases []Case `json:"cases" yaml:"cases"`
-}
-
 // LoadCases reads cases from YAML or JSON. Format is sniffed from the content.
 //
 // Sniffed rather than taken from a file extension, because the cases usually
@@ -275,18 +270,11 @@ type caseFile struct {
 // typo surfaces as a precise error there instead of as a decoder complaint that
 // names a line but not the consequence.
 func LoadCases(src []byte) ([]Case, error) {
-	src = trimBOM(src)
-	if len(strings.TrimSpace(string(src))) == 0 {
-		return nil, errors.New("bench: empty case file")
+	src, err := checkCaseFile(src)
+	if err != nil {
+		return nil, err
 	}
-	if len(src) > maxCaseFileBytes {
-		return nil, fmt.Errorf("bench: case file is %d bytes, over the %d byte limit", len(src), maxCaseFileBytes)
-	}
-	if d := nestDepth(src); d > maxNestDepth {
-		return nil, fmt.Errorf("bench: case file nests %d levels deep, over the %d level limit", d, maxNestDepth)
-	}
-
-	cases, err := decodeCases(src)
+	cases, err := decodeList[Case](src)
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +288,23 @@ func LoadCases(src []byte) ([]Case, error) {
 	return cases, nil
 }
 
-// decodeCases accepts both the bare list and the "cases:" mapping, tried in
+// checkCaseFile strips a byte-order mark and refuses an empty, oversized or
+// too deeply nested case file before any decoder sees it.
+func checkCaseFile(src []byte) ([]byte, error) {
+	src = trimBOM(src)
+	if len(strings.TrimSpace(string(src))) == 0 {
+		return nil, errors.New("bench: empty case file")
+	}
+	if len(src) > maxCaseFileBytes {
+		return nil, fmt.Errorf("bench: case file is %d bytes, over the %d byte limit", len(src), maxCaseFileBytes)
+	}
+	if d := nestDepth(src); d > maxNestDepth {
+		return nil, fmt.Errorf("bench: case file nests %d levels deep, over the %d level limit", d, maxNestDepth)
+	}
+	return src, nil
+}
+
+// decodeList accepts both the bare list and the "cases:" mapping, tried in
 // that order because the bare list is what a hand-written file looks like.
 //
 // The panic guard is not defensive habit. gopkg.in/yaml.v3 has panicked on
@@ -308,7 +312,7 @@ func LoadCases(src []byte) ([]Case, error) {
 // only bounded against nesting by a limit that moves between releases. A
 // truncated case file must produce an error a human can read, not a stack trace
 // that takes CI down with it.
-func decodeCases(src []byte) (cases []Case, err error) {
+func decodeList[T any](src []byte) (cases []T, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			cases, err = nil, fmt.Errorf("bench: malformed case file: %v", r)
@@ -322,12 +326,14 @@ func decodeCases(src []byte) (cases []Case, err error) {
 		format = "json"
 	}
 
-	var list []Case
+	var list []T
 	listErr := unmarshal(src, &list)
 	if listErr == nil {
 		return list, nil
 	}
-	var file caseFile
+	var file struct {
+		Cases []T `json:"cases" yaml:"cases"`
+	}
 	if fileErr := unmarshal(src, &file); fileErr == nil {
 		return file.Cases, nil
 	}

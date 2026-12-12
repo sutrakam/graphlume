@@ -6,6 +6,7 @@ Every number on this page comes from a result file in this repository or from a 
 
 - [At a glance](#at-a-glance)
 - [Accuracy](#accuracy)
+- [Symbol lookup](#symbol-lookup)
 - [Speed and memory on real repositories](#speed-and-memory-on-real-repositories)
 - [Keeping up with edits](#keeping-up-with-edits)
 - [What the agent pays in context](#what-the-agent-pays-in-context)
@@ -50,6 +51,43 @@ Correctness was judged **by hand**, one sampled edge at a time, on 14 open-sourc
 | The first line of an answer is true of the code | **40 of 42** answers (judge: human, n=42) |
 
 On your own code, with a compiler index imported, `graphlume accuracy` measures precision, recall and F1 per tier and per language against the compiler.
+
+---
+
+## Symbol lookup
+
+Does the name an agent types find the definition it meant? Each case is a query typed the way people type names, part of it, the wrong case, snake_case for a camelCase name (or the reverse for SQL), a typo, `Owner.member`, `package.Name`, and the definitions it means. This measures entity lookup only. Free-text and semantic search over code are a design non-goal and are not scored.
+
+**Method.** `graphlume bench` runs each query down the ladder the `symbol` action offers, with the same registry calls in the same order: exact name (case-sensitive), then `Owner.member` against qualified names, then `match=fuzzy` (prefix, substring, letters in order, a typo or two, case ignored). The first rung that returns anything answers. Over the definitions it returns:
+
+- **precision@1**: 1 when the first definition is an expected one;
+- **precision@5**: the share of the definitions shown in the first five that are expected, divided by the number shown (up to five), so returning only the right one scores 1;
+- **recall@5**: the share of expected definitions in the first five.
+
+A lookup that returns nothing scores 0. Rates are means over cases. Five cases per corpus are **held out**: they were written before the lookup was changed, kept out of its tuning, and are reported apart.
+
+**Measured 12 Dec 2026** on this repository's index (`fixtures/bench/self-lookup.yml`, 25 cases) and the bundled payment fixture (`fixtures/bench/payment-lookup.yml`, 24 cases):
+
+| Corpus | Set | Cases | precision@1 | precision@5 | recall@5 |
+|---|---|---:|---:|---:|---:|
+| self | tuning | 20 | 0.85 | 0.61 | 0.95 |
+| self | held out | 5 | 1.00 | 0.84 | 1.00 |
+| payment | tuning | 19 | 1.00 | 0.70 | 1.00 |
+| payment | held out | 5 | 1.00 | 0.90 | 1.00 |
+
+| Class (both corpora) | Cases | precision@1 | recall@5 |
+|---|---:|---:|---:|
+| partial | 9 | 1.00 | 1.00 |
+| case | 6 | 1.00 | 1.00 |
+| snake | 8 | 0.88 | 0.88 |
+| camel (payment only) | 2 | 1.00 | 1.00 |
+| typo | 8 | 1.00 | 1.00 |
+| qualified | 8 | 0.88 | 1.00 |
+| package | 8 | 0.88 | 1.00 |
+
+**What changed while measuring.** `package.Name` (`registry.FuzzyScore`, `com.pay.repository.TransactionRepository`) found nothing at first in 7 of the 8 package cases, both held-out ones included; the eighth passed only because it also named the owner (`registry.Registry.FindSymbolsByName`). A definition's qualified name holds its owners but not its package, so the qualified rung now also reads the leading segments as the directories the file sits in. After the change all 8 pass, both held-out ones included.
+
+**Where it misses.** Same-named definitions come back exported first, then in path order, so a name with many definitions puts the wanted one late: `find_symbols_by_name` ranks `Registry.FindSymbolsByName` 14th of 14 behind interfaces and test fakes, and `Registry.FindSymbolsByName` ranks it second behind the `capability.Registry` interface. precision@5 is lowest for partial and wrong-case queries (0.27 and 0.61 on this repository) because fuzzy lists every definition of each similar name. On this repository each fuzzy lookup takes 1 to 3 seconds from a new process.
 
 ---
 
@@ -181,7 +219,10 @@ graphlume doctor --resolution-precision
 graphlume doctor --verify-index
 
 # Context retrieval quality on hand-written cases
-graphlume bench
+graphlume bench fixtures/bench/self.yml
+
+# Symbol lookup: precision@1, precision@5 and recall@5 on typed names
+graphlume bench fixtures/bench/self-lookup.yml
 
 # Schema cost per profile
 graphlume tool list --profile compact

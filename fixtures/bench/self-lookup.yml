@@ -1,0 +1,131 @@
+# Symbol lookup benchmark against GraphLume's own source.
+#
+# Same format and ladder as payment-lookup.yml, over a real Go repository
+# where names repeat across packages (FindSymbolsByName has a dozen
+# definitions, Score twenty) and the wrong one first is a real cost.
+#
+# held_out cases are kept out of any tuning of the lookup and reported apart.
+#
+# Run with:  graphlume index && graphlume bench fixtures/bench/self-lookup.yml
+# against an index of THIS repository.
+
+# ---- partial
+- id: partial-method
+  query: FuzzySymbolsPag
+  class: partial
+  expect: [registry/symbolprefix.go:Registry.FuzzySymbolsPaged]
+- id: partial-method-prefix
+  query: ResolutionPrec
+  class: partial
+  expect: [registry/precision.go:Registry.ResolutionPrecision]
+- id: partial-function
+  query: LoadCase
+  class: partial
+  expect: [internal/bench/bench.go:LoadCases]
+- id: partial-function-short
+  query: AccuracyO
+  class: partial
+  expect: [internal/bench/accuracy.go:AccuracyOf]
+
+# ---- case
+- id: case-lower
+  query: fuzzyscore
+  class: case
+  expect: [registry/fuzzy.go:FuzzyScore]
+- id: case-lower-two
+  query: parsequalified
+  class: case
+  expect: [registry/qualified.go:ParseQualified]
+- id: case-upper-unexported
+  query: NEWBENCHCMD
+  class: case
+  expect: [internal/cli/bench.go:newBenchCmd]
+
+# ---- snake
+- id: snake-method
+  query: find_symbols_by_name
+  class: snake
+  expect: [registry/query.go:Registry.FindSymbolsByName]
+- id: snake-function
+  query: fold_name
+  class: snake
+  expect: [store/namefold.go:FoldName]
+- id: snake-long
+  query: symbol_candidates_qualified
+  class: snake
+  expect: [registry/qualified.go:Registry.SymbolCandidatesQualified]
+
+# ---- typo
+- id: typo-dropped
+  query: FuzySymbols
+  class: typo
+  expect: [registry/fuzzy.go:Registry.FuzzySymbols]
+- id: typo-spelling
+  # Sumarise, not Summarize: two other packages define Summarize, and an
+  # exact hit rightly answers before any fuzzy one.
+  query: Sumarise
+  class: typo
+  expect: [internal/bench/bench.go:Summarise]
+- id: typo-swapped
+  query: editDistnace
+  class: typo
+  expect: [registry/fuzzy.go:editDistance]
+
+# ---- qualified
+- id: qualified-method
+  query: Registry.FindSymbolsByName
+  class: qualified
+  expect: [registry/query.go:Registry.FindSymbolsByName]
+- id: qualified-shared-name
+  query: Suite.Markdown
+  class: qualified
+  expect: [internal/bench/bench.go:Suite.Markdown]
+- id: qualified-writer
+  query: Writer.AddSymbol
+  class: qualified
+  expect: [registry/writer.go:Writer.AddSymbol]
+
+# ---- package: how Go code names a definition from another package
+- id: package-function
+  query: registry.FuzzyScore
+  class: package
+  expect: [registry/fuzzy.go:FuzzyScore]
+- id: package-shared-name
+  query: bench.Score
+  class: package
+  expect: [internal/bench/bench.go:Score]
+- id: package-function-two
+  query: store.FoldName
+  class: package
+  expect: [store/namefold.go:FoldName]
+- id: package-and-owner
+  query: registry.Registry.FindSymbolsByName
+  class: package
+  expect: [registry/query.go:Registry.FindSymbolsByName]
+
+# ---- held out: one per class shape, never used to tune the lookup
+- id: held-typo
+  query: SymbolCandidatesQualifed
+  class: typo
+  held_out: true
+  expect: [registry/qualified.go:Registry.SymbolCandidatesQualified]
+- id: held-snake
+  query: accuracy_of
+  class: snake
+  held_out: true
+  expect: [internal/bench/accuracy.go:AccuracyOf]
+- id: held-qualified
+  query: Registry.NearNames
+  class: qualified
+  held_out: true
+  expect: [registry/fuzzy.go:Registry.NearNames]
+- id: held-package
+  query: registry.ParseQualified
+  class: package
+  held_out: true
+  expect: [registry/qualified.go:ParseQualified]
+- id: held-partial
+  query: BeginR
+  class: partial
+  held_out: true
+  expect: [registry/registry.go:Registry.BeginRun]
