@@ -26,7 +26,7 @@ import (
 var publicFactDocs = []string{"README.md", "llms.txt", "docs/growth/messaging.md"}
 
 // optionalRepoFile reads a file the public export may leave out
-// (scripts/publish-exclude.txt); ok is false when it is absent.
+// (the publish exclude list); ok is false when it is absent.
 func optionalRepoFile(t *testing.T, rel string) (string, bool) {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
@@ -472,15 +472,15 @@ func TestPublicFactsRepositoryLinksReadOnlyVisibleFiles(t *testing.T) {
 	}
 }
 
-// TestPublicFactsLLMSFullIsGenerated: llms-full.txt is the output of
+// TestPublicFactsLLMSFullIsGenerated: the full-text llms file is the output of
 // scripts/gen-llms-full.sh and is never edited by hand. Both are left out of
 // the public export, so the test skips there.
 func TestPublicFactsLLMSFullIsGenerated(t *testing.T) {
 	parallelTest(t)
 	script, ok := optionalRepoFile(t, "scripts/gen-llms-full.sh")
-	committed, ok2 := optionalRepoFile(t, "llms-full.txt")
+	committed, ok2 := optionalRepoFile(t, "llms-full.txt") // publish: private path
 	if !ok || !ok2 {
-		t.Skip("llms-full.txt or its generator is not in this tree")
+		t.Skip("llms-full.txt or its generator is not in this tree") // publish: private path
 	}
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
@@ -508,12 +508,12 @@ func TestPublicFactsLLMSFullIsGenerated(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("gen-llms-full.sh: %v\n%s", err, out)
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "llms-full.txt"))
+	got, err := os.ReadFile(filepath.Join(dir, "llms-full.txt")) // publish: private path
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(got) != committed {
-		t.Error("llms-full.txt differs from what scripts/gen-llms-full.sh writes; run it and commit the result")
+		t.Error("llms-full.txt differs from what scripts/gen-llms-full.sh writes; run it and commit the result") // publish: private path
 	}
 }
 
