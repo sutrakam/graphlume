@@ -88,3 +88,32 @@ func TestMarkPendingRefusesLink(t *testing.T) {
 		t.Fatalf("link target rewritten: %q", b)
 	}
 }
+
+// The check skips git only where git would find no repository: a committed
+// .graphlume/ is still refused from a subdirectory, through a link into the
+// repository, and in a linked worktree, whose .git is a file.
+func TestRefuseTrackedIndexDirSkipsGitOnlyOutsideRepositories(t *testing.T) {
+	parallelTest(t)
+	root := trackedIndexDirRepo(t)
+	writeFiles(t, root, map[string]string{"sub/.graphlume/x": "x"})
+	gitRun(t, root, "add", "-f", ".graphlume/reindex.lock.pid", "sub/.graphlume/x")
+	gitRun(t, root, "commit", "-q", "-m", "x")
+
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(root, "sub"), link); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	gitRun(t, root, "worktree", "add", "-q", wt)
+	for name, dir := range map[string]string{"subdirectory": filepath.Join(root, "sub"), "link": link, "worktree": wt} {
+		if outsideAnyRepository(dir) {
+			t.Errorf("%s: reported outside any repository", name)
+		}
+		if err := refuseTrackedIndexDir(dir); err == nil {
+			t.Errorf("%s: a committed .graphlume/ was not refused", name)
+		}
+	}
+	if plain := t.TempDir(); !outsideAnyRepository(plain) {
+		t.Errorf("%s: a temporary directory reported inside a repository", plain)
+	}
+}

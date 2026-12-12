@@ -45,6 +45,9 @@ func repoOriginKey(ctx stdctx.Context, root string) string {
 // whose first reachable commit is its boundary and differs clone to clone.
 // It walks the whole history, so callers that run often reuse a recorded one.
 func repoRootCommit(ctx stdctx.Context, root string) string {
+	if outsideAnyRepository(root) {
+		return ""
+	}
 	if out, err := gitexec.Command(ctx, root, "rev-parse", "--is-shallow-repository").Output(); err != nil ||
 		strings.TrimSpace(string(out)) != "false" {
 		return ""
