@@ -133,3 +133,17 @@ func TestPrepareRefusesAFileThatIsNotWhatTheIndexRead(t *testing.T) {
 		t.Fatalf("PrepareDirect of a file changed since indexing: err=%v problems=%+v, want one ErrStale", err, probs)
 	}
 }
+
+// PrepareDirect has no empty-hash bypass: without the index's hash there is
+// nothing to say the file is the one the edit was computed from.
+func TestPrepareDirectRefusesAnEmptyHash(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "a.go", "package app\n")
+	_, probs, err := New(root).PrepareDirect(context.Background(), "a.go", "", []byte("package b\n"))
+	if err != nil || len(probs) != 1 || !errors.Is(probs[0].Err, ErrStale) {
+		t.Fatalf("PrepareDirect with no hash: err=%v problems=%+v, want one ErrStale", err, probs)
+	}
+	if readFile(t, root, "a.go") != "package app\n" {
+		t.Error("the file changed")
+	}
+}

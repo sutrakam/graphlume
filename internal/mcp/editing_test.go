@@ -20,10 +20,18 @@ import (
 // and returns a server over it with editing allowed.
 func editFixture(t *testing.T, refresher Refresher) (*Server, string) {
 	t.Helper()
+	return editFixtureWith(t, refresher, []byte(editInitialContent), "calc.go", fs.HashBytes([]byte(editInitialContent)))
+}
+
+// editFixtureWith writes content as calc.go and indexes Add (lines 3-5) and
+// Multiply (lines 7-9) under indexedPath with the content hash given, so a
+// test can make the index disagree with the disk.
+func editFixtureWith(t *testing.T, refresher Refresher, content []byte, indexedPath, hash string) (*Server, string) {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	codeFile := filepath.Join(dir, "calc.go")
-	if err := os.WriteFile(codeFile, []byte(editInitialContent), 0o600); err != nil {
+	if err := os.WriteFile(codeFile, content, 0o600); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
 
@@ -45,7 +53,7 @@ func editFixture(t *testing.T, refresher Refresher) (*Server, string) {
 	if err != nil {
 		t.Fatalf("new writer: %v", err)
 	}
-	f := model.File{Path: "calc.go", Language: "go", ContentHash: fs.HashBytes([]byte(editInitialContent)), ParseStatus: "ok"}
+	f := model.File{Path: indexedPath, Language: "go", ContentHash: hash, ParseStatus: "ok"}
 	fileID, err := w.AddFile(ctx, &f)
 	if err != nil {
 		t.Fatalf("add file: %v", err)
