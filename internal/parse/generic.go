@@ -178,6 +178,10 @@ type genericParser struct {
 	altOnce     sync.Once
 	alt         atomic.Pointer[genericParser]
 	isAlternate bool
+
+	// warmOnce runs the grammar's one-time table build off the clock; see
+	// warm.
+	warmOnce sync.Once
 }
 
 // ParserOption configures a parser.
@@ -475,6 +479,44 @@ func deeper(root *ts.Node, limit int) bool {
 	return false
 }
 
+// warm runs one unbounded parse of empty source, once per parser, before any
+// parse that is on a clock.
+//
+// The first parse in a grammar builds the parser's tables. For Kotlin that is
+// about 0.4 s in a normal build and 2.6 s under the race detector, where the
+// parse of a 100-byte file takes a millisecond. Charged to whichever file came
+// first, it ran that file into its wall-clock allowance on a loaded machine:
+// the parse stopped at byte 0 and the file was indexed with no symbols (seen
+// as two Kotlin files with none of their classes, under a loaded race run).
+// The cost does not depend on any file, so it is paid here, outside every
+// allowance; a second worker that wants the same grammar waits for it rather
+// than racing the clock with it.
+func (p *genericParser) warm() {
+	p.warmOnce.Do(func() {
+		if p.lang == nil {
+			return
+		}
+		ps := p.getParser()
+		if ps == nil {
+			return
+		}
+		defer func() {
+			// A grammar that cannot parse even nothing loses only the warm-up:
+			// the parse that follows meets the same fault behind its own barrier.
+			if r := recover(); r != nil {
+				RecoveredPanics.Add(1)
+			}
+		}()
+		ps.SetCancellationFlag(nil)
+		ps.SetTimeoutMicros(0)
+		tree, err := ps.Parse(nil)
+		tree.Release() // nil-safe
+		if err == nil {
+			p.putParser(ps, 0)
+		}
+	})
+}
+
 // getParser takes a pooled Parser or builds one.
 func (p *genericParser) getParser() *ts.Parser {
 	select {
@@ -673,8 +715,8 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			res.Status = StatusPartial
 			res.Reason = model.ParseReasonBudgetExceeded
 			res.Err = errors.New(model.FormatParseError(res.Reason, fmt.Sprintf(
-				"the parse hit the process heap ceiling (%s MiB, %s) at byte %d of %d; text is indexed for search, no symbols are extracted",
-				os.Getenv(heapCeilingEnv), heapCeilingEnv, stop.parsedBytes, len(src))))
+				"the parse hit the process heap ceiling (%s MiB, %s) at byte %d of %d (%s); text is indexed for search, no symbols are extracted",
+				os.Getenv(heapCeilingEnv), heapCeilingEnv, stop.parsedBytes, len(src), model.ParseNoteRunDependent)))
 			tree.Release()
 			return nil, nil, stop, nil, nil, true, nil
 		}
@@ -1116,6 +1158,13 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// a file of constants, a package comment or a migration; recording it as
 	// partial would make a healthy repository degraded and leave
 	// the word meaning two unrelated things.
+	if cerr := ctx.Err(); cerr != nil {
+		// The stated-type scan stops when ctx is done and keeps what it had
+		// read, so a result finished after a cancellation or a deadline may
+		// lack facts with nothing on it to say so. It is the caller's
+		// cancellation, as it is everywhere above, not a reading of the file.
+		return nil, cerr
+	}
 	return res, nil
 }
 
@@ -1167,7 +1216,9 @@ func (c parserConfig) wallClockCeiling() time.Duration {
 // size-scaled allowance (see budgetBase), never more than the ceiling. A
 // ceiling the caller set below the default is the allowance, which is what a
 // test wants of a one-millisecond one; one set above it is honoured as
-// written, since an operator who raised it meant every file to have it.
+// written, since an operator who raised it meant every file to have it. Under
+// the race detector the size-scaled allowance is stretched by probeScale, as
+// the first-parse one is, still never past the ceiling.
 func (c parserConfig) budget(language string, srcLen int) time.Duration {
 	ceiling := c.wallClockCeiling()
 	if ceiling != DefaultParseCeiling {
@@ -1177,7 +1228,7 @@ func (c parserConfig) budget(language string, srcLen int) time.Duration {
 	if slow, ok := slowGrammarBudgets[language]; ok {
 		base, perKiB = slow.base, slow.perKiB
 	}
-	return min(ceiling, base+time.Duration(srcLen>>10)*perKiB)
+	return min(ceiling, (base+time.Duration(srcLen>>10)*perKiB)*probeScale)
 }
 
 // budgetMicros is budget in the unit the parser takes it in, never zero.
@@ -1444,6 +1495,7 @@ func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros 
 // reparse from such a tree; see opentrees.go for why the controls are left off.
 func (p *genericParser) parseOnceFrom(ctx context.Context, src []byte, micros uint64, old *ts.Tree, bounded bool) (tree *ts.Tree, stop stopInfo, err error) {
 	parseOnceCalls.Add(1)
+	p.warm()
 	ps := p.getParser()
 	if ps == nil {
 		return nil, stop, fmt.Errorf("parser unavailable for %q", p.entry.Name)
@@ -1666,11 +1718,11 @@ func (s stopInfo) describe(ceiling time.Duration) string {
 		return "its stack depth limit"
 	case ts.ParseStopMemoryBudget:
 		if s.memSource == "hard_ceiling" || strings.HasPrefix(s.memSource, "runtime") {
-			return "the process memory ceiling (a safety net that depends on what else the process held; the result can differ between runs)"
+			return "the process memory ceiling (a safety net that depends on what else the process held; " + model.ParseNoteRunDependent + ")"
 		}
 		return "its memory budget"
 	case ts.ParseStopTimeout:
-		return fmt.Sprintf("the %s wall-clock ceiling for a file of this size (a safety net that depends on machine speed; the result can differ between runs)", ceiling)
+		return fmt.Sprintf("the %s wall-clock ceiling for a file of this size (a safety net that depends on machine speed; %s)", ceiling, model.ParseNoteRunDependent)
 	default:
 		return fmt.Sprintf("parser stop reason %q", s.reason)
 	}
