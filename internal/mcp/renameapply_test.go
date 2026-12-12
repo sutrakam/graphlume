@@ -41,7 +41,7 @@ func TestRenameApplyNeedsToken(t *testing.T) {
 		t.Fatal("a refused apply wrote a file")
 	}
 
-	tok, note := s.grantRename(ctx, "Old", "Fresh", sites, false)
+	tok, note := s.grantRename(ctx, 0, "Old", "Fresh", sites, false)
 	if tok == "" {
 		t.Fatalf("no token for an editable plan: %s", note)
 	}
@@ -58,7 +58,7 @@ func TestRenameApplyNeedsToken(t *testing.T) {
 func TestRenameApplyRefusesChangedFile(t *testing.T) {
 	s, root, sites := renameFixture(t, true)
 	ctx := context.Background()
-	tok, note := s.grantRename(ctx, "Old", "Fresh", sites, false)
+	tok, note := s.grantRename(ctx, 0, "Old", "Fresh", sites, false)
 	if tok == "" {
 		t.Fatalf("no token: %s", note)
 	}
@@ -78,7 +78,7 @@ func TestRenameApplyRefusesChangedFile(t *testing.T) {
 func TestRenameTokenSingleUse(t *testing.T) {
 	s, _, sites := renameFixture(t, true)
 	ctx := context.Background()
-	tok, _ := s.grantRename(ctx, "Old", "Fresh", sites, false)
+	tok, _ := s.grantRename(ctx, 0, "Old", "Fresh", sites, false)
 	if _, err := s.applyRenameToken(ctx, tok, false); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestRenameTokenExpiresAfterFifteenMinutes(t *testing.T) {
 	s, _, sites := renameFixture(t, true)
 	now := time.Now()
 	s.now = func() time.Time { return now }
-	tok, _ := s.grantRename(context.Background(), "Old", "Fresh", sites, false)
+	tok, _ := s.grantRename(context.Background(), 0, "Old", "Fresh", sites, false)
 	now = now.Add(renameTokenLife + time.Second)
 	if _, err := s.applyRenameToken(context.Background(), tok, false); !errors.Is(err, errRenameTokenExpired) {
 		t.Fatalf("err = %v, want errRenameTokenExpired", err)
@@ -100,7 +100,7 @@ func TestRenameTokenExpiresAfterFifteenMinutes(t *testing.T) {
 
 func TestRenameReadOnlyGivesNoTokenAndRefusesApply(t *testing.T) {
 	s, root, sites := renameFixture(t, false)
-	tok, note := s.grantRename(context.Background(), "Old", "Fresh", sites, false)
+	tok, note := s.grantRename(context.Background(), 0, "Old", "Fresh", sites, false)
 	if tok != "" || !strings.Contains(note, "Read-only") {
 		t.Fatalf("read-only preview: tok=%q note=%q", tok, note)
 	}
@@ -115,7 +115,7 @@ func TestRenameReadOnlyGivesNoTokenAndRefusesApply(t *testing.T) {
 func TestRenameRefusesHeuristicByDefault(t *testing.T) {
 	s, root, sites := renameFixture(t, true)
 	ctx := context.Background()
-	tok, note := s.grantRename(ctx, "Old", "Fresh", sites, true)
+	tok, note := s.grantRename(ctx, 0, "Old", "Fresh", sites, true)
 	if tok == "" {
 		t.Fatalf("no token: %s", note)
 	}
@@ -125,7 +125,7 @@ func TestRenameRefusesHeuristicByDefault(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(root, "a.go")); !strings.Contains(string(b), "func Old()") {
 		t.Fatal("a refused heuristic apply wrote a file")
 	}
-	tok, _ = s.grantRename(ctx, "Old", "Fresh", sites, true)
+	tok, _ = s.grantRename(ctx, 0, "Old", "Fresh", sites, true)
 	if _, err := s.applyRenameToken(ctx, tok, true); err != nil {
 		t.Fatalf("allow_heuristic apply: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestRenamePostconditionMismatchReported(t *testing.T) {
 	orig, _ := os.ReadFile(filepath.Join(root, "a.go"))
 
 	// An apply that matches its plan passes the check.
-	tok, _ := s.grantRename(ctx, "Old", "Fresh", sites, false)
+	tok, _ := s.grantRename(ctx, 0, "Old", "Fresh", sites, false)
 	if _, err := s.applyRenameToken(ctx, tok, false); err != nil {
 		t.Fatalf("matching apply: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestRenamePostconditionMismatchReported(t *testing.T) {
 		return []string{"a.go:9 changed but was not planned"}
 	}
 	defer func() { renamePostcheck = real }()
-	tok, note := s.grantRename(ctx, "Old", "Fresh", sites, false)
+	tok, note := s.grantRename(ctx, 0, "Old", "Fresh", sites, false)
 	if tok == "" {
 		t.Fatalf("no token: %s", note)
 	}
