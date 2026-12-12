@@ -37,8 +37,8 @@ var globalStateNames = map[string]bool{"detachedStarts": true, "recordDetached":
 var globalStateWords = map[string]bool{
 	"HOME": true, "USERPROFILE": true, "XDG_CONFIG_HOME": true, "GRAPHLUME_CONFIG_HOME": true,
 	"CODEX_HOME": true, "KIMI_CODE_HOME": true, "APPDATA": true, "LOCALAPPDATA": true,
-	"GRAPHLUME_AUDIT_LOG": true,
-	"install":             true, "uninstall": true, "setup": true, "clean": true, "workspace": true,
+	"GRAPHLUME_AUDIT_LOG": true, "GRAPHLUME_AUDIT_EXPORT_FILE": true,
+	"install": true, "uninstall": true, "setup": true, "clean": true, "workspace": true,
 	"projects": true, "statusline": true, "agent": true, "agents": true, "--agents": true,
 	"ps": true, "indexers": true, "semantic": true,
 }

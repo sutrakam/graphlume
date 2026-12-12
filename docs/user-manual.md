@@ -2146,8 +2146,9 @@ audit:
   max_backups: 0                # rotated files kept (0 keeps them all)
   retention_days: 0             # remove rotated files older than this (0 keeps them)
   compliance: false             # bool. Needs retention_days 0 or >= 365; a server answers 503 while the log cannot be written
-  syslog: ""                    # udp://host:514 or tcp://host:6514: also send each audit line as RFC 5424 (see docs/audit-fields.md)
+  syslog: ""                    # udp://host:514, tcp://host:6514 or unix:///dev/log: also send each audit line as RFC 5424 (see docs/audit-fields.md)
   otlp_endpoint: ""             # http://host:4318: also send each audit line to an OTLP/HTTP collector as a log record
+  export_file: ""               # also append each audit line to this JSON-lines file, schema graphlume.audit/v1; env GRAPHLUME_AUDIT_EXPORT_FILE wins
 restrictions:                   # the same keys as in .graphlume.yml; may tighten the OS policy and environment, never relax them
   allow_network_downloads: true
   allow_repo_build: true

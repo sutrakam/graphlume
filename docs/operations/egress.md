@@ -23,6 +23,7 @@ address; CI and every release run it.
 | Snapshots | `graphlume snapshot pull --from FILE` | none: a local file | n/a | Moving the file is up to you; see [moving snapshots](../how-to/moving-snapshots.md) |
 | HTTP server (inbound) | `graphlume serve --http ADDR` | listens on ADDR; loopback unless `--allow-remote` or `--allowed-host` | n/a | Token and Host allowlist; see [protocols](../guides/protocols.md) |
 | OpenTelemetry (OTLP) | nothing in a release binary | none | n/a | The exporter is compiled only with `-tags otel`, and nothing in the binary calls `observe.Init`; there is no setting that turns it on |
+| Audit export | `audit.syslog` (`udp://`, `tcp://`) or `audit.otlp_endpoint` in your user config, while an audit log is kept | the collector you name | yes: a server with an audit log refuses to start under `GRAPHLUME_OFFLINE` | Off by default. Sends audit line fields only, redacted, never source. `unix://` syslog and `audit.export_file` stay on this machine; see [audit fields](../audit-fields.md#sending-the-log-elsewhere) |
 | Language servers | `lsp` features you configure | whatever the server does (gopls may download modules) | no | They run with your environment |
 | git | history and status | none: `git` is run read-only, never `fetch` | n/a | |
 | Installers | `install.sh`, `install.ps1` | github.com releases; Sigstore or GitHub when cosign or `gh` verify | n/a | Outside the binary |

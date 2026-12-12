@@ -568,6 +568,13 @@ and rotated files are removed only by `audit.max_backups` or
 repository's `.graphlume.yml` cannot shorten its own record. See
 [rotating it](guides/protocols.md#rotating-it).
 
+Exporting the log (`audit.syslog`, `audit.otlp_endpoint`, `audit.export_file`
+in the user configuration only) is off by default. Every string value of a
+line is redacted before it reaches an export, the export file is 0600 and
+never written through a link, and an export that is slow or down drops lines
+(counted, and warned about once) rather than delaying a call. See
+[sending the log elsewhere](audit-fields.md#sending-the-log-elsewhere).
+
 ## Snapshots are untrusted input
 
 `graphlume snapshot pull --from FILE` installs an index someone else built, so

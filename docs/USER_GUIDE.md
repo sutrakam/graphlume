@@ -1033,6 +1033,7 @@ All environment variables are optional:
 | `GRAPHLUME_MCP_TOKEN` | The bearer token for `serve --http`, at least 24 characters (default: a random token per run, written to `.graphlume/mcp-token`) |
 | `GRAPHLUME_MCP_ALWAYS_LOAD` | `1` asks Claude Code to load the `compact` profile's front-door tool at session start instead of deferring it behind tool search |
 | `GRAPHLUME_AUDIT_LOG` | The audit log file for `serve` and `tool call`, as `--audit-log` sets it |
+| `GRAPHLUME_AUDIT_EXPORT_FILE` | A JSON-lines file every audit line is also appended to (schema `graphlume.audit/v1`, values redacted); wins over `audit.export_file` in the user config. See [audit fields](audit-fields.md#sending-the-log-elsewhere) |
 | `GRAPHLUME_MEMORY_LIMIT`, `GOMEMLIMIT` | The soft memory limit for indexing, as `--memory-limit` sets it (default 768MiB) |
 | `CODEX_HOME`, `KIMI_CODE_HOME` | Where `graphlume install` looks for those agents' configs |
 | `NO_COLOR` | Turn off coloured output |

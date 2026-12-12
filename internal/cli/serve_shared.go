@@ -354,7 +354,7 @@ func (s *sharedServer) openAudit(g *Global, cfg config.Config, root string) (*de
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, path)
 	}
-	key := fmt.Sprintf("%s\x00%+v\x00%s\x00%s", path, auditOptions(cfg), cfg.AuditSyslog, cfg.AuditOTLPEndpoint)
+	key := fmt.Sprintf("%s\x00%+v\x00%s\x00%s\x00%s", path, auditOptions(cfg), cfg.AuditSyslog, cfg.AuditOTLPEndpoint, auditExportFile(cfg))
 	s.auditMu.Lock()
 	defer s.auditMu.Unlock()
 	a, ok := s.audits[key]

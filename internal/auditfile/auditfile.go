@@ -78,8 +78,9 @@ type Options struct {
 	// ChainKey signs the seals. Empty leaves them unsigned.
 	ChainKey []byte
 	// Sinks receive every line after it was written to the log (syslog,
-	// OTLP; see export_syslog.go and export_otlp.go). The log file stays
-	// the record: a sink that cannot deliver drops the line.
+	// OTLP, a JSON-lines file; see export_syslog.go, export_otlp.go and
+	// export_file.go), with secrets in its values redacted. The log file
+	// stays the record: a sink that cannot deliver drops the line.
 	Sinks []Sink
 	// Compliance is the regulated mode: MaxAge below MinComplianceRetention
 	// is refused by Open, and the server answers 503 while Ready reports the
@@ -205,8 +206,13 @@ func (w *Writer) noteWrite(err error) {
 	}
 }
 
-// emit hands written lines to the sinks.
+// emit hands written lines to the sinks, their secrets redacted first: an
+// export leaves this machine or lands where other tools read it.
 func (w *Writer) emit(p []byte) {
+	if len(w.opts.Sinks) == 0 {
+		return
+	}
+	p = redactLines(p)
 	for _, s := range w.opts.Sinks {
 		s.Emit(p)
 	}

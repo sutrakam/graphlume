@@ -1395,6 +1395,7 @@ said on stderr, not as an error document after it.
 | `rejected overrides` | settings a weaker layer wrote that tried to relax a restriction, and so had no effect (a warning) |
 | `semantic model` | the cached model checked offline against its pinned SHA-256 and the policy's `allowed_model_sha256`. A file that is not the pinned asset fails; one the policy does not allow, or a consented model missing from the cache, is a warning |
 | `audit redaction` | only under `enforce_audit_redaction`: fails when the project's audit log still holds the arguments of calls recorded before 1.1.0 |
+| `audit export` | only when `audit.syslog`, `audit.otlp_endpoint`, `audit.export_file` or `GRAPHLUME_AUDIT_EXPORT_FILE` is set: the outputs in force (the file with its schema id, `graphlume.audit/v1`). Fails on an address or file a server would refuse to start with, warns when `GRAPHLUME_OFFLINE` forbids a network output; it sends nothing and creates nothing. See [audit fields](../audit-fields.md#sending-the-log-elsewhere) |
 
 doctor never makes a network request. See [security](../security.md#the-os-policy-lock)
 for the policy file and the layers.
