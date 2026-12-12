@@ -710,6 +710,10 @@ type Item struct {
 	// found. It is never a confidence and never raises one.
 	DiscoveryMode string `json:"discovery_mode,omitempty"`
 
+	// NoteState is set on an agent note item only: current, stale (its
+	// symbol changed since the note was written), orphaned or unverified.
+	NoteState string `json:"note_state,omitempty"`
+
 	// Excerpt is bounded repository content. Untrusted.
 	Excerpt string `json:"excerpt,omitempty"`
 
@@ -1556,6 +1560,9 @@ func inferredLineLen(it Item) int {
 	if it.DiscoveryMode != "" {
 		n += len("  [discovery_mode=") + len(singleLine(it.DiscoveryMode)) + len("]")
 	}
+	if it.NoteState != "" {
+		n += len("  [note_state=") + len(singleLine(it.NoteState)) + len("]")
+	}
 	if it.Why != "" {
 		n += len("  (") + len(singleLine(it.Why)) + len(")")
 	}
@@ -1762,6 +1769,9 @@ func (r *Response) RenderText() string {
 			}
 			if it.DiscoveryMode != "" {
 				fmt.Fprintf(&b, "  [discovery_mode=%s]", singleLine(it.DiscoveryMode))
+			}
+			if it.NoteState != "" {
+				fmt.Fprintf(&b, "  [note_state=%s]", singleLine(it.NoteState))
 			}
 			if it.Why != "" {
 				fmt.Fprintf(&b, "  (%s)", singleLine(it.Why))

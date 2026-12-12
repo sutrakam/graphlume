@@ -711,9 +711,10 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return fmt.Errorf("store run figures: %w", err)
 	}
 	_, _ = reg.ReconcileInvariantStaleness(ctx, cfg.RepoRoot)
-	// Agent notes about symbols this pass changed or removed are never shown
-	// again; delete them. A failure leaves them unshown, not wrong.
-	_, _ = reg.PruneAgentNotes(ctx, run.ID)
+	// Notes about symbols this pass removed are stamped orphaned (and deleted
+	// past the retention); a changed symbol's notes read as stale on their
+	// own. A failure leaves the stamps behind, never a note shown as current.
+	_, _ = reg.ReconcileNotes(ctx, run.ID)
 	commitSpin.Finish(fmt.Sprintf("Published revision %d", run.ID))
 
 	if cfg.Storage.Publish == "flip" {

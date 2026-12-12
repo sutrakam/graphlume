@@ -58,48 +58,6 @@ func noteTexts(t *testing.T, r *Registry, runID, symID int64) []string {
 	return out
 }
 
-func TestNoteDroppedWhenSymbolChanges(t *testing.T) {
-	ctx := context.Background()
-	r, runID, ids := noteFixture(t)
-	for _, name := range []string{"Save", "Load", "Keep"} {
-		if _, err := r.AddAgentNote(ctx, runID, ids[name], name+" note", "s1"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := noteTexts(t, r, runID, ids["Save"]); len(got) != 1 || got[0] != "Save note" {
-		t.Fatalf("notes of Save = %v", got)
-	}
-	// Save's body changes, Load is deleted, Keep is untouched.
-	edited := noteSyms(map[string]int64{"Save": 99, "Keep": 3})
-	if err := r.ReplaceFile(ctx, runID, &model.File{Path: "a.go", Language: "go", ContentHash: "a2"}, edited, nil, WithStableIdentity()); err != nil {
-		t.Fatal(err)
-	}
-	if edited[0].ID != ids["Save"] {
-		t.Fatalf("Save did not keep its id: %d vs %d", edited[0].ID, ids["Save"])
-	}
-	// Never shown, even before the prune runs.
-	if got := noteTexts(t, r, runID, ids["Save"]); len(got) != 0 {
-		t.Fatalf("a changed symbol still shows its note: %v", got)
-	}
-	n, err := r.PruneAgentNotes(ctx, runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != 2 {
-		t.Errorf("pruned %d notes, want 2 (Save changed, Load deleted)", n)
-	}
-	var left int
-	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM agent_notes`).Scan(&left); err != nil {
-		t.Fatal(err)
-	}
-	if left != 1 {
-		t.Errorf("%d notes left, want Keep's 1", left)
-	}
-	if got := noteTexts(t, r, runID, ids["Keep"]); len(got) != 1 || got[0] != "Keep note" {
-		t.Errorf("notes of Keep = %v", got)
-	}
-}
-
 func TestNoteKeptWhenSymbolUnchanged(t *testing.T) {
 	ctx := context.Background()
 	r, runID, ids := noteFixture(t)
@@ -111,8 +69,8 @@ func TestNoteKeptWhenSymbolUnchanged(t *testing.T) {
 	if err := r.ReplaceFile(ctx, runID, &model.File{Path: "b.go", Language: "go", ContentHash: "b2"}, b, nil, WithStableIdentity()); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := r.PruneAgentNotes(ctx, runID); err != nil || n != 0 {
-		t.Fatalf("prune = %d, %v; want nothing pruned", n, err)
+	if rec, err := r.ReconcileNotes(ctx, runID); err != nil || rec != (NoteReconcile{}) {
+		t.Fatalf("reconcile = %+v, %v; want nothing stale, orphaned or deleted", rec, err)
 	}
 	if got := noteTexts(t, r, runID, ids["Keep"]); len(got) != 1 || got[0] != "keeps the cache warm" {
 		t.Fatalf("notes of Keep = %v", got)

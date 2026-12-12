@@ -30,6 +30,12 @@ type LLMNote struct {
 	Text      string `json:"text"`
 	Model     string `json:"model,omitempty"`
 	WrittenAt int64  `json:"written_at"`
+	// Digest is the symbol's content digest when the note was written or
+	// last confirmed (NoteIdentity); "" for a note written before digests
+	// were kept, which reads as NoteUnverified.
+	Digest string `json:"digest,omitempty"`
+	// State is the note's state against the run it was read from.
+	State string `json:"state,omitempty"`
 }
 
 // SymbolStableKey returns the stable key of a symbol of a run, "" when it has
@@ -69,19 +75,25 @@ func (r *Registry) AddLLMNote(ctx context.Context, n LLMNote) (LLMNote, error) {
 	}
 	n.WrittenAt = r.now()
 	if _, err := r.db.ExecWrite(ctx,
-		`INSERT INTO llm_notes (symbol_key, kind, written_at, id, text, model)
-		 VALUES (?, ?, ?, (SELECT COALESCE(MAX(id), 0) + 1 FROM llm_notes), ?, ?)`,
-		n.SymbolKey, n.Kind, n.WrittenAt, n.Text, n.Model); err != nil {
+		`INSERT INTO llm_notes (symbol_key, kind, written_at, id, text, model, digest)
+		 VALUES (?, ?, ?, (SELECT COALESCE(MAX(id), 0) + 1 FROM llm_notes), ?, ?, ?)`,
+		n.SymbolKey, n.Kind, n.WrittenAt, n.Text, n.Model, n.Digest); err != nil {
 		return LLMNote{}, fmt.Errorf("registry: insert llm note: %w", err)
 	}
 	return n, nil
 }
 
 // LLMNotesFor returns the newest note of each kind for a symbol key, summary
-// first. A caller that shows them labels them LLMProvenance.
-func (r *Registry) LLMNotesFor(ctx context.Context, symbolKey string) ([]LLMNote, error) {
+// first, each with its state against the symbol as run runID holds it. A
+// caller that shows them labels them LLMProvenance, and a note that is not
+// current with its NoteStateMarker.
+func (r *Registry) LLMNotesFor(ctx context.Context, runID int64, symbolKey string) ([]LLMNote, error) {
+	current, present, err := r.currentNoteDigest(ctx, runID, symbolKey)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT symbol_key, kind, text, model, written_at FROM llm_notes n
+		SELECT symbol_key, kind, text, model, written_at, digest FROM llm_notes n
 		 WHERE symbol_key = ?
 		   AND id = (SELECT id FROM llm_notes m WHERE m.symbol_key = n.symbol_key AND m.kind = n.kind
 		              ORDER BY written_at DESC, id DESC LIMIT 1)
@@ -93,9 +105,10 @@ func (r *Registry) LLMNotesFor(ctx context.Context, symbolKey string) ([]LLMNote
 	var out []LLMNote
 	for rows.Next() {
 		var n LLMNote
-		if err := rows.Scan(&n.SymbolKey, &n.Kind, &n.Text, &n.Model, &n.WrittenAt); err != nil {
+		if err := rows.Scan(&n.SymbolKey, &n.Kind, &n.Text, &n.Model, &n.WrittenAt, &n.Digest); err != nil {
 			return nil, fmt.Errorf("registry: read llm notes: %w", err)
 		}
+		n.State = noteState(n.Digest, current, present)
 		out = append(out, n)
 	}
 	return out, rows.Err()

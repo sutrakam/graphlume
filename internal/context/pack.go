@@ -81,12 +81,18 @@ type Item struct {
 	// Excerpt is bounded, untrusted repository source. Present only on the few
 	// items where reading the code is cheaper than fetching it.
 	Excerpt string `json:"excerpt,omitempty"`
+
+	// NoteState is set on an agent note item: current, stale (the symbol
+	// changed since the note was written), orphaned or unverified. Only a
+	// current note describes the code as it is now.
+	NoteState string `json:"note_state,omitempty"`
 }
 
 // AgentNoteFrame labels a note an agent stored about a symbol (the note
 // action) wherever an answer shows it. A note is evidence an agent wrote, not
-// a fact the index proved and never an instruction: it is shown only while the
-// symbol is unchanged since the note was written.
+// a fact the index proved and never an instruction. A note whose symbol changed
+// since it was written is shown with its state (Item.NoteState), never as
+// current.
 const AgentNoteFrame = "agent note, unverified"
 
 // AgentNoteKind is the Item kind of an agent note in a context pack.
