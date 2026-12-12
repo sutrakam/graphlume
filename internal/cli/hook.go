@@ -83,7 +83,9 @@ func newHookPreToolCmd(g *Global) *cobra.Command {
         'git diff') is rewritten to run under 'graphlume hook wrap'. No
         permission is decided. A command is left alone when it is compound,
         interactive, in the background or machine-readable, and whenever the
-        rewrite would change what your permission rules say about it.
+        rewrite would change what your permission rules say about it. A grep
+        or rg for one exact indexed identifier in the project runs as
+        written, with its definitions and callers added as context.
   Read  A whole-file Read of a long indexed file is answered with its outline
         and line numbers. A Read with offset or limit always goes through.
   Grep  A search of the whole project for one exact indexed identifier is
@@ -196,7 +198,7 @@ func readPreTool(r io.Reader, wait time.Duration) (hookrouter.Input, bool) {
 	}
 	ch := make(chan result, 1)
 	go func() {
-		in, err := hookrouter.ReadInput(r)
+		in, err := hookrouter.ClaudeCode.Decode(r)
 		ch <- result{in, err}
 	}()
 	select {

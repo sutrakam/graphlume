@@ -74,7 +74,7 @@ func decidePreToolRecord(ctx context.Context, g *Global, in hookrouter.Input, ha
 	}
 	out, row, record := r.Dispatch(ctx, in)
 	if out != nil {
-		encoded, err := out.Encode()
+		encoded, err := hookrouter.ClaudeCode.Encode(out)
 		if err != nil {
 			return nil, "", row, false
 		}

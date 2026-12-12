@@ -80,6 +80,11 @@ func (r *Router) Dispatch(ctx context.Context, in Input) (out *Output, row hookl
 		row.Hash = hookledger.Hash(cmd)
 		out, row.Route = r.bash(in, cmd)
 		row.Search = BashSearch(cmd)
+		if out == nil {
+			if out = r.shellSearch(ctx, in, cmd); out != nil {
+				row.Search = true
+			}
+		}
 	case "Read":
 		p, ok := in.ToolInput["file_path"].(string)
 		if !ok {
@@ -493,20 +498,36 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 			return nil, 0
 		}
 	}
+	text, raw, ok := r.lookupAnswer(ctx, pattern, fmt.Sprintf("GraphLume: %s is an indexed definition, so here is where it is defined and called. "+
+		callersCaveat+"To search the text instead (comments, strings, config), use the pattern \\b%s\\b.\n", pattern, pattern), false)
+	if !ok {
+		return nil, 0
+	}
+	if r.enriching() {
+		raw = 0 // the search still runs: nothing was saved
+	}
+	return r.answer(text), raw
+}
+
+// callersCaveat says what a list of callers from the index can and cannot say.
+const callersCaveat = "Callers are what the index resolved when it was built: none listed means unresolved, not unused; only 'exact' is compiler-proven; a file added or edited since to call it is not in the list. "
+
+// lookupAnswer is the index's answer for one name under head: its
+// definitions and their callers, and what the search would at least have
+// printed. counts puts each definition's number of callers on its line. ok is
+// false when the index is not there, fails, or does not know the name.
+func (r *Router) lookupAnswer(ctx context.Context, pattern, head string, counts bool) (text string, raw int64, ok bool) {
 	ix := r.index(ctx)
 	if ix == nil {
-		return nil, 0
+		return "", 0, false
 	}
 	syms, total, err := ix.Lookup(ctx, pattern, maxDefinitions, maxCallers)
 	if err != nil || len(syms) == 0 {
-		return nil, 0
+		return "", 0, false
 	}
 	// What the search would at least have printed: a line per site.
-	var raw int64
 	var b strings.Builder
-	fmt.Fprintf(&b, "GraphLume: %s is an indexed definition, so here is where it is defined and called. "+
-		"Callers are what the index resolved when it was built: none listed means unresolved, not unused; only 'exact' is compiler-proven; a file added or edited since to call it is not in the list. "+
-		"To search the text instead (comments, strings, config), use the pattern \\b%s\\b.\n", pattern, pattern)
+	b.WriteString(head)
 	b.WriteString(evidence)
 	full := false
 	put := func(line string) {
@@ -517,7 +538,11 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 		b.WriteString(line)
 	}
 	for _, s := range syms {
-		put(untrusted.Text(fmt.Sprintf("%s:%d  %s %s (to line %d)\n", oneLine(s.Path, 300), s.Start, oneLine(s.Kind, 40), oneLine(s.Name, 160), s.End)))
+		count := ""
+		if counts {
+			count = fmt.Sprintf(", %d callers", s.TotalCallers)
+		}
+		put(untrusted.Text(fmt.Sprintf("%s:%d  %s %s (to line %d%s)\n", oneLine(s.Path, 300), s.Start, oneLine(s.Kind, 40), oneLine(s.Name, 160), s.End, count)))
 		raw += int64(len(s.Path) + 80)
 		for _, c := range s.Callers {
 			put(untrusted.Text(fmt.Sprintf("  called at %s:%d by %s [%s]\n", oneLine(c.Path, 300), c.Line, oneLine(c.Name, 120), oneLine(c.Confidence, 20))))
@@ -533,10 +558,7 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 	if full {
 		b.WriteString(cutMark)
 	}
-	if r.enriching() {
-		raw = 0 // the search still runs: nothing was saved
-	}
-	return r.answer(b.String()), raw
+	return b.String(), raw, true
 }
 
 // Class says how a command would be treated.
