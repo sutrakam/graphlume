@@ -81,18 +81,18 @@ func observeConfigFromEnv(get func(string) string) observeConfig {
 // pool share one, so crash points count both pools' boundaries together);
 // nil makes a new one.
 //
+// want is checked on every connection as the driver creates it, inside
+// every other connector (connpragmas.go), so its reads are not measured.
+//
 // wrap, when not nil, wraps the connector last (outside the measurement
 // connector): the write-pass connector (writepass.go).
-func openSQL(dsn, path string, obs *observer, wrap func(driver.Connector) driver.Connector) (*sql.DB, *observer, error) {
+func openSQL(dsn, path string, obs *observer, want pragmaWant, wrap func(driver.Connector) driver.Connector) (*sql.DB, *observer, error) {
 	cfg := loadObserveConfig()
-	if !cfg.enabled() && wrap == nil {
-		db, err := sql.Open("sqlite", dsn)
-		return db, nil, err
-	}
 	base, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, nil, err
 	}
+	base = &checkedConnector{base: base, want: want}
 	if cfg.enabled() {
 		if obs == nil {
 			obs = newObserver(cfg, path)

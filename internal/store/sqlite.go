@@ -237,19 +237,21 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// write transaction runs on it, so the measurement connector (crash
 		// points, transaction statistics) has to see it.
 		hub := &passHub{}
-		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil, hub.connector(true))
+		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil, wantFor(opts, true), hub.connector(true))
 		if err != nil {
 			return nil, fmt.Errorf("open sqlite writer: %w", err)
 		}
 		w.SetMaxOpenConns(1)
 		w.SetMaxIdleConns(1)
 		w.SetConnMaxLifetime(0)
-		if err := verifyPragmas(ctx, w, Options{SingleConn: true}); err != nil {
+		// Creates the writer's one connection, which checks its pragmas
+		// (WAL included) as it is created.
+		if err := firstConn(ctx, w, path); err != nil {
 			_ = w.Close()
 			return nil, err
 		}
 		readerDSN, _ := buildReaderPoolDSN(opts)
-		db, _, err := openSQL(readerDSN, path, obs, hub.connector(false))
+		db, _, err := openSQL(readerDSN, path, obs, wantFor(opts, false), hub.connector(false))
 		if err != nil {
 			_ = w.Close()
 			return nil, fmt.Errorf("open sqlite: %w", err)
@@ -271,11 +273,6 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 				}
 				return nil, err
 			}
-			if err := verifyPragmas(ctx, db, opts); err != nil {
-				_ = db.Close()
-				_ = w.Close()
-				return nil, err
-			}
 		}
 		makePrivate(path)
 		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs, hub: hub}
@@ -293,7 +290,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// pool's do.
 		dsn += "&_txlock=immediate"
 	}
-	db, obs, err := openSQL(dsn, path, nil, nil)
+	db, obs, err := openSQL(dsn, path, nil, wantFor(opts, path != "" && !opts.ReadOnly), nil)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -321,9 +318,13 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			}
 		}
 
-		if err := verifyPragmas(ctx, db, opts); err != nil {
-			_ = db.Close()
-			return nil, err
+		if path == "" {
+			// An in-memory store: create its connection so a pragma that did
+			// not take effect is reported by Open.
+			if err := firstConn(ctx, db, path); err != nil {
+				_ = db.Close()
+				return nil, err
+			}
 		}
 	}
 	if path != "" && !opts.ReadOnly {
@@ -482,47 +483,22 @@ func busyMillis(opts Options) int {
 
 func itoa(i int) string { return fmt.Sprintf("%d", i) }
 
-// verifyPragmas confirms the DSN settings actually took effect.
+// firstConn creates a pool's first connection, which checkedConnector checks
+// as it is created, and reports a damaged file as ErrCorrupt.
 //
-// It samples CONCURRENTLY and across more goroutines than the pool holds, which
-// is the only way to observe a per-connection setting that was applied to just
-// one connection. Checking once on a single borrowed connection is what let the
-// original bug through — the check reused the connection it had configured.
-func verifyPragmas(ctx context.Context, db *sql.DB, opts Options) error {
-	samples := 32
-	if opts.SingleConn {
-		samples = 1 // the one connection there is
+// Pragmas are not sampled across the pool here: every connection is checked
+// when the driver creates it (connpragmas.go), the ones opened later
+// included, so filling the pool at Open to sample it would only make every
+// command load the schema on each of its connections.
+func firstConn(ctx context.Context, db *sql.DB, path string) error {
+	err := db.PingContext(ctx)
+	if err == nil {
+		return nil
 	}
-
-	var (
-		wg  sync.WaitGroup
-		mu  sync.Mutex
-		bad int
-	)
-	for i := 0; i < samples; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var fk int
-			if err := db.QueryRowContext(ctx,
-				`SELECT foreign_keys FROM pragma_foreign_keys`).Scan(&fk); err != nil {
-				return
-			}
-			if fk != 1 {
-				mu.Lock()
-				bad++
-				mu.Unlock()
-			}
-		}()
+	if path != "" && IsCorrupt(err) {
+		return &ErrCorrupt{Path: path, Cause: err}
 	}
-	wg.Wait()
-
-	if bad > 0 {
-		return fmt.Errorf("foreign_keys is off on %d of %d sampled connections; "+
-			"ON DELETE CASCADE would silently not fire and the graph would accumulate "+
-			"dangling rows", bad, samples)
-	}
-	return nil
+	return err
 }
 
 // OpenMemory is a convenience for tests: an in-memory store, fully migrated.
