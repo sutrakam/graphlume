@@ -81,6 +81,11 @@ func TestCallDirectEqualsTransport(t *testing.T) {
 		for _, m := range []any{a, b} {
 			if mm, ok := m.(map[string]any); ok {
 				delete(mm, "generated_at")
+				// age_seconds counts whole seconds since the index was
+				// built, so two calls can straddle a second boundary.
+				if pv, ok := mm["provenance"].(map[string]any); ok {
+					delete(pv, "age_seconds")
+				}
 			}
 		}
 		if !reflect.DeepEqual(a, b) {
