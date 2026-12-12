@@ -5,6 +5,21 @@ All notable changes to GraphLume are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `verify --evidence <file>` and `pr-impact --evidence <file>` write the edges
+  an answer relied on, for a compliance record: each edge's tier, both ends and
+  its call site as `file:line`, the commit the index was built from, and the
+  proof behind it (compiler or resolver, with the indexer or rule). The file is
+  versioned (`"schema": "graphlume.evidence/v1"`, schema in
+  `docs/reference/schemas/evidence.schema.json`), sorted, byte-identical across
+  runs and holds repository-relative paths only. Standard output and exit codes
+  do not change. The Action's `upload-evidence` input (off by default) writes
+  both files on pull requests, uploads them as `graphlume-evidence-<sha>` and
+  links them in the report.
+
 ## [1.1.0] - 2026-12-07
 
 Everything since 1.0.0, in one release. GraphLume 1.1.0 follows requests

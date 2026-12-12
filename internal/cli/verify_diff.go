@@ -219,6 +219,19 @@ type indexGraph struct {
 	// found collects every test hit Tests returned, for the plan of what
 	// to run that verify prints after its findings. Nil collects nothing.
 	found *[]tests.TestHit
+	// edges collects every call edge Callers relied on, for --evidence.
+	// Nil collects nothing.
+	edges *edgeRecorder
+}
+
+// edgeRecorder is what verify --evidence needs from the index questions:
+// the call edges the caller question read at or above the floor, the walks
+// the upstream question made (each a target and what it reached), and the
+// floor itself.
+type edgeRecorder struct {
+	floor model.Confidence
+	keys  []edgeKey
+	walks []evidenceWalk
 }
 
 // definitions are the indexed definitions named name in path.
@@ -243,6 +256,9 @@ func (x indexGraph) Callers(ctx stdctx.Context, path, name string, floor model.C
 	}
 	set := verify.CallerSet{Found: true}
 	seen := map[string]bool{}
+	if x.edges != nil {
+		x.edges.floor = floor
+	}
 	for _, d := range defs {
 		res, err := x.graph.NeighboursDetailed(ctx, d.ID, graph.Incoming, []model.EdgeKind{model.EdgeCalls}, model.ConfidenceLow)
 		if err != nil {
@@ -259,6 +275,11 @@ func (x indexGraph) Callers(ctx stdctx.Context, path, name string, floor model.C
 				continue
 			}
 			line := n.Evidence.Range.Start.Line
+			if x.edges != nil {
+				x.edges.keys = append(x.edges.keys, edgeKey{
+					src: n.SymbolID, dst: d.ID, kind: string(n.Kind), file: n.Evidence.FilePath, line: line,
+				})
+			}
 			key := fmt.Sprintf("%s\x00%s\x00%d", caller.FilePath, caller.Name, line)
 			if seen[key] {
 				continue
@@ -320,6 +341,10 @@ func (x indexGraph) Upstream(ctx stdctx.Context, path, name string, floor model.
 		}, impact.Options{MinConfidence: floor})
 		if err != nil {
 			return nil, err
+		}
+		if x.edges != nil {
+			x.edges.floor = floor
+			x.edges.walks = append(x.edges.walks, walkOf(d.ID, rep))
 		}
 		for _, group := range [][]impact.Impacted{rep.Direct, rep.Indirect} {
 			for _, im := range group {

@@ -82,6 +82,7 @@ gating on the day contract generation breaks and nobody notices.`,
 	cmd.Flags().String("changed-from", "", "file holding one changed path per line ('-' for stdin)")
 	cmd.Flags().String("min-confidence", "", "raise the confidence floor findings rest on (exact|high|medium|low)")
 	cmd.Flags().Bool("local-proof-only", false, "refuse to verify against compiler proof pulled from CI or a snapshot; exact must mean proved on this machine")
+	cmd.Flags().String("evidence", "", "also write the edges the answer relied on, with tiers, both ends as file:line, the index commit and proof provenance, to this JSON file (schema graphlume.evidence/v1)")
 	cmd.Flags().Bool("fail-on-leads", false, "exit non-zero when only leads were found")
 	addFailOnGate(cmd, "fail-on-leads", "leads")
 	return cmd
@@ -132,6 +133,12 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 		return err
 	}
 
+	evidencePath, _ := cmd.Flags().GetString("evidence")
+	var edges *edgeRecorder
+	if evidencePath != "" {
+		edges = &edgeRecorder{}
+	}
+
 	var found []tests.TestHit
 	opts := []verify.Option{
 		verify.WithArchitecture(archSource{reg: s.reg, model: g.Config().Architecture}, s.runID),
@@ -141,6 +148,7 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 			graph: graph.NewForRun(s.db, s.runID),
 			runID: s.runID,
 			found: &found,
+			edges: edges,
 		}),
 		verify.WithPolicy(policySource{g: g, s: s}),
 	}
@@ -156,6 +164,24 @@ func runVerify(cmd *cobra.Command, g *Global) error {
 	rep, err := verify.New(opts...).Verify(ctx, contract, changed)
 	if err != nil {
 		return fmt.Errorf("verify: %w", err)
+	}
+	if edges != nil {
+		floor := edges.floor
+		if floor == "" {
+			// Neither index question was asked; the floor is the one they
+			// would have used.
+			floor = model.ConfidenceMedium
+			if raw, _ := cmd.Flags().GetString("min-confidence"); model.Confidence(raw).Rank() > floor.Rank() {
+				floor = model.Confidence(raw)
+			}
+		}
+		doc, err := verifyEvidence(ctx, g, s, base, floor, edges)
+		if err != nil {
+			return fmt.Errorf("verify: %w", err)
+		}
+		if err := writeEvidenceFile(evidencePath, doc); err != nil {
+			return fmt.Errorf("verify: %w", err)
+		}
 	}
 	// What to run: the tests the index found reaching the changed
 	// definitions, each once, in the fewest runner commands.

@@ -9,5 +9,6 @@ func JSONDocuments() map[string]any {
 		"ci-check":   ciCheckJSON{},
 		"guard-diff": guardDiffOutput{},
 		"vulns":      vulnsReport{},
+		"evidence":   evidenceDoc{},
 	}
 }
