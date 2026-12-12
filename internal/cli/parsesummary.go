@@ -7,8 +7,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // The parse summary is printed by `index` (full and incremental), `status` and

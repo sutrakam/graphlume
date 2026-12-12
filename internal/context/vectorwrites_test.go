@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/pipeline"
 )
 
 // TestVectorWritesLeaveTheCatalogue: the embedder writing vectors into the

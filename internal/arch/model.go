@@ -41,7 +41,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/globmatch"
+	"github.com/sutrakam/graphlume/internal/globmatch"
 )
 
 // Component is a named part of the system, defined by path patterns.

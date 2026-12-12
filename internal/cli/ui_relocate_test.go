@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/multirepo"
 )
 
 func registryEntry(t *testing.T, id string) multirepo.ProjectEntry {

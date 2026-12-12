@@ -10,8 +10,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // evilPath is a file name that, printed raw, sets the terminal's title and

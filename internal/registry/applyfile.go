@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // FileTx is one file's write transaction inside ApplyFile. Its methods have

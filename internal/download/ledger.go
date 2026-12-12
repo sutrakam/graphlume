@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/auditfile"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // THE NETWORK LEDGER.

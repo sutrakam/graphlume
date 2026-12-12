@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	fsx "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	fsx "github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 func writeAnswerFile(t *testing.T, root, rel, body string) answerFile {

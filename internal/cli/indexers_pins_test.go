@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // TestIndexersPinsIsAStableCacheKey: CI hashes this output to key its indexer

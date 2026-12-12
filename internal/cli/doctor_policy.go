@@ -10,10 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic/builtin"
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/semantic/builtin"
+	"github.com/sutrakam/graphlume/internal/semantic/fetch"
 )
 
 // Doctor's exit status: every check ok (or, without --strict, only warnings),

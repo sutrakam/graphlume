@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // newConfigValidateCmd checks .graphlume.yml against the config schema and

@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // vendoredReg serves a fixed symbol index; the other registry calls are not

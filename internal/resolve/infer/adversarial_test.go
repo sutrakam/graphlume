@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Adversarial receivers for tier 2 (D2-3 in the audit follow-up).

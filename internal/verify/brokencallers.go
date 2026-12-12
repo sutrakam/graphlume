@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // BrokenCaller is one call into a definition whose signature changed or that

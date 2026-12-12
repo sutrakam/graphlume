@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // One watcher per index. `graphlume watch`, `serve --watch` and the

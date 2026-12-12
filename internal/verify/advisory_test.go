@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compile"
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/compile"
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 func TestARankingExclusionIsALead(t *testing.T) {

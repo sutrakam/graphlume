@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/knowledge"
+	"github.com/sutrakam/graphlume/internal/capability/knowledge"
 )
 
 // newBusFactorCmd is the terminal form of busfactor: where recent

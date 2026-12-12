@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/pattern"
+	"github.com/sutrakam/graphlume/internal/pattern"
 )
 
 // The pattern command prints matches, and with --rewrite the plan; it never

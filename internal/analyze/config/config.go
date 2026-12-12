@@ -33,7 +33,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Key is one configuration setting a file declares.

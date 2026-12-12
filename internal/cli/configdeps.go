@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"text/tabwriter"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/analyze/deps"
 
 	"github.com/spf13/cobra"
 )

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 func TestARejectedInvariantIsNeverDelivered(t *testing.T) {

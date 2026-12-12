@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/proofcache"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // The lexical scan of callers is bounded: it is a cross-check on the index,

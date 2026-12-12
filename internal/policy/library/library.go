@@ -14,7 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/internal/policy"
 )
 
 //go:embed rules/*.yml

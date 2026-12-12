@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // A branch switch changes thousands of files; one tool call must not wait for

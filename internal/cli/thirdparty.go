@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/licenses"
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/sutrakam/graphlume/internal/analyze/licenses"
+	"github.com/sutrakam/graphlume/internal/semantic"
 
 	"github.com/spf13/cobra"
 )
@@ -384,7 +384,7 @@ func inventoryRows(doc string) []string {
 }
 
 // graphLumeModule is the module path of GraphLume's own source tree.
-const graphLumeModule = "github.com/satyendrakumarsingh/graphlume"
+const graphLumeModule = "github.com/sutrakam/graphlume"
 
 // isGraphLumeSourceTree reports whether root is a checkout of GraphLume
 // itself: its go.mod names graphLumeModule and it has cmd/graphlume, the

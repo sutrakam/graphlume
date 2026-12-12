@@ -4,8 +4,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/errs"
 )
 
 // The package managers provisioning runs (go install, npm, docker pull,

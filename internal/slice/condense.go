@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/parse"
 )
 
 // minOmitRun is the shortest run of unremarkable lines worth replacing by a

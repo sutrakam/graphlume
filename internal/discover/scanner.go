@@ -22,10 +22,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compress"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/compress"
+	"github.com/sutrakam/graphlume/internal/hookindex"
+	"github.com/sutrakam/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookrouter"
 )
 
 const (

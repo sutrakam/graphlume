@@ -3,8 +3,8 @@ package cli
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 // The legacy `ci check --fail-on-violations` gate never fails on a violation

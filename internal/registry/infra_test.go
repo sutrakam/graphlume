@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // stageManifest writes one manifest file plus its unit and endpoint nodes, and

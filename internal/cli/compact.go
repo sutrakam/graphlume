@@ -6,7 +6,7 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // compactPolicy decides whether a write gives the index's free pages back to

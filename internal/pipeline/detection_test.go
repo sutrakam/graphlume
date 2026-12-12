@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/cli"
+	"github.com/sutrakam/graphlume/internal/cli"
 )
 
 const (

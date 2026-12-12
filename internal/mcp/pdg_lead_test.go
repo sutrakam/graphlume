@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/pdg"
+	"github.com/sutrakam/graphlume/internal/analyze/pdg"
 )
 
 // TestPDGSkippedFunctionLeadsUnknown pins that a function past the budget is

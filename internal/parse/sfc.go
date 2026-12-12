@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/langdetect"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 
 	ts "github.com/odvcencio/gotreesitter"
 )

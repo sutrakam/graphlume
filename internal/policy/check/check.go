@@ -21,12 +21,12 @@ import (
 	"log/slog"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Evidence is one place that supports a violation.

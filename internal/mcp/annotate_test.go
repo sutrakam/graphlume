@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func TestAnnotateActionStoresLabelledNote(t *testing.T) {

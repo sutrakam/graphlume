@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // noNodeTSRepo is a TypeScript project on a machine with no Node.js: PATH

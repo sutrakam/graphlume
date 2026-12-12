@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // The storage side of opt-in semantic search (migration 0002). The registry

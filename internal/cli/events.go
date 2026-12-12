@@ -6,9 +6,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/events"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/analyze/events"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 func newEventsCmd(g *Global) *cobra.Command {

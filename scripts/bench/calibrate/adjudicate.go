@@ -3,8 +3,8 @@ package main
 import (
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/calibration"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/calibration"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // Verdict of one heuristic edge against compiler truth.

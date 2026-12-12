@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/parse"
 )
 
 // writerSink is a Sink that checks how the Runner calls it: one WriteFile at

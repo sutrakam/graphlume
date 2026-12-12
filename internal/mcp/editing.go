@@ -11,9 +11,9 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 type replaceSymbolBodyArgs struct {

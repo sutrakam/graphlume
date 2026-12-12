@@ -3,7 +3,7 @@ package capability
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // TestFileCallerIsNamedButIsNotADefinition: an edge can start at the synthetic

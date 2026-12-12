@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/gitexec"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

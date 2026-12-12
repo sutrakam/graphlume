@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/errs"
 )
 
 // credHelperTimeout bounds the credential-helper preflight. A helper answers

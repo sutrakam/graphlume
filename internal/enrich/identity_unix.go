@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/proc"
+	"github.com/sutrakam/graphlume/internal/proc"
 )
 
 // Alive reports whether pid may still run, by the one rule every package

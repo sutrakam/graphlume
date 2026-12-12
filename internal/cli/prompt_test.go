@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	devctx "github.com/sutrakam/graphlume/internal/context"
 )
 
 // groundingDecision runs `prompt --json` and reports whether grounding was

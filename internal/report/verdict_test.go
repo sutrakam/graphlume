@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/verify"
+	"github.com/sutrakam/graphlume/internal/verify"
 )
 
 func TestVerdictBlockOnPolicyFail(t *testing.T) {

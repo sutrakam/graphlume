@@ -10,8 +10,8 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // The full sum of a run's rollups (file_edges) and dependency summaries

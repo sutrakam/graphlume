@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/calibration"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/calibration"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // calibratedTiers is the table every resolve in this process applies:

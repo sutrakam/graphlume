@@ -1,7 +1,7 @@
 // Package exactedge plants edges marked exact.
 package exactedge
 
-import "github.com/satyendrakumarsingh/graphlume/pkg/model"
+import "github.com/sutrakam/graphlume/pkg/model"
 
 const proven = model.ConfidenceExact
 

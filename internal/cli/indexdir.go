@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // refuseLinkedIndexDir refuses an index directory that is a symbolic link, or

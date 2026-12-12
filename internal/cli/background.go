@@ -6,7 +6,7 @@ import (
 	"os"
 	"runtime/debug"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/governor"
+	"github.com/sutrakam/graphlume/internal/governor"
 )
 
 // A process that only does background work (the auto-index a git hook

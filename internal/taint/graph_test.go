@@ -5,7 +5,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // index is an in-memory Graph: the whole index as slices, answered the way

@@ -34,7 +34,7 @@ All four paths start the same way, because everything GraphLume answers is
 answered from an index.
 
 ```bash
-go build -o graphlume ./cmd/graphlume   # or: go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
+go build -o graphlume ./cmd/graphlume   # or: go install github.com/sutrakam/graphlume/cmd/graphlume@latest
 graphlume init                          # creates .graphlume/, applies the schema
 graphlume index                         # walks and parses; incremental after the first run
 graphlume resolve                       # binds references into a call graph

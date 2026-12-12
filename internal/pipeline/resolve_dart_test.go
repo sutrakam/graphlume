@@ -3,7 +3,7 @@ package pipeline
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestDartResolution indexes a small package and its test and checks every

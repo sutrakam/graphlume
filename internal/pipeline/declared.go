@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/declared"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/declared"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // BindDeclared applies the repository's .graphlume/links.yml to the run: its

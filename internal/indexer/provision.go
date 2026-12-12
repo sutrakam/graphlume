@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
-	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/janitor"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Indexer names a compiler-backed SCIP indexer.

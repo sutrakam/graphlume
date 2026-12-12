@@ -24,12 +24,12 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/analyze"
+	"github.com/sutrakam/graphlume/internal/analyze/api"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/registry"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

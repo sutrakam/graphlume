@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compile"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/compile"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // fakeReader returns the facts registered for a file's exact content.

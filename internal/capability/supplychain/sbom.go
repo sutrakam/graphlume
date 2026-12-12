@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/analyze/deps"
 )
 
 // CycloneDX 1.5 (https://cyclonedx.org/docs/1.5/json/).

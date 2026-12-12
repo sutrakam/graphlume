@@ -33,8 +33,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // DefaultLockWait is how long a line waits for the lock before it is dropped.

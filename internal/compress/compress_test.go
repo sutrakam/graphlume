@@ -281,7 +281,7 @@ func TestOrdinaryTokensAreNot(t *testing.T) {
 		"internal/capability/tracelookup/tracelookup.go:42: undefined", "commit 3f786850e387550fdab836ed7e6dc881de23001b",
 		"id 123e4567-e89b-12d3-a456-426614174000", "func TestRewrittenWordsAreTheOriginalWords(t *testing.T)",
 		"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-		"github.com/satyendrakumarsingh/graphlume/internal/hookrouter", "----------------------------------------",
+		"github.com/sutrakam/graphlume/internal/hookrouter", "----------------------------------------",
 		"token: unexpected identifier in the parser's input", "the tokenizer_configuration_file_name_is_missing here",
 	} {
 		if got := ScrubSecrets(s); got != s {

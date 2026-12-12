@@ -18,9 +18,9 @@
 package config
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/arch"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/arch"
+	"github.com/sutrakam/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/internal/security"
 
 	"errors"
 	"fmt"

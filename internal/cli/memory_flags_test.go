@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/governor"
+	"github.com/sutrakam/graphlume/internal/governor"
 )
 
 // TestMemoryLimitFlagOnInitWatchResolve: every indexing command accepts

@@ -3,7 +3,7 @@ package registry
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // ReclaimFreeSpace returns the index's free pages to the file system when

@@ -1,6 +1,6 @@
 package fs
 
-import "github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+import "github.com/sutrakam/graphlume/internal/lockfile"
 
 // ErrLocked is returned by TryLock when the file lock is held by another process.
 var ErrLocked = lockfile.ErrLocked

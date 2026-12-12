@@ -1,6 +1,6 @@
 package parse
 
-import "github.com/satyendrakumarsingh/graphlume/internal/relazy"
+import "github.com/sutrakam/graphlume/internal/relazy"
 
 // Jinja2. What the index holds, see fixtures/langs/jinja2/expected.tsv:
 //

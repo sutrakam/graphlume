@@ -3,7 +3,7 @@ package discover
 import (
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 )
 
 // Line is one source of savings: what would have reached the agent, and what

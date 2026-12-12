@@ -12,7 +12,7 @@ import (
 	"sort"
 	"unicode/utf8"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/sutrakam/graphlume/internal/semantic"
 )
 
 // Meta is what the upstream files do not say about themselves: which model

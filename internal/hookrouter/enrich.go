@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
-	"github.com/satyendrakumarsingh/graphlume/internal/untrusted"
+	"github.com/sutrakam/graphlume/internal/hookindex"
+	"github.com/sutrakam/graphlume/internal/untrusted"
 )
 
 // Hook modes (pipeline.toml hook_mode).

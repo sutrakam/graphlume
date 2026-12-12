@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // ReferenceEdgeTiers counts, by confidence, the edges of the kinds reference

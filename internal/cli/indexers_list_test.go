@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // TestIndexersListJSONIsSnakeCase: the plan in `indexers list --json` is a

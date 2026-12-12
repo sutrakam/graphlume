@@ -6,7 +6,7 @@
 #
 #   scripts/release/verify-published.sh [TAG]     (default: the latest release)
 #
-# Needs gh (signed in), cosign, sha256sum and curl.
+# Needs gh (signed in), cosign, sha256sum, curl and jq.
 set -euo pipefail
 REPO="${REPO:-sutrakam/graphlume}"
 TAG="${1:-$(gh release view --repo "$REPO" --json tagName --jq .tagName)}"
@@ -33,6 +33,25 @@ if ! gh attestation verify "$ARCHIVE" --repo "$REPO" \
     --signer-workflow "${REPO}/.github/workflows/release.yml" \
     --source-ref "refs/tags/${TAG}" --deny-self-hosted-runners
 fi
+
+# The MCP Registry entry is what clients install from: it must name this tag
+# and carry the real bundle hashes. The committed server.json (on the tag and
+# on main) is the template the release fills, so it keeps all-zero hashes by
+# design; only its version is checked.
+v="${TAG#v}"
+name="io.github.sutrakam/graphlume"
+curl -fsSL "https://registry.modelcontextprotocol.io/v0.1/servers/${name//\//%2F}/versions/${v}" -o registry.json \
+  || { echo "verify-published: ${name} ${v} is not in the MCP Registry" >&2; exit 1; }
+if grep -q '0\{64\}' registry.json; then
+  echo "verify-published: the MCP Registry entry for ${v} has a placeholder fileSha256" >&2; exit 1
+fi
+if ! jq -e --arg v "$v" '(.server // .) as $s | [$s.version, ($s.packages[]? | .version // empty)] | all(. == $v)' registry.json >/dev/null; then
+  echo "verify-published: the MCP Registry entry names a version other than ${v}" >&2; exit 1
+fi
+for ref in "$TAG" main; do
+  got=$(curl -fsSL "https://raw.githubusercontent.com/${REPO}/${ref}/server.json" | jq -r .version)
+  [ "$got" = "$v" ] || { echo "verify-published: server.json on ${ref} says ${got}, the release is ${v}" >&2; exit 1; }
+done
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$(sh "$root/install.sh" --dir "$work/bin" --version "$TAG" --require-provenance 2>&1)

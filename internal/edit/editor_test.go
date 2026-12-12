@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 const (

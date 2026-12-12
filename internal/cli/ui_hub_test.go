@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/uihub"
 )
 
 // hubRepo is a directory named name holding a committed (empty) index.

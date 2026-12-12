@@ -66,14 +66,23 @@ func TestServerJSONIsTheReleaseTemplate(t *testing.T) {
 			if p.Identifier != npm.Name || p.Version != sj.Version {
 				t.Errorf("npm package %q@%q, want %q@%q", p.Identifier, p.Version, npm.Name, sj.Version)
 			}
+		case "pypi":
+			// The registry verifies a PyPI package by the mcp-name token in
+			// its long description, which build-pypi.py takes from README.md.
+			if p.Identifier != "graphlume" || p.Version != sj.Version {
+				t.Errorf("pypi package %q@%q, want graphlume@%q", p.Identifier, p.Version, sj.Version)
+			}
+			if !strings.Contains(repoFile(t, "README.md"), "mcp-name: "+sj.Name+" ") {
+				t.Errorf("README.md has no `mcp-name: %s` token for the registry to verify the PyPI package", sj.Name)
+			}
 		}
 	}
 	// Five bundles: macOS universal, Windows amd64 and arm64, Linux amd64 and arm64.
-	if kinds["oci"] != 1 || kinds["mcpb"] != 5 || kinds["npm"] != 1 {
-		t.Errorf("package kinds %v, want 1 oci, 5 mcpb, 1 npm", kinds)
+	if kinds["oci"] != 1 || kinds["mcpb"] != 5 || kinds["npm"] != 1 || kinds["pypi"] != 1 {
+		t.Errorf("package kinds %v, want 1 oci, 5 mcpb, 1 npm, 1 pypi", kinds)
 	}
 	wf := repoFile(t, ".github/workflows/release.yml")
-	if !strings.Contains(wf, "server.json says") || !strings.Contains(wf, "npm view") {
-		t.Error("the mcp-registry job does not check the stamped version against the tag, or the npm package before listing it")
+	if !strings.Contains(wf, "server.json says") || !strings.Contains(wf, "npm view") || !strings.Contains(wf, "pypi.org/pypi/graphlume/") {
+		t.Error("the mcp-registry job does not check the stamped version against the tag, or the npm and PyPI packages before listing them")
 	}
 }

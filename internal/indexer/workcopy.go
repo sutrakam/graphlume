@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
+	"github.com/sutrakam/graphlume/internal/janitor"
 )
 
 // workCopySkip are directories a build regenerates or never reads; copying

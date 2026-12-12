@@ -40,8 +40,8 @@ func imports(t *testing.T, pkg string) []string {
 // of those types, which is most of the product.
 func TestDomainCoreIsPure(t *testing.T) {
 	allowed := map[string]bool{"fmt": true, "strings": true, "time": true, "errors": true}
-	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/pkg/model") {
-		if strings.Contains(imp, "github.com/satyendrakumarsingh/graphlume/internal") {
+	for _, imp := range imports(t, "github.com/sutrakam/graphlume/pkg/model") {
+		if strings.Contains(imp, "github.com/sutrakam/graphlume/internal") {
 			t.Errorf("layering rule: pkg/model imports %q — the domain core must not depend on any adapter", imp)
 		}
 		if !allowed[imp] && strings.Contains(imp, ".") {
@@ -63,12 +63,12 @@ func TestRepositoryAdapterDoesNotDependUpward(t *testing.T) {
 	// Everything at or below the Repository adapter. A dependency on anything
 	// else is upward.
 	permitted := map[string]bool{
-		"github.com/satyendrakumarsingh/graphlume/pkg/model":       true,
-		"github.com/satyendrakumarsingh/graphlume/internal/store":  true,
-		"github.com/satyendrakumarsingh/graphlume/internal/search": true,
+		"github.com/sutrakam/graphlume/pkg/model":       true,
+		"github.com/sutrakam/graphlume/internal/store":  true,
+		"github.com/sutrakam/graphlume/internal/search": true,
 	}
-	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/registry") {
-		if !strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/") {
+	for _, imp := range imports(t, "github.com/sutrakam/graphlume/internal/registry") {
+		if !strings.HasPrefix(imp, "github.com/sutrakam/graphlume/") {
 			continue
 		}
 		if !permitted[imp] {
@@ -82,7 +82,7 @@ func TestRepositoryAdapterDoesNotDependUpward(t *testing.T) {
 // TestSQLDriverIsConfinedToTheStore enforces §1's adapter boundary at the point
 // it matters most: exactly one package may know which database this is.
 func TestSQLDriverIsConfinedToTheStore(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/store").Output()
+	out, err := exec.Command("go", "list", "-deps", "github.com/sutrakam/graphlume/internal/store").Output()
 	if err != nil {
 		t.Fatalf("go list -deps: %v", err)
 	}
@@ -91,16 +91,16 @@ func TestSQLDriverIsConfinedToTheStore(t *testing.T) {
 	}
 
 	for _, pkg := range []string{
-		"github.com/satyendrakumarsingh/graphlume/internal/analyze",
-		"github.com/satyendrakumarsingh/graphlume/internal/analyze/db",
-		"github.com/satyendrakumarsingh/graphlume/internal/analyze/api",
-		"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps",
-		"github.com/satyendrakumarsingh/graphlume/internal/analyze/config",
-		"github.com/satyendrakumarsingh/graphlume/internal/arch",
-		"github.com/satyendrakumarsingh/graphlume/internal/compile",
-		"github.com/satyendrakumarsingh/graphlume/internal/bench",
-		"github.com/satyendrakumarsingh/graphlume/internal/trace",
-		"github.com/satyendrakumarsingh/graphlume/internal/edit",
+		"github.com/sutrakam/graphlume/internal/analyze",
+		"github.com/sutrakam/graphlume/internal/analyze/db",
+		"github.com/sutrakam/graphlume/internal/analyze/api",
+		"github.com/sutrakam/graphlume/internal/analyze/deps",
+		"github.com/sutrakam/graphlume/internal/analyze/config",
+		"github.com/sutrakam/graphlume/internal/arch",
+		"github.com/sutrakam/graphlume/internal/compile",
+		"github.com/sutrakam/graphlume/internal/bench",
+		"github.com/sutrakam/graphlume/internal/trace",
+		"github.com/sutrakam/graphlume/internal/edit",
 	} {
 		for _, imp := range imports(t, pkg) {
 			if strings.Contains(imp, "sqlite") || strings.Contains(imp, "database/sql") {
@@ -182,7 +182,7 @@ func TestCLIOpensTheIndexThroughOneDoor(t *testing.T) {
 // semantic hit is a discovery mode, never a confidence tier — so the package
 // that produces vectors must not reach the network or the confidence model.
 func TestSemanticModelCannotDialOrGrade(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/semantic").Output()
+	out, err := exec.Command("go", "list", "-deps", "github.com/sutrakam/graphlume/internal/semantic").Output()
 	if err != nil {
 		t.Fatalf("go list -deps: %v", err)
 	}
@@ -190,9 +190,9 @@ func TestSemanticModelCannotDialOrGrade(t *testing.T) {
 		switch {
 		case dep == "net" || strings.HasPrefix(dep, "net/"):
 			t.Errorf("semantic invariant: internal/semantic depends on %q — the model must never touch the network", dep)
-		case dep == "github.com/satyendrakumarsingh/graphlume/pkg/model":
+		case dep == "github.com/sutrakam/graphlume/pkg/model":
 			t.Errorf("semantic invariant: internal/semantic depends on pkg/model — a semantic hit is a discovery mode, not a confidence")
-		case dep == "github.com/satyendrakumarsingh/graphlume/internal/mcp":
+		case dep == "github.com/sutrakam/graphlume/internal/mcp":
 			t.Errorf("semantic invariant: internal/semantic depends on internal/mcp")
 		}
 	}
@@ -203,14 +203,14 @@ func TestSemanticModelCannotDialOrGrade(t *testing.T) {
 // package that downloads the model (or the download path at all), and must
 // not write the user's consent.
 func TestNoMCPPathCanEnableSemantic(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/mcp").Output()
+	out, err := exec.Command("go", "list", "-deps", "github.com/sutrakam/graphlume/internal/mcp").Output()
 	if err != nil {
 		t.Fatalf("go list -deps: %v", err)
 	}
 	for _, dep := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		switch dep {
-		case "github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch",
-			"github.com/satyendrakumarsingh/graphlume/internal/download":
+		case "github.com/sutrakam/graphlume/internal/semantic/fetch",
+			"github.com/sutrakam/graphlume/internal/download":
 			t.Errorf("semantic invariant: internal/mcp depends on %q — no MCP tool may enable semantic search or download a model", dep)
 		}
 	}
@@ -230,9 +230,9 @@ func TestNoMCPPathCanEnableSemantic(t *testing.T) {
 // question (internal/capability/tracelookup), and keeping the two apart is
 // what lets the parsers be fuzzed on bytes alone.
 func TestStackTraceParserReadsTextOnly(t *testing.T) {
-	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/stacktrace") {
+	for _, imp := range imports(t, "github.com/sutrakam/graphlume/internal/stacktrace") {
 		switch {
-		case strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/"):
+		case strings.HasPrefix(imp, "github.com/sutrakam/graphlume/"):
 			t.Errorf("layering rule: internal/stacktrace imports %q — the parser must not depend on the index or any other layer", imp)
 		case imp == "os" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
 			t.Errorf("layering rule: internal/stacktrace imports %q — the parser reads the text it is given and nothing else", imp)
@@ -245,9 +245,9 @@ func TestStackTraceParserReadsTextOnly(t *testing.T) {
 // source names is the redirect's question (internal/capability/redirect),
 // asked of the index at lookup time, never of the disk.
 func TestGeneratedHeaderReaderReadsTextOnly(t *testing.T) {
-	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/analyze/generated") {
+	for _, imp := range imports(t, "github.com/sutrakam/graphlume/internal/analyze/generated") {
 		switch {
-		case strings.HasPrefix(imp, "github.com/satyendrakumarsingh/graphlume/"):
+		case strings.HasPrefix(imp, "github.com/sutrakam/graphlume/"):
 			t.Errorf("layering rule: internal/analyze/generated imports %q — the header reader must not depend on any other layer", imp)
 		case imp == "os" || imp == "net" || strings.HasPrefix(imp, "net/") || strings.HasPrefix(imp, "database/"):
 			t.Errorf("layering rule: internal/analyze/generated imports %q — it reads the bytes it is given and nothing else", imp)
@@ -260,7 +260,7 @@ func TestGeneratedHeaderReaderReadsTextOnly(t *testing.T) {
 // never handed to go, pnpm, mvn or bazel, and never fetched. The package
 // that reads them must not reach a process, the network or another layer.
 func TestWorkspaceManifestsAreReadNeverRun(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/acquire/monorepo").Output()
+	out, err := exec.Command("go", "list", "-deps", "github.com/sutrakam/graphlume/internal/acquire/monorepo").Output()
 	if err != nil {
 		t.Fatalf("go list -deps: %v", err)
 	}
@@ -273,9 +273,9 @@ func TestWorkspaceManifestsAreReadNeverRun(t *testing.T) {
 		// internal/globmatch is the one "**" matcher every package must use
 		// (internal/archtest: TestArchNoRecursiveDoubleStar); it is pure text
 		// matching, and the checks above still cover what it imports.
-		case strings.HasPrefix(dep, "github.com/satyendrakumarsingh/graphlume/") &&
-			dep != "github.com/satyendrakumarsingh/graphlume/internal/acquire/monorepo" &&
-			dep != "github.com/satyendrakumarsingh/graphlume/internal/globmatch":
+		case strings.HasPrefix(dep, "github.com/sutrakam/graphlume/") &&
+			dep != "github.com/sutrakam/graphlume/internal/acquire/monorepo" &&
+			dep != "github.com/sutrakam/graphlume/internal/globmatch":
 			t.Errorf("workspace rule: internal/acquire/monorepo depends on %q — it reads manifests and nothing else", dep)
 		}
 	}
@@ -289,7 +289,7 @@ func TestWorkspaceManifestsAreReadNeverRun(t *testing.T) {
 // (It may reach "net" itself: the SQLite driver and the path checks import
 // it for address types, which open no connection.)
 func TestDepsIndexCannotDownload(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "github.com/satyendrakumarsingh/graphlume/internal/deps").Output()
+	out, err := exec.Command("go", "list", "-deps", "github.com/sutrakam/graphlume/internal/deps").Output()
 	if err != nil {
 		t.Fatalf("go list -deps: %v", err)
 	}
@@ -297,8 +297,8 @@ func TestDepsIndexCannotDownload(t *testing.T) {
 		switch {
 		case dep == "net/http" || strings.HasPrefix(dep, "net/http/") || dep == "crypto/tls":
 			t.Errorf("deps invariant: internal/deps depends on %q; deps.db is filled from local sources only", dep)
-		case dep == "github.com/satyendrakumarsingh/graphlume/internal/download",
-			dep == "github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch":
+		case dep == "github.com/sutrakam/graphlume/internal/download",
+			dep == "github.com/sutrakam/graphlume/internal/semantic/fetch":
 			t.Errorf("deps invariant: internal/deps depends on %q, which downloads", dep)
 		}
 	}
@@ -308,7 +308,7 @@ func TestDepsIndexCannotDownload(t *testing.T) {
 // the package behind it must not reach a file, process, network or database.
 func TestCacheObservationIsPure(t *testing.T) {
 	allowed := map[string]bool{"encoding/json": true, "fmt": true, "io": true, "math": true, "strings": true, "time": true}
-	for _, imp := range imports(t, "github.com/satyendrakumarsingh/graphlume/internal/cacheobs") {
+	for _, imp := range imports(t, "github.com/sutrakam/graphlume/internal/cacheobs") {
 		if !allowed[imp] {
 			t.Errorf("internal/cacheobs imports %q", imp)
 		}

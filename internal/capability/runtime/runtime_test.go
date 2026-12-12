@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/trace"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/trace"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 type fakeReg struct {

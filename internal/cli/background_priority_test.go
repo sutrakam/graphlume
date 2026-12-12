@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/governor"
+	"github.com/sutrakam/graphlume/internal/governor"
 )
 
 // countLowering replaces lowerPriority for the test and returns how many

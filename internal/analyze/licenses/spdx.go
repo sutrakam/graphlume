@@ -22,7 +22,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Category groups licences by the obligation they put on a distributor.

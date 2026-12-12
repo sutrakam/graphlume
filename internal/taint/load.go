@@ -4,7 +4,7 @@ import (
 	"context"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Graph is the index as the analysis reads it: a frontier at a time, so a

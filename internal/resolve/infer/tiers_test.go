@@ -3,8 +3,8 @@ package infer
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func entry(id int64, name, file string) registry.SymbolIndexEntry {
@@ -61,7 +61,7 @@ func TestProximityBeatsImportWhereADirectoryIsThePackage(t *testing.T) {
 	}
 	fr := registry.FileRefs{
 		FileID: 99, Path: "internal/server/server.go", Language: "go",
-		Imports: []registry.Import{{Path: "github.com/satyendrakumarsingh/graphlume/internal/util"}},
+		Imports: []registry.Import{{Path: "github.com/sutrakam/graphlume/internal/util"}},
 	}
 	got, ok := r.pick(NewSpecs().For(fr.Language), fr, buildImportSet(NewSpecs().For(fr.Language), fr.Imports),
 		registry.Reference{Name: "Helper"}, cands)
@@ -115,7 +115,7 @@ func TestRelativeImportOfAFileIsMatched(t *testing.T) {
 	// to any segment of any import, so `internal/server/config.go` would match an
 	// import of `graphlume/internal/config` on the shared `internal` segment.
 	// See importSet.covers.
-	goSet := buildImportSet(NewSpecs().For("go"), []registry.Import{{Path: "github.com/satyendrakumarsingh/graphlume/internal/config"}})
+	goSet := buildImportSet(NewSpecs().For("go"), []registry.Import{{Path: "github.com/sutrakam/graphlume/internal/config"}})
 	if _, ok := goSet.covers("cmd/server/config.go"); ok {
 		t.Error("a Go import matched a file solely because it shares the import's " +
 			"last segment as a FILE name")
@@ -150,8 +150,8 @@ func TestLongerImportSuffixWins(t *testing.T) {
 	fr := registry.FileRefs{
 		FileID: 99, Path: "cmd/app/main.go", Language: "go",
 		Imports: []registry.Import{
-			{Path: "github.com/satyendrakumarsingh/graphlume/internal/store"},
-			{Path: "github.com/satyendrakumarsingh/graphlume/internal/pay/store"},
+			{Path: "github.com/sutrakam/graphlume/internal/store"},
+			{Path: "github.com/sutrakam/graphlume/internal/pay/store"},
 		},
 	}
 	got, ok := r.pick(NewSpecs().For(fr.Language), fr, buildImportSet(NewSpecs().For(fr.Language), fr.Imports),

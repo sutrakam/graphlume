@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 )
 
 func TestReadRewriteConfig(t *testing.T) {

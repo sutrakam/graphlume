@@ -23,8 +23,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
-	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
+	"github.com/sutrakam/graphlume/internal/claudeconfig"
+	"github.com/sutrakam/graphlume/internal/instrfile"
 )
 
 // claudeDesktopPath resolves the cross-platform path to Claude Desktop's config file.

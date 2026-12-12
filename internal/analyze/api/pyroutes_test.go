@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // A comment inside a multi-line decorator supplied the route's path: its first

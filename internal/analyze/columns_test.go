@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/db"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/analyze/db"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // columnsOf indexes a result's column facts and column symbols by

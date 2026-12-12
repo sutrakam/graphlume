@@ -3,7 +3,7 @@ package infer
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 func scriptLayout(files []string, aliases []ScriptAlias) *Layout {

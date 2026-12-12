@@ -3,7 +3,7 @@ package mcp
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/untrusted"
+	"github.com/sutrakam/graphlume/internal/untrusted"
 )
 
 // Repository text cannot forge GraphLume's own lines.

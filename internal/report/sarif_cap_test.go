@@ -3,7 +3,7 @@ package report
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 func TestSARIFLevelIsCappedByConfidence(t *testing.T) {

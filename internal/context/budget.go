@@ -3,7 +3,7 @@ package context
 import (
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // Budget bounds what one context pack may cost the agent that reads it.

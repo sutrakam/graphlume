@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
+	"github.com/sutrakam/graphlume/internal/langdetect"
 )
 
 // asciiUpper upper-cases the ASCII letters of b and nothing else.

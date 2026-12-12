@@ -3,7 +3,7 @@ package compile
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/arch"
+	"github.com/sutrakam/graphlume/internal/arch"
 )
 
 // The ports this compiler depends on.

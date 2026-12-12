@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/safefile"
 	"gopkg.in/yaml.v3"
 )
 

@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.sutrakam/graphlume",
   "title": "GraphLume",
-  "description": "Local code graph for AI coding agents: symbols, callers, impact and change safety over MCP.",
+  "description": "Compiler-proven code intelligence for AI coding agents, served locally over MCP.",
   "version": "1.1.0",
   "websiteUrl": "https://github.com/sutrakam/graphlume",
   "repository": {
@@ -62,6 +62,20 @@
     {
       "registryType": "npm",
       "identifier": "@sutrakam/graphlume",
+      "version": "1.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve"
+        }
+      ]
+    },
+    {
+      "registryType": "pypi",
+      "identifier": "graphlume",
       "version": "1.1.0",
       "transport": {
         "type": "stdio"

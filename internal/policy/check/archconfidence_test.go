@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/policy"
 )
 
 func archReport() architecture.Report {

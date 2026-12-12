@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // cDefineInsideInitialiser is the construct at line 58 of redis's

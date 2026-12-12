@@ -1,5 +1,5 @@
 name: 'GraphLume Change-Safety Action'
-description: 'Code graph, PR blast radius, architecture checks and SARIF reports for pull requests. Local and deterministic.'
+description: 'Blast radius for pull requests from a local code graph: callers by confidence, tests to run, policy checks and SARIF.'
 author: 'Sutrakam'
 
 branding:

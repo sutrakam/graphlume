@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/config"
+	devctx "github.com/sutrakam/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestContextServesLineRangesByDefault: context names each item's lines and

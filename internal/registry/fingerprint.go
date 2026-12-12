@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // Fingerprint identifies the content of a run cheaply enough to check on every

@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const ldflagPkg = "github.com/satyendrakumarsingh/graphlume/internal/cli"
+const ldflagPkg = "github.com/sutrakam/graphlume/internal/cli"
 
 func requireDocker(t *testing.T) {
 	t.Helper()

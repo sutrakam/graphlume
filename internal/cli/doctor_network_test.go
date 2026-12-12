@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/download"
 )
 
 func TestDoctorNetworkCheckNamesProxyAndCA(t *testing.T) {

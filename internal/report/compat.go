@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/internal/compat"
 )
 
 // CompatFindings turns the BREAKING and RISKY changes into SARIF findings.

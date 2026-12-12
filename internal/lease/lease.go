@@ -23,9 +23,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/proc"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/proc"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 const leaseFile = "writer.lease"

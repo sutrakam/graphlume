@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // allowedLicenses is every SPDX id a shipped module may carry without a new

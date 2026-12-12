@@ -1,7 +1,7 @@
 package api
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
 	"sort"
 	"strings"

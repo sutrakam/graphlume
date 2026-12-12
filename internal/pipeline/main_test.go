@@ -4,8 +4,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
-	"github.com/satyendrakumarsingh/graphlume/internal/testhome"
+	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/testhome"
 )
 
 // TestMain runs this package with a throwaway HOME: the parity and fixture

@@ -3,7 +3,7 @@ package capability
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 // Invariant: the tests capability must not classify production code as tests.

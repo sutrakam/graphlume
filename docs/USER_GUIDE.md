@@ -93,7 +93,7 @@ The npm package runs no install script: npm installs the one platform package ho
 ### With the Go toolchain
 
 ```bash
-go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
+go install github.com/sutrakam/graphlume/cmd/graphlume@latest
 ```
 
 ### In a container
@@ -453,7 +453,7 @@ What it does and does not do:
 - `graphlume status` carries a `Semantic search:` line, and `semantic status` says when the vectors are behind the index (`graphlume semantic enable` brings them up to date).
 
 How much it helps has not been measured against this tool's own recall criteria
-yet, so no figure is claimed here; the details are in [`semantic`](CLI.md#semantic-enable-semantic-disable-semantic-status)
+yet, so no figure is claimed here; the details are in [`semantic`](CLI.md#semantic-enable-semantic-disable-semantic-status-semantic-embed)
 and the trust model in [security](security.md#the-semantic-search-model).
 
 ### Explore one symbol

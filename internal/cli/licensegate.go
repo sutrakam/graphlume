@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/licenses"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/analyze/licenses"
+	"github.com/sutrakam/graphlume/internal/security"
 
 	"github.com/spf13/cobra"
 )

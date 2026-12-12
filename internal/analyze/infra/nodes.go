@@ -3,7 +3,7 @@ package infra
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // How a deployment unit appears in the knowledge graph.

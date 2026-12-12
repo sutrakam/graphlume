@@ -4,7 +4,7 @@ import (
 	"context"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // SuggestMinFiles is how many files with definitions a language needs in the

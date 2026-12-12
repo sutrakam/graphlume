@@ -13,13 +13,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/rename"
-	"github.com/satyendrakumarsingh/graphlume/internal/compile"
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/internal/verify"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/rename"
+	"github.com/sutrakam/graphlume/internal/compile"
+	devctx "github.com/sutrakam/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/verify"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Exit codes. 4 always means "nothing was written".

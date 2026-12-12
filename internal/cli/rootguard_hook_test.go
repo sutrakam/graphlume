@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
-	"github.com/satyendrakumarsingh/graphlume/internal/tee"
+	"github.com/sutrakam/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/tee"
 )
 
 // asRoot makes the process look like it runs as root for one test.

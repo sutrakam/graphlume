@@ -8,15 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/errs"
 )
 
 // The release stamps these after building the packs, so a pack's digest is a
 // compile-time constant like every other pin:
 //
-//	-X github.com/satyendrakumarsingh/graphlume/internal/indexer.packVersion=v1.1.0
-//	-X github.com/satyendrakumarsingh/graphlume/internal/indexer.packDigests=darwin/arm64=<sha256>,linux/amd64=<sha256>,...
+//	-X github.com/sutrakam/graphlume/internal/indexer.packVersion=v1.1.0
+//	-X github.com/sutrakam/graphlume/internal/indexer.packDigests=darwin/arm64=<sha256>,linux/amd64=<sha256>,...
 //
 // A build without them (go install, a dev build) has no pack and installs
 // item by item.

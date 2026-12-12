@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 // TestDoctorLocksNamesTheHolder: "it seems stuck" starts with who holds what.

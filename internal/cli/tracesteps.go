@@ -3,8 +3,8 @@ package cli
 import (
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/phasetrace"
 )
 
 // traceSteps records each compiler indexer as a phase on its own lane, and

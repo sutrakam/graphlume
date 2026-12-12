@@ -3,7 +3,7 @@ package mcp
 import (
 	"context"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 )
 
 // SiblingWorktreeAdvisory says which files an answer is about also have

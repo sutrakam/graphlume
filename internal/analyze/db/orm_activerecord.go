@@ -3,7 +3,7 @@ package db
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // ActiveRecord. `self.table_name = "x"` states the table; otherwise Rails

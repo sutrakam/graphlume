@@ -15,7 +15,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
+	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
 )
 
 func main() {

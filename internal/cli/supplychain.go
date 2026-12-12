@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/licenses"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/supplychain"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/analyze/licenses"
+	"github.com/sutrakam/graphlume/internal/capability/supplychain"
+	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/security"
 
 	"github.com/spf13/cobra"
 )

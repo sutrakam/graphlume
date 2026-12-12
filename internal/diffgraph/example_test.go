@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Example_refundEndpoint shows the shape of the output for the change the

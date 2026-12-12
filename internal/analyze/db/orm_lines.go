@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // The line-oriented ORM extractors (Django, EF Core, TypeORM, ActiveRecord,

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scipimport"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 	scippb "github.com/scip-code/scip/bindings/go/scip"
+	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
+	"github.com/sutrakam/graphlume/internal/resolve/scip"
+	"github.com/sutrakam/graphlume/internal/resolve/scipimport"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // The exact-edge provenance harness.

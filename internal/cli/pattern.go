@@ -7,8 +7,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
-	"github.com/satyendrakumarsingh/graphlume/internal/pattern"
+	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/pattern"
 
 	"github.com/spf13/cobra"
 )

@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
-	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/janitor"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Options are the caller's decisions. Everything here comes from the CLI

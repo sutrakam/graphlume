@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/search"
 )
 
 // StoredFileText is the searchable text one file should hold in place of what

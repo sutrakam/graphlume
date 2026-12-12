@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/rename"
-	"github.com/satyendrakumarsingh/graphlume/internal/compile"
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
-	"github.com/satyendrakumarsingh/graphlume/internal/verify"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/rename"
+	"github.com/sutrakam/graphlume/internal/compile"
+	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/verify"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func renameJSON(t *testing.T, root string, args ...string) (renameReport, int) {

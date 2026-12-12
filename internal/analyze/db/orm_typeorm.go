@@ -3,7 +3,7 @@ package db
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // TypeORM. `@Entity("people")` (or `@Entity({ name: "people" })`) states the

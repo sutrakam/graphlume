@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/hookindex"
+	"github.com/sutrakam/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookrouter"
 )
 
 const (

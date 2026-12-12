@@ -11,8 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/diffgraph"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/diffgraph"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // runDiffCLI executes `graphlume diff` in-process against an isolated project.

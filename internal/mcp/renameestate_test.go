@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/estate"
+	"github.com/sutrakam/graphlume/internal/estate"
 )
 
 type rootedEstate struct {

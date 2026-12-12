@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 // Files the compiler pass writes into the user's tree, and how a crash is

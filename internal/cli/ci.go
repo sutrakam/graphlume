@@ -10,14 +10,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
-	policycheck "github.com/satyendrakumarsingh/graphlume/internal/policy/check"
-	"github.com/satyendrakumarsingh/graphlume/internal/report"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/policy"
+	policycheck "github.com/sutrakam/graphlume/internal/policy/check"
+	"github.com/sutrakam/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // newCICmd builds the 'graphlume ci' command suite for CI/CD pipelines.

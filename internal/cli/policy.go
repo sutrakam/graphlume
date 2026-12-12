@@ -12,17 +12,17 @@ import (
 
 	"github.com/spf13/cobra"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/graph"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
-	policycheck "github.com/satyendrakumarsingh/graphlume/internal/policy/check"
-	"github.com/satyendrakumarsingh/graphlume/internal/report"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/graph"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/policy"
+	policycheck "github.com/sutrakam/graphlume/internal/policy/check"
+	"github.com/sutrakam/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // policyExitViolations is the exit status when an error-severity violation

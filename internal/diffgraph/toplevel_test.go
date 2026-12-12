@@ -3,7 +3,7 @@ package diffgraph
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // addTopLevelCall gives a run a synthetic top-level caller for path with one

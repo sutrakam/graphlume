@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/ticket"
+	"github.com/sutrakam/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/ticket"
 )
 
 // Two kinds of writer share reindex.lock.

@@ -3,7 +3,7 @@ package db
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Sequelize. `tableName` in the model's options states the table; otherwise

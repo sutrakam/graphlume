@@ -1,4 +1,4 @@
-module github.com/satyendrakumarsingh/graphlume
+module github.com/sutrakam/graphlume
 
 go 1.26.0
 

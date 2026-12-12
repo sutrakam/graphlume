@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
+	"github.com/sutrakam/graphlume/internal/proofsource"
 )
 
 // An answer from an index whose compiler proof was pulled from CI says so,

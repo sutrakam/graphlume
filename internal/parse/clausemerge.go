@@ -3,7 +3,7 @@ package parse
 import (
 	ts "github.com/odvcencio/gotreesitter"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Clause merging.

@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/notebook"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/notebook"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // sizedFactsBackend is a Backend whose Facts can be given the size limit the

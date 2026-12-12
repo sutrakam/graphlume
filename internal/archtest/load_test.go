@@ -16,7 +16,7 @@ import (
 )
 
 // modulePath is the import path of the module under test.
-const modulePath = "github.com/satyendrakumarsingh/graphlume"
+const modulePath = "github.com/sutrakam/graphlume"
 
 // moduleRoot is the module directory, relative to this package.
 const moduleRoot = "../.."

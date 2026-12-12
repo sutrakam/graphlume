@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
+	"github.com/sutrakam/graphlume/internal/auditfile"
 )
 
 // useLedger records this test's requests at a ledger of its own and puts

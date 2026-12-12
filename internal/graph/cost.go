@@ -16,7 +16,7 @@ package graph
 // keeps the cheapest nodes and a chain of proofs is never dropped behind a
 // shorter chain of guesses.
 
-import "github.com/satyendrakumarsingh/graphlume/pkg/model"
+import "github.com/sutrakam/graphlume/pkg/model"
 
 // Edge costs in arbitrary units. An exact edge costs one unit — the same as a
 // plain hop — so a fully proven walk behaves exactly like the unweighted BFS

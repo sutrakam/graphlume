@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // TestDefaultProfileAgreement: every command that picks an MCP profile when

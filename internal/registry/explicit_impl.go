@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // LinkExplicitImplementations records the method-level IMPLEMENTS edge a C#

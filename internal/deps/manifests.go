@@ -6,9 +6,9 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	manifest "github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/supplychain"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	manifest "github.com/sutrakam/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/capability/supplychain"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // maxManifestBytes bounds a manifest or lockfile read from the repository,

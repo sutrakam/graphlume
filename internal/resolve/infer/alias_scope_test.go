@@ -3,7 +3,7 @@ package infer
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // TestPathAliasStaysInTheImportingProject: `@/lib/api` written in one app of

@@ -26,8 +26,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compress"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
+	"github.com/sutrakam/graphlume/internal/compress"
+	"github.com/sutrakam/graphlume/internal/hookindex"
 )
 
 // Dir is where logs are kept, relative to the project.

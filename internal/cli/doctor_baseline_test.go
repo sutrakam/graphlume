@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/baseline"
+	"github.com/sutrakam/graphlume/internal/baseline"
 )
 
 func TestDoctorBaselineWritesTheIndexMeasurements(t *testing.T) {

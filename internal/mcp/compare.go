@@ -8,10 +8,10 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
-	"github.com/satyendrakumarsingh/graphlume/internal/diffgraph"
-	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
-	"github.com/satyendrakumarsingh/graphlume/internal/snapcompare"
+	"github.com/sutrakam/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/internal/diffgraph"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
+	"github.com/sutrakam/graphlume/internal/snapcompare"
 )
 
 // compareMaxItems bounds the changes one compare answer lists.

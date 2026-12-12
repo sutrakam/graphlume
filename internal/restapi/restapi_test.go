@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // fakeInvoker stands in for the MCP server, so these tests are about the HTTP

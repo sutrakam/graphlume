@@ -20,7 +20,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // repoFile reads a file from the repository root.

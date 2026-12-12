@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // signatureExempt are the SymbolIndexEntry fields that are not a judgement about

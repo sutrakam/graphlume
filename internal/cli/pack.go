@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/export"
+	"github.com/sutrakam/graphlume/internal/export"
 )
 
 func newPackCmd(g *Global) *cobra.Command {

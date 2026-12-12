@@ -11,7 +11,7 @@ import (
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 )
 
 func TestProvenanceMatchingHeadIsNotStale(t *testing.T) {

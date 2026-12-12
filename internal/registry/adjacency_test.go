@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func adjCaller(t *testing.T, r *Registry, runID int64, dsts map[string]int64, calls ...string) {

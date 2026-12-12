@@ -12,9 +12,10 @@
 #                                             InstallerSha256, ReleaseDate,
 #                                             ReleaseNotesUrl
 #   packaging/mcpb/manifest.json              version
+#   packaging/claude-plugin/.claude-plugin/plugin.json  version
 #   packaging/homebrew/graphlume.rb          the whole formula, rendered by
 #                                             render-homebrew-formula.sh
-#   server.json                               version, image tag, npm package version, bundle URLs
+#   server.json                               version, image tag, npm and PyPI package versions, bundle URLs
 #                                             and fileSha256
 #
 # Usage:
@@ -185,6 +186,11 @@ mcpb="$root/packaging/mcpb/manifest.json"
 rewrite "$mcpb" '.version = $v' --arg v "$ver"
 echo "updated ${mcpb#"$root"/}"
 
+# --- Claude Code plugin --------------------------------------------------------
+plugin="$root/packaging/claude-plugin/.claude-plugin/plugin.json"
+rewrite "$plugin" '.version = $v' --arg v "$ver"
+echo "updated ${plugin#"$root"/}"
+
 # --- MCP registry entry ------------------------------------------------------
 # Each bundle entry is found by the platform suffix of its file name, so the
 # version inside the URL can change underneath it.
@@ -198,7 +204,7 @@ rewrite "$server" \
          (.identifier | capture("_(?<suffix>[a-z0-9]+_[a-z0-9]+)\\.mcpb$").suffix) as $s
          | .identifier = $base + "/graphlume_" + $tag + "_" + $s + ".mcpb"
          | .fileSha256 = $zero
-       elif .registryType == "npm" then
+       elif .registryType == "npm" or .registryType == "pypi" then
          .version = $v
        else . end)' \
   --arg v "$ver" --arg tag "$tag" --arg base "$base" --arg zero "$ZERO_HASH"

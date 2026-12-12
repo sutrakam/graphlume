@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // 1 -low-> 4, and 1 -exact-> 2 -exact-> 3 -exact-> 4.

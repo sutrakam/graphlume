@@ -12,14 +12,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 const (
 	sarifSchema  = "https://json.schemastore.org/sarif-2.1.0.json"
 	sarifVersion = "2.1.0"
 	toolName     = "GraphLume"
-	toolURI      = "https://github.com/satyendrakumarsingh/graphlume"
+	toolURI      = "https://github.com/sutrakam/graphlume"
 )
 
 // Finding is one result in a tool-neutral shape.

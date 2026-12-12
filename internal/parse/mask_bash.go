@@ -14,7 +14,7 @@ package parse
 
 import (
 	"bytes"
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"sort"
 )
 

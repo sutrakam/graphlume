@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // TestAsyncRefreshDoesNotBlockTheCall: a slow check does not hold the call.

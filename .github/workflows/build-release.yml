@@ -103,8 +103,8 @@ jobs:
           set -euo pipefail
           build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           commit=$(git rev-parse HEAD)
-          pkg="github.com/satyendrakumarsingh/graphlume/internal/cli"
-          ipkg="github.com/satyendrakumarsingh/graphlume/internal/indexer"
+          pkg="github.com/sutrakam/graphlume/internal/cli"
+          ipkg="github.com/sutrakam/graphlume/internal/indexer"
           ldflags="-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${commit} -X ${pkg}.BuildTime=${build_time} -X ${ipkg}.packVersion=${VERSION} -X ${ipkg}.packDigests=${PACK_DIGESTS}"
 
           mkdir -p dist

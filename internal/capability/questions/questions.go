@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/communities"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/capability/communities"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // MaxQuestions is the most questions one answer carries.

@@ -8,7 +8,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // indexReopener moves a running server's answers onto an index.db that was

@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/deprecated"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/deprecated"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // newDeprecatedCmd is the terminal form of the deprecated tool: the

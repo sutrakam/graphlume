@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/analyze/deps"
 )
 
 // assertAscending checks that every version in the list sorts strictly before

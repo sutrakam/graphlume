@@ -13,9 +13,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/discover"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/discover"
+	"github.com/sutrakam/graphlume/internal/hookledger"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 func newGainCmd(g *Global) *cobra.Command {

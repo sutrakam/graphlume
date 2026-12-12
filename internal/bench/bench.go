@@ -45,7 +45,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	devctx "github.com/sutrakam/graphlume/internal/context"
 )
 
 // Case is one benchmark: a task, and what a correct answer must contain.

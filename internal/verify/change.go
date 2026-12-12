@@ -3,7 +3,7 @@ package verify
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // The diff checks: what the change itself did, read from both sides of each

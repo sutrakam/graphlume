@@ -10,7 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/internal/compat"
 )
 
 // Verdict values: the one-word answer a pull request gets.

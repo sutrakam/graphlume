@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/governor"
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/governor"
+	"github.com/sutrakam/graphlume/internal/lockfile"
 )
 
 // The governor bounds how many BACKGROUND passes run at once on this machine,

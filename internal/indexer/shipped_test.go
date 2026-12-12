@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func resetShipped() { shipped.once = sync.Once{}; shipped.root, shipped.dirs = "", nil }

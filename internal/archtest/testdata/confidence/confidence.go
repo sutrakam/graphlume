@@ -1,7 +1,7 @@
 // Package confidence plants high bindings of one of several candidates.
 package confidence
 
-import "github.com/satyendrakumarsingh/graphlume/pkg/model"
+import "github.com/sutrakam/graphlume/pkg/model"
 
 type entry struct{ name string }
 

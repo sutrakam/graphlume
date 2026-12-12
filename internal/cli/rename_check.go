@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/edit"
 )
 
 // renameBuildCheck is the check CommitChecked runs after the renamed files

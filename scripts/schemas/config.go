@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // writeConfigSchema regenerates docs/reference/graphlume.schema.json from the

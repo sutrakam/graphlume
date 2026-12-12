@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/archive"
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/archive"
+	"github.com/sutrakam/graphlume/internal/errs"
 )
 
 // ReleaseArchive is how a standalone release packs its binary.

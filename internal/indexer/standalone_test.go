@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 const raExe = "#!/bin/sh\necho rust-analyzer\n"

@@ -8,7 +8,7 @@ import (
 	"fmt"
 
 	"github.com/klauspost/compress/zstd"
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/search"
 	"modernc.org/sqlite"
 )
 

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/multirepo"
 )
 
 // searchHub registers n indexed, attached projects p0…p(n-1) whose search

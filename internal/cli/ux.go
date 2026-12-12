@@ -972,7 +972,7 @@ func (u *UI) NextSteps(project string) {
 			_, _ = fmt.Fprintf(u.w, "    %s%s\n", alignText(u.CommandChip(st.cmd), 34), st.what)
 		}
 	}
-	_, _ = fmt.Fprintf(u.w, "\n  Issues and questions: %s\n\n", u.Dim("https://github.com/satyendrakumarsingh/graphlume/issues"))
+	_, _ = fmt.Fprintf(u.w, "\n  Issues and questions: %s\n\n", u.Dim("https://github.com/sutrakam/graphlume/issues"))
 }
 
 // warnLine prints a warning on w. At a colour terminal it carries the same

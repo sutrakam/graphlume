@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/baseline"
-	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/baseline"
+	"github.com/sutrakam/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/pipeline"
 )
 
 // baselineFlags are doctor's measurement flags.

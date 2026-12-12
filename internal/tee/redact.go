@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compress"
+	"github.com/sutrakam/graphlume/internal/compress"
 )
 
 // redactChunk is how much output is redacted at a time. A chunk ends at a

@@ -4,8 +4,8 @@ import (
 	stdctx "context"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/licenses"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/analyze/licenses"
+	"github.com/sutrakam/graphlume/internal/registry"
 
 	"github.com/spf13/cobra"
 )

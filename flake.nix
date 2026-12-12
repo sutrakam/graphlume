@@ -5,7 +5,7 @@
   #
   #   nix run github:sutrakam/graphlume -- version
   #   nix profile install github:sutrakam/graphlume
-  description = "GraphLume: deterministic code intelligence and change safety for AI coding agents";
+  description = "Compiler-proven code intelligence for AI coding agents";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -32,7 +32,7 @@
               runHook postInstall
             '';
             meta = {
-              description = "Deterministic code intelligence and change safety for AI coding agents";
+              description = "Compiler-proven code intelligence for AI coding agents";
               homepage = "https://github.com/sutrakam/graphlume";
               license = pkgs.lib.licenses.asl20;
               mainProgram = "graphlume";

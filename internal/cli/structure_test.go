@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 
 	"github.com/spf13/cobra"
 )

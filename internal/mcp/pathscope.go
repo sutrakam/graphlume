@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/redirect"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
-	"github.com/satyendrakumarsingh/graphlume/internal/globmatch"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/capability/redirect"
+	"github.com/sutrakam/graphlume/internal/capability/tests"
+	"github.com/sutrakam/graphlume/internal/capability/tracelookup"
+	"github.com/sutrakam/graphlume/internal/globmatch"
 )
 
 // A shared server's token can be narrowed to some paths of a repository

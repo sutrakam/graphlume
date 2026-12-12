@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // serveIndexer is the index runner behind the front door's 'index' and

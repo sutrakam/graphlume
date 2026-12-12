@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	devctx "github.com/sutrakam/graphlume/internal/context"
 )
 
 // The query fixture's svc/repo.go holds Repo and Save and not the word

@@ -1,7 +1,7 @@
 package mcp
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 	"strings"
 	"testing"
 )

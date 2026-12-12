@@ -21,8 +21,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/portal"
-	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
+	"github.com/sutrakam/graphlume/internal/portal"
+	"github.com/sutrakam/graphlume/internal/uihub"
 )
 
 // viewCookie names the session cookie the one-time token is traded for.

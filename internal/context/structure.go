@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/search"
 )
 
 // The structural facts the fusion sites hand search.StructuralMultiplier.

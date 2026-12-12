@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
+	"github.com/sutrakam/graphlume/internal/procreg"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/uihub"
 )
 
 // A repository the registry does not have yet, whose directory name another

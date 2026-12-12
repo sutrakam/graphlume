@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/hookrouter"
 )
 
 // TestDecideMatchesTheCommandHook: the resident decision and the command

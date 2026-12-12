@@ -7,7 +7,7 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 type registry struct{ db *store.DB }

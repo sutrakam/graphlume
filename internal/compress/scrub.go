@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 const (

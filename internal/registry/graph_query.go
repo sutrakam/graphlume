@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // GraphQueryResult holds the tabular output of a read-only declarative query.

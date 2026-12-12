@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/edit"
 )
 
 // The apply half of rename. A preview that may be applied carries a plan_token:

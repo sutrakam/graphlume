@@ -12,8 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/cacheobs"
-	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
+	"github.com/sutrakam/graphlume/internal/cacheobs"
+	"github.com/sutrakam/graphlume/internal/claudeconfig"
 )
 
 // statuslineReadLimit is how long the status line waits for Claude Code's

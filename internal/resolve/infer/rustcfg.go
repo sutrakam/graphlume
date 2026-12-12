@@ -1,6 +1,6 @@
 package infer
 
-import "github.com/satyendrakumarsingh/graphlume/pkg/model"
+import "github.com/sutrakam/graphlume/pkg/model"
 
 // # Rust: alternatives the source leaves to something else
 //

@@ -3,7 +3,7 @@ package watch
 import (
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/power"
+	"github.com/sutrakam/graphlume/internal/power"
 )
 
 // DefaultMaxDefer is the longest a background refresh waits for the machine

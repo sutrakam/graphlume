@@ -47,7 +47,7 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    pkg=github.com/satyendrakumarsingh/graphlume/internal/cli && \
+    pkg=github.com/sutrakam/graphlume/internal/cli && \
     CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -tags "${GO_TAGS}" -trimpath \
       -ldflags "-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${COMMIT} -X ${pkg}.BuildTime=${BUILD_TIME}" \
       -o /out/graphlume ./cmd/graphlume

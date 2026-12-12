@@ -1,6 +1,6 @@
 package infer
 
-import "github.com/satyendrakumarsingh/graphlume/pkg/model"
+import "github.com/sutrakam/graphlume/pkg/model"
 
 // EdgeKindFor is the edge kind resolution gives a reference of this kind; the
 // incremental selection uses it to know which references are supertypes.

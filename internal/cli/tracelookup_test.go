@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/stacktrace"
+	"github.com/sutrakam/graphlume/internal/stacktrace"
 )
 
 // billing/charge.go in writeHookProject holds ChargeCard at lines 4-6.

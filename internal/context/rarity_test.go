@@ -3,7 +3,7 @@ package context
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // spread returns a term's matches: one file per id in [from, from+n), each at

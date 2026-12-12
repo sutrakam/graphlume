@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
+	"github.com/sutrakam/graphlume/internal/capability/missed"
 )
 
 func TestMissedRejectsUnknownKind(t *testing.T) {

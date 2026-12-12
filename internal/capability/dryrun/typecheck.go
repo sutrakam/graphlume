@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
+	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
 )
 
 // typeCheckTimeout bounds one of the two checks a Go patch costs. It is a

@@ -33,9 +33,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/trace"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/trace"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // MatchKind records how a span was tied to code, so a reader can weigh it.

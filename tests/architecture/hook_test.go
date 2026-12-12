@@ -11,7 +11,7 @@ import (
 // `hook wrap` was given. It runs before every tool call of a session, so a
 // dependency picked up by accident would be one nobody sees.
 func TestTheHookStaysLocal(t *testing.T) {
-	const base = "github.com/satyendrakumarsingh/graphlume/internal/"
+	const base = "github.com/sutrakam/graphlume/internal/"
 	for _, pkg := range []string{"hookrouter", "hookledger", "hookindex", "compress", "tee", "discover"} {
 		out, err := exec.Command("go", "list", "-deps", base+pkg).Output()
 		if err != nil {

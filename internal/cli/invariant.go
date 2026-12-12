@@ -5,8 +5,8 @@ import (
 	"os/user"
 	"strings"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/registry"
 
 	"github.com/spf13/cobra"
 )

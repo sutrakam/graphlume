@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // ---------------------------------------------------------------- scopes

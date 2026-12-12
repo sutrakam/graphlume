@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/answercache"
+	"github.com/sutrakam/graphlume/internal/answercache"
 )
 
 // revision answers GET /p/<id>/api/v1/revision: the state token the project's

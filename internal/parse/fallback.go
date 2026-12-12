@@ -8,7 +8,7 @@ import (
 
 	ts "github.com/odvcencio/gotreesitter"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // A fallback for definitions the grammar lost: line shape, inside ERROR spans.

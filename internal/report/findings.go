@@ -3,8 +3,8 @@ package report
 import (
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/missed"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/capability/missed"
 )
 
 // FromBlindspots converts `graphlume blindspots` results.

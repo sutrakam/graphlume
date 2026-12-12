@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
+	"github.com/sutrakam/graphlume/internal/langdetect"
 )
 
 // parseAsIndexed parses a file the way the pipeline does: the language comes

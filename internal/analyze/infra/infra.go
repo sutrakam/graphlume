@@ -71,7 +71,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Format names the manifest family a file belongs to.

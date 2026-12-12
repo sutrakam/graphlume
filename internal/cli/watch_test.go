@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // lockedBuffer is a bytes.Buffer a command can write while a test reads it.

@@ -9,8 +9,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // GitLabTokenEnv names the variable holding a GitLab token (a personal,

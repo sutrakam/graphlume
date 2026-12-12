@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/gitexec"
 )
 
 // Keeping the index current is a scheduling problem, and there are exactly two

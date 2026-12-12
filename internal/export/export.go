@@ -24,7 +24,7 @@ import (
 	"io"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
 )
 
 // Format names one output encoding.

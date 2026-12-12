@@ -58,7 +58,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/notebook"
+	"github.com/sutrakam/graphlume/internal/notebook"
 
 	ts "github.com/odvcencio/gotreesitter"
 )

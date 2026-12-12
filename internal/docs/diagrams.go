@@ -3,7 +3,7 @@ package docs
 import (
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // ComponentDiagram is the declared component model and the dependencies the

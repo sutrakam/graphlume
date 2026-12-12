@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Binding staged table accesses to table symbols.
