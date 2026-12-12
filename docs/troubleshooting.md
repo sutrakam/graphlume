@@ -196,8 +196,8 @@ is run from a terminal or with `--http`.
 
 A `serve` that an MCP client launched (its standard input is a pipe) does not
 exit: the client could only show that as "server disconnected". It starts,
-lists its tools, and answers every call with "GraphLume is running, but this
-project has no index yet", the directory, and the three commands to run there.
+lists its tools, and answers every call with "UNKNOWN — GraphLume is running,
+but this project has no index yet", the directory, and the three commands to run there.
 The answer's `index_status` is `absent`, the server's instructions say so at
 connect time, and the same line is written to its log. Once the index exists
 the running server answers from it; there is nothing to restart. It never

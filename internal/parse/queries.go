@@ -152,10 +152,13 @@ var supplements = map[string]string{
     value: [(arrow_function) (function_expression)])) @definition.function
 `,
 
-	// javascript has its own supplement entry. The two patterns
+	// javascript has its own supplement entry. The binding patterns
 	// are identical to typescript/tsx because the JS, TS and TSX grammars
 	// share these node types for variable declarations and function values.
+	// The inferred query has no generator declaration, so `function* ids()`
+	// and `async function* pages()` were lost (audit 6.1 check 6).
 	"javascript": `
+(generator_function_declaration name: (identifier) @name) @definition.function
 (lexical_declaration
   (variable_declarator
     name: (identifier) @name
@@ -197,6 +200,7 @@ var supplements = map[string]string{
 
 	"rust": `
 (struct_item name: (type_identifier) @name) @definition.class
+(union_item name: (type_identifier) @name) @definition.class
 (enum_item name: (type_identifier) @name) @definition.enum
 (trait_item name: (type_identifier) @name) @definition.interface
 (const_item name: (identifier) @name) @definition.constant

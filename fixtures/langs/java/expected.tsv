@@ -14,3 +14,6 @@ Sample.java	28	method	visit
 Sample.java	31	class	Mode
 Sample.java	36	class	Point
 Sample.java	39	interface	Marker
+Uses.java	3	class	Uses
+Uses.java	4	method	size
+Uses.java	8	method	count

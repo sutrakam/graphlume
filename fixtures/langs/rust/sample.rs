@@ -48,3 +48,9 @@ fn main() {
     let m = HashMap::new();
     thread_local! { static TL: u32 = 1; }
 }
+
+#[repr(C)]
+pub union Word {
+    bits: u32,
+    value: f32,
+}

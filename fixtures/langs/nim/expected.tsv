@@ -61,3 +61,5 @@ procs.nim	61	function	helper
 procs.nim	68	function	jsOnly
 procs.nim	70	function	nativeOnly
 procs.nim	72	function	useThem
+uses.nim	3	function	shout
+uses.nim	6	function	greet

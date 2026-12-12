@@ -1,0 +1,6 @@
+# CUDA: the C++ rules (fixtures/langs/cpp): structs with a body (class) and functions, including __device__ and __global__
+# kernels (function). Not definitions: a field, a parameter, a local, a kernel launch.
+kernels.cu	4	class	Vec3
+kernels.cu	8	function	dot
+kernels.cu	12	function	lengths
+kernels.cu	19	function	launch

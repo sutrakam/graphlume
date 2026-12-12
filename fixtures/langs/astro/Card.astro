@@ -1,0 +1,21 @@
+---
+import Badge from './Badge.astro';
+import { formatPrice } from '../lib/format';
+
+interface Props {
+  title: string;
+  price: number;
+}
+
+const { title, price } = Astro.props;
+
+function label(value: number): string {
+  return formatPrice(value);
+}
+
+const shown = label(price);
+---
+<article>
+  <h2>{title}</h2>
+  <Badge text={shown} />
+</article>

@@ -28,3 +28,5 @@ sample.rb	54	method	+
 sample.rb	55	method	ready?
 sample.rb	56	method	save!
 sample.rb	57	method	flag=
+uses.rb	3	method	encode
+uses.rb	7	method	emit

@@ -184,7 +184,7 @@ func TestSymbolExactNotFuzzy(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("symbol miss: exit %d, want 1\n%s", code, out)
 	}
-	if !strings.Contains(out, "No definition named") {
+	if !strings.Contains(out, "Found no definition named") {
 		t.Errorf("prefix matched a symbol; lookup must be exact:\n%s", out)
 	}
 	if !strings.Contains(out, "graphlume search") {
