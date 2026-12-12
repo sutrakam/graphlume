@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Summarise one `claude -p --output-format stream-json --verbose` transcript.
 
+"errored" is true when the transcript has no result event (the run crashed,
+was killed, or wrote nothing): a harness failure, not an outcome. A run that
+reaches the turn limit has a result event and is not errored.
+
 Reads the JSON lines on stdin (or a path) and prints one JSON object: turns,
 tokens split four ways, cost, Read calls and bytes, writes made without a full
 Read of the file first (blind_writes), interlock denials, the final answer,
@@ -28,7 +32,7 @@ def summarize(lines):
         "turns": 0, "input_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0,
         "output_tokens": 0, "total_tokens": 0, "cost_usd": 0.0, "read_calls": 0, "read_bytes": 0,
         "blind_writes": 0, "interlock_fires": 0, "graphlume_calls": 0, "residual_context_tokens": 0,
-        "is_error": True, "result": "", "model": "", "claude_code_version": "",
+        "is_error": True, "errored": True, "result": "", "model": "", "claude_code_version": "",
     }
     tool_uses = {}
     full_reads = set()
@@ -82,6 +86,7 @@ def summarize(lines):
             s["cache_creation_tokens"] = u.get("cache_creation_input_tokens", 0)
             s["output_tokens"] = u.get("output_tokens", 0)
             s["is_error"] = bool(ev.get("is_error", False))
+            s["errored"] = False
             s["result"] = ev.get("result", "") or ""
     s["total_tokens"] = s["input_tokens"] + s["cache_read_tokens"] + s["cache_creation_tokens"] + s["output_tokens"]
     return s
