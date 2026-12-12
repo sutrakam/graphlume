@@ -5,31 +5,6 @@ All notable changes to GraphLume are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-
-- `verify --evidence <file>` and `pr-impact --evidence <file>` write the edges
-  an answer relied on, for a compliance record: each edge's tier, both ends and
-  its call site as `file:line`, the commit the index was built from, and the
-  proof behind it (compiler or resolver, with the indexer or rule). The file is
-  versioned (`"schema": "graphlume.evidence/v1"`, schema in
-  `docs/reference/schemas/evidence.schema.json`), sorted, byte-identical across
-  runs and holds repository-relative paths only. Standard output and exit codes
-  do not change. The Action's `upload-evidence` input (off by default) writes
-  both files on pull requests, uploads them as `graphlume-evidence-<sha>` and
-  links them in the report. Evidence files also list the `changed` symbols.
-- `graphlume overlap <this-evidence> [label=]<other-evidence>...` names the
-  other pull requests that change the same symbols as this one, or their
-  direct callers and callees (exact and high edges only), from evidence files
-  alone; `--json` prints `overlaps[]` (`other`, `kind`, `ours`, `theirs`,
-  `confidence`) and `skipped[]` with reasons. `report pr --overlap` adds a
-  short "Overlapping pull requests" section to the comment. The Action's
-  `cross-pr` input (off by default; needs `actions: read`) uploads each pull
-  request's evidence and compares it with what the newest 20 other open pull
-  requests uploaded, within 2 minutes, read-only; a failure skips the note and
-  never fails the job.
-
 ## [1.1.0] - 2026-12-07
 
 Everything since 1.0.0, in one release. GraphLume 1.1.0 follows requests
@@ -133,6 +108,28 @@ default* below.
 - The guided lookup traces Python, Lua, Dart and Zig imports, named and renamed, by each language's own module rules; every Python import (`from pkg.mod import x`, `from .mod import x`) had reported no target.
 - Every `exact` edge the indexer fixtures produce is checked against the compiler's own facts by a provenance test (`GRAPHLUME_PROVENANCE_TESTS=1` adds a generated corpus and the repositories in `GRAPHLUME_PROVENANCE_REPOS`). Static rules keep server binds naming their host, MCP tools registering only through the scope gate, child `PATH`s free of unvouched directories, repository reads bounded and `exact` written only where a line-level match is held.
 - `resolve` gives the same answer on every run, and an incremental index the same answer as a full one: files are stored in path order, and a choice between same-named definitions goes by file path and position, never by internal id.
+
+### Evidence files and overlapping pull requests
+- `verify --evidence <file>` and `pr-impact --evidence <file>` write the edges
+  an answer relied on, for a compliance record: each edge's tier, both ends and
+  its call site as `file:line`, the commit the index was built from, and the
+  proof behind it (compiler or resolver, with the indexer or rule). The file is
+  versioned (`"schema": "graphlume.evidence/v1"`, schema in
+  `docs/reference/schemas/evidence.schema.json`), sorted, byte-identical across
+  runs and holds repository-relative paths only. Standard output and exit codes
+  do not change. The Action's `upload-evidence` input (off by default) writes
+  both files on pull requests, uploads them as `graphlume-evidence-<sha>` and
+  links them in the report. Evidence files also list the `changed` symbols.
+- `graphlume overlap <this-evidence> [label=]<other-evidence>...` names the
+  other pull requests that change the same symbols as this one, or their
+  direct callers and callees (exact and high edges only), from evidence files
+  alone; `--json` prints `overlaps[]` (`other`, `kind`, `ours`, `theirs`,
+  `confidence`) and `skipped[]` with reasons. `report pr --overlap` adds a
+  short "Overlapping pull requests" section to the comment. The Action's
+  `cross-pr` input (off by default; needs `actions: read`) uploads each pull
+  request's evidence and compares it with what the newest 20 other open pull
+  requests uploaded, within 2 minutes, read-only; a failure skips the note and
+  never fails the job.
 
 ### Edge cases fixed
 - `serve`'s in-memory graph returns roots with no edges, validates a query as the database path does, applies hub limits under the query's own filters, and reloads after `scip import` and `scip pull`. A path search that reaches its 100,000-node cap says so instead of reporting no route.
