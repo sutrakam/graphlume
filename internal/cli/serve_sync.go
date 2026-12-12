@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -111,13 +112,25 @@ func (s *repoServer) syncRepo(ctx context.Context, id string) error {
 }
 
 // fetchFastForward fetches root's remotes and moves the checked-out branch
-// to its upstream when that is a fast-forward. A repository with no remote
-// or no upstream is left as it is; one whose branch has diverged is an error
-// (the server's clone is never merged or reset).
+// to its upstream when that is a fast-forward. A folder in no repository, or a
+// repository with no remote or no upstream, is left as it is; one whose branch
+// has diverged is an error (the server's clone is never merged or reset), and
+// so is a `git remote` that fails: a sync that could not even list the
+// remotes did not find nothing to fetch.
 func fetchFastForward(ctx context.Context, root string) error {
+	if outsideAnyRepository(root) {
+		return nil
+	}
 	out, err := gitexec.Command(ctx, root, "remote").Output()
-	if err != nil || strings.TrimSpace(string(out)) == "" {
-		return nil //nolint:nilerr // not a repository, or nothing to fetch from
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+			return fmt.Errorf("git remote: %w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
+		}
+		return fmt.Errorf("git remote: %w", err)
+	}
+	if strings.TrimSpace(string(out)) == "" {
+		return nil // no remote configured: nothing to fetch from
 	}
 	if out, err := gitStep(ctx, root, "fetch", "--quiet", "--prune"); err != nil {
 		return fmt.Errorf("git fetch: %w: %s", err, out)

@@ -35,7 +35,7 @@ func runIndexChild(ctx stdctx.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("find the graphlume binary: %w", err)
 	}
-	c := exec.CommandContext(ctx, exe, "index", "--quiet", "--project", root) //nolint:gosec // G204: this binary, re-run with fixed arguments
+	c := exec.CommandContext(ctx, exe, "index", "--quiet", "--project", root) //nolint:gosec // G204: this binary; root is only ever the value of --project, which pflag takes whole even when it starts with '-'
 	c.Dir = root
 	c.Stdin = nil
 	out, err := c.CombinedOutput()

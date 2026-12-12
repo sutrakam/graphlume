@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/packaging"
 )
 
@@ -35,15 +36,23 @@ func installSkills(root string, dryRun bool) ([]string, error) {
 			if dir, file := path.Split(rel); dir != "" {
 				rel = "graphlume-" + strings.TrimSuffix(dir, "/") + "/" + file
 			}
-			dst := filepath.Join(root, filepath.FromSlash(tg.to), filepath.FromSlash(rel))
+			inProject := path.Join(tg.to, rel)
+			dst := filepath.Join(root, filepath.FromSlash(inProject))
 			data, err := fs.ReadFile(packaging.Skills, p)
 			if err != nil {
 				return err
 			}
-			if cur, err := os.ReadFile(dst); err == nil && string(cur) == string(data) { //nolint:gosec // G304: a fixed name under the project
+			// .claude/, .cursor/ and .factory/ are often committed, so a
+			// link among them is repository content: never read or write
+			// through one that leads out of the project.
+			if _, err := security.ValidatePath(root, inProject); err != nil {
+				return fmt.Errorf("refusing to install a skill at %s: %w", inProject, err)
+			}
+			cur, _, err := security.ReadFileContained(root, inProject, security.WithMaxBytes(int64(len(data))))
+			if err == nil && string(cur) == string(data) {
 				return nil
 			}
-			did = append(did, filepath.ToSlash(filepath.Join(tg.to, rel)))
+			did = append(did, inProject)
 			if dryRun {
 				return nil
 			}

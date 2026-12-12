@@ -216,7 +216,7 @@ func spawnEmbedder(root, indexDir string) error {
 		return err
 	}
 	defer func() { _ = logf.Close() }()
-	c := exec.Command(exe, "semantic", "embed", "--detached", "--project", root) //nolint:gosec // G204: this binary, re-run with fixed arguments
+	c := exec.Command(exe, "semantic", "embed", "--detached", "--project", root) //nolint:gosec // G204: this binary; root is only ever the value of --project, which pflag takes whole even when it starts with '-'
 	c.Dir = root
 	c.Stdin = nil
 	c.Stdout, c.Stderr = logf, logf

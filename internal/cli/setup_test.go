@@ -197,3 +197,28 @@ func TestSetupSkillsOptIn(t *testing.T) {
 		t.Errorf("dry run wrote skills")
 	}
 }
+
+// A project whose .claude/skills is a link to a folder outside it (content a
+// repository can carry) had the skill files read and written through the
+// link: outside any git repository nothing refused the write, so setup
+// --skills put files wherever the link led.
+func TestInstallSkillsRefusesALinkLeadingOutOfTheProject(t *testing.T) {
+	parallelTest(t)
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, ".claude", "skills")); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if _, err := installSkills(root, false); err == nil {
+		t.Error("installSkills followed a link out of the project without an error")
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("files were written outside the project, through the link: %v", entries)
+	}
+}

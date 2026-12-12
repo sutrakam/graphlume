@@ -135,3 +135,27 @@ func TestDocsCheckNeverWrites(t *testing.T) {
 		}
 	}
 }
+
+// docs check reads documents the index listed; one swapped since for a link
+// leading out of the repository was opened by a name checked a moment before
+// (docs_check_unix_test.go has the FIFO).
+func TestReadDocHeadStaysInside(t *testing.T) {
+	parallelTest(t)
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.md"), []byte("hello world"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readDocHead(root, "a.md", 5)
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("readDocHead = %q, %v; want the first five bytes", got, err)
+	}
+	secret := filepath.Join(outside, "secret.md")
+	if err := os.WriteFile(secret, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(root, "link.md")); err == nil {
+		if got, err := readDocHead(root, "link.md", 100); err == nil {
+			t.Errorf("a link leading out of the repository was read: %q", got)
+		}
+	}
+}

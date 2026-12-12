@@ -175,3 +175,20 @@ func TestFetchFastForward(t *testing.T) {
 		t.Fatalf("fetch past its deadline: %v; want a timed-out error", err)
 	}
 }
+
+// A repository where `git remote` itself fails (here a config git cannot
+// read) used to count as one with nothing to fetch: the sync reported
+// success and the clone silently stopped following its upstream.
+func TestFetchFastForwardReportsAGitFailure(t *testing.T) {
+	ctx := context.Background()
+	git := syncTestGit(t)
+	repo := t.TempDir()
+	git(repo, "init", "--quiet")
+	if err := os.WriteFile(repo+"/.git/config", []byte("[core\n\tbroken = = =\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := fetchFastForward(ctx, repo)
+	if err == nil || !strings.Contains(err.Error(), "git remote") {
+		t.Fatalf("fetchFastForward = %v; want the git remote failure reported", err)
+	}
+}
