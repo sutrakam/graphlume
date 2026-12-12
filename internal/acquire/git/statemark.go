@@ -30,7 +30,7 @@ func StateMark(ctx context.Context, dir string) (string, error) {
 		return "", nil
 	}
 	idx := "-"
-	if fi, err := os.Stat(filepath.Join(gitDir, "index")); err == nil { //nolint:gosec // the work tree's own git directory
+	if fi, err := os.Stat(filepath.Join(gitDir, "index")); err == nil { //nolint:gosec // G703: the index file of the git directory this checkout resolves to; only stat'ed
 		idx = fmt.Sprintf("%d:%d", fi.Size(), fi.ModTime().UnixNano())
 	}
 	return head + "/" + idx, nil

@@ -65,7 +65,7 @@ func main() {
 }
 
 func run(bin, project, tfile string, minWins int) error {
-	raw, err := os.ReadFile(tfile) //nolint:gosec // a path the operator names
+	raw, err := os.ReadFile(tfile) //nolint:gosec // G304: the task file the operator names with -tasks
 	if err != nil {
 		return err
 	}
@@ -74,7 +74,7 @@ func run(bin, project, tfile string, minWins int) error {
 		return fmt.Errorf("%s: %w", tfile, err)
 	}
 	ctx := context.Background()
-	cmd := exec.Command(bin, "--project", project, "serve", "--profile", "frontdoor") //nolint:gosec
+	cmd := exec.Command(bin, "--project", project, "serve", "--profile", "frontdoor") //nolint:gosec // G204: the binary the operator names with -bin; the arguments are fixed
 	cmd.Env = append(os.Environ(), "GRAPHLUME_AUDIT_LOG=")
 	sess, err := sdk.NewClient(&sdk.Implementation{Name: "agent-tokens", Version: "1"}, nil).
 		Connect(ctx, &sdk.CommandTransport{Command: cmd}, nil)
@@ -83,7 +83,7 @@ func run(bin, project, tfile string, minWins int) error {
 	}
 	defer func() { _ = sess.Close() }()
 
-	ver, _ := exec.Command(bin, "--version").Output() //nolint:gosec
+	ver, _ := exec.Command(bin, "--version").Output() //nolint:gosec // G204: the binary the operator names with -bin
 	head, _ := git(project, "rev-parse", "--short", "HEAD")
 	rep := Report{Build: strings.TrimSpace(string(ver)), Head: strings.TrimSpace(head), Budget: tf.Budget, Tasks: len(tf.Tasks)}
 	var rs []Result
@@ -136,7 +136,7 @@ func baseline(project string, t task) (int, error) {
 		}
 		for _, f := range strings.Fields(names) {
 			if strings.HasSuffix(f, ".go") && !strings.HasSuffix(f, "_test.go") {
-				if b, err := os.ReadFile(filepath.Join(project, f)); err == nil { //nolint:gosec
+				if b, err := os.ReadFile(filepath.Join(project, f)); err == nil { //nolint:gosec // G304: a file git diff lists in the checkout the operator names
 					n += len(b)
 				}
 			}
@@ -146,7 +146,7 @@ func baseline(project string, t task) (int, error) {
 	out, _ := git(project, "grep", "-n", "-E", t.Grep) // exit 1 means no match
 	n += len(out)
 	for _, f := range t.Read {
-		b, err := os.ReadFile(filepath.Join(project, f)) //nolint:gosec
+		b, err := os.ReadFile(filepath.Join(project, f)) //nolint:gosec // G304: a file the committed task set names, in the checkout the operator names
 		if err != nil {
 			return 0, err
 		}
@@ -156,7 +156,7 @@ func baseline(project string, t task) (int, error) {
 }
 
 func git(project string, args ...string) (string, error) {
-	out, err := exec.Command("git", append([]string{"-C", project}, args...)...).Output() //nolint:gosec
+	out, err := exec.Command("git", append([]string{"-C", project}, args...)...).Output() //nolint:gosec // G204: git with arguments from this tool and its committed task set
 	return string(out), err
 }
 

@@ -1,7 +1,9 @@
 package pipeline
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
 )
@@ -26,4 +28,22 @@ func PulledCacheDir(root string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "pulled"), nil
+}
+
+// sidecarFiles lists, sorted, the *.key sidecars in dir. The directory is
+// listed, not globbed: it is a path, and brackets or a star in the cache base
+// or SCIPCacheEnv must not read as a pattern. A directory that cannot be read
+// holds no sidecar.
+func sidecarFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".key") {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
 }

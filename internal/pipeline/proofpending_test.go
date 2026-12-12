@@ -73,3 +73,24 @@ func TestProofPendingCachesSidecars(t *testing.T) {
 		t.Fatalf("rewritten sidecar not read again: %v, %v", got, err)
 	}
 }
+
+// TestProofPendingCacheDirWithGlobCharacters: the cache directory is a path,
+// not a pattern, so brackets in it (from the cache base or the override) do
+// not hide its sidecars.
+func TestProofPendingCacheDirWithGlobCharacters(t *testing.T) {
+	ctx := context.Background()
+	root, reg, runID, _ := repoWith(t, map[string]string{"a.ts": "function hello() {\n}\n"})
+	for _, name := range []string{"cache [1]", "cache [x"} {
+		dir := filepath.Join(t.TempDir(), name)
+		t.Setenv(proofcache.Env, dir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		keyPath := filepath.Join(dir, slugOf(indexer.Project{Language: "typescript", Dir: "."})+".key")
+		writeSidecarFile(t, keyPath, cacheSidecar{Key: "k", Language: "typescript", Dir: ".", Files: map[string]string{"a.ts": "v0"}})
+		got, err := ProofPending(ctx, reg, runID, root, []string{"a.ts"})
+		if err != nil || !slices.Equal(got, []string{"a.ts"}) {
+			t.Fatalf("%q: outdated proof not marked: %v, %v", name, got, err)
+		}
+	}
+}

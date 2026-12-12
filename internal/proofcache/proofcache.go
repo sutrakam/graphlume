@@ -123,9 +123,20 @@ func Pending(ctx context.Context, reg *registry.Registry, runID int64, root stri
 	if err != nil {
 		return nil, nil //nolint:nilerr // no index directory: no cached proof can be pending
 	}
-	sidecars, err := filepath.Glob(filepath.Join(dir, "*.key"))
-	if err != nil || len(sidecars) == 0 {
-		return nil, nil //nolint:nilerr // no sidecar (or a bad pattern): nothing is pending
+	// The directory is listed, not globbed: it is a path, and brackets or a
+	// star in the cache base or the override must not read as a pattern.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil //nolint:nilerr // no cache directory yet (or none readable): no cached proof can be pending
+	}
+	var sidecars []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".key") {
+			sidecars = append(sidecars, filepath.Join(dir, e.Name()))
+		}
+	}
+	if len(sidecars) == 0 {
+		return nil, nil
 	}
 	stamps, err := reg.FileStampsAmong(ctx, runID, paths)
 	if err != nil {

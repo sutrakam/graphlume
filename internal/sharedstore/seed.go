@@ -110,7 +110,7 @@ func (s *Store) seedFrom(ctx context.Context, src, dst string) (err error) {
 
 // copyFile copies src to a new file dst, mode 0600.
 func copyFile(src, dst string) error {
-	in, err := os.Open(src) //nolint:gosec // G304: a committed index in this user's own store
+	in, err := os.Open(src) //nolint:gosec // G304: seedFrom admitted only a regular file owned by this user, and the copy's stamp is checked after
 	if err != nil {
 		return err
 	}

@@ -440,7 +440,7 @@ func (c *answerCache) answer(ctx context.Context, rev string, call warmCall, hos
 		// the answer the others are waiting for. fill bounds itself with
 		// computeTimeout.
 		c.bg.Add(1)
-		go func() { //nolint:gosec // G118: see above
+		go func() { //nolint:gosec // G118: the flight is shared by every waiter, so it must not die with the first request's context; fill bounds itself with computeTimeout
 			defer c.bg.Done()
 			c.fill(rev, key, call, host, f)
 		}()
