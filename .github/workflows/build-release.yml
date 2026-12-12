@@ -29,14 +29,14 @@ jobs:
       attestations: write # store the build-provenance attestation
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       # No build cache: a cache that can change what is built is outside what
       # SLSA Build L3 lets a build depend on.
       - name: Setup Go Environment
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "${{ env.GO_VERSION }}"
           cache: false
@@ -91,7 +91,7 @@ jobs:
         run: scripts/release/build-model.sh
 
       - name: Set up QEMU (arm64 manylinux image)
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
         with:
           platforms: arm64
 
@@ -222,7 +222,7 @@ jobs:
         run: ./scripts/release/verify-stamp.sh "$VERSION"
 
       - name: Attest Build Provenance (archives)
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             dist/*.tar.xz
@@ -231,7 +231,7 @@ jobs:
             dist/graphlume.exe
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: graphlume-release-${{ inputs.version }}
           path: |

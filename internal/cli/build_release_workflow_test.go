@@ -16,7 +16,7 @@ const buildWorkflow = ".github/workflows/build-release.yml"
 // permissions to read the code and attest, and the Go version release.yml uses.
 func TestBuildReleaseIsAReusableWorkflowWithoutCache(t *testing.T) {
 	parallelTest(t)
-	b := repoFile(t, buildWorkflow)
+	b := unpinActions(repoFile(t, buildWorkflow))
 	for _, want := range []string{
 		"workflow_call:",
 		"cache: false",
@@ -55,7 +55,7 @@ func TestBuildReleaseIsAReusableWorkflowWithoutCache(t *testing.T) {
 // for the publish job.
 func TestReleaseWorkflowCallsTheReusableBuild(t *testing.T) {
 	parallelTest(t)
-	wf := repoFile(t, ".github/workflows/release.yml")
+	wf := unpinActions(repoFile(t, ".github/workflows/release.yml"))
 	build := workflowJob(t, wf, "build")
 	for _, want := range []string{"uses: ./.github/workflows/build-release.yml", "version: ${{ needs.vars.outputs.version }}", "needs: [verify, vars]"} {
 		if !strings.Contains(build, want) {

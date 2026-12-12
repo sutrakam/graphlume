@@ -37,7 +37,7 @@ jobs:
       contents: read
       actions: read # read the CI runs for this commit
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The release publishes only a commit the CI workflow has already passed.
       # Running the whole suite again here repeated that work on a busier
       # runner, where a timing test could fail a release CI had cleared.
@@ -54,7 +54,7 @@ jobs:
             exit 1
           fi
           echo "CI passed on $sha ($runs run(s))."
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: gofmt and vet
         run: |
@@ -90,7 +90,7 @@ jobs:
       title: ${{ steps.vars.outputs.title }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -152,10 +152,10 @@ jobs:
       is_prerelease: ${{ needs.vars.outputs.is_prerelease }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: graphlume-release-${{ needs.vars.outputs.version }}
           path: dist
@@ -207,10 +207,10 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
@@ -226,7 +226,7 @@ jobs:
       - name: Setup Go Environment
         id: go
         if: ${{ !cancelled() && steps.check.outcome == 'success' }}
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "${{ env.GO_VERSION }}"
           cache: false
@@ -263,7 +263,7 @@ jobs:
 
       - name: Attest Build Provenance (SBOMs)
         if: ${{ !cancelled() && steps.sbom.outcome == 'success' && needs.publish.outputs.is_prerelease == 'false' }}
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: sbom/*.cdx.json
 
@@ -284,10 +284,10 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
@@ -308,7 +308,7 @@ jobs:
 
       - name: Attest Build Provenance (bundles)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: mcpb/*.mcpb
 
@@ -325,10 +325,10 @@ jobs:
       GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
@@ -384,10 +384,10 @@ jobs:
       GH_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
@@ -498,10 +498,10 @@ jobs:
       NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
@@ -554,10 +554,10 @@ jobs:
       TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
@@ -602,7 +602,7 @@ jobs:
       OVSX_PAT: ${{ secrets.OVSX_PAT }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Package the Extension
         shell: bash
@@ -641,15 +641,15 @@ jobs:
       NFPM_RPM_PASSPHRASE: ${{ secrets.RPM_GPG_PASSPHRASE }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "${{ env.GO_VERSION }}"
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
@@ -693,10 +693,10 @@ jobs:
       AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Release Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: graphlume-release-${{ needs.publish.outputs.version }}
           path: dist
@@ -760,7 +760,7 @@ jobs:
       MCP_PUBLISHER_VERSION: v1.8.16
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Fill server.json From the Release Checksums
         shell: bash
@@ -843,7 +843,7 @@ jobs:
       attestations: write # store the build-provenance attestation
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Resolve Image Tags
         id: meta
@@ -868,7 +868,7 @@ jobs:
       # the release archives do; build-model.sh rebuilds it from the pinned
       # upstream weights and checks it against the pin.
       - name: Setup Go Environment
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "${{ env.GO_VERSION }}"
           cache: false
@@ -960,7 +960,7 @@ jobs:
 
       - name: Attest Build Provenance (image)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -985,7 +985,7 @@ jobs:
       attestations: write # store the build-provenance attestation
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Resolve Image Tags
         id: meta
@@ -1010,7 +1010,7 @@ jobs:
       # the release archives do; build-model.sh rebuilds it from the pinned
       # upstream weights and checks it against the pin.
       - name: Setup Go Environment
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "${{ env.GO_VERSION }}"
           cache: false
@@ -1104,7 +1104,7 @@ jobs:
 
       - name: Attest Build Provenance (full image)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}

@@ -56,7 +56,7 @@ takes them (npm, VS Code, `.mcpb`). `code-search` is left out on purpose: the
 first design non-goal is that GraphLume is not a code-search engine.
 
 ```text
-code-intelligence, scip, mcp-server, mcp, model-context-protocol, claude-code, codex, cursor, coding-agents, ai-coding, knowledge-graph, code-graph, call-graph, impact-analysis, static-analysis, tree-sitter, context-engineering, local-first, developer-tools, antigravity
+code-intelligence, scip, mcp-server, mcp, model-context-protocol, claude-code, codex, cursor, coding-agents, ai-coding, knowledge-graph, code-graph, call-graph, impact-analysis, static-analysis, tree-sitter, context-engineering, local-first, developer-tools, gemini-cli-extension
 ```
 
 Category tags, for catalogs that take a category (Docker MCP `category`,
