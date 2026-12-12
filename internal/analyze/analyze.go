@@ -37,6 +37,8 @@ import (
 	"github.com/sutrakam/graphlume/internal/analyze/doclink"
 	"github.com/sutrakam/graphlume/internal/analyze/events"
 	"github.com/sutrakam/graphlume/internal/analyze/generated"
+	"github.com/sutrakam/graphlume/internal/analyze/openapi"
+	"github.com/sutrakam/graphlume/internal/arch/adr"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -186,6 +188,7 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	if doclink.IsDocFile(path) {
 		res.DocMentions = doclink.ExtractMentions(path, src)
 	}
+	res.Symbols = append(res.Symbols, specAndDecisionNodes(path, src, len(res.Symbols))...)
 
 	enclosing := newEnclosureIndex(path, symbols)
 
@@ -580,7 +583,8 @@ func dedupeSymbols(in []model.Symbol) []model.Symbol {
 // Analysis here needs TEXT, not a syntax tree. So the pipeline asks this before
 // giving up, and reads the file when the answer is yes.
 func Wants(path string) bool {
-	return cfg.IsConfigFile(path) || deps.IsManifest(path) || isRDescription(path) || doclink.IsDocFile(path)
+	return cfg.IsConfigFile(path) || deps.IsManifest(path) || isRDescription(path) || doclink.IsDocFile(path) ||
+		openapi.IsSpecFile(path) || adr.IsADRPath(path)
 }
 
 // AttributeCalls names the definition containing each outbound call from the

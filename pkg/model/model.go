@@ -105,6 +105,15 @@ const (
 	// searchable by name and is not a code definition: counts of
 	// definitions leave it out.
 	KindHeading EntityKind = "heading"
+	// KindOperation is an operation an OpenAPI or Swagger document declares
+	// (method, path and operationId). It is the contract, not the route:
+	// the route that serves it is an endpoint, and its handler is linked to
+	// it by a DOCUMENTS edge.
+	KindOperation EntityKind = "operation"
+	// KindDecision is an architecture decision record: one per ADR file,
+	// named by its title, with its status and date. DOCUMENTS edges lead
+	// from it to the code it names.
+	KindDecision EntityKind = "decision"
 )
 
 // EntityKinds lists every entity kind, in declaration order.
@@ -113,7 +122,7 @@ func EntityKinds() []EntityKind {
 		KindRepository, KindModule, KindDirectory, KindFile, KindPackage, KindClass,
 		KindInterface, KindFunction, KindMethod, KindField, KindConstant, KindVariable,
 		KindTypeAlias, KindEndpoint, KindTable, KindColumn, KindEvent, KindTest,
-		KindConfiguration, KindDependency, KindCommit, KindHeading,
+		KindConfiguration, KindDependency, KindCommit, KindHeading, KindOperation, KindDecision,
 	}
 }
 

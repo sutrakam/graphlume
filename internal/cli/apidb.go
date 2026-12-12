@@ -3,12 +3,14 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/specdrift"
 	"github.com/sutrakam/graphlume/internal/graph"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -46,9 +48,16 @@ mentioning "GET /users" out of the report. Django routes are reported at
 medium confidence: the include() mount prefix that precedes a urls.py's own
 paths is not visible from the file.
 
-NOT covered: OpenAPI documents, GraphQL schemas, gRPC service definitions and
-API-gateway configuration. A service defined entirely in those will report no
-endpoints, which is why the supported list is printed alongside the result.`,
+An OpenAPI or Swagger document (openapi.yaml/.yml/.json, swagger.*) is read
+as the contract: when the repository has one, an "OpenAPI drift" section lists
+the operations no route serves and the routes the spec does not declare. A
+route matches an operation by method and path, with parameters folded
+({id}, :id and <id> are one). With --json the same is under spec_drift.
+
+NOT covered: GraphQL schemas, gRPC service definitions and API-gateway
+configuration as route sources. A service defined entirely in those will
+report no endpoints, which is why the supported list is printed alongside the
+result.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -82,6 +91,11 @@ endpoints, which is why the supported list is printed alongside the result.`,
 			}
 			endpoints = live
 
+			drift, err := specdrift.Report(ctx, s.reg, s.runID, live)
+			if err != nil {
+				return err
+			}
+
 			if g.JSON {
 				rows, pg := pageRows(live, offset, limit)
 				fixtures, _ := pageRows(fromTests, 0, limit)
@@ -94,6 +108,7 @@ endpoints, which is why the supported list is printed alongside the result.`,
 					"test_fixture_routes":       fixtures,
 					"test_fixture_routes_total": len(fromTests),
 					"supported_frameworks":      api.SupportedFrameworks(),
+					"spec_drift":                specDriftJSON(drift, live),
 				})
 			}
 
@@ -112,9 +127,10 @@ endpoints, which is why the supported list is printed alongside the result.`,
 			if len(endpoints) == 0 {
 				fmt.Fprintln(out, "No HTTP endpoints found.")
 				fmt.Fprintf(out, "\nRoute discovery covers %s.\n", frameworkList())
-				fmt.Fprintln(out, "A service defined through OpenAPI, GraphQL, gRPC or gateway "+
+				fmt.Fprintln(out, "A service defined through GraphQL, gRPC or gateway "+
 					"configuration will report nothing here — that is a coverage limit, not a "+
 					"finding about your code.")
+				writeSpecDrift(out, drift, endpoints)
 				return nil
 			}
 
@@ -150,6 +166,7 @@ endpoints, which is why the supported list is printed alongside the result.`,
 					"the framework's syntax did not name the function, and guessing it would send "+
 					"you to the wrong place.\n", unhandled)
 			}
+			writeSpecDrift(out, drift, endpoints)
 			_ = showUnhandled
 			return nil
 		},
@@ -158,6 +175,61 @@ endpoints, which is why the supported list is printed alongside the result.`,
 	_ = cmd.Flags().MarkHidden("all")
 	addListPageFlags(cmd)
 	return cmd
+}
+
+// specDriftJSON is `api --json`'s spec_drift: where the OpenAPI specs and the
+// routes disagree. Null when the repository has no spec.
+func specDriftJSON(d specdrift.Drift, endpoints []registry.Endpoint) any {
+	if d.Operations == 0 {
+		return nil
+	}
+	type specOnly struct {
+		Operation   string `json:"operation"`
+		OperationID string `json:"operation_id,omitempty"`
+		Path        string `json:"path"`
+		Line        int    `json:"line"`
+	}
+	type undocumented struct {
+		Signature string `json:"signature"`
+		Path      string `json:"path"`
+		Line      int    `json:"line"`
+	}
+	so := make([]specOnly, 0, len(d.SpecOnly))
+	for _, op := range d.SpecOnly {
+		so = append(so, specOnly{op.Name, op.Signature, op.FilePath, op.StartLine})
+	}
+	un := []undocumented{}
+	listed := map[int64]bool{}
+	for _, e := range endpoints {
+		if d.Undocumented[e.SymbolID] && !listed[e.SymbolID] {
+			listed[e.SymbolID] = true
+			un = append(un, undocumented{e.Signature, e.FilePath, e.Line})
+		}
+	}
+	return map[string]any{"operations": d.Operations, "spec_only": so, "undocumented": un}
+}
+
+// writeSpecDrift prints where the OpenAPI specs and the routes disagree,
+// when the repository has a spec.
+func writeSpecDrift(out io.Writer, d specdrift.Drift, endpoints []registry.Endpoint) {
+	if d.Operations == 0 {
+		return
+	}
+	fmt.Fprintf(out, "\nOpenAPI drift (%d operation(s) in the spec; a route matches by method and path, "+
+		"parameters folded):\n", d.Operations)
+	for _, op := range d.SpecOnly {
+		fmt.Fprintf(out, "  no route serves: %s\t%s:%d\n", op.Name, op.FilePath, op.StartLine)
+	}
+	listed := map[int64]bool{}
+	for _, e := range endpoints {
+		if d.Undocumented[e.SymbolID] && !listed[e.SymbolID] {
+			listed[e.SymbolID] = true
+			fmt.Fprintf(out, "  not in the spec: %s\t%s:%d\n", e.Signature, e.FilePath, e.Line)
+		}
+	}
+	if len(d.SpecOnly) == 0 && len(listed) == 0 {
+		fmt.Fprintln(out, "  none: every operation has a route and every route an operation.")
+	}
 }
 
 func frameworkList() string {

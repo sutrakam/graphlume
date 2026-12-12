@@ -79,21 +79,105 @@ func (s *Server) markedItem(ctx context.Context, runID int64, sym registry.Symbo
 	return Item{Kind: "marked", Name: sym.Name, Path: sym.FilePath, Line: shown[0].Line, Why: why, Excerpt: b.String()}, true
 }
 
-// docNote returns documentation or ADR references that govern this symbol,
-// discovered by doclink analysis.
-func (s *Server) docNote(ctx context.Context, runID int64, sym registry.SymbolHit) string {
-	edges, err := s.deps.Registry.IncomingEdges(ctx, runID, sym.ID, 5, registry.EdgeFilter{Kinds: []string{string(model.EdgeDocuments), "documents"}})
-	if err != nil || len(edges) == 0 {
-		return ""
+// maxDocSources bounds the documents listed for one symbol.
+const maxDocSources = 5
+
+// docFloor is the confidence floor for the documents that name a symbol:
+// medium unless the caller asked for a floor of its own, so a mention of a
+// name several definitions share (a low link) is shown only when asked for.
+func docFloor(raw string, asked model.Confidence) model.Confidence {
+	if strings.TrimSpace(raw) == "" {
+		return model.ConfidenceMedium
 	}
-	var docs []string
-	for _, e := range edges {
-		docs = append(docs, fmt.Sprintf("%s:%d", e.EvidenceFile, e.EvidenceLine))
-		if len(docs) >= 3 {
+	return asked
+}
+
+// docItems lists the documents that name a symbol: the ADRs that name it,
+// the OpenAPI operations it serves or whose schema it is, and other
+// documentation (DOCUMENTS edges). An ADR's title is its name and its status
+// and date travel in the excerpt: they are repository text, so they render
+// under SOURCE EVIDENCE, and Why holds only GraphLume's own words.
+func (s *Server) docItems(ctx context.Context, runID int64, sym registry.SymbolHit, floor model.Confidence) []Item {
+	if sym.ID == 0 {
+		return nil
+	}
+	docs, err := s.deps.Registry.DocSources(ctx, runID, sym.ID, floor, maxDocSources)
+	if err != nil || len(docs) == 0 {
+		return nil
+	}
+	items := make([]Item, 0, len(docs))
+	for _, d := range docs {
+		it := Item{Name: d.Name, Path: d.FilePath, Line: d.StartLine, Confidence: d.EdgeConfidence, Source: d.Source}
+		switch model.EntityKind(d.Kind) {
+		case model.KindDecision:
+			it.Kind = "decision"
+			it.Why = fmt.Sprintf("an architecture decision record names %s (line %d); read it before changing it", sym.Name, d.EvidenceLine)
+			status, date := d.Signature, d.Doc
+			if status == "" {
+				status = "(none)"
+			}
+			if date == "" {
+				date = "(none)"
+			}
+			it.Excerpt = "status: " + status + "\ndate: " + date
+		case model.KindOperation:
+			it.Kind = "api_operation"
+			it.Why = d.Detail
+			if it.Why == "" {
+				it.Why = "an OpenAPI operation names " + sym.Name
+			}
+			if d.Signature != "" {
+				it.Excerpt = "operationId: " + d.Signature
+			}
+		default:
+			it.Kind = "documentation"
+			it.Name = sym.Name
+			it.Path, it.Line = d.EvidenceFile, d.EvidenceLine
+			it.Why = fmt.Sprintf("documented in %s:%d", d.EvidenceFile, d.EvidenceLine)
+		}
+		items = append(items, it)
+	}
+	return items
+}
+
+// withDocItems puts, after each of the first few definitions in items, the
+// documents that name it (docItems).
+func (s *Server) withDocItems(ctx context.Context, runID int64, items []Item, floor model.Confidence) []Item {
+	out := make([]Item, 0, len(items))
+	looked := 0
+	for _, it := range items {
+		out = append(out, it)
+		if looked == maxDocSymbols || it.Name == "" || !docBearingKind(it.Kind) {
+			continue
+		}
+		looked++
+		hits, err := s.deps.Registry.FindSymbolsByNamePaged(ctx, runID, it.Name, "", it.Path, 8, 0)
+		if err != nil {
+			continue
+		}
+		for _, h := range hits {
+			if h.FilePath != it.Path || (it.Line != 0 && h.StartLine != it.Line) {
+				continue
+			}
+			out = append(out, s.docItems(ctx, runID, h, floor)...)
 			break
 		}
 	}
-	return fmt.Sprintf("Governing Documentation: %s is documented in %s.", sym.Name, strings.Join(docs, ", "))
+	return out
+}
+
+// maxDocSymbols bounds how many definitions of one answer are looked up for
+// the documents that name them.
+const maxDocSymbols = 5
+
+// docBearingKind reports whether an item is a definition a document can name.
+func docBearingKind(kind string) bool {
+	switch model.EntityKind(kind) {
+	case model.KindFunction, model.KindMethod, model.KindClass, model.KindInterface, model.KindTypeAlias,
+		model.KindConstant, model.KindVariable, model.KindField, model.KindModule, model.KindPackage:
+		return true
+	}
+	return false
 }
 
 func pluralCount(n int, noun string) string {

@@ -275,6 +275,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d item(s) from environment, key or credential files were left out; they are never part of a context pack.", secret))
 	}
+	// The ADRs and OpenAPI operations that name the pack's leading
+	// definitions, each right after the definition it names.
+	items = s.withDocItems(ctx, runID, items, minConf)
 	// Always paged, so an answer its budget or the row cap cut short says
 	// where the rest starts and carries the cursor that reads on.
 	paginate(resp, page, items)

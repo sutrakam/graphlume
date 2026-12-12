@@ -276,9 +276,7 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 		resp.Notes = append(resp.Notes,
 			"No callers found in index. Note that an empty caller result is ambiguous: unindexed callers, dynamic dispatch, or reflection may exist.")
 	}
-	if note := s.docNote(ctx, runID, target.SymbolHit); note != "" {
-		resp.Notes = append(resp.Notes, note)
-	}
+	resp.Items = append(resp.Items, s.docItems(ctx, runID, target.SymbolHit, model.ConfidenceMedium)...)
 
 	return s.replyDeduped(ctx, req, resp, args.freshArg)
 }

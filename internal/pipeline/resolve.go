@@ -420,6 +420,13 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		opts.OnHandlers(handlers)
 	}
 
+	// OpenAPI operations and ADRs link to the code once handlers are bound:
+	// an operation is linked through the route that serves it to that
+	// route's handler, which the pass above may only now have found.
+	if _, err := LinkSpecsAndDecisions(ctx, reg, runID); err != nil {
+		return fmt.Errorf("link specs and decisions: %w", err)
+	}
+
 	var calls registry.CallBindStats
 	if opts.ClientCallsScoped {
 		calls, err = reg.BindClientCallsIn(ctx, runID, opts.ClientCallFiles)
