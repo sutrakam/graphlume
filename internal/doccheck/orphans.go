@@ -50,7 +50,7 @@ func Orphans(root string) []string {
 		if !strings.HasSuffix(f, ".md") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f))) //nolint:gosec // G304: f comes from VisibleFiles, a listing of the repository under root
 		if err != nil {
 			continue
 		}

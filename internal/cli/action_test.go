@@ -404,7 +404,7 @@ func TestActionAttestsWhatItUploads(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"Attest Index Artifact", "Attest Compiler Index Artifact"} {
-		body := stepBody(t, raw[strings.Index(raw, "\nruns:"):], name)
+		body := unpinActions(stepBody(t, raw[strings.Index(raw, "\nruns:"):], name))
 		for _, want := range []string{"uses: actions/attest@v4", "continue-on-error: true", "inputs.attest != 'off'"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("step %q lacks %q", name, want)

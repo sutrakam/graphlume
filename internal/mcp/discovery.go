@@ -27,6 +27,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/analyze"
 	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/specdrift"
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -90,6 +91,13 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 	// one route: list it once, so a count never includes a copy.
 	live, folded := dedupeEndpoints(live)
 
+	// Where an OpenAPI spec and the code disagree, judged over every route
+	// before the filters below narrow the listing.
+	drift, err := specdrift.Report(ctx, s.deps.Registry, runID, live)
+	if err != nil {
+		return failFrom(err, "spec drift: %v", err)
+	}
+
 	if method := strings.ToUpper(strings.TrimSpace(args.Method)); method != "" {
 		var filtered []registry.Endpoint
 		for _, e := range live {
@@ -135,6 +143,9 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 			why = unboundWhy(e.Written)
 			unhandled++
 		}
+		if drift.Undocumented[e.SymbolID] {
+			why += " · not in the OpenAPI spec"
+		}
 		items = append(items, Item{
 			Kind: "endpoint",
 			Name: e.Signature,
@@ -145,19 +156,54 @@ func (s *Server) findAPIEndpoints(ctx context.Context, req *sdk.CallToolRequest,
 			Confidence: e.Confidence,
 		})
 	}
+	specOnly := 0
+	method := strings.ToUpper(strings.TrimSpace(args.Method))
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+	for _, op := range drift.SpecOnly {
+		if method != "" && !strings.HasPrefix(strings.ToUpper(op.Name), method+" ") ||
+			q != "" && !strings.Contains(strings.ToLower(op.Name), q) ||
+			!pathWithin(op.FilePath, args.Within) {
+			continue
+		}
+		specOnly++
+		it := Item{
+			Kind:       "spec_operation",
+			Name:       op.Name,
+			Path:       op.FilePath,
+			Line:       op.StartLine,
+			Confidence: op.Confidence,
+			Why:        "declared in the OpenAPI spec; no route in the code serves it",
+		}
+		if op.Signature != "" {
+			it.Excerpt = "operationId: " + op.Signature
+		}
+		items = append(items, it)
+	}
 	paginate(resp, page, items)
 
 	if len(live) == 0 && (args.Query != "" || strings.TrimSpace(args.Within) != "") {
 		resp.Notes = append(resp.Notes, "No endpoint matches the query and folder given. Call endpoints without them to see every route.")
 	} else if len(live) == 0 {
 		resp.Notes = append(resp.Notes, "No HTTP endpoints found. Route discovery covers "+
-			strings.Join(frameworkNames(), ", ")+". A service defined through OpenAPI, "+
+			strings.Join(frameworkNames(), ", ")+". A service defined through "+
 			"GraphQL, gRPC or gateway configuration will report nothing here — that is a "+
 			"coverage limit, not a finding about the code.")
 	}
 	if unhandled > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"%d endpoint(s) have no handler recorded.", unhandled))
+	}
+	if drift.Operations > 0 {
+		undocumented := 0
+		for _, e := range live {
+			if drift.Undocumented[e.SymbolID] {
+				undocumented++
+			}
+		}
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"OpenAPI drift: %d operation(s) in the OpenAPI spec have no route in the code (listed as spec_operation); "+
+				"%d listed route(s) are not in the spec. A route matches an operation by method and path, "+
+				"parameters folded ({id}, :id and <id> are one).", specOnly, undocumented))
 	}
 	if folded > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(

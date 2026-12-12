@@ -2375,7 +2375,21 @@ calls are never listed here: they are joined to these routes (`consumes`, then
 `system` compares them across repositories. A Go gateway's prefix table links the gateway to the
 routes under that prefix that the named service declares; a prefix whose service
 declares none is reported as unbound.
-**Not covered:** OpenAPI documents and API-gateway configuration files.
+
+An OpenAPI or Swagger document (`openapi.yaml`, `.yml` or `.json`, or
+`swagger.*`, in any directory) is read as the contract, not as a route source.
+When the repository has one, `api` ends with an *OpenAPI drift* section: the
+operations no route serves (`no route serves:`) and the routes the spec does not
+declare (`not in the spec:`). A route matches an operation by method and path
+with parameters folded (`{id}`, `:id` and `<int:id>` are one), with or without
+the spec's `basePath` or server path in front. `--json` carries the same under
+`spec_drift` (`operations`, `spec_only`, `undocumented`), `null` with no spec.
+A spec judges only the routes in its scope: under its base path when it
+declares one, else in its service directory (the nearest directory above the
+spec that holds a route, or the whole repository), so in a monorepo each
+service's spec judges that service alone and a route no spec covers is not
+reported.
+**Not covered:** API-gateway configuration files.
 
 ```
 $ graphlume api

@@ -74,6 +74,10 @@ const (
 	SourceExternal   SourceType = "external"    // dependency manifests, advisories
 	SourceInferred   SourceType = "inferred"    // heuristic with no direct evidence
 	SourceDeclared   SourceType = "declared"    // stated by a person in .graphlume/links.yml
+	// SourceDocumentation is a link a document states: an OpenAPI operation
+	// to the handler serving it or the type its schema names, an ADR to the
+	// code it names. Evidence that the text says so, not that the code does.
+	SourceDocumentation SourceType = "documentation"
 )
 
 // EntityKind enumerates the node types in the knowledge graph. Spec §8.
@@ -105,6 +109,15 @@ const (
 	// searchable by name and is not a code definition: counts of
 	// definitions leave it out.
 	KindHeading EntityKind = "heading"
+	// KindOperation is an operation an OpenAPI or Swagger document declares
+	// (method, path and operationId). It is the contract, not the route:
+	// the route that serves it is an endpoint, and its handler is linked to
+	// it by a DOCUMENTS edge.
+	KindOperation EntityKind = "operation"
+	// KindDecision is an architecture decision record: one per ADR file,
+	// named by its title, with its status and date. DOCUMENTS edges lead
+	// from it to the code it names.
+	KindDecision EntityKind = "decision"
 )
 
 // EntityKinds lists every entity kind, in declaration order.
@@ -113,7 +126,7 @@ func EntityKinds() []EntityKind {
 		KindRepository, KindModule, KindDirectory, KindFile, KindPackage, KindClass,
 		KindInterface, KindFunction, KindMethod, KindField, KindConstant, KindVariable,
 		KindTypeAlias, KindEndpoint, KindTable, KindColumn, KindEvent, KindTest,
-		KindConfiguration, KindDependency, KindCommit, KindHeading,
+		KindConfiguration, KindDependency, KindCommit, KindHeading, KindOperation, KindDecision,
 	}
 }
 
