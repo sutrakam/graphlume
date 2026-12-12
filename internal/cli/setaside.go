@@ -19,12 +19,12 @@ const setAsideStamp = store.SetAsideStamp
 const setAsideKeep = 7 * 24 * time.Hour
 
 // setAsideKinds are the suffixes a set-aside copy carries, before its stamp.
-var setAsideKinds = []string{".damaged-", ".untrusted-"}
+var setAsideKinds = []string{".damaged-", ".untrusted-", ".replaced-"}
 
 // setAsideCopy is one index moved aside beside primary.
 type setAsideCopy struct {
 	Path string    `json:"path"`
-	Kind string    `json:"kind"` // damaged | untrusted
+	Kind string    `json:"kind"` // damaged | untrusted | replaced
 	At   time.Time `json:"set_aside_at"`
 	Size int64     `json:"size_bytes"`
 }
@@ -72,6 +72,12 @@ func listSetAside(primary string) []setAsideCopy {
 // pruneSetAside deletes the set-aside copies of primary, with their -wal and
 // -shm, except the newest while it is younger than setAsideKeep. It returns
 // the paths it deleted. Nothing but those copies is touched.
+//
+// It is one of the only two deletions of an index's files GraphLume makes
+// (audit 10); the other is the -wal and -shm of index.db.pre-force, removed by
+// init --force once checkpointForBackup has folded the log into the file. A
+// damaged, foreign or replaced index is always set aside (store.SetAside),
+// never deleted, and stays at least until a newer copy is set aside.
 func pruneSetAside(primary string, now time.Time) []string {
 	var removed []string
 	for i, c := range listSetAside(primary) {

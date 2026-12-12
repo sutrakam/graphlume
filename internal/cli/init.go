@@ -266,12 +266,25 @@ func newInitCmd(g *Global) *cobra.Command {
 					if err := os.Rename(primary, primary+preForceSuffix); err != nil {
 						return fmt.Errorf("set the existing index aside: %w", err)
 					}
-				} else if err := os.Remove(primary); err != nil {
-					return fmt.Errorf("remove existing index: %w", err)
+				} else {
+					// Nothing to carry, and still never deleted: the old index
+					// is set aside as index.db.replaced-<timestamp>, -wal and
+					// -shm with it, and kept as long as any set-aside copy
+					// (pruneSetAside) (audit 10).
+					checkpointForBackup(ctx, primary)
+					moved, err := store.SetAside(primary, "replaced", time.Now())
+					if err != nil {
+						return fmt.Errorf("set the existing index aside: %w", err)
+					}
+					pruneSetAside(primary, time.Now())
+					g.Log().Warn("set the existing index aside", "path", primary, "moved_to", moved)
 				}
+				// Only with index.db.pre-force above: its log was folded into
+				// it by checkpointForBackup, and a -wal left beside a new
+				// index.db would be replayed into it. This and pruneSetAside's
+				// retention are the only deletions of an index's files.
 				_ = os.Remove(primary + "-wal")
 				_ = os.Remove(primary + "-shm")
-				g.Log().Warn("removed existing index", "path", primary)
 			}
 
 			// A new index starts from the shared store's committed index of
