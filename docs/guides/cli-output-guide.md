@@ -1926,17 +1926,18 @@ with.
 ```console
 $ graphlume languages
 TIER              COUNT  WHAT YOU GET
-typed             12     definitions, imports, receiver discrimination by arity or class — references can reach 'high'
-resolved          35     definitions and imports — references bind across files
-parsed            68     definitions and search only — no cross-file references claimed
-with definitions  115
-text only         91     no definition query: full-text search only, no symbols
+typed             13     definitions, imports, receiver discrimination by arity or class — references can reach 'high'
+resolved          37     definitions and imports — references bind across files
+parsed            66     definitions and search only — no cross-file references claimed
+with definitions  116    
+text only         90     no definition query: full-text search only, no symbols
 total             206    
 
-typed:    [c_sharp cpp go java javascript kotlin php python ruby rust scala typescript]
-resolved: [apex bash c clojure cmake crystal cuda d dart elixir erlang fortran fsharp gdscript glsl groovy haskell hcl hlsl julia lua matlab nim objc ocaml perl powershell r rescript solidity svelte swift tsx vue zig]
+typed:    [c_sharp cpp go java javascript kotlin php python ruby rust scala tsx typescript]
+resolved: [apex astro bash c clojure cmake crystal cuda d dart elixir erlang fortran fsharp gdscript glsl graphql groovy haskell hcl hlsl julia lua matlab nim objc ocaml perl powershell proto r rescript solidity svelte swift vue zig]
+heuristic only (no compiler-backed indexer): [dart php swift]
 
-(68 parsed-tier and 91 text-only languages not listed; pass --verbose)
+(66 parsed-tier and 90 text-only languages not listed; pass --verbose)
 ```
 
 **How to read it:**
