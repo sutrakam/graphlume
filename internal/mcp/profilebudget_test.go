@@ -109,14 +109,47 @@ func TestCompactSchemaFigureInDocs(t *testing.T) {
 var profileCountDocs = []string{
 	"../../README.md", "../../BENCHMARKS.md", "../../docs/USER_GUIDE.md",
 	"../../docs/guides/protocols.md", "../../llms-install.md", "../../llms.txt",
+	"../../docs/CLI.md", "../../docs/reference/cli.md", "../../docs/growth/messaging.md",
+	"../../llms-full.txt",
 }
 
 // profileCountRes find a profile's tool count the ways the documents state
-// it: a table row "| `full` | 55 |" (minimal's carries "(default ...)"), and
-// llms-install.md's "(`--profile full` (55 tools)".
+// it: a table row "| `full` | 55 |" (minimal's carries "(default ...)"),
+// llms-install.md's "(`--profile full` (55 tools)", the CLI reference's
+// "`full` (55 tools", messaging.md's "55 (`full`" and "8 tools by default
+// (`minimal`)", and a bare "full (55)". Each pattern names its profile and
+// count groups, since the prose forms put the number first.
 var profileCountRes = []*regexp.Regexp{
-	regexp.MustCompile("`(minimal|standard|full)`(?: \\(default[^)]*\\))? \\| ([0-9]+)"),
-	regexp.MustCompile("--profile (standard|full) \\(([0-9]+) tools"),
+	regexp.MustCompile("`(?P<p>minimal|standard|full)`(?: \\(default[^)]*\\))? \\| (?P<n>[0-9]+)"),
+	regexp.MustCompile("--profile (?P<p>standard|full) \\((?P<n>[0-9]+) tools"),
+	regexp.MustCompile("`(?P<p>minimal|standard|full)` \\((?P<n>[0-9]+) tools"),
+	regexp.MustCompile("(?:^|[^0-9,.])(?P<n>[0-9]+)(?: tools)?(?: by default)? \\(`(?P<p>minimal|standard|full)`"),
+	regexp.MustCompile("\\b(?P<p>minimal|standard|full) \\((?P<n>[0-9]+)[,)]"),
+}
+
+// profileCountMatches returns (profile, count) for every match of re.
+func profileCountMatches(re *regexp.Regexp, text string) [][2]string {
+	var out [][2]string
+	pi, ni := re.SubexpIndex("p"), re.SubexpIndex("n")
+	for _, m := range re.FindAllStringSubmatch(text, -1) {
+		out = append(out, [2]string{m[pi], m[ni]})
+	}
+	return out
+}
+
+// readDoc reads a document named from this package's directory. The public
+// export leaves out llms-full.txt and docs/reference/cli.md (see
+// scripts/publish-exclude.txt), so a missing one of those is skipped.
+func readDoc(t *testing.T, path string) (string, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) && (strings.HasSuffix(path, "llms-full.txt") || strings.HasSuffix(path, "reference/cli.md")) {
+		return "", false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(strings.Fields(string(raw)), " "), true
 }
 
 // TestProfileToolCountsInDocs holds every document's tool count for the
@@ -141,17 +174,16 @@ func TestProfileToolCountsInDocs(t *testing.T) {
 	withEst := count(config.MCPFull, withEstate(newFakeEstate()))
 	allRe := regexp.MustCompile(`(?:There are|exposes) ([0-9]+) tools in (?:all|four profiles)|([0-9]+) tools in four profiles`)
 	for _, path := range profileCountDocs {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+		text, ok := readDoc(t, path)
+		if !ok {
+			continue
 		}
-		text := strings.Join(strings.Fields(string(raw)), " ")
 		for _, re := range profileCountRes {
-			for _, m := range re.FindAllStringSubmatch(text, -1) {
-				n, _ := strconv.Atoi(m[2])
-				if n != base[m[1]] && !(m[1] == "full" && n == withEst) {
-					t.Errorf("%s says the %s profile has %d tools; the server registers %d (%d with an estate): %q",
-						path, m[1], n, base[m[1]], withEst, m[0])
+			for _, m := range profileCountMatches(re, text) {
+				n, _ := strconv.Atoi(m[1])
+				if n != base[m[0]] && !(m[0] == "full" && n == withEst) {
+					t.Errorf("%s says the %s profile has %d tools; the server registers %d (%d with an estate)",
+						path, m[0], n, base[m[0]], withEst)
 				}
 			}
 		}
@@ -160,6 +192,79 @@ func TestProfileToolCountsInDocs(t *testing.T) {
 			if n, _ := strconv.Atoi(s); n != base["full"] {
 				t.Errorf("%s says %d tools in all; the full profile registers %d: %q", path, n, base["full"], m[0])
 			}
+		}
+	}
+}
+
+// profileSchemaDocs state the schema cost of the minimal, standard and full
+// profiles: BENCHMARKS.md's table ("| `full` | 55 (56 with an estate) |
+// ~19,240 tokens |") and its at-a-glance line ("to 19,240 (`full`)"), and
+// the CLI reference's "`full` (55 tools, 56 with an estate, ~19.2k tokens)".
+var profileSchemaDocs = []string{
+	"../../BENCHMARKS.md", "../../docs/CLI.md", "../../docs/reference/cli.md",
+}
+
+var profileSchemaRes = []*regexp.Regexp{
+	regexp.MustCompile("\\| `(?P<p>minimal|standard|full)`[^|]*\\| [^|]*\\| ~?(?P<n>[0-9][0-9,]*) tokens"),
+	regexp.MustCompile("(?P<n>[0-9][0-9,]*) \\(`(?P<p>minimal|standard|full)`\\)"),
+	regexp.MustCompile("`(?P<p>minimal|standard|full)` \\([0-9]+ tools[^)~]*~(?P<k>[0-9.]+)k tokens"),
+}
+
+// TestProfileSchemaFiguresInDocs holds every stated schema cost of the
+// minimal, standard and full profiles to what the server measures, within
+// 3%, as TestCompactSchemaFigureInDocs does for compact: BENCHMARKS.md once
+// said 14,777 tokens for full on one line and 19,240 on another.
+func TestProfileSchemaFiguresInDocs(t *testing.T) {
+	measured := map[string]float64{}
+	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
+		fs := newFullServer(t, seedChain, withProfile(p), withReports(&fakeReports{}))
+		inv, err := fs.srv.NewInvoker(context.Background(), "cli")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools, err := inv.Tools(context.Background())
+		inv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := 0
+		for _, tl := range tools {
+			sum += tl.EstimatedTokens
+		}
+		measured[string(p)] = float64(sum)
+	}
+	for _, path := range profileSchemaDocs {
+		text, ok := readDoc(t, path)
+		if !ok {
+			continue
+		}
+		found := 0
+		for _, re := range profileSchemaRes {
+			pi, ni, ki := re.SubexpIndex("p"), re.SubexpIndex("n"), re.SubexpIndex("k")
+			for _, m := range re.FindAllStringSubmatch(text, -1) {
+				var n float64
+				if ki >= 0 {
+					k, err := strconv.ParseFloat(m[ki], 64)
+					if err != nil {
+						continue
+					}
+					n = k * 1000
+				} else {
+					v, err := strconv.Atoi(strings.ReplaceAll(m[ni], ",", ""))
+					if err != nil {
+						continue
+					}
+					n = float64(v)
+				}
+				found++
+				want := measured[m[pi]]
+				if d := n/want - 1; d > 0.03 || d < -0.03 {
+					t.Errorf("%s says the %s profile's schema costs %.0f tokens; the server measures %.0f: %q", path, m[pi], n, want, m[0])
+				}
+			}
+		}
+		if found == 0 {
+			t.Errorf("%s states no schema figure for minimal, standard or full", path)
 		}
 	}
 }
