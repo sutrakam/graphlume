@@ -12,6 +12,7 @@ import (
 // The portal browser tests need Node. When none is found, make portal-test
 // must fail and say so, never skip silently.
 func TestPortalTestTargetFailsLoudlyWithoutNode(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("make and sh are not part of the Windows test setup")
 	}

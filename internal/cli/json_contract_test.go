@@ -615,6 +615,7 @@ func TestNoIndexAdviceSaysInitAll(t *testing.T) {
 // TestIndexCreatesMissingIndex: index in a project init never ran in builds
 // the index instead of refusing.
 func TestIndexCreatesMissingIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
 	out, err := run(t, root, "index")

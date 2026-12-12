@@ -18,6 +18,7 @@ import (
 // carries "schema_version" as its first key, whichever way it is built; a
 // document a standard fixes (SARIF, CycloneDX) and a top-level list do not.
 func TestJSONOutputsCarrySchemaVersion(t *testing.T) {
+	parallelTest(t)
 	type typed struct {
 		Items []string `json:"items"`
 	}
@@ -164,6 +165,7 @@ func topLevelKeyCount(t *testing.T, doc, key string) (n int, isObject bool) {
 // index database's version name it "index_schema_version", so "schema_version"
 // appears once in their --json document and is the document's version.
 func TestSchemaVersionIsTheDocumentVersionOnly(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopyHeuristic(t, "payment-platform")
 	gitRepo(t, root, nil)
 	scratch := t.TempDir()

@@ -232,6 +232,7 @@ func TestSnapshotPullRedactsStoredFileText(t *testing.T) {
 // MATCH on a guessed credential tells that the file holds it. Pull indexes
 // every file again from the text it serves, so that index is not kept.
 func TestSnapshotPullRebuildsIndexFromStoredText(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := secretTextRepo(t)
 	snap := snapshotOf(t, root, func(db *store.DB) {
@@ -249,6 +250,7 @@ func TestSnapshotPullRebuildsIndexFromStoredText(t *testing.T) {
 // file_blobs records each text's SHA-256; a candidate whose text does not
 // match it is refused, not installed.
 func TestSnapshotPullRefusesTextNotMatchingItsDigest(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := secretTextRepo(t)
 	snap := snapshotOf(t, root, func(db *store.DB) {

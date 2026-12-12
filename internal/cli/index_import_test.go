@@ -12,6 +12,7 @@ import (
 // invariants, is refused over an existing index without --force, and
 // --update catches the index up with the working tree.
 func TestIndexImportRoundTrip(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	dir := exportTo(t, root)
@@ -72,6 +73,7 @@ func TestIndexImportRoundTrip(t *testing.T) {
 
 // TestSnapshotPullUpdate: --update runs the incremental index after the install.
 func TestSnapshotPullUpdate(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	snap := packTo(t, root)

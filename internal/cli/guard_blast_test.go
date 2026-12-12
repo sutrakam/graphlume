@@ -13,6 +13,7 @@ import (
 // against an indexed store, so a column the edge view does not have fails
 // here instead of reading as zero callers.
 func TestGuardCallerCountReadsARealIndex(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	ctx := context.Background()
 	dbPath := filepath.Join(root, ".graphlume", "index.db")

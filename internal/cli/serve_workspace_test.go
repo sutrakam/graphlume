@@ -64,6 +64,12 @@ func globalFor(t *testing.T, root, project string) *Global {
 func TestWorkspaceDiscoveryWithoutRoots(t *testing.T) {
 	home := isolateHome(t)
 	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	// The in-memory client answers no roots request, so without --project
+	// every answer first sat through all of rootsRetryDelays (7.5 s). The
+	// requests are still made and still go unanswered, only sooner.
+	oldDelays := rootsRetryDelays
+	rootsRetryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { rootsRetryDelays = oldDelays })
 	project := filepath.Join(home, "src", "payments")
 	elsewhere := filepath.Join(home, "src", "other")
 	for _, d := range []string{project, elsewhere} {
