@@ -25,6 +25,40 @@ class ParseStream(unittest.TestCase):
         self.assertAlmostEqual(s["cost_usd"], 0.0123)
 
 
+    def test_empty_transcript_is_errored_and_a_result_event_is_not(self):
+        self.assertTrue(parse_stream.summarize([])["errored"])
+        self.assertTrue(parse_stream.summarize(['{"type":"system","subtype":"init"}'])["errored"])
+        ok = parse_stream.summarize(['{"type":"result","is_error":true,"num_turns":40,"subtype":"error_max_turns"}'])
+        self.assertFalse(ok["errored"])  # hitting the turn limit is a real failure, not a harness failure
+        self.assertTrue(ok["is_error"])
+
+
+class Score(unittest.TestCase):
+    def row(self, summary, exit_code=None):
+        d = tempfile.mkdtemp()
+        subprocess.run(["git", "init", "-q", d], check=True)
+        task = os.path.join(d, "t.json")
+        json.dump({"id": "x", "category": "control", "kind": "read", "sha": "0" * 40,
+                   "truth": {"expect_all": ["a"]}}, open(task, "w"))
+        sm = os.path.join(d, "s.json")
+        json.dump(summary, open(sm, "w"))
+        args = [sys.executable, os.path.join(HERE, "score.py"), task, d, sm, "control", "0"]
+        if exit_code is not None:
+            args.append(str(exit_code))
+        return json.loads(subprocess.run(args, capture_output=True, text=True, check=True).stdout)
+
+    def test_errored_column(self):
+        good = {"is_error": False, "result": "a", "errored": False, "cost_usd": 1.0}
+        r = self.row(good)
+        self.assertEqual((r["success"], r["errored"]), (1, 0))
+        r = self.row(dict(good, errored=True, is_error=True, cost_usd=0.0))
+        self.assertEqual((r["success"], r["errored"]), (0, 1))
+        r = self.row(good, exit_code=2)  # non-zero exit with a result event: still scored
+        self.assertEqual((r["errored"], r["exit_code"]), (0, 2))
+        r = self.row(dict(good, errored=False), exit_code=137)
+        self.assertEqual(r["errored"], 0)
+
+
 class BlockCLI(unittest.TestCase):
     def run_hook(self, command, root):
         ev = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": root})

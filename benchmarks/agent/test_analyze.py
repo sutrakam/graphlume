@@ -69,5 +69,52 @@ class Analyze(unittest.TestCase):
         self.assertFalse(r["decision"]["promote"])
 
 
+def rows_with_errors():
+    rows = constant_rows()
+    for r in rows:
+        r.update({"errored": 0, "wall_s": 10, "read_bytes": 100, "graphlume_calls": 2 if r["arm"] == "gl-compact" else 0,
+                  "blind_writes": 0, "interlock_fires": 0, "contamination": 0})
+    for r in rows:
+        if r["task"] == "t00" and r["arm"] == "gl-compact" and r["repeat"] < 2:
+            r.update({"errored": 1, "success": 0, "cost_usd": 0.0, "total_tokens": 0, "turns": 0,
+                      "residual_context_tokens": 0, "wall_s": 0, "read_bytes": 0})
+    return rows
+
+
+class Errored(unittest.TestCase):
+    def test_errored_runs_count_as_failures_but_not_in_cost(self):
+        r = analyze.paired(rows_with_errors(), "control", "gl-compact", seed=1, resamples=500)
+        self.assertEqual(r["errored"], {"control": 0, "gl-compact": 2})
+        # intention to treat: t00 success is 3/5 for the treatment, so the mean over 20 tasks is -0.4/20
+        self.assertAlmostEqual(r["overall"]["success"]["mean_diff"], -0.4 / 20, places=9)
+        # cost ignores the two zero-cost errored runs: the difference stays -0.10
+        self.assertAlmostEqual(r["overall"]["cost_usd"]["mean_diff"], -0.10, places=9)
+        self.assertAlmostEqual(r["overall"]["turns"]["mean_diff"], -2, places=9)
+
+    def test_sensitivity_without_errored_runs(self):
+        r = analyze.paired(rows_with_errors(), "control", "gl-compact", seed=1, resamples=500)
+        self.assertAlmostEqual(r["sensitivity_without_errored"]["success"]["mean_diff"], 0, places=9)
+        self.assertEqual(r["sensitivity_without_errored"]["runs_dropped"], 2)
+
+    def test_task_with_every_run_errored_is_left_out_of_cost_only(self):
+        rows = rows_with_errors()
+        for x in rows:
+            if x["task"] == "t01" and x["arm"] == "gl-compact":
+                x.update({"errored": 1, "success": 0, "cost_usd": 0.0, "total_tokens": 0, "turns": 0,
+                          "residual_context_tokens": 0})
+        r = analyze.paired(rows, "control", "gl-compact", seed=1, resamples=200)
+        self.assertAlmostEqual(r["overall"]["cost_usd"]["mean_diff"], -0.10, places=9)
+        self.assertAlmostEqual(r["overall"]["success"]["mean_diff"], -(0.4 + 1.0) / 20, places=9)
+
+    def test_descriptive_means_per_arm(self):
+        r = analyze.paired(rows_with_errors(), "control", "gl-compact", seed=1, resamples=100)
+        d = r["descriptive"]["gl-compact"]
+        self.assertEqual((d["runs"], d["errored"]), (100, 2))
+        self.assertAlmostEqual(d["graphlume_calls"], 2)
+        self.assertAlmostEqual(d["wall_s"], 10)
+        self.assertEqual(r["descriptive"]["control"]["errored"], 0)
+        self.assertIn("sensitivity", analyze.markdown(r).lower())
+
+
 if __name__ == "__main__":
     unittest.main()

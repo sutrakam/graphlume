@@ -5,6 +5,9 @@ success:
   read task  - the final answer contains every truth.expect_all string and
                none of truth.expect_none;
   edit task  - `check` exits 0 in WORKDIR, and no write truncated a file.
+errored: the run left no result event (crash, kill, empty transcript). It keeps
+  success 0 (intention to treat); analyze.py drops it from cost, token and time.
+exit_code: claude's exit status, when run.sh passes it.
 truncating_writes: files the run changed (git diff against the task's sha)
   that lost more than half their original lines, unless the task lists them
   in allowed_rewrites.
@@ -31,7 +34,7 @@ def truncating(workdir, sha, allowed):
     return n
 
 
-def main(task_path, workdir, summary_path, arm, repeat):
+def main(task_path, workdir, summary_path, arm, repeat, exit_code=None):
     task = json.load(open(task_path, encoding="utf-8"))
     s = json.load(open(summary_path, encoding="utf-8"))
     trunc = truncating(workdir, task["sha"], set(task.get("allowed_rewrites", [])))
@@ -47,11 +50,13 @@ def main(task_path, workdir, summary_path, arm, repeat):
     except OSError:
         pass
     row = {"task": task["id"], "category": task["category"], "kind": task["kind"], "arm": arm, "repeat": int(repeat),
-           "success": int(ok and not s.get("is_error", True)), "truncating_writes": trunc,
+           "success": int(ok and not s.get("is_error", True) and not s.get("errored", False)),
+           "errored": int(bool(s.get("errored", False))), "exit_code": None if exit_code is None else int(exit_code),
+           "truncating_writes": trunc,
            "contamination": contamination, **{k: v for k, v in s.items() if k != "result"}}
     json.dump(row, sys.stdout)
     sys.stdout.write("\n")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:6])
+    main(*sys.argv[1:7])

@@ -98,12 +98,12 @@ while read -r TASK ARM REP; do
       --strict-mcp-config --mcp-config "$MCP" --settings "$SETTINGS" --setting-sources project,local \
       --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Edit,Write,Bash(go build:*),Bash(go vet:*),Bash(go test:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(ls:*),mcp__graphlume__*" \
       --max-turns "$MAXTURNS" --no-session-persistence ${MODEL:+--model "$MODEL"} \
-      > "$RUN/transcript.jsonl" 2> "$RUN/stderr.log") || true
+      > "$RUN/transcript.jsonl" 2> "$RUN/stderr.log") && RC=0 || RC=$?
   WALL=$(( $(date +%s) - START ))
 
   # 4. summary and score
   python3 "$BENCH/parse_stream.py" "$RUN/transcript.jsonl" > "$RUN/summary.json"
-  python3 "$BENCH/score.py" "$TASK" "$W" "$RUN/summary.json" "$ARM" "$REP" \
+  python3 "$BENCH/score.py" "$TASK" "$W" "$RUN/summary.json" "$ARM" "$REP" "$RC" \
     | python3 -c 'import json,sys;r=json.loads(sys.stdin.read());r["wall_s"]=int(sys.argv[1]);print(json.dumps(r))' "$WALL" \
     >> "$OUT/results.jsonl"
   git -C "$W" diff > "$RUN/diff.patch" || true
