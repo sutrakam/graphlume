@@ -86,8 +86,11 @@ func newHookPreToolCmd(g *Global) *cobra.Command {
         rewrite would change what your permission rules say about it. A grep
         or rg for one exact indexed identifier in the project runs as
         written, with its definitions and callers added as context.
-  Read  A whole-file Read of a long indexed file is answered with its outline
-        and line numbers. A Read with offset or limit always goes through.
+  Read  A whole-file Read of a long indexed file runs narrowed to its first
+        lines, with its outline and line numbers added, so a later Edit of
+        the file is accepted. A Read with offset or limit, and a Read of
+        Markdown, JSON, YAML, a notebook, a PDF or a picture, always goes
+        through.
   Grep  A search of the whole project for one exact indexed identifier is
         answered with its definitions and callers.
 

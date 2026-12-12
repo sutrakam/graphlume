@@ -34,28 +34,28 @@ func sessionRead() Input {
 	return in
 }
 
-// Line 85 of big.go is inside Refund (82-90): the deny opens with that range.
-func TestReadDenyNamesTheTarget(t *testing.T) {
+// Line 85 of big.go is inside Refund (82-90): the outline opens with that range.
+func TestReadOutlineNamesTheTarget(t *testing.T) {
 	r := sessionRouter(t, &fakeLedger{focus: map[string]int{hookledger.PathKey("big.go"): 85}})
 	out, _, _ := r.Dispatch(context.Background(), sessionRead())
-	if out == nil || out.Hook.Decision != "deny" {
-		t.Fatalf("not denied: %+v", out)
+	if out == nil || out.Hook.Decision != "" || out.Hook.Input == nil {
+		t.Fatalf("not narrowed: %+v", out)
 	}
-	first := strings.SplitN(out.Hook.Reason, "\n", 2)[0]
+	first := strings.SplitN(out.Hook.Context, "\n", 2)[0]
 	for _, want := range []string{"Refund", "lines 82-90", "offset=82 limit=9"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("first line lacks %q: %s", want, first)
 		}
 	}
-	if !strings.Contains(out.Hook.Reason, "12-80  function") {
+	if !strings.Contains(out.Hook.Context, "12-80  function") {
 		t.Error("the outline is gone")
 	}
 }
 
-func TestReadDenyWithoutFocusIsTheOutline(t *testing.T) {
+func TestReadWithoutFocusIsTheOutline(t *testing.T) {
 	r := sessionRouter(t, &fakeLedger{})
 	out, _, _ := r.Dispatch(context.Background(), sessionRead())
-	if out == nil || !strings.HasPrefix(out.Hook.Reason, "GraphLume: big.go has 900 lines") {
+	if out == nil || !strings.HasPrefix(out.Hook.Context, "GraphLume: big.go has 900 lines") {
 		t.Fatalf("%+v", out)
 	}
 }

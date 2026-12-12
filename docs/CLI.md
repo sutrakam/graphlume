@@ -745,14 +745,14 @@ the call through.
 | Call | Answer |
 |---|---|
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
-| `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. When the session's last GraphLume answer named a place in that file, the answer opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset` or `limit` always goes through |
+| `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused until the file has been read in full. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset`, `limit` or `pages` always goes through, and so does any `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
 | `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
 | `Bash`, a `grep` or `rg` for one exact indexed identifier, inside the project | runs as written, with the identifier's definitions, callers count and callers as `file:line` added as context in either `hook_mode`. Nothing is added for a regular expression, more than one pattern or a pattern file, `-i` or `-v`, a path outside the project, a pipe or list, or past the decision bound |
 
 With `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` (experimental, off by
 default), a whole-file `Read` of a long file in which the session's last
 GraphLume answer named a definition is narrowed to that definition plus 10 lines
-either side, instead of being denied with the outline. The hook decides no
+either side, instead of the first lines and the outline. The hook decides no
 permission for the narrowed Read, so Claude Code asks what it would have asked.
 In `auto` mode Claude Code may deny the changed call; the agent's next
 whole-file `Read` then goes through. Until the file has been read in full, a
@@ -867,7 +867,7 @@ When the command fails, or with `--always-tee`, everything it printed is saved t
 redacted as it is written by the same redactor as the output shown; the code of
 the first failing definitions follows (3 at most, 35 lines together), and the
 last line names the log (by its full path when the command did not run in the
-project's root). `--keep-raw` also keeps an unredacted copy under
+project's root), opening with `shortened;` when lines were left out. `--keep-raw` also keeps an unredacted copy under
 `.graphlume/tee/raw/` for a person: the output never names it, and the Read
 guard denies an agent's Read of anything under `.graphlume/tee/` except a log
 with nothing left for the redactor to find. Logs are kept 7 days, 50 at most. Output that cannot be saved is

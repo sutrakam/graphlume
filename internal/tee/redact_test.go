@@ -53,7 +53,8 @@ func TestTeeLogRedacted(t *testing.T) {
 	if !strings.Contains(string(got), "FAIL: the end") || !strings.Contains(string(got), "GITHUB_TOKEN=") {
 		t.Errorf("the log lost what was not a secret")
 	}
-	if !strings.HasSuffix(r.Shown, "\n[graphlume tee] full output saved, credentials redacted: "+r.Log) {
+	// The output is past what is read whole, so it was cut: the note says so.
+	if !strings.HasSuffix(r.Shown, "\n"+ShortenedNote+r.Log) {
 		t.Errorf("%q", r.Shown[max(0, len(r.Shown)-200):])
 	}
 	if r.RawLog != "" {

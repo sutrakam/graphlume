@@ -51,6 +51,7 @@ type hookAnswer struct {
 		Decision string         `json:"permissionDecision"`
 		Reason   string         `json:"permissionDecisionReason"`
 		Input    map[string]any `json:"updatedInput"`
+		Context  string         `json:"additionalContext"`
 	} `json:"hookSpecificOutput"`
 }
 
@@ -93,7 +94,8 @@ func TestPreToolEndToEnd(t *testing.T) {
 	}
 	big := filepath.Join(root, "billing", "settle.go")
 	a, ok = preToolUse(t, root, "Read", map[string]any{"file_path": big})
-	if !ok || a.Hook.Decision != "deny" || !strings.Contains(a.Hook.Reason, "3-305  function  func Settle() error") {
+	if !ok || a.Hook.Decision != "" || a.Hook.Input["offset"] != float64(1) || a.Hook.Input["limit"] != float64(2) ||
+		!strings.Contains(a.Hook.Context, "3-305  function  func Settle() error") {
 		t.Errorf("Read: %+v", a)
 	}
 	if _, ok := preToolUse(t, root, "Read", map[string]any{"file_path": big, "offset": 3, "limit": 20}); ok {
