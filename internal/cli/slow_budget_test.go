@@ -140,7 +140,8 @@ func TestDefaultRunBudgetFailsAnOverlongDefaultRun(t *testing.T) {
 		t.Errorf("a run inside the budget: %v", err)
 	}
 	err := checkRunBudget(def, defaultRunBudget+time.Second)
-	if err == nil || !strings.Contains(err.Error(), "5m1s") || !strings.Contains(err.Error(), "5m0s") {
+	over, budget := (defaultRunBudget + time.Second).String(), defaultRunBudget.String()
+	if err == nil || !strings.Contains(err.Error(), "took "+over) || !strings.Contains(err.Error(), "its "+budget+" budget") {
 		t.Errorf("a default run over the budget: %v, want it named with the budget", err)
 	}
 	for _, shape := range []runShape{{filtered: true}, {repeated: true}, {race: true}, {cover: true}, {slow: true}} {

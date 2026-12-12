@@ -112,10 +112,11 @@ func removeSharedBinaries() {
 const testHistoryWalkBudget = 2 * time.Minute
 
 // defaultRunBudget is what a default `go test ./internal/cli` may take, wall
-// clock. TestMain fails a default run that takes longer. It is 15 minutes,
-// what the package meets today with about 470 sequential tests; the aim is
-// to bring it back down as those tests become parallel.
-const defaultRunBudget = 15 * time.Minute
+// clock. TestMain fails a default run that takes longer. Measured alone on
+// 2026-12-12 after the test-speed fixes: 13m14s at load average 13-15; the
+// budget is about 1.5x that, so a busy machine does not fail it. The aim is
+// to bring it down as the remaining sequential tests become parallel.
+const defaultRunBudget = 20 * time.Minute
 
 // runShape says how this test binary was asked to run. Only a default run, the
 // whole package once without race, coverage or the slow tag, is held to

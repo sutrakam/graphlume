@@ -13,7 +13,7 @@ go build ./... && go test -race ./...
 # go test -tags slow ./internal/cli
 ```
 
-A default `go test ./internal/cli` must finish within fifteen minutes; its
+A default `go test ./internal/cli` must finish within twenty minutes; its
 TestMain fails a run that takes longer. A new CLI test starts with
 `parallelTest(t)` unless it sets the environment, the working directory, a
 package variable or anything in the home directory (a guard test names what
