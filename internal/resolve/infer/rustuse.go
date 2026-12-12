@@ -278,3 +278,106 @@ func (r *Resolver) rustScopedCall(c call, segs []string) (decision, bool) {
 	}
 	return decision{}, false
 }
+
+// rustCrateOf is rustSrc for a file of a crate, and for a program beside the
+// crate (`examples/`, `tests/`, `benches/`), which is a crate of its own that
+// reaches the library through the library's name. outside is true for the
+// second, whose module is the root and whose `use` paths start at the crate
+// name instead of `crate`.
+func (r *Resolver) rustCrateOf(filePath string) (root string, module []string, outside, ok bool) {
+	if root, module, ok := rustSrc(filePath); ok {
+		return root, module, false, true
+	}
+	segs := strings.Split(filePath, "/")
+	for i := len(segs) - 2; i >= 0; i-- {
+		switch segs[i] {
+		case "examples", "tests", "benches":
+			root = path.Join(append(append([]string{}, segs[:i]...), "src")...)
+			if r.layout.HasRustFile(root + "/lib.rs") {
+				return root, nil, true, true
+			}
+			return "", nil, false, false
+		}
+	}
+	return "", nil, false, false
+}
+
+// rustUsedTypes are the types called name that a `use` of the file places:
+// `use crate::config::Settings;` names the Settings of <src>/config.rs or
+// <src>/config/mod.rs, and no other. From a program beside the crate the path
+// starts at the crate's name (`use ledger_kit::config::Settings;`); a head
+// that a manifest declares as a dependency is that crate, not this one.
+func (r *Resolver) rustUsedTypes(c call, name string, types []registry.SymbolIndexEntry) (used []registry.SymbolIndexEntry, strong bool) {
+	if c.spec.Name != "rust" || len(c.imports.imports) == 0 {
+		return nil, false
+	}
+	root, caller, outside, ok := r.rustCrateOf(c.fr.Path)
+	if !ok {
+		return nil, false
+	}
+	var out []registry.SymbolIndexEntry
+	inCrate := false
+	for _, e := range c.imports.imports {
+		if e.alias != "" || !strings.Contains(e.raw, "::") {
+			continue
+		}
+		segs := strings.Split(e.raw, "::")
+		if segs[len(segs)-1] != name {
+			continue
+		}
+		mod := segs[:len(segs)-1]
+		if len(mod) == 0 || c.spec.hasExternalRoot(mod) {
+			continue
+		}
+		if outside {
+			head := mod[0]
+			if head == "crate" || head == "self" || head == "super" ||
+				r.layout.DeclaresDependency(head) || r.layout.DeclaresDependency(strings.ReplaceAll(head, "_", "-")) ||
+				r.rustSiblingModule(c.fr.Path, head) {
+				continue
+			}
+			mod = append([]string{"crate"}, mod[1:]...)
+		} else if mod[0] == "crate" {
+			inCrate = true
+		}
+		files := rustFilesOf(root, rustPlace(caller, mod, true))
+		for f := range files {
+			if r.layout.HasRustFile(f) {
+				// A module of this crate: a path to another crate places
+				// no file of this one.
+				inCrate = true
+			}
+		}
+		for _, s := range types {
+			if files[s.FilePath] {
+				out = append(out, s)
+			}
+		}
+	}
+	if len(out) > 0 || !inCrate {
+		return out, true
+	}
+	// The path is this crate's and its module does not define the name: the
+	// module re-exports it (`pub use config::Settings;` in lib.rs, then
+	// `use crate::Settings;`). The index does not follow the re-export, but
+	// it is a type of this crate: when the crate declares one of the name,
+	// that is it, and a type of the name outside the crate is not.
+	var crate []registry.SymbolIndexEntry
+	for _, s := range types {
+		if strings.HasPrefix(s.FilePath, root+"/") {
+			crate = append(crate, s)
+		}
+	}
+	if len(crate) == 1 {
+		return crate, false
+	}
+	return nil, false
+}
+
+// rustSiblingModule reports whether a program beside the crate has a module
+// of this name next to the file: `use settings::Settings;` in a demo's
+// config/mod.rs names the demo's config/settings.rs, not the library.
+func (r *Resolver) rustSiblingModule(filePath, head string) bool {
+	dir := path.Dir(filePath)
+	return r.layout.HasRustFile(path.Join(dir, head+".rs")) || r.layout.HasRustFile(path.Join(dir, head, "mod.rs"))
+}

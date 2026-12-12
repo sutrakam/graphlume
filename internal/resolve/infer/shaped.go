@@ -444,6 +444,12 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 	if t, ok := pick(innermost(local), true); ok {
 		return t, true, true
 	}
+	// Rust: a type is in scope through the `use` that names its path, and a
+	// type of the same name elsewhere in the crate (or in a demo beside it)
+	// is not.
+	if t, ok := pick(r.rustUsedTypes(c, name, types)); ok {
+		return t, true, true
+	}
 	// A class the file imports by name is the one it means, before any class
 	// that merely shares its package: a single-type import shadows the
 	// package's own types. moshi: a test in package kotlin.reflect imports
