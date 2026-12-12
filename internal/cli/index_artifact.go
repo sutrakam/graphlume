@@ -1620,10 +1620,16 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 	if err := stampIndexFile(ctx, candidate); err != nil {
 		return fmt.Errorf("stamp the index: %w", err)
 	}
+	// Notes in a pulled index were written by another machine's agents about
+	// their checkout: they are dropped, and only this machine's are carried in.
+	if err := clearCandidateNotes(ctx, candidate); err != nil {
+		return err
+	}
 	hadOld := fileExists(dbPath)
 	if hadOld {
-		// Invariants are written by people and are not in a pulled index:
-		// they go into the candidate before it replaces the old one.
+		// Invariants and notes are written by people and their agents and no
+		// rebuild recreates them: they go into the candidate before it
+		// replaces the old one.
 		if _, err := carryIntoCandidate(ctx, dbPath, candidate); err != nil {
 			return err
 		}
