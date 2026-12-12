@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 	"github.com/sutrakam/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // unseenClause says why an empty relationship answer may be empty because of
@@ -54,20 +57,89 @@ func (s *Server) unseenClause(ctx context.Context, r *Response) string {
 			parts = append(parts, "the index is behind the working tree, so recent changes are not in it")
 		}
 	}
+	if clause := s.editedSinceIndexed(ctx, r.IndexRevision, r.Reliability.language); clause != "" {
+		parts = append(parts, clause)
+	}
 	if s.deps.Registry != nil {
-		if sum, err := s.deps.Registry.ParseSummary(ctx, r.IndexRevision); err == nil {
-			if n := sum.TooLarge + sum.Incomplete; n > 0 {
-				example := ""
-				switch {
-				case len(sum.LargestTooLarge) > 0:
-					example = ", such as " + sum.LargestTooLarge[0].Path
-				case len(sum.IncompleteFiles) > 0:
-					example = ", such as " + sum.IncompleteFiles[0].Path
-				}
-				parts = append(parts, fmt.Sprintf("%d file(s) were not parsed (over the size limit or stopped by a parse limit%s), "+
+		if files, err := s.deps.Registry.UnparsedFiles(ctx, r.IndexRevision); err == nil {
+			if n, example := couldHoldAnswer(files, r.Reliability.language); n > 0 {
+				parts = append(parts, fmt.Sprintf("%d file(s) were not parsed (over the size limit or stopped by a parse limit, such as %s), "+
 					"so what they call is not seen", n, example))
 			}
 		}
 	}
 	return strings.Join(parts, "; ")
+}
+
+// editedBudget bounds the git status editedSinceIndexed asks for.
+const editedBudget = time.Second
+
+// editedSinceIndexed says that indexed files were edited and not re-indexed,
+// when an answer is about to be handed over as an empty one: HEAD has not
+// moved, so the provenance check sees nothing, but the working tree has.
+//
+// It reuses the two cheap checks the repository already has. Git's own status
+// (which its stat cache keeps fast) names the files that differ from HEAD,
+// and of those only the indexed ones of a language that could hold the
+// answer are hashed, inside answerFreshness's budget, against the hash the
+// index stored: an edit the index already took in is not reported. No tree is
+// walked. Under serve the edit check re-indexes changed files before the call
+// (refresh.go), so this runs only when that check did not run or did not
+// catch up.
+func (s *Server) editedSinceIndexed(ctx context.Context, runID int64, language string) string {
+	root := s.deps.Config.RepoRoot
+	if root == "" || s.deps.Registry == nil {
+		return ""
+	}
+	if o, ok := refreshFrom(ctx); ok && !indexMayBeBehind(o) {
+		return ""
+	}
+	gctx, cancel := context.WithTimeout(ctx, editedBudget)
+	defer cancel()
+	changed, err := acquiregit.ChangedFiles(gctx, root)
+	if err != nil || len(changed) == 0 {
+		return ""
+	}
+	stamps, err := s.deps.Registry.FileStampsAmong(ctx, runID, changed)
+	if err != nil || len(stamps) == 0 {
+		return ""
+	}
+	family := lexicalFamilyOf(language)
+	var files []answerFile
+	for _, p := range changed {
+		st, ok := stamps[p]
+		if !ok || st.ContentHash == "" {
+			continue
+		}
+		if language != "" && st.Language != language && !family[st.Language] {
+			continue
+		}
+		files = append(files, answerFile{Path: p, Hash: st.ContentHash})
+	}
+	stale := checkAnswerFreshness(ctx, root, files, answerFreshLimits{}).Stale
+	if len(stale) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d indexed file(s) were edited and not re-indexed (such as %s), so their changes are not in it", len(stale), stale[0])
+}
+
+// couldHoldAnswer counts the unparsed files that could hold a row of an answer
+// about a symbol of the given language, and names the largest. A file can when
+// it is of that language or of one its compiler indexer reads with it (Java,
+// Kotlin and Scala; the TypeScript family; C and C++): a minified JavaScript
+// bundle cannot hold a caller of a Go function, and warning about it on every
+// empty Go answer is noise. With the language unknown every file counts.
+func couldHoldAnswer(files []registry.UnparsedFile, language string) (int, string) {
+	family := lexicalFamilyOf(language)
+	n, example := 0, ""
+	for _, f := range files {
+		if language != "" && f.Language != language && !family[f.Language] {
+			continue
+		}
+		if n == 0 {
+			example = f.Path
+		}
+		n++
+	}
+	return n, example
 }
