@@ -98,8 +98,8 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 	if err != nil {
 		return out
 	}
-	sidecars, err := filepath.Glob(filepath.Join(dir, "*.key"))
-	if err != nil || len(sidecars) == 0 {
+	sidecars := sidecarFiles(dir)
+	if len(sidecars) == 0 {
 		return out
 	}
 
