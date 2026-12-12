@@ -4463,7 +4463,7 @@ prints one line when the index was built at a commit that is behind HEAD, or is
 not in HEAD's history (diverged), and nothing otherwise. It only reads the
 commit the index recorded and asks Git about it: it never starts an index,
 resolve or watch and writes nothing. It always exits 0. `init --claude` registers
-it; `init --claude --remove` takes it out.
+it; `clean --agents` takes it out.
 
 ### `hook post-tool`
 
