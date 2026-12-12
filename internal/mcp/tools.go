@@ -1589,6 +1589,11 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 	}
 
 	resp.Notes = append(resp.Notes, s.declaredNotes(ctx, runID)...)
+	if callersOnly || len(kinds) == 0 {
+		// Calls bound to one of the target's overloads by choice may be
+		// another overload's: the caller list of each is ambiguous.
+		s.overloadChoice(ctx, resp, runID, target)
+	}
 
 	// Verdict is NOT set here. Server.reply grades every response once, after
 	// bounding — see Response.Verdict.

@@ -520,7 +520,15 @@ func (s *Server) impactAnalysis(ctx stdctx.Context, req *sdk.CallToolRequest, ar
 	paginate(resp, page, items)
 	s.applyCoverage(resp, cov, "impact")
 
-	s.setEpistemic(ctx, resp, runID, []string{rep.Target.Name})
+	// "exact" says every call of the name was attributed, so it is a claim
+	// only about a target that is called. A constant or a variable is read,
+	// and reads are not references: one imported by a hundred files has no
+	// call to miss, and "exact" would describe none of its users. context
+	// cites only functions and methods for the same reason.
+	if callableKind(rep.Target.Kind) {
+		s.setEpistemic(ctx, resp, runID, []string{rep.Target.Name})
+	}
+	s.overloadChoice(ctx, resp, runID, sel.Target)
 
 	// What the dispatch rows mean, and what was folded into a stronger claim.
 	// Both are stated once per response rather than once per row: the per-row
