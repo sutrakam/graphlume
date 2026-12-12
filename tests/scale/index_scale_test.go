@@ -186,27 +186,36 @@ func TestIndexingScalesLinearly(t *testing.T) {
 	// 4s fixed, 25ms per file: a floor of 40 files a second, several times
 	// below what a laptop measures.
 	//
-	// An absolute floor measures the machine as much as the code. Under
-	// `go test ./...` every package's tests run at once, and the half-size run
-	// was measured at 8.2s against a budget of 5.9s, with no code changed. So
-	// the half-size run calibrates the full one: when it is over its own
-	// budget the machine is that much slower right now, and the full run is
-	// given the same factor. A change in the cost's shape is still caught, by
-	// the doubling ratio above, which load cannot hide.
+	// An absolute floor measures the machine as much as the code, and the load
+	// on a shared machine changes from one run to the next. Under `go test
+	// ./...` the half-size run was measured at 8.2s against a budget of 5.9s
+	// with no code changed; under a load average near 30 a half-size run of
+	// 4.2s (well inside 5.9s) was followed by a full run of 11.7s against 7.75s
+	// (a doubling ratio of 2.8, linear within the check above). So the floor
+	// holds when either run meets its own budget: the machine reached the
+	// throughput at least once, and the shape is the doubling ratio's to judge.
+	// When neither does, the machine is slow right now and the half-size run
+	// calibrates the full one, with the doubling check's noise allowance
+	// (3.2x where linear is 2x, so 1.6): without it the calibrated check held
+	// the full run to 1.32x the half-size run, a tighter linearity test than
+	// the one above with no room for load changing between the runs.
 	//
 	// The queries below are wall-clock budgets on the same loaded machine, so
-	// they take the same factor: under the full suite a nothing-changed
-	// re-index was measured at 2.8s against 2.6s, with the half-size run at
-	// 1.6x its budget, where a quiet run measures under 0.5s.
+	// they take the calibrated factor too: under the full suite a
+	// nothing-changed re-index was measured at 2.8s against 2.6s, with the
+	// half-size run at 1.6x its budget, where a quiet run measures under 0.5s.
+	const loadNoise = 1.6
 	b := budget{fixed: 4 * time.Second, perUnit: 25 * time.Millisecond}
-	load := 1.0
-	if hl := b.at(n / 2); half.elapsed > hl {
-		load = float64(half.elapsed) / float64(hl)
-		t.Logf("the half-size run took %s against its %s budget: this machine is %.1fx slower right now, and the full run's and the queries' budgets are scaled to match",
-			half.elapsed.Round(time.Millisecond), hl.Round(time.Millisecond), load)
-		b = b.scaled(load)
+	halfLoad := float64(half.elapsed) / float64(b.at(n/2))
+	load := max(1, halfLoad*loadNoise)
+	if halfLoad <= 1 || full.elapsed <= b.at(n) {
+		t.Logf("init + index + resolve: half-size run %s against %s, full run %s against %s; at least one met its budget",
+			half.elapsed.Round(time.Millisecond), b.at(n/2).Round(time.Millisecond), full.elapsed.Round(time.Millisecond), b.at(n).Round(time.Millisecond))
+	} else {
+		t.Logf("both runs missed their budgets (the half-size run %s against %s): this machine is up to %.1fx slower right now (%.1f noise allowance included), and the full run's and the queries' budgets are scaled to match",
+			half.elapsed.Round(time.Millisecond), b.at(n/2).Round(time.Millisecond), load, loadNoise)
+		requireWithin(t, "init + index + resolve", measurement{elapsed: full.elapsed}, b.scaled(load), n)
 	}
-	requireWithin(t, "init + index + resolve", measurement{elapsed: full.elapsed}, b, n)
 
 	t.Run("queries on the indexed tree", func(t *testing.T) { queriesOnIndexedTree(t, root, n, load) })
 }
