@@ -161,7 +161,7 @@ It reports six things, reading only — it never creates what it finds missing:
 - **mcp tools** — which profile is active and what it exposes
 - **mcp registration** — whether this repository's `.mcp.json` names `graphlume`
 - **guidance** — whether `CLAUDE.md` or `AGENTS.md` carries the marker
-- **plugin manifest** — whether `.claude-plugin/plugin.json` is present
+- **plugin manifest** — whether `packaging/claude-plugin/.claude-plugin/plugin.json` is present
 
 Nothing missing is reported as a failure, and the command exits zero unless the
 index is genuinely unreadable. An un-integrated project is the normal starting

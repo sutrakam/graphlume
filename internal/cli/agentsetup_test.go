@@ -157,7 +157,7 @@ func TestAgentPrintsRegistrationAndGuidance(t *testing.T) {
 	}
 	for _, want := range []string{
 		"claude mcp add graphlume -- graphlume --project " + root + " serve",
-		"claude --plugin-dir " + root,
+		"claude --plugin-dir " + filepath.Join(root, "packaging", "claude-plugin"),
 		"stdio",
 		agentGuidanceOpen,
 		agentGuidanceClose,
@@ -387,5 +387,44 @@ func TestAgentCheckSeesIndexAndTools(t *testing.T) {
 	}
 	if !strings.Contains(out, "graphlume index") {
 		t.Errorf("--check must name the command that fixes it\n---\n%s", out)
+	}
+}
+
+// TestAgentCheckFindsThePluginManifest: the plugin lives in packaging/claude-plugin,
+// so the check must look there and say so.
+func TestAgentCheckFindsThePluginManifest(t *testing.T) {
+	root := isolate(t)
+	status := func() check {
+		t.Helper()
+		out, err := runAgent(t, root, "--check", "--json")
+		if err != nil {
+			t.Fatalf("--check --json: %v\n%s", err, out)
+		}
+		var doc struct {
+			Checks []check `json:"checks"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("not JSON: %v\n%s", err, out)
+		}
+		for _, c := range doc.Checks {
+			if c.Name == "plugin manifest" {
+				return c
+			}
+		}
+		t.Fatal("no plugin manifest check")
+		return check{}
+	}
+	if c := status(); c.Status != "warn" || !strings.Contains(c.Detail, "packaging/claude-plugin/.claude-plugin/plugin.json") {
+		t.Errorf("absent: %+v", c)
+	}
+	dir := filepath.Join(root, "packaging", "claude-plugin", ".claude-plugin")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(`{"name":"graphlume"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c := status(); c.Status != "ok" {
+		t.Errorf("present: %+v", c)
 	}
 }

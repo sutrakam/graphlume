@@ -110,7 +110,11 @@ const agentMCPName = "graphlume"
 
 // pluginManifestPath is where a Claude Code plugin manifest lives, relative to
 // the plugin root. Verified against the plugin reference documentation.
-const pluginManifestPath = ".claude-plugin/plugin.json"
+const pluginManifestPath = "packaging/claude-plugin/.claude-plugin/plugin.json"
+
+// pluginDirPath is the plugin root `claude --plugin-dir` loads, relative to the
+// repository root.
+const pluginDirPath = "packaging/claude-plugin"
 
 // maxGuidanceScanBytes bounds how much of a candidate memory file --check will
 // read looking for the marker.
@@ -245,7 +249,7 @@ func runAgentPrint(cmd *cobra.Command, g *Global) error {
 		Root:       cfg.RepoRoot,
 		Server:     spec,
 		ClaudeCode: fmt.Sprintf("claude mcp add %s -- %s %s", spec.Name, spec.Command, strings.Join(spec.Args, " ")),
-		PluginDir:  fmt.Sprintf("claude --plugin-dir %s", cfg.RepoRoot),
+		PluginDir:  fmt.Sprintf("claude --plugin-dir %s", filepath.Join(cfg.RepoRoot, filepath.FromSlash(pluginDirPath))),
 		Profile:    string(cfg.MCPProfile),
 		Tools:      agentToolNames(cmd.Context(), g),
 		Guidance:   agentGuidance,
