@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -466,5 +469,26 @@ func TestSchemaErrorsNameTheirFix(t *testing.T) {
 	}
 	if f, w := newer.Versions(); f != 8 || w != 7 {
 		t.Errorf("newer versions = %d, %d", f, w)
+	}
+}
+
+// TestChangelogNamesTheCurrentSchema keeps the 1.1.0 upgrade note true: it
+// says which schema version `graphlume migrate` brings an index to.
+func TestChangelogNamesTheCurrentSchema(t *testing.T) {
+	latest, err := LatestVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("../../CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	section, _, _ := strings.Cut(string(b), "\n## [1.0.0]")
+	m := regexp.MustCompile(`The index schema is v(\d+)\.`).FindStringSubmatch(section)
+	if m == nil {
+		t.Fatal(`CHANGELOG.md's 1.1.0 section no longer says "The index schema is v<N>."`)
+	}
+	if got, _ := strconv.Atoi(m[1]); got != latest {
+		t.Errorf("CHANGELOG.md says the index schema is v%d; the code's latest migration is %d", got, latest)
 	}
 }
