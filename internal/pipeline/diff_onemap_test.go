@@ -14,6 +14,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // diffAgainstMaps is diffAgainst as it was before its per-file facts were
@@ -37,7 +38,7 @@ func diffAgainstMaps(ctx context.Context, reg *registry.Registry, runID int64, w
 		if f.ContentHash == "" {
 			unhashed[f.Path] = skipRecord{reason: f.ParseError, size: f.SizeBytes}
 		}
-		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) {
+		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) || model.ParseErrorDependsOnRun(f.ParseError) {
 			prior[f.Path] = ""
 			continue
 		}

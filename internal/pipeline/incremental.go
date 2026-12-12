@@ -204,7 +204,10 @@ func DiffWith(
 // The hash answers "did the source change". The recorded version answers
 // "would this build extract the same rows from it". A file indexed before the
 // version was recorded has an empty one, so it is re-parsed once. A different
-// build with unchanged extractors reuses every file.
+// build with unchanged extractors reuses every file. A file whose last parse a
+// run-dependent limit stopped (model.ParseErrorDependsOnRun: the wall clock,
+// the process heap) is never reused either: it is read again until a run
+// reads it on its bytes alone.
 //
 // What a content hash and an extractor version still cannot show is that the
 // RESOLVER binds the same way; Refresh covers that by queueing every file for
@@ -243,9 +246,12 @@ func diffAgainst(
 		if f.ContentHash == "" {
 			pf.unhashed = skipRecord{reason: f.ParseError, size: f.SizeBytes}
 		}
-		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) {
+		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) || model.ParseErrorDependsOnRun(f.ParseError) {
 			// Present, so neither added nor deleted, but never equal: this
-			// build's extractor for the language may read it differently.
+			// build's extractor for the language may read it differently, or
+			// the last parse was stopped by a limit that depends on the run
+			// (the wall clock, the process heap), whose verdict says how busy
+			// the machine was and not what the file holds.
 			pf.hash = ""
 			continue
 		}

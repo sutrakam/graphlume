@@ -307,3 +307,18 @@ func ParseOutcomeLabel(status, parseError string) string {
 	}
 	return status
 }
+
+// ParseNoteRunDependent is the phrase a stored parse error carries when the
+// limit that stopped the parse depends on the run rather than the bytes: the
+// wall-clock ceiling, or the process-wide memory or heap ceiling. The reason
+// token stays budget_exceeded (summaries and queries group by it); this note is
+// what tells such a stop apart from a work limit the same bytes always hit.
+const ParseNoteRunDependent = "the result can differ between runs"
+
+// ParseErrorDependsOnRun reports whether a stored parse error records a stop
+// that depends on the run (see ParseNoteRunDependent). Such a verdict says how
+// busy the machine was, not what the file holds, so a later index reads the
+// file again even when its content is unchanged.
+func ParseErrorDependsOnRun(parseError string) bool {
+	return strings.Contains(parseError, ParseNoteRunDependent)
+}
