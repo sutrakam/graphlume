@@ -383,6 +383,21 @@ func (l *Layout) HasDirNamed(name string) bool {
 	return ok
 }
 
+// HasProjectDirNamed reports whether a directory of this name holds a
+// project manifest: a crate or package of the repository's own workspace.
+func (l *Layout) HasProjectDirNamed(name string) bool {
+	if l == nil {
+		return false
+	}
+	name = strings.ToLower(name)
+	for k := range l.projectRoots {
+		if k == name || strings.HasSuffix(k, "/"+name) {
+			return true
+		}
+	}
+	return false
+}
+
 // HasRustFile reports whether this exact path is an indexed Rust file.
 func (l *Layout) HasRustFile(p string) bool {
 	if l == nil {

@@ -479,3 +479,49 @@ func (r *Resolver) rustPathTypeCall(c call, segs []string, stats *Stats) (decisi
 	}
 	return r.inherit(c, t, false, unresolvedCall, stats), true
 }
+
+// rustExternalType reports the crate a Rust file's `use` brings a type called
+// name in from, when that crate is not this repository: the standard library
+// (`std`, `core`, `alloc`), or a dependency a manifest declares that is not a
+// crate of the workspace (a directory of that name with its own manifest). A
+// path that starts at `crate`, `self` or `super`, or that places a module of
+// this crate, is this repository's.
+func (c call) rustExternalType(name string) (string, bool) {
+	if c.spec.Name != "rust" {
+		return "", false
+	}
+	l := c.imports.layout
+	for _, e := range c.imports.imports {
+		if e.alias != "" || !strings.Contains(e.raw, "::") {
+			continue
+		}
+		segs := strings.Split(e.raw, "::")
+		if segs[len(segs)-1] != name || len(segs) < 2 {
+			continue
+		}
+		head := segs[0]
+		switch head {
+		case "crate", "self", "super", "Self":
+			continue
+		}
+		if root, caller, ok := rustSrc(c.fr.Path); ok {
+			placed := false
+			for f := range rustFilesOf(root, rustPlace(caller, segs[:len(segs)-1], false)) {
+				if l.HasRustFile(f) {
+					placed = true
+				}
+			}
+			if placed {
+				continue
+			}
+		}
+		dashed := strings.ReplaceAll(head, "_", "-")
+		if c.spec.hasExternalRoot(segs) {
+			return head, true
+		}
+		if (l.DeclaresDependency(head) || l.DeclaresDependency(dashed)) && !l.HasProjectDirNamed(head) && !l.HasProjectDirNamed(dashed) {
+			return head, true
+		}
+	}
+	return "", false
+}
