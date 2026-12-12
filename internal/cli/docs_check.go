@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"path"
 	"strings"
 	"text/tabwriter"
@@ -102,12 +101,11 @@ func runDocsCheck(cmd *cobra.Command, g *Global, failOn string) error {
 		if !isMarkdownPath(f.Path) {
 			continue
 		}
-		abs, err := security.ValidatePath(cfg.RepoRoot, f.Path)
-		if err != nil {
+		if _, err := security.ValidatePath(cfg.RepoRoot, f.Path); err != nil {
 			g.Log().Warn("refusing to read a file that resolves outside the repository", "path", f.Path, "error", err)
 			continue
 		}
-		src, err := readBounded(abs, docsCheckMaxBytes)
+		src, err := readDocHead(cfg.RepoRoot, f.Path, docsCheckMaxBytes)
 		if err != nil {
 			continue
 		}
@@ -186,18 +184,13 @@ func docPathExists(known map[string]bool, doc, ref string) bool {
 	return false
 }
 
-func readBounded(p string, limit int64) ([]byte, error) {
-	f, err := os.Open(p) //nolint:gosec // path validated against the repo root by the caller
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	buf := make([]byte, limit)
-	n, err := f.Read(buf)
-	if err != nil && n == 0 {
-		return nil, err
-	}
-	return buf[:n], nil
+// readDocHead is the first limit bytes of the document at rel (relative to
+// root). The file may have changed since it was indexed, so it is read through
+// the root: a link leading outside it is refused at open time, and a FIFO is
+// refused rather than waited on.
+func readDocHead(root, rel string, limit int64) ([]byte, error) {
+	head, _, err := security.ReadHeadContained(root, rel, int(limit))
+	return head, err
 }
 
 func renderDocsCheck(cmd *cobra.Command, rep docsCheckReport) {
