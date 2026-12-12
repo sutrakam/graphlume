@@ -90,7 +90,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	}
 	bodies, err := contextBodies(args.View)
 	if err != nil {
-		return failWith("invalid_argument", "Pass view=bodies to get each item's source, or omit view.", "%v", err)
+		return failEvidence("invalid_argument", "Pass view=bodies to get each item's source, or omit view.", "view is not bodies", err.Error())
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {

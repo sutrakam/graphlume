@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -82,14 +83,27 @@ func TestReadOnlyServeHasNoWriteTools(t *testing.T) {
 	if !tl.Annotations.ReadOnlyHint {
 		t.Error("read-only server's front door must be readOnlyHint")
 	}
+	// The front door names its actions in the description's examples (one
+	// working call per action), not in the action argument's schema; a
+	// write action named in either place is one offered to a read-only
+	// session.
 	raw, _ := json.Marshal(tl.InputSchema)
+	word := func(text, a string) bool {
+		return regexp.MustCompile(`(^|[^a-z_])` + a + `([^a-z_]|$)`).MatchString(text)
+	}
 	for _, a := range frontdoorWriteActions {
-		if strings.Contains(string(raw), "'"+a+"'") {
+		if word(string(raw), a) {
 			t.Errorf("schema still offers write action %q", a)
 		}
+		if word(tl.Description, a) {
+			t.Errorf("description still offers write action %q:\n%s", a, tl.Description)
+		}
 	}
-	if !strings.Contains(string(raw), "'explore'") {
-		t.Errorf("schema lost the read actions: %s", raw)
+	for _, a := range frontdoorActions {
+		if !strings.Contains(tl.Description, ": "+a+" ") && !strings.Contains(tl.Description, "; "+a+" ") &&
+			!strings.Contains(tl.Description, "; "+a+";") && !strings.Contains(tl.Description, "; "+a+".") {
+			t.Errorf("description's examples lost read action %q:\n%s", a, tl.Description)
+		}
 	}
 	res, err := sess.CallTool(context.Background(), &sdk.CallToolParams{
 		Name: "graphlume", Arguments: map[string]any{"action": "safe_delete", "name": "X", "dry_run": true},

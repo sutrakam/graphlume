@@ -116,7 +116,7 @@ var profileCountDocs = []string{
 // llms-install.md's "(`--profile full` (55 tools)".
 var profileCountRes = []*regexp.Regexp{
 	regexp.MustCompile("`(minimal|standard|full)`(?: \\(default[^)]*\\))? \\| ([0-9]+)"),
-	regexp.MustCompile("--profile (standard|full) \\(([0-9]+) tools"),
+	regexp.MustCompile(`--profile (standard|full) \(([0-9]+) tools`),
 }
 
 // TestProfileToolCountsInDocs holds every document's tool count for the
@@ -149,7 +149,7 @@ func TestProfileToolCountsInDocs(t *testing.T) {
 		for _, re := range profileCountRes {
 			for _, m := range re.FindAllStringSubmatch(text, -1) {
 				n, _ := strconv.Atoi(m[2])
-				if n != base[m[1]] && !(m[1] == "full" && n == withEst) {
+				if n != base[m[1]] && (m[1] != "full" || n != withEst) {
 					t.Errorf("%s says the %s profile has %d tools; the server registers %d (%d with an estate): %q",
 						path, m[1], n, base[m[1]], withEst, m[0])
 				}
