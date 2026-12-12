@@ -274,27 +274,18 @@ func writeBriefTarget(root, rel, content string, exists bool) error {
 // appended after a blank line; an opening marker with no closing one after
 // it is refused, because where the block ends cannot be known.
 func mergeGuidanceBlock(content, block string) (string, error) {
+	eol := eolOf(content)
 	start := strings.Index(content, agentGuidanceOpen)
 	if start < 0 {
-		switch {
-		case content == "":
-			return block, nil
-		case strings.HasSuffix(content, "\n\n"):
-			return content + block, nil
-		case strings.HasSuffix(content, "\n"):
-			return content + "\n" + block, nil
-		}
-		return content + "\n\n" + block, nil
+		return appendGuidance(content, withEOL(block, eol)), nil
 	}
 	end := strings.Index(content[start:], agentGuidanceClose)
 	if end < 0 {
 		return "", fmt.Errorf("it has %s with no %s after it; fix the markers by hand", agentGuidanceOpen, agentGuidanceClose)
 	}
 	end += start + len(agentGuidanceClose)
-	if strings.HasPrefix(content[end:], "\n") {
-		end++
-	}
-	return content[:start] + block + content[end:], nil
+	end += eolAt(content, end)
+	return content[:start] + withEOL(block, eol) + content[end:], nil
 }
 
 // withBrief keeps a repository brief across a refresh of the canonical

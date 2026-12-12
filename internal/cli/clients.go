@@ -500,6 +500,12 @@ func mergeGooseYAML(existing []byte, spec agentServerSpec) ([]byte, error) {
 			return nil, fmt.Errorf("existing config is not valid YAML; refusing to rewrite it: %w", err)
 		}
 	}
+	if doc.Kind != 0 && (len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode) {
+		return nil, fmt.Errorf("existing config is not a YAML mapping; refusing to rewrite it")
+	}
+	if out, ok := mergeGooseText(existing, spec); ok {
+		return out, nil
+	}
 	if doc.Kind == 0 {
 		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
 	}
@@ -617,6 +623,9 @@ func unmergeGooseYAML(existing []byte, name string) ([]byte, bool, error) {
 	}
 	if err := yaml.Unmarshal(existing, &doc); err != nil {
 		return nil, false, fmt.Errorf("existing config is not valid YAML: %w", err)
+	}
+	if out, ok := unmergeGooseText(existing, name); ok {
+		return out, true, nil
 	}
 	if doc.Kind == 0 || len(doc.Content) == 0 {
 		return nil, false, nil
