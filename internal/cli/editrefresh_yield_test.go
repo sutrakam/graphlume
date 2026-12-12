@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 // A background re-index of a large edit holds reindex.lock across many steps.

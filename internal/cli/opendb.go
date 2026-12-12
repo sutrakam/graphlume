@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // openWritable opens the index for a command that may modify it, bringing the

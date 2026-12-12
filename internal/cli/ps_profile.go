@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/procreg"
 )
 
 // `graphlume ps profile` takes a Go profile of a running GraphLume process

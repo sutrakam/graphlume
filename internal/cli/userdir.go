@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 // ensureUserDir makes home/.graphlume private to its owner (0700), creating

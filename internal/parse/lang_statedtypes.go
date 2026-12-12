@@ -5,8 +5,8 @@ import (
 
 	ts "github.com/odvcencio/gotreesitter"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // # A receiver whose type the source states

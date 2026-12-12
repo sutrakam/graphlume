@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // A one-file repository with two definitions the compiler can point at, and a

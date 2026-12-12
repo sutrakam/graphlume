@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	reposync "github.com/satyendrakumarsingh/graphlume/internal/sync"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/store"
+	reposync "github.com/sutrakam/graphlume/internal/sync"
 )
 
 // `serve --all --sync` keeps every served repository current with its

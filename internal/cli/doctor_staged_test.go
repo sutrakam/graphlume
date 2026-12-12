@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/pipeline"
 )
 
 func TestDoctorStagedCheckWarnsOnLeftovers(t *testing.T) {

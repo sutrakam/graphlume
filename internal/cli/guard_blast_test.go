@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/diffguard"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/diffguard"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // TestGuardCallerCountReadsARealIndex runs the blast-radius caller count

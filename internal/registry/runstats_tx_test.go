@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 func newDiskRegistry(t *testing.T) (*Registry, *store.DB) {

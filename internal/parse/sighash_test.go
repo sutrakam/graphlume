@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // hashesOf parses src as file and returns the signature and body hash of the

@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // failAfter bounds every blocking operation in these tests. It is not a timing

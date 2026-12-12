@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // tablesDeclared lists the table symbols a .sql file declares as "name@line".

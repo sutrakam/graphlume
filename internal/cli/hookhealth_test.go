@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // markerScript writes an executable script that, if run, creates marker.

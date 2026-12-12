@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/uihub"
 
 	"github.com/spf13/cobra"
 )

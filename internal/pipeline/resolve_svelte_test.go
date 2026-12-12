@@ -3,7 +3,7 @@ package pipeline
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestSvelteResolution indexes a small SvelteKit app and checks every call in a

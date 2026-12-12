@@ -5,7 +5,7 @@ import (
 
 	scippb "github.com/scip-code/scip/bindings/go/scip"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestEntityKindVocabularyIsStable pins the half of an agreement whose other

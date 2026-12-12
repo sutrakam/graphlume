@@ -9,16 +9,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/graph"
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/stacktrace"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/tracelookup"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/graph"
+	"github.com/sutrakam/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/stacktrace"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // shop is a small polyglot repository. Two files share the tail

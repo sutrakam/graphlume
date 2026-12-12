@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"testing"
 
-	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // A run that dies after staging must not leave its files in the user's tree,

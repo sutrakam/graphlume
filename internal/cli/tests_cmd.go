@@ -13,9 +13,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
-	"github.com/satyendrakumarsingh/graphlume/internal/globmatch"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/globmatch"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"

@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // OfflineEnv names the variable that forbids every download: set to 1 (or

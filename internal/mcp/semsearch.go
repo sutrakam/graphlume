@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	devctx "github.com/sutrakam/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/semantic"
 )
 
 // semanticOffNote is what a caller that asked for meaning is told when the

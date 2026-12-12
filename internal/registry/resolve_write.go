@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // EnclosingSymbol is a symbol's line span, used to attribute a reference to the

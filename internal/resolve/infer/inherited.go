@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // # A21 — the deferred pass for inherited method dispatch

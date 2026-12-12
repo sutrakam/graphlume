@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // pathParseCounter counts the parses of one path through an inner registry,

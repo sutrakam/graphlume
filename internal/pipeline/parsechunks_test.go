@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/parse"
 )
 
 // treeHoldingParsers stands in for a grammar whose trees stay in a pool until

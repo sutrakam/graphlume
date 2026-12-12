@@ -8,8 +8,8 @@ import (
 
 	scippb "github.com/scip-code/scip/bindings/go/scip"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/resolve/scip"
 )
 
 const tsSkipGetSym = "scip-typescript npm proj 1.0.0 `src/skipped.ts`/get()."

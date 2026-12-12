@@ -15,9 +15,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/csvcell"
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/csvcell"
+	"github.com/sutrakam/graphlume/internal/download"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 
 	"github.com/spf13/cobra"
 )

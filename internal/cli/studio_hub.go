@@ -3,7 +3,7 @@ package cli
 import (
 	"net/http"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/studio"
+	"github.com/sutrakam/graphlume/internal/studio"
 )
 
 func init() { hubStudio = withStudio }

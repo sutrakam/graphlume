@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/ownership"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/capability/ownership"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

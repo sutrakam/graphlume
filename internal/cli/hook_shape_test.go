@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/hookrouter"
 )
 
 // A client gets a hook only when the router can read its event and write its

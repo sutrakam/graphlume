@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/errs"
 
 	_ "modernc.org/sqlite"
 )

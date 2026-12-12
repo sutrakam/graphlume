@@ -5,7 +5,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter/grammars"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
+	"github.com/sutrakam/graphlume/internal/analyze/api"
 )
 
 // everySpelling is one source text carrying a call and a route in each

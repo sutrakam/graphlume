@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // The per-edge UpgradeEdges, as it was before batches went through a temp

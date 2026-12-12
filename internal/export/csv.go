@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
-	"github.com/satyendrakumarsingh/graphlume/internal/csvcell"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/internal/csvcell"
 )
 
 // csvExporter writes an edge list for spreadsheets and notebooks.

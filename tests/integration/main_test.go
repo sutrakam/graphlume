@@ -4,8 +4,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // The registry refuses symbol text until a redactor is wired. The CLI does

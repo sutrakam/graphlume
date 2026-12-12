@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // A profile is stored per definition, replaced by the next import, kept honest

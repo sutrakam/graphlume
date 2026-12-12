@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // buildWorkflow is the reusable workflow that builds, checks and attests the
@@ -108,7 +108,7 @@ func TestBuildReleaseShipsPacksAndNoFullEdition(t *testing.T) {
 		`"$PACK_BIN" indexers bundle --platform "$platform" --out "dist/$name"`,
 		`name="graphlume-toolchains_${VERSION}_${platform/\//_}.tar.gz"`,
 		`echo "PACK_DIGESTS=$digests" >> "$GITHUB_ENV"`,
-		`ipkg="github.com/satyendrakumarsingh/graphlume/internal/indexer"`,
+		`ipkg="github.com/sutrakam/graphlume/internal/indexer"`,
 		"-X ${ipkg}.packVersion=${VERSION} -X ${ipkg}.packDigests=${PACK_DIGESTS}",
 	} {
 		if !strings.Contains(b, want) {

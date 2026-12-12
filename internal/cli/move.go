@@ -12,10 +12,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/move"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/rename"
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/move"
+	"github.com/sutrakam/graphlume/internal/capability/rename"
+	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Exit codes are rename's: 2 always means "nothing was written".

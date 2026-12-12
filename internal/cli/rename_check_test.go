@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/internal/edit"
 )
 
 func goModule(t *testing.T, files map[string]string) string {

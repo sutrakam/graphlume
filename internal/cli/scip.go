@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scipimport"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/resolve/scip"
+	"github.com/sutrakam/graphlume/internal/resolve/scipimport"
 
 	"github.com/spf13/cobra"
 )

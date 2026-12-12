@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/enrich"
 )
 
 // TestAnswersSayWhileCompilerProofIsBeingAdded: while background enrichment

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/langdetect"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // embeddingLanguages are the host grammars whose files can carry another

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // reportRunner answers the report tools (policy, arch, deps, vulns, sbom, tour,

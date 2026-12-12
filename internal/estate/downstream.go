@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/codeowners"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/codeowners"
+	"github.com/sutrakam/graphlume/internal/multirepo"
 )
 
 // Contract kinds a downstream repository can depend on.

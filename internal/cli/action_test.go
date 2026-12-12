@@ -12,7 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/internal/report"
 )
 
 // TestActionCommentIncludesVerifyFindings renders the sticky pull-request

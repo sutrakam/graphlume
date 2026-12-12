@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/governor"
+	"github.com/sutrakam/graphlume/internal/governor"
 )
 
 // TestMain points the go/types admission at a budget of the test's own, so a

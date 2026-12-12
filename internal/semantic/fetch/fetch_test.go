@@ -18,10 +18,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/semantic"
 )
 
 // asset is a stand-in for a model asset: fetching verifies bytes, not what

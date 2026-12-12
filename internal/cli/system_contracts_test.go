@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/multirepo"
 )
 
 // These tests run `graphlume system contracts` over real index databases, one

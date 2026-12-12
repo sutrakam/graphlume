@@ -12,11 +12,11 @@ const privGo = `package cli
 import (
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/a"
+	"github.com/sutrakam/graphlume/internal/a"
 	"github.com/spf13/cobra"
 )
 
-// Version names github.com/satyendrakumarsingh/graphlume in a comment.
+// Version names github.com/sutrakam/graphlume in a comment.
 func Run() { fmt.Println(a.X, cobra.Command{}) }
 `
 
@@ -43,10 +43,10 @@ func TestPortFileGoKeepsPrivatePathsAndTakesTheChange(t *testing.T) {
 	}
 	got := string(out)
 	for _, want := range []string{
-		`"github.com/satyendrakumarsingh/graphlume/internal/a"`,
-		`"github.com/satyendrakumarsingh/graphlume/internal/b"`,
+		`"github.com/sutrakam/graphlume/internal/a"`,
+		`"github.com/sutrakam/graphlume/internal/b"`,
 		"a.X, b.Y, cobra.Command{}",
-		"// Version names github.com/satyendrakumarsingh/graphlume in a comment.",
+		"// Version names github.com/sutrakam/graphlume in a comment.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("ported file lacks %q:\n%s", want, got)
@@ -62,7 +62,7 @@ func TestPortFileGoKeepsPrivatePathsAndTakesTheChange(t *testing.T) {
 }
 
 func TestPortFileTextKeepsUntouchedLinesAndPublicReferences(t *testing.T) {
-	priv := "Clone https://github.com/satyendrakumarsingh/graphlume\nREPO=sutrakam/graphlume\nold line\n"
+	priv := "Clone https://github.com/sutrakam/graphlume\nREPO=sutrakam/graphlume\nold line\n"
 	pubNew := "Clone https://github.com/sutrakam/graphlume\nREPO=sutrakam/graphlume\nnew line\n" +
 		"go install github.com/sutrakam/graphlume/cmd/graphlume@latest\n" +
 		"pkg=github.com/sutrakam/graphlume/internal/cli\n"
@@ -70,9 +70,9 @@ func TestPortFileTextKeepsUntouchedLinesAndPublicReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Clone https://github.com/satyendrakumarsingh/graphlume\nREPO=sutrakam/graphlume\nnew line\n" +
+	want := "Clone https://github.com/sutrakam/graphlume\nREPO=sutrakam/graphlume\nnew line\n" +
 		"go install github.com/sutrakam/graphlume/cmd/graphlume@latest\n" +
-		"pkg=github.com/satyendrakumarsingh/graphlume/internal/cli\n"
+		"pkg=github.com/sutrakam/graphlume/internal/cli\n"
 	if string(out) != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out, want)
 	}

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // EnvShared turns the shared store off for one run when it is 0, false, no

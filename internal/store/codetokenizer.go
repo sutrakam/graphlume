@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/search"
 )
 
 // codeTokenizerSlice is how many files_fts rows the rebuild reads at a time,

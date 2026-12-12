@@ -15,8 +15,8 @@ package mcp
 import (
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
+	"github.com/sutrakam/graphlume/internal/autorun"
+	"github.com/sutrakam/graphlume/internal/indexhealth"
 )
 
 // Provenance describes the index behind an answer.

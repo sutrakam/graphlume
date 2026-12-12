@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // serveFake answers initialize, definition and shutdown like an editor's

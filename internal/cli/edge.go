@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/declared"
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/declared"
+	"github.com/sutrakam/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 func newEdgeCmd(g *Global) *cobra.Command {

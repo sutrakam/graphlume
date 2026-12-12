@@ -1,6 +1,6 @@
 package infer
 
-import "github.com/satyendrakumarsingh/graphlume/internal/registry"
+import "github.com/sutrakam/graphlume/internal/registry"
 
 // # A production file does not call a test helper by name
 //

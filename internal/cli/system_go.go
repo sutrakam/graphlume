@@ -6,10 +6,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // newSystemCallersCmd lists a symbol's callers across the estate.

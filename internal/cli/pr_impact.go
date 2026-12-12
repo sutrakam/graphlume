@@ -11,15 +11,15 @@ import (
 
 	"github.com/spf13/cobra"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/diffguard"
-	"github.com/satyendrakumarsingh/graphlume/internal/estate"
-	"github.com/satyendrakumarsingh/graphlume/internal/graph"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/report"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/diffguard"
+	"github.com/sutrakam/graphlume/internal/estate"
+	"github.com/sutrakam/graphlume/internal/graph"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 func newPRImpactCmd(g *Global) *cobra.Command {

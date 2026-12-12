@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
+	"github.com/sutrakam/graphlume/internal/indexhealth"
 )
 
 // revisionFacts is what an answer's provenance and notes read from the index

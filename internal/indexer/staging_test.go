@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func nodeTarball(t *testing.T, files map[string]string) []byte {

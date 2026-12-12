@@ -8,11 +8,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/safefile"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
-	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/proofsource"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // evidenceSchema names the evidence file's format. A change that removes or

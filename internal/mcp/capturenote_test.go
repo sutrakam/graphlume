@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 func seedCapture(kept []string, all bool) func(context.Context, *registry.Registry, int64) {

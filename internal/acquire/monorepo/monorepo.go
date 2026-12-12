@@ -46,7 +46,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/globmatch"
+	"github.com/sutrakam/graphlume/internal/globmatch"
 	"gopkg.in/yaml.v3"
 )
 

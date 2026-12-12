@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/sutrakam/graphlume/internal/restapi"
 )
 
 // TestTokenFileReloadedOnChange: with no reload signal at all (the Windows

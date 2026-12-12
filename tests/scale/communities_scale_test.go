@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/communities"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/communities"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Community detection reads every edge in the run once and partitions the file

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // DefaultMaxPaths bounds Paths when the caller passes no limit. An agent asking

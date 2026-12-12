@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/enrich"
 )
 
 // Coverage decomposes compiler proof against what the installed indexers

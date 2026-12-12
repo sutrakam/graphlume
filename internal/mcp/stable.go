@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/internal/slice"
+	"github.com/sutrakam/graphlume/internal/capability/hotspots"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/slice"
 )
 
 // StableContext is the part of an answer that holds until the repository's

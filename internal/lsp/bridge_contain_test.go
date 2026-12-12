@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 // The bridge opens each indexed file in the language server by joining the

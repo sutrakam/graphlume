@@ -11,12 +11,12 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/policy"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/internal/slice"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/policy"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/slice"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 func withPolicy(p policy.Policy) fullOption { return func(d *Deps) { d.Config.Policy = p } }

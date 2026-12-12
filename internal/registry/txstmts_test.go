@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // prepared runs fn in a write transaction and returns how many statements it prepared.

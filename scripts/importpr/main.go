@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	privateModule = "github.com/satyendrakumarsingh/graphlume"
+	privateModule = "github.com/sutrakam/graphlume"
 	publicModule  = "github.com/sutrakam/graphlume"
 	maxCells      = 25_000_000
 )

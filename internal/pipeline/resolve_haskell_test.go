@@ -3,7 +3,7 @@ package pipeline
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestHaskellResolution indexes a small cabal library, its executable and an

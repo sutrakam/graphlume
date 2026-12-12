@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/gitexec"
 )
 
 // OperationInProgress reports whether a multi-step git operation is in progress

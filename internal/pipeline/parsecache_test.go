@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
-	"github.com/satyendrakumarsingh/graphlume/internal/parsecache"
+	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/parsecache"
 )
 
 // countingRegistry counts the files its parsers actually parse.

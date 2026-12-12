@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
+	"github.com/sutrakam/graphlume/internal/auditfile"
 )
 
 // auditLogName is the audit log `init --agents` has the server write, under

@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/diffmini"
+	"github.com/sutrakam/graphlume/internal/diffmini"
 )
 
 func newDiffMinimizeCmd(g *Global) *cobra.Command {

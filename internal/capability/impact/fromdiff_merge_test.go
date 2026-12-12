@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/captest"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/captest"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Two seeds reach the same symbol: the claim kept is the one the traversal

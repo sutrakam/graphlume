@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // ParseSummaryListLimit is how many files each named list in a ParseSummary

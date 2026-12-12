@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // P-3: symbols[].FilePath and callers[].SrcID beside index_revision. Every

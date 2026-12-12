@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/supplychain"
+	"github.com/sutrakam/graphlume/internal/capability/supplychain"
 )
 
 // ServiceOptions configures a Service.

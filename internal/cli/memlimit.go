@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/governor"
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/governor"
 )
 
 // DefaultIndexMemoryLimit is the soft heap limit `graphlume index` runs

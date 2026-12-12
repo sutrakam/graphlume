@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // readSource reads a discovered file the way the incremental path does:

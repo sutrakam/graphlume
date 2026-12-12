@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
-	"github.com/satyendrakumarsingh/graphlume/internal/stacktrace"
+	"github.com/sutrakam/graphlume/internal/capability/tracelookup"
+	"github.com/sutrakam/graphlume/internal/stacktrace"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

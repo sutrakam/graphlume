@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // Options says how to shorten one output.

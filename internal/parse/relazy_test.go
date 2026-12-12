@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // TestNoEagerRegexps: a package-level regexp.MustCompile runs in every

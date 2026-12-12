@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/internal/report"
 )
 
 func overlapFixture(name string) string { return filepath.Join("testdata", "overlap", name) }

@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
-	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/portal"
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/sutrakam/graphlume/internal/httpx"
+	"github.com/sutrakam/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/portal"
+	"github.com/sutrakam/graphlume/internal/restapi"
 )
 
 // HubAuthHeader names the header that carries the hub's per-start token.

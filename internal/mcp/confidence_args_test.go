@@ -3,7 +3,7 @@ package mcp
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func TestParseMinConfidenceAcceptsEveryTier(t *testing.T) {

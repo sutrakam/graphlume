@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "$0")/../.." && pwd))"
 
 want="${1:?usage: verify-stamp.sh <version>}"
-pkg="github.com/satyendrakumarsingh/graphlume/internal/cli"
+pkg="github.com/sutrakam/graphlume/internal/cli"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 out="$tmpdir/graphlume"

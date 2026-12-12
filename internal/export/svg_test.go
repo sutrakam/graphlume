@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func TestSVGIsByteStableAcrossRuns(t *testing.T) {

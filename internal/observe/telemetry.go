@@ -56,7 +56,7 @@ import (
 const ServiceName = "graphlume"
 
 // instrumentationScope names this package as the origin of spans and metrics.
-const instrumentationScope = "github.com/satyendrakumarsingh/graphlume/internal/observe"
+const instrumentationScope = "github.com/sutrakam/graphlume/internal/observe"
 
 // Exporter selects where telemetry goes.
 type Exporter string

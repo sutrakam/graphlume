@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parsecache"
+	"github.com/sutrakam/graphlume/internal/parsecache"
 )
 
 func main() {

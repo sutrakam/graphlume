@@ -3,7 +3,7 @@ package licenses
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/relazy"
 )
 
 // The classifier identifies licence TEXT. It is deliberately small and

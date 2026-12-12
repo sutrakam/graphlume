@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
+	"github.com/sutrakam/graphlume/internal/semantic"
 )
 
 // A release binary carries the model: init --all turns semantic search on

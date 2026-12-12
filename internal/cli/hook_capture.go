@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
-	"github.com/satyendrakumarsingh/graphlume/internal/tee"
+	"github.com/sutrakam/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/tee"
 )
 
 // captureMax bounds one captured response.

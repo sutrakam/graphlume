@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/infra"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/analyze"
+	"github.com/sutrakam/graphlume/internal/analyze/infra"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Turning a deployment manifest into graph nodes.

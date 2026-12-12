@@ -8,7 +8,7 @@ import (
 	"testing/quick"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability"
 )
 
 var allLevels = []ReliabilityLevel{

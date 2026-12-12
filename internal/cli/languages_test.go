@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/parse"
 )
 
 // The report must not count a grammar that extracts nothing as a language

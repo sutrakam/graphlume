@@ -13,11 +13,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
-	"github.com/satyendrakumarsingh/graphlume/internal/snapshot"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/semantic"
+	"github.com/sutrakam/graphlume/internal/snapshot"
 )
 
 // Semantic search: symbols whose embedded text is close to the task's.

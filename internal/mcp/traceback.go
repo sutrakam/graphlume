@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
+	"github.com/sutrakam/graphlume/internal/capability/hotspots"
+	"github.com/sutrakam/graphlume/internal/capability/tracelookup"
 )
 
 // Flow verdicts: the three answers flow_verdict gives.

@@ -19,9 +19,9 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/sutrakam/graphlume/internal/config"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/restapi"
 )
 
 // These tests are written from the attacker's side of a shared server: a

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/sutrakam/graphlume/internal/enrich"
 )
 
 // TestHubEnricherStartsEnrichInTheProject: the page's Raise accuracy starts

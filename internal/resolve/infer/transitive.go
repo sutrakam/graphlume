@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // # Sourcing and including, followed past the first file

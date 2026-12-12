@@ -4,9 +4,9 @@ import (
 	"path"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Test classification lives in the shared package rather than in

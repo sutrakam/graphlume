@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/satyendrakumarsingh/graphlume/internal/githubapp"
+	"github.com/sutrakam/graphlume/internal/githubapp"
 	"io"
 	"log/slog"
 	"net/http"
@@ -24,11 +24,11 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/config"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/restapi"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // Serving many repositories from one server: `serve --http --all`, or

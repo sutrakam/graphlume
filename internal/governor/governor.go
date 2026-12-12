@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/lockfile"
 )
 
 // ErrNoSlot is returned when every slot stayed taken for the whole wait.

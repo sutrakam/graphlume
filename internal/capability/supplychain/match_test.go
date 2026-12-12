@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/analyze/deps"
 )
 
 func events(pairs ...string) []Event {

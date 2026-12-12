@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/dx"
-	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/dx"
+	"github.com/sutrakam/graphlume/internal/proofsource"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 func packTo(t *testing.T, root string) string {

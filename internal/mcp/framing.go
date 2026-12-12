@@ -22,12 +22,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/redirect"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/tests"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/tracelookup"
-	"github.com/satyendrakumarsingh/graphlume/internal/compile"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/internal/verify"
+	"github.com/sutrakam/graphlume/internal/capability/redirect"
+	"github.com/sutrakam/graphlume/internal/capability/tests"
+	"github.com/sutrakam/graphlume/internal/capability/tracelookup"
+	"github.com/sutrakam/graphlume/internal/compile"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/verify"
 )
 
 // appendOnce adds a note unless it is already present, so a redaction caveat

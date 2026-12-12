@@ -9,6 +9,8 @@ cannot use it yet.
 
 | Section | What is in it |
 |---|---|
+| [The agents most people use](#the-agents-most-people-use) | The eight most-used agents, with hook support |
+| [Check your agent is using GraphLume](#check-your-agent-is-using-graphlume) | `graphlume agent --check` and the audit log |
 | [Configured automatically](#configured-automatically) | 30 agents that `graphlume install` writes the config for |
 | [Set up by hand](#set-up-by-hand) | Agents configured through their own command or settings screen |
 | [Agents without local MCP](#agents-without-local-mcp) | Aider, Plandex, ChatGPT, Android Studio, and how each is served |
@@ -16,6 +18,43 @@ cannot use it yet.
 | [Guidance files](#guidance-files) | What `--rules` writes so the agent reaches for the graph first |
 | [How `graphlume install` edits config files](#how-graphlume-install-edits-config-files) | The merge rules that keep your other servers safe |
 | [Adding an agent](#adding-an-agent) | How to add support for one we have missed |
+
+## The agents most people use
+
+| Agent | `--client` | Hooks |
+|---|---|---|
+| Claude Code | `claude-code` | pre-tool, post-tool and session (`graphlume hooks install`) |
+| Codex CLI | `codex-cli` | none |
+| Cursor | `cursor` | not yet (the client has hooks GraphLume does not read yet) |
+| VS Code (Copilot) | `vs-code-copilot` | none |
+| Windsurf | `windsurf` | not yet (the client has hooks GraphLume does not read yet) |
+| Antigravity | `antigravity` | none |
+| Gemini CLI | `gemini-cli` | not yet (the client has hooks GraphLume does not read yet) |
+| Zed | `zed` | none |
+
+`graphlume install --client <name>` configures one of them; the full list is
+below.
+
+## Check your agent is using GraphLume
+
+```bash
+graphlume agent --check
+```
+
+It reports, line by line, whether the index is ready, which MCP tools the
+profile exposes, whether this repository's agent config registers GraphLume,
+and whether the agent's instruction file tells it when to use the graph. Each
+warning says what to run. Then ask the agent a question only the graph
+answers ("who calls `<a function>`?") and read the audit log the registration
+writes:
+
+```bash
+graphlume stats .graphlume/audit.jsonl
+```
+
+An agent that has the tools but no guidance keeps grepping; add the guidance
+with `graphlume agent --guidance >> AGENTS.md` (or your agent's own
+instruction file).
 
 ## Configured automatically
 

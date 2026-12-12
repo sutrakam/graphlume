@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 )
 
 // groundingTree is the working tree's changed files as prompt grounding

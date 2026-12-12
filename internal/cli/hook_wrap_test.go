@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 )
 
 // wrap runs `hook wrap` in dir and returns what it printed and its exit code.

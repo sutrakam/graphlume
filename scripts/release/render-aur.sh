@@ -24,7 +24,7 @@ sed -e "s/@VERSION@/v${ver}/" -e "s/@PKGVER@/${ver}/" -e "s/@SHA_LINUX_AMD64@/${
 url=https://github.com/sutrakam/graphlume
 cat >"$out/.SRCINFO" <<SRCINFO
 pkgbase = graphlume-bin
-	pkgdesc = Deterministic code intelligence and change safety for AI coding agents
+	pkgdesc = Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary.
 	pkgver = ${ver}
 	pkgrel = 1
 	url = ${url}

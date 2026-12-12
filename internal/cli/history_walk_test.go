@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/ownership"
+	"github.com/sutrakam/graphlume/internal/capability/ownership"
 )
 
 // demoWorkspace builds the public demo-workspace fixture (26 commits by four

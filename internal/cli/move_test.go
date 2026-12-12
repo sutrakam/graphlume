@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/move"
-	"github.com/satyendrakumarsingh/graphlume/internal/edit"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/move"
+	"github.com/sutrakam/graphlume/internal/edit"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 const (

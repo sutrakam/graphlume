@@ -42,7 +42,7 @@ Per-command flags are in [CLI.md](CLI.md); task-shaped walkthroughs are in
 Go 1.26+. Nothing else — no C compiler, no CGO.
 
 ```bash
-go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
+go install github.com/sutrakam/graphlume/cmd/graphlume@latest
 ```
 
 Or from source:

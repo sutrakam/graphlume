@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/childenv"
+	"github.com/sutrakam/graphlume/internal/childenv"
 )
 
 // ErrClientClosed is returned when operations are attempted on a closed client.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/sutrakam/graphlume/internal/search"
 )
 
 // Term is one extracted concept from a task, with how much it should count.

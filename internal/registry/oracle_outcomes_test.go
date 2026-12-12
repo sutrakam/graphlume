@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func outcomeRun(t *testing.T, r *Registry, targetLine int) (int64, map[string]int64) {

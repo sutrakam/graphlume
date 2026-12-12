@@ -3,7 +3,7 @@ package infer
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // TestPSR4Resolution: a PHP namespace reaches the file Composer's psr-4 map

@@ -3,8 +3,8 @@ package uihub
 import (
 	"net/http"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // settings answers GET /p/<id>/api/v1/config: the project's effective

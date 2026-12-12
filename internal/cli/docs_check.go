@@ -6,8 +6,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/doclink"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/analyze/doclink"
+	"github.com/sutrakam/graphlume/internal/security"
 
 	"github.com/spf13/cobra"
 )

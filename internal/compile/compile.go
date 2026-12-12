@@ -57,7 +57,7 @@ import (
 	"strings"
 	"unicode"
 
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	devctx "github.com/sutrakam/graphlume/internal/context"
 )
 
 // ErrEmptyIntent is returned when there is no request to compile. It is the one

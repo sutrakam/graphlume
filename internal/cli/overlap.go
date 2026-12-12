@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/report"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // `graphlume overlap`: which other pull requests change the same symbols as

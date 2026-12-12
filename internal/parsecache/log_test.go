@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/parse"
 )
 
 func logSize(t *testing.T, c *Cache) int64 {

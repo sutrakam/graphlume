@@ -13,11 +13,11 @@ import (
 	"sort"
 	"strings"
 
-	manifest "github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/supplychain"
-	"github.com/satyendrakumarsingh/graphlume/internal/parse"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	manifest "github.com/sutrakam/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/capability/supplychain"
+	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // SelectNPM chooses the npm packages to index for the repository at

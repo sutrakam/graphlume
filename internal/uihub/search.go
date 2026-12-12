@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/sutrakam/graphlume/internal/restapi"
 )
 
 const (

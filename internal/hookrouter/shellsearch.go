@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
+	"github.com/sutrakam/graphlume/internal/hookindex"
 )
 
 // searchProgram is how a shell search program reads its arguments: the short

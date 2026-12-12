@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // SchemaID names the shape of an exported audit line. Every line the file

@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/resolve/scip"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // TestReattributedRelationsAreHighWithTheSwitchOff: a relation whose source

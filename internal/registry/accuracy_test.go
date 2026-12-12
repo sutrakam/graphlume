@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // The adjudication is the one query in this package whose arithmetic is a

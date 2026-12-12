@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/errs"
 )
 
 // Why this file exists.

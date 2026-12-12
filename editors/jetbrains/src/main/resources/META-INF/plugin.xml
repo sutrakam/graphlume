@@ -1,7 +1,7 @@
 <idea-plugin>
   <id>dev.graphlume.mcp</id>
   <name>GraphLume</name>
-  <vendor>Satyendra Singh</vendor>
+  <vendor>Sutrakam</vendor>
   <description>Registers the GraphLume MCP server with Junie through graphlume setup.</description>
   <depends>com.intellij.modules.platform</depends>
   <extensions defaultExtensionNs="com.intellij">

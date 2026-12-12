@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func TestWorkersFor(t *testing.T) {

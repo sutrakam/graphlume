@@ -3,8 +3,8 @@ package pipeline
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/infra"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/analyze/infra"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func TestInfraEdgesServiceDeploysWorkload(t *testing.T) {

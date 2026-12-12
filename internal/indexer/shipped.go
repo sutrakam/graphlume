@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/download"
 )
 
 // ShippedMarker, at the root of a full edition's toolchains folder, lists

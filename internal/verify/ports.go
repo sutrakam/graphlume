@@ -3,8 +3,8 @@ package verify
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/architecture"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // ArchitectureSource re-checks the declared architecture against the index as

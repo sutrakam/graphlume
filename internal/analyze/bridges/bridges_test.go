@@ -3,7 +3,7 @@ package bridges
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 const jsCaller = `import { NativeModules } from 'react-native';

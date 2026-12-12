@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/testhome"
+	"github.com/sutrakam/graphlume/internal/testhome"
 )
 
 // TestMain runs the package with a throwaway HOME: `graphlume init` registers

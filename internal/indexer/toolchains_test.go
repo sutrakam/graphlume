@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 func TestToolchainDirHonoursOverride(t *testing.T) {

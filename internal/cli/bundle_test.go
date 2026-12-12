@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/multirepo"
 )
 
 // bundleFor runs `bundle --out` on root and returns the file's bytes.

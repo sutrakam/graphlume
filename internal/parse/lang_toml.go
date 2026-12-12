@@ -1,6 +1,6 @@
 package parse
 
-import "github.com/satyendrakumarsingh/graphlume/internal/relazy"
+import "github.com/sutrakam/graphlume/internal/relazy"
 
 // TOML. What the index holds, see fixtures/langs/toml/expected.tsv: every
 // table header [a.b] as a package named by its dotted path without the

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
-	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
+	"github.com/sutrakam/graphlume/internal/claudeconfig"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
 )
 
 // The cleanup engine. A project's footprint is a fixed list of parts; every

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
-	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
+	"github.com/sutrakam/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/proofcache"
 )
 
 func TestProofPendingMarkedAndCleared(t *testing.T) {

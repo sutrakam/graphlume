@@ -12,7 +12,7 @@
 set -euo pipefail
 RUNS="${RUNS:-7}"
 OWN_INIT_MAX_MS="${OWN_INIT_MAX_MS:-3.0}"
-MODULE="github.com/satyendrakumarsingh/graphlume"
+MODULE="github.com/sutrakam/graphlume"
 cd "$(dirname "$0")/../.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

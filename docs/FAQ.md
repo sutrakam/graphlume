@@ -1,5 +1,7 @@
 # FAQ
 
+Updated: 2026-12-12, for v1.1.0.
+
 The questions an evaluator actually asks. Where the honest answer is
 unflattering, it is here in full — a tool whose limits you have to discover by
 being burned by them is one you stop using.
@@ -9,6 +11,32 @@ Numbers cited are from [accuracy.md](accuracy.md) and
 so and names the corpus.
 
 ---
+
+## When is it not worth it?
+
+On a small single-language project, for a one-file edit, or when a string
+search answers the question: `rg` is simpler and has no index to keep. The
+first index is also slower than a name-matching tool's, because GraphLume
+resolves references across files before it answers (figures in
+[BENCHMARKS.md](../BENCHMARKS.md)). The README's
+[When not to use GraphLume](../README.md#when-not-to-use-graphlume) has the
+full list.
+
+## What does `exact` mean?
+
+A compiler proved the edge: the Go type checker built into GraphLume, or a
+language's SCIP indexer. Nothing else may claim `exact`; the rule is enforced
+in Go, in the database schema and before a run is published. Everything else
+is graded `high`, `medium` or `low`. See [confidence levels](confidence.md).
+
+## Which agents does it work with?
+
+Any agent that speaks MCP. `graphlume install --list` prints the table:
+`graphlume install` registers itself with 30 agents and editors (Claude Code,
+Codex CLI, Cursor, VS Code with Copilot, Windsurf, Antigravity, Gemini CLI,
+Zed and more) and prints the steps for 16 that are set up by hand. Agents
+without MCP can call the CLI with `--json` or the REST API. Details:
+[coding agents](guides/coding-agents.md).
 
 ## What happens if I never give it a SCIP index?
 

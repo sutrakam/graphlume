@@ -3,8 +3,8 @@ package pipeline
 import (
 	"context"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/proofcache"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // ProofPending returns, sorted, the files among paths whose compiler proof is

@@ -4,7 +4,7 @@ import (
 	stdctx "context"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/questions"
+	"github.com/sutrakam/graphlume/internal/capability/questions"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

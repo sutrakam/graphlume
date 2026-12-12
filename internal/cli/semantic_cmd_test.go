@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
-	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/semantic"
+	"github.com/sutrakam/graphlume/internal/semantic/fetch"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // The CLI-level opt-in and opt-out cases of the semantic plan (section 9):

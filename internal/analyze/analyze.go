@@ -26,18 +26,18 @@
 package analyze
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability"
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
-	cfg "github.com/satyendrakumarsingh/graphlume/internal/analyze/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/db"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/doclink"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/events"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/generated"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/analyze/api"
+	cfg "github.com/sutrakam/graphlume/internal/analyze/config"
+	"github.com/sutrakam/graphlume/internal/analyze/db"
+	"github.com/sutrakam/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/analyze/doclink"
+	"github.com/sutrakam/graphlume/internal/analyze/events"
+	"github.com/sutrakam/graphlume/internal/analyze/generated"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Result is everything one file contributed beyond its ordinary symbols.

@@ -13,9 +13,9 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/cluster"
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/analyze/cluster"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Edge is one relationship with the facts the ranking needs.

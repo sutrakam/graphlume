@@ -12,9 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/discover"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/discover"
+	"github.com/sutrakam/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookrouter"
 )
 
 // claudeConfigDir is where Claude Code keeps its settings and transcripts.

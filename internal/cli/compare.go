@@ -6,9 +6,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/diffgraph"
-	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
-	"github.com/satyendrakumarsingh/graphlume/internal/snapcompare"
+	"github.com/sutrakam/graphlume/internal/diffgraph"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
+	"github.com/sutrakam/graphlume/internal/snapcompare"
 )
 
 // newCompareCmd compares the shared-store indexes of two commits.

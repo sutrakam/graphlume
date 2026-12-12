@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // TestLatestReleaseTagFollowsTheRedirect: the tag is read from where the

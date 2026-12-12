@@ -3,8 +3,8 @@ package tests
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func TestTestsFloorIsMediumByDefault(t *testing.T) {

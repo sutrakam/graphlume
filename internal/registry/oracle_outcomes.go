@@ -9,7 +9,7 @@ import (
 	"sort"
 )
 
-const outcomeDigestVersion = "github.com/satyendrakumarsingh/graphlume/reference-outcomes/v1"
+const outcomeDigestVersion = "github.com/sutrakam/graphlume/reference-outcomes/v1"
 
 // emptyOutcome is the outcome digest of a file holding no references.
 var emptyOutcome = func() string {

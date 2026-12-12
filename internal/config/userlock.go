@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/lockfile"
 )
 
 // userConfigLockWait bounds how long a write to config.yml waits for another

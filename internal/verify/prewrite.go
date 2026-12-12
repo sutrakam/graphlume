@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/observe"
+	"github.com/sutrakam/graphlume/internal/observe"
 )
 
 // Pre-write checking: the content an agent is about to write, checked in

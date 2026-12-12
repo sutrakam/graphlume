@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/governor"
-	"github.com/satyendrakumarsingh/graphlume/internal/power"
+	"github.com/sutrakam/graphlume/internal/governor"
+	"github.com/sutrakam/graphlume/internal/power"
 )
 
 // detachedStarts records every command this package's code tried to start

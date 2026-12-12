@@ -6,7 +6,7 @@ import (
 	"io"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // secretsReport is what `doctor --secrets` found: the files whose stored text

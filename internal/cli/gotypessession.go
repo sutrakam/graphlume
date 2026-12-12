@@ -3,7 +3,7 @@ package cli
 import (
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
+	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
 )
 
 // goTypesSession is the process's one Go type-check session. `watch` and

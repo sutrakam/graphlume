@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/deadcode"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/deprecated"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/hotspots"
-	"github.com/satyendrakumarsingh/graphlume/internal/graph"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/deadcode"
+	"github.com/sutrakam/graphlume/internal/capability/deprecated"
+	"github.com/sutrakam/graphlume/internal/capability/hotspots"
+	"github.com/sutrakam/graphlume/internal/graph"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

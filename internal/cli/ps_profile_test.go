@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
+	"github.com/sutrakam/graphlume/internal/procreg"
 )
 
 // The child process: registers itself the way a server does (so it answers

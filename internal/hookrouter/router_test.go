@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookindex"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 )
 
 type fakeIndex struct {

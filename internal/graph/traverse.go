@@ -5,8 +5,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // Default bounds applied when a Query leaves them unset.

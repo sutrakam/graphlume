@@ -1,6 +1,6 @@
 package multirepo
 
-import "github.com/satyendrakumarsingh/graphlume/pkg/model"
+import "github.com/sutrakam/graphlume/pkg/model"
 
 // MatchKind names HOW a call was matched to a route. It is reported next to
 // every cross-repo edge because the three are not equally strong evidence and

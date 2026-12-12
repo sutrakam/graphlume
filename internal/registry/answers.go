@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // This file holds the reads an ANSWER needs beyond the rows it lists: which

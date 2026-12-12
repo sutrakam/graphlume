@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
+	"github.com/sutrakam/graphlume/internal/analyze/api"
 )
 
 // frameworkFixture is the smallest source file in which a framework declares a

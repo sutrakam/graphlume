@@ -4,7 +4,7 @@ import (
 	"context"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // reportImportTargets computes the file's import targets exactly as the

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/arch"
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/internal/arch"
+	devctx "github.com/sutrakam/graphlume/internal/context"
 )
 
 type stubArch struct {

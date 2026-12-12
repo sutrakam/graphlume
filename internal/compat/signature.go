@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // signatureKinds are the exported declarations whose shape callers depend on.

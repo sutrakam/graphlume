@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	scippb "github.com/scip-code/scip/bindings/go/scip"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // shiftedRestoreIndex is what the compiler writes once a line is added above

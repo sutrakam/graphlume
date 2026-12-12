@@ -12,8 +12,8 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // SCIP is the one format here that is not a graph. A SCIP index is a set of

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/autorun"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // corruptIndex overwrites the index with bytes SQLite cannot read, as a disk

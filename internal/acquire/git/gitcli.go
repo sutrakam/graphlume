@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
+	"github.com/sutrakam/graphlume/internal/gitexec"
 )
 
 // History through the git binary, for repositories go-git declines.

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compress"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookindex"
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/internal/untrusted"
+	"github.com/sutrakam/graphlume/internal/compress"
+	"github.com/sutrakam/graphlume/internal/hookindex"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/internal/untrusted"
 )
 
 const (

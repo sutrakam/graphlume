@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
-	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
-	"github.com/satyendrakumarsingh/graphlume/internal/tee"
+	"github.com/sutrakam/graphlume/internal/claudeconfig"
+	"github.com/sutrakam/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookrouter"
+	"github.com/sutrakam/graphlume/internal/tee"
 )
 
 const teeIgnore = tee.Dir + "/"

@@ -1,6 +1,6 @@
 package pipeline
 
-import "github.com/satyendrakumarsingh/graphlume/pkg/model"
+import "github.com/sutrakam/graphlume/pkg/model"
 
 // resolveFQNs fills in the default qualified name for symbols that have none,
 // so that the identity used for de-duplication is the identity the registry

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/generated"
+	"github.com/sutrakam/graphlume/internal/analyze/generated"
 )
 
 const (

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	acqfs "github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 func TestLockPathReplacesTheExtension(t *testing.T) {

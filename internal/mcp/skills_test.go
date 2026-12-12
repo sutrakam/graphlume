@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/packaging"
+	"github.com/sutrakam/graphlume/packaging"
 )
 
 // skillFile matches the skill files the plugin trees ship: a SKILL.md per

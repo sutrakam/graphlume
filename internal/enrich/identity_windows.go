@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/proc"
+	"github.com/sutrakam/graphlume/internal/proc"
 )
 
 // tasklist reports the image name for pid, or "" when there is no such process.

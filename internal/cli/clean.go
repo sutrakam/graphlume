@@ -18,13 +18,13 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
-	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/sutrakam/graphlume/internal/claudeconfig"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/instrfile"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/pipeline"
+	"github.com/sutrakam/graphlume/internal/procreg"
+	"github.com/sutrakam/graphlume/internal/safefile"
 )
 
 func newCleanCmd(g *Global) *cobra.Command {
@@ -982,7 +982,7 @@ OVERVIEW
 
 HOW TO RECOVER
   If you clean a repository or machine and wish to re-enable GraphLume later:
-  1. Re-install binary: go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
+  1. Re-install binary: go install github.com/sutrakam/graphlume/cmd/graphlume@latest
   2. In your project: graphlume init --all
 ================================================================================`)
 }

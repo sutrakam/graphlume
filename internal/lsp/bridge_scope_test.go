@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
-	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/sutrakam/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/indexer"
 )
 
 // TestTypeScriptServerFilesOpenUnderTheirOwnLanguageID: one server serves

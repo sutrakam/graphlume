@@ -1,8 +1,8 @@
 package pipeline
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/extractver"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // The registry may not import extractver, so pipeline, the layer above both,

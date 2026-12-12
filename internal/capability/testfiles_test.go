@@ -3,7 +3,7 @@ package capability
 import (
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/engine"
+	"github.com/sutrakam/graphlume/internal/engine"
 )
 
 func TestIsTestPath(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/internal/compat"
 )
 
 func TestCompatFindingsAndPRSection(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability"
 )
 
 // testFiles lists the run's files that capability.IsTestPath reads as test

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 )
 
 // hookSessionLedger answers the Read guard's questions from hooks.db. Each

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/sutrakam/graphlume/internal/errs"
 )
 
 // The tests below run a real subprocess, because the two properties they check —

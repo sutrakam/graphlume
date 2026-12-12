@@ -3,8 +3,8 @@ package analyze
 import (
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/db"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/analyze/db"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // CaveatMigrationsNotReplayed is attached to every column fact read from an

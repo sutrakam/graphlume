@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/sutrakam/graphlume/internal/acquire/fs"
 )
 
 func TestLockIndexRetryingLogsEveryAttempt(t *testing.T) {

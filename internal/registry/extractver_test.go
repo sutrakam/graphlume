@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/extractver"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 func TestFilesCarryTheirExtractorVersion(t *testing.T) {

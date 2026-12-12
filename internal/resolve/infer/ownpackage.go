@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"path"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // ownPackageCall binds `pkg::f()` where pkg is a package the repository

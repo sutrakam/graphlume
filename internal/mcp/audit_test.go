@@ -19,7 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/observe"
+	"github.com/sutrakam/graphlume/internal/observe"
 )
 
 // auditCanaries are argument values no audit log may contain: what someone was

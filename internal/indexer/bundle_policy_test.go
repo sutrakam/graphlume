@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // rubyPack is a pack holding a stand-in scip-ruby release whose bytes match a

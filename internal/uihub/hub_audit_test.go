@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/mcp"
 )
 
 type lockedBuf struct {

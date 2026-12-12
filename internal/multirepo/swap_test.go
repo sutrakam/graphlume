@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/sutrakam/graphlume/internal/store"
 )
 
 // writeMarkerIndex creates a SQLite file at path holding one marker value.

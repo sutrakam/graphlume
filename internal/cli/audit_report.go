@@ -15,7 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/csvcell"
+	"github.com/sutrakam/graphlume/internal/csvcell"
 )
 
 // auditReportRow is one line of `audit report`: what one token did in one

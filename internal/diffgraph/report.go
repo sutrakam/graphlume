@@ -1,7 +1,7 @@
 package diffgraph
 
 import (
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // ChangeKind names one class of semantic difference. Grouping is by the THING

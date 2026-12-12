@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // TestRunRefusesABuildNobodyAgreedTo: the plan gates C++, C# and native Java

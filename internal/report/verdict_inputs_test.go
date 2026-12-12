@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/compat"
+	"github.com/sutrakam/graphlume/internal/compat"
 )
 
 // TestVerdictWithholdsApproveOnApproximateCompatOrDownstream pins that an

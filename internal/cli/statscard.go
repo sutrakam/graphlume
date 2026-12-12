@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/download"
-	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
+	"github.com/sutrakam/graphlume/internal/download"
+	devmcp "github.com/sutrakam/graphlume/internal/mcp"
 )
 
 // THE USAGE CARD.

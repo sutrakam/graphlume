@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/bench"
-	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/internal/bench"
+	"github.com/sutrakam/graphlume/internal/registry"
 )
 
 // `graphlume accuracy` — what GraphLume gets right and what it misses, on YOUR

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
-	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
+	"github.com/sutrakam/graphlume/internal/restapi"
+	"github.com/sutrakam/graphlume/internal/uihub"
 )
 
 // An estate file that cannot be read made openAgentServer fail, so the hub

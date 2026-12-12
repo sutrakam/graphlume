@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // dep_file_out (migration 0006) keeps, for each file of the run with a path,

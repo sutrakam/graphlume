@@ -15,10 +15,10 @@ import (
 // configs). Such a package needs a TestMain calling testhome.Run. internal/cli
 // is exempt: its own TestMain (main_test.go) does the same and more.
 func TestTestsThatRunCommandsIsolateTheHome(t *testing.T) {
-	const cli = "github.com/satyendrakumarsingh/graphlume/internal/cli"
+	const cli = "github.com/sutrakam/graphlume/internal/cli"
 	out, err := exec.Command("go", "list", "-f",
 		"{{.ImportPath}}\t{{.Dir}}\t{{join .TestImports \" \"}} {{join .XTestImports \" \"}}",
-		"github.com/satyendrakumarsingh/graphlume/...").Output()
+		"github.com/sutrakam/graphlume/...").Output()
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}

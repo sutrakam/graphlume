@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/security"
-	"github.com/satyendrakumarsingh/graphlume/packaging"
+	"github.com/sutrakam/graphlume/internal/security"
+	"github.com/sutrakam/graphlume/packaging"
 )
 
 const (

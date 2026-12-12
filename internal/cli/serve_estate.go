@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/config"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	policycheck "github.com/satyendrakumarsingh/graphlume/internal/policy/check"
+	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	policycheck "github.com/sutrakam/graphlume/internal/policy/check"
 )
 
 // The estate the MCP server's estate tool reads, and where it may come from.

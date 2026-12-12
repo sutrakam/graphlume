@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
+	"github.com/sutrakam/graphlume/internal/autorun"
 )
 
 // auto-index is what every managed git hook runs. It builds the index and

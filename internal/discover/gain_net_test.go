@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
+	"github.com/sutrakam/graphlume/internal/hookledger"
 )
 
 // A 40 KB file answered with a 2 KB outline, then read in a 6 KB range by the

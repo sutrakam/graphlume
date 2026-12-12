@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/report"
+	"github.com/sutrakam/graphlume/internal/report"
 )
 
 func TestVerdictExitCodes(t *testing.T) {

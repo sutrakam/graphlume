@@ -48,7 +48,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
+	"github.com/sutrakam/graphlume/internal/httpx"
 )
 
 //go:embed assets

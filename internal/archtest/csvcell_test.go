@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/tools/go/packages"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/csvcell"
+	"github.com/sutrakam/graphlume/internal/csvcell"
 )
 
 // Rule 16: every CSV cell is written through internal/csvcell.

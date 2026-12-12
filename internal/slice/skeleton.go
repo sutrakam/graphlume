@@ -3,7 +3,7 @@ package slice
 import (
 	"fmt"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/prune"
+	"github.com/sutrakam/graphlume/internal/prune"
 )
 
 // SkeletonResult holds the outcome of an adaptive skeleton body-stripping slice.

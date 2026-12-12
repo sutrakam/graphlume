@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/questions"
-	"github.com/satyendrakumarsingh/graphlume/pkg/model"
+	"github.com/sutrakam/graphlume/internal/capability/questions"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // context with no task is the entry point for someone new to the repository:

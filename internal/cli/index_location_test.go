@@ -9,7 +9,7 @@ import (
 	gogit "github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
+	"github.com/sutrakam/graphlume/internal/sharedstore"
 )
 
 // foreignCheckout makes a read-only git checkout with an origin and points

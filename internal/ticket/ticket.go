@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/sutrakam/graphlume/internal/lockfile"
 )
 
 // Queue is the waiters of one lock file.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/verify"
+	"github.com/sutrakam/graphlume/internal/verify"
 )
 
 // precheckOf calls precheck and decodes its structured verdict.

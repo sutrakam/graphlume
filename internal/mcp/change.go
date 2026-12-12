@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/impact"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )

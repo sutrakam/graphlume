@@ -9,7 +9,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/globmatch"
+	"github.com/sutrakam/graphlume/internal/globmatch"
 )
 
 // Why this file exists rather than a dependency:

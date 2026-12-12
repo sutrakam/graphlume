@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/lease"
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/lease"
+	"github.com/sutrakam/graphlume/internal/multirepo"
 )
 
 // writerLeaseFile is the lease file internal/lease keeps in an index's

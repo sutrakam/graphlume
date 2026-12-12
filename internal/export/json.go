@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/metrics"
+	"github.com/sutrakam/graphlume/internal/analyze/metrics"
 )
 
 // JSONNode is one node on the wire.

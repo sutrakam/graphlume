@@ -13,7 +13,7 @@ import (
 
 // SchemaURL is where the generated schema is published; `graphlume init`
 // writes it into .graphlume.yml as a yaml-language-server comment.
-const SchemaURL = "https://raw.githubusercontent.com/satyendrakumarsingh/graphlume/main/docs/reference/graphlume.schema.json"
+const SchemaURL = "https://raw.githubusercontent.com/sutrakam/graphlume/main/docs/reference/graphlume.schema.json"
 
 // SchemaComment is the first line `graphlume init` puts in .graphlume.yml.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL

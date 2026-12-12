@@ -9,10 +9,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability"
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/partition"
-	"github.com/satyendrakumarsingh/graphlume/internal/graph"
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
+	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/capability/partition"
+	"github.com/sutrakam/graphlume/internal/graph"
 )
 
 // newPartitionCmd splits a set of symbols to change into groups that separate

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/analyze/deps"
+	"github.com/sutrakam/graphlume/internal/analyze/deps"
 )
 
 // Advisories are OSV records (https://ossf.github.io/osv-schema/) read from

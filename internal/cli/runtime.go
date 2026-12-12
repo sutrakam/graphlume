@@ -8,11 +8,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/capability/runtime"
-	"github.com/satyendrakumarsingh/graphlume/internal/compile"
-	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
-	"github.com/satyendrakumarsingh/graphlume/internal/graph"
-	"github.com/satyendrakumarsingh/graphlume/internal/trace"
+	"github.com/sutrakam/graphlume/internal/capability/runtime"
+	"github.com/sutrakam/graphlume/internal/compile"
+	devctx "github.com/sutrakam/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/internal/graph"
+	"github.com/sutrakam/graphlume/internal/trace"
 
 	"github.com/spf13/cobra"
 )

@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
-	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
-	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
+	"github.com/sutrakam/graphlume/internal/multirepo"
+	"github.com/sutrakam/graphlume/internal/procreg"
+	"github.com/sutrakam/graphlume/internal/uihub"
 )
 
 // hubAnswering serves /api/v1/hub as a hub would and returns its address.
