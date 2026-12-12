@@ -112,18 +112,29 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 		return Pack{}, err
 	}
 
-	seeds := findSeeds(cat, intent, tuning.Thresholds)
-	lexical, err := searchLexical(ctx, reg, intent, tuning.Thresholds)
-	if err != nil {
+	// What each word says about THIS repository, not only its part in the
+	// sentence: a word most files contain must not outvote the task's rare
+	// one. See rarity.go.
+	// The same queries are the text evidence: every file each term is in.
+	rarityTerms := intent.Terms
+	if len(rarityTerms) > maxRarityTerms {
+		rarityTerms = rarityTerms[:maxRarityTerms]
+	}
+	matches := matchTerms(ctx, reg, rarityTerms)
+	if err := ctx.Err(); err != nil {
 		return Pack{}, err
 	}
+	intent = weighByRarity(matches, len(cat.files), intent)
+
+	seeds := findSeeds(cat, intent, tuning.Thresholds)
+	lexical := lexicalHits(intent, matches, tuning.Thresholds)
 	// Text evidence seeds the walk too. Without this the call graph is
 	// unreachable whenever the task is phrased in the user's vocabulary rather
 	// than the code's — see addLexicalSeeds.
 	// And each function's and method's own text, which finds a definition
 	// deep in a long file that file-level text ranks out of reach.
 	defEvidence := definitionEvidence(cat, intent, searchDefinitions(ctx, reg, intent, tuning.Thresholds))
-	seeds = addLexicalSeeds(cat, intent, seeds, lexical, defEvidence, tuning.Thresholds)
+	seeds = addLexicalSeeds(ctx, cat, intent, seeds, lexical, defEvidence, tuning.Thresholds)
 	seeds = withExplicitSeeds(cat, seeds, req.Seeds)
 
 	// The caller's expand terms: one more lexical signal, below the task's
@@ -459,7 +470,7 @@ func (b *builder) fromLexical(hits map[int64]*lexicalHit) {
 			best = h.best
 		}
 	}
-	total := b.intent.TotalWeight()
+	total := b.intent.textTotal()
 
 	fileIDs := make([]int64, 0, len(hits))
 	for id := range hits {

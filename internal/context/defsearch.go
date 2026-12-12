@@ -95,7 +95,7 @@ func searchDefinitions(ctx context.Context, reg Registry, in Intent, th Threshol
 			h := hits[id]
 			if h != nil && !contains(h.terms, t.Text) {
 				h.terms = append(h.terms, t.Text)
-				h.weight += t.Weight
+				h.weight += t.textWeight()
 			}
 		}
 	}
@@ -128,7 +128,7 @@ func definitionEvidence(cat *catalogue, in Intent, hits map[int64]*defHit) map[i
 			best = h.score
 		}
 	}
-	total := in.TotalWeight()
+	total := in.textTotal()
 	ids := make([]int64, 0, len(hits))
 	for id := range hits {
 		ids = append(ids, id)
