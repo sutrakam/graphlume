@@ -747,6 +747,7 @@ the call through.
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
 | `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. When the session's last GraphLume answer named a place in that file, the answer opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset` or `limit` always goes through |
 | `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
+| `Bash`, a `grep` or `rg` for one exact indexed identifier, inside the project | runs as written, with the identifier's definitions, callers count and callers as `file:line` added as context in either `hook_mode`. Nothing is added for a regular expression, more than one pattern or a pattern file, `-i` or `-v`, a path outside the project, a pipe or list, or past the decision bound |
 
 With `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` (experimental, off by
 default), a whole-file `Read` of a long file in which the session's last

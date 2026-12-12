@@ -655,7 +655,7 @@ func unmergeGooseYAML(existing []byte, name string) ([]byte, bool, error) {
 }
 
 // clientHook is where and for which tools a client's PreToolUse hook goes.
-// Only a client whose documented hook input and output are Claude Code's has
+// Only a client with a hook shape (hookrouter.ShapeFor, by its short name) has
 // one: the router answers in that shape.
 type clientHook struct {
 	Path    string
