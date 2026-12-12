@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // # Rust: a bare call to a name a `use` brought in
@@ -380,4 +381,101 @@ func (r *Resolver) rustUsedTypes(c call, name string, types []registry.SymbolInd
 func (r *Resolver) rustSiblingModule(filePath, head string) bool {
 	dir := path.Dir(filePath)
 	return r.layout.HasRustFile(path.Join(dir, head+".rs")) || r.layout.HasRustFile(path.Join(dir, head, "mod.rs"))
+}
+
+// rustPathTypeCall binds `crate::config::Settings::load()`, and the same
+// through `self::`, `super::`, a child module, a module a `use` brought in, or
+// (from an example, test or bench) the library's crate name: the path before
+// the type says which file declares it, so the call is on that type and not on
+// whichever type of the name is first or unique elsewhere. A path whose module
+// is in this crate and does not declare the type re-exports it, and the
+// crate's one type of the name stands for it, as for a `use`
+// (rustUsedTypes). ok is false when the path places no file of this
+// repository, and the other rules go on.
+func (r *Resolver) rustPathTypeCall(c call, segs []string, stats *Stats) (decision, bool) {
+	if c.spec.Name != "rust" || len(segs) < 2 {
+		return decision{}, false
+	}
+	name := segs[len(segs)-1]
+	if !capitalised(name) {
+		return decision{}, false
+	}
+	root, caller, outside, ok := r.rustCrateOf(c.fr.Path)
+	if !ok {
+		return decision{}, false
+	}
+	mod := append([]string{}, segs[:len(segs)-1]...)
+	var places [][]string
+	switch head := mod[0]; {
+	case outside:
+		if head == "crate" || head == "self" || head == "super" || c.spec.hasExternalRoot(mod) ||
+			r.layout.DeclaresDependency(head) || r.layout.DeclaresDependency(strings.ReplaceAll(head, "_", "-")) ||
+			r.rustSiblingModule(c.fr.Path, head) {
+			return decision{}, false
+		}
+		places = [][]string{append([]string{}, mod[1:]...)}
+	case head == "self":
+		places = [][]string{append(append([]string{}, caller...), mod[1:]...)}
+	case head == "super":
+		// `super::super::a::T`: one level up for each.
+		up, rest := caller, mod
+		for len(rest) > 0 && rest[0] == "super" {
+			if len(up) == 0 {
+				return decision{}, false
+			}
+			up, rest = up[:len(up)-1], rest[1:]
+		}
+		places = [][]string{append(append([]string{}, up...), rest...)}
+	case c.spec.hasExternalRoot(mod):
+		return decision{}, false
+	default:
+		places = rustPlace(caller, mod, false)
+		// The head is a module a `use` brought in: `use crate::config;`
+		// then `config::Settings::load()`.
+		for _, e := range c.imports.imports {
+			if e.alias != "" || !strings.Contains(e.raw, "::") {
+				continue
+			}
+			parts := strings.Split(e.raw, "::")
+			if parts[len(parts)-1] == head && parts[0] == "crate" {
+				places = append(places, append(append([]string{}, parts[1:]...), mod[1:]...))
+			}
+		}
+	}
+	files := rustFilesOf(root, places)
+	placed := false
+	for f := range files {
+		if r.layout.HasRustFile(f) {
+			placed = true
+		}
+	}
+	if !placed {
+		return decision{}, false
+	}
+	var declared, crate []registry.SymbolIndexEntry
+	for _, s := range c.symbols[name] {
+		if !isTypeKind(s.Kind) || !c.spec.canBind(s, model.EdgeReferences) {
+			continue
+		}
+		if files[s.FilePath] {
+			declared = append(declared, s)
+		}
+		if strings.HasPrefix(s.FilePath, root+"/") {
+			crate = append(crate, s)
+		}
+	}
+	group, strong := declared, true
+	if len(group) == 0 {
+		group, strong = crate, false
+	}
+	if len(group) != 1 {
+		return decision{}, false
+	}
+	s := group[0]
+	qual, _ := strings.CutPrefix(s.FQN, s.FilePath+":")
+	t := typeRef{name: name, fileID: s.FileID, filePath: s.FilePath, qual: qual, strong: strong}
+	if d, ok := c.bindMember(t, ruleStatedType); ok {
+		return d, true
+	}
+	return r.inherit(c, t, false, unresolvedCall, stats), true
 }
