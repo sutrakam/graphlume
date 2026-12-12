@@ -23,6 +23,7 @@ import (
 // sweepCorpus is one benchmark case file and the tree its cases are written
 // against, both in this repository.
 type sweepCorpus struct {
+	name  string
 	cases string
 	root  string
 }
@@ -30,8 +31,8 @@ type sweepCorpus struct {
 // sweepCorpora are the bench case files fixtures/bench holds: payment.yml
 // over the bundled payment fixture, self.yml over GraphLume's own source.
 var sweepCorpora = []sweepCorpus{
-	{cases: "../../fixtures/bench/payment.yml", root: "../../fixtures/payment-platform"},
-	{cases: "../../fixtures/bench/self.yml", root: "../.."},
+	{name: "payment", cases: "../../fixtures/bench/payment.yml", root: "../../fixtures/payment-platform"},
+	{name: "self", cases: "../../fixtures/bench/self.yml", root: "../.."},
 }
 
 // TestContextDefaultsSweep measures context's recall at each budget, view and
@@ -53,7 +54,22 @@ func TestContextDefaultsSweep(t *testing.T) {
 		found, expected, tokens, calls int
 	}
 	table := map[string]*cell{}
-	key := func(view, floor string, budget int) string { return fmt.Sprintf("%s|%s|%d", view, floor, budget) }
+	// Each cell is counted per corpus and over both ("all").
+	key := func(corpus, view, floor string, budget int) string {
+		return fmt.Sprintf("%s|%s|%s|%d", corpus, view, floor, budget)
+	}
+	add := func(corpus, view, floor string, budget, found, expected, tokens int) {
+		for _, c := range []string{corpus, "all"} {
+			k := key(c, view, floor, budget)
+			if table[k] == nil {
+				table[k] = &cell{}
+			}
+			table[k].found += found
+			table[k].expected += expected
+			table[k].tokens += tokens
+			table[k].calls++
+		}
+	}
 
 	for _, corpus := range sweepCorpora {
 		src, err := os.ReadFile(corpus.cases)
@@ -64,8 +80,23 @@ func TestContextDefaultsSweep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sess, door := sweepSession(t, corpus.root)
+		reg, g, run, cfg := sweepIndex(t, corpus.root)
+		sess, door := sweepConnect(t, reg, g, cfg)
 		for _, c := range cases {
+			// The engine's whole pack at the case's own budget, the way
+			// 'graphlume bench' scores it, for comparison with the first
+			// page an agent reads.
+			eb := devctx.DefaultBudget()
+			if c.MaxTokens > 0 {
+				eb.MaxTokensEstimate = c.MaxTokens
+			}
+			whole, err := devctx.NewAssembler().Assemble(context.Background(), reg, g, run, devctx.Request{Task: c.Task, Budget: eb})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws := bench.Score(c, whole)
+			add(corpus.name, "engine", "all", 0, len(ws.Found), len(c.Expect), whole.TokenEstimate)
+			t.Logf("%s/%s: engine found %v, missing %v", corpus.name, c.ID, ws.Found, ws.Missing)
 			// pack, given the case's expected names as its symbols: the share
 			// of the sections it found that fit the budget.
 			for _, floor := range floors {
@@ -75,26 +106,20 @@ func TestContextDefaultsSweep(t *testing.T) {
 					if res.IsError {
 						t.Fatalf("pack %s at %d/%s: %s", c.ID, b, floor, resultText(res))
 					}
-					k := key("pack", floor, b)
-					if table[k] == nil {
-						table[k] = &cell{}
-					}
+					in, total := 0, 0
 					for _, n := range structured(t, res.StructuredContent).Notes {
-						var part string
-						var in, cut int
-						if i := strings.LastIndex(n, ": "); i > 0 {
-							part = n[:i]
-							if _, err := fmt.Sscanf(n[i+2:], "%d included, %d cut", &in, &cut); err != nil {
-								continue
-							}
+						var a, cut int
+						i := strings.LastIndex(n, ": ")
+						if i <= 0 {
+							continue
 						}
-						if part != "" {
-							table[k].found += in
-							table[k].expected += in + cut
+						if _, err := fmt.Sscanf(n[i+2:], "%d included, %d cut", &a, &cut); err != nil {
+							continue
 						}
+						in += a
+						total += a + cut
 					}
-					table[k].tokens += (len(resultText(res)) + 3) / 4
-					table[k].calls++
+					add(corpus.name, "pack", floor, b, in, total, (len(resultText(res))+3)/4)
 				}
 			}
 			for _, view := range views {
@@ -115,22 +140,22 @@ func TestContextDefaultsSweep(t *testing.T) {
 							pack.Items = append(pack.Items, devctx.Item{Kind: it.Kind, Name: it.Name, FQN: it.FQN, Path: it.Path})
 						}
 						score := bench.Score(bench.Case{ID: c.ID, Task: c.Task, Expect: c.Expect}, pack)
-						k := key(view, floor, b)
-						if table[k] == nil {
-							table[k] = &cell{}
-						}
-						table[k].found += len(score.Found)
-						table[k].expected += len(c.Expect)
-						table[k].tokens += (len(text) + 3) / 4
-						table[k].calls++
+						add(corpus.name, view, floor, b, len(score.Found), len(c.Expect), (len(text)+3)/4)
 					}
 				}
 			}
 		}
 	}
 
+	pct := func(c *cell) string {
+		if c == nil || c.expected == 0 {
+			return "    -"
+		}
+		return fmt.Sprintf("%5.1f%%", 100*float64(c.found)/float64(c.expected))
+	}
 	var out strings.Builder
-	out.WriteString("view    floor   budget  recall  mean_answer_tokens\n")
+	out.WriteString("context, first page:  recall payment / self / all, mean answer tokens (all)\n")
+	out.WriteString("view    floor   budget  payment   self     all     tokens\n")
 	for _, view := range views {
 		v := view
 		if v == "" {
@@ -138,18 +163,20 @@ func TestContextDefaultsSweep(t *testing.T) {
 		}
 		for _, floor := range floors {
 			for _, b := range budgets {
-				c := table[key(view, floor, b)]
-				fmt.Fprintf(&out, "%-7s %-7s %6d  %5.1f%%  %d\n", v, floor, b,
-					100*float64(c.found)/float64(c.expected), c.tokens/c.calls)
+				all := table[key("all", view, floor, b)]
+				fmt.Fprintf(&out, "%-7s %-7s %6d  %s  %s  %s  %d\n", v, floor, b,
+					pct(table[key("payment", view, floor, b)]), pct(table[key("self", view, floor, b)]), pct(all), all.tokens/all.calls)
 			}
 		}
 	}
-	out.WriteString("\npack (line ranges)  floor   budget  sections_kept  mean_answer_tokens\n")
+	fmt.Fprintf(&out, "engine whole pack at each case's max_tokens: payment %s  self %s  all %s\n",
+		pct(table[key("payment", "engine", "all", 0)]), pct(table[key("self", "engine", "all", 0)]), pct(table[key("all", "engine", "all", 0)]))
+	out.WriteString("\npack (line ranges): sections kept payment / self / all, mean answer tokens (all)\n")
 	for _, floor := range floors {
 		for _, b := range packBudgets {
-			c := table[key("pack", floor, b)]
-			fmt.Fprintf(&out, "pack                %-7s %6d  %5.1f%%  %d\n", floor, b,
-				100*float64(c.found)/float64(max(c.expected, 1)), c.tokens/c.calls)
+			all := table[key("all", "pack", floor, b)]
+			fmt.Fprintf(&out, "pack    %-7s %6d  %s  %s  %s  %d\n", floor, b,
+				pct(table[key("payment", "pack", floor, b)]), pct(table[key("self", "pack", floor, b)]), pct(all), all.tokens/all.calls)
 		}
 	}
 	t.Log("\n" + out.String())
@@ -160,10 +187,8 @@ func TestContextDefaultsSweep(t *testing.T) {
 	}
 }
 
-// sweepSession indexes root in memory, resolves it, and connects a client to
-// a full-profile server over that index and one to a compact-profile server,
-// whose front door has the pack action.
-func sweepSession(t *testing.T, root string) (full, door *sdk.ClientSession) {
+// sweepIndex indexes root in memory and resolves it, as the indexer does.
+func sweepIndex(t *testing.T, root string) (*registry.Registry, *graph.Graph, int64, config.Config) {
 	t.Helper()
 	ctx := context.Background()
 	abs, err := filepath.Abs(root)
@@ -207,10 +232,18 @@ func sweepSession(t *testing.T, root string) (full, door *sdk.ClientSession) {
 	if _, err := pipeline.Resolve(ctx, reg, run.ID, pipeline.ResolveOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	return reg, graph.New(db), run.ID, cfg
+}
+
+// sweepConnect connects a client to a full-profile server over the index and
+// one to a compact-profile server, whose front door has the pack action.
+func sweepConnect(t *testing.T, reg *registry.Registry, g *graph.Graph, cfg config.Config) (full, door *sdk.ClientSession) {
+	t.Helper()
+	ctx := context.Background()
 	connect := func(profile config.MCPProfile) *sdk.ClientSession {
 		c := cfg
 		c.MCPProfile = profile
-		srv, err := New(Deps{Registry: reg, Graph: graph.New(db), Config: c})
+		srv, err := New(Deps{Registry: reg, Graph: g, Config: c})
 		if err != nil {
 			t.Fatal(err)
 		}
