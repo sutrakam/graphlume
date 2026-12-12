@@ -428,6 +428,7 @@ func TestActionAttestsWhatItUploads(t *testing.T) {
 // local origin. A full clone stays full (no --depth=1 turning it shallow), a
 // shallow clone is deepened, and either way origin/<base> resolves.
 func TestActionFetchKeepsFullClone(t *testing.T) {
+	parallelTest(t)
 	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "action", "fetch-base.sh"))
 	if err != nil {
 		t.Fatal(err)

@@ -22,6 +22,7 @@ func driftCount(m map[string][]string) int {
 }
 
 func TestDriftReportsMissingAndStale(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"main.go": "package main\n\nfunc a() { b() }\nfunc b() {}\nfunc c() {}\n",
@@ -52,6 +53,7 @@ func TestDriftReportsMissingAndStale(t *testing.T) {
 }
 
 func TestDriftUsesWorkingTreeSnapshot(t *testing.T) {
+	parallelTest(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
@@ -137,6 +139,7 @@ func TestDriftSnapshotCopiesOnlyIndexedFiles(t *testing.T) {
 }
 
 func TestDoctorSuspectEdgesReportsAndIsQuiet(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc a() { b() }\nfunc b() {}\n"})
 	if out, err := run(t, root, "init", "--index"); err != nil {
@@ -190,6 +193,7 @@ func TestDriftCleanBuildIsNonInteractive(t *testing.T) {
 // TestDriftIgnoresCompilerOnlyEdges: the clean build runs no external
 // compiler indexer, so an edge only one proved is not reported as stale.
 func TestDriftIgnoresCompilerOnlyEdges(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc a() {}\nfunc b() {}\n"})
 	if out, err := run(t, root, "init", "--index"); err != nil {

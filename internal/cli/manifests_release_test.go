@@ -15,6 +15,7 @@ import (
 // registry: each names the windows_arm64 asset with its own checksum, and the
 // amd64 entries keep theirs.
 func TestManifestsCoverWindowsArm64(t *testing.T) {
+	parallelTest(t)
 	for _, tool := range []string{"bash", "jq"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("no %s", tool)

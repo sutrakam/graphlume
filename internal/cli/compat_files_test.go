@@ -12,6 +12,7 @@ import (
 )
 
 func TestGitContractFilesSkipsOversizeBlobAndReportsIt(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	run := func(args ...string) string {
 		c := exec.Command("git", args...)

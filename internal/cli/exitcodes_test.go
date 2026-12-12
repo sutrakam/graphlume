@@ -68,6 +68,7 @@ func TestExitCodeTable(t *testing.T) {
 }
 
 func TestLegacyExitCodes(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	// The old behaviour: every unclassified failure and usage mistake was 1.
 	for _, tc := range []struct {

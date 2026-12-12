@@ -46,6 +46,7 @@ func TestBuildReleaseCgoUsesOldGlibcBuilder(t *testing.T) {
 
 // check-glibc.sh passes at the limit and fails above it, using a fake objdump.
 func TestCheckGlibcScript(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script")
 	}

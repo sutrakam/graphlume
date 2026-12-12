@@ -29,8 +29,9 @@ func fixtureIndex(t *testing.T) string {
 	if _, err := os.Stat(script); err != nil {
 		t.Skipf("fixture script not found: %v", err)
 	}
-	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
-	root := filepath.Join(t.TempDir(), "ws")
+	// isolate gives a sequential test its own config home; a parallel one
+	// shares TestMain's throwaway home and reads no user config.
+	root := filepath.Join(isolate(t), "ws")
 	if resolved, err := filepath.EvalSymlinks(filepath.Dir(root)); err == nil {
 		root = filepath.Join(resolved, "ws")
 	}
@@ -358,6 +359,7 @@ func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 // a method (indexed as PaymentService.Capture) with four same-named
 // definitions; tests and owners must find it by its plain name and a path.
 func TestPathChoosesAMethodByItsFile(t *testing.T) {
+	parallelTest(t)
 	root := fixtureIndex(t)
 	out, err := run(t, root, "tests", "Capture", "--path", "payments/service.go")
 	if err != nil {

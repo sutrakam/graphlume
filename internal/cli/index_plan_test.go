@@ -83,6 +83,7 @@ type planDoc struct {
 // TestIndexPlanWritesNothing: `index --plan` and `init --plan` walk and
 // report; they create no .graphlume directory, no index and no file.
 func TestIndexPlanWritesNothing(t *testing.T) {
+	parallelTest(t)
 	for _, cmd := range []string{"index", "init"} {
 		t.Run(cmd, func(t *testing.T) {
 			root := planFixture(t)
@@ -117,6 +118,7 @@ func TestIndexPlanWritesNothing(t *testing.T) {
 // TestIndexPlanCounts: per-language counts, the indexer verdict, the excluded
 // tree with its file count, and an estimate with a stated basis.
 func TestIndexPlanCounts(t *testing.T) {
+	parallelTest(t)
 	root := planFixture(t)
 	out, err := run(t, root, "--json", "index", "--plan")
 	if err != nil {

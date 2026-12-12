@@ -29,6 +29,7 @@ func queryDoc(t *testing.T) string {
 // rows unless it says otherwise, so a wrong column inside a filter that
 // matches nothing cannot pass. Blocks for the graph tool run through the tool.
 func TestQueryDocExamplesRun(t *testing.T) {
+	parallelTest(t)
 	doc := queryDoc(t)
 	blocks := sqlFence.FindAllStringSubmatch(doc, -1)
 	if len(blocks) < 5 {
@@ -69,6 +70,7 @@ func TestQueryDocExamplesRun(t *testing.T) {
 // Every table the reference lists must exist, and the three names the graph
 // tool's argument text offers that are not tables must be called out.
 func TestQueryDocTablesExist(t *testing.T) {
+	parallelTest(t)
 	doc := queryDoc(t)
 	root := queryFixture(t)
 	for _, name := range []string{"files", "symbols", "edges", "file_edges", "file_symbols", "symbol_references", "table_accesses", "client_calls"} {
