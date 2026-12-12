@@ -4,7 +4,7 @@
 #
 # Usage:
 #   benchmarks/agent/run.sh --tasks DIR --arms a,b[,c...] --repeats N --out DIR \
-#       [--model ID] [--max-turns N] [--seed N] [--claude PATH]
+#       [--model ID] [--max-turns N] [--seed N] [--claude PATH] [--timeout SECONDS]
 #
 # For each (task, arm, repeat), in an order shuffled once with --seed:
 #   1. a fresh clone of the task's repository at its pinned sha, in a temp dir;
@@ -15,6 +15,9 @@
 #      through Bash in EVERY arm (block-cli.py), and blocks are counted;
 #   4. the transcript summarised (parse_stream.py) and scored (score.py), one
 #      JSON line appended to OUT/results.jsonl.
+# A run still going after --timeout seconds (default 1800) is killed with its
+# whole process group (with-timeout.py, python3 only) and recorded with
+# exit_code 124 and errored 1.
 # Transcripts are kept in OUT/runs/. Nothing in your checkout is touched.
 #
 # Run it inside the graphlume-bench container (bench/Dockerfile), with
@@ -32,7 +35,7 @@ set -euo pipefail
   echo 'run inside the bench container (set GRAPHLUME_BENCH_CONTAINER=1 to override knowingly)' >&2; exit 2; }
 
 BENCH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TASKS="" ARMS="" REPEATS=5 OUT="" MODEL="" MAXTURNS=40 SEED=1 CLAUDE="${CLAUDE:-claude}"
+TASKS="" ARMS="" REPEATS=5 OUT="" MODEL="" MAXTURNS=40 SEED=1 TIMEOUT=1800 CLAUDE="${CLAUDE:-claude}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --tasks) TASKS="$2"; shift 2 ;;
@@ -43,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --max-turns) MAXTURNS="$2"; shift 2 ;;
     --seed) SEED="$2"; shift 2 ;;
     --claude) CLAUDE="$2"; shift 2 ;;
+    --timeout) TIMEOUT="$2"; shift 2 ;;
     *) sed -n '3,25p' "${BASH_SOURCE[0]}" | sed 's|^# \{0,1\}||' >&2; exit 2 ;;
   esac
 done
@@ -92,8 +96,8 @@ while read -r TASK ARM REP; do
   # 3. the run
   read -r SETTINGS MCP < <(python3 "$BENCH/settings.py" "$ARMFILE" "$BENCH" "$W" "$RUN")
   START=$(date +%s)
-  (cd "$W" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}" \
-      ${GOPATH:+GOPATH="$GOPATH"} ${GOCACHE:+GOCACHE="$GOCACHE"} ${GOFLAGS:+GOFLAGS="$GOFLAGS"} ${STUB_ANSWER:+STUB_ANSWER="$STUB_ANSWER"} \
+  (cd "$W" && python3 "$BENCH/with-timeout.py" "$TIMEOUT" env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}" \
+      ${GOPATH:+GOPATH="$GOPATH"} ${GOCACHE:+GOCACHE="$GOCACHE"} ${GOFLAGS:+GOFLAGS="$GOFLAGS"} ${STUB_ANSWER:+STUB_ANSWER="$STUB_ANSWER"} ${STUB_SLEEP:+STUB_SLEEP="$STUB_SLEEP"} \
       CLAUDE_PROJECT_DIR="$W" "$CLAUDE" -p "$PROMPT" --output-format stream-json --verbose \
       --strict-mcp-config --mcp-config "$MCP" --settings "$SETTINGS" --setting-sources project,local \
       --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Edit,Write,Bash(go build:*),Bash(go vet:*),Bash(go test:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(ls:*),mcp__graphlume__*" \

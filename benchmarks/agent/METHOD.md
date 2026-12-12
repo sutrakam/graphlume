@@ -72,7 +72,7 @@ All are columns of `results.jsonl`, one row per run.
 | Metric | Column | How it is measured |
 |---|---|---|
 | Task success (primary) | `success` | `score.py`, as in 3.1. An errored or failed run scores 0 (intention to treat). |
-| Errored run | `errored`, `exit_code` | `errored` is 1 when the transcript has no result event: the run crashed, was killed or wrote nothing. `exit_code` is the exit status of `claude`. A run that hits the turn limit has a result event, so it is a failure, not errored. |
+| Errored run | `errored`, `exit_code` | `errored` is 1 when the transcript has no result event: the run crashed, was killed or wrote nothing. `exit_code` is the exit status of `claude`, or 124 when `run.sh` killed the run for passing `--timeout` (default 1800 seconds, run through `with-timeout.py`, which needs only python3). A timed-out run is always errored, whatever its partial transcript holds. A run that hits the turn limit has a result event, so it is a failure, not errored. |
 | Cost | `cost_usd` | `total_cost_usd` from the run's result event. Errored runs are left out of the cost, token, turn and time means. |
 | Tokens | `total_tokens` | input + cache read + cache creation + output, from the result event. |
 | Turns | `turns` | `num_turns`. |
@@ -178,7 +178,7 @@ The pilot's runs are not part of the study. Its results are kept and published a
 - Truth from go/types. It is independent of GraphLume, but it can be wrong or incomplete itself. Read tasks use string match, so a correct answer in a different format fails, in every arm alike.
 - Model drift. A hosted model can change under the same id. The model id and the Claude Code version are recorded per row. Run all arms of a round close in time.
 - Prompt caching. Cache state can lower cost for runs that follow similar ones. The shuffle spreads this across arms but does not remove it.
-- Failed runs. A crashed run has no cost. `errored` marks it, success counts it as 0, and cost leaves it out, so it cannot make an arm look cheaper. If one arm errors much more often, its cost mean rests on fewer runs. The errored count and the sensitivity table show this. A hung run that is killed after a result event is not errored; a run killed before one is.
+- Failed runs. A crashed run has no cost. `errored` marks it, success counts it as 0, and cost leaves it out, so it cannot make an arm look cheaper. If one arm errors much more often, its cost mean rests on fewer runs. The errored count and the sensitivity table show this. A run killed by the timeout is errored. A slow but healthy run can hit the timeout, so set it well above the longest run seen in the pilot.
 - Index time. GraphLume arms pay index time before the run, and `wall_s` leaves it out. The report states the index time separately.
 - Turn limit. `--max-turns 40` ends long runs as failures. It is the same in every arm, but it can favour whichever arm is faster.
 - Hook and profile are tuned together. E2 arms differ in more than one detail, so a win cannot be pinned on one part.
@@ -205,7 +205,7 @@ The paid run, for example for E1:
 ```bash
 benchmarks/agent/run.sh --tasks benchmarks/agent/tasks \
   --arms control,gl-compact,gl-minimal,gl-compact-alwaysload \
-  --repeats 5 --seed 1 --out results/agent-e1 --model <MODEL_ID>
+  --repeats 5 --seed 1 --timeout 1800 --out results/agent-e1 --model <MODEL_ID>
 ```
 
 Then, for each treatment arm:
@@ -236,7 +236,6 @@ These are needed by the method above and the harness does not have them. They ar
 - A count of all tool calls per run (only `turns`, `read_calls`, `graphlume_calls` exist).
 - A wrong-edit rate on edits that pass `check`. It needs a second check or a diff review.
 - Intervals and a decision rule for `wall_s`, `read_bytes`, `graphlume_calls` and the damage counters. They are only descriptive now.
-- A per-run timeout in `run.sh`. A run that hangs blocks the schedule.
 - A power or minimum-detectable-effect calculation from a pilot, as a script.
 - A tool that hides arm names when a person reviews transcripts.
 - A way to count reads of GraphLume's data files as contamination.

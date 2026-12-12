@@ -3,8 +3,9 @@
 # no model. It reads the prompt (the argument after -p), answers with the
 # task's truth from $STUB_ANSWER, and prints a stream-json transcript in the
 # shape parse_stream.py reads: one full Read, one ranged Read, one Write, and a
-# result line. A dry run with it must score every task a success.
+# result line. With STUB_SLEEP=N it sleeps N seconds first (to test the timeout). A dry run with it must score every task a success.
 set -euo pipefail
+[[ -z "${STUB_SLEEP:-}" ]] || sleep "$STUB_SLEEP"
 cat <<JSON
 {"type":"system","subtype":"init","model":"stub","claude_code_version":"0.0.0-stub","session_id":"stub"}
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/w/a.go"}}],"usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":50,"output_tokens":5}}}
