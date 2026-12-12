@@ -162,6 +162,6 @@ protecting against.
 ## Before you open a pull request
 
 - A new tool or command follows [naming conventions](../docs/reference/naming-conventions.md); tests enforce them.
-- A capability is implemented once and reaches MCP, REST and the shell through one tool. See "One Tool Surface" in [design and architecture](../docs/DESIGN_AND_ARCHITECTURE.md#35-one-tool-surface).
+- A capability is implemented once and reaches MCP, REST and the shell through one tool. See "One Tool Surface" in [architecture](../docs/architecture.md#one-tool-surface).
 - A change to a query, a traversal or a tool's output is run through the size suite: `go test ./tests/scale/ -v`. See [scale testing](../docs/operations/scale-testing.md).
 - A result that claims something is absent is graded and explained, never asserted.
