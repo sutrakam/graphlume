@@ -52,7 +52,13 @@ import (
 // 9: an OpenAPI or Swagger spec yields an operation node per operation, and
 // an architecture decision record a decision node. Files read before keep
 // no such rows, so every file is re-read once.
-const Shared = "9"
+//
+// 10: a byte order mark or a CRLF line ending no longer shifts spans or loses
+// definitions (F#, ReScript, Nim, YAML), JavaScript generator functions and
+// Rust unions are definitions, and a C# call to a System type named like a
+// project type is no longer bound high. Stored rows change in many
+// languages, so every file is re-read once.
+const Shared = "10"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
