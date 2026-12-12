@@ -236,7 +236,7 @@ func ReadPointer(root string) (Pointer, bool) {
 	if err != nil || !before.Mode().IsRegular() || before.Size() > maxPointerBytes {
 		return p, false
 	}
-	f, err := os.Open(path) //nolint:gosec // G304: the checkout's own pointer file
+	f, err := os.Open(path) //nolint:gosec // G304: Lstat above admitted only a small regular file, and SameFile below refuses a swap
 	if err != nil {
 		return p, false
 	}
