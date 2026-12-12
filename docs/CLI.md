@@ -2,8 +2,8 @@
 
 One entry per command: the question it answers, its flags, one example that was
 actually run, and the exit code where it is load-bearing. This is a lookup table.
-For "which of these do I need", start at [GUIDE.md](USER_GUIDE.md); for the reasoning
-and the longer worked examples, [user-manual.md](user-manual.md).
+For "which of these do I need", start at the [user guide](USER_GUIDE.md); for the reasoning
+and the longer worked examples, its [worked paths](USER_GUIDE.md#26-worked-paths).
 
 Where a command's own `--help` argues its design, that argument is not repeated
 here. Run `graphlume <command> --help` — the help text in this tool is written to
@@ -412,7 +412,7 @@ hidden data or temporary files such as `.syms.json`, `.DS_Store` and `.x.swp`.
 `.graphlume.yml` removes more, and an `index.include` pattern that names a
 hidden path with a dot of its own (`.claude/**`, `.syms.json`) brings it back.
 The full rule is in the
-[user manual](user-manual.md#hidden-files-and-directories).
+[user guide](USER_GUIDE.md#hidden-files-and-directories).
 
 `status` "Last indexed", and the `provenance.age_seconds` every tool answer
 carries, are the time of the latest run, full or incremental, including a run
@@ -487,7 +487,7 @@ root's tooling, stay in, and a member that contains or sits inside something in
 scope is never excluded.
 
 `<name>` is a workspace from `workspaces:` in your user config or in
-`.graphlume.yml` (see the [configuration reference](user-manual.md#configuration-reference));
+`.graphlume.yml` (see the [configuration reference](USER_GUIDE.md#25-configuration-reference));
 anything else is taken as a directory of the repository. A repository with no
 workspace manifests is refused rather than indexed whole. `watch`, `serve` and
 `init` take the same flag; the scope applies to the command it is given to, so

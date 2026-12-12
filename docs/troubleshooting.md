@@ -268,7 +268,7 @@ repository config structurally cannot express execution settings. See
 [security.md](security.md#repository-config-cannot-grant-execution).
 
 **Fix.** For a typo, correct it against the reference in
-[user-manual.md](user-manual.md#graphlumeyml--every-key-that-exists). For an
+[the user guide](USER_GUIDE.md#graphlumeyml--every-key-that-exists). For an
 execution setting, move it to `~/.config/graphlume/config.yml`, which is yours.
 
 ### `error: user config /path/config.yml: parse: yaml: ...`
@@ -405,7 +405,7 @@ a short list (`.github`, `.gitlab`, `.circleci`, `.devcontainer`, `.husky` and
 the like), and hidden data and temporary files (`.report.json`, `.x.swp`,
 `.DS_Store`) are not indexed. To index one, name it in `index.include` with its
 dot, keeping `**` in the list: `include: ["**", ".tooling/**"]`. The rule is in
-the user manual under "Hidden files and directories".
+the user guide under "Hidden files and directories".
 
 Two more:
 
