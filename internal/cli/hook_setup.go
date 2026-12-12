@@ -30,8 +30,16 @@ var ignoreFiles = []string{".gitignore", ".claudeignore"}
 // Every file is the repository's, and a checkout can hold a link in place of
 // any of them, so each is written only when it is inside the project.
 func setupClaudeHook(root string) ([]string, error) {
-	return setupClaudeHookMode(root, hookModeCommand)
+	return setupClaudeHookMode(root, hookModeCommand, claudeSharedSettings)
 }
+
+// The project settings files init --claude writes the hooks into: the shared
+// one the repository commits, or with --personal the one Claude Code keeps
+// out of it.
+const (
+	claudeSharedSettings   = "settings.json"
+	claudePersonalSettings = "settings.local.json"
+)
 
 // The forms the PreToolUse hook is installed in (init --hook).
 const (
@@ -39,14 +47,15 @@ const (
 	hookModeMCP     = "mcp"     // an mcp_tool call to the running server
 )
 
-// setupClaudeHookMode is setupClaudeHook for the form mode names.
-func setupClaudeHookMode(root, mode string) ([]string, error) {
+// setupClaudeHookMode is setupClaudeHook for the form mode names, into the
+// settings file named under .claude.
+func setupClaudeHookMode(root, mode, file string) ([]string, error) {
 	set := claudeconfig.SetHooks
 	if mode == hookModeMCP {
 		set = claudeconfig.SetHooksMCP
 	}
 	var did []string
-	settings := filepath.Join(root, ".claude", "settings.json")
+	settings := filepath.Join(root, ".claude", file)
 	if err := insideProject(root, settings); err != nil {
 		return nil, err
 	}
@@ -110,7 +119,7 @@ func setupClaudeHookMode(root, mode string) ([]string, error) {
 		if mode == hookModeMCP {
 			pre = "an mcp_tool call to the running server's " + claudeconfig.HookMCPTool
 		}
-		did = append(did, "registered "+pre+" and '"+claudeconfig.PostHookCommand+"' in .claude/settings.json")
+		did = append(did, "registered "+pre+" and '"+claudeconfig.PostHookCommand+"' in .claude/"+file)
 	}
 	return did, nil
 }

@@ -260,26 +260,67 @@ const (
 )
 
 // planGuidance returns content with b brought up to date, and what that took.
+// The block takes the file's line ends, so a CRLF file stays CRLF.
 func planGuidance(content []byte, b instrfile.Block) ([]byte, guidanceEdit) {
 	s := string(content)
+	eol := eolOf(s)
 	start := strings.Index(s, b.Open)
 	if start < 0 {
-		return []byte(s + "\n\n" + b.Body), editAppend
+		return []byte(appendGuidance(s, withEOL(b.Body, eol))), editAppend
 	}
 	end := strings.Index(s[start:], b.Close)
 	if end < 0 {
 		return content, editUnterminated
 	}
 	end += start + len(b.Close)
-	if strings.HasPrefix(s[end:], "\n") {
-		end++
-	}
-	current := s[start:end]
+	end += eolAt(s, end)
+	current := strings.ReplaceAll(s[start:end], "\r\n", "\n")
 	body := withBrief(b.Body, current)
 	if strings.TrimSpace(current) == strings.TrimSpace(body) {
 		return content, editNone
 	}
-	return []byte(s[:start] + body + s[end:]), editUpdate
+	return []byte(s[:start] + withEOL(body, eol) + s[end:]), editUpdate
+}
+
+// guidanceSeparator is what goes between a file's own text and the block
+// appended after it: always one line end more than a blank line, whatever the
+// text ends with, so taking the block out (stripDelimited) can take exactly
+// this off again and give back the file's bytes.
+func guidanceSeparator(eol string) string { return eol + eol }
+
+// appendGuidance appends body (already in s's line ends) to s.
+func appendGuidance(s, body string) string {
+	if s == "" {
+		return body
+	}
+	return s + guidanceSeparator(eolOf(s)) + body
+}
+
+// eolOf is the line end s uses: CRLF when it has one, LF otherwise.
+func eolOf(s string) string {
+	if strings.Contains(s, "\r\n") {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// withEOL returns s, written with LF line ends, with eol in their place.
+func withEOL(s, eol string) string {
+	if eol == "\n" {
+		return s
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", eol)
+}
+
+// eolAt is the length of the line end at s[i:], 0 when there is none.
+func eolAt(s string, i int) int {
+	switch {
+	case strings.HasPrefix(s[i:], "\r\n"):
+		return 2
+	case strings.HasPrefix(s[i:], "\n"):
+		return 1
+	}
+	return 0
 }
 
 // createdGuidance is the content of a file created to hold b.

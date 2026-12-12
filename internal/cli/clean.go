@@ -784,11 +784,14 @@ func stripDelimited(content, openTag, closeTag string) (string, bool) {
 		return content, false
 	}
 	end += len(closeTag)
-	if end < len(content) && content[end] == '\n' {
-		end++
+	end += eolAt(content, end)
+	before := content[:start]
+	// A block at the end of the file was appended after the separator
+	// appendGuidance writes: that comes off with it.
+	if end == len(content) {
+		before = strings.TrimSuffix(before, guidanceSeparator(eolOf(content)))
 	}
-	result := content[:start] + content[end:]
-	return result, true
+	return before + content[end:], true
 }
 
 func cleanProjectGuidance(root string, dryRun bool) ([]string, error) {

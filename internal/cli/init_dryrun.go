@@ -21,6 +21,7 @@ type initPlan struct {
 	agentsMD     bool
 	hooks        bool
 	claude       bool
+	claudeFile   string // under .claude: settings.json, or settings.local.json with --personal
 	hookMode     string
 	indexers     bool
 	semantic     bool
@@ -51,7 +52,11 @@ func runInitDryRun(out io.Writer, jsonOut bool, p initPlan) error {
 	add("index", filepath.Join(dir, ".gitignore"), "create if absent")
 
 	if p.claude {
-		add("claude", filepath.Join(p.root, ".claude", "settings.json"), "register the PreToolUse hook ("+p.hookMode+")")
+		file := p.claudeFile
+		if file == "" {
+			file = claudeSharedSettings
+		}
+		add("claude", filepath.Join(p.root, ".claude", file), "register the PreToolUse hook ("+p.hookMode+")")
 		add("claude", filepath.Join(dir, "pipeline.toml"), "create if absent")
 		for _, n := range []string{".gitignore", ".claudeignore"} {
 			add("claude", filepath.Join(p.root, n), "ignore .graphlume/tee/")

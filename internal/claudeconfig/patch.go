@@ -29,13 +29,15 @@ func SetNested(data []byte, outer, name string, entry any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// What is inserted takes the file's line ends: a CRLF file stays CRLF.
+	eol := lineEnd(data)
 	if i < 0 {
 		sep, last := memberSeparator(data, ms, open)
 		val, err := encode(map[string]any{name: entry}, indentOf(sep))
 		if err != nil {
 			return nil, err
 		}
-		return splice(data, last, last, joinMember(len(ms) > 0, sep, outer, val)), nil
+		return splice(data, last, last, withLineEnd(joinMember(len(ms) > 0, sep, outer, val), eol)), nil
 	}
 	inner := data[ms[i].value:ms[i].end]
 	if !bytes.HasPrefix(inner, []byte("{")) {
@@ -55,7 +57,7 @@ func SetNested(data []byte, outer, name string, entry any) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return splice(data, base+ims[j].value, base+ims[j].end, string(val)), nil
+		return splice(data, base+ims[j].value, base+ims[j].end, withLineEnd(string(val), eol)), nil
 	}
 	sep, last := memberSeparator(inner, ims, iopen)
 	if len(ims) == 0 {
@@ -67,7 +69,24 @@ func SetNested(data []byte, outer, name string, entry any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return splice(data, base+last, base+last, joinMember(len(ims) > 0, sep, name, val)), nil
+	return splice(data, base+last, base+last, withLineEnd(joinMember(len(ims) > 0, sep, name, val), eol)), nil
+}
+
+// lineEnd is the line end data uses: CRLF when it has one, LF otherwise.
+func lineEnd(data []byte) string {
+	if bytes.Contains(data, []byte("\r\n")) {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// withLineEnd returns s with every line end written as eol.
+func withLineEnd(s, eol string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if eol == "\n" {
+		return s
+	}
+	return strings.ReplaceAll(s, "\n", eol)
 }
 
 // RemoveNested returns data without outer[name]; removed is false when it was
@@ -76,7 +95,7 @@ func RemoveNested(data []byte, outer, name string) (out []byte, removed bool, er
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, false, nil
 	}
-	ms, _, err := members(data)
+	ms, open, err := members(data)
 	if err != nil {
 		return nil, false, fmt.Errorf("existing config is not plain JSON: %w", err)
 	}
@@ -98,6 +117,15 @@ func RemoveNested(data []byte, outer, name string) (out []byte, removed bool, er
 	}
 	base := ms[i].value
 	switch {
+	case len(ims) == 1 && emptiedOnItsOwnLines(inner, ims[0].end):
+		// The object SetNested made to hold the entry, on lines of its own:
+		// it goes with the entry, and the comma and line before it, so the
+		// file is as it was before. An empty object written as {} by hand
+		// stays.
+		if len(ms) == 1 {
+			return splice(data, open, ms[0].end, ""), true, nil
+		}
+		return cut(data, 0, ms, i), true, nil
 	case len(ims) == 1:
 		return splice(data, base+iopen, base+ims[0].end, ""), true, nil
 	case j == 0:
@@ -105,6 +133,14 @@ func RemoveNested(data []byte, outer, name string) (out []byte, removed bool, er
 	default:
 		return splice(data, base+ims[j-1].end, base+ims[j].end, ""), true, nil
 	}
+}
+
+// emptiedOnItsOwnLines reports whether the object inner, whose only member
+// ends at end, is left empty with a line break before its closing brace once
+// that member goes: the shape SetNested gives an object it creates.
+func emptiedOnItsOwnLines(inner []byte, end int) bool {
+	rest := string(inner[end:])
+	return strings.TrimSpace(rest) == "}" && strings.Contains(rest, "\n")
 }
 
 func refusing(err error) error {

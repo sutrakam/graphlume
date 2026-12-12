@@ -34,6 +34,7 @@ func newInitCmd(g *Global) *cobra.Command {
 		withIndexers bool
 		withSemantic bool
 		withClaude   bool
+		personal     bool
 		withHooks    bool
 		noHooks      bool
 		noStatusline bool
@@ -115,6 +116,13 @@ func newInitCmd(g *Global) *cobra.Command {
 			if cmd.Flags().Changed("hook") && !withClaude {
 				return fmt.Errorf("%w: --hook needs --claude: it chooses how the hook --claude registers runs", errInvalidArgument)
 			}
+			if personal && !withClaude {
+				return fmt.Errorf("%w: --personal needs --claude: it chooses the settings file --claude writes", errInvalidArgument)
+			}
+			claudeFile := claudeSharedSettings
+			if personal {
+				claudeFile = claudePersonalSettings
+			}
 			if len(clientFlag) > 0 {
 				home, err := os.UserHomeDir()
 				if err != nil {
@@ -176,7 +184,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			if dryRun {
 				return runInitDryRun(cmd.OutOrStdout(), g.JSON, initPlan{
 					root: cfg.RepoRoot, force: force, index: withIndex, agents: withAgents, rules: withRules, agentsMD: agentsMD,
-					hooks: withHooks, claude: withClaude, hookMode: hookMode, indexers: withIndexers,
+					hooks: withHooks, claude: withClaude, claudeFile: claudeFile, hookMode: hookMode, indexers: withIndexers,
 					semantic: withSemantic || (wizard && !noSemantic), profile: profileFlag,
 					localOnly: localOnly, clients: clientFlag, auditLogPath: filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"),
 				})
@@ -345,7 +353,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				if hookMode != hookModeCommand && hookMode != hookModeMCP {
 					return fmt.Errorf("--hook %q: use command or mcp", hookMode)
 				}
-				if hookDid, err = setupClaudeHookMode(cfg.RepoRoot, hookMode); err != nil {
+				if hookDid, err = setupClaudeHookMode(cfg.RepoRoot, hookMode, claudeFile); err != nil {
 					return err
 				}
 			}
@@ -703,6 +711,7 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withAgents, "agents", false, "auto-register MCP server with detected coding agents")
 	cmd.Flags().StringVar(&hookMode, "hook", hookModeCommand, "with --claude: how the PreToolUse hook runs; mcp asks the running graphlume server instead of starting a process per tool call (needs a Claude Code that runs mcp_tool PreToolUse hooks; not yet verified against one)")
 	cmd.Flags().BoolVar(&withClaude, "claude", false, "register GraphLume's PreToolUse hook in this project's .claude/settings.json (other hooks are kept), write a default .graphlume/pipeline.toml, and ignore .graphlume/tee/ in .gitignore and .claudeignore; not part of --all")
+	cmd.Flags().BoolVar(&personal, "personal", false, "with --claude: register the hooks in .claude/settings.local.json, which Claude Code keeps out of the repository, instead of .claude/settings.json")
 	cmd.Flags().StringSliceVar(&clientFlag, "client", nil, "register the MCP server only in the named clients (e.g. --client cursor,claude-code); implies --agents")
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
 	_ = cmd.Flags().MarkDeprecated("ide", "use --agents, or --client <name>")

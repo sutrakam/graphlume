@@ -93,6 +93,10 @@ whose names a standard fixes (the SARIF log of `report sarif` and
 progress goes to stderr. A group of commands run without one of its
 subcommands (`graphlume hooks --json`, `graphlume --json`) fails with
 `invalid_argument` naming the subcommands, rather than printing its help.
+A word after a group that is none of its subcommands (`graphlume hook
+nosuchcmd`) is an unknown command: it exits 2 with the error on stderr and
+nothing on stdout (under `--json`, the error document), so a hook that names a
+subcommand an older binary lacks fails visibly instead of running as a no-op.
 `graphlume --version --json` prints the same document as
 `graphlume version --json`. A name that matches nothing still prints its empty list:
 `symbol nonexist --json` prints `"symbols": []` on stdout and exits 1, so a
@@ -220,7 +224,8 @@ is kept, and the previous file as `settings.json.graphlume.bak`), writes a defau
 `.graphlume/pipeline.toml` when there is none, and lists `.graphlume/tee/` in
 `.gitignore` and `.claudeignore`. It changes how Claude Code's tool calls run, so
 `--all` does not imply it. See [`hook pre-tool`](#hook-pre-tool); `clean --agents`
-takes it out.
+takes it out. With `--personal` the hooks go into `.claude/settings.local.json`
+instead, for a developer who wants them without committing them for the team.
 
 The indexing step of `init` also takes:
 
@@ -282,6 +287,7 @@ the compiler; it never stops the onboarding.
 | `--dry-run` | print every file init would write and every git hook it would install (with `--json`, one document with `"dry_run": true`), and write nothing: not the index, the agent configs, the guidance files nor the hooks |
 | `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
+| `--personal` | with `--claude` (refused without it): register the hooks in `.claude/settings.local.json`, the settings file Claude Code keeps out of the repository, instead of the shared `.claude/settings.json`; the content is the same, `.claude/settings.json` is not touched, and `doctor --claude` and `clean --agents` read both files |
 | `--hook command\|mcp` | with `--claude` (refused without it): how the hook runs. `command` (default) starts `graphlume hook pre-tool` per tool call; `mcp` asks the running `graphlume serve` instead, which needs a Claude Code that runs `mcp_tool` PreToolUse hooks and has not yet been verified against one |
 | `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
 | `--keep-nested` | keep the indexes of sub-folders this index covers; see [Sub-folders of an indexed project](#sub-folders-of-an-indexed-project) |
@@ -1520,8 +1526,15 @@ $ graphlume version
 graphlume dev (commit none, built unknown, darwin/amd64)
 ```
 
+A binary built with build tags names them at the end of the line, as in
+`graphlume v1.1.0 (commit abc1234, built 2026-12-12, linux/amd64, tags cgo_parser,embedmodel)`,
+so two builds of one commit with different features (the C parser backend, the
+built-in semantic model, OTLP export) print different lines; `--version` adds
+`(tags ...)` the same way.
+
 `--json` (also `graphlume --version --json`) prints `version`, `commit`,
-`build_time`, `go_os` and `go_arch`.
+`build_time`, `go_os`, `go_arch` and `build_tags` (comma separated, empty for a
+build with none).
 
 `--check` also looks up the latest release (one request, recorded in the
 network ledger) and says whether `graphlume upgrade`, or the package manager

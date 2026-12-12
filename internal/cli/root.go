@@ -425,7 +425,11 @@ func versionText(cmd *cobra.Command) string {
 		_ = emitJSON(&b, versionDoc())
 		return b.String()
 	}
-	return "graphlume version " + cmd.Root().Version + "\n"
+	line := "graphlume version " + cmd.Root().Version
+	if len(BuildTags) > 0 {
+		line += " (tags " + buildTagsText(BuildTags) + ")"
+	}
+	return line + "\n"
 }
 
 // versionDoc is the JSON answer of `version` and `--version`.
@@ -436,6 +440,9 @@ func versionDoc() map[string]string {
 		"build_time": BuildTime,
 		"go_os":      osName(),
 		"go_arch":    archName(),
+		// The build tags, comma separated ("" for none): two builds of
+		// one commit with different tags carry different features.
+		"build_tags": buildTagsText(BuildTags),
 	}
 }
 
@@ -443,12 +450,39 @@ func versionDoc() map[string]string {
 // own (hooks, indexers, the root itself) an answer under --json: an
 // invalid_argument error naming its subcommands, rather than its help text on
 // stdout. Without --json it prints its help, as before.
+// unknownSubcommand refuses any argument to a group as an unknown subcommand,
+// naming the closest ones cobra suggests.
+func unknownSubcommand(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+	if s := cmd.SuggestionsFor(args[0]); len(s) > 0 {
+		msg += "; did you mean " + strings.Join(s, " or ") + "?"
+	}
+	return fmt.Errorf("%s; run '%s --help' for its subcommands", msg, cmd.CommandPath())
+}
+
+// groupOnlyAnnotation marks a command whose own run is only the group answer.
+const groupOnlyAnnotation = "graphlume_group_only"
+
 func answerGroupsUnderJSON(c *cobra.Command, g *Global) {
 	for _, k := range c.Commands() {
 		answerGroupsUnderJSON(k, g)
 	}
 	if !c.HasSubCommands() || c.Runnable() {
 		return
+	}
+	if c.Annotations == nil {
+		c.Annotations = map[string]string{}
+	}
+	c.Annotations[groupOnlyAnnotation] = "true"
+	// cobra checks only the root for an unknown subcommand: below it, a
+	// group took `graphlume hook nosuchcmd` as an argument and printed its
+	// help with exit 0, so a hook naming a subcommand this binary lacks ran
+	// as a silent no-op. A word after a group is an unknown subcommand.
+	if c.Args == nil {
+		c.Args = unknownSubcommand
 	}
 	c.RunE = func(cmd *cobra.Command, _ []string) error {
 		if !g.JSON {
@@ -947,8 +981,7 @@ that forbids downloads, skips the lookup and says so.`,
 				doc["update"] = rep
 				return emitJSON(cmd.OutOrStdout(), doc)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "graphlume %s (commit %s, built %s, %s/%s)\n",
-				Version, Commit, BuildTime, osName(), archName())
+			fmt.Fprintln(cmd.OutOrStdout(), versionLine(BuildTags))
 			if rep != nil {
 				printVersionCheck(cmd.OutOrStdout(), rep)
 			}
