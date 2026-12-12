@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testGlobal is the state a command gets for a project, without running one.
@@ -186,6 +187,12 @@ func TestServeStartedInHomeSaysSoAndNeverSuggestsIndexingIt(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	// The invoker's session answers no roots request: without this the call
+	// first sat through all of rootsRetryDelays (7.5 s). The requests are
+	// still made and still go unanswered, only sooner.
+	oldDelays := rootsRetryDelays
+	rootsRetryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { rootsRetryDelays = oldDelays })
 	g := testGlobal(t, home)
 	ctx := context.Background()
 	srv, stop, err := openPendingAgentServer(ctx, g, agentServerOptions{})
