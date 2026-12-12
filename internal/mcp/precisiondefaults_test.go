@@ -69,13 +69,13 @@ func TestContextDefaultBudget(t *testing.T) {
 	}
 }
 
-// TestContextAndPackFloorDefault: context and pack leave out medium and low
+// TestContextAndPackFloorDefault: context and pack leave out low
 // relationships unless the caller names a floor.
 func TestContextAndPackFloorDefault(t *testing.T) {
-	if got, _ := parseContextMinConfidence(""); got != precisionFloor || precisionFloor != model.ConfidenceHigh {
-		t.Errorf("default floor is %q, want high", got)
+	if got, _ := parseContextMinConfidence(""); got != precisionFloor || precisionFloor != model.ConfidenceMedium {
+		t.Errorf("default floor is %q, want medium", got)
 	}
-	for _, raw := range []string{"low", "medium", "exact"} {
+	for _, raw := range []string{"low", "high", "exact"} {
 		if got, _ := parseContextMinConfidence(raw); string(got) != raw {
 			t.Errorf("explicit %q became %q", raw, got)
 		}
@@ -86,7 +86,7 @@ func TestContextAndPackFloorDefault(t *testing.T) {
 }
 
 // TestPackPrecisionDefaults: pack fills its default budget, gives a symbol's
-// line range rather than its body, and lists only high and exact
+// line range rather than its body, and lists only medium and stronger
 // relationships unless asked; explicit values are kept.
 func TestPackPrecisionDefaults(t *testing.T) {
 	root, _ := skeletonFixture(t)

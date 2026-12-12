@@ -10,14 +10,14 @@ import (
 )
 
 func TestTaskContextParseMinConfidenceHelper(t *testing.T) {
-	t.Run("empty or whitespace defaults to high", func(t *testing.T) {
+	t.Run("empty or whitespace defaults to medium", func(t *testing.T) {
 		for _, raw := range []string{"", "   ", "\t\n"} {
 			got, err := parseContextMinConfidence(raw)
 			if err != nil {
 				t.Fatalf("parseContextMinConfidence(%q): unexpected error: %v", raw, err)
 			}
-			if got != model.ConfidenceHigh {
-				t.Errorf("parseContextMinConfidence(%q) = %q, want %q", raw, got, model.ConfidenceHigh)
+			if got != model.ConfidenceMedium {
+				t.Errorf("parseContextMinConfidence(%q) = %q, want %q", raw, got, model.ConfidenceMedium)
 			}
 		}
 	})
@@ -115,28 +115,28 @@ func seedTaskContextWithTiers(ctx context.Context, reg *registry.Registry, runID
 	}
 }
 
-func TestTaskContextDefaultsToHighConfidence(t *testing.T) {
+func TestTaskContextDefaultsToMediumConfidence(t *testing.T) {
 	sess := newGraphTestServer(t, seedTaskContextWithTiers)
 
 	task := "update the Service"
 
-	// 1. Calling without min_confidence: defaults to high, suppressing medium and low.
+	// 1. Calling without min_confidence: defaults to medium, suppressing low.
 	resDefault := resultText(callTool(t, sess, "context", map[string]any{
 		"task": task,
 	}))
 
-	// 2. Calling with explicit min_confidence="high": must produce the exact same text.
-	resHigh := resultText(callTool(t, sess, "context", map[string]any{
+	// 2. Calling with explicit min_confidence="medium": must produce the exact same text.
+	resMedium := resultText(callTool(t, sess, "context", map[string]any{
 		"task":           task,
-		"min_confidence": "high",
+		"min_confidence": "medium",
 	}))
 
-	if resDefault != resHigh {
-		t.Errorf("omitting min_confidence differs from min_confidence='high':\ndefault:\n%s\nhigh:\n%s",
-			resDefault, resHigh)
+	if resDefault != resMedium {
+		t.Errorf("omitting min_confidence differs from min_confidence='medium':\ndefault:\n%s\nmedium:\n%s",
+			resDefault, resMedium)
 	}
 
-	// 3. Low tier callers should NOT be included in the default high floor.
+	// 3. Low tier callers should NOT be included in the default medium floor.
 	if strings.Contains(resDefault, "WeakCaller") {
 		t.Errorf("default context should suppress low-tier WeakCaller, got:\n%s", resDefault)
 	}

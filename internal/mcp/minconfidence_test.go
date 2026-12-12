@@ -601,8 +601,8 @@ func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseContextMinConfidence: %v", err)
 	}
-	if got != model.ConfidenceHigh {
-		t.Fatalf("parseContextMinConfidence(\"\") = %q, want %q", got, model.ConfidenceHigh)
+	if got != model.ConfidenceMedium {
+		t.Fatalf("parseContextMinConfidence(\"\") = %q, want %q", got, model.ConfidenceMedium)
 	}
 
 	sess := newGraphTestServer(t, seedMixedConfidence)
@@ -621,8 +621,8 @@ func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
 		}
 		schemaText = string(b)
 	}
-	if !strings.Contains(schemaText, "Default high") {
-		t.Errorf("context's schema does not say \"Default high\":\n%s", schemaText)
+	if !strings.Contains(schemaText, "Default medium") {
+		t.Errorf("context's schema does not say \"Default medium\":\n%s", schemaText)
 	}
 }
 
