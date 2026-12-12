@@ -384,8 +384,9 @@ func candidatesJSON(all []registry.SymbolHit) []candidateJSON {
 	return out
 }
 
-// mostReferencedFirst orders same-named definitions so the one the index
-// records the most relationships into comes first, ties kept in store order.
+// mostReferencedFirst orders same-named definitions so production code comes
+// first and, within it, the one the index records the most relationships into,
+// ties kept in store order.
 //
 // The answer is still announced as one of several, with the others listed.
 // What changes is which one leads: in store order it was often a route handler
@@ -404,7 +405,25 @@ func mostReferencedFirst(ctx stdctx.Context, s *session, syms []registry.SymbolH
 	if err != nil {
 		return
 	}
-	sort.SliceStable(syms, func(i, j int) bool { return counts[syms[i].ID] > counts[syms[j].ID] })
+	orderTargets(syms, counts)
+}
+
+// orderTargets puts production definitions before tests, fakes and fixtures
+// (registry.IsNonProductionDefinition), then the most referenced first, ties
+// kept in store order. A test fake is often the most called definition of an
+// interface method's name, and it is never the one meant.
+func orderTargets(syms []registry.SymbolHit, counts map[int64]int) {
+	nonProd := make(map[int64]bool, len(syms))
+	for _, h := range syms {
+		nonProd[h.ID] = registry.IsNonProductionDefinition(h.FilePath, h.FQN)
+	}
+	sort.SliceStable(syms, func(i, j int) bool {
+		a, b := syms[i], syms[j]
+		if nonProd[a.ID] != nonProd[b.ID] {
+			return !nonProd[a.ID]
+		}
+		return counts[a.ID] > counts[b.ID]
+	})
 }
 
 // ---------------------------------------------------------------- search

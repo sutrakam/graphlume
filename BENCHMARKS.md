@@ -87,7 +87,9 @@ A lookup that returns nothing scores 0. Rates are means over cases. Five cases p
 
 **What changed while measuring.** `package.Name` (`registry.FuzzyScore`, `com.pay.repository.TransactionRepository`) found nothing at first in 7 of the 8 package cases, both held-out ones included; the eighth passed only because it also named the owner (`registry.Registry.FindSymbolsByName`). A definition's qualified name holds its owners but not its package, so the qualified rung now also reads the leading segments as the directories the file sits in. After the change all 8 pass, both held-out ones included.
 
-**Where it misses.** Same-named definitions come back exported first, then in path order, so a name with many definitions puts the wanted one late: `find_symbols_by_name` ranks `Registry.FindSymbolsByName` 14th of 14 behind interfaces and test fakes, and `Registry.FindSymbolsByName` ranks it second behind the `capability.Registry` interface. precision@5 is lowest for partial and wrong-case queries (0.27 and 0.61 on this repository) because fuzzy lists every definition of each similar name. On this repository each fuzzy lookup takes 1 to 3 seconds from a new process.
+**Same-named definitions.** A lookup by name lists production definitions before tests, test fakes and mocks, and fixture and test-data trees, then exported first, then by path. On this corpus the rates do not move (the misses below are production definitions), but `find_symbols_by_name` now puts `Registry.FindSymbolsByName` 8th instead of 14th: the six test fakes that implement it no longer come first.
+
+**Where it misses.** `find_symbols_by_name` ranks `Registry.FindSymbolsByName` 8th, behind seven production interfaces and adapters with the same method name, and `Registry.FindSymbolsByName` ranks it second behind the `capability.Registry` interface. precision@5 is lowest for partial and wrong-case queries (0.27 and 0.61 on this repository) because fuzzy lists every definition of each similar name.
 
 ---
 

@@ -66,9 +66,11 @@ func (r *Registry) FindSymbolsByNamePaged(ctx context.Context, runID int64, name
 		q += w
 		args = append(args, wargs...)
 	}
-	// Exported symbols first: a caller asking by name almost always means the
-	// public one, and ordering is stable so repeated calls agree.
-	q += ` ORDER BY s.exported DESC, f.path, s.start_line LIMIT ? OFFSET ?`
+	// Production code first (tests, fakes and fixtures after, see
+	// nonproduction.go), then exported symbols: a caller asking by name almost
+	// always means the real, public one. Ordered in the store so pages agree,
+	// and stable so repeated calls agree.
+	q += ` ORDER BY ` + nonProductionSQL("f.path", "s.fqn") + `, s.exported DESC, f.path, s.start_line LIMIT ? OFFSET ?`
 	args = append(args, limit, offset)
 
 	rows, err := r.db.QueryContext(ctx, q, args...)
