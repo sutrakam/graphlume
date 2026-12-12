@@ -294,6 +294,15 @@ type Response struct {
 	captureReads  []string
 	captureClause string
 
+	// ambiguousClause says that calls of the symbol were bound to one of its
+	// overloads by choice, so which overload each reaches is not known; lead
+	// opens the answer AMBIGUOUS with it. See Server.overloadChoice.
+	ambiguousClause string
+	// unseenClause says why an empty relationship answer may be empty
+	// because of the index (a pass not finished, an index behind HEAD, files
+	// not parsed); lead opens the answer INCOMPLETE with it. See unseenClause.
+	unseenClause string
+
 	// Languages is the coverage tool's per-language table in numbers: the same
 	// rows as Items, with how many of each language's files a compiler read.
 	// Absent on every other tool. See LanguageCoverage.
@@ -666,6 +675,18 @@ func (r *Response) lead() string {
 			word = leadIncomplete
 		}
 		clauses = append(clauses, r.captureClause)
+	}
+	if r.unseenClause != "" {
+		if word == "" {
+			word = leadIncomplete
+		}
+		clauses = append(clauses, r.unseenClause)
+	}
+	if r.ambiguousClause != "" {
+		if word == "" || word == leadIncomplete {
+			word = leadAmbiguous
+		}
+		clauses = append(clauses, r.ambiguousClause)
 	}
 	if r.Epistemic == epistemicLowerBound {
 		if word == "" {

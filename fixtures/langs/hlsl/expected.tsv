@@ -1,0 +1,5 @@
+# HLSL: structs (class) and functions, including one with a semantic after its parameter list. Not definitions: a
+# field, a parameter, a local, an intrinsic call.
+shade.hlsl	3	class	VSOut
+shade.hlsl	8	function	lambert
+shade.hlsl	12	function	main

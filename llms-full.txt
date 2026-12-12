@@ -3748,6 +3748,10 @@ whose names a standard fixes (the SARIF log of `report sarif` and
 progress goes to stderr. A group of commands run without one of its
 subcommands (`graphlume hooks --json`, `graphlume --json`) fails with
 `invalid_argument` naming the subcommands, rather than printing its help.
+A word after a group that is none of its subcommands (`graphlume hook
+nosuchcmd`) is an unknown command: it exits 2 with the error on stderr and
+nothing on stdout (under `--json`, the error document), so a hook that names a
+subcommand an older binary lacks fails visibly instead of running as a no-op.
 `graphlume --version --json` prints the same document as
 `graphlume version --json`. A name that matches nothing still prints its empty list:
 `symbol nonexist --json` prints `"symbols": []` on stdout and exits 1, so a
@@ -3875,7 +3879,8 @@ is kept, and the previous file as `settings.json.graphlume.bak`), writes a defau
 `.graphlume/pipeline.toml` when there is none, and lists `.graphlume/tee/` in
 `.gitignore` and `.claudeignore`. It changes how Claude Code's tool calls run, so
 `--all` does not imply it. See [`hook pre-tool`](#hook-pre-tool); `clean --agents`
-takes it out.
+takes it out. With `--personal` the hooks go into `.claude/settings.local.json`
+instead, for a developer who wants them without committing them for the team.
 
 The indexing step of `init` also takes:
 
@@ -3937,6 +3942,7 @@ the compiler; it never stops the onboarding.
 | `--dry-run` | print every file init would write and every git hook it would install (with `--json`, one document with `"dry_run": true`), and write nothing: not the index, the agent configs, the guidance files nor the hooks |
 | `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--claude` | register the PreToolUse hook for this project (see below); not part of `--all` |
+| `--personal` | with `--claude` (refused without it): register the hooks in `.claude/settings.local.json`, the settings file Claude Code keeps out of the repository, instead of the shared `.claude/settings.json`; the content is the same, `.claude/settings.json` is not touched, and `doctor --claude` and `clean --agents` read both files |
 | `--hook command\|mcp` | with `--claude` (refused without it): how the hook runs. `command` (default) starts `graphlume hook pre-tool` per tool call; `mcp` asks the running `graphlume serve` instead, which needs a Claude Code that runs `mcp_tool` PreToolUse hooks and has not yet been verified against one |
 | `--workspace <name\|dir>` | with `--index` or `--all`, index one monorepo workspace; see [Sparse workspaces](#sparse-workspaces) |
 | `--keep-nested` | keep the indexes of sub-folders this index covers; see [Sub-folders of an indexed project](#sub-folders-of-an-indexed-project) |
@@ -4400,14 +4406,14 @@ the call through.
 | Call | Answer |
 |---|---|
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
-| `Read` of a whole indexed file over `read_guard_min_lines` (250) | denied, with the file's outline: each definition's kind, signature and line range. When the session's last GraphLume answer named a place in that file, the answer opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset` or `limit` always goes through |
+| `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused until the file has been read in full. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset`, `limit` or `pages` always goes through, and so does any `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
 | `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
 | `Bash`, a `grep` or `rg` for one exact indexed identifier, inside the project | runs as written, with the identifier's definitions, callers count and callers as `file:line` added as context in either `hook_mode`. Nothing is added for a regular expression, more than one pattern or a pattern file, `-i` or `-v`, a path outside the project, a pipe or list, or past the decision bound |
 
 With `read_rewrite = "targeted"` in `.graphlume/pipeline.toml` (experimental, off by
 default), a whole-file `Read` of a long file in which the session's last
 GraphLume answer named a definition is narrowed to that definition plus 10 lines
-either side, instead of being denied with the outline. The hook decides no
+either side, instead of the first lines and the outline. The hook decides no
 permission for the narrowed Read, so Claude Code asks what it would have asked.
 In `auto` mode Claude Code may deny the changed call; the agent's next
 whole-file `Read` then goes through. Until the file has been read in full, a
@@ -4522,7 +4528,7 @@ When the command fails, or with `--always-tee`, everything it printed is saved t
 redacted as it is written by the same redactor as the output shown; the code of
 the first failing definitions follows (3 at most, 35 lines together), and the
 last line names the log (by its full path when the command did not run in the
-project's root). `--keep-raw` also keeps an unredacted copy under
+project's root), opening with `shortened;` when lines were left out. `--keep-raw` also keeps an unredacted copy under
 `.graphlume/tee/raw/` for a person: the output never names it, and the Read
 guard denies an agent's Read of anything under `.graphlume/tee/` except a log
 with nothing left for the redactor to find. Logs are kept 7 days, 50 at most. Output that cannot be saved is
@@ -5175,8 +5181,15 @@ $ graphlume version
 graphlume dev (commit none, built unknown, darwin/amd64)
 ```
 
+A binary built with build tags names them at the end of the line, as in
+`graphlume v1.1.0 (commit abc1234, built 2026-12-12, linux/amd64, tags cgo_parser,embedmodel)`,
+so two builds of one commit with different features (the C parser backend, the
+built-in semantic model, OTLP export) print different lines; `--version` adds
+`(tags ...)` the same way.
+
 `--json` (also `graphlume --version --json`) prints `version`, `commit`,
-`build_time`, `go_os` and `go_arch`.
+`build_time`, `go_os`, `go_arch` and `build_tags` (comma separated, empty for a
+build with none).
 
 `--check` also looks up the latest release (one request, recorded in the
 network ledger) and says whether `graphlume upgrade`, or the package manager

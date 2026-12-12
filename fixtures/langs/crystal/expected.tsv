@@ -1,4 +1,4 @@
-# Crystal. A class, struct and enum are class, a module is package (named by the last segment of
+# Crystal. An annotation type is interface (annotations.cr). A class, struct and enum are class, a module is package (named by the last segment of
 # `Shop::Util`), `alias X = T` is type_alias, a constant is constant. A `def` is a method in the body of
 # a class, struct, module or enum (`def self.f` too, an operator by its symbol) and a function elsewhere;
 # `abstract def` is a method. `@x : T` in a class body is a field.
@@ -31,3 +31,4 @@ sample.cr	76	method	sum
 sample.cr	81	class	Color
 sample.cr	86	function	top_level
 sample.cr	90	function	hidden
+annotations.cr	1	interface	Audited

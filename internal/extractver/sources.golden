@@ -1,8 +1,18 @@
-47b61295a498e9e71986e717e27e5b72fef865b6994dcb584f53fabaaa5270cb
-shared 9
-c_sharp 1
+b2c4f1f6f1699fb7c9b68d1af4f139fd80193dd066594c02cf6461486fefc2db
+shared 10
+apex 2
+c_sharp 2
+cpp 1
+crystal 1
+cuda 1
+d 1
 go 3
-java 2
-python 1
-tsx 1
-typescript 2
+hlsl 1
+java 3
+javascript 1
+php 1
+python 2
+rust 1
+scala 2
+tsx 2
+typescript 3

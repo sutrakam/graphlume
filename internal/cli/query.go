@@ -326,7 +326,7 @@ func resolveTarget(ctx stdctx.Context, s *session, name, path string) (registry.
 		kept := capability.BestPathMatches(syms, func(h registry.SymbolHit) string { return h.FilePath }, path)
 		if len(kept) == 0 {
 			return registry.SymbolHit{}, nil, classed(errNotFound, fmt.Errorf(
-				"no symbol named %q in a file matching %q; %d definition(s) exist elsewhere", name, path, len(syms)))
+				"found no symbol named %q in a file matching %q in the index; %d definition(s) exist elsewhere", name, path, len(syms)))
 		}
 		syms = kept
 	}
@@ -629,7 +629,7 @@ same rule as callers and callees). With --fuzzy an empty answer is exit 0.`,
 			// itself is already printed, so the error is silent.
 			var miss error
 			if len(syms) == 0 && !fuzzy {
-				miss = &ExitCodeError{Code: 1, Silent: true, Err: fmt.Errorf("no definition named %q", name)}
+				miss = &ExitCodeError{Code: 1, Silent: true, Err: fmt.Errorf("found no definition named %q in the index", name)}
 			}
 			if g.JSON {
 				if err := emitJSON(cmd.OutOrStdout(), map[string]any{
@@ -644,7 +644,7 @@ same rule as callers and callees). With --fuzzy an empty answer is exit 0.`,
 
 			out := termSafeWriter(cmd.OutOrStdout())
 			if len(syms) == 0 {
-				fmt.Fprintf(out, "No definition named %q.\n", name)
+				fmt.Fprintf(out, "Found no definition named %q in the index.\n", name)
 				if kind != "" {
 					fmt.Fprintf(out, "\nThe --kind filter was %q; try without it.\n", kind)
 				}

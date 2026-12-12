@@ -61,6 +61,10 @@ func init() {
 (property_declaration (identifier) @name . [(accessor_list) (arrow_expression_clause)]) @definition.field
 (event_declaration (identifier) @name . [(accessor_list) (arrow_expression_clause)]) @definition.field
 (event_field_declaration (variable_declaration (variable_declarator (identifier) @name))) @definition.field
+(namespace_declaration name: [(identifier) (qualified_name)] @name) @definition.module
+(file_scoped_namespace_declaration name: [(identifier) (qualified_name)] @name) @definition.module
+(operator_declaration operator: _ @name) @definition.method
+(destructor_declaration (identifier) @name) @definition.method
 
 (object_creation_expression
   type: (identifier) @name @reference.call.new)
@@ -71,6 +75,26 @@ func init() {
 (object_creation_expression
   type: (qualified_name (generic_name . (identifier) @name) .) @reference.call.new)
 `, true)
+	tagAdjusters["c_sharp"] = csDestructorNames
+}
+
+// csDestructorNames names a finalizer `~C`, not `C`: the grammar's identifier
+// in `~C() { }` is the class name alone, and a method named C is the
+// constructor. The tilde is taken into the name when it stands right before it.
+func csDestructorNames(src []byte, tags []ts.Tag) []ts.Tag {
+	for i, t := range tags {
+		if t.Kind != "definition.method" {
+			continue
+		}
+		at := t.NameRange.StartByte
+		if at == 0 || int(at) > len(src) || src[at-1] != '~' || t.NameRange.StartPoint.Column == 0 {
+			continue
+		}
+		tags[i].Name = "~" + t.Name
+		tags[i].NameRange.StartByte--
+		tags[i].NameRange.StartPoint.Column--
+	}
+	return tags
 }
 
 // A call that follows `=>` is not a declaration.

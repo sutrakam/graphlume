@@ -2507,16 +2507,24 @@ func verifyGraph(cmd *cobra.Command, dbPath string) []check {
 			// The file rollups are a cache of edges and symbols, kept by
 			// every writer (registry.RefreshFileRollup, UpdateFileRollup).
 			// A row that disagrees with the live grouping is a writer that
-			// skipped them.
+			// skipped them. Not a file the triggers recorded as touched
+			// (file_rollup_dirty), nor any file of a run marked to be summed
+			// whole (file_id 0): those rows are queued for the next update,
+			// which is where a writer killed before its own update leaves
+			// them (audit 10).
 			name: "stale file rollup",
 			desc: "file_edges or file_symbols rows that disagree with the edges and symbols they sum",
-			sql: `WITH run(id) AS (SELECT id FROM index_runs WHERE committed = 1),
+			sql: `WITH run(id) AS (SELECT id FROM index_runs WHERE committed = 1
+			                       AND NOT EXISTS (SELECT 1 FROM file_rollup_dirty d WHERE d.index_run_id = index_runs.id AND d.file_id = 0)),
+			  queued(f) AS (SELECT file_id FROM file_rollup_dirty WHERE index_run_id IN run),
 			  live AS (SELECT s.file_id AS a, d.file_id AS b, e.kind AS k, e.confidence AS c, count(*) AS n
 			             FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
-			            WHERE e.index_run_id IN run AND s.file_id <> d.file_id GROUP BY 1, 2, 3, 4),
-			  kept AS (SELECT src_file_id, dst_file_id, kind, confidence, n FROM file_edges WHERE index_run_id IN run),
-			  live_syms AS (SELECT file_id, count(*) FROM symbols WHERE index_run_id IN run GROUP BY file_id),
-			  kept_syms AS (SELECT file_id, n FROM file_symbols WHERE index_run_id IN run)
+			            WHERE e.index_run_id IN run AND s.file_id <> d.file_id
+			              AND s.file_id NOT IN queued AND d.file_id NOT IN queued GROUP BY 1, 2, 3, 4),
+			  kept AS (SELECT src_file_id, dst_file_id, kind, confidence, n FROM file_edges WHERE index_run_id IN run
+			              AND src_file_id NOT IN queued AND dst_file_id NOT IN queued),
+			  live_syms AS (SELECT file_id, count(*) FROM symbols WHERE index_run_id IN run AND file_id NOT IN queued GROUP BY file_id),
+			  kept_syms AS (SELECT file_id, n FROM file_symbols WHERE index_run_id IN run AND file_id NOT IN queued)
 			SELECT (SELECT count(*) FROM (SELECT * FROM live EXCEPT SELECT * FROM kept))
 			     + (SELECT count(*) FROM (SELECT * FROM kept EXCEPT SELECT * FROM live))
 			     + (SELECT count(*) FROM (SELECT * FROM live_syms EXCEPT SELECT * FROM kept_syms))

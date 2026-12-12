@@ -45,11 +45,12 @@ func TestTargetedRewriteNarrowsWithoutDeciding(t *testing.T) {
 	}
 }
 
-// No target, no rewrite: the deny with the outline, as before.
-func TestTargetedRewriteWithoutFocusDenies(t *testing.T) {
+// No target: the outline, with the Read narrowed to the file's first lines.
+func TestTargetedRewriteWithoutFocusIsTheOutline(t *testing.T) {
 	r := sessionRouter(t, &fakeLedger{})
 	r.Config.ReadRewrite = RewriteTargeted
-	if out, _, _ := r.Dispatch(context.Background(), sessionRead()); out == nil || out.Hook.Decision != "deny" {
+	out, _, _ := r.Dispatch(context.Background(), sessionRead())
+	if out == nil || out.Hook.Decision != "" || out.Hook.Input["offset"] != 1 || !strings.Contains(out.Hook.Context, "12-80  function") {
 		t.Fatalf("%+v", out)
 	}
 }
@@ -66,14 +67,23 @@ func TestWriteInterlock(t *testing.T) {
 	if out == nil || out.Hook.Decision != "deny" || !strings.Contains(out.Hook.Reason, "offset=1") || record {
 		t.Fatalf("want a deny, unrecorded: %+v %v", out, record)
 	}
-	// After a full Read, or for another file, or with the rewrite off: through.
+	// The outline narrows a Read too, so the interlock holds with the rewrite
+	// off; after a full Read, for another file, or with the Read guard off:
+	// through.
+	if out, _, _ := sessionRouter(t, &fakeLedger{narrowed: map[string]bool{h: true}}).Dispatch(context.Background(), write("big.go")); out == nil || out.Hook.Decision != "deny" {
+		t.Errorf("rewrite off: %+v", out)
+	}
 	for name, c := range map[string]struct {
 		r  *Router
 		in Input
 	}{
-		"other file":  {r, write("small.go")},
-		"rewrite off": {sessionRouter(t, &fakeLedger{narrowed: map[string]bool{h: true}}), write("big.go")},
-		"cleared":     {func() *Router { x := sessionRouter(t, &fakeLedger{}); x.Config.ReadRewrite = RewriteTargeted; return x }(), write("big.go")},
+		"other file": {r, write("small.go")},
+		"guard off": {func() *Router {
+			x := sessionRouter(t, &fakeLedger{narrowed: map[string]bool{h: true}})
+			x.Config.ReadGuard = false
+			return x
+		}(), write("big.go")},
+		"cleared": {func() *Router { x := sessionRouter(t, &fakeLedger{}); x.Config.ReadRewrite = RewriteTargeted; return x }(), write("big.go")},
 	} {
 		if out, _, _ := c.r.Dispatch(context.Background(), c.in); out != nil {
 			t.Errorf("%s: %+v", name, out)

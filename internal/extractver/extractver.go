@@ -52,7 +52,13 @@ import (
 // 9: an OpenAPI or Swagger spec yields an operation node per operation, and
 // an architecture decision record a decision node. Files read before keep
 // no such rows, so every file is re-read once.
-const Shared = "9"
+//
+// 10: a byte order mark or a CRLF line ending no longer shifts spans or loses
+// definitions (F#, ReScript, Nim, YAML), JavaScript generator functions and
+// Rust unions are definitions, and a C# call to a System type named like a
+// project type is no longer bound high. Stored rows change in many
+// languages, so every file is re-read once.
+const Shared = "10"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
@@ -63,7 +69,30 @@ const Shared = "9"
 // java 2, c_sharp 1, typescript 2, tsx 1: references keep the generic
 // arguments of supertype clauses and stated receiver types, with the file's
 // own type parameters recorded as "?" (parse/typeargs.go).
-var perLanguage = map[string]int{"go": 3, "java": 2, "python": 1, "typescript": 2, "c_sharp": 1, "tsx": 1}
+//
+// c_sharp 2, cpp 1, cuda 1, hlsl 1, php 1, java 3, scala 1, crystal 1, apex 1:
+// named declarations that were recall gaps are definitions (audit 6.1 check
+// 6): namespaces (C#, C++, CUDA, HLSL, PHP), C# operators and finalizers, C++
+// `using` aliases and concepts, PHP constants, Java annotation elements and
+// interface constants, Scala abstract vals and vars, Crystal annotation types
+// and Apex triggers.
+//
+// typescript 3, tsx 2, javascript 1: a top-level constant built by `new C()`,
+// or declared with a type, records that type (parse/returns.go).
+//
+// python 2: `self.x` is typed only when every assignment of the class agrees,
+// also from a stated parameter, a local, or a call whose definition declares
+// its return type, and a subclass in the same file has its base's
+// (parse/pyscope_attrs.go).
+//
+// rust 1: calls inside the arguments of an expression macro (`assert_eq!`,
+// `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).
+//
+// scala 2, apex 2, d 1: Scala vals and vars with a value in a class, object or
+// trait body are fields; Apex fields, constants and properties are fields; a D
+// template (and a mixin template's) is a package that owns its members.
+var perLanguage = map[string]int{"go": 3, "java": 3, "python": 2, "typescript": 3, "c_sharp": 2, "tsx": 2,
+	"javascript": 1, "rust": 1, "cpp": 1, "cuda": 1, "hlsl": 1, "php": 1, "scala": 2, "crystal": 1, "apex": 2, "d": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

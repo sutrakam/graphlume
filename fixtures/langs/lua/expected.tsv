@@ -31,3 +31,5 @@ class.lua	37	variable	pets
 class.lua	46	function	make
 class.lua	47	function	pick
 class.lua	51	function	alias
+uses.lua	3	function	encode
+uses.lua	7	function	emit

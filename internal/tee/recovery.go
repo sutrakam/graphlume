@@ -210,8 +210,9 @@ func run(ctx context.Context, o Options) (Result, error) {
 
 	code := codeIndex{index: o.Index, root: o.Root, cwd: o.Cwd}
 	res.Shown = compress.Run(raw, compress.Options{MaxTokens: o.MaxTokens, Args: o.Args, Symbol: code.symbol})
+	cut := strings.Contains(res.Shown, " omitted ...]")
 	if (res.ExitCode == 0 && !o.AlwaysTee) || out.size == 0 {
-		if strings.Contains(res.Shown, " omitted ...]") {
+		if cut {
 			res.Shown = join(res.Shown, "[graphlume] shortened; to keep all of it: graphlume hook wrap --always-tee -- <command>")
 		}
 		dir.prune(now())
@@ -229,12 +230,21 @@ func run(ctx context.Context, o Options) (Result, error) {
 	}
 	res.Log, res.RawLog = log, rawLog
 	dir.prune(now())
-	res.Shown = join(res.Shown, slice, SavedNote+log)
+	note := SavedNote
+	if cut {
+		// The one line that says what is shown is not all of it, and where
+		// the rest is.
+		note = ShortenedNote
+	}
+	res.Shown = join(res.Shown, slice, note+log)
 	return res, nil
 }
 
 // SavedNote is the line that names the kept log, followed by its path.
 const SavedNote = "[graphlume tee] full output saved, credentials redacted: "
+
+// ShortenedNote is SavedNote for output that was cut to its budget.
+const ShortenedNote = "[graphlume tee] shortened; full output saved, credentials redacted: "
 
 func join(parts ...string) string {
 	var keep []string

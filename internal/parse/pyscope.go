@@ -228,6 +228,11 @@ type pyWalker struct {
 	lang  *ts.Language
 	src   []byte
 	facts *pyFacts
+	// moduleReturns is what each module-level function declares it returns,
+	// and classAttrsOf the attributes of each class of the file, by name, for
+	// a subclass of it (pyscope_attrs.go).
+	moduleReturns map[string]string
+	classAttrsOf  map[string]map[string]string
 }
 
 // scopeAnalysis walks one language's syntax tree for its scope-dependent facts.
@@ -286,6 +291,7 @@ func analyzePython(lang *ts.Language, tree *ts.Tree, src []byte) (facts *pyFacts
 			kinds:     make(map[pySite]string, 64),
 		},
 	}
+	w.collectModuleReturns(root)
 	w.visit(root, &pyScope{kind: pyModule}, 0)
 	sort.SliceStable(w.facts.members, func(i, j int) bool {
 		a, b := w.facts.members[i], w.facts.members[j]
@@ -362,6 +368,7 @@ func (w *pyWalker) visitDefinition(n *ts.Node, scope *pyScope, depth int, kind p
 		inner.prefix = qual + "."
 		inner.classAttrs = make(map[string]string)
 		w.collectClassAttributes(body, inner)
+		w.classSelfAttributes(n, body, inner)
 	} else {
 		inner.prefix = qual + "." + pyLocals + "."
 		inner.bindings = map[string]*pyBinding{}
@@ -481,24 +488,8 @@ func (w *pyWalker) collectBindings(n *ts.Node, scope *pyScope, depth int) {
 				}
 			}
 		} else if left != nil && w.typeOf(left) == "attribute" {
-			obj, attr := w.field(left, "object"), w.field(left, "attribute")
-			if obj != nil && attr != nil && w.typeOf(obj) == "identifier" && w.text(obj) == "self" {
-				class := w.annotationClass(w.field(n, "type"))
-				if class == "" && w.field(n, "type") == nil {
-					class = w.constructedClass(w.field(n, "right"))
-				}
-				if class == "" && w.field(n, "type") == nil {
-					right := w.field(n, "right")
-					if right != nil && w.typeOf(right) == "identifier" {
-						class = w.classOf(w.text(right), scope)
-					}
-				}
-				if class != "" {
-					if cs := scope.enclosingClass(); cs != nil && cs.classAttrs != nil {
-						cs.classAttrs[w.text(attr)] = class
-					}
-				}
-			}
+			// `self.x = ...` types the attribute when the class's methods
+			// agree; that was read on entering the class (pyscope_attrs.go).
 			w.bindTargets(left, scope, 0)
 		} else {
 			w.bindTargets(left, scope, 0)

@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: ade01aba683e5aa2
+# source-fingerprint: 79d4a28d46433289
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -839,6 +839,31 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4)) SELECT e.src
 
 ### graph.(*Graph).readFileEdges
 WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
+  COMPOUND QUERY
+  LEFT-MOST SUBQUERY
+  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 2
+  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
+  REUSE LIST SUBQUERY 2
+  SEARCH e USING INDEX idx_edges_src (src_id=?)
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 12
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  UNION ALL
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 4
+  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
+  REUSE LIST SUBQUERY 4
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 5
+  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
+  CREATE BLOOM FILTER
+  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 8
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+
+### graph.(*Graph).readFileEdges
+WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
@@ -2237,6 +2262,13 @@ SELECT sr.resolution, COALESCE(sr.resolved_symbol_id, 0) = ?, COUNT(*) FROM symb
 SELECT name, fqn FROM symbols WHERE index_run_id = ? AND kind <> 'file'
   SEARCH symbols USING INDEX idx_symbols_fqn (index_run_id=?)
 
+### registry.(*Registry).OverloadChoices
+SELECT COUNT(*) FROM symbols s JOIN edges_v e ON e.dst_id = s.id AND e.index_run_id = ? WHERE s.index_run_id = ? AND s.fqn = ? AND e.kind = 'CALLS' AND instr(COALESCE(e.detail, ''), ?) > 0
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH s USING COVERING INDEX idx_symbols_fqn (index_run_id=? AND fqn=? AND rowid=?)
+
 ### registry.(*Registry).OwnPackages
 SELECT s.name, f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = 'package' AND s.fqn = 'rpackage:' || s.name ORDER BY f.path, s.name
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
@@ -3128,6 +3160,17 @@ SELECT s.id, s.fqn FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index
 SELECT f.path, u.name, u.unit_type, u.format, u.image, u.start_line, u.build_context, k.from_source, k.secret FROM infra_keys k JOIN infra_units u ON u.id = k.unit_id JOIN files f ON f.id = u.file_id WHERE k.index_run_id = ? AND (k.name = ? OR LOWER(k.name) = LOWER(?)) ORDER BY f.path, u.start_line, u.name, k.from_source, k.id
   SEARCH k USING INDEX idx_infra_keys_run (index_run_id=?)
   SEARCH u USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).UnparsedFiles
+SELECT path, language, size_bytes, parse_status, COALESCE(parse_error,'') FROM files WHERE index_run_id = ? AND parse_status IN (?)
+  SEARCH files USING INDEX idx_files_lang (index_run_id=?)
+
+### registry.(*Registry).UnparsedFilesNaming
+SELECT f.path, f.language, f.size_bytes, f.parse_status, COALESCE(f.parse_error, '') FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND f.parse_status = ? ORDER BY f.path LIMIT 200
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
@@ -5274,6 +5317,21 @@ DELETE FROM edge_withdrawals WHERE index_run_id = ? AND reason LIKE ?
 ### registry.restoreDisputedTx
 SELECT evidence_file, evidence_line, src_id, dst_id, kind, confidence, source, reason FROM edge_withdrawals WHERE index_run_id = ? AND reason LIKE ?
   SEARCH edge_withdrawals USING PRIMARY KEY (index_run_id=?)
+
+### registry.restoreHeuristicSite
+UPDATE edges SET evidence_col = COALESCE(( SELECT MIN(r.start_col) FROM symbol_references r WHERE r.index_run_id = edges.index_run_id AND r.file_id = edges.evidence_file_id AND r.start_line = edges.evidence_line AND r.resolved_symbol_id = edges.dst_id), evidence_col) WHERE id = ?
+  SEARCH edges USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH r USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
+
+### registry.restoreHeuristicSite
+UPDATE symbol_references SET resolution = CASE WHEN prior_resolution <> '' THEN prior_resolution ELSE resolution END, resolution_source = '', prior_resolution = '' WHERE resolution_source = 'compiler' AND id IN ( SELECT r.id FROM edges e JOIN symbol_references r ON r.index_run_id = e.index_run_id AND r.file_id = e.evidence_file_id AND r.start_line = e.evidence_line AND r.resolved_symbol_id = e.dst_id WHERE e.id = ?1) AND NOT EXISTS ( SELECT 1 FROM edges c WHERE c.index_run_id = symbol_references.index_run_id AND c.source_id = 1 AND c.evidence_file_id = symbol_references.file_id AND c.evidence_line = symbol_references.start_line AND c.dst_id = symbol_references.resolved_symbol_id)
+  SEARCH symbol_references USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 1
+  SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH r USING INDEX idx_refs_file_line (file_id=? AND start_line=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH c USING INDEX idx_edges_compiler (index_run_id=? AND evidence_file_id=? AND evidence_line=?)
 
 ### registry.rewriteStoredFileTextTx
 DELETE FROM files_fts WHERE rowid = ?

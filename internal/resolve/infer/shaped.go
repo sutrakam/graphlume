@@ -444,6 +444,12 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 	if t, ok := pick(innermost(local), true); ok {
 		return t, true, true
 	}
+	// Rust: a type is in scope through the `use` that names its path, and a
+	// type of the same name elsewhere in the crate (or in a demo beside it)
+	// is not.
+	if t, ok := pick(r.rustUsedTypes(c, name, types)); ok {
+		return t, true, true
+	}
 	// A class the file imports by name is the one it means, before any class
 	// that merely shares its package: a single-type import shadows the
 	// package's own types. moshi: a test in package kotlin.reflect imports
@@ -815,6 +821,14 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	case !t.strong:
 		confidence = c.spec.Calls.Measured.uniqueTypeName()
 		reason = rule + ", the only type of that name (" + t.name + ")"
+		if ns, ok := c.libraryTypeInScope(t.name); ok && confidence != model.ConfidenceLow {
+			// The file imports a library namespace that exports a type of
+			// this name, and nothing shows the repository's type is in scope
+			// instead: which of the two the call means is not known.
+			confidence = model.ConfidenceMedium
+			reason = rule + ", the only type of that name in the repository, but the file imports " +
+				ns + ", which has one too (" + t.name + ")"
+		}
 	case crossKind:
 		// Only the other kind of method of that name is declared here: a
 		// class method called from an instance method, or the reverse. Ruby
@@ -841,7 +855,30 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		}
 		reason = rule + ", declared in another directory (" + t.name + ")"
 	}
+	if crate, ok := c.rustExternalType(t.name); ok && (confidence == model.ConfidenceHigh || confidence == model.ConfidenceExact) {
+		// `use indicatif::ProgressBar;` and a field of that type: the call is
+		// on the library's type, whatever this repository declares of the name.
+		confidence = model.ConfidenceMedium
+		reason = rule + ", but the file imports " + t.name + " from the crate " + crate + ", which has one too (" + t.name + ")"
+	}
 	return bound(candidate{first, confidence, reason}), true
+}
+
+// libraryTypeInScope reports the namespace through which the file imports a
+// library type called name (LibraryTypes), or false.
+func (c call) libraryTypeInScope(name string) (string, bool) {
+	if len(c.spec.Calls.LibraryTypes) == 0 {
+		return "", false
+	}
+	for _, imp := range c.imports.imports {
+		if imp.alias != "" {
+			continue
+		}
+		if containsString(c.spec.Calls.LibraryTypes[imp.raw], name) {
+			return imp.raw, true
+		}
+	}
+	return "", false
 }
 
 // redefined reports whether the group holds two members of one kind: the same
@@ -1546,6 +1583,9 @@ func (r *Resolver) callNamed(c call, stats *Stats) decision {
 			// re-exports. A class is found below, as a type. A namespace is
 			// the file of that name beneath the module.
 			if _, isType, _ := r.typeNamed(c, name); !isType {
+				if d, ok := r.instanceImported(c, m, name); ok {
+					return d
+				}
 				if d, ok := ownedByImported(c, m, name); ok {
 					return d
 				}
@@ -1554,6 +1594,47 @@ func (r *Resolver) callNamed(c call, stats *Stats) decision {
 		}
 	}
 	return r.callOnTypeOrValue(c, name, stats)
+}
+
+// ruleImportedInstance is the reason an edge bound through an imported
+// instance carries.
+const ruleImportedInstance = "declared on the class of the instance the receiver imports"
+
+// instanceImported binds `store.save()` where store was imported by name from
+// a module that declares it at its top level as an instance of one class:
+// `export const store = new Store()` (the parser records Store as the
+// constant's ReturnType, parse/returns.go). The class is found from where the
+// constant is, as a return type is, and the call binds its member. Nothing is
+// claimed when the module declares no such constant, or more than one.
+func (r *Resolver) instanceImported(c call, m module, local string) (decision, bool) {
+	exported := local
+	if ren, ok := c.imports.renamed[local]; ok {
+		exported = ren.exported
+	}
+	var held []registry.SymbolIndexEntry
+	for _, s := range c.symbols[exported] {
+		if s.ReturnType == "" || !isModuleLevel(s) || (s.Kind != string(model.KindConstant) && s.Kind != string(model.KindVariable)) {
+			continue
+		}
+		if (m.contains != nil && m.contains(s)) || (m.beneath != nil && m.beneath(s)) {
+			held = append(held, s)
+		}
+	}
+	if len(held) != 1 {
+		return decision{}, false
+	}
+	t, ok := c.returnedType(held[0])
+	if !ok {
+		return decision{}, false
+	}
+	d, ok := c.bindMember(t, ruleImportedInstance+" ("+exported+")")
+	if !ok || d.verdict != verdictBound {
+		return decision{}, false
+	}
+	if d.best.confidence == model.ConfidenceExact {
+		d.best.confidence = model.ConfidenceHigh
+	}
+	return d, true
 }
 
 // ownExports binds `exports.f()` and `module.exports.f()`: the module is the
@@ -1789,6 +1870,9 @@ func (r *Resolver) callScoped(c call, stats *Stats) decision {
 		return r.memberByName(c, model.ConfidenceLow, stats)
 	}
 	if d, ok := r.rustScopedCall(c, segs); ok {
+		return d
+	}
+	if d, ok := r.rustPathTypeCall(c, segs, stats); ok {
 		return d
 	}
 	if c.spec.hasExternalRoot(segs) {

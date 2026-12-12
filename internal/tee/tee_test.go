@@ -333,3 +333,41 @@ func TestNoShellRunsTheArgsDirectly(t *testing.T) {
 		t.Error("no shell and no words ran")
 	}
 }
+
+// Audit 14b: output cut to its budget carries exactly one line saying it was
+// shortened and how to get the rest; output shown whole carries none.
+func TestShortenedOutputSaysSoOnce(t *testing.T) {
+	root := t.TempDir()
+	for _, c := range []struct {
+		name, command string
+		alwaysTee     bool
+		cut           bool
+		rest          string
+	}{
+		{"passed, cut", "seq 1 5000", false, true, "--always-tee"},
+		{"failed, cut", "seq 1 5000; exit 1", false, true, ".graphlume/tee/"},
+		{"kept, cut", "seq 1 5000", true, true, ".graphlume/tee/"},
+		{"failed, whole", "echo one; exit 1", false, false, ""},
+		{"passed, whole", "echo one", false, false, ""},
+	} {
+		r := tryRun(t, root, c.command, func(o *Options) { o.AlwaysTee = c.alwaysTee })
+		var notices []string
+		for _, line := range strings.Split(r.Shown, "\n") {
+			if strings.Contains(line, "shortened") {
+				notices = append(notices, line)
+			}
+		}
+		if !c.cut {
+			if len(notices) != 0 {
+				t.Errorf("%s: shown whole, yet %q", c.name, notices)
+			}
+			continue
+		}
+		if !strings.Contains(r.Shown, " omitted ...]") {
+			t.Fatalf("%s: not cut: %q", c.name, r.Shown)
+		}
+		if len(notices) != 1 || !strings.Contains(notices[0], c.rest) {
+			t.Errorf("%s: %d notices %q, want one naming %q:\n%s", c.name, len(notices), notices, c.rest, r.Shown)
+		}
+	}
+}

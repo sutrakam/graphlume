@@ -49,6 +49,7 @@ func init() {
 }
 
 const crystalDefinitions = `
+(annotation_def "annotation" . (constant) @name) @definition.interface
 (class_def "class" . (constant) @name) @definition.class
 (struct_def "struct" . (constant) @name) @definition.class
 (enum_def "enum" . (constant) @name) @definition.class

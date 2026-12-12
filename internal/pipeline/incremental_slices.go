@@ -587,7 +587,7 @@ func drainResolveBacklog(
 			if err != nil {
 				return len(paths), fmt.Errorf("plan re-resolution: %w", err)
 			}
-			lim := resolveLimit{cap: opts.ResolveCap, take: true, backlog: backlog, owed: owed}
+			lim := resolveLimit{cap: opts.ResolveCap, take: true, backlog: backlog, owed: owed, root: opts.Root}
 			resolved, err := reresolveIncremental(ctx, reg, runID, plan, false, lim)
 			if err != nil {
 				return len(paths), fmt.Errorf("incremental resolve: %w", err)
@@ -668,7 +668,7 @@ func recoverQueuedChanges(ctx context.Context, reg *registry.Registry, runID int
 	if err != nil {
 		return 0, fmt.Errorf("plan re-resolution: %w", err)
 	}
-	lim := resolveLimit{cap: opts.ResolveCap, take: opts.ResolveCap > 0, backlog: backlog, owed: owed}
+	lim := resolveLimit{cap: opts.ResolveCap, take: opts.ResolveCap > 0, backlog: backlog, owed: owed, root: opts.Root}
 	resolved, err := reresolveIncremental(ctx, reg, runID, plan, true, lim)
 	if err != nil {
 		return 0, fmt.Errorf("incremental resolve: %w", err)

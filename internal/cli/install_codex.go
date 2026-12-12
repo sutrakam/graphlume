@@ -41,27 +41,30 @@ func tomlKeyText(k string) string {
 
 // mergeCodexTOML registers the server. An existing definition of the same
 // name, in any of the forms above, is replaced where it stands; otherwise a
-// table is appended.
+// table is appended after a separator unmergeCodexTOML takes off again. The
+// entry takes the file's line ends.
 func mergeCodexTOML(existing []byte, spec agentServerSpec) []byte {
 	out, found := spliceCodex(string(existing), spec.Name, &spec)
 	if found {
 		return []byte(out)
 	}
-	body := out
-	if body != "" && !strings.HasSuffix(body, "\n") {
-		body += "\n"
+	if out == "" {
+		return []byte(codexBlock(spec))
 	}
-	if body != "" {
-		body += "\n\n"
-	}
-	return []byte(body + codexBlock(spec))
+	eol := eolOf(out)
+	return []byte(out + guidanceSeparator(eol) + withEOL(codexBlock(spec), eol))
 }
 
-// unmergeCodexTOML removes the server, its sub-tables included.
+// unmergeCodexTOML removes the server, its sub-tables included. A table at the
+// end of the file takes the separator mergeCodexTOML put before it.
 func unmergeCodexTOML(existing []byte, name string) ([]byte, bool, error) {
-	out, found := spliceCodex(string(existing), name, nil)
+	s := string(existing)
+	out, found := spliceCodex(s, name, nil)
 	if !found {
 		return nil, false, nil
+	}
+	if strings.HasPrefix(s, out) {
+		out = strings.TrimSuffix(out, guidanceSeparator(eolOf(s)))
 	}
 	return []byte(out), true, nil
 }
@@ -77,9 +80,10 @@ func spliceCodex(s, name string, spec *agentServerSpec) (string, bool) {
 	var out []string
 	var cur []string // the table the lines belong to
 	found, placed := false, false
+	eol := eolOf(s)
 	place := func(text string) {
 		if spec != nil && !placed {
-			out = append(out, text)
+			out = append(out, withEOL(text, eol))
 			placed = true
 		}
 	}
@@ -137,7 +141,7 @@ func spliceCodex(s, name string, spec *agentServerSpec) (string, bool) {
 			nl, changed := spliceInlineTable(strings.TrimSpace(rest[1:]), name, spec, &placed)
 			if changed {
 				found = true
-				out = append(out, "mcp_servers = "+nl+"\n")
+				out = append(out, "mcp_servers = "+nl+eol)
 			} else {
 				out = append(out, text)
 			}

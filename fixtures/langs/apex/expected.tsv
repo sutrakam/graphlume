@@ -1,0 +1,20 @@
+# Apex: classes, enums and triggers (class), interfaces, methods including interface signatures, constructors (method, named after the class).
+# A field is a field: a plain one, a constant (`static final`, or declared in an interface) and a property with accessors, each declarator its own.
+# Not definitions: a local, a call, a for-loop variable.
+OrderService.cls	1	class	OrderService
+OrderService.cls	2	field	MAX_LINES
+OrderService.cls	3	field	count
+OrderService.cls	5	method	OrderService
+OrderService.cls	9	method	total
+OrderService.cls	17	method	round
+OrderService.cls	21	interface	Pricing
+OrderService.cls	22	method	price
+OrderService.cls	25	class	Status
+OrderTrigger.trigger	1	class	OrderTrigger
+Settings.cls	1	class	Settings
+Settings.cls	2	field	name
+Settings.cls	3	field	low
+Settings.cls	3	field	high
+Settings.cls	5	method	apply
+Settings.cls	9	interface	Limits
+Settings.cls	10	field	CEILING

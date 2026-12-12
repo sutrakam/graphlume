@@ -152,10 +152,13 @@ var supplements = map[string]string{
     value: [(arrow_function) (function_expression)])) @definition.function
 `,
 
-	// javascript has its own supplement entry. The two patterns
+	// javascript has its own supplement entry. The binding patterns
 	// are identical to typescript/tsx because the JS, TS and TSX grammars
 	// share these node types for variable declarations and function values.
+	// The inferred query has no generator declaration, so `function* ids()`
+	// and `async function* pages()` were lost (audit 6.1 check 6).
 	"javascript": `
+(generator_function_declaration name: (identifier) @name) @definition.function
 (lexical_declaration
   (variable_declarator
     name: (identifier) @name
@@ -197,6 +200,7 @@ var supplements = map[string]string{
 
 	"rust": `
 (struct_item name: (type_identifier) @name) @definition.class
+(union_item name: (type_identifier) @name) @definition.class
 (enum_item name: (type_identifier) @name) @definition.enum
 (trait_item name: (type_identifier) @name) @definition.interface
 (const_item name: (identifier) @name) @definition.constant
@@ -206,7 +210,12 @@ var supplements = map[string]string{
 (class_specifier name: (type_identifier) @name body: (field_declaration_list)) @definition.class
 (struct_specifier name: (type_identifier) @name body: (field_declaration_list)) @definition.class
 (enum_specifier name: (type_identifier) @name body: (enumerator_list)) @definition.enum
-`,
+` + cppScopes,
+
+	// CUDA and HLSL are C++ grammars; their inferred queries find functions
+	// and types, and these add the scopes and aliases (audit 6.1 check 6).
+	"cuda": cppScopes,
+	"hlsl": cppScopes,
 
 	"c_sharp": `
 (class_declaration name: (identifier) @name) @definition.class
@@ -282,7 +291,15 @@ var supplements = map[string]string{
 	// field, a parameter, a local, a return type, a type argument) is a use of
 	// that type: `reference.type` binds only to a type and, where the org holds
 	// none of the name (String, Account, a standard SObject), is ignored.
+	//
+	// A field is a field, as Java's is: `private Integer count;`, a constant
+	// (`static final`, or one declared in an interface) and a property with
+	// accessors (`String name { get; set; }`) alike, each declarator its own.
+	// A local of a method is a local_variable_declaration and is not taken.
 	"apex": `
+(trigger_declaration . (identifier) @name) @definition.class
+(field_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field
+(constant_declaration declarator: (variable_declarator name: (identifier) @name)) @definition.field
 (object_creation_expression . (type_identifier) @name @reference.call.new)
 (object_creation_expression . (generic_type . (type_identifier) @name) @reference.call.new)
 (object_creation_expression . (scoped_type_identifier (type_identifier) @name .) @reference.call.new)
@@ -1404,3 +1421,13 @@ func arityDialectFor(language string) (arityDialect, bool) {
 	d, ok := arityDialects[language]
 	return d, ok
 }
+
+// cppScopes are the named declarations of the C++ grammars that are not
+// functions or types: a namespace (package; `namespace a::b` is one named
+// a::b), a `using Name = Type` alias and a C++20 concept (an interface: a set
+// of requirements on a type, the nearest kind in the vocabulary).
+const cppScopes = `
+(namespace_definition name: [(namespace_identifier) (nested_namespace_specifier)] @name) @definition.module
+(alias_declaration name: (type_identifier) @name) @definition.type_alias
+(concept_definition name: (identifier) @name) @definition.interface
+`

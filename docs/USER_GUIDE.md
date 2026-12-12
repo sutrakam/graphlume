@@ -161,6 +161,7 @@ graphlume init --all
 | `--dry-run` | Print every file and git hook init would write, and write nothing |
 | `--plan` | Report what indexing would cover (languages, indexers, exclusions, cost) and write nothing |
 | `--claude` | Register GraphLume's `PreToolUse` hook in `.claude/settings.json` (not part of `--all`) |
+| `--personal` | With `--claude`: write the hooks to `.claude/settings.local.json`, your own uncommitted settings, instead of the team-shared `.claude/settings.json` |
 | `--hook <mode>` | With `--claude`: how the `PreToolUse` hook runs (`command` or `mcp`) |
 | `--local` / `--project-scope` | Write only project-scoped agent configs (`.mcp.json`, `.cursor/mcp.json`, …), nothing in your home directory |
 | `--profile <name>` | The MCP profile registered with agents (default `minimal`; see [Profiles](#choose-a-profile)) |

@@ -95,3 +95,5 @@ Store.zig	19	function	init
 Store.zig	23	function	add
 Store.zig	28	function	reset
 Store.zig	33	function	test "add one"
+uses.zig	3	function	twice
+uses.zig	7	function	run

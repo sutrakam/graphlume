@@ -330,3 +330,62 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 	}
 	return best
 }
+
+// # A module's instance: `export const store = new Store()`
+//
+// A JavaScript or TypeScript module that builds one instance of a class and
+// exports it is called through the instance: `import { store } from './store'`
+// and then `store.save()`. The constant names no function, so it has no return
+// type, but the language has said what it holds: the class it constructs, or
+// the type its declaration states (`const store: Store = make()`). That type
+// is recorded as the constant's ReturnType, the field the resolver reads to
+// type a value, so a call on the imported name binds the class's member.
+//
+// Only a declarator whose value is `new C(...)` with C a plain or dotted name,
+// or whose stated type is a plain type; a `let` or `var` that is reassigned
+// elsewhere is read the same way, as its declaration states.
+var scriptInstanceLanguages = map[string]bool{"javascript": true, "typescript": true, "tsx": true}
+
+func (p *genericParser) scriptInstanceTypes(tree *ts.Tree, src []byte, tags []ts.Tag, out *map[uint32]string) {
+	if !scriptInstanceLanguages[p.entry.Name] || tree == nil {
+		return
+	}
+	defer func() {
+		if recover() != nil {
+			RecoveredPanics.Add(1)
+		}
+	}()
+	root := tree.RootNode()
+	for _, tag := range tags {
+		if tag.Kind != "definition.constant" && tag.Kind != "definition.variable" {
+			continue
+		}
+		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		if name == nil {
+			continue
+		}
+		decl := name.Parent()
+		if decl == nil || decl.Type(p.lang) != "variable_declarator" {
+			continue
+		}
+		typ := ""
+		if t := decl.ChildByFieldName("type", p.lang); t != nil {
+			typ = plainReturnType(strings.TrimPrefix(strings.TrimSpace(t.Text(src)), ":"), "")
+		}
+		if v := decl.ChildByFieldName("value", p.lang); typ == "" && v != nil && v.Type(p.lang) == "new_expression" {
+			if ctor := v.ChildByFieldName("constructor", p.lang); ctor != nil {
+				switch ctor.Type(p.lang) {
+				case "identifier", "member_expression":
+					typ = plainReturnType(ctor.Text(src), "")
+				}
+			}
+		}
+		if typ == "" {
+			continue
+		}
+		if *out == nil {
+			*out = make(map[uint32]string, 4)
+		}
+		(*out)[tag.NameRange.StartByte] = typ
+	}
+}

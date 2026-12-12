@@ -631,7 +631,11 @@ func normalizeLoneCR(src []byte) []byte {
 // hands a file that runtime failed on or ran out of budget for to the C
 // runtime (see withBackendFallback). A clean parse is never replaced.
 func (p *genericParser) Parse(ctx context.Context, path string, src []byte) (*Result, error) {
-	res, err := p.parseFile(ctx, path, src)
+	parse := p.parseFile
+	if indentFromLineOne[p.entry.Name] && bytes.HasPrefix(src, utf8Mark) {
+		parse = p.parseShiftedBOM
+	}
+	res, err := parse(ctx, path, src)
 	if err != nil || res == nil {
 		return res, err
 	}
@@ -892,6 +896,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// The type each function declares it returns, read from the same tree for
 	// the same reason. See returns.go.
 	returnTypes := by.definitionReturnTypes(tree, src, tags)
+	by.scriptInstanceTypes(tree, src, tags, &returnTypes)
 	defFlags := by.definitionFlags(tree, src, origSrc, tags)
 	// A Python test's parameters are uses of the fixtures of their names.
 	pytest := by.pytestFacts(tree, src)

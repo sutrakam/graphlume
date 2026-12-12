@@ -8,6 +8,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -142,7 +143,7 @@ func (b *indexBuilder) seed(ctx context.Context, reg *registry.Registry, runID i
 	fileIDs := map[string]int64{}
 	symIDs := map[string]int64{}
 	for _, f := range b.files {
-		mf := model.File{Path: f.path, Language: f.lang, ContentHash: "h-" + f.path, ParseStatus: "ok"}
+		mf := model.File{Path: f.path, Language: f.lang, ContentHash: afs.HashBytes([]byte(f.text)), ParseStatus: "ok"}
 		id, err := w.AddFile(ctx, &mf)
 		if err != nil {
 			panic(err)

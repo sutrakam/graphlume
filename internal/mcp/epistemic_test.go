@@ -73,3 +73,94 @@ func TestImpactExactWhenFullyResolved(t *testing.T) {
 		t.Fatalf("epistemic = %q causes = %v, want exact and none", r.Epistemic, r.Causes)
 	}
 }
+
+// TestImpactOnAValueClaimsNoCompleteness: "exact" says every CALL of the name
+// was attributed. A module-level constant is read, not called, and reads are
+// not recorded as references, so a constant that a hundred files import has
+// no calls to miss and would be called "exact" with every one of its users
+// out of sight (audit check 4, the import fan-out case).
+func TestImpactOnAValueClaimsNoCompleteness(t *testing.T) {
+	sess := newGraphTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
+		w, err := reg.NewWriter(ctx, runID)
+		if err != nil {
+			panic(err)
+		}
+		f := model.File{Path: "src/config.ts", Language: "typescript", ContentHash: "c1", ParseStatus: "ok"}
+		fid, _ := w.AddFile(ctx, &f)
+		sym := model.Symbol{
+			FileID: fid, Kind: model.KindConstant, Name: "config", FQN: "src/config.ts:config", Exported: true,
+			Range:      model.Range{Start: model.Position{Line: 1}, End: model.Position{Line: 1}},
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+		}
+		_, _ = w.AddSymbol(ctx, &sym)
+		_ = w.Flush(ctx)
+		_ = w.Close()
+	})
+	_, res := answer(t, sess, "impact", map[string]any{"symbol": "config"})
+	if res.IsError {
+		t.Fatal("impact failed")
+	}
+	if r := structured(t, res.StructuredContent); r.Epistemic == "exact" {
+		t.Fatalf("impact on a constant claims epistemic exact; its reads are not recorded, so completeness is unknown")
+	}
+}
+
+// TestImpactOnAnOverloadChosenByGuessIsAmbiguous: two overloads of print take
+// one argument each, and a call whose argument type the resolver cannot read
+// is bound to the first declaration by choice (low). Asked about either
+// overload, impact must say AMBIGUOUS and must not claim it saw every call:
+// the call may be the other overload's (audit check 4, the Java and C#
+// same-arity overload case).
+func TestImpactOnAnOverloadChosenByGuessIsAmbiguous(t *testing.T) {
+	sess := newGraphTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
+		w, err := reg.NewWriter(ctx, runID)
+		if err != nil {
+			panic(err)
+		}
+		f := model.File{Path: "app/Printer.java", Language: "java", ContentHash: "p1", ParseStatus: "ok"}
+		fid, _ := w.AddFile(ctx, &f)
+		var ids []int64
+		for _, line := range []int{4, 6, 9} {
+			name, fqn := "print", "app/Printer.java:Printer.print"
+			if line == 9 {
+				name, fqn = "run", "app/Printer.java:Printer.run"
+			}
+			sym := model.Symbol{
+				FileID: fid, Kind: model.KindMethod, Name: name, FQN: fqn, Exported: true,
+				Range:      model.Range{Start: model.Position{Line: line}, End: model.Position{Line: line + 1}},
+				Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+			}
+			id, _ := w.AddSymbol(ctx, &sym)
+			ids = append(ids, id)
+		}
+		_ = w.AddReference(ctx, fid, registry.Reference{Name: "print", Kind: "reference.call", Receiver: "this", Line: 10})
+		_ = w.Flush(ctx)
+		_ = w.Close()
+		if err := reg.MarkResolutions(ctx, []registry.RefOutcome{{RefID: 1, Resolution: registry.ResolutionResolved, SymbolID: ids[0]}}); err != nil {
+			panic(err)
+		}
+		if _, err := reg.AddResolvedEdges(ctx, runID, []model.Edge{{
+			SrcID: ids[2], DstID: ids[0], Kind: model.EdgeCalls, Confidence: model.ConfidenceLow,
+			Evidence: model.Evidence{
+				FilePath: "app/Printer.java", Range: model.Range{Start: model.Position{Line: 10}},
+				Source: model.SourceSourceCode,
+				Detail: "declared on the enclosing type, overloaded: 2 declarations of print on Printer; the first (app/Printer.java:Printer.print) was taken",
+			},
+		}}); err != nil {
+			panic(err)
+		}
+	})
+	for _, line := range []int{4, 6} {
+		_, res := answer(t, sess, "impact", map[string]any{"symbol": "print", "path": "app/Printer.java", "line": line, "min_confidence": "low"})
+		if res.IsError {
+			t.Fatalf("impact on the overload at line %d failed", line)
+		}
+		r := structured(t, res.StructuredContent)
+		if !strings.HasPrefix(r.Summary, "AMBIGUOUS") {
+			t.Errorf("overload at line %d: the first line does not say AMBIGUOUS: %q", line, r.Summary)
+		}
+		if r.Epistemic == "exact" {
+			t.Errorf("overload at line %d: epistemic exact, though a call was bound to one overload by choice", line)
+		}
+	}
+}

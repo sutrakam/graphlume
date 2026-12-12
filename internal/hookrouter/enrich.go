@@ -101,13 +101,13 @@ func capContext(s string, n int) string {
 
 // enrichOutline is the outline of a Read that is going ahead: its heading
 // says so, and the definitions follow under their evidence marker.
-func enrichOutline(f *hookindex.File, outlined string) string {
-	i := strings.Index(outlined, evidence)
-	if i < 0 {
-		return outlined
+func enrichOutline(f *hookindex.File) string {
+	body, shown := outlineBody(f, maxReason-400)
+	if shown < len(f.Symbols) {
+		body += fmt.Sprintf("[%d more definitions, from line %d]\n", len(f.Symbols)-shown, f.Symbols[shown].Start)
 	}
 	return fmt.Sprintf("GraphLume: %s has %d lines; its definitions and their lines, for reading on with offset and limit next time.\n",
-		oneLine(f.Path, 300), f.Lines) + outlined[i:]
+		oneLine(f.Path, 300), f.Lines) + evidence + body
 }
 
 var globStem = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{2,127}`)

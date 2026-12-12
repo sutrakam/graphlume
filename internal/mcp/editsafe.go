@@ -10,7 +10,6 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sutrakam/graphlume/internal/edit"
 	"github.com/sutrakam/graphlume/internal/parse"
-	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // maxBatchEdits bounds one batch_edit call.
@@ -127,6 +126,7 @@ func (s *Server) applyEdits(ctx context.Context, req *sdk.CallToolRequest, items
 	}
 	type fileResult struct {
 		path          string
+		hash          string
 		before, after string
 	}
 	var results []fileResult
@@ -139,19 +139,20 @@ func (s *Server) applyEdits(ctx context.Context, req *sdk.CallToolRequest, items
 					"%s and %s overlap in %s", group[i].name, group[i-1].name, path)
 			}
 		}
-		raw, _, err := security.ReadFileContained(repoRoot, path, security.WithMaxBytes(s.maxServedFileBytes()))
-		if err != nil {
-			return failFrom(err, "read %s: %v", path, err)
+		raw, hash, view, fail := s.readIndexedText(ctx, runID, repoRoot, path)
+		if fail != nil {
+			return fail()
 		}
 		before := string(raw)
-		nLines := len(strings.Split(before, "\n"))
-		text := before
+		nLines := len(strings.Split(view.View, "\n"))
+		text := view.View
 		for _, p := range group {
 			if p.start < 1 || p.end > nLines || p.start > p.end {
 				return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range in %s", path)
 			}
-			text = spliceSymbolBody(text, path, p.start, p.end, p.item.Content, true)
+			text = spliceSymbolBody(text, path, p.start, p.end, insertedText(p.item.Content), true)
 		}
+		text = string(view.Bytes(text))
 
 		// 3. The result must parse, unless the file was already broken and the
 		// edit adds no error.
@@ -163,7 +164,7 @@ func (s *Server) applyEdits(ctx context.Context, req *sdk.CallToolRequest, items
 					"%s would not parse after the edit (first error near line %d)", path, line)
 			}
 		}
-		results = append(results, fileResult{path: path, before: before, after: text})
+		results = append(results, fileResult{path: path, hash: hash, before: before, after: text})
 	}
 
 	resp := &Response{IndexRevision: runID, IndexStatus: status}
@@ -194,11 +195,7 @@ func (s *Server) applyEdits(ctx context.Context, req *sdk.CallToolRequest, items
 	ed := edit.New(repoRoot)
 	var prepared []edit.Prepared
 	for _, r := range results {
-		wantHash := ""
-		if f, _ := s.deps.Registry.FileByPath(ctx, runID, r.path); f != nil {
-			wantHash = f.ContentHash
-		}
-		prep, probs, err := ed.PrepareDirect(ctx, r.path, wantHash, []byte(r.after))
+		prep, probs, err := ed.PrepareDirect(ctx, r.path, r.hash, []byte(r.after))
 		if err != nil {
 			return failFrom(err, "prepare edit %s: %v", r.path, err)
 		}
