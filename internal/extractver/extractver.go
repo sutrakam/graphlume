@@ -73,9 +73,14 @@ const Shared = "10"
 // typescript 3, tsx 2, javascript 1: a top-level constant built by `new C()`,
 // or declared with a type, records that type (parse/returns.go).
 //
+// python 2: `self.x` is typed only when every assignment of the class agrees,
+// also from a stated parameter, a local, or a call whose definition declares
+// its return type, and a subclass in the same file has its base's
+// (parse/pyscope_attrs.go).
+//
 // rust 1: calls inside the arguments of an expression macro (`assert_eq!`,
 // `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).
-var perLanguage = map[string]int{"go": 3, "java": 2, "python": 1, "typescript": 3, "c_sharp": 1, "tsx": 2, "javascript": 1, "rust": 1}
+var perLanguage = map[string]int{"go": 3, "java": 2, "python": 2, "typescript": 3, "c_sharp": 1, "tsx": 2, "javascript": 1, "rust": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {
