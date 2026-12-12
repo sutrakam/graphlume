@@ -1,0 +1,36 @@
+{
+  "_comment": [
+    "The parts of Claude Code's settings.json schema that `graphlume init --claude` writes into, checked by TestInitClaudeSettingsMeetClaudeCodesSchema.",
+    "No copy of Claude Code's published settings schema is in this repository or the Go module cache, so each constraint below names the file in this repository it was taken from. Constraints not listed here (other event names, other hook types' fields, every other top-level key) are not checked: they could not be confirmed from a local file.",
+    "Re-check against Claude Code's hooks and settings documentation (https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/settings) on every release."
+  ],
+  "hook_events": {
+    "_source": "internal/claudeconfig/hooks.go (preTool, postTool, sessionStart); internal/cli/prompt.go and docs/guides/coding-agents.md (UserPromptSubmit)",
+    "names": ["PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit"]
+  },
+  "matcher": {
+    "_source": "internal/claudeconfig/hooks.go (HookMatcher, PostHookMatcher, FreshnessHookMatcher and the note that Claude Code runs matchers as unanchored regular expressions; SessionStart's entry has none)",
+    "type": "string",
+    "regular_expression": true,
+    "required_for": ["PreToolUse", "PostToolUse"],
+    "optional_for": ["SessionStart", "UserPromptSubmit"]
+  },
+  "entry": {
+    "_source": "internal/claudeconfig/hooks.go (hookEntry) and the existing settings in internal/cli/hook_setup_test.go",
+    "keys": ["matcher", "hooks"],
+    "hooks_min_items": 1
+  },
+  "command_hook": {
+    "_source": "internal/claudeconfig/hooks.go (hookEntry; HookTimeout is in seconds)",
+    "type": "command",
+    "required": ["type", "command"],
+    "allowed": ["type", "command", "timeout"],
+    "timeout": {"type": "number", "minimum_exclusive": 0}
+  },
+  "permissions": {
+    "_source": "internal/hookrouter/permissions.go (Allow, Ask, Deny read from permissions)",
+    "type": "object",
+    "lists": ["allow", "ask", "deny"],
+    "list_items": "string"
+  }
+}
