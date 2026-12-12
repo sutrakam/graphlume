@@ -342,8 +342,16 @@ func TestActionNeverUsesPullRequestTargetWithPRCheckout(t *testing.T) {
 		t.Error("action.yml does not document that it must not run on pull_request_target")
 	}
 	steps := action[strings.Index(action, "\nruns:"):]
-	if n := strings.Count(steps, "inputs.github-token") + strings.Count(steps, "github.token"); n != 1 {
-		t.Errorf("the token is read %d times in the action's steps; only the sticky comment may read it", n)
+	// Two steps read the token: the sticky comment, and the cross-PR overlap,
+	// which runs only when its input is on. Both are skipped for a fork.
+	reads := func(s string) int { return strings.Count(s, "inputs.github-token") + strings.Count(s, "github.token") }
+	crossPR := stepBody(t, steps, "Find Overlapping Pull Requests")
+	if n := reads(steps) - reads(crossPR); n != 1 {
+		t.Errorf("the token is read %d times outside the cross-PR step; only the sticky comment may read it", n)
+	}
+	if reads(crossPR) != 1 || !strings.Contains(crossPR, "inputs.cross-pr == 'true'") ||
+		!strings.Contains(crossPR, "github.event.pull_request.head.repo.full_name == github.repository") {
+		t.Errorf("the cross-PR step reads the token without being gated on its input and a same-repository pull request:\n%s", crossPR)
 	}
 	comment := stepBody(t, steps, "Post or Update Sticky PR Comment")
 	for _, want := range []string{
@@ -516,5 +524,172 @@ func TestActionInstallsRequestedVersionAndSupportsWindows(t *testing.T) {
 				t.Errorf("%q: reuse = %v, want %v", c.printed, got, c.reuse)
 			}
 		}
+	}
+}
+
+// TestActionCrossPRIsOffByDefault: the cross-pr input defaults to false; the
+// overlap step runs only under it, cannot fail the job, and is the only
+// producer of overlap.json; the other steps it touches change only when it
+// is on. The workflows the repository ships do not turn it on, so they grant
+// no permission for it.
+func TestActionCrossPRIsOffByDefault(t *testing.T) {
+	parallelTest(t)
+	raw := repoFile(t, "action.yml")
+	var doc struct {
+		Inputs map[string]struct {
+			Default string `yaml:"default"`
+		} `yaml:"inputs"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if in, ok := doc.Inputs["cross-pr"]; !ok || in.Default != "false" {
+		t.Fatalf("the cross-pr input is missing or not off by default: %+v", in)
+	}
+	steps := raw[strings.Index(raw, "\nruns:"):]
+	step := stepBody(t, steps, "Find Overlapping Pull Requests")
+	for _, want := range []string{
+		"if: inputs.cross-pr == 'true' && github.event_name == 'pull_request'",
+		"continue-on-error: true",
+		"scripts/action/cross-pr.sh",
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("the cross-PR step lacks %q", want)
+		}
+	}
+	if n := strings.Count(steps, "overlap.json"); n != 1 || !strings.Contains(step, "overlap.json") {
+		t.Errorf("overlap.json is named %d times; only the cross-PR step writes it", n)
+	}
+	// Elsewhere the input only widens what upload-evidence already does.
+	for _, line := range strings.Split(steps, "\n") {
+		if !strings.Contains(line, "cross-pr") || strings.Contains(step, line) {
+			continue
+		}
+		ok := strings.Contains(line, "CROSS_PR: ${{ inputs.cross-pr }}") ||
+			strings.Contains(line, "(inputs.upload-evidence == 'true' || inputs.cross-pr == 'true')") ||
+			strings.Contains(line, "# cross-pr ")
+		if !ok {
+			t.Errorf("action.yml uses cross-pr outside its step: %s", strings.TrimSpace(line))
+		}
+	}
+	verdict := stepBody(t, steps, "Compute the Verdict")
+	if !strings.Contains(verdict, `[ "$UPLOAD_EVIDENCE" = "true" ] || [ "$CROSS_PR" = "true" ]`) {
+		t.Error("the verdict step does not write evidence under cross-pr only alongside upload-evidence")
+	}
+	for src, text := range shippedWorkflows(t) {
+		if strings.Contains(stripYAMLComments(string(text)), "cross-pr: true") && !strings.Contains(string(text), "actions: read") {
+			t.Errorf("%s turns cross-pr on without granting actions: read", src)
+		}
+	}
+	for _, src := range []string{"docs/examples/graphlume-gate.yml", ".github/workflows/graphlume-gate.yml"} {
+		text, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(src)))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(text), "cross-pr") || strings.Contains(string(text), "actions: read") {
+			t.Errorf("%s turns on cross-pr or grants its permission; it is off by default", src)
+		}
+	}
+}
+
+// TestActionCrossPRScriptReadsOnlyEvidence runs the cross-PR script with a
+// fake gh and a fake graphlume: it skips this pull request and those with no
+// evidence, labels the others "#N (login)", keeps to MAX_PRS, hands only the
+// downloaded JSON to graphlume overlap with the token unset, and on any
+// failure prints one notice, writes nothing and exits 0.
+func TestActionCrossPRScriptReadsOnlyEvidence(t *testing.T) {
+	parallelTest(t)
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "action", "cross-pr.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := filepath.Abs(filepath.Join("testdata", "overlap", "same.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	fakeGH := `#!/bin/sh
+echo "gh token=${GH_TOKEN:-} $*" >> "$LOG"
+[ -n "${GH_FAIL:-}" ] && exit 1
+case "$*" in
+  "api repos/o/r/pulls?"*) printf '7 me aaa1\n123 alice bbb2\n130 bob ccc3\n140 dependabot[bot] ddd4\n' ;;
+  *"head_sha=bbb2"*) echo 1001 ;;
+  *"head_sha=ccc3"*) echo 1002 ;;
+  *"head_sha=ddd4"*) echo 1004 ;;
+  *"runs/1001/artifacts"*) echo graphlume-evidence-x1 ;;
+  *"runs/1002/artifacts"*) echo graphlume-evidence-x2 ;;
+  *"runs/1004/artifacts"*) echo graphlume-index-x4 ;;
+  "run download "*)
+    dir=""; prev=""
+    for a in "$@"; do [ "$prev" = "--dir" ] && dir="$a"; prev="$a"; done
+    cp "$FIXTURE" "$dir/evidence-pr-impact.json" ;;
+esac
+`
+	fakeGraphlume := `#!/bin/sh
+echo "graphlume token=${GH_TOKEN:-}" >> "$LOG"
+for a in "$@"; do echo "arg $a" >> "$LOG"; done
+echo '{"overlaps":[]}'
+`
+	for name, body := range map[string]string{"gh": fakeGH, "graphlume": fakeGraphlume} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil { //nolint:gosec // test fake on PATH
+			t.Fatal(err)
+		}
+	}
+	runScript := func(extra ...string) (log, stdout, outFile string) {
+		t.Helper()
+		dir := t.TempDir()
+		this := filepath.Join(dir, "this.json")
+		if err := os.WriteFile(this, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		outFile = filepath.Join(dir, "overlap.json")
+		logFile := filepath.Join(dir, "log")
+		cmd := exec.Command("sh", script, this, outFile)
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"GH_TOKEN=tok", "REPO=o/r", "PR=7", "LOG="+logFile, "FIXTURE="+fixture,
+			"WORK_DIR="+filepath.Join(dir, "work"))
+		cmd.Env = append(cmd.Env, extra...)
+		b, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("cross-pr.sh exited with %v; it must exit 0:\n%s", err, b)
+		}
+		l, _ := os.ReadFile(logFile) //nolint:gosec // test temp file
+		return string(l), string(b), outFile
+	}
+
+	log, _, out := runScript()
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("no overlap output: %v\n%s", err, log)
+	}
+	if !strings.Contains(log, "arg overlap") || !strings.Contains(log, "arg #123 (alice)=") || !strings.Contains(log, "arg #130 (bob)=") {
+		t.Errorf("graphlume overlap was not given both pull requests with evidence:\n%s", log)
+	}
+	if strings.Contains(log, "arg #7 ") || strings.Contains(log, "arg #140") {
+		t.Errorf("this pull request, or one without evidence, was compared:\n%s", log)
+	}
+	if !strings.Contains(log, "graphlume token=\n") {
+		t.Errorf("graphlume ran with the token set:\n%s", log)
+	}
+	if strings.Contains(log, "runs/1004") && strings.Contains(log, "run download 1004") {
+		t.Errorf("an artifact that is not evidence was downloaded:\n%s", log)
+	}
+
+	log, _, _ = runScript("MAX_PRS=1")
+	if !strings.Contains(log, "arg #123 (alice)=") || strings.Contains(log, "arg #130") {
+		t.Errorf("MAX_PRS=1 did not stop after the newest other pull request:\n%s", log)
+	}
+
+	_, stdout, out := runScript("GH_FAIL=1")
+	if _, err := os.Stat(out); err == nil {
+		t.Error("a failed listing still wrote overlap output")
+	}
+	if strings.Count(stdout, "::notice::") != 1 {
+		t.Errorf("a failed listing did not print exactly one notice:\n%s", stdout)
 	}
 }

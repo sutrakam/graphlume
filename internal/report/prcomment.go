@@ -48,6 +48,10 @@ type PRInput struct {
 	Verdict *Verdict `json:"verdict"`
 	// Compat is `graphlume --json compat`; nil renders as not run.
 	Compat *compat.Report `json:"compat"`
+	// Overlap is `graphlume --json overlap`: other open pull requests that
+	// change the same symbols or their direct callers and callees. nil, or
+	// no overlap, renders nothing.
+	Overlap *OverlapReport `json:"overlap"`
 	// MaxRows bounds the comment's tables; it is not part of the report.
 	MaxRows int `json:"-"`
 }
@@ -105,6 +109,7 @@ func RenderPR(in PRInput) string {
 	writeMissed(&b, in.Missed, rows)
 	writePolicy(&b, in.Policy, rows)
 	writeCompat(&b, in.Compat, rows)
+	writeOverlap(&b, in.Overlap, rows)
 	b.WriteString(prFooter)
 	out := b.String()
 	if len(out) > MaxPRCommentChars {

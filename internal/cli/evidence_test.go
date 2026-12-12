@@ -18,6 +18,11 @@ type evidenceFile struct {
 	Index           struct {
 		Commit string `json:"commit"`
 	} `json:"index"`
+	Changed []struct {
+		Symbol string `json:"symbol"`
+		File   string `json:"file"`
+		Line   int    `json:"line"`
+	} `json:"changed"`
 	Edges []struct {
 		Kind       string `json:"kind"`
 		Confidence string `json:"confidence"`
@@ -148,6 +153,14 @@ func TestPRImpactEvidenceListsTheEdgesOfTheBlastRadius(t *testing.T) {
 	}
 	if !ev.hasEdge("TestPlace", "service_test.go:5", "Place", "service.go:3", "service_test.go:5", "exact") {
 		t.Fatalf("indirect edge TestPlace -> Place missing:\n%s", a)
+	}
+	// The changed symbols are listed, so overlap can compare pull requests.
+	saved := false
+	for _, c := range ev.Changed {
+		saved = saved || (c.Symbol == "Save" && locOf(c.File, c.Line) == "store.go:3")
+	}
+	if !saved {
+		t.Fatalf("changed = %+v, want Save at store.go:3 among them", ev.Changed)
 	}
 }
 

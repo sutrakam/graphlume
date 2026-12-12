@@ -58,6 +58,7 @@ type reportInputs struct {
 	impactPath, missedPath, archPath string
 	verifyPath, hotspotsPath         string
 	verdictPath, compatPath          string
+	overlapPath                      string
 }
 
 // bind registers the input flags. The change inputs (impact, verify,
@@ -69,6 +70,7 @@ func (in *reportInputs) bind(cmd *cobra.Command, withChange bool) {
 		cmd.Flags().StringVar(&in.verdictPath, "verdict", "", "output of 'graphlume --json pr-impact' (its verdict is shown at the top)")
 		cmd.Flags().StringVar(&in.compatPath, "compat", "", "output of 'graphlume --json compat'")
 		cmd.Flags().StringVar(&in.hotspotsPath, "hotspots", "", "output of 'graphlume --json hotspots'")
+		cmd.Flags().StringVar(&in.overlapPath, "overlap", "", "output of 'graphlume --json overlap' (other pull requests that change the same symbols)")
 	}
 	cmd.Flags().StringVar(&in.missedPath, "blindspots", "", "output of 'graphlume --json blindspots'")
 	cmd.Flags().StringVar(&in.archPath, "arch", "", "output of 'graphlume --json arch'")
@@ -76,8 +78,8 @@ func (in *reportInputs) bind(cmd *cobra.Command, withChange bool) {
 
 func (in *reportInputs) load() (report.PRInput, error) {
 	var pr report.PRInput
-	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" && in.verifyPath == "" && in.hotspotsPath == "" && in.compatPath == "" && in.verdictPath == "" {
-		return pr, errors.New("pass at least one of --impact, --verify, --verdict, --hotspots, --compat, --blindspots, --arch")
+	if in.impactPath == "" && in.missedPath == "" && in.archPath == "" && in.verifyPath == "" && in.hotspotsPath == "" && in.compatPath == "" && in.verdictPath == "" && in.overlapPath == "" {
+		return pr, errors.New("pass at least one of --impact, --verify, --verdict, --hotspots, --compat, --overlap, --blindspots, --arch")
 	}
 	if in.impactPath != "" {
 		// impact --json prints impact-summary/2 (seeds under files), --detail
@@ -117,6 +119,12 @@ func (in *reportInputs) load() (report.PRInput, error) {
 	if in.compatPath != "" {
 		pr.Compat = &compat.Report{}
 		if err := readJSONFile(in.compatPath, "verdict", pr.Compat); err != nil {
+			return pr, err
+		}
+	}
+	if in.overlapPath != "" {
+		pr.Overlap = &report.OverlapReport{}
+		if err := readJSONFile(in.overlapPath, "overlaps", pr.Overlap); err != nil {
 			return pr, err
 		}
 	}

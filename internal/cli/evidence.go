@@ -25,10 +25,15 @@ const evidenceSchema = "graphlume.evidence/v1"
 // so a reviewer can check every one against that commit. It holds names,
 // repository-relative paths and line numbers, nothing read from a file body.
 type evidenceDoc struct {
-	Schema          string         `json:"schema"`
-	Command         string         `json:"command"`
-	Index           evidenceIndex  `json:"index"`
-	Range           *evidenceRange `json:"range,omitempty"`
+	Schema  string         `json:"schema"`
+	Command string         `json:"command"`
+	Index   evidenceIndex  `json:"index"`
+	Range   *evidenceRange `json:"range,omitempty"`
+	// Changed is the symbols the change touched that the answer started
+	// from: for pr-impact every changed symbol the diff mapped, for verify
+	// the changed definitions its walks started from. overlap compares it
+	// across pull requests.
+	Changed         []evidenceEnd  `json:"changed"`
 	ConfidenceFloor string         `json:"confidence_floor"`
 	EdgeCount       int            `json:"edge_count"`
 	Edges           []evidenceEdge `json:"edges"`
@@ -370,6 +375,13 @@ func verifyEvidence(ctx stdctx.Context, g *Global, s *session, base string, floo
 		base = "HEAD"
 	}
 	doc.Range = &evidenceRange{Base: base, Head: "working tree"}
+	var starts []int64
+	for _, w := range rec.walks {
+		starts = append(starts, w.starts...)
+	}
+	if doc.Changed, err = changedEnds(ctx, s, starts); err != nil {
+		return doc, err
+	}
 	doc.Edges, err = walkEdges(ctx, s, floor, rec.walks, rec.keys)
 	return doc, err
 }
@@ -389,9 +401,42 @@ func prImpactEvidence(ctx stdctx.Context, g *Global, s *session, rep impact.Diff
 	doc.Range = &evidenceRange{Base: rep.BaseRev, Head: rep.HeadRev}
 	// Each seed is its own walk; its report says what it reached.
 	walks := make([]evidenceWalk, 0, len(rep.Seeds))
+	seeds := make([]int64, 0, len(rep.Seeds))
 	for _, sd := range rep.Seeds {
 		walks = append(walks, walkOf(sd.ID, sd.Report))
+		seeds = append(seeds, sd.ID)
+	}
+	if doc.Changed, err = changedEnds(ctx, s, seeds); err != nil {
+		return doc, err
 	}
 	doc.Edges, err = walkEdges(ctx, s, floor, walks, nil)
 	return doc, err
+}
+
+// changedEnds locates the changed symbols ids, sorted by file, line and
+// qualified name.
+func changedEnds(ctx stdctx.Context, s *session, ids []int64) ([]evidenceEnd, error) {
+	set := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	located, err := evidenceEnds(ctx, s, set)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]evidenceEnd, 0, len(located))
+	for _, e := range located {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.File != b.File {
+			return a.File < b.File
+		}
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		return a.FQN < b.FQN
+	})
+	return out, nil
 }

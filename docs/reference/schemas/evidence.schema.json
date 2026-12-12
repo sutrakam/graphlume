@@ -1,6 +1,32 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "changed": {
+      "items": {
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "fqn": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "fqn",
+          "line",
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "command": {
       "type": "string"
     },
@@ -152,6 +178,7 @@
     }
   },
   "required": [
+    "changed",
     "command",
     "confidence_floor",
     "edge_count",

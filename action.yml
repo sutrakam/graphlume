@@ -12,8 +12,9 @@ branding:
 # action indexes, and with accuracy: auto runs indexers over, whatever code is
 # checked out. The workflow grants least privilege (contents: read,
 # pull-requests: write for the comment, security-events: write for SARIF). The
-# token is read by one step only, the sticky comment, which is skipped for a
-# fork's pull request. The comment is rendered from GraphLume's own JSON output
+# token is read by the sticky comment step and, only when the cross-pr input is
+# true, by the read-only cross-PR overlap step (actions: read); both are
+# skipped for a fork's pull request. The comment is rendered from GraphLume's own JSON output
 # with no network, model or service call; docs/operations/ci-cd-gates.md has
 # the details, and a test in the repository holds every shipped workflow to
 # these rules.
@@ -36,7 +37,7 @@ inputs:
     required: false
     default: 'true'
   github-token:
-    description: 'GitHub token, used only by the sticky comment step (needs pull-requests: write)'
+    description: 'GitHub token, used only by the sticky comment step (needs pull-requests: write) and, when cross-pr is true, the cross-PR overlap step (needs actions: read)'
     required: false
     default: ${{ github.token }}
   sarif-out:
@@ -69,6 +70,10 @@ inputs:
     default: 'auto'
   upload-evidence:
     description: 'On pull requests, run verify and pr-impact with --evidence, upload graphlume-out/evidence-verify.json and evidence-pr-impact.json as an Actions artifact named graphlume-evidence-<commit sha>, and link it at the end of the PR report: the edges each answer relied on, with tiers, both ends as file:line, the index commit and proof provenance (schema graphlume.evidence/v1), for a compliance record.'
+    required: false
+    default: 'false'
+  cross-pr:
+    description: 'On pull requests, name the other open pull requests that change the same symbols, or their direct callers and callees (exact and high edges only), in the report: "Overlaps with #123 (alice): ChargeCard changed in both". It writes and uploads this pull request''s evidence (as upload-evidence does) and reads the evidence the other pull requests'' runs uploaded, newest 20 open pull requests, within 2 minutes, with the token (the workflow grants actions: read). Nothing from another pull request is run; a failure skips the note with one line and never fails the job. Skipped for a fork''s pull request.'
     required: false
     default: 'false'
   select-tests-base:
@@ -299,6 +304,7 @@ runs:
       env:
         BASE_REF: ${{ github.base_ref }}
         UPLOAD_EVIDENCE: ${{ inputs.upload-evidence }}
+        CROSS_PR: ${{ inputs.cross-pr }}
       run: |
         # pr-impact exits 1 for BLOCK and 0 otherwise; the report and the
         # comment are still produced, and the last step fails the job.
@@ -307,7 +313,9 @@ runs:
           if [ -f graphlume-out/verify.json ]; then
             args+=(--verify graphlume-out/verify.json)
           fi
-          if [ "$UPLOAD_EVIDENCE" = "true" ]; then
+          # cross-pr compares this evidence with other pull requests', and
+          # uploads it so their runs can compare with this one.
+          if [ "$UPLOAD_EVIDENCE" = "true" ] || [ "$CROSS_PR" = "true" ]; then
             args+=(--evidence graphlume-out/evidence-pr-impact.json)
           fi
           # Exit 1 is BLOCK (the verdict is still in the output); any other
@@ -329,7 +337,7 @@ runs:
 
     - name: Upload Evidence Artifact
       id: upload-evidence
-      if: inputs.upload-evidence == 'true' && github.event_name == 'pull_request'
+      if: (inputs.upload-evidence == 'true' || inputs.cross-pr == 'true') && github.event_name == 'pull_request'
       uses: actions/upload-artifact@v7
       with:
         name: graphlume-evidence-${{ github.sha }}
@@ -337,6 +345,21 @@ runs:
           graphlume-out/evidence-verify.json
           graphlume-out/evidence-pr-impact.json
         if-no-files-found: warn
+
+    - name: Find Overlapping Pull Requests
+      if: inputs.cross-pr == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        # Read-only: lists open pull requests and downloads the evidence
+        # their runs uploaded; only the JSON is parsed. A failure skips the
+        # note with one line (the script exits 0).
+        sh "${ACTION_PATH}/scripts/action/cross-pr.sh" graphlume-out/evidence-pr-impact.json graphlume-out/overlap.json
 
     - name: Render PR and SARIF Reports
       shell: bash
@@ -348,7 +371,7 @@ runs:
         mkdir -p "$(dirname "$SARIF_OUT")" "$(dirname "$PR_OUT")"
         graphlume report sarif --arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$SARIF_OUT"
         args=(--arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$PR_OUT")
-        for input in impact verify hotspots verdict; do
+        for input in impact verify hotspots verdict overlap; do
           if [ -f "graphlume-out/$input.json" ]; then
             args+=("--$input" "graphlume-out/$input.json")
           fi

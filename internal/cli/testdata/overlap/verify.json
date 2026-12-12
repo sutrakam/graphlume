@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "schema": "graphlume.evidence/v1",
+  "command": "verify",
+  "index": {
+    "commit": "abc"
+  },
+  "range": {
+    "base": "origin/main",
+    "head": "HEAD"
+  },
+  "changed": [
+    {
+      "symbol": "ChargeCard",
+      "fqn": "pay.ChargeCard",
+      "file": "pay/charge.go",
+      "line": 10
+    }
+  ],
+  "confidence_floor": "medium",
+  "edge_count": 0,
+  "edges": []
+}
