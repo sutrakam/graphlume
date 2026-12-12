@@ -1,6 +1,6 @@
 # Stable symbol ids across an incremental update
 
-Status: design note for gap card 3.1 (K1). Not exported.
+Status: design note. Not exported.
 
 ## Problem
 

@@ -117,9 +117,9 @@ Every MCP tool's schema is sent to the model on every request, so the profile yo
 | Profile | Tools | Schema per request |
 |---|---:|---:|
 | `compact` | 1 (a front door to all of them) | **~1,330 tokens** |
-| `minimal` (default for `serve`) | 8 | ~2,650 tokens |
-| `standard` | 19 | ~6,600 tokens |
-| `full` | 50 | ~14,780 tokens |
+| `minimal` (default for `serve`) | 8 | ~3,470 tokens |
+| `standard` | 21 | ~9,740 tokens |
+| `full` | 55 (56 with an estate) | ~19,240 tokens |
 
 These are the schema sizes with every tool's schema loaded. A client that defers tool schemas until a tool is searched for (Claude Code's tool search) pays the full schema only for the tools it finds, so this table is the upper bound of the standing cost, not what every session pays. Measured with `graphlume tool list --profile <p>` on one build (judge: none, a byte count; n=1 build).
 

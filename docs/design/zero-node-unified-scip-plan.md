@@ -137,7 +137,7 @@ The security controls in [`internal/indexer/doc.go`](../../internal/indexer/doc.
 
 ## 5. Engine gaps track (from the codebase gaps audit, reviewed)
 
-Source: `docs/plans/2026-12-06-codebase-gaps-audit.md` on `dev` (commit 006c91e). Each claim below was checked against the code on `dev`. `dev` and `release-gate/e2e-audit` have diverged, but the audited files are nearly identical on both.
+Source: an internal codebase gaps audit of `dev` (commit 006c91e). Each claim below was checked against the code on `dev`. `dev` and `release-gate/e2e-audit` have diverged, but the audited files are nearly identical on both.
 
 ### 5.1 Corrections to the audit
 

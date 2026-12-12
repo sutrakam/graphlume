@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse hook on Bash, in EVERY arm: deny any command that runs the
 graphlume CLI, so the control arm cannot reach GraphLume through the shell
-(CodeGraph's published runs found 26 of 28 control runs did without this).
+(another code-graph tool's published runs found 26 of 28 control runs did without this).
 Each block is counted in $CLAUDE_PROJECT_DIR/.bench-contamination."""
 import json
 import os

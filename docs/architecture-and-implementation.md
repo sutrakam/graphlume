@@ -12,8 +12,6 @@ backlog file) is labelled **(uncommitted)** wherever it appears. Section 10
 lists it in one place.
 
 Companion documents:
-- `docs/scaling-challenges-for-architect-review.md`: the open scaling problem
-  (challenges C1-C12, constraints, the failing "pulse" repository).
 - `docs/architecture.md`, `docs/DESIGN_AND_ARCHITECTURE.md`: earlier
   product-level overviews. Where they disagree with this document, the code
   citations here win.
@@ -1985,14 +1983,12 @@ so a reviewer can judge it; it is not a shipped design.
 
 Tests: `pipeline/incremental_slices_test.go` (equivalence with Batch=1, Cap=1;
 budget keeps progress; bulk threshold; backlog round-trip). The pipeline,
-registry and store suites passed in this session; the CLI suite and a real
+registry and store suites passed when this was written; the CLI suite and a real
 measurement on the pulse repository were **not** run.
 
 ---
 
 ## 11. Known failure: the pulse repository
-
-The full table is in `docs/scaling-challenges-for-architect-review.md` section 2.
 
 | Fact | Value |
 |---|---|

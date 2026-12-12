@@ -44,10 +44,10 @@ Model id, Claude Code version (`claude --version`), date, and the bench image di
 
 ## 9. Budget
 
-At $0.3-2.4 per run (CodeGraph's published range, an estimate), 25 tasks x 4 arms x 5 repeats = 500 runs per experiment, about $150-1,200.
+At $0.3-2.4 per run (the published range of another code-graph tool, an estimate), 25 tasks x 4 arms x 5 repeats = 500 runs per experiment, about $150-1,200.
 **MAINTAINER ACTION:** approve the spend, and run it in the bench container (`run.sh` refuses to run outside one).
 
 ## 10. Publication
 
 Raw `results.jsonl` and transcripts, the per-task table, and this file's commit sha.
-**MAINTAINER ACTION:** tag the commit (for example `bench-prereg-r1`) before the first run. Subagents never tag.
+**MAINTAINER ACTION:** tag the commit (for example `bench-prereg-r1`) before the first run. Tagging is left to the maintainer.
