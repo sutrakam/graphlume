@@ -68,6 +68,9 @@ type Permissions struct {
 	ListAllProjects bool
 	// Role is the name of the role the permissions came from, for messages.
 	Role string
+	// Paths, when not empty, narrows every answer to the files these globs
+	// match (see pathscope.go).
+	Paths []string
 }
 
 // ScopedAs is [Server.Scoped] with permissions.
@@ -88,12 +91,18 @@ func (s *Server) ScopedAs(profile config.MCPProfile, tools []string, perms Permi
 		deps.EditRole = perms.Role
 	}
 	deps.ListAllProjects = deps.ListAllProjects || perms.ListAllProjects
+	if len(perms.Paths) > 0 {
+		deps.PathScope = append([]string(nil), perms.Paths...)
+	}
 
 	scoped, err := newServer(deps, s)
 	if err != nil {
 		return nil, err
 	}
 	for _, name := range tools {
+		if len(deps.PathScope) > 0 && wholeRepositoryTool(name) {
+			return nil, fmt.Errorf("mcp: tool %q answers about the whole repository and is not served to a token narrowed to paths", name)
+		}
 		if !scoped.hasTool(name) {
 			return nil, fmt.Errorf("mcp: no tool named %q on the %q profile", name, profile)
 		}

@@ -93,13 +93,20 @@ func TestCommittedIndexIsNotServed(t *testing.T) {
 		t.Errorf("openAgentServer = %v", err)
 	}
 
+	// A committed .graphlume/ is refused outright (card 1.1): init names the
+	// git rm fix rather than setting the index aside and rebuilding it.
 	out, err := run(t, clone, "init")
-	if err != nil {
-		t.Fatalf("init: %v\n%s", err, out)
+	if err == nil || !strings.Contains(err.Error(), "is committed to this repository") ||
+		!strings.Contains(err.Error(), "git rm -r --cached") {
+		t.Fatalf("init on a committed index = %v; want the committed .graphlume refused\n%s", err, out)
 	}
-	if strings.Contains(out, "already set up") || !strings.Contains(out, "not built on this machine") {
+	if strings.Contains(out, "already set up") {
 		t.Fatalf("init on a committed index said:\n%s", out)
 	}
+	// Once the user takes it out of git, the file left on disk is still one
+	// this machine did not build: the rebuild sets it aside.
+	gitRun(t, clone, "rm", "-r", "-q", "--cached", IndexDir)
+	gitRun(t, clone, "commit", "-q", "-m", "stop committing the index")
 	if out, err := run(t, clone, "index"); err != nil {
 		t.Fatalf("index: %v\n%s", err, out)
 	}

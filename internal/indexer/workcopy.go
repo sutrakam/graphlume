@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
 )
 
 // workCopySkip are directories a build regenerates or never reads; copying
@@ -26,11 +28,10 @@ const maxWorkCopyBytes = 8 << 30
 // relative and stays inside the repository; anything else (a device, a
 // socket, a link out) is left out.
 func makeWorkCopy(src string) (string, func(), error) {
-	dst, err := os.MkdirTemp("", "graphlume-work-")
+	dst, cleanup, err := janitor.MkdirTemp("", "graphlume-work-")
 	if err != nil {
 		return "", nil, err
 	}
-	cleanup := func() { _ = os.RemoveAll(dst) }
 	// Links are created through a root on dst, so a name cannot resolve
 	// outside the new directory.
 	dstRoot, err := os.OpenRoot(dst)
@@ -44,8 +45,8 @@ func makeWorkCopy(src string) (string, func(), error) {
 			return nil //nolint:nilerr // an unreadable entry is left out
 		}
 		rel, rerr := filepath.Rel(src, p)
-		if rerr != nil || rel == "." {
-			return nil //nolint:nilerr // the root itself
+		if rerr != nil || rel == "." || rel == janitor.OwnerFile {
+			return nil //nolint:nilerr // the root itself, or a file that would replace the owner file
 		}
 		target := filepath.Join(dst, rel)
 		switch {

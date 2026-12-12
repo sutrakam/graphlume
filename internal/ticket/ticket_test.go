@@ -116,8 +116,17 @@ func TestTwoWritersBothFinish(t *testing.T) {
 	var turns [2]atomic.Int32
 	var last atomic.Int32
 	var switches atomic.Int32
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	// The deadline only stops a writer stuck for good; the test binary's own
+	// deadline is the bound, not a wall-clock guess. Two hundred hand-overs
+	// polled every 10ms take seconds on an idle machine and far longer on a
+	// loaded one or under the race detector, which is not starvation: that
+	// is what the hand-over count below measures.
+	ctx := context.Background()
+	if dl, ok := t.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, dl.Add(-10*time.Second))
+		defer cancel()
+	}
 	for w := 0; w < 2; w++ {
 		wg.Add(1)
 		go func(w int) {

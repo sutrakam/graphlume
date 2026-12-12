@@ -2,10 +2,12 @@ package pipeline
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // readSource reads a discovered file the way the incremental path does:
@@ -16,8 +18,7 @@ import (
 //
 // On a refusal it fills facts.File as a skip and reports ok=false; the caller
 // returns outcomeSkipped. Any other error is a read failure.
-func (r *Runner) readSource(facts *FileFacts, rel string) (src []byte, ok bool, err error) {
-	limit := r.walker.MaxFileSize()
+func (r *Runner) readSource(facts *FileFacts, rel string, limit int64) (src []byte, ok bool, err error) {
 	src, _, err = security.ReadFileContained(r.walker.Root(), rel, security.WithMaxBytes(limit))
 	switch {
 	case err == nil:
@@ -52,4 +53,36 @@ func (r *Runner) adoptReadHash(facts *FileFacts, src []byte) {
 		r.changedDuringIndex.Add(1)
 	}
 	facts.File.ContentHash = sum
+}
+
+// decodeText is src as the parser should see it. A UTF-16 file (byte order
+// mark) is transcoded to UTF-8 and the map back to the file's own bytes is
+// returned; any other file is returned as it is with a nil map. The hash is
+// always of the original bytes, taken before this is called.
+func decodeText(src []byte) ([]byte, *parse.OffsetMap) {
+	if text, m, ok := parse.DecodeUTF16(src); ok {
+		return text, m
+	}
+	return src, nil
+}
+
+// markOversized records a text file over the size limit: not parsed, its text
+// kept for search and its definitions read by a line scan (parse.ScanDefinitions).
+// The same on the full and the incremental path, so a re-indexed file cannot
+// differ from a full index.
+//
+// The size reported is the file's on disk (File.SizeBytes), which is what the
+// limit was checked against: src may be the decoded text of a UTF-16 file,
+// shorter than the file.
+func markOversized(facts *FileFacts, src []byte, limit int64) {
+	size := facts.File.SizeBytes
+	if size <= 0 {
+		size = int64(len(src))
+	}
+	facts.File.ParseStatus = string(parse.StatusSkipped)
+	facts.File.ParseError = model.FormatParseError(model.ParseReasonOversized, fmt.Sprintf(
+		"%d bytes, over the %d byte limit (index.max_file_bytes): text is searchable and definitions are read by a line scan, not a parse",
+		size, limit))
+	facts.Content = src
+	facts.Symbols = parse.ScanDefinitions(facts.File.Path, facts.File.Language, src)
 }

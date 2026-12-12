@@ -115,7 +115,8 @@ func (s *Server) listKnowledgeRisks(ctx context.Context, req *sdk.CallToolReques
 		return failFrom(err, "knowledge distribution: %v", err)
 	}
 
-	page := &Page{Offset: args.Offset, Limit: limit, noun: "measured " + unitNoun(rep.Unit), max: s.maxPage()}
+	page := &Page{Offset: args.Offset, Limit: limit, noun: "measured " + unitNoun(rep.Unit), max: s.maxPage(),
+		scope: s.deps.PathScope}
 	listed := max(0, min(limit, len(rep.Areas)-args.Offset))
 	resp := &Response{
 		IndexRevision: runID,

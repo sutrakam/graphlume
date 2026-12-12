@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // RevertKeptCompilerEdges undoes WithKeptGoCompilerEdges for edges no type
@@ -20,16 +22,17 @@ func (r *Registry) RevertKeptCompilerEdges(ctx context.Context, runID int64, ids
 	}
 	defer func() { _ = tx.Rollback() }()
 	js := jsonIDs(ids)
+	//nolint:gosec // G202: SourceID is a constant expression over a column name; values are bound
 	a, err := tx.ExecContext(ctx, `
-		UPDATE edges SET confidence = prior_confidence, source = prior_source,
+		UPDATE edges SET confidence = prior_confidence, source_id = `+store.SourceID("prior_source")+`,
 		       prior_confidence = '', prior_source = ''
-		 WHERE index_run_id = ? AND source = 'compiler' AND prior_confidence <> ''
+		 WHERE index_run_id = ? AND source_id = 1 AND prior_confidence <> ''
 		   AND id IN (SELECT value FROM json_each(?))`, runID, js)
 	if err != nil {
 		return 0, fmt.Errorf("registry: revert kept edges: %w", err)
 	}
 	d, err := tx.ExecContext(ctx, `
-		DELETE FROM edges WHERE index_run_id = ? AND source = 'compiler' AND prior_confidence = ''
+		DELETE FROM edges WHERE index_run_id = ? AND source_id = 1 AND prior_confidence = ''
 		   AND id IN (SELECT value FROM json_each(?))`, runID, js)
 	if err != nil {
 		return 0, fmt.Errorf("registry: revert kept edges: %w", err)
@@ -53,7 +56,7 @@ func (r *Registry) KeptEdgesIn(ctx context.Context, runID int64, ids []int64, pa
 		return nil, err
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id FROM edges
+		SELECT id FROM edges_v
 		 WHERE index_run_id = ? AND id IN (SELECT value FROM json_each(?))
 		   AND evidence_file IN (SELECT value FROM json_each(?))`, runID, jsonIDs(ids), string(pj))
 	if err != nil {

@@ -11,6 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/governor"
+	"github.com/satyendrakumarsingh/graphlume/internal/power"
 )
 
 // detachedStarts records every command this package's code tried to start
@@ -28,12 +32,13 @@ func recordDetached(c *exec.Cmd) error {
 	return nil
 }
 
-// isDetachedChild reports whether args are those spawnEnricher gives the
-// binary it re-runs. When this test binary is that binary, it must exit at
-// once: it does not understand them, and would otherwise run the whole suite
-// again, detached, outliving the test that started it.
+// isDetachedChild reports whether args are those spawnEnricher or
+// spawnEmbedder gives the binary it re-runs. When this test binary is that
+// binary, it must exit at once: it does not understand them, and would
+// otherwise run the whole suite again, detached, outliving the test that
+// started it.
 func isDetachedChild(args []string) bool {
-	return len(args) > 1 && args[1] == "enrich"
+	return len(args) > 1 && (args[1] == "enrich" || (args[1] == "semantic" && len(args) > 2 && args[2] == "embed"))
 }
 
 // spawnedChildrenEnv names the directory where a copy of this test binary
@@ -126,6 +131,9 @@ func enricherChildren(exe, spawnedDir string) ([]string, error) {
 // once (isDetachedChild). If a test starts one anyway, by a path that
 // bypasses startDetached, the run fails naming it (enricherChildren).
 func TestMain(m *testing.M) {
+	if runTestRelayChild() {
+		return
+	}
 	if isDetachedChild(os.Args) {
 		if dir := os.Getenv(spawnedChildrenEnv); dir != "" {
 			_ = recordSpawnedChild(dir, os.Args)
@@ -136,6 +144,18 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	startDetached = recordDetached
+	// A relay run in-process must not replace the test binary.
+	execSlimRelay = func() {}
+	// Commands run in-process here: one that lowered its priority or set a
+	// memory limit would do it to the whole test binary.
+	lowerPriority = func() {}
+	machineBudget = func() (governor.Budget, error) { return governor.Budget{}, nil }
+	historyWalkBudget = testHistoryWalkBudget
+	// Mains power and no thermal pressure, whatever the machine running the
+	// tests reports; watch_power_test.go supplies its own readings.
+	systemPower = func() power.Source {
+		return power.SourceFunc(func() power.Status { return power.Status{Percent: -1} })
+	}
 	spawned, err := os.MkdirTemp("", "graphlume-cli-spawned-*")
 	if err != nil {
 		panic(err)
@@ -162,7 +182,16 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("HOME", home)
 	_ = os.Setenv("USERPROFILE", home)
+	// The go/types admission reserves from the machine-wide budget: keep it
+	// under the throwaway home, apart from any GraphLume on the machine.
+	governor.SetDefaultBudgetDir(filepath.Join(home, ".graphlume", "governor"))
+	started := time.Now()
 	code := m.Run()
+	if err := checkRunBudget(currentRunShape(), time.Since(started)); err != nil && code == 0 {
+		fmt.Fprintf(os.Stderr, "FAIL: %v\n", err)
+		code = 1
+	}
+	removeSharedBinaries()
 	_ = os.RemoveAll(home)
 	if exe, err := os.Executable(); err != nil {
 		fmt.Fprintf(os.Stderr, "FAIL: cannot check for enricher children of this test binary: %v\n", err)

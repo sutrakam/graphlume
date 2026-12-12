@@ -13,6 +13,7 @@ import (
 // as a link (git add of a symlink). init created the directory's .gitignore,
 // reindex.lock and index.db through it, outside the repository.
 func TestInitRefusesALinkedIndexDirectory(t *testing.T) {
+	parallelTest(t)
 	root, outside := t.TempDir(), t.TempDir()
 	writeFiles(t, root, map[string]string{"a.go": "package a\n"})
 	if err := os.Symlink(outside, filepath.Join(root, IndexDir)); err != nil {
@@ -37,6 +38,7 @@ func TestInitRefusesALinkedIndexDirectory(t *testing.T) {
 // TestCommandsRefuseAnIndexThroughALink: an index reached through a linked
 // .graphlume is neither read nor written, wherever the link points.
 func TestCommandsRefuseAnIndexThroughALink(t *testing.T) {
+	parallelTest(t)
 	built := t.TempDir()
 	writeFiles(t, built, map[string]string{"a.go": "package a\nfunc A() {}\n"})
 	for _, args := range [][]string{{"init"}, {"index"}} {
@@ -64,6 +66,7 @@ func TestCommandsRefuseAnIndexThroughALink(t *testing.T) {
 // TestWriteIfAbsentRefusesALink: .graphlume/.gitignore committed as a link,
 // dangling or not, is not written through.
 func TestWriteIfAbsentRefusesALink(t *testing.T) {
+	parallelTest(t)
 	dir, outside := t.TempDir(), t.TempDir()
 	target := filepath.Join(outside, "victim")
 	if err := os.Symlink(target, filepath.Join(dir, ".gitignore")); err != nil {
@@ -96,6 +99,7 @@ func TestWriteIfAbsentRefusesALink(t *testing.T) {
 // rotation's remove and rename) outside the repository, and a linked log file
 // was appended to wherever it pointed.
 func TestAutoIndexRefusesLinkedLogLocations(t *testing.T) {
+	parallelTest(t)
 	for name, link := range map[string]string{
 		"index dir": IndexDir,
 		"logs dir":  filepath.Join(IndexDir, "logs"),

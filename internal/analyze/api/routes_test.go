@@ -1390,3 +1390,34 @@ func (s *Server) Routes(mux *http.ServeMux) {
 		t.Errorf("found %d of %d routes", got, len(want))
 	}
 }
+
+// TestSpringKotlinRoutes: Spring controllers written in Kotlin carry the same
+// annotations; only the handler declaration (`fun`) differs.
+func TestSpringKotlinRoutes(t *testing.T) {
+	src := `package com.pay.controller
+
+@RestController
+@RequestMapping("/orders")
+class OrderController(private val svc: OrderService) {
+
+    @GetMapping("/{id}")
+    fun get(@PathVariable id: Long): Order = svc.get(id)
+
+    @PostMapping(["/create", "/new"])
+    suspend fun create(@RequestBody body: OrderRequest): Order {
+        return svc.create(body)
+    }
+
+    @RequestMapping(value = ["/legacy"], method = [RequestMethod.PUT])
+    private fun legacy() {}
+}`
+	for _, name := range []string{"OrderController.kt", "orders.kts"} {
+		routes := Extract(name, []byte(src))
+		assertRoute(t, routes, "GET /orders/{id}", "get")
+		assertRoute(t, routes, "POST /orders/create", "create")
+		assertRoute(t, routes, "PUT /orders/legacy", "legacy")
+		if len(routes) != 3 {
+			t.Errorf("%s: got %d routes, want 3: %v", name, len(routes), signatures(routes))
+		}
+	}
+}

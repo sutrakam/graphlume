@@ -19,6 +19,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/phasetrace"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
 	"github.com/spf13/cobra"
@@ -32,6 +33,8 @@ func newIndexCmd(g *Global) *cobra.Command {
 		full     bool
 		rehash   bool
 		memLimit string
+		planOnly bool
+		pdgOn    bool
 		// keepNested is this command's --keep-nested; see the flag.
 		keepNested bool
 	)
@@ -62,9 +65,15 @@ second is not seen. --rehash reads and hashes every file regardless.
 A full rebuild publishes atomically — the new revision becomes visible only
 once the entire run is written, so an interrupted rebuild leaves the previous
 revision in place.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (err error) {
+			sweepAbandonedTemp()
 			if keepNested {
 				g.keepNested = true
+			}
+			// --plan walks and reports; it must run before anything is
+			// created, locked or opened for writing.
+			if planOnly {
+				return runIndexPlan(cmd.Context(), cmd.OutOrStdout(), g)
 			}
 			// Validate before choosing a path. Validating only inside
 			// the full-index branch would let `index --accuracy nonsense` exit 0
@@ -81,7 +90,7 @@ revision in place.`,
 
 			limiter, err := newIndexMemoryLimit(memLimit, g.Log())
 			if err != nil {
-				return fmt.Errorf("--memory-limit: %w", err)
+				return err
 			}
 			defer limiter.Restore()
 
@@ -93,13 +102,29 @@ revision in place.`,
 			// build alike (the first can fall through to the second).
 			dbPath := g.DBPath()
 			if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-				return errNoIndex(dbPath)
+				// Asking to index a project is asking for its index: create
+				// the empty one init would, then fill it.
+				if err := createMissingIndex(cmd, g); err != nil {
+					return err
+				}
 			}
 			unlock, err := lockIndexFair(cmd.Context(), dbPath, g.Config().Freshness.Fair())
 			if err != nil {
 				return err
 			}
 			defer unlock()
+			// --pdg runs once the index is written, under the same lock.
+			defer func() {
+				if err == nil && pdgOn {
+					err = runPDGPass(cmd, g)
+				}
+			}()
+			// The janitor for indexes set aside by init and the trust
+			// check: each is as large as the index, so only the newest is
+			// kept, and only for a week.
+			for _, p := range pruneSetAside(dbPath, time.Now()) {
+				g.Log().Info("deleted a set-aside index", "path", p)
+			}
 			if !full {
 				g.bulkRebuild = g.mayBulkRebuild()
 				done, err := tryIncremental(cmd, g, workers, showDig, rehash, limiter)
@@ -139,12 +164,9 @@ revision in place.`,
 		},
 	}
 
-	cmd.AddCommand(newIndexExportCmd(g), newIndexPullCmd(g))
+	cmd.AddCommand(newIndexExportCmd(g), newIndexPullCmd(g), newIndexCompactCmd(g), newIndexImportCmd(g))
 
-	cmd.Flags().IntVar(&workers, "workers", 0,
-		"parse concurrency (default: half the CPUs, 4 to 8, fewer when the memory limit is low; peak memory scales with this)")
-	cmd.Flags().StringVar(&memLimit, "memory-limit", "",
-		"soft heap limit for this run, such as 1GiB, or off (default 768MiB; GOMEMLIMIT and GRAPHLUME_MEMORY_LIMIT also set it)")
+	addMemoryFlags(cmd, &workers, &memLimit)
 	cmd.Flags().BoolVar(&showDig, "digest", false, "print the registry digest (determinism gate)")
 	// Bound to its own variable: init builds this command too, and binding
 	// g.keepNested here would reset what init's own flag set.
@@ -154,6 +176,9 @@ revision in place.`,
 		"rebuild from scratch instead of updating incrementally (drops compiler-proved edges; re-run 'graphlume resolve' to prove them again)")
 	cmd.Flags().BoolVar(&rehash, "rehash", false,
 		"read and hash every file instead of trusting an unchanged size and modification time")
+	cmd.Flags().BoolVar(&planOnly, "plan", false,
+		"walk only and report what an index would cover and cost: files per language with proof tier, indexers found or missing, the largest excluded trees, and time, memory and size estimates; writes nothing (--json for a document)")
+	cmd.Flags().BoolVar(&pdgOn, "pdg", false, pdgFlagHelp)
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }
@@ -221,6 +246,9 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 		return false, err
 	}
 	defer func() { _ = db.Close() }()
+	if err := reRedactOnOpen(ctx, g, db); err != nil {
+		return false, err
+	}
 
 	reg := registry.New(db)
 	// A full index that died leaves its uncommitted staging run, a whole copy
@@ -290,8 +318,11 @@ func tryIncremental(cmd *cobra.Command, g *Global, workers int, showDigest, reha
 		report.Digest = digest
 	}
 
-	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, headRevision(ctx, cfg.RepoRoot),
-		indexedLanguages(ctx, reg, current.ID))
+	if !g.ephemeral {
+		updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, headRevision(ctx, cfg.RepoRoot),
+			indexedLanguages(ctx, reg, current.ID))
+	}
+	dropRecoveryCopies(dbPath)
 	report.Nested = g.settleNested(cfg.RepoRoot, walker.NestedIndexes())
 
 	if g.JSON {
@@ -375,7 +406,7 @@ func writeIndexGaps(out io.Writer, s registry.ParseSummary) {
 	gaps := registry.ParseSummary{
 		Incomplete: s.Incomplete, IncompleteFiles: s.IncompleteFiles,
 		Failed: s.Failed, FailedFiles: s.FailedFiles,
-		TooLarge: s.TooLarge, LargestTooLarge: s.LargestTooLarge,
+		TooLarge: s.TooLarge, LineScanned: s.LineScanned, LargestTooLarge: s.LargestTooLarge,
 	}
 	for _, l := range parseSummaryLines(gaps) {
 		if l.Label == "Parsed" {
@@ -405,10 +436,14 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return err
 	}
 	defer func() { _ = db.Close() }()
+	if err := reRedactOnOpen(ctx, g, db); err != nil {
+		return err
+	}
 
 	// Stamped with this build, so an index produced by different resolution
-	// rules is detectable later rather than silently answering with them.
-	reg := registry.New(db, registry.WithProducerVersion(Version))
+	// (or redaction) rules is detectable later rather than silently answering
+	// with them.
+	reg := registry.New(db, registry.WithProducerVersion(Version), registry.WithRedactorVersion(security.RedactorVersion))
 
 	// A previous run may have died mid-index. Its rows are invisible (never
 	// committed) but they occupy space, so reclaim before starting.
@@ -416,16 +451,6 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return fmt.Errorf("reclaim abandoned runs: %w", err)
 	} else if len(reclaimed) > 0 {
 		log.Warn("reclaimed abandoned index runs", "runs", reclaimed)
-	}
-
-	// storage.file_text: compressed converts an index once; after that every
-	// writer sees the layout in the index file itself.
-	if cfg.Storage.FileText == "compressed" {
-		if moved, err := reg.CompressFileText(ctx); err != nil {
-			return fmt.Errorf("storage.file_text: %w", err)
-		} else if moved > 0 {
-			log.Info("file text moved out of the full-text index", "files", moved)
-		}
 	}
 
 	accuracy := string(cfg.Accuracy)
@@ -508,6 +533,25 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	if err != nil {
 		return fmt.Errorf("prepare discovery: %w", err)
 	}
+	// The run's rows are all extracted under this index.capture; answers that
+	// read a family it leaves out say so.
+	if err := pipeline.RecordCapture(ctx, reg, run.ID, walker); err != nil {
+		return err
+	}
+
+	// Plan the load from statistics that describe the index it is about to
+	// become, not the nearly empty one it is now. The expected size is the
+	// previous run's file count; a first index has nothing to go on before
+	// discovery, so it assumes defaultExpectedFiles. The bounded ANALYZE at
+	// publish replaces these with measured values. A failure only costs plan
+	// quality.
+	expectedFiles := defaultExpectedFiles
+	if prev, err := reg.CurrentRun(ctx); err == nil && prev != nil && prev.FilesDiscovered > 0 {
+		expectedFiles = int(prev.FilesDiscovered)
+	}
+	if err := reg.SeedPlannerStats(ctx, expectedFiles); err != nil {
+		log.Warn("could not seed planner statistics; the load is planned from the current ones", "err", err)
+	}
 
 	writer, err := reg.NewWriter(ctx, run.ID)
 	if err != nil {
@@ -545,6 +589,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// server the process counter also holds every earlier pass.
 	panicsBefore := parse.RecoveredPanics.Load()
 	runner := pipeline.NewRunner(walker, pipeline.Options{
+		ParseCache:   parseCacheFor(g),
 		Workers:      workers,
 		MemoryLimit:  limiter.SizingLimit(),
 		Streaming:    streaming,
@@ -626,7 +671,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// references bound and a crash between publishing and binding cannot
 	// leave a published revision unbound.
 	stopBind := busy(cmd.OutOrStdout(), g, "Binding cross-file references")
-	bound, berr := bindStaging(ctx, reg, run.ID)
+	bound, berr := bindStaging(ctx, reg, run.ID, cfg.RepoRoot)
 	stopBind()
 	if berr != nil {
 		commitSpin.Finish("Index build failed")
@@ -666,6 +711,9 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		return fmt.Errorf("store run figures: %w", err)
 	}
 	_, _ = reg.ReconcileInvariantStaleness(ctx, cfg.RepoRoot)
+	// Agent notes about symbols this pass changed or removed are never shown
+	// again; delete them. A failure leaves them unshown, not wrong.
+	_, _ = reg.PruneAgentNotes(ctx, run.ID)
 	commitSpin.Finish(fmt.Sprintf("Published revision %d", run.ID))
 
 	if cfg.Storage.Publish == "flip" {
@@ -743,8 +791,11 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		report.Digest = digest
 	}
 
-	updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, report.GitRevision,
-		indexedLanguages(ctx, reg, run.ID))
+	if !g.ephemeral {
+		updateProjectRegistry(ctx, cfg.RepoRoot, cfg.ProjectName, dbPath, report.GitRevision,
+			indexedLanguages(ctx, reg, run.ID))
+	}
+	dropRecoveryCopies(dbPath)
 
 	// The index is published and answers queries: a sub-folder's own index
 	// is now a second, staler copy of part of it.
@@ -816,6 +867,17 @@ func renderIndexReport(cmd *cobra.Command, g *Global, r indexReport) error {
 // A pass that changed files then gives free pages back to the file system
 // when there are enough of them (compactPolicy.after); the second result is
 // the bytes reclaimed.
+// atomicPassUnderLock is the atomic-pass setting (index.atomic_pass_files,
+// index.atomic_pass_budget) for a refresh whose caller already holds
+// reindex.lock: the pass's transaction begins after the lock, never before.
+func atomicPassUnderLock(cfg config.Config) pipeline.AtomicPass {
+	return pipeline.AtomicPass{
+		Files:    cfg.AtomicPassFiles,
+		Budget:   cfg.AtomicPassBudgetDuration(),
+		LockHeld: func() bool { return true },
+	}
+}
+
 func refreshIndex(
 	ctx context.Context,
 	reg *registry.Registry,
@@ -839,6 +901,11 @@ func refreshIndex(
 		Budget:       g.refreshBudget,
 		Engine:       pipeline.EngineFrom(g.Config().IncrementalEngine),
 		GoTypesScope: g.Config().GoTypesScope,
+		GoVariants:   pipeline.GoVariants{GOOS: g.Config().GoGOOS, Tags: g.Config().GoBuildTags},
+		GoTypes:      goTypesSession(),
+		ParseCache:   parseCacheFor(g),
+		// Both callers (index, watch) hold the index lock here.
+		Atomic: atomicPassUnderLock(g.Config()),
 	}
 	if g.refreshBatch > 0 && g.refreshResolveCap > 0 {
 		ropts.ResolveCap = g.refreshResolveCap
@@ -857,6 +924,12 @@ func refreshIndex(
 		// pipeline.ErrBulkChange.
 		ropts.BulkMin, ropts.BulkShare = bulkRebuildMin, bulkRebuildShare
 	}
+	// HEAD moved since the run was stamped: a branch switch (or a commit),
+	// whose files git names; see pipeline.Switch.
+	rev := headRevision(ctx, repoRoot)
+	if rev != "" && current.GitRevision != "" && rev != current.GitRevision {
+		ropts.Switch = pipeline.Switch{From: current.GitRevision, To: rev}
+	}
 	stats, err := pipeline.Refresh(ctx, reg, current.ID, walker, ropts)
 	if g.refreshRemaining != nil {
 		g.refreshRemaining.Store(stats.Remaining)
@@ -864,7 +937,7 @@ func refreshIndex(
 	if err != nil {
 		return stats, 0, err
 	}
-	if rev := headRevision(ctx, repoRoot); rev != "" && rev != current.GitRevision {
+	if rev != "" && rev != current.GitRevision {
 		if err := reg.StampGitRevision(ctx, current.ID, rev); err != nil {
 			return stats, 0, err
 		}
@@ -917,7 +990,27 @@ func updateProjectRegistry(ctx context.Context, repoRoot, projectName, dbPath, g
 	if err != nil {
 		return
 	}
+	// The root commit walks the whole history: read it once, at the first
+	// index, and reuse the recorded one after. The origin key is one config
+	// read and follows a changed remote.
+	origin, rootCommit := repoOriginKey(ctx, repoRoot), ""
+	if reg, err := multirepo.LoadGlobalRegistry(home); err == nil {
+		// The entry for this root exactly: one for an enclosing directory is
+		// another repository.
+		want := multirepo.CanonicalPath(repoRoot)
+		for _, p := range reg.Projects {
+			if multirepo.CanonicalPath(p.RootPath) == want {
+				rootCommit = p.RootCommit
+				break
+			}
+		}
+	}
+	if rootCommit == "" {
+		rootCommit = repoRootCommit(ctx, repoRoot)
+	}
 	_ = multirepo.RecordIndexed(ctx, home, multirepo.ProjectEntry{
+		Origin:        origin,
+		RootCommit:    rootCommit,
 		Name:          projectName,
 		RootPath:      repoRoot,
 		DBPath:        dbPath,
@@ -962,7 +1055,9 @@ const (
 	// (about 13 files a second) and the rebuild 145 s (about 250 files a
 	// second over the whole index), with identical results, so the two break
 	// even near one file in 20. At one in 50 (2 %) a change that size rebuilt
-	// and took longer than updating.
+	// and took longer than updating. A branch switch whose files the parse
+	// cache holds is applied in place up to one in four files instead; see
+	// pipeline.Switch.
 	bulkRebuildMin   = 300
 	bulkRebuildShare = 20
 )
@@ -979,3 +1074,31 @@ func resolveAfterRebuild(cmd *cobra.Command, g *Global) error {
 	}
 	return nil
 }
+
+// createMissingIndex runs a plain 'graphlume init' for the project: it creates
+// the index directory, the empty index and the registry entry, and nothing
+// else (no agent files, hooks or rules). Its prose goes to stderr, or nowhere
+// under --json, so index's own output is unchanged.
+func createMissingIndex(cmd *cobra.Command, g *Global) error {
+	initCmd := newInitCmd(g)
+	initCmd.SilenceUsage = true
+	initCmd.SilenceErrors = true
+	initCmd.SetArgs([]string{})
+	initCmd.SetIn(cmd.InOrStdin())
+	if g.JSON || g.Quiet {
+		initCmd.SetOut(io.Discard)
+		initCmd.SetErr(io.Discard)
+	} else {
+		initCmd.SetOut(cmd.ErrOrStderr())
+		initCmd.SetErr(cmd.ErrOrStderr())
+	}
+	initCmd.SetContext(cmd.Context())
+	if err := initCmd.Execute(); err != nil {
+		return fmt.Errorf("no index at %s and creating one failed: %w", g.DBPath(), err)
+	}
+	return nil
+}
+
+// defaultExpectedFiles sizes the planner statistics seeded before a first
+// index, when no earlier run says how large the repository is.
+const defaultExpectedFiles = 5000

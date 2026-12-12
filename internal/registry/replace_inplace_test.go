@@ -54,7 +54,7 @@ func edgeCount(t *testing.T, r *Registry, src, dst int64) int {
 	t.Helper()
 	var n int
 	if err := r.db.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM edges WHERE src_id = ? AND dst_id = ?`, src, dst).Scan(&n); err != nil {
+		`SELECT count(*) FROM edges_v WHERE src_id = ? AND dst_id = ?`, src, dst).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -194,11 +194,12 @@ func TestEveryFileChildTableIsClassified(t *testing.T) {
 	handled := map[string]string{
 		"symbols":           "matched rows updated, the rest deleted",
 		"files_fts_map":     "deleted with its files_fts rows",
-		"file_text":         "deleted with its files_fts rows",
+		"file_blobs":        "deleted with its files_fts rows",
 		"compiler_coverage": "deleted: the compiler judged the old text",
 		"file_edges":        "rollup, rebuilt from file_rollup_dirty",
 		"file_symbols":      "rollup, rebuilt from file_rollup_dirty",
 		"dep_file_out":      "rollup, rebuilt from file_rollup_dirty",
+		"edges":             "evidenced by the file: deleted by replaceInPlace unless kept, by evidence_file_id",
 	}
 	for _, t := range perFileTables {
 		handled[t] = "deleted by replaceInPlace"
@@ -293,7 +294,7 @@ func TestReplaceFileInPlaceKeepsGoCompilerEdgesInTheSuffix(t *testing.T) {
 	}
 	var line int
 	var prior string
-	if err := r.db.QueryRowContext(ctx, `SELECT evidence_line, prior_confidence FROM edges WHERE id = ?`,
+	if err := r.db.QueryRowContext(ctx, `SELECT evidence_line, prior_confidence FROM edges_v WHERE id = ?`,
 		rep.KeptCompilerEdges[0]).Scan(&line, &prior); err != nil {
 		t.Fatal(err)
 	}

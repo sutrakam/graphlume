@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -202,6 +203,12 @@ func (r *Registry) replaceFileTx(
 	if err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
+	// Callers in other files whose callee this write renames or removes: their
+	// embedded text lists the callee's name (see EmbeddingSource.Callees).
+	staleCallers, err := callersOfGoneNames(ctx, tx, meta, runID, file.Path, symbols)
+	if err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+	}
 	st, err := prepareWriterStmts(ctx, tx)
 	if err != nil {
 		return err
@@ -239,6 +246,9 @@ func (r *Registry) replaceFileTx(
 		if id, ok := realID[dst]; ok {
 			dst = id
 		}
+		if err := st.ensureEdgeNames(ctx, string(e.Kind), string(e.Evidence.Source)); err != nil {
+			return fmt.Errorf("registry: ReplaceFile %q: insert edge %s: %w", file.Path, e.Kind, err)
+		}
 		if _, err := st.edge.ExecContext(ctx,
 			runID, src, dst, string(e.Kind), string(e.Confidence),
 			e.Evidence.FilePath, e.Evidence.Range.Start.Line, e.Evidence.Range.Start.Col,
@@ -262,7 +272,7 @@ func (r *Registry) replaceFileTx(
 			if _, err := st.ftsMap.ExecContext(ctx, rowid, fileID); err != nil {
 				return fmt.Errorf("registry: ReplaceFile %q: map fts row: %w", file.Path, err)
 			}
-			if err := storeFileText(ctx, tx, st, fileID, o.content); err != nil {
+			if err := storeFileBlob(ctx, st.fileBlob, fileID, o.content); err != nil {
 				return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 			}
 		}
@@ -278,6 +288,10 @@ func (r *Registry) replaceFileTx(
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
 	if err := noteVectorChange(ctx, tx, meta, runID, removedVectors, addedVectors); err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
+	}
+	// After the note above: it records the meta this read starts from.
+	if err := dropChangedVectors(ctx, tx, staleCallers); err != nil {
 		return fmt.Errorf("registry: ReplaceFile %q: %w", file.Path, err)
 	}
 
@@ -316,6 +330,17 @@ func replaceByDelete(ctx context.Context, tx *sql.Tx, st *writerStmts, runID int
 		return fmt.Errorf("registry: ReplaceFile %q: read file id: %w", file.Path, err)
 	}
 	file.ID = fileID
+	// The new file row is a file the rollup has not seen. The triggers record
+	// it only through a symbol or an edge, so a file left with neither (every
+	// definition removed) would keep no dep_file_dirs row, which a clean build
+	// writes for every file with a path. replaceInPlace records its file the
+	// same way.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO file_rollup_dirty (index_run_id, file_id)
+		SELECT ?, ? WHERE EXISTS (SELECT 1 FROM index_runs WHERE id = ? AND committed = 1)`,
+		runID, fileID, runID); err != nil {
+		return fmt.Errorf("registry: ReplaceFile %q: mark rollup dirty: %w", file.Path, err)
+	}
 	keys := StableKeys(file.Path, symbols)
 	realID := map[int64]int64{}
 	for i := range symbols {
@@ -326,7 +351,7 @@ func replaceByDelete(ctx context.Context, tx *sql.Tx, st *writerStmts, runID int
 			s.Range.Start.Line, s.Range.Start.Col, s.Range.End.Line, s.Range.End.Col,
 			nullString(redactSymbolText(s.Signature)), nullString(redactSymbolText(s.Doc)), boolToInt(s.Exported),
 			string(s.Confidence), string(s.Source), int(s.ParamCount), s.ReturnType, s.Flags(),
-			nullString(keys[i]))
+			nullString(keys[i]), store.FoldName(s.Name), nullHash(s.SigHash), nullHash(s.BodyHash))
 		if err != nil {
 			return fmt.Errorf("registry: ReplaceFile %q: insert symbol %q: %w", file.Path, s.FQN, err)
 		}
@@ -365,7 +390,7 @@ func deleteFileRows(ctx context.Context, tx *sql.Tx, runID int64, path string) (
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM edges WHERE index_run_id = ? AND evidence_file = ?`, runID, path); err != nil {
+		`DELETE FROM edges WHERE `+store.EdgeAtFile("", "?1", "?2"), runID, path); err != nil { //nolint:gosec // G202: EdgeAtFile is a constant expression over the ?1/?2 parameters
 		return 0, fmt.Errorf("delete edges evidenced by file: %w", err)
 	}
 	// Un-resolve references that were bound to a symbol in this file, BEFORE

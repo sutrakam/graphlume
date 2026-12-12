@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"sort"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/engine"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -68,6 +69,16 @@ type Query struct {
 	// than a silent clamp: a caller who wrote 99 meaning 99% has a bug, and
 	// quietly pruning at the maximum degree would hide it.
 	HubPercentile float64
+
+	// Deadline, when set, stops the walk once the time passes: the nodes
+	// reached so far are returned, with Truncated set and TruncatedReason
+	// starting "deadline". Zero means no soft deadline. See SoftDeadline.
+	Deadline time.Time
+
+	// OnLevel, when set, runs after each expanded level with the depth just
+	// reached and the nodes found so far. It lets a caller report progress; it
+	// must not block, and the walk's result does not depend on it.
+	OnLevel func(depth, nodes int)
 
 	// singleFloor is set on the passes floorPasses makes, so they run the
 	// plain walk.
@@ -189,7 +200,9 @@ func (g *Graph) Traverse(ctx context.Context, q Query) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		return c.Traverse(ctx, q)
+		if c != nil {
+			return c.Traverse(ctx, q)
+		}
 	}
 
 	// Resolved once per traversal, and only when asked for: hubLimit returns

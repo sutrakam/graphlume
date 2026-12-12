@@ -38,7 +38,7 @@ func (r *Registry) EventEdgeFiles(ctx context.Context, runID int64, paths []stri
 		q := `SELECT DISTINCT e.evidence_file
 		        FROM symbols ev
 		        JOIN files f ON f.id = ev.file_id
-		        JOIN edges e ON e.index_run_id = ev.index_run_id AND (e.dst_id = ev.id OR e.src_id = ev.id)
+		        JOIN edges_v e ON e.index_run_id = ev.index_run_id AND (e.dst_id = ev.id OR e.src_id = ev.id)
 		       WHERE ev.index_run_id = ? AND ev.kind = ?
 		         AND f.path IN (` + strings.TrimSuffix(strings.Repeat("?,", len(part)), ",") + `)`
 		rows, err := r.db.QueryContext(ctx, q, args...)

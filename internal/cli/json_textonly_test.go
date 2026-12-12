@@ -32,6 +32,7 @@ func TestTextOnlyCommandsRefuseJSON(t *testing.T) {
 // honest: every marked command is a runnable leaf, and the set changes only
 // on purpose.
 func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
+	parallelTest(t)
 	var walk func(c *cobra.Command)
 	marked := 0
 	walk = func(c *cobra.Command) {
@@ -46,17 +47,22 @@ func TestTextOnlyMarkIsOnlyOnRunnableLeaves(t *testing.T) {
 		}
 	}
 	walk(NewRoot())
-	// 14: report pr joined when the JSON key audit found it printing its
-	// Markdown comment under --json. 16: indexers bundle and stage, which
-	// printed prose under --json and were skipped by the key audit.
-	if marked != 16 {
-		t.Errorf("%d commands marked text-only, want 16; update this test with the reason when the set changes", marked)
+	// 20 commands in total (install answers --json for --list and refuses it otherwise, like clean). Additions with reasons: report pr (prints its
+	// Markdown comment under --json, found by the JSON key audit); indexers
+	// bundle and stage (printed prose under --json, skipped by the key
+	// audit); clean (answers --json only for --list and --dry-run, it refuses
+	// a real cleanup); indexers uninstall (a plain removal report, no JSON
+	// form); edge dispute (records a dispute in links.yml and says so);
+	// wiki (writes Markdown pages and names the directory).
+	if marked != 20 {
+		t.Errorf("%d commands marked text-only, want 20; update this test with the reason when the set changes", marked)
 	}
 }
 
 // The early answers of init (already set up) and deps prune (no deps.db)
 // are JSON under --json like the rest of each command's output.
 func TestEarlyAnswersAreJSON(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	if _, err := runRoot(t, "--project", dir, "init"); err != nil {
 		t.Fatalf("init: %v", err)

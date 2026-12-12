@@ -79,6 +79,7 @@ func (s *Server) registerHookTool() {
 		Description: "Internal: answers Claude Code's PreToolUse hook. Not for direct use.",
 		InputSchema: map[string]any{"type": "object", "properties": props},
 	}
+	s.annotate(t)
 	s.sdk.AddTool(t, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		var args map[string]any
 		if req.Params != nil && len(req.Params.Arguments) > 0 {

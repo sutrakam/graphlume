@@ -1,0 +1,7 @@
+[
+  {"id": "q1-redact", "question": "Which file defines the functions Redact and RedactFile?", "answer_key": ["internal/security/redact.go"]},
+  {"id": "q2-symboltext", "question": "Which file defines RedactSymbolText?", "answer_key": ["internal/security/symboltext.go"]},
+  {"id": "q3-exec-rule", "question": "Which architecture test enforces that no program is run by a name the package did not fix?", "answer_key": ["internal/archtest/exec_test.go"]},
+  {"id": "q4-fsroot-rule", "question": "Which architecture test enforces that file access goes through an opened root?", "answer_key": ["internal/archtest/fsroot_test.go"]},
+  {"id": "q5-answerfresh", "question": "Which non-test file in internal/mcp implements answer freshness?", "answer_key": ["internal/mcp/answerfresh.go"]}
+]

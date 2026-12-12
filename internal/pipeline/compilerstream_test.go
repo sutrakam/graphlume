@@ -317,7 +317,7 @@ func TestCompilerIndexStreamingWritesTheSameGraph(t *testing.T) {
 		for _, q := range []string{
 			`SELECT id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, evidence_col,
 			        source, COALESCE(detail, ''), prior_confidence, prior_source
-			   FROM edges WHERE index_run_id = ? ORDER BY id`,
+			   FROM edges_v WHERE index_run_id = ? ORDER BY id`,
 			`SELECT id, file_id, name, start_line, start_col, resolution, resolution_source,
 			        prior_resolution, COALESCE(resolved_symbol_id, 0)
 			   FROM symbol_references WHERE index_run_id = ? ORDER BY id`,

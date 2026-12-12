@@ -14,6 +14,7 @@ func chip(s string) string { return ansiBold + ansiBrightCyan + s + ansiReset }
 // A command in a message becomes a chip that ends where the command does:
 // prose after it is not swallowed, quotes around it are dropped.
 func TestHighlightCommandsFindsTheCommandOnly(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct{ in, want string }{
 		{"graphlume indexers list shows this again.", chip("graphlume indexers list") + " shows this again."},
 		{"Raise it: 'graphlume indexers list' shows what", "Raise it: " + chip("graphlume indexers list") + " shows what"},
@@ -41,6 +42,7 @@ func TestHighlightCommandsFindsTheCommandOnly(t *testing.T) {
 
 // JSON on a terminal is still data.
 func TestLooksLikeJSON(t *testing.T) {
+	parallelTest(t)
 	if !looksLikeJSON([]byte("  {\"next\": \"graphlume index\"}")) || looksLikeJSON([]byte("Run graphlume index")) {
 		t.Error("looksLikeJSON misjudged")
 	}
@@ -49,6 +51,7 @@ func TestLooksLikeJSON(t *testing.T) {
 // The resolved bar is green for the resolved share and yellow for the rest,
 // 20 cells either way.
 func TestShareBarColoursAndWidth(t *testing.T) {
+	parallelTest(t)
 	bar := renderShareBar(75, 100, 20, ansiGreen, ansiYellow)
 	if !strings.HasPrefix(bar, ansiGreen+"███████████████") || !strings.Contains(bar, ansiYellow+"░") {
 		t.Errorf("bar %q", bar)
@@ -60,6 +63,7 @@ func TestShareBarColoursAndWidth(t *testing.T) {
 
 // Off a terminal the new helpers keep the plain wording and add nothing.
 func TestNoteAndBusyArePlainOffATerminal(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	noteLine(&b, "note: ", "x")
 	b.WriteString(notePrefix(&b, "note: ") + warnPrefix(&b, "warning: ") + "\n")
@@ -75,6 +79,7 @@ func TestNoteAndBusyArePlainOffATerminal(t *testing.T) {
 }
 
 func TestMarkLinesSwapsPlainPrefixes(t *testing.T) {
+	parallelTest(t)
 	got := markLines("note: a\n  warning: b\nkeep note: c\n")
 	want := ansiCyan + "ℹ" + ansiReset + " a\n  " + ansiYellow + "⚠" + ansiReset + " b\nkeep note: c\n"
 	if got != want {
@@ -84,6 +89,7 @@ func TestMarkLinesSwapsPlainPrefixes(t *testing.T) {
 
 // A warning logged at a terminal reads as a warning: mark, message, fields.
 func TestHumanLogHandlerFormatsAWarning(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	log := slog.New(newHumanLogHandler(&b, slog.LevelWarn))
 	log.Info("hidden")
@@ -97,6 +103,7 @@ func TestHumanLogHandlerFormatsAWarning(t *testing.T) {
 // A language whose indexer ran and failed is reported as that failure, not
 // as "install the indexer".
 func TestFailedIndexerForFindsTheLanguagesRun(t *testing.T) {
+	parallelTest(t)
 	s := enrich.State{Steps: []enrich.Step{
 		{Project: ".", Indexer: "scip-java", Status: "failed", Code: "compile_error"},
 		{Project: "web", Indexer: "scip-typescript", Status: "done"},

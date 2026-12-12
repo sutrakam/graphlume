@@ -22,10 +22,10 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
-// Exit codes. 2 always means "nothing was written".
+// Exit codes. 4 always means "nothing was written".
 const (
 	renameExitVerifyFail = 1
-	renameExitRefused    = 2
+	renameExitRefused    = exitCodeRefused
 	renameExitUnverified = 3
 )
 
@@ -150,7 +150,8 @@ build and test.`,
 	cmd.Flags().StringVar(&o.Path, "path", "", "substring of the defining file's path, when several definitions share the name")
 	cmd.Flags().BoolVar(&o.Apply, "apply", false, "write the edits (default is a dry run)")
 	cmd.Flags().BoolVar(&o.NoBuild, "no-build", false, "with --apply, do not build the changed Go packages after writing (the rename is then checked by parsing only)")
-	cmd.Flags().StringVar(&o.ContractOut, "contract-out", "", "where to write the rename's task contract (default .graphlume/rename-contract.json)")
+	cmd.Flags().StringVarP(&o.ContractOut, "out", "o", "", "where to write the rename's task contract (default .graphlume/rename-contract.json)")
+	addDeprecatedFlagAlias(cmd, "contract-out", "out")
 	cmd.Flags().IntVar(&o.MaxSites, "max-sites", 0, "refuse renames with more references than this (0 = default 2000)")
 	return cmd
 }
@@ -281,7 +282,11 @@ func finishRename(cmd *cobra.Command, g *Global, rep renameReport, code int) err
 		return nil
 	}
 	// Silent: the report is the explanation; the code is the verdict.
-	return &ExitCodeError{Code: code, Silent: true, Err: fmt.Errorf("rename: exit %d", code)}
+	legacy := code
+	if code == renameExitRefused {
+		legacy = 2
+	}
+	return &ExitCodeError{Code: code, Legacy: legacy, Silent: true, Err: fmt.Errorf("rename: exit %d", code)}
 }
 
 // belowExactOnlyHigh reports whether some refusal is a high site refused by

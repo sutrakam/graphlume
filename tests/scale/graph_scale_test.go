@@ -391,9 +391,12 @@ func TestEveryToolAnswerStaysBoundedAtScale(t *testing.T) {
 		"outline":         {"path": "pkg0/file0.go"},
 		"patch":           {"patch": "diff --git a/pkg0/file0.go b/pkg0/file0.go\n--- a/pkg0/file0.go\n+++ b/pkg0/file0.go\n@@ -1 +1 @@\n-old\n+new\n"},
 		"diff":            {"diff": "diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"},
+		"compress_diff":   {"diff": "diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"},
+		"preview_edit":    {"path": "pkg0/file0.go", "content": "package pkg0\n\nfunc F() {}\n"},
 		"blindspots":      {},
 		"deadcode":        {"include_exported": true},
 		"hotspots":        {"include_tests": true},
+		"deprecated":      {"min_confidence": "low"},
 		// The widest call it accepts: every confidence counted, so every
 		// edge in the fixture becomes part of a link.
 		"communities": {"min_confidence": "low"},

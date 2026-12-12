@@ -24,13 +24,17 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/api"
 	"github.com/satyendrakumarsingh/graphlume/internal/analyze/infra"
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
 // FileFacts is everything one file contributed to the index.
 type FileFacts struct {
-	File       model.File
+	File model.File
+	// Marked is true when the repository's .gitattributes says the file is
+	// generated or vendored (linguist-generated, linguist-vendored).
+	Marked     bool
 	Symbols    []model.Symbol
 	References []parse.Reference
 	Imports    []parse.Import
@@ -157,6 +161,14 @@ type Stats struct {
 	// incremental pass sees a later edit; a non-zero count only says the
 	// build raced the editor.
 	FilesChangedDuringIndex int64
+	// FilesFromCache counts files whose parse result came from the parse
+	// cache (Options.ParseCache) instead of a parse. They are counted in
+	// FilesIndexed and FilesSkipped as a parsed file would be.
+	FilesFromCache int64
+	// ParseChunks counts the chunks of ParseChunkBytes of source the run
+	// parsed in, and MaxChunkBytes is the source size of the largest.
+	ParseChunks   int64
+	MaxChunkBytes int64
 
 	// Reconciliation proves the run covered everything it discovered, which is
 	// a separate guarantee from the registry's atomic swap proving it was
@@ -315,6 +327,10 @@ type Options struct {
 	// Parsers resolves a file to its parser. Defaults to parse.NewRegistry().
 	Parsers parse.Registry
 
+	// ParseCache, when set, is asked for a file's result before it is
+	// parsed, and keeps what a parse yields. Nil parses every file.
+	ParseCache ParseCache
+
 	// OnProgress, when set, is called as files complete. It must be cheap and
 	// safe for concurrent use.
 	OnProgress func(done, total int64)
@@ -346,6 +362,8 @@ const StreamingThreshold = 200_000
 type Runner struct {
 	walker  *fs.Walker
 	parsers parse.Registry
+	// cached is the parse cache's wrapper of parsers; nil without a cache.
+	cached  *cachedParsers
 	workers int
 	budget  *memBudget
 	// drainThreshold is the heap size above which pooled parser memory is
@@ -375,6 +393,7 @@ func NewRunner(walker *fs.Walker, opts Options) *Runner {
 		// large" means.
 		r.parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
 	}
+	r.parsers, r.cached = withParseCache(r.parsers, opts.ParseCache)
 	if r.workers <= 0 {
 		r.workers = DefaultWorkers(opts.MemoryLimit)
 	}
@@ -385,6 +404,13 @@ func NewRunner(walker *fs.Walker, opts Options) *Runner {
 	}
 	return r
 }
+
+// ParseChunkBytes is the source a run parses before it lets every result of
+// the chunk reach the sink (and the parse cache behind the parser) and closes
+// the trees: parse state is held for at most one chunk, not for the run. A
+// chunk ends at the first file that would take it past this size, so a chunk
+// holds at most ParseChunkBytes plus one file.
+const ParseChunkBytes int64 = 20 << 20
 
 // writeWindowPerWorker is how many files per parse worker may be parsed and
 // not yet written: the room the in-order writer gives the workers to run
@@ -514,6 +540,9 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 		seq     int64
 	}
 	window := make(chan struct{}, r.workers*writeWindowPerWorker)
+	// wroteOne is nudged after each file the sink has written, for the chunk
+	// barrier in dispatch.
+	wroteOne := make(chan struct{}, 1)
 	queue := make(chan written, cap(window))
 	writerDone := make(chan struct{})
 	batcher, _ := sink.(BatchSink)
@@ -530,6 +559,10 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 			}
 
 			n := done.Add(1)
+			select {
+			case wroteOne <- struct{}{}:
+			default:
+			}
 			if r.onProg != nil {
 				r.onProg(n, total)
 			}
@@ -618,8 +651,35 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 
 	// dispatch hands a file to the workers once the window has room. False
 	// when the run was stopped first.
-	var seq int64
+	var seq, chunkBytes int64
+	// endChunk waits until every file dispatched so far is written, then
+	// closes the trees the chunk left in the parsers' pools.
+	endChunk := func() bool {
+		for done.Load() < seq {
+			select {
+			case <-wroteOne:
+			case <-time.After(20 * time.Millisecond):
+			case <-ctx.Done():
+				return false
+			}
+		}
+		r.drainPools()
+		return true
+	}
 	dispatch := func(d fs.Discovered) bool {
+		if !d.Skipped {
+			if chunkBytes > 0 && chunkBytes+d.SizeBytes > ParseChunkBytes {
+				if !endChunk() {
+					return false
+				}
+				chunkBytes = 0
+			}
+			if chunkBytes == 0 {
+				stats.ParseChunks++
+			}
+			chunkBytes += d.SizeBytes
+			stats.MaxChunkBytes = max(stats.MaxChunkBytes, chunkBytes)
+		}
 		select {
 		case window <- struct{}{}:
 		case <-ctx.Done():
@@ -715,6 +775,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	// Leaving them reachable would keep the indexer's peak footprint resident
 	// for the lifetime of a long-running `graphlume watch`.
 	r.drainPools()
+	r.cached.flush()
 
 	stats.FilesIndexed = indexed.Load()
 	stats.FilesSkipped = skipped.Load()
@@ -723,6 +784,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	stats.References = refs.Load()
 	stats.Imports = imports.Load()
 	stats.FilesChangedDuringIndex = r.changedDuringIndex.Load()
+	stats.FilesFromCache = r.cached.fromCache()
 
 	// Reconcile once, after wg.Wait, so every counter is final and no worker
 	// can still be mutating one. Arithmetic over settled values: no lock, no
@@ -833,6 +895,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 			ParseStatus: string(parse.StatusOK),
 			DetectedBy:  d.DetectedBy,
 		},
+		Marked: d.Generated || d.Vendored,
 	}
 
 	// Discovery already decided to skip (binary, oversized, symlink). The file
@@ -849,6 +912,9 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		}
 		if d.SkipReason == fs.SkipDataDump {
 			facts.File.ParseError = dataDumpError()
+		}
+		if d.SkipReason == fs.SkipLFSPointer {
+			facts.File.ParseError = lfsPointerError()
 		}
 		// A manifest the walk refused is the case the infra report must not
 		// swallow: it reads as "no manifests here" and it is not. Recorded as
@@ -867,6 +933,10 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	// The walker has already decided the language, from the file's content
 	// where the extension alone could not say. Asking the registry by path
 	// here would throw that away and read every `.m` as MATLAB again.
+	limit := r.walker.MaxFileSize()
+	if d.Oversized {
+		limit = r.walker.ScanLimit()
+	}
 	p := r.parsers.ForLanguage(d.Language)
 	if p == nil {
 		facts.File.ParseStatus = string(parse.StatusSkipped)
@@ -883,8 +953,9 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		// configuration key out of the index, which is what `graphlume infra`
 		// meant when it printed NOT INDEXED on every run.
 		if d.HashDeferred || analyze.Wants(d.Path) || infra.Candidate(d.Path) {
-			if src, ok, err := r.readSource(&facts, d.Path); err == nil && ok {
+			if src, ok, err := r.readSource(&facts, d.Path, limit); err == nil && ok {
 				r.adoptReadHash(&facts, src)
+				src, _ = decodeText(src)
 				if analyze.Wants(d.Path) || infra.Candidate(d.Path) {
 					facts.Content = src
 					if analyze.Wants(d.Path) {
@@ -908,7 +979,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	}
 	defer r.budget.release(weight)
 
-	src, ok, err := r.readSource(&facts, d.Path)
+	src, ok, err := r.readSource(&facts, d.Path, limit)
 	if err != nil {
 		facts.File.ParseStatus = string(parse.StatusFailed)
 		facts.File.ParseError = "read: " + err.Error()
@@ -918,7 +989,14 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		return facts, outcomeSkipped
 	}
 	r.adoptReadHash(&facts, src)
+	src, offsets := decodeText(src)
 	facts.Content = src
+	if d.Oversized {
+		// Read, hashed and searchable, but not parsed: see markOversized.
+		markOversized(&facts, src, r.walker.MaxFileSize())
+		offsets.Remap(&parse.Result{Symbols: facts.Symbols})
+		return facts, outcomeSkipped
+	}
 
 	res, err := p.Parse(ctx, d.Path, src)
 	if err != nil {
@@ -950,6 +1028,14 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	if infra.Candidate(d.Path) {
 		facts.Infra, facts.HasInfra = infra.Parse(d.Path, src)
 	}
+	// Positions go back to the file's own bytes last: the analysis above
+	// read the decoded text and the symbols in its coordinates. The
+	// analysis's own definitions (endpoints, tables, keys) are remapped with
+	// them so both name the same columns; its other facts (calls, accesses,
+	// the generated header) carry lines only, which decoding keeps.
+	offsets.Remap(res)
+	offsets.Remap(&parse.Result{Symbols: facts.Analysis.Symbols})
+	applyCapture(r.walker, &facts)
 
 	if res.Status == parse.StatusFailed {
 		return facts, outcomeFailed
@@ -994,4 +1080,31 @@ func admissionWeight(size int64) int64 {
 func dataDumpError() string {
 	return model.FormatParseError(model.ParseReasonDataDump,
 		"data, not code (rows or an export); index.include_data_dumps: true in .graphlume.yml indexes it")
+}
+
+// lfsPointerError is the parse error a skipped Git LFS pointer is recorded
+// with, on the full and the incremental path alike.
+func lfsPointerError() string {
+	return model.FormatParseError(model.ParseReasonLFSPointer,
+		"Git LFS pointer, the real content is not in this checkout (run git lfs pull to fetch it)")
+}
+
+// applyCapture drops the families of rows index.capture leaves out, from a
+// file's facts, on the full and the incremental path alike. Dropping at this
+// one point means no later stage has to know a family exists.
+func applyCapture(w *fs.Walker, facts *FileFacts) {
+	if !w.Captures(config.CaptureFields) {
+		kept := facts.Symbols[:0:0]
+		for _, s := range facts.Symbols {
+			if s.Kind != model.KindField {
+				kept = append(kept, s)
+			}
+		}
+		facts.Symbols = kept
+	}
+	if !w.Captures(config.CaptureIO) {
+		facts.Analysis.Accesses = nil
+		facts.Analysis.EventBindings = nil
+		facts.Calls = nil
+	}
 }

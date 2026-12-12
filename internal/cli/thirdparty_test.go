@@ -13,6 +13,7 @@ import (
 )
 
 func TestRenderThirdPartyIsDeterministicAndSorted(t *testing.T) {
+	parallelTest(t)
 	mods := []moduleInfo{
 		{Path: "github.com/spf13/cobra", Version: "v1.8.0"},
 		{Path: "github.com/odvcencio/gotreesitter", Version: "v0.1.0"},
@@ -82,6 +83,7 @@ func TestLicensesHonourTheUsersToolchainChoice(t *testing.T) {
 // Outside a Go module the inventory cannot be built, and the error says
 // what to run instead rather than relaying go list's.
 func TestLicensesOutsideAGoModuleNamesTheAlternative(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -98,6 +100,7 @@ func TestLicensesOutsideAGoModuleNamesTheAlternative(t *testing.T) {
 // one with its upstream repository, commit, licence and asset digest, so
 // adding a pin without saying whose weights it is fails the build.
 func TestThirdPartyAndNoticeNameEveryPinnedModel(t *testing.T) {
+	parallelTest(t)
 	rendered := renderThirdParty(nil)
 	committed, err := os.ReadFile(filepath.Join("..", "..", "THIRD_PARTY.md"))
 	if err != nil {
@@ -146,6 +149,7 @@ func TestThirdPartyAndNoticeNameEveryPinnedModel(t *testing.T) {
 // NOTICE — must say exactly that, with the upstream URL and commit, and must
 // carry no copyright line: one would be invented.
 func TestModelNoticeHasNoInventedCopyright(t *testing.T) {
+	parallelTest(t)
 	read := func(name string) string {
 		b, err := os.ReadFile(filepath.Join("..", "..", name)) // #nosec G304 -- fixed repository file
 		if err != nil {
@@ -241,14 +245,14 @@ func TestShippedModulesComeFromTheBuildNotTheGraph(t *testing.T) {
 	if a := got["example.com/a"]; targetsCell(a) != "all" || a.Indirect || a.CgoOnly {
 		t.Errorf("example.com/a = %+v (targets %q), want linked everywhere, direct", a, targetsCell(a))
 	}
-	if b := got["example.com/b"]; targetsCell(b) != "windows/amd64, windows/arm64" || !b.Indirect {
+	if b := got["example.com/b"]; targetsCell(b) != "windows/386, windows/amd64, windows/arm64" || !b.Indirect {
 		t.Errorf("example.com/b = %+v (targets %q), want the windows targets only, indirect", b, targetsCell(b))
 	}
 	if ts := got["example.com/ts"]; !ts.CgoOnly {
 		t.Errorf("example.com/ts = %+v, want cgo-only", ts)
 	}
 	doc := renderThirdParty(mods)
-	if !strings.Contains(doc, "| `example.com/b` | v2.0.0 | no | unknown | windows/amd64, windows/arm64 |") {
+	if !strings.Contains(doc, "| `example.com/b` | v2.0.0 | no | unknown | windows/386, windows/amd64, windows/arm64 |") {
 		t.Errorf("windows-only row missing:\n%s", doc)
 	}
 	cgo := doc[strings.Index(doc, "## Linked only into the cgo builds"):]
@@ -263,8 +267,9 @@ func TestShippedModulesComeFromTheBuildNotTheGraph(t *testing.T) {
 // releaseTargets must be the builds build-release.yml runs, or the inventory
 // describes binaries nobody ships.
 func TestReleaseTargetsMatchTheWorkflow(t *testing.T) {
+	parallelTest(t)
 	wf := repoFile(t, buildWorkflow)
-	re := regexp.MustCompile(`CGO_ENABLED=([01]) GOOS=([a-z0-9]+) GOARCH=([a-z0-9]+) go build( -tags cgo_parser)?`)
+	re := regexp.MustCompile(`CGO_ENABLED=([01]) GOOS=([a-z0-9]+) GOARCH=([a-z0-9]+)(?: GOARM=[0-9]+)? go build( -tags cgo_parser)?`)
 	var inWorkflow []string
 	for _, m := range re.FindAllStringSubmatch(wf, -1) {
 		inWorkflow = append(inWorkflow, releaseTarget{GOOS: m[2], GOARCH: m[3], Cgo: m[1] == "1"}.String())

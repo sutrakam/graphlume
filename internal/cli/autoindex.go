@@ -17,6 +17,9 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -97,6 +100,9 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			if err := refuseLinkedIndexDir(logDir); err != nil {
 				return err
 			}
+			if err := refuseTrackedIndexDir(root); err != nil {
+				return err
+			}
 			if err := os.MkdirAll(logDir, 0o750); err != nil {
 				return err
 			}
@@ -114,13 +120,15 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				autoIndexRegistered(procreg.Entry{Command: "auto-index", Project: root})
 			}
 			defer registerProcess(g, "auto-index", "", "")()
+			// A git hook's background pass gives way to the user's work.
+			lowerPriority()
 
-			// noFollow is 0 on Windows, so the Lstat is what keeps a linked
+			// safefile.NoFollow is 0 on Windows, so the Lstat is what keeps a linked
 			// log from being followed there; an unusable log only means the
 			// run goes unlogged.
 			var logFile *os.File
 			if fi, lerr := os.Lstat(logPath); lerr != nil || fi.Mode().IsRegular() {
-				if f, err := os.OpenFile(filepath.Clean(logPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY|noFollow, 0o600); err == nil {
+				if f, err := os.OpenFile(filepath.Clean(logPath), os.O_CREATE|os.O_APPEND|os.O_WRONLY|safefile.NoFollow, 0o600); err == nil {
 					logFile = f
 				}
 			}
@@ -172,46 +180,65 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				if baseCtx == nil {
 					baseCtx = context.Background()
 				}
-				hadRun := hasCommittedIndexRun(baseCtx, autoG)
-				// Only an update has a backstop: a first build of a large
-				// repository can need longer than any cap, and cutting it off
-				// would fail it on every trigger and never produce an index.
-				// The update's real bound is its budget (autoIndexBudget),
-				// which yields between steps and keeps what was done.
-				var (
-					passCtx context.Context
-					cancel  context.CancelFunc
-				)
-				if hadRun {
-					passCtx, cancel = context.WithTimeout(baseCtx, autoIndexPassTimeout)
-				} else {
-					passCtx, cancel = context.WithCancel(baseCtx)
+				// A checkout with no index yet (the post-checkout hook of
+				// `git worktree add`, a fresh clone) starts from the shared
+				// store's committed index of HEAD or its nearest ancestor, so
+				// the pass below is an incremental update, not a cold build.
+				if from := seedFromSharedStore(baseCtx, autoG); from != "" {
+					logMsg("started from the shared store's index of commit %s; updating it to the work tree", shortSHA(from))
 				}
-				defer cancel()
-				// This process holds reindex.lock for the whole pass.
-				passCtx = withIndexLockHeld(passCtx)
-				// A rebuild, if one is allowed, is not cut off by the pass cap.
-				autoG.bulkCtx = withIndexLockHeld(baseCtx)
-
-				idxCmd := newIndexCmd(autoG)
-				idxCmd.SetContext(passCtx)
-				idxCmd.SetOut(logWriter(logFile))
-				idxCmd.SetErr(logWriter(logFile))
-				var failure error
-				if err := idxCmd.RunE(idxCmd, nil); err != nil {
-					failure = fmt.Errorf("index: %w", err)
-				} else if !hadRun {
-					// Initial full build: run resolve once (heuristic + built-in
-					// go/types; external SCIP compilers are left to explicit
-					// `resolve` / `enrich` so git hooks never spawn multi-minute
-					// Node/JVM/Rust subprocesses).
-					resCmd := newResolveCmd(autoG)
-					resCmd.SetContext(passCtx)
-					resCmd.SetOut(logWriter(logFile))
-					resCmd.SetErr(logWriter(logFile))
-					if err := resCmd.RunE(resCmd, nil); err != nil {
-						failure = fmt.Errorf("resolve: %w", err)
+				build := func() error {
+					hadRun := hasCommittedIndexRun(baseCtx, autoG)
+					// Only an update has a backstop: a first build of a large
+					// repository can need longer than any cap, and cutting it off
+					// would fail it on every trigger and never produce an index.
+					// The update's real bound is its budget (autoIndexBudget),
+					// which yields between steps and keeps what was done.
+					var (
+						passCtx context.Context
+						cancel  context.CancelFunc
+					)
+					if hadRun {
+						passCtx, cancel = context.WithTimeout(baseCtx, autoIndexPassTimeout)
+					} else {
+						passCtx, cancel = context.WithCancel(baseCtx)
 					}
+					defer cancel()
+					// This process holds reindex.lock for the whole pass.
+					passCtx = withIndexLockHeld(passCtx)
+					// A rebuild, if one is allowed, is not cut off by the pass cap.
+					autoG.bulkCtx = withIndexLockHeld(baseCtx)
+
+					idxCmd := newIndexCmd(autoG)
+					idxCmd.SetContext(passCtx)
+					idxCmd.SetOut(logWriter(logFile))
+					idxCmd.SetErr(logWriter(logFile))
+					if err := idxCmd.RunE(idxCmd, nil); err != nil {
+						return fmt.Errorf("index: %w", err)
+					}
+					if !hadRun {
+						// Initial full build: run resolve once (heuristic + built-in
+						// go/types; external SCIP compilers are left to explicit
+						// `resolve` / `enrich` so git hooks never spawn multi-minute
+						// Node/JVM/Rust subprocesses).
+						resCmd := newResolveCmd(autoG)
+						resCmd.SetContext(passCtx)
+						resCmd.SetOut(logWriter(logFile))
+						resCmd.SetErr(logWriter(logFile))
+						if err := resCmd.RunE(resCmd, nil); err != nil {
+							return fmt.Errorf("resolve: %w", err)
+						}
+					}
+					return nil
+				}
+				failure := build()
+				// A damaged index is set aside and built again, once a day at
+				// most (see selfHealIndex).
+				if failure != nil && selfHealIndex(baseCtx, autoG, autoG.DBPath(), failure, time.Now(), logMsg) != "" {
+					if from := seedFromSharedStore(baseCtx, autoG); from != "" {
+						logMsg("started from the shared store's index of commit %s; updating it to the work tree", shortSHA(from))
+					}
+					failure = build()
 				}
 				took := time.Since(start)
 				switch left := remaining.Load(); {
@@ -222,6 +249,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 				default:
 					logMsg("auto-index completed successfully in %v", took)
 					_ = writeRefreshStamp(metaDir, start)
+					store.ClearRebuilding(metaDir)
 				}
 				_ = autorun.WriteOutcome(metaDir, start, took, failure, remaining.Load())
 				return failure == nil && remaining.Load() > 0
@@ -237,7 +265,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 			if err != nil {
 				if errors.Is(err, fs.ErrLocked) {
 					logMsg("every background slot is busy for %v; set reindex.pending and left it for the next pass", autoIndexSlotWait)
-					_ = os.WriteFile(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
+					_ = safefile.WriteNoFollow(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
 					return nil
 				}
 				return err
@@ -249,7 +277,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					if errors.Is(err, fs.ErrLocked) {
 						// Another indexer holds the lock. Set pending flag so it folds our trigger.
 						logMsg("another indexer holds lock; set reindex.pending and folded")
-						_ = os.WriteFile(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
+						_ = safefile.WriteNoFollow(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
 						return nil
 					}
 					logMsg("failed to acquire lock: %v", err)
@@ -280,7 +308,7 @@ func newAutoIndexCmd(g *Global) *cobra.Command {
 					slices++
 					if slices >= maxAutoIndexSlices {
 						logMsg("reached %d slices with changed files left; the next trigger continues", maxAutoIndexSlices)
-						_ = os.WriteFile(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
+						_ = safefile.WriteNoFollow(pendingPath, []byte(fmt.Sprintf("%d\n", time.Now().Unix())), 0o600)
 						return nil
 					}
 					// The lock was free for this moment so that a writer that
@@ -324,4 +352,25 @@ func logWriter(f *os.File) io.Writer {
 		return io.Discard
 	}
 	return f
+}
+
+// seedFromSharedStore copies the shared store's committed index of HEAD, or
+// of its nearest ancestor, to the checkout's index path when the checkout has
+// no index, and returns the commit it came from. It returns "" when there is
+// an index already, the store is off or refused, or it has no index to give.
+func seedFromSharedStore(ctx context.Context, g *Global) string {
+	if _, err := os.Lstat(g.DBPath()); !os.IsNotExist(err) {
+		return ""
+	}
+	s := sharedStoreFor(g)
+	if s == nil {
+		return ""
+	}
+	root := g.Config().RepoRoot
+	head, ok := sharedstore.Head(ctx, root)
+	if !ok {
+		return ""
+	}
+	from, _ := s.Seed(root, head)
+	return from
 }

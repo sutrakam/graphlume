@@ -59,6 +59,7 @@ func encodeSummary(t *testing.T, s impactDiffSummary) []byte {
 // under 120 KB (30k tokens at four bytes a token), riskiest first, and the
 // answer says it was cut and where the next page starts.
 func TestImpactSummaryStaysUnderItsByteBudgetRiskiestFirst(t *testing.T) {
+	parallelTest(t)
 	rep := syntheticDiff(1000, 20, func(int) int { return 1 })
 	s := summariseDiff(rep, impactSummaryArgs{})
 	out := encodeSummary(t, s)
@@ -94,6 +95,7 @@ func TestImpactSummaryStaysUnderItsByteBudgetRiskiestFirst(t *testing.T) {
 // unreached, not listed; a file whose every change reaches nothing is still
 // named, with its count.
 func TestImpactSummaryCountsUnreachedSeedsInsteadOfListingThem(t *testing.T) {
+	parallelTest(t)
 	rep := syntheticDiff(6, 3, func(i int) int {
 		if i == 0 || i == 3 {
 			return 2
@@ -121,6 +123,7 @@ func TestImpactSummaryCountsUnreachedSeedsInsteadOfListingThem(t *testing.T) {
 // (c) A file's path is printed once: indexed_path only when it differs, and
 // a seed's name without the path its fqn starts with.
 func TestImpactSummaryPrintsEachPathOnce(t *testing.T) {
+	parallelTest(t)
 	rep := syntheticDiff(40, 4, func(int) int { return 1 })
 	renamed := rep.Seeds[1].FilePath
 	for i := range rep.Seeds {
@@ -146,6 +149,7 @@ func TestImpactSummaryPrintsEachPathOnce(t *testing.T) {
 // (d) Decoding the summary gives back the shown seeds as the report has
 // them, in rank order, with the counts.
 func TestImpactSummaryDecodesToTheSameSeeds(t *testing.T) {
+	parallelTest(t)
 	rep := syntheticDiff(300, 7, func(i int) int { return i % 3 })
 	s := summariseDiff(rep, impactSummaryArgs{})
 	got, info, err := impact.DecodeDiffJSON(encodeSummary(t, s))
@@ -184,6 +188,7 @@ func TestImpactSummaryDecodesToTheSameSeeds(t *testing.T) {
 
 // (e) report pr reads the summary and the --detail form to the same comment.
 func TestReportPRReadsTheSummaryAsItReadsTheDetail(t *testing.T) {
+	parallelTest(t)
 	r := impactFixture(t)
 	dir := t.TempDir()
 	files := map[string][]string{
@@ -216,6 +221,7 @@ func TestReportPRReadsTheSummaryAsItReadsTheDetail(t *testing.T) {
 
 // (f) The keys impact-summary/2 prints, pinned.
 func TestImpactSummaryKeysArePinned(t *testing.T) {
+	parallelTest(t)
 	rep := syntheticDiff(4, 2, func(i int) int { return i % 2 })
 	rep.Seeds[1].Exported, rep.Seeds[1].Report.Truncated = false, true
 	rep.Seeds[1].FQN = "pkg.Other"
@@ -234,7 +240,7 @@ func TestImpactSummaryKeysArePinned(t *testing.T) {
 		return strings.Join(k, " ")
 	}
 	const wantTop = "base_rev changed_files completeness detail_hint files format head_rev impacted impacted_total impacted_truncated " +
-		"revision_matches_range risk seeds_found seeds_limit seeds_next_offset seeds_offset seeds_shown seeds_total seeds_truncated " +
+		"revision_matches_range risk schema_version seeds_found seeds_limit seeds_next_offset seeds_offset seeds_shown seeds_total seeds_truncated " +
 		"seeds_unreached truncated unknown"
 	if got := keys(doc); got != wantTop {
 		t.Errorf("top-level keys:\n got %s\nwant %s", got, wantTop)
@@ -275,6 +281,7 @@ func TestImpactSummaryKeysArePinned(t *testing.T) {
 // report pr reads impact JSON through impact.DecodeDiffJSON, which refuses a
 // format it does not know rather than read it as an empty report.
 func TestReportPRRefusesAnImpactFormatItDoesNotKnow(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	im := writeJSONFixture(t, t.TempDir(), "impact.json",
 		`{"format":"impact-summary/9","base_rev":"a","head_rev":"b","files":[],"impacted":[],"risk":{"level":"low","score":0}}`)

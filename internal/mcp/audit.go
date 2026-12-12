@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +70,24 @@ type AuditEvent struct {
 	// token is never recorded and neither is its hash, because a log holding
 	// either would be a second place to take a credential from.
 	TokenName string `json:"token_name,omitempty"`
+	// Repo is the repository this server answers for, so a log shared by
+	// several servers says which one was asked: the id it is served under
+	// (serve --all: the /r/<id> and `project` value), else the base name of
+	// its root. The path is not recorded: it names the user's directories.
+	Repo string `json:"repo,omitempty"`
+	// RoutedTo is the served repository that answered, when the call named
+	// another one with `project`. That repository records the call too, as
+	// an in-process call; this line is the one with the caller's session,
+	// token and network facts.
+	RoutedTo string `json:"routed_to,omitempty"`
+	// RemoteAddr is the peer address of an HTTP call, host only, as the HTTP
+	// guard saw it. UserAgent is the User-Agent header, cut and made printable.
+	// Both are the caller's network facts, not an identity.
+	RemoteAddr string `json:"remote_addr,omitempty"`
+	UserAgent  string `json:"user_agent,omitempty"`
+	// Subject is the signed-in person behind the call. Nothing sets it until
+	// single sign-on exists; the field is reserved so logs keep one shape.
+	Subject string `json:"subject,omitempty"`
 	// Tool is the tool called, when GraphLume declares it (auditvocab.go).
 	// Any other name is written as auditUnknownTool and ToolHash, 8 hex
 	// digits of its salted SHA-256: a client chooses the name, and a name can
@@ -122,6 +141,14 @@ type AuditEvent struct {
 	// has replaced it with its salted hash in Session. Unexported, so never
 	// marshalled: the value is the client's and may name a CI job or a person.
 	sessionHeader string
+}
+
+// WithArguments returns the event carrying a call's arguments as sent, so
+// Record can keep their shape and hash and nothing else. For a front end that
+// records its own calls (the portal hub); the server records the rest.
+func (e AuditEvent) WithArguments(args json.RawMessage) AuditEvent {
+	e.rawArgs = args
+	return e
 }
 
 // AuditArg is one top-level argument of a call, without its value.
@@ -180,8 +207,11 @@ const auditSaltFile = "audit.salt"
 
 // LoadOrCreateAuditSalt returns the 32-byte salt kept in dir/audit.salt,
 // creating it (mode 0600, in a 0700 directory) the first time. Two servers
-// starting at once agree on one salt: the file is created exclusively, and the
-// loser reads the winner's.
+// starting at once agree on one salt: the salt is written to a private
+// temporary file and published by a hard link, which fails if the name
+// exists, so the loser reads the winner's and no reader ever sees a half
+// written salt from this code. A short file (an older writer still filling it,
+// or damage) is waited on for a bounded time rather than failed at once.
 //
 // The salt is the user's, not the repository's: it sits in the user's
 // configuration directory, never in a checkout that may be shared or
@@ -191,33 +221,91 @@ func LoadOrCreateAuditSalt(dir string) ([]byte, error) {
 		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
 	p := filepath.Join(dir, auditSaltFile)
-	for attempt := 0; attempt < 3; attempt++ {
-		if salt, err := readAuditSalt(p); err == nil {
+	deadline := time.Now().Add(auditSaltWait)
+	for {
+		salt, err := readAuditSalt(p)
+		if err == nil {
 			return salt, nil
-		} else if !errors.Is(err, os.ErrNotExist) {
+		}
+		if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
-		salt := make([]byte, 32)
-		if _, err := rand.Read(salt); err != nil {
-			return nil, err
+		if !errors.Is(err, errSaltShort) {
+			created, cerr := createAuditSalt(dir, p)
+			if cerr != nil {
+				return nil, cerr
+			}
+			if created != nil {
+				return created, nil
+			}
+			continue // another process published first; read theirs
 		}
-		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // G304: a fixed name in the user's config directory
-		if errors.Is(err, os.ErrExist) {
-			continue // another process created it first; read theirs
+		if time.Now().After(deadline) {
+			return nil, errors.New("the audit salt file stays incomplete; is another process rewriting it?")
 		}
-		if err != nil {
-			return nil, fmt.Errorf("create the audit salt: %w", err)
-		}
-		_, werr := f.Write(salt)
-		serr := f.Sync()
-		cerr := f.Close()
-		if err := errors.Join(werr, serr, cerr); err != nil {
-			_ = os.Remove(p)
-			return nil, fmt.Errorf("write the audit salt: %w", err)
-		}
-		return salt, nil
+		time.Sleep(10 * time.Millisecond)
 	}
-	return nil, errors.New("the audit salt file keeps changing; is another process rewriting it?")
+}
+
+// auditSaltWait bounds how long a short salt file is waited on.
+const auditSaltWait = 2 * time.Second
+
+// errSaltShort marks a salt file that exists but is not yet 32 bytes.
+var errSaltShort = errors.New("audit salt incomplete")
+
+// createAuditSalt writes a fresh salt to a temporary file in dir and links it
+// to p. It returns nil, nil when p already exists.
+func createAuditSalt(dir, p string) ([]byte, error) {
+	salt := make([]byte, 32)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp(dir, auditSaltFile+".*.tmp")
+	if err != nil {
+		return nil, fmt.Errorf("create the audit salt: %w", err)
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	_, werr := f.Write(salt)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr, os.Chmod(tmp, 0o600)); err != nil {
+		return nil, fmt.Errorf("write the audit salt: %w", err)
+	}
+	if err := linkAuditSalt(tmp, p); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, nil
+		}
+		// A filesystem without hard links (some FUSE, SMB and exFAT
+		// mounts) refuses the link with ENOTSUP or EPERM. Publish by an
+		// exclusive create instead: a reader may then see the file short
+		// for a moment, which readAuditSalt waits out (errSaltShort).
+		return publishAuditSaltExcl(p, salt, err)
+	}
+	return salt, nil
+}
+
+// linkAuditSalt is os.Link; a test replaces it to stand for a filesystem
+// without hard links.
+var linkAuditSalt = os.Link
+
+// publishAuditSaltExcl writes salt to p with O_EXCL, the publication used
+// where hard links are not supported. linkErr is why the link was refused.
+func publishAuditSaltExcl(p string, salt []byte, linkErr error) ([]byte, error) {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a fixed name in the user's config directory
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("publish the audit salt: %w", errors.Join(linkErr, err))
+	}
+	_, werr := f.Write(salt)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		return nil, fmt.Errorf("write the audit salt: %w", err)
+	}
+	return salt, nil
 }
 
 // readAuditSalt reads a salt file, refusing one that is not a regular file of
@@ -237,7 +325,7 @@ func readAuditSalt(p string) ([]byte, error) {
 	if len(b) < 32 {
 		// Being written by the process that created it, or damaged. Either
 		// way not a salt yet; the caller retries.
-		return nil, fmt.Errorf("%s holds %d bytes, want 32: %w", p, len(b), os.ErrNotExist)
+		return nil, fmt.Errorf("%s holds %d bytes, want 32: %w: %w", p, len(b), errSaltShort, os.ErrNotExist)
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
 		_ = os.Chmod(p, 0o600)
@@ -346,6 +434,43 @@ func jsonType(v []byte) string {
 	return "invalid"
 }
 
+// ConfigChangeEvent is the record of a running server taking in a changed
+// piece of its configuration (a tokens file, a policy, the edit permission).
+// It carries the SHA-256 of the old and the new content, never the content: a
+// tokens file holds credentials' hashes and a policy names paths, and neither
+// belongs in a second file.
+type ConfigChangeEvent struct {
+	Time string `json:"time"`
+	// Event is always ConfigChangeKind; it tells the line from a tool call.
+	Event string `json:"event"`
+	// What names the configuration: "tokens_file", "policy" or "allow_edits".
+	What string `json:"what"`
+	// OldSHA256 is empty when there was nothing before.
+	OldSHA256 string `json:"old_sha256,omitempty"`
+	NewSHA256 string `json:"new_sha256"`
+}
+
+// ConfigChangeKind is the Event value of a configuration change line.
+const ConfigChangeKind = "config_change"
+
+// RecordConfigChange writes one config_change line. Like Record it drops a
+// write failure. Summaries skip the line: it has no tool or outcome.
+func (a *AuditLog) RecordConfigChange(what, oldSHA, newSHA string) {
+	if a == nil || a.w == nil {
+		return
+	}
+	line, err := json.Marshal(ConfigChangeEvent{
+		Time: time.Now().UTC().Format(time.RFC3339), Event: ConfigChangeKind,
+		What: what, OldSHA256: oldSHA, NewSHA256: newSHA,
+	})
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, _ = a.w.Write(append(line, '\n'))
+}
+
 // Record writes one event. A write failure is dropped: refusing to answer an
 // agent because a log disk is full would turn an observability feature into an
 // outage, and the caller has no better place to report it.
@@ -386,6 +511,19 @@ func (a *AuditLog) Record(ev AuditEvent) {
 	_, _ = a.w.Write(append(line, '\n'))
 }
 
+// repoName is the repository this server answers for, in audit lines and
+// metrics: the id it is served under, else the base name of its root, else
+// empty.
+func (s *Server) repoName() string {
+	if s.deps.RepoID != "" {
+		return s.deps.RepoID
+	}
+	if s.deps.Config.RepoRoot == "" {
+		return ""
+	}
+	return filepath.Base(s.deps.Config.RepoRoot)
+}
+
 // auditEvent builds the record of one measured call. The measuring is done
 // once, in usageMiddleware, and shared with the session counters.
 func (s *Server) auditEvent(call *sdk.CallToolRequest, m callMeasure, scratch *callScratch) AuditEvent {
@@ -403,6 +541,8 @@ func (s *Server) auditEvent(call *sdk.CallToolRequest, m callMeasure, scratch *c
 	if scratch != nil {
 		ev.CitedFiles, ev.CitedFileBytes = scratch.citedFiles, scratch.citedFileBytes
 	}
+	ev.Repo = s.repoName()
+	ev.RemoteAddr, ev.UserAgent = remoteFacts(call)
 	id := s.identify(call)
 	ev.Session, ev.Client, ev.Trace, ev.sessionHeader = id.session, id.client, id.trace, id.header
 	ev.rawArgs = call.Params.Arguments
@@ -474,4 +614,38 @@ func (s *Server) tokenNameOf(call *sdk.CallToolRequest) string {
 		return call.Extra.TokenInfo.UserID
 	}
 	return ""
+}
+
+// auditRemoteAddrKey is the TokenInfo.Extra key under which the HTTP guard
+// passes the peer address of the request.
+const auditRemoteAddrKey = "remote_addr"
+
+// auditUserAgentBytes bounds the recorded User-Agent.
+const auditUserAgentBytes = 128
+
+// remoteFacts reads the peer address and User-Agent of an HTTP call. Both are
+// empty for a call that did not arrive over HTTP.
+func remoteFacts(call *sdk.CallToolRequest) (addr, agent string) {
+	if call == nil || call.Extra == nil {
+		return "", ""
+	}
+	if ti := call.Extra.TokenInfo; ti != nil {
+		if v, ok := ti.Extra[auditRemoteAddrKey].(string); ok {
+			addr = clip(printable(v), 64)
+		}
+	}
+	if call.Extra.Header != nil {
+		agent = clip(printable(call.Extra.Header.Get("User-Agent")), auditUserAgentBytes)
+	}
+	return addr, agent
+}
+
+// printable drops control characters, so a header cannot forge a log line.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
 }

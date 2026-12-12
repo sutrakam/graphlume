@@ -421,6 +421,7 @@ func TestAllHooksStatus(t *testing.T) {
 // The managed block is POSIX sh. A shebang is judged by its interpreter's
 // name: fish, pwsh, csh and tcsh contain "sh" and run none of it.
 func TestShebangsAreJudgedByTheInterpreter(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]bool{
 		"":                          true, // git runs it through sh
 		"#!/bin/sh":                 true,
@@ -446,6 +447,7 @@ func TestShebangsAreJudgedByTheInterpreter(t *testing.T) {
 // absolute path, so a git client with a minimal PATH still finds it; a hook
 // directory in the work tree is committed and shared, and gets the bare name.
 func TestHookBinaryIsAbsoluteUnlessTheHooksAreCommitted(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
 		t.Skipf("git init: %v %s", err, out)
@@ -539,7 +541,24 @@ func TestDoctorHookHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks = gitHooksDoctorChecks(root)
-	if len(checks) == 0 || checks[0].Status != "warn" || !strings.Contains(checks[0].Detail, "hook binary is v0.0.1, this is ") {
-		t.Fatalf("version mismatch checks = %+v, want warn with 'hook binary is v0.0.1, this is ...'", checks)
+	if len(checks) == 0 || checks[0].Status != "warn" || !strings.Contains(checks[0].Detail, "hook runs a different binary: "+fakeBin) {
+		t.Fatalf("different binary checks = %+v, want warn with 'hook runs a different binary: %s'", checks, fakeBin)
+	}
+}
+
+// A hook runner the team owns (husky, lefthook) gets a line to paste: the
+// absolute path when known, with a `command -v graphlume` fallback so a
+// machine whose binary lives elsewhere, or has none, still works.
+func TestWorkTreeHookSnippetHasFallback(t *testing.T) {
+	t.Parallel()
+	got := workTreeHookSnippet("/opt/tools/it's/graphlume")
+	for _, want := range []string{`'/opt/tools/it'\''s/graphlume'`, "command -v graphlume", "auto-index", `git rev-parse --show-toplevel`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("snippet lacks %q:\n%s", want, got)
+		}
+	}
+	bare := workTreeHookSnippet("graphlume")
+	if !strings.Contains(bare, "command -v graphlume") || strings.Contains(bare, "[ -x") {
+		t.Errorf("without a known absolute path the snippet should only look the binary up:\n%s", bare)
 	}
 }

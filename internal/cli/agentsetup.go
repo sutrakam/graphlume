@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -292,6 +293,19 @@ func runAgentGuidance(cmd *cobra.Command, g *Global) error {
 	// Markdown file, and anything that is not the block itself becomes litter
 	// in someone's CLAUDE.md.
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s", agentGuidance)
+	// The SessionStart hook runs this with the event on standard input. After
+	// a compaction the agent has lost what it changed, so a bounded capsule
+	// follows the guidance; any other start prints the guidance alone.
+	// Only a hook run reads standard input (Claude Code sets
+	// CLAUDE_PROJECT_DIR for hooks), so a script holding a silent pipe open
+	// is never made to wait.
+	if os.Getenv("CLAUDE_PROJECT_DIR") == "" {
+		return nil
+	}
+	start := time.Now()
+	if sessionStartSource(cmd.InOrStdin(), capsuleDeadline) == "compact" {
+		_, _ = fmt.Fprint(cmd.OutOrStdout(), compactCapsule(cmd.Context(), g, capsuleDeadline-time.Since(start)))
+	}
 	return nil
 }
 
@@ -519,6 +533,29 @@ func agentIndexChecks(ctx stdctx.Context, g *Global) []check {
 			c.Remedy = "set mcp.profile: standard in .graphlume.yml to add them"
 		}
 		out = append(out, c)
+		out = append(out, clientToolLimitChecks(g.Config().RepoRoot, len(tools), string(g.Config().MCPProfile))...)
+	}
+	return out
+}
+
+// clientToolLimitChecks warns for each detected client that takes fewer tools
+// than the profile exposes.
+func clientToolLimitChecks(root string, tools int, profile string) []check {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var out []check
+	for _, c := range mcpClients(home, root) {
+		if c.ToolLimit == 0 || tools <= c.ToolLimit || !clientInstalled(c) || strings.HasSuffix(c.Name, projectScopedSuffix) {
+			continue
+		}
+		out = append(out, check{
+			Name: "tool limit", Status: "warn",
+			Detail: fmt.Sprintf("profile %q exposes %d tools; %s accepts %d", profile, tools, c.Name, c.ToolLimit),
+			Impact: "the client drops tools or refuses the server, so some answers are never asked for",
+			Remedy: "set mcp.profile: standard in .graphlume.yml, or run graphlume install --profile standard",
+		})
 	}
 	return out
 }

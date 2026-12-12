@@ -64,6 +64,7 @@ func TestInitAtATerminalStartsNoDetachedChild(t *testing.T) {
 // and records that it was started, which is how TestMain fails a run whose
 // tests started one.
 func TestTestBinaryReRunAsTheEnricherExitsAtOnce(t *testing.T) {
+	parallelTest(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +98,14 @@ func TestTestBinaryReRunAsTheEnricherExitsAtOnce(t *testing.T) {
 	if len(children) != 1 || !strings.Contains(children[0], "enrich --detached") {
 		t.Errorf("the test binary run as the enricher recorded %q, want its one start", children)
 	}
+}
+
+// TestIsDetachedChildReadsItsArguments: TestMain knows the enricher and the
+// embedder starts from their arguments, and a test run from neither. It runs
+// alone because isDetachedChild names the semantic command, which the
+// parallel-test guard counts as touching the shared home.
+func TestIsDetachedChildReadsItsArguments(t *testing.T) {
+	exe := "cli.test"
 	if !isDetachedChild([]string{exe, "enrich", "--detached"}) || isDetachedChild([]string{exe, "-test.run=X"}) {
 		t.Error("isDetachedChild misreads its arguments")
 	}

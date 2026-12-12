@@ -434,7 +434,7 @@ discovery_mode=agent_expansion.`,
 			ctx := cmd.Context()
 			query := strings.TrimSpace(args[0])
 			if query == "" {
-				return errors.New("query must not be empty")
+				return fmt.Errorf("%w: query must not be empty", errInvalidArgument)
 			}
 
 			s, err := openQuery(ctx, g)
@@ -1043,6 +1043,7 @@ Example:
 				Budget:   budget,
 				Semantic: g.packSemantic(s.reg, experimentalSemantic),
 				Expand:   expand,
+				Observed: observedHotness(ctx, g, s),
 			})
 			if err != nil {
 				return err

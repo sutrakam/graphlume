@@ -3,9 +3,11 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	"github.com/satyendrakumarsingh/graphlume/internal/search"
+	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
 )
 
 // semanticOffNote is what a caller that asked for meaning is told when the
@@ -43,8 +45,8 @@ const searchFanIn = search.MaxPerSignal
 // A result found only by meaning is tagged discovery_mode=semantic_seed and
 // carries no confidence: similarity is a lead, not a relationship.
 func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode, query, match string,
-	limit int, rewritten, expand []string) (*Response, error) {
-	fan := limit + 1
+	limit int, rewritten, expand []string, win searchWindow) (*Response, error) {
+	fan := win.fetch(limit)
 	if mode == searchHybrid {
 		fan = max(fan, searchFanIn)
 	}
@@ -80,10 +82,9 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 				DiscoveryMode: devctx.DiscoveryModeSemanticSeed,
 			})
 		}
-		more := len(resp.Items) > limit
-		if more {
-			resp.Items = resp.Items[:limit]
-		}
+		var more bool
+		resp.Items, more = pageWindow(filterWindow(ctx, s, runID, win, resp.Items, func(it Item) string { return it.Path }),
+			win.offset, limit)
 		resp.Summary = fmt.Sprintf("%d symbol(s) near %q by meaning.", len(resp.Items), query)
 		if more {
 			resp.Summary = fmt.Sprintf("The %d symbol(s) nearest %q by meaning; more are near.", len(resp.Items), query)
@@ -120,10 +121,8 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 	}
 	files := fileLists{query: query, semantic: true, lexical: matches, meaning: meaning, expansion: exp,
 		near: s.workingDiff(ctx, runID).files}.fuse()
-	more := len(files) > limit
-	if more {
-		files = files[:limit]
-	}
+	files, more := pageWindow(filterWindow(ctx, s, runID, win, files, func(f ExpandedFile) string { return f.Path }),
+		win.offset, limit)
 	for _, f := range files {
 		resp.Items = append(resp.Items, f.item())
 	}
@@ -138,4 +137,45 @@ func (s *Server) searchByMeaning(ctx context.Context, runID int64, status, mode,
 		resp.Notes = append(resp.Notes, "No file matches this query by text or by meaning. Try a shorter term.")
 	}
 	return resp, nil
+}
+
+// pendingEmbeddingJob returns the embedding job's progress when it is
+// unfinished and for revision runID.
+func (s *Server) pendingEmbeddingJob(runID int64) (semantic.JobProgress, bool) {
+	if s.deps.MetaDir == "" {
+		return semantic.JobProgress{}, false
+	}
+	p, ok := semantic.ReadJob(filepath.Join(s.deps.MetaDir, semantic.JobFile))
+	if !ok || p.Finished() || p.RunID != runID {
+		return semantic.JobProgress{}, false
+	}
+	return p, true
+}
+
+// embeddingJobNote is the note a search answered by meaning carries while
+// the embedding job (semantic.JobFile in the index directory) has not
+// finished: the graph was published first, and meaning reaches only the
+// symbols embedded so far. Empty when there is no job, it is done, or it is
+// of another revision than runID (see pendingEmbeddingJob). It
+// says how far the vectors are, not that a job is running: one that died
+// is finished by `graphlume semantic embed`. A search that fell back to
+// text does not carry it.
+func (s *Server) embeddingJobNote(runID int64) string {
+	p, ok := s.pendingEmbeddingJob(runID)
+	if !ok {
+		return ""
+	}
+	return embeddingProgressNote(p, "results by meaning cover only the symbols embedded so far",
+		"`graphlume semantic embed` finishes one that stopped")
+}
+
+// embeddingProgressNote is the one wording of an unfinished embedding job's
+// progress: what that means for this answer (effect), then where the job is
+// shown, then any further hint.
+func embeddingProgressNote(p semantic.JobProgress, effect, hint string) string {
+	tail := "`graphlume semantic status` shows the job"
+	if hint != "" {
+		tail += "; " + hint
+	}
+	return fmt.Sprintf("degraded: embeddings %d%% done; %s (%s).", p.Percent(), effect, tail)
 }

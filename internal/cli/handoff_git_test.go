@@ -67,6 +67,7 @@ func runHandoffJSON(t *testing.T, root string, args ...string) handoffJSON {
 // numbers, though it is stamped with HEAD. Mapping the diff's HEAD-side lines
 // onto it named the wrong definition: deleting A reported B deleted.
 func TestHandoffIndexOfUncommittedEditsIsNotAligned(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	gitRepo(t, root, map[string]string{
 		"go.mod": "module example.com/m\n\ngo 1.22\n",
@@ -120,6 +121,7 @@ func TestHandoffIndexOfUncommittedEditsIsNotAligned(t *testing.T) {
 // line puts "--- comment" in the diff body. It once overwrote the file's old
 // path, so the file was "renamed" from the comment and M.bye's edit was lost.
 func TestHandoffRemovedDashCommentKeepsTheFile(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	gitRepo(t, root, map[string]string{
 		"m.lua": "local M = {}\n\n-- Greets a user.\nfunction M.greet(name)\n  return \"hi \" .. name\nend\n\n" +

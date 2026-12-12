@@ -3,7 +3,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -39,11 +38,17 @@ var (
 
 // Global holds flags shared by every command.
 type Global struct {
+	dbOverride string // an index the registry recorded away from the default location
+	// ExitCodes, set by --exit-codes, selects the legacy exit codes.
+	ExitCodes string
+
 	// keepNested, set by --keep-nested on init and index, keeps the indexes
 	// of sub-folders this index covers. nestedAfterResolve makes the index
 	// step leave them for init to remove once resolution has finished too;
 	// nestedFound is what that step found.
-	keepNested         bool
+	keepNested bool
+	// watchWorkers is watch's --workers: the parse concurrency of its updates (0: the default).
+	watchWorkers       int
 	nestedAfterResolve bool
 	nestedFound        []string
 
@@ -54,10 +59,26 @@ type Global struct {
 	// profile of the command.
 	Pprof    string
 	PprofOut string
-	JSON     bool
-	Verbose  bool
-	Quiet    bool
-	Project  string
+	// AllowRoot, set by --allow-root, lets a command run as root.
+	AllowRoot bool
+	// Color, set by --color, is auto, always or never; the pre-run hands it
+	// to colorSupported (setColorMode).
+	Color string
+	// hookReadOnly, set by the hook group's pre-run, is true when a hook runs
+	// as root without --allow-root: it then records and keeps nothing.
+	hookReadOnly bool
+	JSON         bool
+	Verbose      bool
+	// At, set by --at, is the revision a read command answers at; see at.go.
+	At string
+	// ephemeral is set on the Global that indexes a temporary checkout for
+	// --at: the checkout is recorded in no project registry or shared store.
+	ephemeral bool
+	Quiet     bool
+	Project   string
+	// cleanLegacyProject holds a --project value that clean reads as a
+	// registered project (its former meaning); see newCleanCmd.
+	cleanLegacyProject string
 	// Workspace, set by --workspace on the commands that walk the
 	// repository, narrows the index to one monorepo workspace.
 	Workspace string
@@ -72,6 +93,12 @@ type Global struct {
 	// sem is the semantic model for this command, loaded on first use.
 	semOnce sync.Once
 	sem     *semanticRuntime
+	// semModels, set by a shared server on each repository's Global, is
+	// the process's one copy of each semantic model.
+	semModels *semanticModels
+	// embedDeferred: index passes publish without vectors; see
+	// setEmbedDeferred.
+	embedDeferred bool
 
 	// osPolicy reads the administrator's policy file; nil reads
 	// security.PolicyPath(). A test hands newRoot a Global whose osPolicy
@@ -166,6 +193,9 @@ func (g *Global) Log() *slog.Logger {
 
 // DBPath returns the registry path for the resolved project root.
 func (g *Global) DBPath() string {
+	if g.dbOverride != "" {
+		return g.dbOverride
+	}
 	return projectIndexPath(g.cfg.RepoRoot)
 }
 
@@ -203,6 +233,21 @@ QUICK START:
 			// (termsafe.go). Execute installs it already; this covers a root
 			// run with writers of its own (tests, the agent server).
 			guardCommandOutput(cmd)
+			if err := checkExitCodesFlag(g.ExitCodes); err != nil {
+				return err
+			}
+			if err := checkColorMode(g.Color); err != nil {
+				return err
+			}
+			setColorMode(g.Color)
+			// A command run as root would leave ~/.graphlume and the index
+			// root-owned (rootguard.go).
+			if err := refuseRoot(effectiveUID(), os.Getenv("SUDO_USER"), g.AllowRoot, cmd.CommandPath()); err != nil {
+				return err
+			}
+			// ~/.graphlume holds the index-trust key and the registry; a
+			// mode an earlier build left open to the group is tightened.
+			tightenUserDir()
 			// Every request GraphLume sends, whichever command sends it, is
 			// recorded where `stats --card` reads it back.
 			download.SetLedger(download.LedgerPath())
@@ -214,17 +259,24 @@ QUICK START:
 					return err
 				}
 			}
+			if err := checkAtFlag(cmd, g); err != nil {
+				return err
+			}
 			return g.setup(cmd)
 		},
 	}
 
 	pf := root.PersistentFlags()
 	pf.BoolVar(&g.JSON, "json", false, "emit machine-readable JSON on stdout")
+	pf.StringVar(&g.ExitCodes, "exit-codes", "", "set to legacy to restore the exit codes used before the 0/1/2/3/4 convention (one release)")
 	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
 	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
 	pf.StringVar(&g.Project, "project", "", "project root (default: current directory)")
-	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|block|mutex (read it with go tool pprof)")
+	pf.StringVar(&g.At, "at", "", atHelp)
+	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|heap-peak|block|mutex (heap-peak: the heap at its largest; read it with go tool pprof)")
 	pf.StringVar(&g.PprofOut, "pprof-out", "", "where --pprof writes (default graphlume-<kind>.pprof)")
+	pf.BoolVar(&g.AllowRoot, "allow-root", false, "run as root (refused otherwise: it would make ~/.graphlume and the index root-owned)")
+	pf.StringVar(&g.Color, "color", "auto", "colour the output: auto (a terminal; FORCE_COLOR and CLICOLOR_FORCE force it, NO_COLOR turns it off), always or never")
 	pf.StringVar(&g.TraceFile, "trace-file", "", "write where this command's time went to this file, as a Chrome trace (open it in chrome://tracing or ui.perfetto.dev); local only")
 
 	root.AddCommand(
@@ -234,26 +286,35 @@ QUICK START:
 		newIndexersCmd(g),
 		newSemanticCmd(g),
 		newResolveCmd(g),
+		newEdgeCmd(g),
 		newSCIPCmd(g),
 		newServeCmd(g),
 		newWatchCmd(g),
+		newServiceCmd(g),
 		newAPICmd(g),
 		newArchCmd(g),
 		newDocsCmd(g),
 		newVerifyCmd(g),
+		newAuditCmd(g),
 		newDiffCmd(g),
+		newCompatCmd(g),
+		newCompareCmd(g),
 		newAgentCmd(g),
 		newInstallCmd(g),
 		newSetupCmd(g),
 		newCleanCmd(g),
+		newDuCmd(g),
+		newGCCmd(g),
 		newUninstallCmd(g),
 		newWhoCmd(g),
 		newImpactCmd(g),
 		newPRImpactCmd(g),
+		newAffectedCmd(g),
 		newInfraCmd(g),
 		newSystemCmd(g),
 		newWorkspaceCmd(g),
 		newUICmd(g),
+		newViewCmd(g),
 		newEnrichCmd(g),
 		newWhyCmd(g),
 		newLogsCmd(g),
@@ -267,6 +328,7 @@ QUICK START:
 		newAutoIndexCmd(g),
 		newCoverageCmd(g),
 		newTraceCmd(g),
+		newTracesCmd(g),
 		newCompileCmd(g),
 		newRenameCmd(g),
 		newMoveCmd(g),
@@ -287,6 +349,7 @@ QUICK START:
 		newBundleCmd(g),
 		newAccuracyCmd(g),
 		newVersionCmd(g),
+		newUpgradeCmd(g),
 		newLicensesCmd(g),
 		newLanguagesCmd(g),
 		newExportCmd(g),
@@ -307,15 +370,19 @@ QUICK START:
 		newToolCmd(g),
 		newStatsCmd(g),
 		newDeadCodeCmd(g),
+		newDeprecatedCmd(g),
 		newHotspotsCmd(g),
 		newBusFactorCmd(g),
 		newCommunitiesCmd(g),
+		newWikiCmd(g),
 		newPathCmd(g),
 		newTourCmd(g),
 		newLessonCmd(g),
 		newMentionsCmd(g),
+		newPatternCmd(g),
 		newImplementationsCmd(g),
 		newTestsCmd(g),
+		newDocsCheckCmd(g),
 		newQueryCmd(g),
 		newSBOMCmd(g),
 		newVulnsCmd(g),
@@ -327,7 +394,9 @@ QUICK START:
 	for _, mk := range optionalCommands {
 		root.AddCommand(mk(g))
 	}
+	wireAt(root, g)
 	rejectUnknownCompletionShell(root)
+	registerCompletions(root)
 	applyCommandGroups(root)
 	addActivity(root, g)
 	origHelp := root.HelpFunc()
@@ -339,6 +408,7 @@ QUICK START:
 	})
 	answerGroupsUnderJSON(root, g)
 	root.SetVersionTemplate(`{{versionText .}}`)
+	flagNoticesToStderr(root)
 	return root
 }
 
@@ -350,8 +420,9 @@ func init() {
 // under --json, the usual line otherwise.
 func versionText(cmd *cobra.Command) string {
 	if asJSON, _ := cmd.Root().PersistentFlags().GetBool("json"); asJSON {
-		b, _ := json.MarshalIndent(versionDoc(), "", "  ")
-		return string(b) + "\n"
+		var b strings.Builder
+		_ = emitJSON(&b, versionDoc())
+		return b.String()
 	}
 	return "graphlume version " + cmd.Root().Version + "\n"
 }
@@ -418,6 +489,15 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	// are read by a program (--json), a warning is shown as a warning.
 	if !g.JSON && !g.Quiet && !g.Verbose && colorSupported(cmd.ErrOrStderr()) {
 		g.log = slog.New(observe.WithTrace(newHumanLogHandler(cmd.ErrOrStderr(), observe.Level(level))))
+	}
+
+	// clean used to take its own --project (a registered project's id or
+	// name). A value that is no directory is that old use: hand it to clean
+	// as a registered project instead of failing on it as a root.
+	if cmd.Name() == "clean" && g.Project != "" {
+		if fi, err := os.Stat(g.Project); err != nil || !fi.IsDir() {
+			g.cleanLegacyProject, g.Project = g.Project, ""
+		}
 	}
 
 	root := g.Project
@@ -531,7 +611,8 @@ func clampRepoBuildFlag(cmd *cobra.Command, r security.Restrictions) error {
 // setup, and policy explain prints documentation.
 func configTolerant(cmd *cobra.Command) bool {
 	switch cmd.CommandPath() {
-	case "graphlume status", "graphlume doctor", "graphlume policy explain", "graphlume version":
+	case "graphlume status", "graphlume doctor", "graphlume policy explain", "graphlume version",
+		"graphlume config validate":
 		return true
 	}
 	return false
@@ -618,9 +699,10 @@ func classed(class, err error) error {
 	return &classedError{class: class, err: err}
 }
 
-// errNoIndex is the error of a command run before 'graphlume init'.
+// errNoIndex is the error of a command run before 'graphlume init --all',
+// which creates the index and fills it.
 func errNoIndex(dbPath string) error {
-	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init' first", dbPath))
+	return classed(errNotIndexed, fmt.Errorf("no index at %s — run 'graphlume init --all' first", dbPath))
 }
 
 // jsonErrorCode is the code of err's --json error document: invalid_argument,
@@ -672,6 +754,8 @@ func writeJSONError(w io.Writer, err error) {
 // only untested part of a gate whose entire job is to fail correctly.
 type ExitCodeError struct {
 	Code int
+	// Legacy is the code --exit-codes=legacy restores; 0 means Code.
+	Legacy int
 	// Silent is set when the command already printed its report. The code is
 	// the message at that point, and an "error:" line beneath a rendered report
 	// reads as a malfunction rather than a verdict.
@@ -792,6 +876,8 @@ func executeRootJSON(ctx context.Context, root *cobra.Command, argsJSON bool, st
 		defer usageHint(stderr, ran, err)
 		asJSON, _ := root.PersistentFlags().GetBool("json")
 		asJSON = asJSON || argsJSON
+		exitCodes, _ := root.PersistentFlags().GetString("exit-codes")
+		legacy := exitCodes == exitCodesLegacy
 		var ec *ExitCodeError
 		if errors.As(err, &ec) {
 			if !ec.Silent {
@@ -800,7 +886,7 @@ func executeRootJSON(ctx context.Context, root *cobra.Command, argsJSON bool, st
 					writeJSONError(stdout, err)
 				}
 			}
-			return ec.Code
+			return exitFor(err, legacy)
 		}
 		// Ctrl-C reaches a command as a cancelled context, and its error as
 		// "...: context canceled": say it was stopped, not that it failed.
@@ -825,24 +911,51 @@ func executeRootJSON(ctx context.Context, root *cobra.Command, argsJSON bool, st
 		if asJSON {
 			writeJSONError(stdout, err)
 		}
-		return 1
+		return exitFor(err, legacy)
 	}
 	return 0
 }
 
 func newVersionCmd(g *Global) *cobra.Command {
-	return &cobra.Command{
+	var check bool
+	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "Print version and build metadata",
+		Long: `Print version and build metadata.
+
+--check also looks up the latest release (one request, recorded in the network
+ledger) and says whether 'graphlume upgrade' or the package manager that
+installed this binary has a newer one. GRAPHLUME_OFFLINE=1, or a restriction
+that forbids downloads, skips the lookup and says so.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			var rep *upgradeReport
+			if check {
+				var err error
+				if rep, err = runUpgrade(cmd.Context(), g, "", false, true); err != nil {
+					return err
+				}
+			}
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), versionDoc())
+				if rep == nil {
+					return emitJSON(cmd.OutOrStdout(), versionDoc())
+				}
+				doc := map[string]any{}
+				for k, v := range versionDoc() {
+					doc[k] = v
+				}
+				doc["update"] = rep
+				return emitJSON(cmd.OutOrStdout(), doc)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "graphlume %s (commit %s, built %s, %s/%s)\n",
 				Version, Commit, BuildTime, osName(), archName())
+			if rep != nil {
+				printVersionCheck(cmd.OutOrStdout(), rep)
+			}
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&check, "check", false, "also look up the latest release and say whether an upgrade is available")
+	return cmd
 }
 
 // projectCommands are the commands that walk, index or register the project

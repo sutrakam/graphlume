@@ -37,6 +37,7 @@ func readOnly(t *testing.T, p string) {
 }
 
 func TestGuidanceNeverWritesThroughASymlink(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "victim.md")
 	putFile(t, outside, "# victim\n")
@@ -59,6 +60,7 @@ func TestGuidanceNeverWritesThroughASymlink(t *testing.T) {
 }
 
 func TestCleanLeavesASymlinkedInstructionFileAlone(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "victim.md")
 	before := "# victim\n\n\n" + agentGuidance // what an older version left there
@@ -78,6 +80,7 @@ func TestCleanLeavesASymlinkedInstructionFileAlone(t *testing.T) {
 }
 
 func TestGuidanceLeavesAHardLinkedFileAlone(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "shared-rules")
 	putFile(t, outside, "shared rules\n")
@@ -104,6 +107,7 @@ func TestGuidanceLeavesAHardLinkedFileAlone(t *testing.T) {
 }
 
 func TestAReadOnlyInstructionFileIsSkippedNotFatal(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	ro := filepath.Join(root, "CLAUDE.md")
 	putFile(t, ro, "# mine\n")
@@ -126,6 +130,7 @@ func TestAReadOnlyInstructionFileIsSkippedNotFatal(t *testing.T) {
 }
 
 func TestCleanLeavesAReadOnlyFileAsItIs(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	ro := filepath.Join(root, "CLAUDE.md")
 	before := "# mine\n\n\n" + agentGuidance
@@ -147,6 +152,7 @@ func TestCleanLeavesAReadOnlyFileAsItIs(t *testing.T) {
 }
 
 func TestAnOversizedInstructionFileIsNotAppendedTo(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	big := strings.Repeat("x", 300<<10) + "\n"
 	putFile(t, filepath.Join(root, "CLAUDE.md"), big)
@@ -164,6 +170,7 @@ func TestAnOversizedInstructionFileIsNotAppendedTo(t *testing.T) {
 }
 
 func TestInstallAndCleanPreserveSymlinkedUserMCPConfig(t *testing.T) {
+	parallelTest(t)
 	home := t.TempDir()
 	root := t.TempDir()
 	targetDir := filepath.Join(home, "dotfiles")

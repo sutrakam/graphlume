@@ -38,6 +38,19 @@ func newHarness(t testing.TB, files map[string]string) *harness {
 // for the settings a repository can make: the size limit, the exclusions.
 func newHarnessWithConfig(t testing.TB, files map[string]string, adjust func(*config.Config)) *harness {
 	t.Helper()
+	return newHarnessWithOptions(t, files, adjust, Options{})
+}
+
+// newHarnessWithOptions is newHarnessWithConfig with the full build's runner
+// options: its parsers, its parse cache.
+func newHarnessWithOptions(t testing.TB, files map[string]string, adjust func(*config.Config), opts Options) *harness {
+	t.Helper()
+	return newHarnessWithWalker(t, files, adjust, opts)
+}
+
+// newHarnessWithWalker is newHarnessWithOptions with options for the walker.
+func newHarnessWithWalker(t testing.TB, files map[string]string, adjust func(*config.Config), opts Options, walkOpts ...fs.Option) *harness {
+	t.Helper()
 	ctx := context.Background()
 	cfg := config.Defaults()
 	if adjust != nil {
@@ -70,13 +83,13 @@ func newHarnessWithConfig(t testing.TB, files map[string]string, adjust func(*co
 	if err != nil {
 		t.Fatal(err)
 	}
-	walker, err := fs.NewWalker(root, cfg)
+	walker, err := fs.NewWalker(root, cfg, walkOpts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	sink := NewRegistrySink(w)
-	if _, err := NewRunner(walker, Options{}).Run(ctx, sink); err != nil {
+	if _, err := NewRunner(walker, opts).Run(ctx, sink); err != nil {
 		t.Fatal(err)
 	}
 	if err := sink.Flush(ctx); err != nil {

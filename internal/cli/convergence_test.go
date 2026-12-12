@@ -25,7 +25,7 @@ func graphFingerprint(t *testing.T, root string) string {
 	for _, q := range []struct{ label, sql string }{
 		{"counts", `
 			SELECT 'symbols=' || (SELECT COUNT(*) FROM symbols  WHERE index_run_id = r.id)
-			    || ' edges='   || (SELECT COUNT(*) FROM edges    WHERE index_run_id = r.id)
+			    || ' edges='   || (SELECT COUNT(*) FROM edges_v    WHERE index_run_id = r.id)
 			    || ' refs='    || (SELECT COUNT(*) FROM symbol_references WHERE index_run_id = r.id)
 			    || ' bound='   || (SELECT COUNT(*) FROM symbol_references
 			                        WHERE index_run_id = r.id AND resolved_symbol_id IS NOT NULL)
@@ -35,7 +35,7 @@ func graphFingerprint(t *testing.T, root string) string {
 		{"edges", `
 			SELECT e.kind || '|' || sf.path || ':' || s.name
 			              || '->' || df.path || ':' || d.name || '|' || e.confidence
-			  FROM edges e
+			  FROM edges_v e
 			  JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
 			  JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
 			 WHERE e.index_run_id = (SELECT id FROM index_runs WHERE committed = 1)
@@ -82,6 +82,7 @@ func graphFingerprint(t *testing.T, root string) string {
 // Every one of those was invisible from the outside: an eroded index and a
 // correct index differ only in results nobody knows to expect.
 func TestIncrementalConvergesWithFullIndex(t *testing.T) {
+	parallelTest(t)
 	inc := isolate(t)
 	writeConvergenceFixture(t, inc)
 

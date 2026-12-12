@@ -12,6 +12,10 @@ import (
 // registry ID, and nothing starts without the hub token. Progress is not
 // served here: the page reads the project's upkeep answer.
 
+// An Enricher that also has Queued(root) reports a project waiting for a free
+// slot (the hub enriches one project at a time by default); the answer then
+// says queued and the page shows it.
+
 // Enricher starts compiler enrichment in a registered project.
 type Enricher interface {
 	// Start runs `graphlume enrich` in the background for the project at
@@ -42,12 +46,16 @@ func (s *server) enrichStart(w http.ResponseWriter, r *http.Request) {
 			writeNoIndex(w, id, string(p.Status), p.Path)
 			return
 		}
-		already, err := s.Enricher.Start(p.Path, s.Catalog.IndexPath(p.Path))
+		already, err := s.Enricher.Start(p.Path, s.Catalog.IndexFor(p))
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("start compiler enrichment in %s: %v", id, err), map[string]any{"project": id})
 			return
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"project": id, "started": !already, "already_running": already})
+		queued := false
+		if q, ok := s.Enricher.(interface{ Queued(root string) bool }); ok {
+			queued = q.Queued(p.Path)
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"project": id, "started": !already && !queued, "already_running": already && !queued, "queued": queued})
 		return
 	}
 	writeErr(w, http.StatusNotFound, "no registered project "+id, nil)

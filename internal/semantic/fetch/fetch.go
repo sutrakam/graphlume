@@ -491,6 +491,23 @@ func Open(c config.SemanticConsent, pin semantic.Pin, cacheDir string) (*semanti
 	return m, path, err
 }
 
+// Present reports, cheaply, whether Open can be expected to find the model:
+// consented, and built into this binary or cached as a regular file of the
+// pinned size. It reads no bytes; Open still checks the SHA-256 when it loads.
+func Present(c config.SemanticConsent, pin semantic.Pin, cacheDir string) bool {
+	if !c.Covers(pin.ModelID, pin.SHA256) {
+		return false
+	}
+	if builtin.Has(pin) {
+		return true
+	}
+	if cacheDir == "" {
+		cacheDir = DefaultCacheDir()
+	}
+	fi, err := os.Stat(filepath.Join(cacheDir, pin.AssetName))
+	return err == nil && fi.Mode().IsRegular() && fi.Size() == pin.Size
+}
+
 // decode turns verified asset bytes into a model.
 func decode(data []byte, pin semantic.Pin) (*semantic.Model, error) {
 	a, err := semantic.Decode(data, semantic.Expect{ModelID: pin.ModelID, Dim: pin.Dim})

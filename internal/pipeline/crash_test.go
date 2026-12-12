@@ -247,18 +247,6 @@ func recoverAt(t testing.TB, dbPath, root string) *harness {
 	return refreshAt(t, dbPath, root)
 }
 
-// compressAt is `graphlume index` under storage.file_text: compressed: the
-// conversion runs first (cli.runIndex), then the index is brought up to date.
-func compressAt(t testing.TB, dbPath, root string) *harness {
-	t.Helper()
-	h := openAt(t, dbPath, root)
-	if _, err := h.reg.CompressFileText(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	_ = h.db.Close()
-	return recoverAt(t, dbPath, root)
-}
-
 // scipImportAt is `graphlume scip import <file>` (cli/scip.go).
 func scipImportAt(t testing.TB, dbPath, root, scipFile string) *harness {
 	t.Helper()
@@ -338,8 +326,6 @@ func TestCrashChild(t *testing.T) {
 		if _, err := store.Migrate(context.Background(), db.DB, func() int64 { return 0 }); err != nil {
 			t.Fatal(err)
 		}
-	case "compress":
-		compressAt(t, dbPath, root)
 	case "scip-import":
 		scipImportAt(t, dbPath, root, os.Getenv(envCrashSCIP))
 	case "recover-scip-import":
@@ -474,10 +460,6 @@ var crashScenarios = []crashScenario{
 		copyGoldenFile(t, filepath.Join(goldenV7Dir, "mixed.db"), dbPath)
 		return crashCase{dbPath: dbPath, root: root}
 	}},
-	// storage.file_text: compressed over an index that stores text inline,
-	// then the index brought up to date with an edited tree.
-	{name: "compress", recovery: "compress", final: crashAfter, prepare: edited,
-		clean: []string{"full-index", "compress"}},
 	// `graphlume scip import`: compiler proof read from a file.
 	{name: "scip-import", recovery: "recover-scip-import", final: restoreFiles, prepare: withCompiler,
 		clean: []string{"full-index", "scip-import"}},
@@ -512,7 +494,7 @@ func readBoundaries(t *testing.T, path string) (order []string, count map[string
 // tables, which have no foreign keys.
 var crashOrphanChecks = []struct{ name, query string }{
 	{"edges to a missing symbol or one in another run", `
-		SELECT count(*) FROM edges e
+		SELECT count(*) FROM edges_v e
 		 WHERE NOT EXISTS (SELECT 1 FROM symbols s WHERE s.id = e.src_id AND s.index_run_id = e.index_run_id)
 		    OR NOT EXISTS (SELECT 1 FROM symbols s WHERE s.id = e.dst_id AND s.index_run_id = e.index_run_id)`},
 	{"symbols without a file in their run", `
@@ -527,8 +509,10 @@ var crashOrphanChecks = []struct{ name, query string }{
 		SELECT count(*) FROM files_fts_map m WHERE NOT EXISTS (SELECT 1 FROM files_fts x WHERE x.rowid = m.fts_rowid)`},
 	{"defs_fts rows without a symbol", `
 		SELECT count(*) FROM defs_fts d WHERE NOT EXISTS (SELECT 1 FROM symbols s WHERE s.id = d.rowid)`},
-	{"file_text rows without a file", `
-		SELECT count(*) FROM file_text x WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.id = x.file_id)`},
+	{"file_blobs rows without a file", `
+		SELECT count(*) FROM file_blobs x WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.id = x.file_id)`},
+	{"files_fts_map rows without file_blobs", `
+		SELECT count(*) FROM files_fts_map m WHERE NOT EXISTS (SELECT 1 FROM file_blobs b WHERE b.file_id = m.file_id)`},
 	{"committed runs beyond one", `
 		SELECT max(0, count(*) - 1) FROM index_runs WHERE committed = 1`},
 }

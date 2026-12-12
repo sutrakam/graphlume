@@ -25,7 +25,7 @@ func TestCleanAgentsFailsWhenAConfigCannotBeWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(cursor, 0o700) })
-	out, err := run(t, root, "clean", "--agents", "--force")
+	out, err := run(t, root, "clean", "--agents", "--yes")
 	if err == nil || !strings.Contains(err.Error(), "unregister agents") {
 		t.Fatalf("clean --agents = %v, want a failure naming the agent step\n%s", err, out)
 	}

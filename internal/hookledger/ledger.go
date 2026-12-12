@@ -57,6 +57,9 @@ type Row struct {
 	// Rewritten marks a Read the hook narrowed; Record then also arms the
 	// Write interlock with a hook_reads row. Not a column of hook_rewrites.
 	Rewritten bool
+	// Search marks a Grep, a Glob or a Bash search: Record then also counts
+	// it toward the session's searches since its last GraphLume call.
+	Search bool
 }
 
 // Hash is the SHA-256 of a command, the only form in which one is kept.
@@ -144,7 +147,7 @@ func (l *Ledger) Add(ctx context.Context, r Row) error {
 	if r.ExitCode != nil {
 		exit = sql.NullInt64{Int64: int64(*r.ExitCode), Valid: true}
 	}
-	_, err := l.db.Writer().ExecContext(ctx, `INSERT INTO hook_rewrites
+	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_rewrites
 		(session_id, ts, tool_name, orig_cmd_hash, route_target, raw_bytes, compressed_bytes, exit_code, tee_path)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session(r.Session), r.Time.Unix(), r.Tool, r.Hash, r.Route, r.Raw, r.Compressed, exit, r.TeePath)
@@ -154,8 +157,8 @@ func (l *Ledger) Add(ctx context.Context, r Row) error {
 // Prune deletes rows older than KeepDays.
 func (l *Ledger) Prune(ctx context.Context, now time.Time) error {
 	cut := now.AddDate(0, 0, -KeepDays).Unix()
-	for _, q := range []string{`DELETE FROM hook_rewrites WHERE ts < ?`, `DELETE FROM hook_focus WHERE ts < ?`, `DELETE FROM hook_reads WHERE ts < ?`} {
-		if _, err := l.db.Writer().ExecContext(ctx, q, cut); err != nil && !missingTable(err) {
+	for _, q := range []string{`DELETE FROM hook_rewrites WHERE ts < ?`, `DELETE FROM hook_focus WHERE ts < ?`, `DELETE FROM hook_reads WHERE ts < ?`, `DELETE FROM hook_searches WHERE ts < ?`} {
+		if _, err := l.db.ExecWrite(ctx, q, cut); err != nil && !missingTable(err) {
 			return err
 		}
 	}
@@ -172,6 +175,9 @@ func Record(ctx context.Context, root string, r Row) {
 	}
 	defer func() { _ = l.Close() }()
 	_ = l.Add(ctx, r)
+	if r.Search {
+		_ = l.AddSearch(ctx, r.Session, r.Time, SearchKindSearch)
+	}
 	if r.Tool == "Read" && r.Rewritten {
 		_ = l.AddRead(ctx, ReadRow{Session: r.Session, Time: r.Time, Hash: r.Hash, Ranged: true, Rewritten: true})
 	}

@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/auditfile"
 )
 
 // useLedger records this test's requests at a ledger of its own and puts
@@ -203,4 +205,26 @@ func hostList(hs []HostRequests) string {
 		parts = append(parts, h.Host+"="+strconv.FormatInt(h.Requests, 10))
 	}
 	return strings.Join(parts, " ")
+}
+
+// TestNetworkLedgerCapped: the ledger rotates at its size cap and keeps three
+// rotated files, however many requests are recorded.
+func TestNetworkLedgerCapped(t *testing.T) {
+	path := useLedger(t)
+	old := ledgerOptions
+	ledgerOptions = auditfile.Options{MaxBytes: 400, MaxBackups: 3}
+	t.Cleanup(func() { ledgerOptions = old })
+	for i := 0; i < 60; i++ {
+		if err := RecordSubprocess("npm", "registry.example", "pkg-"+strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	backups, _ := filepath.Glob(filepath.Join(filepath.Dir(path), stem+"-*.jsonl"))
+	if len(backups) != 3 {
+		t.Fatalf("%d rotated ledgers kept, want 3", len(backups))
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() > 400+300 {
+		t.Fatalf("ledger size %v (err %v) is past the cap", fi, err)
+	}
 }

@@ -274,12 +274,12 @@ func TestJavaConsentIsRememberedPerRepository(t *testing.T) {
 	if !asked.Blocked || !asked.NeedsBuildConsent {
 		t.Fatalf("without consent: %+v, want blocked for consent", asked)
 	}
-	agreed := config.Config{RepoRoot: root, IndexerRepoBuilds: []config.RepoBuild{{Path: root, Languages: []string{"java"}}}}
+	agreed := config.Config{RepoRoot: root, IndexerRepoBuilds: []config.RepoBuild{config.NewRepoBuild(root, "java")}}
 	step := planStep(context.Background(), proj, plan, agreed, nil, prov, Options{}, found)
 	if step.Blocked || step.NeedsBuildConsent {
 		t.Fatalf("with consent for this repository: %+v, want runnable", step)
 	}
-	other := config.Config{RepoRoot: root, IndexerRepoBuilds: []config.RepoBuild{{Path: t.TempDir(), Languages: []string{"java"}}}}
+	other := config.Config{RepoRoot: root, IndexerRepoBuilds: []config.RepoBuild{config.NewRepoBuild(t.TempDir(), "java")}}
 	if s := planStep(context.Background(), proj, plan, other, nil, prov, Options{}, found); !s.NeedsBuildConsent {
 		t.Errorf("consent for another repository was applied here: %+v", s)
 	}

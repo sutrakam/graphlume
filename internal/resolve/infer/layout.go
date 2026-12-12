@@ -69,6 +69,78 @@ type Layout struct {
 	// rustFiles holds the path of every indexed Rust file as written, for the
 	// module a `use` path names (rustuse.go).
 	rustFiles map[string]struct{}
+
+	// scriptAliases are the import aliases the repository's tsconfig files and
+	// workspaces define. See SetScriptAliases.
+	scriptAliases []ScriptAlias
+
+	// psr4 are the Composer namespace maps of the repository. See SetPSR4.
+	psr4 []PSR4Mapping
+}
+
+// ScriptAlias is one import alias of a JavaScript or TypeScript project: a
+// tsconfig `paths` entry or a workspace package's name.
+type ScriptAlias struct {
+	// Project is the directory the alias applies beneath, repository-relative
+	// ("" is the whole repository).
+	Project string
+	// Pattern is the specifier pattern, exact or with one "*".
+	Pattern string
+	// Targets are repository-relative paths; one ending "/*" takes the
+	// pattern's wildcard.
+	Targets []string
+}
+
+// SetScriptAliases records the aliases the repository defines. It is read
+// before resolution starts and not changed after.
+func (l *Layout) SetScriptAliases(aliases []ScriptAlias) {
+	if l == nil {
+		return
+	}
+	l.scriptAliases = aliases
+}
+
+// ScriptAliasTargets returns the repository paths a specifier names through an
+// alias the importing file's project defines, lowercased with the script
+// extension removed, or nil when no alias matches. The deepest project wins,
+// and within it the pattern with the longest prefix, as the TypeScript
+// compiler picks.
+func (l *Layout) ScriptAliasTargets(fromPath, specifier string) []string {
+	if l == nil || len(l.scriptAliases) == 0 {
+		return nil
+	}
+	bestDepth, bestPrefix := -1, -1
+	var best []string
+	for _, a := range l.scriptAliases {
+		depth := 0
+		if a.Project != "" {
+			if !strings.HasPrefix(fromPath, a.Project+"/") {
+				continue
+			}
+			depth = strings.Count(a.Project, "/") + 1
+		}
+		var wild string
+		prefix := len(a.Pattern)
+		if star := strings.IndexByte(a.Pattern, '*'); star >= 0 {
+			pre, post := a.Pattern[:star], a.Pattern[star+1:]
+			if len(specifier) < len(pre)+len(post) || !strings.HasPrefix(specifier, pre) || !strings.HasSuffix(specifier, post) {
+				continue
+			}
+			wild = specifier[len(pre) : len(specifier)-len(post)]
+			prefix = len(pre)
+		} else if specifier != a.Pattern {
+			continue
+		}
+		if depth < bestDepth || (depth == bestDepth && prefix <= bestPrefix) {
+			continue
+		}
+		bestDepth, bestPrefix = depth, prefix
+		best = best[:0:0]
+		for _, t := range a.Targets {
+			best = append(best, strings.ToLower(trimScriptExtension(strings.Replace(t, "*", wild, 1))))
+		}
+	}
+	return best
 }
 
 // SetOwnPackages records the packages the repository declares for itself. It
@@ -412,4 +484,60 @@ func (l *Layout) ProjectOf(p string) string {
 		}
 	}
 	return ""
+}
+
+// PSR4Mapping is one Composer `autoload.psr-4` entry: a PHP namespace prefix
+// and the repository directories its classes live in.
+type PSR4Mapping struct {
+	// Project is the directory of the composer.json, repository-relative
+	// ("" is the whole repository).
+	Project string
+	// Namespace is the prefix without its trailing backslash; "" maps all.
+	Namespace string
+	Dirs      []string
+}
+
+// SetPSR4 records the repository's Composer namespace maps. It is read before
+// resolution starts and not changed after.
+func (l *Layout) SetPSR4(m []PSR4Mapping) {
+	if l == nil {
+		return
+	}
+	l.psr4 = m
+}
+
+// PSR4Targets returns the files, lowercased and without the extension, that
+// the dotted PHP class name (`App.Util.Helper` for `App\Util\Helper`) names
+// through a namespace map of the project the importing file is in, or nil when
+// none maps it. Every matching prefix contributes, as Composer tries each.
+func (l *Layout) PSR4Targets(fromPath, class string) []string {
+	if l == nil || len(l.psr4) == 0 {
+		return nil
+	}
+	var out []string
+	for _, m := range l.psr4 {
+		if m.Project != "" && !strings.HasPrefix(fromPath, m.Project+"/") {
+			continue
+		}
+		rest := class
+		if m.Namespace != "" {
+			prefix := strings.ReplaceAll(m.Namespace, `\`, ".") + "."
+			if !strings.HasPrefix(class, prefix) {
+				continue
+			}
+			rest = class[len(prefix):]
+		}
+		if rest == "" {
+			continue
+		}
+		rel := strings.ReplaceAll(rest, ".", "/")
+		for _, d := range m.Dirs {
+			p := rel
+			if d != "" {
+				p = d + "/" + rel
+			}
+			out = append(out, strings.ToLower(p))
+		}
+	}
+	return out
 }

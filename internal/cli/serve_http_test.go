@@ -98,6 +98,7 @@ func listedTools(t *testing.T, cs *sdk.ClientSession) []string {
 }
 
 func TestHTTPServesTheSameToolsAsStdio(t *testing.T) {
+	parallelTest(t)
 	ts, want := httpTestServer(t)
 	cs, err := connect(t, ts.URL+mcpPath, map[string]string{"Authorization": "Bearer " + testToken})
 	if err != nil {
@@ -122,6 +123,7 @@ func TestHTTPServesTheSameToolsAsStdio(t *testing.T) {
 }
 
 func TestHTTPAcceptsTheTokenAsAPathSegment(t *testing.T) {
+	parallelTest(t)
 	ts, _ := httpTestServer(t)
 	cs, err := connect(t, ts.URL+mcpPath+"/"+testToken, nil)
 	if err != nil {
@@ -157,6 +159,7 @@ func post(t *testing.T, url string, headers map[string]string) int {
 }
 
 func TestHTTPRejectsMissingOrWrongTokens(t *testing.T) {
+	parallelTest(t)
 	ts, _ := httpTestServer(t)
 	cases := []struct {
 		name    string
@@ -182,6 +185,7 @@ func TestHTTPRejectsMissingOrWrongTokens(t *testing.T) {
 }
 
 func TestHTTPChecksHostAndOrigin(t *testing.T) {
+	parallelTest(t)
 	ts, _ := httpTestServer(t, "graphlume.example.dev")
 	auth := "Bearer " + testToken
 	cases := []struct {
@@ -207,6 +211,7 @@ func TestHTTPChecksHostAndOrigin(t *testing.T) {
 }
 
 func TestCheckListenAddrKeepsTheServerLocalByDefault(t *testing.T) {
+	parallelTest(t)
 	for _, addr := range []string{"127.0.0.1:7788", "localhost:7788", "[::1]:7788"} {
 		if err := checkListenAddr(addr, false); err != nil {
 			t.Errorf("%s: %v", addr, err)
@@ -250,6 +255,7 @@ func TestResolveTokenUsesTheEnvironmentOrGeneratesOne(t *testing.T) {
 }
 
 func TestServeHTTPStopsWithItsContext(t *testing.T) {
+	parallelTest(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	var out strings.Builder
 	done := make(chan error, 1)
@@ -276,6 +282,7 @@ func TestServeHTTPStopsWithItsContext(t *testing.T) {
 }
 
 func TestServeHTTPRefusesARemoteAddressWithoutTheFlag(t *testing.T) {
+	parallelTest(t)
 	err := serveHTTP(context.Background(), sdk.NewServer(&sdk.Implementation{Name: "t", Version: "1"}, nil), nil,
 		httpServeOptions{Addr: "0.0.0.0:0", Token: testToken}, slog.New(slog.NewTextHandler(io.Discard, nil)), io.Discard, "")
 	if err == nil || !strings.Contains(err.Error(), "--allow-remote") {
@@ -284,6 +291,7 @@ func TestServeHTTPRefusesARemoteAddressWithoutTheFlag(t *testing.T) {
 }
 
 func TestServeRejectsHTTPOnlyFlagsWithoutHTTP(t *testing.T) {
+	parallelTest(t)
 	for _, args := range [][]string{{"serve", "--allow-remote"}, {"serve", "--allowed-host", "x.example"}, {"serve", "--reuse-token"}, {"serve", "--allow-path-token-remote"}} {
 		root := isolate(t)
 		_, err := run(t, root, args...)
@@ -310,6 +318,7 @@ func TestResolveTokenOrReuse(t *testing.T) {
 }
 
 func TestWriteTokenFileIsPrivate(t *testing.T) {
+	parallelTest(t)
 	path := filepath.Join(t.TempDir(), "mcp-token")
 	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
@@ -347,6 +356,7 @@ func TestReusedTokenFileMustBePrivate(t *testing.T) {
 }
 
 func TestWriteTokenFileReplacesALinkInsteadOfFollowingIt(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need privileges on Windows")
 	}

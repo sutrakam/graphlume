@@ -100,6 +100,7 @@ func TestEdgeReadersAnswerWhileTheWriteLockIsHeld(t *testing.T) {
 // A writer waiting for the lock stops as soon as its context is cancelled
 // (Ctrl-C, a hook's deadline) instead of sitting out the whole wait.
 func TestEdgeLockWaitHonoursCancellation(t *testing.T) {
+	parallelTest(t)
 	root, dbPath := builtProject(t)
 	lock, err := fs.TryLock(filepath.Join(filepath.Dir(dbPath), "reindex.lock"))
 	if err != nil {
@@ -120,6 +121,7 @@ func TestEdgeLockWaitHonoursCancellation(t *testing.T) {
 // rounds: every writer either finishes or waits its turn, nothing deadlocks,
 // and the index passes the invariant gate afterwards.
 func TestEdgeWriterReaderStormLeavesAValidIndex(t *testing.T) {
+	parallelTest(t)
 	root, _ := builtProject(t)
 	// snapshot pack names the archive after a commit.
 	gitRun(t, root, "init", "-q")
@@ -159,8 +161,9 @@ func TestEdgeWriterReaderStormLeavesAValidIndex(t *testing.T) {
 	if out, err := runWithin(t, edgeDeadline, root, "index"); err != nil {
 		t.Fatalf("final index: %v\n%s", err, out)
 	}
-	// The fixture's files over the size limit are a warning: degraded, and
-	// no invariant check fails.
+	// The fixture's files over the size limit are a warning (they stay
+	// searchable by a line scan, and doctor says so): degraded, and no
+	// invariant check fails.
 	if out, err := runWithin(t, edgeDeadline, root, "doctor", "--verify-index", "--strict"); doctorCode(t, err) != doctorDegraded {
 		t.Fatalf("doctor --verify-index after the storm: %v, want exit %d\n%s", err, doctorDegraded, out)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 // One watcher per index. `graphlume watch`, `serve --watch` and the
@@ -44,7 +45,7 @@ func acquireWatchLease(metaDir string) (*fs.FileLock, error) {
 		return nil, err
 	}
 	// Who holds it, for the message above; the lock, not this, is the truth.
-	_ = os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600) //nolint:gosec // the index's own directory
+	_ = safefile.WriteNoFollow(path, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	return lock, nil
 }
 
@@ -61,5 +62,5 @@ func watchedByOther(metaDir string) bool {
 
 // markPending leaves reindex.pending for a watcher or the next pass.
 func markPending(metaDir string) {
-	_ = os.WriteFile(filepath.Join(metaDir, "reindex.pending"), []byte(strconv.FormatInt(time.Now().Unix(), 10)+"\n"), 0o600)
+	_ = safefile.WriteNoFollow(filepath.Join(metaDir, "reindex.pending"), []byte(strconv.FormatInt(time.Now().Unix(), 10)+"\n"), 0o600)
 }

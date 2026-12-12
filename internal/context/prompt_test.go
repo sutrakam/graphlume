@@ -135,6 +135,10 @@ func TestPromptInjectionSanitizationAndBudget(t *testing.T) {
 		Changes:     changedFiles("evil\x00\x1b[31mfile.go", "good/file.go"),
 		HeadSHA:     "abcdef1234567",
 		BuiltAtSHA:  "1234567abcdef",
+		// Not a latency test: the default allowance (200ms) is for a live
+		// prompt, and a loaded machine or the race detector can spend it
+		// before the lookup ends, which turns grounding into a fallback.
+		Timeout: time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("GroundPrompt: %v", err)

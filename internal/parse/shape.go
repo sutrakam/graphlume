@@ -93,6 +93,10 @@ type callShape struct {
 	// still carries the call it was initialised from (from != 0). The resolver
 	// keeps that producer only if f returns the type the producer's result has.
 	reassigns bool
+
+	// typeArgs is, for a model.ReceiverType call on a variable, the generic
+	// arguments of the type the source states for it. See Reference.TypeArgs.
+	typeArgs string
 }
 
 // shapeFacts is everything the walk reports about one file.
@@ -127,6 +131,12 @@ type shBinding struct {
 	// declaration assigns, when it states no type; 0 otherwise. Withdrawn, as
 	// typ is, by a second declaration that disagrees. See producerOf.
 	from uint32
+
+	// args is the canonical generic argument list of the stated type, for a
+	// language in typeArgLanguages; "" when unknown or when two declarations
+	// disagree. argsSeen marks that one declaration has set it.
+	args     string
+	argsSeen bool
 }
 
 type shScope struct {
@@ -1202,9 +1212,10 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		return
 	}
 
-	typ := ""
+	typ, args := "", ""
 	if typeNode != nil {
 		typ = normalizeType(w.text(typeNode))
+		args = w.statedTypeArgs(w.text(typeNode), typ)
 	}
 	value := w.valueOf(n)
 	if typ == "" && value != nil {
@@ -1232,6 +1243,7 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 			// `let (a, b) = pair()`: neither name holds what the call returns.
 			w.bind(target, name.text, typ)
 		}
+		w.bindArgs(target, name.text, typ, args)
 		if w.scopes[target].kind == shClass && (isField || w.scopes[scope].kind == shClass) {
 			w.bindField(w.scopes[target].name, name.text, typ)
 		}
@@ -1643,7 +1655,40 @@ func (w *shWalker) bindFrom(scope int, name, typ string, from uint32) {
 		}
 		return
 	}
-	s.decls[name] = shBinding{typ: typ, from: from}
+	prev := s.decls[name]
+	s.decls[name] = shBinding{typ: typ, from: from, args: prev.args, argsSeen: prev.argsSeen}
+}
+
+// statedTypeArgs is the canonical generic argument list of a stated type, for
+// a language whose arguments are kept, when normalizeType kept the type the
+// arguments belong to (it unwraps `Optional<Foo>` to Foo, whose arguments
+// those are not).
+func (w *shWalker) statedTypeArgs(text, typ string) string {
+	if typ == "" || !typeArgLanguages[w.language] {
+		return ""
+	}
+	t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), ":"))
+	i := strings.IndexByte(t, '<')
+	if i <= 0 || normalizeType(t[:i]) != typ {
+		return ""
+	}
+	return typeArgumentsOf(t)
+}
+
+// bindArgs records the generic arguments of the type a declaration of name
+// states, when that declaration's type is the one bound. A second declaration
+// with other arguments withdraws them.
+func (w *shWalker) bindArgs(scope int, name, typ, args string) {
+	b, ok := w.scopes[scope].decls[name]
+	if !ok || typ == "" || b.typ != typ {
+		return
+	}
+	if b.argsSeen && b.args != args {
+		b.args = ""
+	} else if !b.argsSeen {
+		b.args, b.argsSeen = args, true
+	}
+	w.scopes[scope].decls[name] = b
 }
 
 func (w *shWalker) bindField(class, name, typ string) {
@@ -1698,7 +1743,7 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 		b, found, local := w.lookupBinding(scope, strings.TrimLeft(shape.receiver, "$@"))
 		switch {
 		case b.typ != "":
-			return callShape{kind: model.ReceiverType, receiver: b.typ}
+			return callShape{kind: model.ReceiverType, receiver: b.typ, typeArgs: b.args}
 		case found:
 			// Declared, with no type the source states: a value, which rules
 			// out reading the name as an import, a module or a type. A local

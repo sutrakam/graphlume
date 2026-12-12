@@ -204,7 +204,7 @@ func TestSkippedFilesAreIdentifiedByNameOnly(t *testing.T) {
 		"bin/blob.m":    "@implementation Blob\x00\x00\x00",
 		"small/Small.m": "@implementation Small\n@end\n",
 	})
-	found := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024))
+	found := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024), WithScanBound(1))
 
 	huge, _ := lookup(found, "big/Huge.m")
 	if !huge.Skipped || huge.SkipReason != SkipTooLarge {

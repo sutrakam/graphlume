@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 const (
@@ -47,6 +48,12 @@ type ProjectEntry struct {
 	GitHead       string   `json:"git_head,omitempty"`
 	SchemaVersion int      `json:"schema_version"`
 	WatchPolicy   string   `json:"watch_policy,omitempty"` // "auto_lru", "disabled", "always"
+	// Origin and RootCommit identify the repository across a move: a hash of
+	// the normalised origin remote URL (never the URL, which can carry a
+	// credential) and the first commit. Both empty when unknown; RootCommit
+	// is empty for a shallow clone.
+	Origin     string `json:"origin,omitempty"`
+	RootCommit string `json:"root_commit,omitempty"`
 }
 
 // GlobalRegistry is the root structure serialized into ~/.graphlume/registry.json.
@@ -165,7 +172,7 @@ func LoadGlobalRegistry(home string) (*GlobalRegistry, error) {
 func SaveGlobalRegistry(home string, reg *GlobalRegistry) error {
 	guardRealHome(home)
 	dir := filepath.Join(home, GlobalRegistryDir)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := safefile.MkdirPrivate(dir); err != nil {
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
 	}
 
@@ -279,7 +286,7 @@ func acquireLock(ctx context.Context, lockPath, guarded string) (*fs.FileLock, e
 func MutateGlobalRegistry(ctx context.Context, home string, fn func(reg *GlobalRegistry) error) error {
 	guardRealHome(home)
 	dir := filepath.Join(home, GlobalRegistryDir)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := safefile.MkdirPrivate(dir); err != nil {
 		return fmt.Errorf("create registry dir %s: %w", dir, err)
 	}
 
@@ -362,6 +369,9 @@ func RecordIndexed(ctx context.Context, home string, entry ProjectEntry) error {
 			if entry.GitHead != "" {
 				p.GitHead = entry.GitHead
 			}
+			if entry.RootCommit != "" {
+				p.Origin, p.RootCommit = entry.Origin, entry.RootCommit
+			}
 			if entry.DBPath != "" {
 				p.DBPath = entry.DBPath
 				p.LockPath = entry.LockPath
@@ -392,6 +402,40 @@ func uniqueProjectID(existing []ProjectEntry, root string) string {
 		}
 	}
 	return id
+}
+
+// RelocateProject points the project id at newRoot. The ID, and so the hub
+// attachment, stay; the index and lock paths move with the root when they
+// were under the old one. newRoot must not be another project's root.
+func RelocateProject(ctx context.Context, home, id, newRoot string) error {
+	newRoot = CanonicalPath(newRoot)
+	return MutateGlobalRegistry(ctx, home, func(reg *GlobalRegistry) error {
+		var target *ProjectEntry
+		for i := range reg.Projects {
+			p := &reg.Projects[i]
+			if p.ID == id {
+				target = p
+			} else if CanonicalPath(p.RootPath) == newRoot {
+				return fmt.Errorf("%s is already the directory of project %s", newRoot, p.ID)
+			}
+		}
+		if target == nil {
+			return fmt.Errorf("no registered project %q", id)
+		}
+		old := target.RootPath
+		rebase := func(p string) string {
+			if p == "" {
+				return p
+			}
+			if rel, err := filepath.Rel(old, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return filepath.Join(newRoot, rel)
+			}
+			return p
+		}
+		target.DBPath, target.LockPath = rebase(target.DBPath), rebase(target.LockPath)
+		target.RootPath = newRoot
+		return nil
+	})
 }
 
 // UnregisterProject removes a project entry by ID or RootPath.

@@ -389,11 +389,12 @@ func forbidEdge(g *depGraph, i int, r policy.ForbidEdge) ([]Violation, string, e
 	// A glob is matched once per distinct file, not once per edge.
 	from := newMemo(g.files, func(p string) bool { return arch.MatchPath(r.From, p) })
 	to := newMemo(g.files, func(p string) bool { return arch.MatchPath(r.To, p) })
+	except := newMemo(g.files, func(p string) bool { return r.ExceptFrom != "" && arch.MatchPath(r.ExceptFrom, p) })
 	var hits []*depEdge
 	for k := range g.edges {
 		e := &g.edges[k]
 		if (len(kinds) > 0 && !kinds[e.Kind]) || !e.atLeast(floor) ||
-			e.srcFile == e.dstFile || !from.get(e.srcFile) || !to.get(e.dstFile) {
+			e.srcFile == e.dstFile || !from.get(e.srcFile) || !to.get(e.dstFile) || except.get(e.srcFile) {
 			continue
 		}
 		hits = append(hits, e)

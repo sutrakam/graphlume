@@ -57,6 +57,7 @@ func repliesFor(t *testing.T, input string) (replies []rpcErr, passed string) {
 }
 
 func TestSessionAnswersWhatTheSDKWouldHangUpOn(t *testing.T) {
+	parallelTest(t)
 	t.Run("empty batch", func(t *testing.T) {
 		r, passed := repliesFor(t, "[]\n")
 		if len(r) != 1 || r[0].Error.Code != -32600 || string(r[0].ID) != "null" || strings.TrimSpace(passed) != "" {
@@ -86,6 +87,7 @@ func TestSessionAnswersWhatTheSDKWouldHangUpOn(t *testing.T) {
 
 // End of input must not end the session while a request is unanswered.
 func TestSessionEndOfInputWaitsForAnswers(t *testing.T) {
+	parallelTest(t)
 	var out lockedBuf
 	sess := newStdioSession(&out)
 	f := newSessionFilter(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n"), sess, nil)

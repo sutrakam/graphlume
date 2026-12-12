@@ -24,6 +24,7 @@ packages:
       - darwin
       - linux
       - windows/amd64
+      - windows/arm64
     checksum:
       type: github_release
       asset: SHA256SUMS

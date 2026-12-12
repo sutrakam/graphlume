@@ -43,7 +43,7 @@ var importBindingLanguages = map[string]bool{
 // reading imports: Rust has no import query since its use lists became a
 // walk (lang_rust_uses.go), and without this it fell to the parsed tier while
 // its calls still bound across files. Keep it in step with the switch below.
-var walkedImports = map[string]bool{"php": true, "rust": true, "scala": true, "solidity": true}
+var walkedImports = map[string]bool{"graphql": true, "php": true, "rust": true, "scala": true, "solidity": true}
 
 // ReadsImports reports whether the parser reads a language's imports, by an
 // import query or by walking the tree.
@@ -55,6 +55,9 @@ func ReadsImports(language string) bool {
 // as Import rows to merge with the import query's. Nil for a language it does
 // not read and for a tree it cannot walk.
 func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Import) {
+	if p.entry.Name == "graphql" {
+		return p.graphqlImports(tree, src)
+	}
 	if tree != nil && p.entry.Name == "php" {
 		return p.phpUses(tree, src)
 	}

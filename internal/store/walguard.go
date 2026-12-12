@@ -13,12 +13,24 @@ import (
 // the 2*JournalSizeLimitBytes bound the soak test asserts.
 const WALGuardThresholdBytes = JournalSizeLimitBytes / 4
 
+// walWriterLimitBytes is the -wal size at which BeginWrite runs the guard's
+// RESTART itself before it begins. The guard goroutine normally resets the log
+// near WALGuardThresholdBytes; this is the backstop for when it cannot keep up
+// (its tick slips on a loaded machine, or it is backing off after readers
+// defeated a RESTART), so the bound holds without depending on scheduling.
+// It is the hard ceiling (64 MiB plus one commit); the guard's own threshold
+// above is the steady state (about 17 MiB while the guard runs). A log seen at
+// 57-67 MiB means the guard was not running, not that the design allows it.
+const walWriterLimitBytes = JournalSizeLimitBytes
+
 const (
 	// walGuardInterval is how often the guard looks at the -wal size. It
 	// stays short: TestWALStaysBoundedUnderReaders measured the log peaking
 	// at about 17 MB with 5 ms and at 265-650 MB with 100 ms under four
 	// back-to-back readers, because a slower guard lets each reader gap the
-	// RESTART needs go by unseen. A stat every 5 ms is cheap next to that.
+	// RESTART needs go by unseen. The tick is only an os.Stat of the -wal file
+	// (200 a second); a checkpoint is never retried on the tick, only after a
+	// RESTART readers defeated, and then on walGuardBackoff and longer.
 	walGuardInterval = 5 * time.Millisecond
 	// walGuardBusy is how long one RESTART waits for readers to leave the log.
 	walGuardBusy = 2 * time.Second
@@ -29,6 +41,11 @@ const (
 	walGuardBackoff    = time.Second
 	walGuardMaxBackoff = 30 * time.Second
 )
+
+// idleCheckpointAfter is how long a repo goes without a write (the -wal file's
+// modification time) before the guard truncates the log. A var so a test can
+// shorten it.
+var idleCheckpointAfter = 30 * time.Second
 
 // walGuardPause is the pause after the defeats-th RESTART in a row that
 // readers defeated.
@@ -67,10 +84,13 @@ type walGuard struct {
 	mu sync.Mutex
 }
 
-func startWALGuard(d *DB) *walGuard {
+// startWALGuard sets d.guard and then starts it. The guard's goroutine reads
+// d.guard (checkpointWAL serialises on it), so the field is written before the
+// goroutine exists rather than by the caller after it has started.
+func startWALGuard(d *DB) {
 	g := &walGuard{db: d, quit: make(chan struct{}), done: make(chan struct{})}
+	d.guard = g
 	go g.run()
-	return g
 }
 
 // stop ends the guard and waits for it; safe on nil and when repeated.
@@ -93,11 +113,34 @@ func (g *walGuard) run() {
 			return
 		case <-t.C:
 		}
-		if g.db.autocheckpointOff.Load() {
+		// An open write pass holds the write transaction the RESTART would
+		// need; the pass's own end checkpoints (CheckpointPassive).
+		if g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
 			continue
 		}
 		fi, err := os.Stat(g.db.path + "-wal")
-		if err != nil || fi.Size() < WALGuardThresholdBytes {
+		if err != nil {
+			continue
+		}
+		if fi.Size() < WALGuardThresholdBytes {
+			// Idle: no write for idleCheckpointAfter and a log left behind.
+			// A TRUNCATE that readers turn away leaves the checkpoint
+			// pending: it is retried on the same backoff as a RESTART, so an
+			// oversized log (past JournalSizeLimitBytes) is not forgotten.
+			if fi.Size() == 0 || time.Since(fi.ModTime()) < idleCheckpointAfter {
+				defeats = 0
+				continue
+			}
+			if g.idleTruncate() {
+				defeats = 0
+				continue
+			}
+			defeats++
+			select {
+			case <-g.quit:
+				return
+			case <-time.After(walGuardPause(defeats)):
+			}
 			continue
 		}
 		if g.restart() {
@@ -113,10 +156,43 @@ func (g *walGuard) run() {
 	}
 }
 
+// idleTruncate runs wal_checkpoint(TRUNCATE) once; false when readers turned it
+// away (only a passive checkpoint ran), so the caller keeps it pending.
+func (g *walGuard) idleTruncate() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), walGuardBusy)
+	defer cancel()
+	res, err := checkpointWAL(ctx, g.db)
+	return err != nil || res == "truncate"
+}
+
 // restart runs one RESTART checkpoint; false when readers defeated it.
 func (g *walGuard) restart() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.restartLocked()
+}
+
+// beforeWrite is BeginWrite's backstop: past walWriterLimitBytes it runs one
+// RESTART on the caller's goroutine, so commits cannot outrun a guard that
+// fell behind. Skipped while the guard is told to hold off (autocheckpoint
+// off, an open write pass) or its lock is held (a compaction or a caller's
+// checkpoint is already resetting the log). A RESTART that readers defeat
+// still lets the write go ahead; it only cost the writer the busy wait.
+func (g *walGuard) beforeWrite() {
+	if g == nil || g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
+		return
+	}
+	if fi, err := os.Stat(g.db.path + "-wal"); err != nil || fi.Size() < walWriterLimitBytes {
+		return
+	}
+	if !g.mu.TryLock() {
+		return
+	}
+	defer g.mu.Unlock()
+	g.restartLocked()
+}
+
+func (g *walGuard) restartLocked() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), walGuardBusy+5*time.Second)
 	defer cancel()
 	conn, err := g.db.Writer().Conn(ctx)

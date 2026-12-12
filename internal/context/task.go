@@ -39,6 +39,11 @@ type Intent struct {
 	// Verbs are the recognised action words, kept for Interpretation rather
 	// than for retrieval.
 	Verbs []string
+
+	// Lexicon lists the terms the domain lexicon added, in sorted order. They
+	// are also in Terms, at weightLexicon. Empty for any task that names an
+	// identifier.
+	Lexicon []string
 }
 
 // Weights assigned during extraction. Exported as constants rather than tuning
@@ -130,7 +135,19 @@ func ParseTask(task string) Intent {
 		}
 	}
 
-	expandConcepts(strings.ToLower(task), note)
+	// The lexicon only helps a task written as a question in prose; a task
+	// that names code already says what it means. A word the task itself
+	// supplied is not a lexicon term.
+	if len(in.Identifiers) == 0 {
+		for _, term := range expandConcepts(conceptRules, strings.ToLower(task), maxLexiconTerms) {
+			if _, ok := weights[term]; ok || len([]rune(term)) < minTermRunes || stopwords[term] {
+				continue
+			}
+			note(term, weightLexicon)
+			in.Lexicon = append(in.Lexicon, term)
+		}
+		sort.Strings(in.Lexicon)
+	}
 
 	in.Terms = make([]Term, 0, len(weights))
 	for text, w := range weights {

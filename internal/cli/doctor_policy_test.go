@@ -97,8 +97,8 @@ func TestDoctorExitCodes(t *testing.T) {
 	refused := security.PolicyFile{Path: locked.Path, Found: true,
 		Err: errors.New("policy file refused: " + locked.Path + ": owned by uid 501, not root")}
 	code, checks, _ = doctorJSON(t, refused, root)
-	if code != 2 {
-		t.Errorf("a refused policy file: exit %d, want 2", code)
+	if code != 3 {
+		t.Errorf("a refused policy file: exit %d, want 3", code)
 	}
 	if c := checks["os policy"]; c.Status != "fail" || !strings.Contains(c.Detail, "uid 501") || c.Remedy == "" {
 		t.Errorf("os policy check = %+v, want a failure that says why and what to do", c)
@@ -106,8 +106,8 @@ func TestDoctorExitCodes(t *testing.T) {
 
 	// The text report exits the same way.
 	_, _, err := runWithPolicy(t, refused, root, nil, "doctor")
-	if doctorCode(t, err) != 2 {
-		t.Errorf("text doctor with a refused policy: %v, want exit 2", err)
+	if doctorCode(t, err) != 3 {
+		t.Errorf("text doctor with a refused policy: %v, want exit 3", err)
 	}
 	if _, _, err := runWithPolicy(t, security.PolicyFile{Path: locked.Path}, root, nil, "doctor"); err != nil {
 		t.Errorf("text doctor with no policy file: %v, want exit 0", err)
@@ -150,7 +150,7 @@ func TestDoctorModelIntegrityOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, checks, _ = doctorJSON(t, none, root)
-	if c := checks["semantic model"]; code != 2 || c.Status != "fail" || !strings.Contains(c.Detail, "sha256") || c.Remedy == "" {
+	if c := checks["semantic model"]; code != 3 || c.Status != "fail" || !strings.Contains(c.Detail, "sha256") || c.Remedy == "" {
 		t.Errorf("corrupt model: exit %d, check %+v; want a failure naming the digest, with a remedy", code, c)
 	}
 
@@ -190,7 +190,7 @@ func TestDoctorEnforcedAuditRedaction(t *testing.T) {
 
 	code, checks, _ := doctorJSON(t, enforced, root)
 	c := checks["audit redaction"]
-	if code != 2 || c.Status != "fail" || !strings.Contains(c.Remedy, "--purge-args") {
+	if code != 3 || c.Status != "fail" || !strings.Contains(c.Remedy, "--purge-args") {
 		t.Errorf("legacy arguments under enforcement: exit %d, check %+v; want a failure naming the purge", code, c)
 	}
 

@@ -11,6 +11,7 @@ import (
 // format, or an empty one, is refused with an error and leaves the coverage
 // an earlier import stored in place.
 func TestCoverageImportRefusesNonCoverageAndKeepsStored(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	dir := t.TempDir()
 	prof := filepath.Join(dir, "cover.out")

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -24,6 +25,7 @@ import (
 // the tests found. Rendering reads only the three files, so the same inputs
 // give the same bytes.
 func TestActionCommentIncludesVerifyFindings(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	fixture := func(name string) string { return filepath.Join("testdata", "pr-comment", name) }
 	args := []string{"report", "pr",
@@ -298,6 +300,7 @@ func stripYAMLComments(s string) string {
 // security-events: write (and actions: read); and the Action reads its token
 // in one step, the sticky comment, which is skipped for a fork's pull request.
 func TestActionNeverUsesPullRequestTargetWithPRCheckout(t *testing.T) {
+	parallelTest(t)
 	// The checker itself: it must reject what it is here to reject.
 	bad := map[string]string{
 		"attest grants on a pull request": "on: pull_request\npermissions:\n  contents: read\n  id-token: write\n  attestations: write\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n",
@@ -359,6 +362,7 @@ func TestActionNeverUsesPullRequestTargetWithPRCheckout(t *testing.T) {
 // counts "symbols reached" and its confidence shares from those rows. Every
 // workflow that writes impact.json for `report pr` must ask for all of them.
 func TestImpactJSONForPRCommentIsUncapped(t *testing.T) {
+	parallelTest(t)
 	for _, src := range []string{"action.yml", ".github/workflows/graphlume-gate.yml", "docs/examples/graphlume-gate.yml"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", src))
 		if errors.Is(err, os.ErrNotExist) {
@@ -389,6 +393,7 @@ func TestImpactJSONForPRCommentIsUncapped(t *testing.T) {
 // private repositories without GitHub Enterprise Cloud cannot attest, and the
 // upload must still work there.
 func TestActionAttestsWhatItUploads(t *testing.T) {
+	parallelTest(t)
 	raw := repoFile(t, "action.yml")
 	for _, want := range []string{
 		"id: upload-index",
@@ -416,5 +421,100 @@ func TestActionAttestsWhatItUploads(t *testing.T) {
 	push := "on:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n  id-token: write\n  attestations: write\njobs:\n  j:\n    steps:\n      - uses: sutrakam/graphlume@v1\n"
 	if p := workflowProblems("push", []byte(push)); len(p) != 0 {
 		t.Errorf("a push workflow that attests was refused: %v", p)
+	}
+}
+
+// TestActionFetchKeepsFullClone runs the Action's base-fetch script against a
+// local origin. A full clone stays full (no --depth=1 turning it shallow), a
+// shallow clone is deepened, and either way origin/<base> resolves.
+func TestActionFetchKeepsFullClone(t *testing.T) {
+	parallelTest(t)
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "action", "fetch-base.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	origin := t.TempDir()
+	git(origin, "init", "-q", "-b", "main")
+	for i := 0; i < 3; i++ {
+		if err := os.WriteFile(filepath.Join(origin, "f"), []byte(fmt.Sprint(i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(origin, "add", "f")
+		git(origin, "commit", "-q", "-m", fmt.Sprint("c", i))
+	}
+	for _, shallow := range []bool{false, true} {
+		clone := filepath.Join(t.TempDir(), "clone")
+		args := []string{"clone", "-q"}
+		if shallow {
+			args = append(args, "--depth=1")
+		}
+		args = append(args, "file://"+origin, clone)
+		git(t.TempDir(), args...)
+		cmd := exec.Command("sh", script, "main")
+		cmd.Dir = clone
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("shallow=%v: fetch-base: %v\n%s", shallow, err, out)
+		}
+		got := git(clone, "rev-parse", "--is-shallow-repository")
+		if !shallow && got != "false" {
+			t.Errorf("a full clone became shallow after the fetch")
+		}
+		if shallow && git(clone, "rev-list", "--count", "origin/main") == "1" {
+			t.Errorf("a shallow clone was not deepened")
+		}
+		git(clone, "rev-parse", "--verify", "origin/main")
+	}
+}
+
+// TestActionInstallsRequestedVersionAndSupportsWindows holds the Action's
+// binary step to the requested version and gives Windows runners a pwsh path.
+func TestActionInstallsRequestedVersionAndSupportsWindows(t *testing.T) {
+	raw := repoFile(t, "action.yml")
+	if strings.Contains(raw, "--depth=1") {
+		t.Error("action.yml fetches with --depth=1")
+	}
+	if !strings.Contains(raw, "shell: pwsh") || !strings.Contains(raw, "install.ps1") {
+		t.Error("action.yml has no pwsh install branch for Windows")
+	}
+	if !strings.Contains(raw, "runner.os != 'Windows'") || !strings.Contains(raw, "runner.os == 'Windows'") {
+		t.Error("the install steps are not split by runner.os")
+	}
+	// A release binary prints its tag, "graphlume v1.1.0 (commit ...)", so the
+	// pattern takes an optional v; dots are literal.
+	const bashCheck = `grep -Eq "^graphlume v?${want//./\\.}[ -]"`
+	if !strings.Contains(raw, bashCheck) {
+		t.Error("an existing binary is used without comparing its version to the requested one")
+	}
+	if !strings.Contains(raw, `-match "^graphlume v?$([regex]::Escape($want))[ -]"`) {
+		t.Error("the pwsh branch does not accept the v a release binary prints")
+	}
+	if _, err := exec.LookPath("bash"); err == nil {
+		for _, c := range []struct {
+			printed string
+			reuse   bool
+		}{
+			{"graphlume v1.1.0 (commit abc, built x)", true},
+			{"graphlume 1.1.0-dev (commit abc)", true},
+			{"graphlume v1.1.01 (commit abc)", false},
+			{"graphlume v1x1x0 (commit abc)", false},
+		} {
+			script := `want="${VERSION#v}"; printf '%s\n' "$PRINTED" | ` + bashCheck
+			cmd := exec.Command("bash", "-c", script)
+			cmd.Env = append(os.Environ(), "VERSION=v1.1.0", "PRINTED="+c.printed)
+			if got := cmd.Run() == nil; got != c.reuse {
+				t.Errorf("%q: reuse = %v, want %v", c.printed, got, c.reuse)
+			}
+		}
 	}
 }

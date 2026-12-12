@@ -68,6 +68,7 @@ var supplements = map[string]string{
 (type_spec name: (type_identifier) @name type: (interface_type)) @definition.interface
 (type_spec name: (type_identifier) @name) @definition.type
 (type_alias name: (type_identifier) @name) @definition.type_alias
+(struct_type (field_declaration_list (field_declaration name: (field_identifier) @name) @definition.field))
 (source_file (const_declaration (const_spec name: (identifier) @name) @definition.constant))
 (source_file (var_declaration (var_spec name: (identifier) @name) @definition.variable))
 (source_file (var_declaration (var_spec_list (var_spec name: (identifier) @name) @definition.variable)))
@@ -908,6 +909,12 @@ var importQueries = map[string]string{
 	// names the directive binds are read from the tree (solidityBindings).
 	"solidity": `
 (import_directive (string) @path)
+`,
+
+	// Protocol Buffers: `import "a/b.proto";`, `import public "a/b.proto";` and
+	// `import weak "a/b.proto";`. protoImport (lang_proto.go) rewrites the path.
+	"proto": `
+(import (string) @path)
 `,
 
 	// Lua: `require("a.b")`, `require "a.b"` and `local m = require("a.b")`. The

@@ -353,3 +353,55 @@ func TestExpressMountNamesAreRecomputed(t *testing.T) {
 		t.Fatalf("restore pass renamed %d, err %v; want 1", st.Renamed, err)
 	}
 }
+
+// A Django project: the root urlconf includes an app's urlconf by dotted
+// module, which itself includes another; the router of a DRF viewset lives in
+// the innermost one.
+func TestDjangoIncludeComposed(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"shop/urls.py": `from django.urls import path, include
+
+urlpatterns = [
+    path("api/", include("catalog.urls")),
+]
+`,
+		"catalog/urls.py": `from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+
+router = DefaultRouter()
+router.register("books", BookViewSet)
+
+urlpatterns = [
+    path("featured/", views.featured),
+    path("v2/", include("catalog.v2.urls")),
+    path("", include(router.urls)),
+]
+`,
+		"catalog/v2/urls.py": `from django.urls import path
+urlpatterns = [
+    path("search/", views.search),
+]
+`,
+	})
+	reg, runID, _ := indexTree(t, root, filepath.Join(t.TempDir(), "index.db"))
+	endpoints, err := reg.EndpointReport(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, e := range endpoints {
+		got[e.Signature] = true
+	}
+	for _, w := range []string{
+		"ANY /api/featured/",
+		"ANY /api/v2/search/",
+		"GET /api/books/",
+		"GET /api/books/{pk}/",
+	} {
+		if !got[w] {
+			t.Errorf("missing %q; got %v", w, got)
+		}
+	}
+}

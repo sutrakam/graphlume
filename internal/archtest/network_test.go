@@ -27,7 +27,11 @@ import (
 const downloadPkg = modulePath + "/internal/download"
 
 var networkAllow = allowList{
-	"internal/cli.<ui_hub.go>": "hubClient asks a loopback address whether a GraphLume hub already holds the port; nothing leaves the machine",
+	"internal/cli.<ui_hub.go>":           "hubClient asks a loopback address whether a GraphLume hub already holds the port; nothing leaves the machine",
+	"internal/auditfile.NewOTLPSink":     "the OTLP log exporter posts audit lines to the collector the operator named in audit.otlp_endpoint; off unless set, refused under GRAPHLUME_OFFLINE, and it sends the audit line fields only, never source",
+	"internal/auditfile.SyslogSink.send": "the syslog exporter sends audit lines to the collector the operator named in audit.syslog; off unless set, refused under GRAPHLUME_OFFLINE",
+	"internal/resolve/lspattach.dial":    "connects to a language server the user named by socket path or loopback port; nothing leaves the machine and no server is started",
+	"internal/cli.dialShared":            "connects to the user's own shared server on a Unix socket under ~/.graphlume/run; nothing leaves the machine",
 }
 
 var dialFuncs = map[string][]string{

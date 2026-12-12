@@ -22,6 +22,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -63,6 +64,11 @@ var enrichBeforeUnlock func()
 // backgroundEnrichment decides whether resolve leaves the compiler indexers
 // to a background process.
 func backgroundEnrichment(g *Global, foreground bool) bool {
+	// A temporary checkout (--at) is removed once it is indexed; a process
+	// left behind would work on a tree that is gone.
+	if g.ephemeral {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("GRAPHLUME_ENRICH"))) {
 	case "foreground":
 		return false
@@ -198,7 +204,7 @@ func enrichRun(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptions)
 	if errors.Is(err, fs.ErrLocked) {
 		// One enricher at a time. It re-plans before it finishes, so asking
 		// again is enough.
-		_ = os.WriteFile(rerunPath, nil, 0o600)
+		_ = safefile.WriteNoFollow(rerunPath, nil, 0o600)
 		// Unless it looked for the request and let go between the TryLock
 		// and the write: then the lock is free now, and this one answers
 		// the request itself. A holder that lets go after this TryLock sees
@@ -569,7 +575,7 @@ func openLogFile(path string) (*os.File, error) {
 			_ = os.Rename(path, path+".1")
 		}
 	}
-	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|noFollow, 0o600) //nolint:gosec // G304: a fixed name under the index directory, checked above
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|safefile.NoFollow, 0o600) //nolint:gosec // G304: a fixed name under the index directory, checked above
 }
 
 // startBackgroundEnrichment starts the enricher and says so; a failure to

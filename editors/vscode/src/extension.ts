@@ -22,6 +22,7 @@ import type { LensRequest } from './codeLens';
 import { CallerLensProvider } from './codeLens';
 import { affectsGraphLume, binaryPath, currentProjectRoot, minConfidence, projectRootFor } from './config';
 import { runIndexStep } from './indexTask';
+import { registerMcpProvider } from './mcpProvider';
 import { ResultsView } from './resultsView';
 import { StatusController } from './statusBar';
 
@@ -441,6 +442,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('graphlume.showFullReport', () => results.showFullReport()),
     vscode.commands.registerCommand('graphlume.openResult', (row: Parameters<ResultsView['open']>[0]) => results.open(row)),
     vscode.languages.registerCodeLensProvider({ scheme: 'file' }, lenses),
+    registerMcpProvider(),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (affectsGraphLume(event)) {
         lenses.refresh();

@@ -75,6 +75,7 @@ type scipPullJSON struct {
 }
 
 func TestSCIPPullImportsOnlyUnchangedFiles(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"package.json": `{"name":"proj"}`,
@@ -165,6 +166,7 @@ func TestSCIPArtifactZipIsTreatedAsHostile(t *testing.T) {
 }
 
 func TestSCIPPullRequiredAttestationRefusesAndAutoRecords(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := isolate(t)
 	if r, err := filepath.EvalSymlinks(root); err == nil {

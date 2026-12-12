@@ -11,6 +11,7 @@ import (
 // --local-proof-only refuses an index whose compiler proof was pulled, so a
 // gate can insist that exact means "proved on this runner".
 func TestVerifyLocalProofOnlyRefusesPulledProof(t *testing.T) {
+	parallelTest(t)
 	root := indexedRepo(t)
 	if out, err := run(t, root, "verify", "--local-proof-only", "--changed", "shop.go"); err != nil && strings.Contains(err.Error(), "local-proof-only") {
 		t.Fatalf("a local index was refused: %v\n%s", err, out)

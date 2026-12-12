@@ -265,3 +265,20 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+// TestModelViewNotCopied: Decode views the matrix inside the bytes it is
+// given instead of copying it, so a model embedded in the binary costs no
+// second copy of its largest block.
+func TestModelViewNotCopied(t *testing.T) {
+	data := tinyBytes(t)
+	a, err := Decode(data, Expect{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, d := a.Header.VocabSize, a.Header.Dim
+	off := len(data) - trailerBytes - 4*v - v*d
+	data[off] ^= 0x55
+	if byte(a.Rows[0]) != data[off] {
+		t.Fatal("Rows is a copy of the matrix, not a view of the asset bytes")
+	}
+}

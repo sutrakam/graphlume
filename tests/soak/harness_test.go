@@ -634,11 +634,11 @@ func (r *repo) integrityProblems(ctx context.Context) []string {
 		},
 		{
 			"edges whose src symbol no longer exists",
-			`SELECT count(*) FROM edges e LEFT JOIN symbols s ON s.id = e.src_id WHERE s.id IS NULL`,
+			`SELECT count(*) FROM edges_v e LEFT JOIN symbols s ON s.id = e.src_id WHERE s.id IS NULL`,
 		},
 		{
 			"edges whose dst symbol no longer exists",
-			`SELECT count(*) FROM edges e LEFT JOIN symbols s ON s.id = e.dst_id WHERE s.id IS NULL`,
+			`SELECT count(*) FROM edges_v e LEFT JOIN symbols s ON s.id = e.dst_id WHERE s.id IS NULL`,
 		},
 		{
 			"files_fts_map rows whose file row no longer exists (these collide with a recycled FTS rowid and make the next ReplaceFile fail outright)",

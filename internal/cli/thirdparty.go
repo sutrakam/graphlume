@@ -99,7 +99,10 @@ func (t releaseTarget) String() string {
 var releaseTargets = []releaseTarget{
 	{GOOS: "darwin", GOARCH: "amd64"}, {GOOS: "darwin", GOARCH: "arm64"},
 	{GOOS: "linux", GOARCH: "amd64"}, {GOOS: "linux", GOARCH: "arm64"},
+	{GOOS: "linux", GOARCH: "arm"}, {GOOS: "linux", GOARCH: "386"},
+	{GOOS: "freebsd", GOARCH: "amd64"},
 	{GOOS: "windows", GOARCH: "amd64"}, {GOOS: "windows", GOARCH: "arm64"},
+	{GOOS: "windows", GOARCH: "386"},
 	{GOOS: "linux", GOARCH: "amd64", Cgo: true}, {GOOS: "linux", GOARCH: "arm64", Cgo: true},
 }
 
@@ -113,6 +116,55 @@ func goCommandEnv() []string {
 	return env
 }
 
+// linkedModulesFormat prints one "path version" line per linked module, and
+// for a module replaced by a directory in this tree (a replace with no
+// version) that directory as a third field: "path version dir".
+const linkedModulesFormat = "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{if and .Replace (not .Replace.Version)}} {{.Replace.Path}}{{end}}{{end}}{{end}}"
+
+// inTreeFork is a third-party module go.mod replaces with a directory in this
+// tree: GraphLume's fork of it, still under the upstream's licence, whose
+// notice the directory's LICENSE file carries.
+type inTreeFork struct {
+	Dir     string // the replace directive's directory, as go.mod spells it
+	License string // the upstream's SPDX licence
+}
+
+// inTreeForks is every in-tree fork the inventory accepts. A fork stays in
+// the inventory under its upstream path, the version go.mod requires and the
+// upstream licence; a directory replacement not named here fails listing and
+// the release gate, so a new fork cannot leave the inventory unchecked.
+var inTreeForks = map[string]inTreeFork{
+	"github.com/mattn/go-pointer": {Dir: "./internal/thirdparty/gopointer", License: "MIT"},
+}
+
+// parseLinkedModules reads linkedModulesFormat's output into path → version.
+func parseLinkedModules(out string) (map[string]string, error) {
+	mods := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		if len(f) > 2 {
+			if fork, ok := inTreeForks[f[0]]; !ok || fork.Dir != f[2] {
+				return nil, fmt.Errorf("go.mod replaces %s with the directory %s, which is not a known in-tree fork: add it to inTreeForks with its upstream licence", f[0], f[2])
+			}
+		}
+		mods[f[0]] = f[1]
+	}
+	return mods, nil
+}
+
+// applyInTreeForkLicences sets each in-tree fork's licence to its upstream's:
+// the fork's source is not in the module cache the detection reads.
+func applyInTreeForkLicences(mods []moduleInfo) {
+	for i := range mods {
+		if fork, ok := inTreeForks[mods[i].Path]; ok {
+			mods[i].License = fork.License
+		}
+	}
+}
+
 // linkedModules lists the modules whose packages ./cmd/graphlume links for
 // one target: exactly the `dep` lines `go version -m` prints for that
 // binary, computed without building it.
@@ -123,7 +175,7 @@ func linkedModules(ctx context.Context, root string, t releaseTarget) (map[strin
 		args = append(args, "-tags", "cgo_parser")
 		cgo = "1"
 	}
-	args = append(args, "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}", "./cmd/graphlume")
+	args = append(args, "-f", linkedModulesFormat, "./cmd/graphlume")
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = root
 	cmd.Env = append(goCommandEnv(), "GOOS="+t.GOOS, "GOARCH="+t.GOARCH, "CGO_ENABLED="+cgo)
@@ -133,14 +185,7 @@ func linkedModules(ctx context.Context, root string, t releaseTarget) (map[strin
 	if err != nil {
 		return nil, fmt.Errorf("go list -deps for %s: %w: %s", t, err, strings.TrimSpace(stderr.String()))
 	}
-	mods := map[string]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		path, ver, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if ok && path != "" {
-			mods[path] = ver
-		}
-	}
-	return mods, nil
+	return parseLinkedModules(string(out))
 }
 
 // listShippedModules returns every module linked into at least one release
@@ -311,6 +356,7 @@ func detectModuleLicenses(ctx context.Context, root string, mods []moduleInfo) {
 			mods[i].License = rs[i].License
 		}
 	}
+	applyInTreeForkLicences(mods)
 }
 
 // inventoryRows reduces an inventory to its module, version, direct and
@@ -363,7 +409,8 @@ func isGraphLumeSourceTree(root string) bool {
 }
 
 func newLicensesCmd(g *Global) *cobra.Command {
-	var check, gate bool
+	var check, gate, notice bool
+	var policy string
 	var binaries []string
 	cmd := &cobra.Command{
 		Use:   "licenses",
@@ -381,6 +428,12 @@ With --check, verifies the committed file lists what the release targets link an
 exits non-zero if it does not. That is the form CI runs. The licence column is
 not compared: it depends on what this machine's module cache holds.
 
+With --gate --policy <file>, in any project, checks every declared dependency
+against a policy (conventionally .graphlume/licenses.yml): allow, deny and
+review lists of SPDX ids, and exceptions that each need a package and a reason.
+It exits non-zero when a licence is denied or needs review (an unknown licence
+always does). With --notice, writes THIRD_PARTY_NOTICES.md for the project.
+
 With --json, writes nothing and runs no toolchain: it prints the licence of
 every dependency the index declares (go.mod, package.json, requirements.txt,
 pyproject.toml, Cargo.toml, pom.xml, build.gradle) as JSON.
@@ -395,6 +448,30 @@ downloaded and no package manager is run. A licence not found locally is
 "unknown", with the reason.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root := g.Config().RepoRoot
+			if policy != "" && !gate {
+				return fmt.Errorf("%w: --policy needs --gate", errInvalidArgument)
+			}
+			if notice && (gate || check) {
+				return fmt.Errorf("%w: --notice cannot be combined with --gate or --check", errInvalidArgument)
+			}
+			if gate && policy != "" {
+				// The policy gate reads the project's declared dependencies
+				// and prints text: a binary check, JSON and --check belong to
+				// GraphLume's own inventory gate, and are refused rather than
+				// silently skipped.
+				switch {
+				case len(binaries) > 0:
+					return fmt.Errorf("%w: --binary cannot be combined with --policy; it checks GraphLume's own inventory", errInvalidArgument)
+				case g.JSON:
+					return fmt.Errorf("%w: --json cannot be combined with --gate --policy; the policy gate prints text", errInvalidArgument)
+				case check:
+					return fmt.Errorf("%w: --check cannot be combined with --policy; --gate --policy already only checks", errInvalidArgument)
+				}
+				return licenseGate(cmd, g, policy)
+			}
+			if notice {
+				return licenseNotice(cmd, g)
+			}
 			if g.JSON && !check {
 				return licenseReport(cmd, g)
 			}
@@ -444,7 +521,7 @@ downloaded and no package manager is run. A licence not found locally is
 					return fmt.Errorf("read %s: %w", thirdPartyFile, err)
 				}
 				if !slices.Equal(inventoryRows(string(have)), inventoryRows(want)) {
-					return fmt.Errorf("%s is stale; run: graphlume licenses", thirdPartyFile)
+					return softenGate(cmd, exitVerdict(fmt.Errorf("%s is stale; run: graphlume licenses", thirdPartyFile)))
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "%s%s is current (%d modules)\n", donePrefix(cmd.OutOrStdout()), thirdPartyFile, len(mods))
 				return nil
@@ -465,7 +542,10 @@ downloaded and no package manager is run. A licence not found locally is
 		},
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "verify the committed file is current instead of writing it")
-	cmd.Flags().BoolVar(&gate, "gate", false, "fail on an unknown licence or one outside the allowlist (run 'go mod download' first); implies --check")
+	addFailOnCheck(cmd, "check", "drift")
+	cmd.Flags().BoolVar(&gate, "gate", false, "fail on an unknown licence or one outside the allowlist (run 'go mod download' first); implies --check; with --policy, gate any project against its policy file")
+	cmd.Flags().StringVar(&policy, "policy", "", "with --gate: check this project's dependencies against a licence policy file (allow, deny, review, exceptions), for any project")
+	cmd.Flags().BoolVar(&notice, "notice", false, "write THIRD_PARTY_NOTICES.md: this project's declared dependencies and the licence found for each")
 	cmd.Flags().StringArrayVar(&binaries, "binary", nil, "with --gate: also check this built binary's linked modules against the file (repeatable)")
 	return cmd
 }

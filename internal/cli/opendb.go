@@ -200,6 +200,31 @@ func openWritableCurrent(ctx stdctx.Context, path string) (*store.DB, error) {
 	return guardOpened(ctx, db, path, open)
 }
 
+// openReadOnlyAnyVersion opens an index read-only at whatever schema and
+// without the trust check, for a caller that only counts what is there and
+// treats a table it cannot read as empty: clean's report of the human data it
+// is about to delete must count an older or foreign index's rows too, and
+// refusing to open one would report nothing to lose.
+func openReadOnlyAnyVersion(ctx stdctx.Context, path string) (*store.DB, error) {
+	return store.Open(ctx, store.Options{Path: path, ReadOnly: true})
+}
+
+// openCandidateSingle opens, with one connection, a candidate index this
+// process has just built beside the installed one, to write into it before it
+// is installed (the human tables carried across). It was built at this
+// build's schema; one that is not is refused rather than written to.
+func openCandidateSingle(ctx stdctx.Context, path string) (*store.DB, error) {
+	db, err := store.Open(ctx, store.Options{Path: path, SingleConn: true})
+	if err != nil {
+		return nil, err
+	}
+	if err := store.CheckVersion(ctx, db.DB); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
 // openForTrustCheck opens an index read-only, at whatever schema, without the
 // trust check, for the check itself (setAsideIfForeign).
 func openForTrustCheck(ctx stdctx.Context, path string) (*store.DB, error) {
@@ -223,7 +248,7 @@ func stampIndexFile(ctx stdctx.Context, path string) error {
 		_ = db.Close()
 		return err
 	}
-	_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = db.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	return db.Close()
 }
 
@@ -238,7 +263,7 @@ func clearIndexStamp(ctx stdctx.Context, path string) error {
 		_ = db.Close()
 		return err
 	}
-	_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = db.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	return db.Close()
 }
 
@@ -276,6 +301,6 @@ func checkpointForBackup(ctx stdctx.Context, path string) {
 	}
 	// On the writer connection: a checkpoint takes the write lock, and the
 	// reader pool is for reads.
-	_, _ = db.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, _ = db.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	_ = db.Close()
 }

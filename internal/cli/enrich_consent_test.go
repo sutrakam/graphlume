@@ -11,6 +11,7 @@ import (
 // cfg.RepoBuildAllowed("java") as the blanket AllowRepoBuild, so agreeing to
 // Maven also ran compile_commands.json and MSBuild.
 func TestEnrichDoesNotTreatJavaConsentAsEveryLanguages(t *testing.T) {
+	parallelTest(t)
 	src, err := os.ReadFile(filepath.Join("enrich.go"))
 	if err != nil {
 		t.Fatal(err)

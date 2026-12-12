@@ -83,6 +83,7 @@ import (
 	"sync"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/snapshot"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -129,13 +130,19 @@ type Graph struct {
 	// useCSR routes Traverse through an in-memory CSRGraph snapshot of the run.
 	// Off by default: loading costs one pass over the edge table, which only
 	// pays back for a long-lived process (MCP server, portal) that traverses
-	// repeatedly. csrMu guards csr, which holds a single run's snapshot; a
-	// committed run is written in place, so it is keyed by run id and the
-	// run's mutation_seq, and reloaded when either moves.
+	// repeatedly. csrs holds the snapshot's generations: one per (run,
+	// mutation_seq). A committed run is written in place, so when its
+	// mutation_seq moves the next generation is patched from the current one
+	// with the files the pass changed, and loaded whole when those are not
+	// known or the run itself changed. Readers keep the current generation
+	// until the next is swapped in.
 	useCSR bool
-	csrMu  sync.Mutex
-	csr    *CSRGraph
-	csrSeq int64 // the run's mutation_seq csr was loaded at
+	csrs   *snapshot.Store[*CSRGraph]
+
+	// csrBuildHook, when set, runs as a CSR generation starts being patched.
+	// A test seam: it holds a build at a gate to show readers are not held
+	// up by it.
+	csrBuildHook func()
 }
 
 // Option configures a Graph at construction.
@@ -159,6 +166,7 @@ func New(db *store.DB, opts ...Option) *Graph {
 	for _, opt := range opts {
 		opt(g)
 	}
+	g.csrs = snapshot.New[*CSRGraph](csrSource{g})
 	return g
 }
 
@@ -178,27 +186,65 @@ func (g *Graph) Warm(ctx context.Context) error {
 	return err
 }
 
-// csrFor returns the CSR snapshot for runID, loading it if the cached one
-// belongs to a different run.
+// csrFor returns the CSR snapshot a traversal of runID answers from: the
+// generation at the run's current mutation sequence, or, while the update
+// pass builds that one (Advance), the published generation before it.
+//
+// Inside a call's snapshot (store.InSnapshot) only the generation at the
+// snapshot's own sequence answers: one built before or after it would mix
+// two states of the index in one answer with the call's SQL reads. csrFor
+// then returns nil and the caller traverses through SQL, which reads the
+// snapshot.
 func (g *Graph) csrFor(ctx context.Context, runID int64) (*CSRGraph, error) {
 	// A committed run is written in place (resolve, incremental index,
 	// compiler enrichment), and every pass that changes its edges moves
-	// mutation_seq: the snapshot is for one (run, sequence) pair.
+	// mutation_seq: a generation is for one (run, sequence) pair. The
+	// sequence is read before the edges, so a generation never claims a
+	// later one than it holds.
 	seq, err := g.mutationSeq(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("csr: %w", err)
 	}
-	g.csrMu.Lock()
-	defer g.csrMu.Unlock()
-	if g.csr != nil && g.csr.runID == runID && g.csrSeq == seq {
-		return g.csr, nil
-	}
-	c, err := g.LoadCSR(ctx, runID)
+	gen, err := g.csrs.At(ctx, runID, seq)
 	if err != nil {
 		return nil, err
 	}
-	g.csr, g.csrSeq = c, seq
-	return c, nil
+	if store.InSnapshot(ctx) && (gen.Run != runID || gen.Seq != seq) {
+		return nil, nil
+	}
+	return gen.Value, nil
+}
+
+// Advance builds the CSR generation of the committed run at its current
+// mutation sequence, patched from the published one with the files the
+// run's change log names, and swaps it in. The update pass calls it after
+// it wrote the run, so the build is on its path: traversals meanwhile answer
+// from the published generation. A Graph without a CSR snapshot, or that
+// has not loaded one yet, has nothing to advance.
+func (g *Graph) Advance(ctx context.Context) error {
+	if !g.useCSR || g.runID != 0 || g.afterLevel != nil || g.csrs.Current() == nil {
+		return nil
+	}
+	runID, err := g.run(ctx)
+	if err != nil {
+		return err
+	}
+	seq, err := g.mutationSeq(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("csr: %w", err)
+	}
+	_, err = g.csrs.Advance(ctx, runID, seq)
+	return err
+}
+
+// CSRGeneration reports the run and mutation sequence of the CSR generation
+// traversals answer from; ok is false before one is loaded.
+func (g *Graph) CSRGeneration() (run, seq int64, ok bool) {
+	gen := g.csrs.Current()
+	if gen == nil {
+		return 0, 0, false
+	}
+	return gen.Run, gen.Seq, true
 }
 
 // mutationSeq reads runID's mutation sequence, which every pass that writes
@@ -392,18 +438,13 @@ func scanHops(rows *sql.Rows, visit func(hop) error) error {
 }
 
 var (
-	edgeKinds = map[string]model.EdgeKind{
-		string(model.EdgeContains): model.EdgeContains, string(model.EdgeImports): model.EdgeImports,
-		string(model.EdgeReferences): model.EdgeReferences, string(model.EdgeCalls): model.EdgeCalls,
-		string(model.EdgeInstantiates): model.EdgeInstantiates,
-		string(model.EdgeExtends):      model.EdgeExtends, string(model.EdgeImplements): model.EdgeImplements,
-		string(model.EdgeDependsOn): model.EdgeDependsOn, string(model.EdgeExposes): model.EdgeExposes,
-		string(model.EdgeReads): model.EdgeReads, string(model.EdgeWrites): model.EdgeWrites,
-		string(model.EdgePublishes): model.EdgePublishes, string(model.EdgeConsumes): model.EdgeConsumes,
-		string(model.EdgeTestedBy): model.EdgeTestedBy, string(model.EdgeConfigures): model.EdgeConfigures,
-		string(model.EdgeTracesTo): model.EdgeTracesTo, string(model.EdgeViolates): model.EdgeViolates,
-		string(model.EdgeOwnedBy): model.EdgeOwnedBy, string(model.EdgeChangedBy): model.EdgeChangedBy,
-	}
+	edgeKinds = func() map[string]model.EdgeKind {
+		m := make(map[string]model.EdgeKind, len(model.EdgeKinds))
+		for _, k := range model.EdgeKinds {
+			m[string(k)] = k
+		}
+		return m
+	}()
 	confidences = map[string]model.Confidence{
 		string(model.ConfidenceExact):  model.ConfidenceExact,
 		string(model.ConfidenceHigh):   model.ConfidenceHigh,
@@ -457,18 +498,16 @@ func hopQuery(dir edgeDir, nIDs, nKinds, nConfs int) string {
 	var b strings.Builder
 	b.Grow(180 + 2*(nIDs+nKinds+nConfs))
 	if dir == dirOut {
-		b.WriteString("SELECT src_id, dst_id, kind, confidence FROM edges INDEXED BY idx_edges_src" +
+		b.WriteString("SELECT src_id, dst_id, " + store.EdgeKindName("") + ", confidence FROM edges INDEXED BY idx_edges_src" +
 			" WHERE index_run_id = ? AND src_id IN (")
 	} else {
-		b.WriteString("SELECT dst_id, src_id, kind, confidence FROM edges INDEXED BY idx_edges_dst" +
+		b.WriteString("SELECT dst_id, src_id, " + store.EdgeKindName("") + ", confidence FROM edges INDEXED BY idx_edges_dst" +
 			" WHERE index_run_id = ? AND dst_id IN (")
 	}
 	writePlaceholders(&b, nIDs)
 	b.WriteString(")")
 	if nKinds > 0 {
-		b.WriteString(" AND kind IN (")
-		writePlaceholders(&b, nKinds)
-		b.WriteString(")")
+		b.WriteString(" AND " + store.EdgeKindIDIn("", nKinds))
 	}
 	if nConfs > 0 {
 		b.WriteString(" AND confidence IN (")

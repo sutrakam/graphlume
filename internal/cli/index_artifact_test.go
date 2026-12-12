@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/codehost"
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
@@ -256,6 +260,7 @@ func readManifest(t *testing.T, dir string) indexManifest {
 }
 
 func TestIndexExportWritesManifestAndSnapshot(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	dir := exportTo(t, root)
@@ -306,6 +311,7 @@ func TestIndexExportWritesManifestAndSnapshot(t *testing.T) {
 }
 
 func TestIndexExportRefusesDirtyTreeUnlessAllowed(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	writeFiles(t, root, map[string]string{"shop.go": artifactFixtureSrc + "\nfunc Extra() {}\n"})
@@ -321,6 +327,7 @@ func TestIndexExportRefusesDirtyTreeUnlessAllowed(t *testing.T) {
 }
 
 func TestIndexExportRefusesAnIndexBuiltAtAnotherCommit(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	writeFiles(t, root, map[string]string{"more.go": "package shop\n"})
@@ -333,6 +340,7 @@ func TestIndexExportRefusesAnIndexBuiltAtAnotherCommit(t *testing.T) {
 }
 
 func TestIndexExportSnapshotIsConsistentWhileWriterRuns(t *testing.T) {
+	parallelTest(t)
 	skipWithoutGitOrSh(t)
 	root := indexedRepo(t)
 	// Hold a write transaction open on the live index: the snapshot must
@@ -361,6 +369,7 @@ func TestIndexExportSnapshotIsConsistentWhileWriterRuns(t *testing.T) {
 }
 
 func TestIndexPullInstallsAndAnswersFromADifferentCheckoutPath(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -449,6 +458,7 @@ func assertNoPathStored(t *testing.T, dbPath, needle string) {
 }
 
 func TestIndexPullRefusesWhatDoesNotMatchTheManifest(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -518,6 +528,7 @@ func hashFileOrFail(t *testing.T, p string) (string, int64, error) {
 }
 
 func TestIndexPullRefusesSchemaMismatchWithATypedError(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -565,6 +576,7 @@ func TestIndexPullRefusesSchemaMismatchWithATypedError(t *testing.T) {
 }
 
 func TestIndexPullRefusesPlantedTriggersAndBrokenGraphs(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -585,7 +597,7 @@ func TestIndexPullRefusesPlantedTriggersAndBrokenGraphs(t *testing.T) {
 		{"dangling edge", func(db *store.DB) {
 			_, err := db.Exec(`PRAGMA foreign_keys = OFF`)
 			must(t, err)
-			_, err = db.Exec(`DELETE FROM symbols WHERE id = (SELECT dst_id FROM edges LIMIT 1)`)
+			_, err = db.Exec(`DELETE FROM symbols WHERE id = (SELECT dst_id FROM edges_v LIMIT 1)`)
 			must(t, err)
 		}, "graph invariants"},
 	}
@@ -617,6 +629,7 @@ func TestIndexPullRefusesPlantedTriggersAndBrokenGraphs(t *testing.T) {
 }
 
 func TestIndexPullRefusesHostileZips(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -695,6 +708,7 @@ func TestIndexPullRefusesHostileZips(t *testing.T) {
 }
 
 func TestIndexPullKeepsAnExistingIndex(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -729,13 +743,14 @@ func TestIndexPullKeepsAnExistingIndex(t *testing.T) {
 		t.Error("a failed pull changed the existing index")
 	}
 
-	// A good forced pull replaces it and removes the backup.
+	// A good forced pull replaces it and keeps the backup until the next
+	// successful index.
 	gh.serve(t, sha, 7, zipOfExport(t, dir), false)
 	if out, err := run(t, other, "index", "pull", "--repo", "acme/shop", "--force"); err != nil {
 		t.Fatalf("forced pull: %v\n%s", err, out)
 	}
-	if fileExists(dbPath + ".bak") {
-		t.Error("the backup must go once the new index is in place")
+	if !fileExists(dbPath + ".bak") {
+		t.Error("the backup must stay until the next successful index")
 	}
 	if out, err := run(t, other, "callers", "Save"); err != nil || !strings.Contains(out, "Create") {
 		t.Fatalf("callers after forced pull: %v\n%s", err, out)
@@ -743,6 +758,7 @@ func TestIndexPullKeepsAnExistingIndex(t *testing.T) {
 }
 
 func TestIndexPullFallsBackToAnOlderCommit(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	oldSHA := headOf(t, root)
@@ -796,6 +812,7 @@ func TestIndexPullFallsBackToAnOlderCommit(t *testing.T) {
 }
 
 func TestIndexPullGHProblemsAreExplained(t *testing.T) {
+	skipUnlessSlow(t)
 	root := indexedRepo(t)
 	other := cloneOf(t, root)
 
@@ -843,6 +860,7 @@ func TestIndexPullGHProblemsAreExplained(t *testing.T) {
 }
 
 func TestOriginRepoParsesRemoteForms(t *testing.T) {
+	parallelTest(t)
 	for url, want := range map[string]string{
 		"https://github.com/acme/shop.git":          "acme/shop@github.com",
 		"https://github.com/acme/shop":              "acme/shop@github.com",
@@ -865,6 +883,7 @@ func TestOriginRepoParsesRemoteForms(t *testing.T) {
 // says it came from a successful push, schedule or manual run of this
 // repository's default branch, and its bytes are the bytes GitHub recorded.
 func TestPullFloorRefusesUntrustedRuns(t *testing.T) {
+	skipUnlessSlow(t)
 	root := indexedRepo(t)
 	other := cloneOf(t, root)
 	sha := headOf(t, root)
@@ -916,6 +935,7 @@ func TestPullFloorRefusesUntrustedRuns(t *testing.T) {
 }
 
 func TestIndexPullRecordsAnAttestedProofSource(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	t.Setenv("FAKE_GH_ATTEST", "ok")
 	root := indexedRepo(t)
@@ -940,6 +960,7 @@ func TestIndexPullRecordsAnAttestedProofSource(t *testing.T) {
 }
 
 func TestIndexPullRequiredAttestationRefusesAnUnattestedArtifact(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -955,6 +976,7 @@ func TestIndexPullRequiredAttestationRefusesAnUnattestedArtifact(t *testing.T) {
 }
 
 func TestIndexPullAutoAttestationContinuesAndSaysWhy(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	sha := headOf(t, root)
@@ -977,6 +999,7 @@ func TestIndexPullAutoAttestationContinuesAndSaysWhy(t *testing.T) {
 }
 
 func TestIndexPullRequiredAttestationNamesTheGHVersionItNeeds(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	t.Setenv("FAKE_GH_VERSION", "2.60.1")
 	root := indexedRepo(t)
@@ -990,6 +1013,7 @@ func TestIndexPullRequiredAttestationNamesTheGHVersionItNeeds(t *testing.T) {
 // GRAPHLUME_OFFLINE=1 forbids every download (internal/security), and the
 // pull commands download from GitHub. They refused nothing.
 func TestPullObeysTheDownloadRestriction(t *testing.T) {
+	skipUnlessSlow(t)
 	gh := installFakeGH(t)
 	root := indexedRepo(t)
 	gh.serve(t, headOf(t, root), 7, zipOfExport(t, exportTo(t, root)), false)
@@ -1010,5 +1034,105 @@ func TestPullObeysTheDownloadRestriction(t *testing.T) {
 	}
 	if calls, _ := os.ReadFile(filepath.Join(gh.dir, "calls.log")); len(calls) != 0 {
 		t.Errorf("gh was run despite the restriction:\n%s", calls)
+	}
+}
+
+func TestIndexPullFromURL(t *testing.T) {
+	root := indexedRepo(t)
+	zipData := zipOfExport(t, exportTo(t, root))
+	sum := sha256.Sum256(zipData)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+
+	var gitlabPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v4/") {
+			gitlabPath = r.URL.EscapedPath() + "?" + r.URL.RawQuery
+		}
+		_, _ = w.Write(zipData)
+	}))
+	defer srv.Close()
+
+	// Every command points the ledger at ~/.graphlume/network.jsonl.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	ledger := download.LedgerPath()
+	t.Cleanup(func() { download.SetLedger("") })
+
+	other := cloneOf(t, root)
+	out, err := run(t, other, "index", "pull", "--from", srv.URL+"/index.zip", "--digest", digest)
+	if err != nil {
+		t.Fatalf("pull --from URL: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Installed") || !strings.Contains(out, "Not attested") {
+		t.Errorf("unexpected output:\n%s", out)
+	}
+	if callers, err := run(t, other, "callers", "Save"); err != nil || !strings.Contains(callers, "Create") {
+		t.Errorf("the pulled index does not answer callers of Save: %v\n%s", err, callers)
+	}
+	if b, _ := os.ReadFile(ledger); !strings.Contains(string(b), "127.0.0.1") {
+		t.Errorf("the network ledger has no line for the download: %q", b)
+	}
+
+	// A wrong digest installs nothing.
+	third := cloneOf(t, root)
+	bad := "sha256:" + strings.Repeat("0", 64)
+	if out, err := run(t, third, "index", "pull", "--from", srv.URL+"/index.zip", "--digest", bad); err == nil {
+		t.Errorf("a wrong digest must be refused:\n%s", out)
+	}
+	if fileExists(filepath.Join(third, IndexDir, IndexFile)) {
+		t.Error("an index was installed despite the digest mismatch")
+	}
+	// No digest, and s3:// itself, are refused with advice.
+	if _, err := run(t, third, "index", "pull", "--from", srv.URL+"/index.zip"); err == nil {
+		t.Error("a source without --digest must be refused")
+	}
+	if _, err := run(t, third, "index", "pull", "--from", "s3://bucket/key.zip", "--digest", digest); err == nil ||
+		!strings.Contains(err.Error(), "presign") {
+		t.Errorf("s3:// must point at a presigned URL: %v", err)
+	}
+
+	// GitLab: the job-artifact endpoint is built from the project, ref and job.
+	old := defaultGitLabURL
+	defaultGitLabURL = srv.URL
+	t.Cleanup(func() { defaultGitLabURL = old })
+	if out, err := run(t, third, "index", "pull", "--from", "gitlab:acme/shop@main", "--digest", digest); err != nil {
+		t.Fatalf("pull --from gitlab: %v\n%s", err, out)
+	}
+	if !strings.Contains(gitlabPath, "projects/acme%2Fshop/jobs/artifacts/main/download?job=graphlume-index") {
+		t.Errorf("gitlab endpoint = %q", gitlabPath)
+	}
+}
+
+// TestIndexPullWithoutGh: a GitLab pull goes through the code-host interface
+// and runs with no gh on PATH, sending the operator's token to the instance.
+func TestIndexPullWithoutGh(t *testing.T) {
+	root := indexedRepo(t)
+	zipData := zipOfExport(t, exportTo(t, root))
+	sum := sha256.Sum256(zipData)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+
+	var tok string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok = r.Header.Get("PRIVATE-TOKEN")
+		_, _ = w.Write(zipData)
+	}))
+	defer srv.Close()
+	old := defaultGitLabURL
+	defaultGitLabURL = srv.URL
+	t.Cleanup(func() { defaultGitLabURL = old })
+	t.Setenv("HOME", t.TempDir())
+	t.Cleanup(func() { download.SetLedger("") })
+	other := cloneOf(t, root)
+	t.Setenv("PATH", t.TempDir()) // no gh anywhere
+	if _, err := exec.LookPath("gh"); err == nil {
+		t.Fatal("gh is still reachable")
+	}
+	t.Setenv(codehost.GitLabTokenEnv, "glpat-test")
+
+	if out, err := run(t, other, "index", "pull", "--from", "gitlab:acme/shop@main", "--digest", digest); err != nil {
+		t.Fatalf("pull without gh: %v\n%s", err, out)
+	}
+	if tok != "glpat-test" {
+		t.Errorf("token sent to the instance = %q", tok)
 	}
 }

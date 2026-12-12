@@ -14,6 +14,7 @@ import (
 // FIFO it never returns (the MCP outline/skeleton tools open with O_NONBLOCK
 // and refuse it). See the edge findings.
 func TestEdgeOutlineOfAFIFODoesNotBlock(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	fifo := filepath.Join(root, "pipe.go")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {

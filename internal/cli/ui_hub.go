@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 
@@ -47,7 +49,7 @@ func hubHome() (string, error) {
 }
 
 func hubCatalog(home string) uihub.Catalog {
-	return uihub.Catalog{Home: home, IndexPath: projectIndexPath}
+	return uihub.Catalog{Home: home, IndexPath: projectIndexPath, Cache: uihub.NewStatCache(uihub.DefaultStatCacheTTL)}
 }
 
 // findByRoot is the registered project whose root is root.
@@ -74,19 +76,26 @@ type hubProject struct {
 func hubProjectFor(g *Global) hubProject {
 	root := g.Config().RepoRoot
 	out := hubProject{ID: filepath.Base(multirepo.CanonicalPath(root))}
-	if _, err := os.Stat(g.DBPath()); err == nil {
-		out.Indexed = true
+	dbPath := g.DBPath()
+	markIndexed := func() {
+		if _, err := os.Stat(dbPath); err == nil {
+			out.Indexed = true
+		}
 	}
 	home, err := hubHome()
 	if err != nil {
+		markIndexed()
 		return out
 	}
 	if ps, err := hubCatalog(home).Load(); err == nil {
 		if p, ok := findByRoot(ps, root); ok {
+			dbPath = hubCatalog(home).IndexFor(p)
+			markIndexed()
 			out.ID, out.Registered, out.Attached = p.ID, true, p.Attached
 			return out
 		}
 	}
+	markIndexed()
 	if reg, err := multirepo.LoadGlobalRegistry(home); err == nil {
 		out.ID = registrationID(reg.Projects, root)
 	}
@@ -194,9 +203,31 @@ func removeHubToken(pid int) {
 	}
 }
 
-// loginURL is page with the hub token in its query: the page keeps the token
-// (in the browser's storage for the hub's origin) and drops it from the
-// address. Without a token it is page.
+// hubOpenURL is the address `ui --open` hands the browser for page: the
+// hub's /login with a one-time code written to dir (uihub.LoginDir), which the
+// hub trades for its session cookie before sending the browser on to page.
+// The hub token itself never reaches the browser's arguments, where any
+// process on the machine could read it. When no code can be written it is
+// page, which opens without a session.
+func hubOpenURL(dir, page string) string {
+	u, err := url.Parse(page)
+	if err != nil || u.Host == "" {
+		return page
+	}
+	code, err := uihub.WriteLoginCode(dir)
+	if err != nil {
+		return page
+	}
+	next := u.EscapedPath()
+	if next == "" {
+		next = "/"
+	}
+	return u.Scheme + "://" + u.Host + "/login?code=" + code + "&next=" + url.QueryEscape(next)
+}
+
+// loginURL is page with the hub token in its query, the URL `ui` prints for
+// copying: the hub trades the token for an HttpOnly session cookie and sends
+// the browser on to page without it. Without a token it is page.
 func loginURL(page, token string) string {
 	if token == "" {
 		return page
@@ -209,23 +240,46 @@ func loginURL(page, token string) string {
 // to the hub and returns it.
 func ensureAttached(ctx stdctx.Context, g *Global, home string) (uihub.Project, error) {
 	root := g.Config().RepoRoot
-	dbPath := g.DBPath()
-	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
-		return uihub.Project{}, fmt.Errorf("no index at %s — run 'graphlume init' and 'graphlume index' first", dbPath)
-	}
 	cat := hubCatalog(home)
 	ps, err := cat.Load()
 	if err != nil {
 		return uihub.Project{}, err
 	}
 	p, ok := findByRoot(ps, root)
+	// A registered project's index is where the registry recorded it.
+	dbPath := g.DBPath()
+	if ok {
+		dbPath = cat.IndexFor(p)
+	}
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return uihub.Project{}, fmt.Errorf("no index at %s — run 'graphlume init' and 'graphlume index' first", dbPath)
+	}
 	if !ok {
+		// The same repository, moved: offer to keep its ID and attachment
+		// rather than register a second project.
+		if c := rebindCandidate(ctx, home, root); c != nil {
+			if stdinIsTerminal() {
+				_ = offerRebind(ctx, home, root, c, os.Stdin, os.Stderr)
+			} else {
+				_, _ = fmt.Fprintf(os.Stderr, "This repository looks like project %s, whose directory %s is gone: 'graphlume ui relocate %s %s' keeps its ID.\n",
+					c.ID, c.RootPath, uihub.ShellQuote(c.ID), uihub.ShellQuote(root))
+			}
+			if ps, err = cat.Load(); err != nil {
+				return uihub.Project{}, err
+			}
+			p, ok = findByRoot(ps, root)
+		}
+	}
+	if !ok {
+		origin, rc := repoIdentity(ctx, root)
 		if err := multirepo.RegisterProject(ctx, home, multirepo.ProjectEntry{
-			Name:     g.Config().ProjectName,
-			RootPath: root,
-			DBPath:   dbPath,
-			LockPath: filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
-			Mode:     "single_repo",
+			Name:       g.Config().ProjectName,
+			RootPath:   root,
+			DBPath:     dbPath,
+			LockPath:   filepath.Join(filepath.Dir(dbPath), "reindex.lock"),
+			Mode:       "single_repo",
+			Origin:     origin,
+			RootCommit: rc,
 		}); err != nil {
 			return uihub.Project{}, fmt.Errorf("register %s: %w", root, err)
 		}
@@ -250,12 +304,23 @@ func ensureAttached(ctx stdctx.Context, g *Global, home string) (uihub.Project, 
 // it. The semantic model is shared with parent when consent and restrictions
 // are the same, so several open projects never load several copies of it.
 func projectGlobal(parent *Global, root string) (*Global, error) {
-	if multirepo.CanonicalPath(root) == multirepo.CanonicalPath(parent.cfg.RepoRoot) {
+	return projectGlobalDB(parent, root, "")
+}
+
+// projectGlobalDB is projectGlobal reading the index at dbPath (the registry's
+// recorded DBPath) when that is not the default location; "" means default.
+func projectGlobalDB(parent *Global, root, dbPath string) (*Global, error) {
+	if multirepo.CanonicalPath(root) == multirepo.CanonicalPath(parent.cfg.RepoRoot) &&
+		(dbPath == "" || dbPath == parent.DBPath()) {
 		return parent, nil
 	}
+	if dbPath == projectIndexPath(root) {
+		dbPath = ""
+	}
 	pg := &Global{
-		JSON: parent.JSON, Verbose: parent.Verbose, Quiet: parent.Quiet, Project: root,
-		log: parent.log, osPolicy: parent.osPolicy,
+		dbOverride: dbPath,
+		JSON:       parent.JSON, Verbose: parent.Verbose, Quiet: parent.Quiet, Project: root,
+		log: parent.log, osPolicy: parent.osPolicy, watchWorkers: parent.watchWorkers,
 	}
 	cfg, err := config.LoadWith(root, config.LoadOptions{OSPolicy: pg.loadOSPolicy()})
 	if err != nil {
@@ -280,11 +345,11 @@ func projectGlobal(parent *Global, root string) (*Global, error) {
 // for a tool it does not call, and Health needs the full-profile tools).
 func portalRuntime(parent *Global) uihub.Builder {
 	return func(ctx stdctx.Context, p uihub.Project) (http.Handler, func(), error) {
-		pg, err := projectGlobal(parent, p.Path)
+		pg, err := projectGlobalDB(parent, p.Path, p.DBPath)
 		if err != nil {
 			return nil, nil, err
 		}
-		srv, closeServer, err := openAgentServer(ctx, pg, agentServerOptions{Profile: config.MCPFull, EstateOptional: true})
+		srv, closeServer, err := openAgentServer(ctx, pg, agentServerOptions{Profile: config.MCPFull, EstateOptional: true, NoAudit: true})
 		if err != nil {
 			if store.IsCorrupt(err) {
 				// The hub names the fix for this one (index_corrupt).
@@ -309,13 +374,26 @@ func portalRuntime(parent *Global) uihub.Builder {
 		cached := answercache.Cached(life, api, portalRevision(pg.DBPath(), pg.Config().RepoRoot), func(c stdctx.Context) {
 			srv.PrewarmIndex(c)
 		}, portalOpening)
-		return cached, func() {
+		h := cached
+		if hubStudio != nil {
+			h = hubStudio(cached, Version)
+		}
+		return h, func() {
+			// The warm-up and the answers computed in the background read
+			// the index: they end before the server they call closes, so
+			// nothing opens the index again after the runtime is closed.
 			stop()
+			answercache.Wait(cached)
 			_ = inv.Close()
 			closeServer()
 		}, nil
 	}
 }
+
+// hubStudio, when a file of the build sets it (in an init function), adds
+// Studio to a hub project's runtime. A build that leaves that file out serves
+// the API alone, as optionalCommands does for commands.
+var hubStudio func(api http.Handler, version string) http.Handler
 
 // portalOpening is what the portal's pages ask when they open (see
 // internal/portal/assets/app.js), slowest first: the hub asks them in the
@@ -343,14 +421,18 @@ type hubInfo struct {
 	PID         int    `json:"pid"`
 	Address     string `json:"address"`
 	HomeProject string `json:"home_project"`
+	// Owner is a hash of the uid the hub runs as. A hub that names another
+	// owner is not joined; one that names none is an older build, and is.
+	Owner string `json:"owner"`
 }
 
 type probeResult int
 
 const (
-	probeFree    probeResult = iota // nothing listens there
-	probeIsHub                      // a GraphLume hub answers
-	probeForeign                    // something else holds the port
+	probeFree       probeResult = iota // nothing listens there
+	probeIsHub                         // a GraphLume hub answers
+	probeForeign                       // something else holds the port
+	probeOtherOwner                    // a GraphLume hub of another user answers
 )
 
 var hubClient = &http.Client{
@@ -373,6 +455,9 @@ func probeHub(addr string) (hubInfo, probeResult) {
 			// it. The URL printed, and the token appended to it, go to the
 			// address that was asked, never to one the answer names.
 			info.Address = addr
+			if info.Owner != "" && info.Owner != uihub.OwnerID() {
+				return info, probeOtherOwner
+			}
 			return info, probeIsHub
 		}
 		return hubInfo{}, probeForeign
@@ -384,6 +469,10 @@ func probeHub(addr string) (hubInfo, probeResult) {
 	_ = ln.Close()
 	return hubInfo{}, probeFree
 }
+
+// hubPortAfterOtherOwner is the port a `ui` starts its own hub on when the
+// requested one is held by another user's hub: any free port.
+func hubPortAfterOtherOwner(uiOptions) int { return 0 }
 
 // findHub finds the hub `ui` should join. With a port, it is whatever answers
 // there. With port 0 (any port), it is the newest recorded portal that
@@ -407,6 +496,23 @@ func findHub(host string, port int) (hubInfo, probeResult, string) {
 	return hubInfo{}, probeFree, ""
 }
 
+// hubLogBackups is how many earlier hub logs are kept beside hub.log.
+const hubLogBackups = 3
+
+// openHubLog opens a fresh hub.log for the hub about to start. The previous
+// run's log (the output that says why that hub died) is kept as hub.log.1,
+// older ones shifting to .2 and .3, instead of being truncated away.
+func openHubLog(path string) (*os.File, error) {
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 { //nolint:gosec // G703: the hub's own log path under the user's state directory
+		_ = os.Remove(fmt.Sprintf("%s.%d", path, hubLogBackups)) //nolint:gosec // G703: as above
+		for i := hubLogBackups - 1; i >= 1; i-- {
+			_ = os.Rename(fmt.Sprintf("%s.%d", path, i), fmt.Sprintf("%s.%d", path, i+1)) //nolint:gosec // G703: as above
+		}
+		_ = os.Rename(path, path+".1") //nolint:gosec // G703: as above
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // G304: GraphLume's own log under the user's home
+}
+
 // spawnHub starts `ui --foreground` detached, its output in
 // ~/.graphlume/hub.log, and waits for it to answer.
 func spawnHub(g *Global, home string, opts uiOptions) (hubInfo, error) {
@@ -420,8 +526,8 @@ func spawnHub(g *Global, home string, opts uiOptions) (hubInfo, error) {
 	}
 	logPath := filepath.Join(home, multirepo.GlobalRegistryDir, "hub.log")
 	c := exec.Command(exe, args...) //nolint:gosec // G204: this binary, with arguments built here
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o750); err == nil {
-		if logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil { //nolint:gosec // G304: GraphLume's own log under the user's home
+	if err := safefile.MkdirPrivate(filepath.Dir(logPath)); err == nil {
+		if logf, err := openHubLog(logPath); err == nil {
 			defer func() { _ = logf.Close() }()
 			c.Stdout, c.Stderr = logf, logf
 		}
@@ -740,4 +846,50 @@ func portalRevision(dbPath, repoRoot string) func(stdctx.Context) string {
 		}
 		return b.String()
 	}
+}
+
+// hubRevisions reads the freshness poll's token for hub projects: the same
+// one that keys a project's answer cache (portalRevision), read without
+// opening its runtime. A reader holds the repository open, so one is kept per
+// project ID: a relocated project's reader is replaced, and a detached one's
+// dropped (Forget), so readers never pile up for paths the hub no longer
+// serves.
+type hubRevisions struct {
+	cat     uihub.Catalog
+	mu      sync.Mutex
+	readers map[string]hubRevisionReader
+}
+
+type hubRevisionReader struct {
+	path string
+	read func(stdctx.Context) string
+}
+
+func newHubRevisions(cat uihub.Catalog) *hubRevisions {
+	return &hubRevisions{cat: cat, readers: map[string]hubRevisionReader{}}
+}
+
+// Read is p's revision token.
+func (h *hubRevisions) Read(ctx stdctx.Context, p uihub.Project) string {
+	h.mu.Lock()
+	rd, ok := h.readers[p.ID]
+	if !ok || rd.path != p.Path {
+		rd = hubRevisionReader{path: p.Path, read: portalRevision(h.cat.IndexFor(p), p.Path)}
+		h.readers[p.ID] = rd
+	}
+	h.mu.Unlock()
+	return rd.read(ctx)
+}
+
+// Forget drops id's reader: the hub calls it when id is detached.
+func (h *hubRevisions) Forget(id string) {
+	h.mu.Lock()
+	delete(h.readers, id)
+	h.mu.Unlock()
+}
+
+func (h *hubRevisions) len() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.readers)
 }

@@ -19,7 +19,7 @@ import (
 // and callers listed both.
 const contradictedSQL = `
 	SELECT h.id
-	  FROM edges h
+	  FROM edges_v h
 	  JOIN symbols hd ON hd.id = h.dst_id
 	  JOIN files hf ON hf.index_run_id = h.index_run_id AND hf.path = h.evidence_file
 	  JOIN compiler_coverage cc ON cc.index_run_id = h.index_run_id AND cc.file_id = hf.id
@@ -27,18 +27,18 @@ const contradictedSQL = `
 	   AND h.source <> 'compiler'
 	   AND h.kind IN ('CALLS','INSTANTIATES')
 	   AND NOT EXISTS (
-	       SELECT 1 FROM edges x
+	       SELECT 1 FROM edges_v x
 	        WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
 	          AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
 	          AND x.kind IN ('CALLS','INSTANTIATES') AND x.dst_id = h.dst_id)
-	   AND (SELECT COUNT(*) FROM edges x JOIN symbols xd ON xd.id = x.dst_id
+	   AND (SELECT COUNT(*) FROM edges_v x JOIN symbols xd ON xd.id = x.dst_id
 	         WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
 	           AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
 	           AND x.kind IN ('CALLS','INSTANTIATES') AND xd.name = hd.name) >=
 	       (SELECT COUNT(*) FROM symbol_references r
 	         WHERE r.index_run_id = h.index_run_id AND r.file_id = hf.id
 	           AND r.start_line = h.evidence_line AND r.name = hd.name)
-	   AND EXISTS (SELECT 1 FROM edges x JOIN symbols xd ON xd.id = x.dst_id
+	   AND EXISTS (SELECT 1 FROM edges_v x JOIN symbols xd ON xd.id = x.dst_id
 	         WHERE x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
 	           AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
 	           AND x.kind IN ('CALLS','INSTANTIATES') AND xd.name = hd.name)
@@ -117,13 +117,13 @@ func (r *Registry) withdrawContradicted(ctx context.Context, runID int64, scope 
 		INSERT INTO temp.contradicted_rebind (file_id, line, old, new)
 		SELECT hf.id, h.evidence_line, h.dst_id, MIN(x.dst_id)
 		  FROM contradicted_edge c
-		 CROSS JOIN edges h ON h.id = c.id
+		 CROSS JOIN edges_v h ON h.id = c.id
 		 CROSS JOIN files hf ON hf.index_run_id = h.index_run_id AND hf.path = h.evidence_file
 		 CROSS JOIN symbols hd ON hd.id = h.dst_id
 		 CROSS JOIN edges x INDEXED BY idx_edges_evidence
-		         ON x.index_run_id = h.index_run_id AND x.evidence_file = h.evidence_file
-		        AND x.evidence_line = h.evidence_line AND x.source = 'compiler'
-		        AND x.kind IN ('CALLS','INSTANTIATES')
+		         ON x.evidence_file_id = hf.id
+		        AND x.evidence_line = h.evidence_line AND x.source_id = 1
+		        AND x.kind_id IN (SELECT id FROM edge_kinds WHERE name IN ('CALLS','INSTANTIATES'))
 		 CROSS JOIN symbols xd ON xd.id = x.dst_id AND xd.name = hd.name
 		 GROUP BY hf.id, h.evidence_line, h.dst_id
 		HAVING COUNT(DISTINCT x.dst_id) = 1`); err != nil {

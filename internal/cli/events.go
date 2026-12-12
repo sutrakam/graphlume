@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -39,9 +38,7 @@ Supported brokers:
 			}
 
 			if g.JSON {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(report)
+				return emitJSON(cmd.OutOrStdout(), report)
 			}
 
 			out := cmd.OutOrStdout()
@@ -111,9 +108,7 @@ func newEventsTopicCmd(g *Global) *cobra.Command {
 			}
 
 			if g.JSON {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(target)
+				return emitJSON(cmd.OutOrStdout(), target)
 			}
 
 			out := cmd.OutOrStdout()

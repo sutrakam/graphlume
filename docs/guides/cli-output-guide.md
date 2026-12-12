@@ -101,7 +101,7 @@ $ graphlume --json status
   "project": "payment-platform",
   "index_path": "/work/payment-platform/.graphlume/index.db",
   "index_status": "ready",
-  "schema_version": 2,
+  "index_schema_version": 2,
   "index_run": 3,
   "git_revision": "eae0f8a662b912761434ed4a606c74d33f111471",
   "files": 18,
@@ -2649,7 +2649,7 @@ On stderr:
 ```text
 index_revision: 3  built at commit eae0f8a
 note: 12 symbol(s) share a fully-qualified name with another; their node ids carry a '@<path>' (and, if that still ties, '#L<line>') suffix so no symbol is dropped and no edge is re-parented
-note: csv export is lossy — edge list only: nodes with no edges are omitted, node kind is not carried, edge weight is not carried, and a cell starting with =, +, -, or @ is prefixed with a quote to block spreadsheet formula injection
+note: csv export is lossy — edge list only: nodes with no edges are omitted, node kind is not carried, edge weight is not carried, and a cell starting with =, +, -, @, a tab or a carriage return (or a full-width =, +, - or @) is prefixed with a quote to block spreadsheet formula injection
 ```
 
 ```console
@@ -2678,7 +2678,7 @@ The JSON form has `"directed": true`, a `nodes` array (`id`, `kind`) and an
 - Render DOT with `graphlume export --format dot | dot -Tsvg -o graph.svg`, or use
   `--format svg` with no Graphviz.
 
-**Useful flags:** `--format csv|dot|graphml|json|svg`, `--out <file>`,
+**Useful flags:** `--format csv|dot|graphml|json|scip|svg`, `--out <file>`,
 `--min-confidence`.
 
 ---

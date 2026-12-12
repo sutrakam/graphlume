@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -19,9 +18,15 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/extractver"
+	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/parsecache"
+	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -236,17 +241,15 @@ func forgetLegacyIndex(path string) {
 // SQLite keeps beside it: the repository commits it. False when git or the
 // repository is absent. Only read; the repository's fsmonitor is off.
 func gitTracksIndex(ctx stdctx.Context, path string) bool {
-	bin, err := exec.LookPath("git")
-	if err != nil {
+	if gitexec.Path() == "" {
 		return false
 	}
 	root := filepath.Dir(filepath.Dir(path))
 	ctx, cancel := stdctx.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rel := IndexDir + "/" + IndexFile
-	cmd := exec.CommandContext(ctx, bin, "-C", root, "-c", "core.fsmonitor=false", "ls-files", "-z", "--", //nolint:gosec // G204: fixed git subcommand
-		rel, rel+"-wal", rel+"-shm", rel+"-journal")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd := gitexec.Command(ctx, root, "ls-files", "-z", "--", rel, rel+"-wal", rel+"-shm", rel+"-journal")
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	out, err := cmd.Output()
 	return err == nil && len(bytes.TrimSpace(out)) > 0
 }
@@ -347,17 +350,14 @@ func admitLegacyIndex(ctx stdctx.Context, path string) error {
 }
 
 // setAsideForeignIndex moves a foreign index, with its -wal and -shm, to a
-// dated name beside it and returns that name. Nothing is deleted.
+// dated name beside it and returns that name. Older set-aside copies are
+// pruned (pruneSetAside): the newest, this one, is kept for a week.
 func setAsideForeignIndex(path string) (string, error) {
-	aside := path + ".untrusted-" + time.Now().UTC().Format("20060102T150405Z")
-	if err := os.Rename(path, aside); err != nil {
+	aside, err := store.SetAside(path, "untrusted", time.Now())
+	if err != nil {
 		return "", fmt.Errorf("set the untrusted index aside: %w", err)
 	}
-	for _, ext := range []string{"-wal", "-shm"} {
-		if _, err := os.Lstat(path + ext); err == nil {
-			_ = os.Rename(path+ext, aside+ext)
-		}
-	}
+	pruneSetAside(path, time.Now())
 	return aside, nil
 }
 
@@ -408,4 +408,95 @@ func setAsideIfForeign(ctx stdctx.Context, path string) (aside, why string, err 
 	}
 	aside, err = setAsideForeignIndex(path)
 	return aside, why, err
+}
+
+// sharedStoreFor opens the shared store of the project g serves
+// (internal/sharedstore), or returns nil when it is off (storage.shared,
+// GRAPHLUME_SHARED_STORE) or the project has none: not a git repository, or
+// one with no commit and no origin. A store GraphLume refuses (another user
+// owns it, or others can write it) is reported and not used. A committed
+// index is seeded only if it verifies under this machine's index key, and
+// the seeded copy is stamped anew.
+func sharedStoreFor(g *Global) *sharedstore.Store {
+	cfg := g.Config()
+	if cfg.RepoRoot == "" || g.ephemeral || !sharedstore.Enabled(cfg.Storage.Shared) {
+		return nil
+	}
+	s, err := sharedstore.Open(cfg.RepoRoot, indexSettingsHash(g), machineIndexKey)
+	if err != nil {
+		if !errors.Is(err, sharedstore.ErrNoStore) {
+			g.Log().Warn("the shared index store is not used", "err", err)
+		}
+		return nil
+	}
+	return s
+}
+
+// parseCaches holds the parse cache opened for each project and store base
+// in this process (parseCacheKey -> *parsecache.Cache). A refresh, whether a
+// hook's, a watch pass's or serve's, reuses it: opening it again would
+// compute the store key and read the cache's whole index each time, where
+// the open cache only reads what other processes appended since.
+var parseCaches sync.Map
+
+type parseCacheKey struct{ root, base string }
+
+// parseCacheFor is the parse cache in the shared store of the project g
+// serves, or nil when there is no store (see sharedStoreFor) or the cache
+// cannot be opened: then every file is parsed, as without a store. It is
+// opened once per process; only an open that succeeded is kept.
+func parseCacheFor(g *Global) pipeline.ParseCache {
+	cfg := g.Config()
+	if cfg.RepoRoot == "" || !sharedstore.Enabled(cfg.Storage.Shared) {
+		return nil
+	}
+	key := parseCacheKey{root: cfg.RepoRoot, base: sharedstore.BaseDir()}
+	if c, ok := parseCaches.Load(key); ok {
+		return c.(*parsecache.Cache)
+	}
+	s := sharedStoreFor(g)
+	if s == nil {
+		return nil
+	}
+	c, err := parsecache.Open(s.ParseCacheDir())
+	if err != nil {
+		g.Log().Warn("the parse cache is not used", "err", err)
+		return nil
+	}
+	got, _ := parseCaches.LoadOrStore(key, c)
+	return got.(*parsecache.Cache)
+}
+
+// indexSettingsHash names what an index of this project depends on besides
+// its commit: the project's .graphlume.yml, the workspace scope, the
+// extractor versions and the schema. A committed index built under other
+// settings is never seeded.
+func indexSettingsHash(g *Global) string {
+	cfg := g.Config()
+	var yml []byte
+	if cfg.RepoConfigFile != "" {
+		// Read under the same cap and regular-file check as the loader; a
+		// file the loader accepted reads the same here.
+		yml, _, _ = config.ReadRepoConfig(cfg.RepoConfigFile)
+	}
+	latest, _ := store.LatestVersion()
+	return sharedstore.SettingsHash(string(yml), "workspace="+g.Workspace, extractver.Describe(), fmt.Sprintf("schema=%d", latest))
+}
+
+// commitToSharedStore publishes the index at primary as the committed index
+// of HEAD when the checkout is clean, and points the checkout at the store.
+// A failure only means the next checkout builds its own index.
+func commitToSharedStore(ctx stdctx.Context, g *Global, s *sharedstore.Store, primary string) {
+	if s == nil {
+		return
+	}
+	root := g.Config().RepoRoot
+	if head, ok := sharedstore.HeadIfClean(ctx, root); ok {
+		if err := s.CommitIndex(head, s.SettingsHash, primary); err != nil {
+			g.Log().Warn("the index was not added to the shared store", "err", err)
+		}
+	}
+	if err := s.WritePointer(root, ""); err != nil {
+		g.Log().Warn("could not write "+IndexDir+"/"+sharedstore.PointerFile, "err", err)
+	}
 }

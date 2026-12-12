@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 )
 
 // History through the git binary, for repositories go-git declines.
@@ -36,13 +37,7 @@ import (
 
 // gitBinary is the git executable, or "" when none is on PATH. A variable so
 // a test can make it absent.
-var gitBinary = func() string {
-	p, err := exec.LookPath("git")
-	if err != nil {
-		return ""
-	}
-	return p
-}
+var gitBinary = gitexec.Path
 
 // binaryProbe remembers whether the git binary accepts a repository, so the
 // check runs once per Repo rather than once per history call.
@@ -134,18 +129,15 @@ func readOnlyGit(ctx context.Context, root string, args ...string) ([]byte, erro
 
 // readOnlyGitInput is readOnlyGit with stdin as the command's standard input.
 func readOnlyGitInput(ctx context.Context, root string, stdin io.Reader, args ...string) ([]byte, error) {
-	bin := gitBinary()
-	if bin == "" {
+	if gitBinary() == "" {
 		return nil, errors.New("git: no git executable on PATH")
 	}
 	full := append([]string{
-		"-C", root,
-		"-c", "core.fsmonitor=false",
 		"-c", "log.showSignature=false",
 		"--no-pager",
 	}, args...)
-	cmd := exec.CommandContext(ctx, bin, full...) //nolint:gosec // G204: fixed git subcommands with arguments this package builds
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd := gitexec.Command(ctx, root, full...)
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -163,19 +155,16 @@ func readOnlyGitInput(ctx context.Context, root string, stdin io.Reader, args ..
 // a stream. wait reaps the process and reports its failure, if any; call it
 // exactly once, after the stream is read or the context cancelled.
 func (r *Repo) gitStream(ctx context.Context, args ...string) (io.Reader, func() error, error) {
-	bin := gitBinary()
-	if bin == "" {
+	if gitBinary() == "" {
 		return nil, nil, errors.New("git: no git executable on PATH")
 	}
 	full := append([]string{
-		"-C", r.root,
-		"-c", "core.fsmonitor=false",
 		"-c", "log.showSignature=false",
 		"-c", "core.quotePath=false",
 		"--no-pager",
 	}, args...)
-	cmd := exec.CommandContext(ctx, bin, full...) //nolint:gosec // G204: fixed git subcommands with arguments this package builds
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd := gitexec.Command(ctx, r.root, full...)
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()

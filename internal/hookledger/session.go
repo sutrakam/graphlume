@@ -65,7 +65,7 @@ func (l *Ledger) AddFocus(ctx context.Context, fs []Focus) error {
 		if f.Line <= 0 || len(f.PathKey) != 64 {
 			continue
 		}
-		if _, err := l.db.Writer().ExecContext(ctx, `INSERT INTO hook_focus (session_id, ts, path_hash, line) VALUES (?, ?, ?, ?)`,
+		if _, err := l.db.ExecWrite(ctx, `INSERT INTO hook_focus (session_id, ts, path_hash, line) VALUES (?, ?, ?, ?)`,
 			session(f.Session), f.Time.Unix(), f.PathKey, f.Line); err != nil {
 			return err
 		}
@@ -75,7 +75,7 @@ func (l *Ledger) AddFocus(ctx context.Context, fs []Focus) error {
 
 // AddRead writes one read row.
 func (l *Ledger) AddRead(ctx context.Context, r ReadRow) error {
-	_, err := l.db.Writer().ExecContext(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten) VALUES (?, ?, ?, ?, ?, ?)`,
+	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_reads (session_id, ts, path_hash, bytes, ranged, rewritten) VALUES (?, ?, ?, ?, ?, ?)`,
 		session(r.Session), r.Time.Unix(), r.Hash, max(r.Bytes, 0), bit(r.Ranged), bit(r.Rewritten))
 	return err
 }
@@ -171,4 +171,41 @@ func RecordRead(ctx context.Context, root string, r ReadRow) {
 	}
 	defer func() { _ = l.Close() }()
 	_ = l.AddRead(ctx, r)
+}
+
+// Kinds of hook_searches row.
+const (
+	SearchKindSearch = "search"
+	SearchKindGraph  = "graph"
+)
+
+// AddSearch writes one search or one GraphLume call of a session.
+func (l *Ledger) AddSearch(ctx context.Context, sess string, t time.Time, kind string) error {
+	_, err := l.db.ExecWrite(ctx, `INSERT INTO hook_searches (session_id, ts, kind) VALUES (?, ?, ?)`,
+		session(sess), t.Unix(), kind)
+	return err
+}
+
+// SearchesSinceGraph counts the session's searches after its last GraphLume
+// call, within the session window.
+func (l *Ledger) SearchesSinceGraph(ctx context.Context, sess string, now time.Time) (int, error) {
+	var n int
+	err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hook_searches s
+		WHERE s.session_id = ? AND s.kind = 'search' AND s.ts >= ?
+		  AND s.id > COALESCE((SELECT MAX(g.id) FROM hook_searches g WHERE g.session_id = s.session_id AND g.kind = 'graph'), 0)`,
+		session(sess), now.Add(-SessionWindow).Unix()).Scan(&n)
+	if missingTable(err) {
+		return 0, nil
+	}
+	return n, err
+}
+
+// RecordGraph notes a GraphLume call of the session, best effort.
+func RecordGraph(ctx context.Context, root, sess string, t time.Time) {
+	l, err := Open(ctx, root)
+	if err != nil {
+		return
+	}
+	defer func() { _ = l.Close() }()
+	_ = l.AddSearch(ctx, sess, t, SearchKindGraph)
 }

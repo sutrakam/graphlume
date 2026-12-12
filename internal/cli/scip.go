@@ -36,7 +36,7 @@ typechecker established.`,
 func newSCIPImportCmd(g *Global) *cobra.Command {
 	var (
 		pathPrefix string
-		maxBytes   int64
+		maxBytesIn string
 	)
 
 	cmd := &cobra.Command{
@@ -149,6 +149,10 @@ Index first, resolve second, import third:
 			if err := reg.MarkFileRollupStale(ctx, run.ID); err != nil {
 				return err
 			}
+			maxBytes, err := parseMaxBytes(maxBytesIn)
+			if err != nil {
+				return err
+			}
 			start := time.Now()
 			imp := scipimport.NewImporter(reg, run.ID, scip.Options{
 				RepoRoot:   cfg.RepoRoot,
@@ -211,8 +215,8 @@ Index first, resolve second, import third:
 	cmd.Flags().StringVar(&pathPrefix, "path-prefix", "",
 		"repo-relative directory the index's documents hang off, when the index "+
 			"records absolute build-container paths")
-	cmd.Flags().Int64Var(&maxBytes, "max-bytes", 0,
-		"cap the index size in bytes (0 = default, negative = no cap)")
+	cmd.Flags().StringVar(&maxBytesIn, "max-bytes", "",
+		"cap the index size in bytes (default 8 GiB; 0 or off = no cap)")
 	return cmd
 }
 

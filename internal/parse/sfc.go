@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
 	"github.com/satyendrakumarsingh/graphlume/internal/relazy"
 	"path/filepath"
 	"strings"
@@ -105,9 +106,15 @@ func (p *sfcParser) Parse(ctx context.Context, path string, src []byte) (*Result
 	// A lone carriage return is a line break, as the script's own parser reads
 	// it (see normalizeLoneCR). Normalised once here, the block offsets, the
 	// component's own lines and the template's agree with the script's.
-	src = normalizeLoneCR(src)
+	src = langdetect.BlankBOM(normalizeLoneCR(src))
 
 	blocks := scriptBlocks(src)
+	if p.language == "astro" {
+		// The front matter between the two `---` fences is TypeScript.
+		if fm := astroFrontMatter(src); fm != nil {
+			blocks = append([][]int{fm}, blocks...)
+		}
+	}
 
 	// The component is itself a definition: `Button.vue` defines `Button`,
 	// whatever its script holds, and a component with no script at all
@@ -568,7 +575,7 @@ func templateComponents(src []byte, blocks [][]int, imports []Import) ([]Referen
 		}
 		bound[a] = a
 		ext := filepath.Ext(imp.Path)
-		if ext == ".vue" || ext == ".svelte" {
+		if ext == ".vue" || ext == ".svelte" || ext == ".astro" {
 			stem := strings.TrimSuffix(filepath.Base(imp.Path), ext)
 			if componentName.MatchString(stem) && stem != a {
 				bound[a] = stem
@@ -828,3 +835,36 @@ func dropShadowedBindings(in []model.Symbol) []model.Symbol {
 
 // interface assertion: sfcParser is a Parser.
 var _ Parser = (*sfcParser)(nil)
+
+// astroFrontMatter returns the block indexes (shaped like a scriptBlocks
+// entry, with no attributes) of an Astro component's front matter: the code
+// between a `---` line at the top of the file and the next `---` line. Nil
+// when the file has none.
+func astroFrontMatter(src []byte) []int {
+	start := 0
+	if bytes.HasPrefix(src, []byte("\xEF\xBB\xBF")) {
+		start = 3
+	}
+	rest := src[start:]
+	first := bytes.IndexByte(rest, '\n')
+	if first < 0 || strings.TrimSpace(string(rest[:first])) != "---" {
+		return nil
+	}
+	bodyStart := start + first + 1
+	pos := bodyStart
+	for pos <= len(src) {
+		end := bytes.IndexByte(src[pos:], '\n')
+		lineEnd := len(src)
+		if end >= 0 {
+			lineEnd = pos + end
+		}
+		if strings.TrimSpace(string(src[pos:lineEnd])) == "---" {
+			return []int{start, lineEnd, start, start, bodyStart, pos}
+		}
+		if end < 0 {
+			return nil
+		}
+		pos = lineEnd + 1
+	}
+	return nil
+}

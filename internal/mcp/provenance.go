@@ -76,9 +76,24 @@ type Provenance struct {
 	// had to do when this answer was given; absent once it is done.
 	RefreshPending int `json:"refresh_pending,omitempty"`
 
+	// Freshness is the index's standing against HEAD: current (built from
+	// HEAD), behind (built from an ancestor of HEAD, or files are still being
+	// re-indexed), diverged (built from a commit HEAD does not descend from,
+	// as after a branch switch or rebase) or unknown (a commit is missing or
+	// cannot be compared). Commits only; the caveat covers the working tree.
+	Freshness string `json:"freshness"`
+
 	// Caveat is always set. It states what the comparison above does not cover.
 	Caveat string `json:"caveat"`
 }
+
+// Freshness values.
+const (
+	FreshnessCurrent  = "current"
+	FreshnessBehind   = "behind"
+	FreshnessDiverged = "diverged"
+	FreshnessUnknown  = "unknown"
+)
 
 const uncommittedCaveat = "This compares commits only. Staged, unstaged and untracked changes are " +
 	"invisible to the index and are NOT reflected here — a matching commit does not mean the " +
@@ -105,7 +120,16 @@ func ProvenanceFor(builtAtSHA, headSHA string, ageSeconds int64) *Provenance {
 			shortSHA(builtAtSHA), shortSHA(headSHA), uncommittedCaveat)
 	}
 
+	fresh := FreshnessBehind
+	switch {
+	case headSHA == "" || builtAtSHA == "":
+		fresh = FreshnessUnknown
+	case matches:
+		fresh = FreshnessCurrent
+	}
+
 	return &Provenance{
+		Freshness:        fresh,
 		BuiltAtSHA:       builtAtSHA,
 		HeadSHA:          headSHA,
 		HeadMatchesBuild: matches,

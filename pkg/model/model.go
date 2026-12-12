@@ -73,6 +73,7 @@ const (
 	SourceRuntime    SourceType = "runtime"     // OpenTelemetry spans
 	SourceExternal   SourceType = "external"    // dependency manifests, advisories
 	SourceInferred   SourceType = "inferred"    // heuristic with no direct evidence
+	SourceDeclared   SourceType = "declared"    // stated by a person in .graphlume/links.yml
 )
 
 // EntityKind enumerates the node types in the knowledge graph. Spec §8.
@@ -106,6 +107,16 @@ const (
 	KindHeading EntityKind = "heading"
 )
 
+// EntityKinds lists every entity kind, in declaration order.
+func EntityKinds() []EntityKind {
+	return []EntityKind{
+		KindRepository, KindModule, KindDirectory, KindFile, KindPackage, KindClass,
+		KindInterface, KindFunction, KindMethod, KindField, KindConstant, KindVariable,
+		KindTypeAlias, KindEndpoint, KindTable, KindColumn, KindEvent, KindTest,
+		KindConfiguration, KindDependency, KindCommit, KindHeading,
+	}
+}
+
 // EdgeKind enumerates relationship types in the knowledge graph. Spec §8.
 type EdgeKind string
 
@@ -135,7 +146,37 @@ const (
 	EdgeViolates     EdgeKind = "VIOLATES"
 	EdgeOwnedBy      EdgeKind = "OWNED_BY"
 	EdgeChangedBy    EdgeKind = "CHANGED_BY"
+	// Deployment relationships read from infrastructure files. A Service
+	// DEPLOYS its workload, a workload DEPLOYS an image, a Dockerfile stage
+	// BUILDS an image, a CI job PROVISIONS terraform resources and a workflow
+	// event or an earlier job TRIGGERS a job. CONFIGURED_BY keeps its meaning.
+	EdgeDeploys    EdgeKind = "DEPLOYS"
+	EdgeBuilds     EdgeKind = "BUILDS"
+	EdgeProvisions EdgeKind = "PROVISIONS"
+	EdgeTriggers   EdgeKind = "TRIGGERS"
 )
+
+// EdgeKinds is every edge kind this build writes, in declaration order. It is
+// the one list readers build their own tables from (the graph's interning,
+// the kinds links.yml may declare), so a kind added above is known
+// everywhere at once.
+var EdgeKinds = []EdgeKind{
+	EdgeContains, EdgeImports, EdgeReferences, EdgeCalls, EdgeDocuments,
+	EdgeInstantiates, EdgeExtends, EdgeImplements, EdgeDependsOn, EdgeExposes,
+	EdgeReads, EdgeWrites, EdgePublishes, EdgeConsumes, EdgeTestedBy,
+	EdgeConfigures, EdgeTracesTo, EdgeViolates, EdgeOwnedBy, EdgeChangedBy,
+	EdgeDeploys, EdgeBuilds, EdgeProvisions, EdgeTriggers,
+}
+
+// Known reports whether k is one of EdgeKinds.
+func (k EdgeKind) Known() bool {
+	for _, x := range EdgeKinds {
+		if x == k {
+			return true
+		}
+	}
+	return false
+}
 
 // Position is a 1-indexed line and 0-indexed byte column in a file.
 type Position struct {
@@ -276,6 +317,17 @@ type Symbol struct {
 	// all it can say. Bit 16 of symbols.flags.
 	Singleton bool `json:"singleton,omitempty"`
 
+	// Fixture is true for a Python function decorated `@pytest.fixture` (or
+	// `@fixture`, `@pytest_asyncio.fixture`): the definition a test function's
+	// parameter of the same name is bound to. Bit 32 of symbols.flags.
+	Fixture bool `json:"fixture,omitempty"`
+
+	// Deprecated is true for a definition its author marked deprecated: a Go
+	// `Deprecated:` doc paragraph, `@Deprecated`, JSDoc/TSDoc `@deprecated`,
+	// C# `[Obsolete]`, Rust `#[deprecated]`, Python `warnings.deprecated`.
+	// False is "no marker read". Bit 64 of symbols.flags.
+	Deprecated bool `json:"deprecated,omitempty"`
+
 	// Conditional is true for a definition that exists in some builds and not
 	// in others. Rust: under a `#[cfg(...)]` attribute, on itself or on an
 	// item that encloses it. C and C++: a function definition written inside a
@@ -291,6 +343,18 @@ type Symbol struct {
 	// usually also implemented for the owned type, under the same qualified name,
 	// and which one a call reaches depends on whether the receiver is borrowed.
 	RefImpl bool `json:"ref_impl,omitempty"`
+
+	// SigHash and BodyHash split a definition in two, where internal/parse
+	// could find its body: SigHash hashes what a caller can see (kind, name,
+	// the declaration from its decorators to the body opener, whitespace
+	// collapsed: parameters, results, receiver, type parameters, modifiers,
+	// plus the visibility flags), BodyHash the body's bytes. An edit that
+	// moves BodyHash alone changes nothing another file binds to, so an
+	// incremental update keeps the edges into the definition and resolves
+	// only the edited file (gap K7). 0 is "not computed" and compares as
+	// unknown. Columns symbols.sig_hash and symbols.body_hash, migration 0030.
+	SigHash  int64 `json:"sig_hash,omitempty"`
+	BodyHash int64 `json:"body_hash,omitempty"`
 
 	// Confidence describes how reliably this symbol was extracted. Symbols are
 	// usually high or exact; a Tier-1 generic extraction may be medium.
@@ -488,7 +552,18 @@ const (
 	SymbolFlagRefImpl = 8
 	// SymbolFlagSingleton: a Ruby method defined on the class or module itself.
 	SymbolFlagSingleton = 16
+	// SymbolFlagFixture: a Python function decorated `@pytest.fixture`.
+	SymbolFlagFixture = 32
+	// SymbolFlagDeprecated: the definition carries its language's deprecation
+	// marker (see Symbol.Deprecated).
+	SymbolFlagDeprecated = 64
 )
+
+// RefKindFixture is the reference kind of a pytest fixture use: a parameter
+// of a test or of a fixture that names the fixture pytest supplies. The
+// parser writes it (internal/parse/pytestfixture.go) and the resolver binds it
+// (internal/resolve/infer/pytestfixture.go); one constant so the two agree.
+const RefKindFixture = "reference.fixture"
 
 // Flags is the symbol's bit set as the index stores it.
 func (s Symbol) Flags() int {
@@ -507,6 +582,12 @@ func (s Symbol) Flags() int {
 	}
 	if s.Singleton {
 		f |= SymbolFlagSingleton
+	}
+	if s.Fixture {
+		f |= SymbolFlagFixture
+	}
+	if s.Deprecated {
+		f |= SymbolFlagDeprecated
 	}
 	return f
 }

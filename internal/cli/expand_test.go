@@ -12,6 +12,7 @@ import (
 // "refund"; svc/unrelated.go holds Render and nothing else of these.
 
 func TestSearchExpandFlag(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	raw, err := run(t, root, "--json", "search", "refund", "--expand", "Save,Repo,Render,OR")
 	if err != nil {
@@ -64,6 +65,7 @@ func TestSearchExpandFlag(t *testing.T) {
 }
 
 func TestContextAndPromptExpandFlags(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	const task = "where do we charge the customer"
 

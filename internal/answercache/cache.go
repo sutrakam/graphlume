@@ -99,6 +99,12 @@ type briefAnswer struct {
 	at  time.Time
 }
 
+// briefCall is one brief answer being computed; done closes when ans is set.
+type briefCall struct {
+	done chan struct{}
+	ans  *cachedAnswer
+}
+
 const (
 	maxCacheEntries = 512
 	maxCacheBytes   = 48 << 20
@@ -134,16 +140,42 @@ type answerCache struct {
 	// seeds are the calls the warm-up asks.
 	seeds []warmCall
 
-	mu       sync.Mutex
-	rev      string
-	entries  map[string]*cachedAnswer
-	bytes    int
-	flights  map[string]*flight
-	brief    map[string]briefAnswer // answers kept for a few seconds, by tool and arguments
-	recent   []warmCall             // most recent first, distinct
-	rewarm   bool
-	warmBusy bool
+	mu      sync.Mutex
+	rev     string
+	entries map[string]*cachedAnswer
+	bytes   int
+	flights map[string]*flight
+	brief   map[string]briefAnswer // answers kept for a few seconds, by tool and arguments
+	// briefFlight is the brief answer being computed, by key: callers that
+	// miss while it runs wait for it instead of asking the tool again.
+	briefFlight map[string]*briefCall
+	recent      []warmCall             // most recent first, distinct
+	askedAt     map[warmCall]time.Time // when a person last asked each remembered call
+	rewarm      bool
+	warmBusy    bool
+	// bg counts the goroutines the cache started: the warm-up and revision
+	// watcher, and each answer computed in the background. closing, once set
+	// by Wait, makes the cache start no more of them.
+	bg      sync.WaitGroup
+	closing bool
+
+	// quiet is how long the revision must stay unchanged before the cache is
+	// warmed again; recentWindow is how recently a call must have been asked
+	// to be asked again; idleAfter is how long without any tool call makes the
+	// runtime idle, which is not warmed at all.
+	quiet, recentWindow, idleAfter time.Duration
+	changedAt, lastActive          time.Time
 }
+
+const (
+	// rewarmQuiet keeps an agent's burst of edits from re-asking everything
+	// after each one: the warm-up waits for the revision to settle.
+	rewarmQuiet = 30 * time.Second
+	// rewarmRecent limits the re-asked calls to those a person made lately.
+	rewarmRecent = 10 * time.Minute
+	// rewarmIdle leaves a runtime nobody is looking at alone.
+	rewarmIdle = 5 * time.Minute
+)
 
 // warmCall is one tool call the warm-up asks.
 type warmCall struct {
@@ -155,6 +187,9 @@ func newAnswerCache(api http.Handler, revision func(context.Context) string) *an
 	return &answerCache{
 		api: api, revision: revision, base: context.Background(),
 		entries: map[string]*cachedAnswer{}, flights: map[string]*flight{},
+		askedAt: map[warmCall]time.Time{},
+		quiet:   rewarmQuiet, recentWindow: rewarmRecent, idleAfter: rewarmIdle,
+		lastActive: time.Now(),
 	}
 }
 
@@ -163,7 +198,7 @@ func newAnswerCache(api http.Handler, revision func(context.Context) string) *an
 // answered from the cache; every other path goes to api unchanged.
 // The same rule applies: api must not authorise per caller. life bounds the
 // warm-up, the revision watcher and every answer computed for the cache; end
-// it before closing what api reads. opening is what the server's own page asks
+// it, and Wait for the handler, before closing what api reads. opening is what the server's own page asks
 // when it opens, as {tool, JSON arguments}: the warm-up asks those. A nil revision returns api as it is.
 func Cached(life context.Context, api http.Handler, revision func(context.Context) string, before func(context.Context), opening [][2]string) http.Handler {
 	if revision == nil {
@@ -177,6 +212,22 @@ func Cached(life context.Context, api http.Handler, revision func(context.Contex
 	}
 	c.startWarm(life, before, nil)
 	return c
+}
+
+// Wait returns once every goroutine Cached started for h has ended: the
+// warm-up, the revision watcher and the answers computed in the background,
+// each of which calls the API and so reads the index. End the life given to
+// Cached first, then Wait, then close what the API reads: an answer still
+// being computed after its server closed would open the index again, after
+// the caller believed it was done with it. A handler Cached did not wrap
+// (a nil revision) has nothing to wait for.
+func Wait(h http.Handler) {
+	if c, ok := h.(*answerCache); ok {
+		c.mu.Lock()
+		c.closing = true
+		c.mu.Unlock()
+		c.bg.Wait()
+	}
 }
 
 // canonicalArgs re-encodes a JSON object with sorted keys, so two calls that
@@ -219,6 +270,7 @@ func (c *answerCache) currentRevision(ctx context.Context) string {
 		c.flights = map[string]*flight{}
 		if changed {
 			c.rewarm = true
+			c.changedAt = time.Now()
 		}
 	}
 	c.mu.Unlock()
@@ -228,6 +280,11 @@ func (c *answerCache) currentRevision(ctx context.Context) string {
 // ServeHTTP answers a tool call from the cache when it can.
 func (c *answerCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name, isCall := strings.CutPrefix(r.URL.Path, APIPrefix+"/tools/")
+	if isCall {
+		c.mu.Lock()
+		c.lastActive = time.Now()
+		c.mu.Unlock()
+	}
 	if isCall && r.Method == http.MethodPost && briefTools[name] && !hasCredential(r) {
 		c.serveBrief(w, r, name)
 		return
@@ -292,16 +349,40 @@ func (c *answerCache) serveBrief(w http.ResponseWriter, r *http.Request, name st
 	c.mu.Unlock()
 	how := "hit"
 	ans := b.ans
-	if !have || time.Since(b.at) > briefTTL || strings.Contains(strings.ToLower(r.Header.Get("Cache-Control")), "no-cache") {
+	if noCache := strings.Contains(strings.ToLower(r.Header.Get("Cache-Control")), "no-cache"); noCache {
 		how = "miss"
-		ans = c.compute(r.Context(), warmCall{Tool: name, Args: args}, r.Host)
-		if keepable(ans) {
-			c.mu.Lock()
-			if c.brief == nil {
-				c.brief = map[string]briefAnswer{}
+		ans = c.computeBrief(r.Context(), key, warmCall{Tool: name, Args: args}, r.Host)
+	} else if !have || time.Since(b.at) > briefTTL {
+		// Every page asks it in its header, so many miss at once when it
+		// expires: one computation answers them all.
+		how = "miss"
+		c.mu.Lock()
+		f, running := c.briefFlight[key]
+		if !running {
+			f = &briefCall{done: make(chan struct{})}
+			if c.briefFlight == nil {
+				c.briefFlight = map[string]*briefCall{}
 			}
-			c.brief[key] = briefAnswer{ans: ans, at: time.Now()}
+			c.briefFlight[key] = f
+		}
+		c.mu.Unlock()
+		if !running {
+			// Not tied to the request that started it: the others wait on it.
+			ctx := c.base
+			if ctx == nil {
+				ctx = context.WithoutCancel(r.Context())
+			}
+			f.ans = c.computeBrief(ctx, key, warmCall{Tool: name, Args: args}, r.Host)
+			c.mu.Lock()
+			delete(c.briefFlight, key)
 			c.mu.Unlock()
+			close(f.done)
+		}
+		select {
+		case <-f.done:
+			ans = f.ans
+		case <-r.Context().Done():
+			return
 		}
 	}
 	h := w.Header()
@@ -313,6 +394,20 @@ func (c *answerCache) serveBrief(w http.ResponseWriter, r *http.Request, name st
 	_, _ = w.Write(ans.body)
 }
 
+// computeBrief asks api for a brief answer and keeps it when it may be kept.
+func (c *answerCache) computeBrief(ctx context.Context, key string, call warmCall, host string) *cachedAnswer {
+	ans := c.compute(ctx, call, host)
+	if keepable(ans) {
+		c.mu.Lock()
+		if c.brief == nil {
+			c.brief = map[string]briefAnswer{}
+		}
+		c.brief[key] = briefAnswer{ans: ans, at: time.Now()}
+		c.mu.Unlock()
+	}
+	return ans
+}
+
 // answer returns the cached answer to call, or computes it once however many
 // ask at the same time. The computation is not tied to the request that
 // started it: a person who leaves the screen does not throw away an answer
@@ -320,6 +415,11 @@ func (c *answerCache) serveBrief(w http.ResponseWriter, r *http.Request, name st
 func (c *answerCache) answer(ctx context.Context, rev string, call warmCall, host string, fresh bool) (*cachedAnswer, string) {
 	key := anonymous + "\x00" + call.Tool + "\x00" + call.Args
 	c.mu.Lock()
+	if c.closing {
+		// Wait has begun: nothing more runs in the background.
+		c.mu.Unlock()
+		return c.compute(ctx, call, host), "bypass"
+	}
 	if rev != c.rev {
 		// The revision moved between reading it and getting here; answer
 		// this call without the cache rather than mix revisions.
@@ -339,7 +439,11 @@ func (c *answerCache) answer(ctx context.Context, rev string, call warmCall, hos
 		// waiting on this key, and the first one hanging up must not cancel
 		// the answer the others are waiting for. fill bounds itself with
 		// computeTimeout.
-		go c.fill(rev, key, call, host, f) //nolint:gosec // G118: see above
+		c.bg.Add(1)
+		go func() { //nolint:gosec // G118: the flight is shared by every waiter, so it must not die with the first request's context; fill bounds itself with computeTimeout
+			defer c.bg.Done()
+			c.fill(rev, key, call, host, f)
+		}()
 	}
 	c.mu.Unlock()
 	select {
@@ -424,6 +528,10 @@ func (c *answerCache) evictLocked() {
 func (c *answerCache) remember(call warmCall) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.askedAt == nil {
+		c.askedAt = map[warmCall]time.Time{}
+	}
+	c.askedAt[call] = time.Now()
 	for i, k := range c.recent {
 		if k == call {
 			if i == 0 {
@@ -438,8 +546,32 @@ func (c *answerCache) remember(call warmCall) {
 	copy(c.recent[1:], c.recent)
 	c.recent[0] = call
 	if len(c.recent) > maxRemembered {
+		delete(c.askedAt, c.recent[maxRemembered])
 		c.recent = c.recent[:maxRemembered]
 	}
+}
+
+// rewarmCallsLocked is what to ask after a revision change: the seed calls and
+// the calls a person made within recentWindow, without repeats.
+func (c *answerCache) rewarmCallsLocked(now time.Time) []warmCall {
+	seen := map[warmCall]bool{}
+	var calls []warmCall
+	for _, s := range c.seeds {
+		if args, ok := canonicalArgs([]byte(s.Args)); ok && cacheableTools[s.Tool] {
+			k := warmCall{Tool: s.Tool, Args: args}
+			if !seen[k] {
+				seen[k] = true
+				calls = append(calls, k)
+			}
+		}
+	}
+	for _, k := range c.recent {
+		if !seen[k] && now.Sub(c.askedAt[k]) <= c.recentWindow {
+			seen[k] = true
+			calls = append(calls, k)
+		}
+	}
+	return calls
 }
 
 // warm asks calls in the background, a few at a time, so that the first visit
@@ -489,12 +621,21 @@ func (c *answerCache) watch(ctx context.Context, interval time.Duration) {
 		}
 		c.currentRevision(ctx)
 		c.mu.Lock()
+		now := time.Now()
 		again := c.rewarm && !c.warmBusy
 		var calls []warmCall
+		if again && now.Sub(c.lastActive) > c.idleAfter {
+			// Nobody is using this runtime: leave it cold; the next visit
+			// computes what it needs.
+			c.rewarm, again = false, false
+		}
+		if again && now.Sub(c.changedAt) < c.quiet {
+			again = false // still changing; wait for it to settle
+		}
 		if again {
 			c.rewarm = false
 			c.warmBusy = true
-			calls = append(calls, c.recent...)
+			calls = c.rewarmCallsLocked(now)
 		}
 		c.mu.Unlock()
 		if again {

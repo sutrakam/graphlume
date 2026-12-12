@@ -149,6 +149,7 @@ func (d cliDoc) docSection(path string) string {
 // looks at top-level commands only, so a subcommand (system index, workspace
 // list) could be added and never documented.
 func TestEveryCommandAndSubcommandHasASection(t *testing.T) {
+	parallelTest(t)
 	doc := readCLIDoc(t)
 	cmds := visibleCommands(NewRoot())
 	for _, path := range sortedKeys(cmds) {
@@ -187,6 +188,7 @@ func lookupInTree(c *cobra.Command, name string) bool {
 // command that does not have it is worse (setup --workspace, setup
 // --keep-nested).
 func TestEveryFlagIsInItsCommandsSection(t *testing.T) {
+	parallelTest(t)
 	doc := readCLIDoc(t)
 	cmds := visibleCommands(NewRoot())
 	for _, path := range sortedKeys(cmds) {
@@ -238,6 +240,10 @@ var defaultAllowed = map[string]string{
 	"serve --audit-log":              "empty flag; $GRAPHLUME_AUDIT_LOG applies",
 	"serve --profile":                "empty flag; mcp.profile, else minimal (config.DefaultProfile)",
 	"ui --port":                      "7777 unless $GRAPHLUME_UI_PORT is set; the row says both",
+	"resolve --workers":              "zero flag; $GRAPHLUME_GOTYPES_WORKERS applies, else the CPUs",
+	"handoff --client":               "empty flag; the brief is written for claude-code",
+	"affected --head":                "empty flag means HEAD, as for impact",
+	"deprecated --min-confidence":    "empty flag; callers of every tier count",
 }
 
 // docDefault pulls the default a flag-table row states: "(default 50)",
@@ -286,6 +292,7 @@ func sameDefault(doc, def string) bool {
 // and "standard (default)" against minimal. A default a flag-table row states
 // must be the one --help prints, unless defaultAllowed explains why not.
 func TestFlagTableDefaultsMatchTheCode(t *testing.T) {
+	parallelTest(t)
 	doc := readCLIDoc(t)
 	cmds := visibleCommands(NewRoot())
 	for _, h := range doc.headings {
@@ -368,6 +375,7 @@ func syncCLIReference(src string) string {
 // failing. The copy is not in every checkout; where it is absent there is
 // nothing to compare.
 func TestTheCLIReferenceCopyMatches(t *testing.T) {
+	parallelTest(t)
 	src, err := os.ReadFile(filepath.Join("..", "..", "docs", "CLI.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -397,6 +405,7 @@ func TestTheCLIReferenceCopyMatches(t *testing.T) {
 // allowed only as a deliberate placeholder: one upper-case word, such as
 // `FILE`.
 func TestFlagUsageHasNoAccidentalPlaceholder(t *testing.T) {
+	parallelTest(t)
 	placeholder := regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 	var walk func(path string, c *cobra.Command)
 	walk = func(path string, c *cobra.Command) {
@@ -471,4 +480,50 @@ func tableFlags(text string) []string {
 		}
 	}
 	return out
+}
+
+// TestDocsSyncGlobalFlags: every flag the root gives every command is in
+// docs/CLI.md, as a row of the "Global flags" table or in a section headed by
+// a global flag (### `--pprof` also covers --pprof-out), and every row of
+// that table names a real global flag. --allow-root, which decides whether a
+// command runs as root at all, would otherwise go unnamed.
+func TestDocsSyncGlobalFlags(t *testing.T) {
+	parallelTest(t)
+	doc := readCLIDoc(t)
+	rows := map[string]bool{}
+	var elsewhere strings.Builder
+	found := false
+	for _, h := range doc.headings {
+		title := strings.TrimSpace(strings.TrimLeft(h.title, "#"))
+		switch {
+		case title == "Global flags":
+			found = true
+			for _, l := range strings.Split(h.body, "\n") {
+				cells := strings.Split(l, "|")
+				if len(cells) < 3 || strings.HasPrefix(strings.TrimSpace(cells[1]), "---") {
+					continue
+				}
+				for _, m := range flagMention.FindAllStringSubmatch(cells[1], -1) {
+					rows[m[1]] = true
+				}
+			}
+		case strings.HasPrefix(title, "`--"):
+			elsewhere.WriteString(h.body)
+		}
+	}
+	if !found {
+		t.Fatal(`docs/CLI.md has no "Global flags" section`)
+	}
+	pf := NewRoot().PersistentFlags()
+	pf.VisitAll(func(f *pflag.Flag) {
+		if f.Hidden || rows[f.Name] || mentionsFlag(elsewhere.String(), f.Name) {
+			return
+		}
+		t.Errorf("global flag --%s is neither in docs/CLI.md's Global flags table nor in a section headed by a global flag", f.Name)
+	})
+	for name := range rows {
+		if pf.Lookup(name) == nil {
+			t.Errorf("docs/CLI.md's Global flags table lists --%s, which is not a global flag", name)
+		}
+	}
 }

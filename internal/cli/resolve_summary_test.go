@@ -18,6 +18,7 @@ import (
 // The fixture makes the two numbers differ: Twice calls Save two times in one
 // expression, which is two resolved references and one edge.
 func TestResolveSummaryCountsReferencesAndEdgesSeparately(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"svc/repo.go": "package svc\n\ntype Repo struct{}\n\nfunc (r *Repo) Save(id string) error { return nil }\n",
@@ -71,7 +72,7 @@ func TestResolveSummaryCountsReferencesAndEdgesSeparately(t *testing.T) {
 
 	// The edge rows themselves.
 	q, err := run(t, root, "--json", "query",
-		"SELECT confidence, count(*) AS n FROM edges WHERE index_run_id = :run AND kind = 'CALLS' GROUP BY confidence")
+		"SELECT confidence, count(*) AS n FROM edges_v WHERE index_run_id = :run AND kind = 'CALLS' GROUP BY confidence")
 	if err != nil {
 		t.Fatalf("query: %v\n%s", err, q)
 	}

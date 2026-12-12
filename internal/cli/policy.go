@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -26,8 +27,8 @@ import (
 
 // policyExitViolations is the exit status when an error-severity violation
 // exists. It matches `ci check --fail-on-violations`, so a pipeline can treat
-// the two commands alike: 2 is "the policy said no", 1 is "the tool failed".
-const policyExitViolations = 2
+// the two commands alike: 1 is "the policy said no", 3 is "the tool failed".
+const policyExitViolations = exitCodeVerdict
 
 // policyContractRows is how many contract findings the comparison may return.
 // Large because a policy must see every finding it fails on; a cap that cut
@@ -55,7 +56,7 @@ func newPolicyCheckCmd(g *Global) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "check",
-		Short: "Evaluate every configured policy rule; exit 2 when an error-severity rule is violated",
+		Short: "Evaluate every configured policy rule; exit 1 when an error-severity rule is violated",
 		Long: `Evaluates the rules in the policy: block of .graphlume.yml against the change
 between --base and --head and the committed index, and prints each violation
 with its evidence (file:line where the index has one, and the confidence).
@@ -131,7 +132,7 @@ file, because code scanning drops results that have no location.`,
 	cmd.Flags().StringVar(&base, "base", "", "base git revision (default: origin/main, main, or master)")
 	cmd.Flags().StringVar(&head, "head", "HEAD", "head git revision")
 	cmd.Flags().StringVar(&format, "format", "text", "output format: 'text', 'json' or 'sarif'")
-	cmd.Flags().StringVar(&outPath, "out", "", "write the report to this file instead of stdout")
+	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write the report to this file instead of stdout")
 	return cmd
 }
 
@@ -290,8 +291,9 @@ func writePolicyResult(cmd *cobra.Command, res policycheck.Result, format, outPa
 	case "sarif":
 		out, err = policySARIF(res)
 	case "json":
-		out, err = json.MarshalIndent(newPolicyReport(res), "", "  ")
-		out = append(out, '\n')
+		var b bytes.Buffer
+		err = emitJSON(&b, newPolicyReport(res))
+		out = b.Bytes()
 	case "text", "":
 		var b strings.Builder
 		renderPolicyText(&b, res)
@@ -313,7 +315,7 @@ func writePolicyResult(cmd *cobra.Command, res policycheck.Result, format, outPa
 	}
 
 	if res.Failed() {
-		return &ExitCodeError{Code: policyExitViolations, Silent: true,
+		return &ExitCodeError{Code: policyExitViolations, Legacy: 2, Silent: true,
 			Err: fmt.Errorf("policy check: %d error-severity violation(s)", res.Count(policy.SeverityError))}
 	}
 	return nil

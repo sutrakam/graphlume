@@ -60,7 +60,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 
 	q := symbolQuery{
 		Tool: "replace_symbol_body", Param: "name", PathParam: "path", LineParam: "line",
-		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
+		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line, Write: true,
 	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
@@ -85,62 +85,7 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range")
 	}
 
-	startIdx := target.StartLine - 1
-	endIdx := target.EndLine - 1
-
-	var newText string
-	if preserve {
-		// 1. Go AST accurate parsing if Go file
-		if strings.HasSuffix(target.FilePath, ".go") {
-			openOff, closeOff, ok := findGoBodyOffsets(originalText, target.StartLine)
-			if ok {
-				pre := originalText[:openOff+1]
-				post := originalText[closeOff:]
-				newText = pre + "\n" + args.NewBody + "\n" + post
-			}
-		}
-		// 2. Python body preservation
-		if newText == "" && strings.HasSuffix(target.FilePath, ".py") {
-			newText = replacePythonBody(lines, startIdx, endIdx, args.NewBody)
-		}
-		// 3. General brace matching with balanced parens/brackets
-		if newText == "" {
-			spanText := strings.Join(lines[startIdx:endIdx+1], "\n")
-			openBrace, closeBrace, ok := findBodyBraces(spanText)
-			if ok {
-				pre := spanText[:openBrace+1]
-				post := spanText[closeBrace:]
-				newSpan := pre + "\n" + args.NewBody + "\n" + post
-
-				var b strings.Builder
-				for i := 0; i < startIdx; i++ {
-					b.WriteString(lines[i])
-					b.WriteString("\n")
-				}
-				b.WriteString(newSpan)
-				if endIdx+1 < len(lines) {
-					b.WriteString("\n")
-					b.WriteString(strings.Join(lines[endIdx+1:], "\n"))
-				}
-				newText = b.String()
-			}
-		}
-	}
-
-	if newText == "" {
-		// Whole span replacement fallback
-		var b strings.Builder
-		for i := 0; i < startIdx; i++ {
-			b.WriteString(lines[i])
-			b.WriteString("\n")
-		}
-		b.WriteString(args.NewBody)
-		if endIdx+1 < len(lines) {
-			b.WriteString("\n")
-			b.WriteString(strings.Join(lines[endIdx+1:], "\n"))
-		}
-		newText = b.String()
-	}
+	newText := spliceSymbolBody(originalText, target.FilePath, target.StartLine, target.EndLine, args.NewBody, preserve)
 
 	diffPreview := generateUnifiedDiff(target.FilePath, originalText, newText)
 
@@ -174,7 +119,8 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		if errors.Is(probs[0].Err, edit.ErrStale) {
 			return editCommitFailure(probs[0].Err, target.FilePath)
 		}
-		return failWith("edit_error", probs[0].Reason, "%s", probs[0].Reason)
+		return failEcho("edit_error", "The edit could not be applied; the text under SOURCE EVIDENCE says why. Fix the cause, re-index if the file changed, and retry.",
+			"the edit was refused"+errEvidenceTail, probs[0].Reason)
 	}
 	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
 		return editCommitFailure(err, target.FilePath)
@@ -186,6 +132,70 @@ func (s *Server) replaceSymbolBody(ctx context.Context, req *sdk.CallToolRequest
 		Why: "replaced_body", Excerpt: diffPreview,
 	})
 	return s.reply(ctx, req, resp)
+}
+
+// spliceSymbolBody returns originalText with the symbol on startLine..endLine
+// given newBody: only the inner body when preserve is set and the body can be
+// found, the whole span otherwise.
+func spliceSymbolBody(originalText, filePath string, startLine, endLine int, newBody string, preserve bool) string {
+	lines := strings.Split(originalText, "\n")
+	startIdx := startLine - 1
+	endIdx := endLine - 1
+
+	var newText string
+	if preserve {
+		// 1. Go AST accurate parsing if Go file
+		if strings.HasSuffix(filePath, ".go") {
+			openOff, closeOff, ok := findGoBodyOffsets(originalText, startLine)
+			if ok {
+				pre := originalText[:openOff+1]
+				post := originalText[closeOff:]
+				newText = pre + "\n" + newBody + "\n" + post
+			}
+		}
+		// 2. Python body preservation
+		if newText == "" && strings.HasSuffix(filePath, ".py") {
+			newText = replacePythonBody(lines, startIdx, endIdx, newBody)
+		}
+		// 3. General brace matching with balanced parens/brackets
+		if newText == "" {
+			spanText := strings.Join(lines[startIdx:endIdx+1], "\n")
+			openBrace, closeBrace, ok := findBodyBraces(spanText)
+			if ok {
+				pre := spanText[:openBrace+1]
+				post := spanText[closeBrace:]
+				newSpan := pre + "\n" + newBody + "\n" + post
+
+				var b strings.Builder
+				for i := 0; i < startIdx; i++ {
+					b.WriteString(lines[i])
+					b.WriteString("\n")
+				}
+				b.WriteString(newSpan)
+				if endIdx+1 < len(lines) {
+					b.WriteString("\n")
+					b.WriteString(strings.Join(lines[endIdx+1:], "\n"))
+				}
+				newText = b.String()
+			}
+		}
+	}
+
+	if newText == "" {
+		// Whole span replacement fallback
+		var b strings.Builder
+		for i := 0; i < startIdx; i++ {
+			b.WriteString(lines[i])
+			b.WriteString("\n")
+		}
+		b.WriteString(newBody)
+		if endIdx+1 < len(lines) {
+			b.WriteString("\n")
+			b.WriteString(strings.Join(lines[endIdx+1:], "\n"))
+		}
+		newText = b.String()
+	}
+	return newText
 }
 
 func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest, args insertAfterSymbolArgs) (*sdk.CallToolResult, *Response, error) {
@@ -202,7 +212,7 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 
 	q := symbolQuery{
 		Tool: "insert_after_symbol", Param: "name", PathParam: "path", LineParam: "line",
-		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
+		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line, Write: true,
 	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
@@ -265,7 +275,8 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 		if errors.Is(probs[0].Err, edit.ErrStale) {
 			return editCommitFailure(probs[0].Err, target.FilePath)
 		}
-		return failWith("edit_error", probs[0].Reason, "%s", probs[0].Reason)
+		return failEcho("edit_error", "The edit could not be applied; the text under SOURCE EVIDENCE says why. Fix the cause, re-index if the file changed, and retry.",
+			"the edit was refused"+errEvidenceTail, probs[0].Reason)
 	}
 	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
 		return editCommitFailure(err, target.FilePath)
@@ -290,7 +301,7 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 
 	q := symbolQuery{
 		Tool: "safe_delete_symbol", Param: "name", PathParam: "path", LineParam: "line",
-		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line,
+		Name: strings.TrimSpace(args.Name), Path: args.Path, Line: args.Line, Write: true,
 	}
 	sel, sc, scResp := s.selectSymbol(ctx, req, q)
 	if sc != nil {
@@ -391,7 +402,8 @@ func (s *Server) safeDeleteSymbol(ctx context.Context, req *sdk.CallToolRequest,
 		if errors.Is(probs[0].Err, edit.ErrStale) {
 			return editCommitFailure(probs[0].Err, target.FilePath)
 		}
-		return failWith("edit_error", probs[0].Reason, "%s", probs[0].Reason)
+		return failEcho("edit_error", "The edit could not be applied; the text under SOURCE EVIDENCE says why. Fix the cause, re-index if the file changed, and retry.",
+			"the edit was refused"+errEvidenceTail, probs[0].Reason)
 	}
 	if err := ed.Commit(ctx, []edit.Prepared{prep}); err != nil {
 		return editCommitFailure(err, target.FilePath)
@@ -568,10 +580,10 @@ func generateUnifiedDiff(filePath string, before, after string) string {
 // the old line ranges, and writing by them would corrupt the file.
 func editCommitFailure(err error, path string) (*sdk.CallToolResult, *Response, error) {
 	if errors.Is(err, edit.ErrStale) {
-		return failWith("stale_index",
+		return failEcho("stale_index",
 			"The file changed since it was indexed (an earlier edit, or another writer), so its line ranges "+
 				"cannot be trusted. Changed files are re-indexed before the next call: retry this edit.",
-			"%s changed since it was indexed: %v", path, err)
+			"%s changed since it was indexed"+errEvidenceTail, err.Error(), path)
 	}
 	return failFrom(err, "commit %s: %v", path, err)
 }

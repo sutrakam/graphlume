@@ -124,6 +124,7 @@ func precisionClaimViolations(name, text string) []string {
 }
 
 func TestPrecisionClaimLint(t *testing.T) {
+	parallelTest(t)
 	for name, c := range map[string]struct {
 		text string
 		bad  int
@@ -150,6 +151,7 @@ func TestPrecisionClaimLint(t *testing.T) {
 
 // TestDocsPrecisionClaimsAreTagged runs the lint on the pages readers quote.
 func TestDocsPrecisionClaimsAreTagged(t *testing.T) {
+	parallelTest(t)
 	var all []string
 	for _, rel := range precisionClaimDocs {
 		b, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))

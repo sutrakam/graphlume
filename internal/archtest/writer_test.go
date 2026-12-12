@@ -23,7 +23,10 @@ import (
 //     at all, so what it does cannot be read here;
 //   - in package store, the same calls on a *sql.DB parameter: Migrate and
 //     its helpers are handed the reader pool (db.DB) and must take the
-//     writer with writerOf before they write.
+//     writer with writerOf before they write;
+//   - outside package store, a statement or transaction straight on
+//     x.Writer(): while a write pass is open the writer connection refuses
+//     it, and only BeginWrite, ExecWrite and ScanWrite wait for the pass.
 //
 // This replaces the line-based guard that internal/registry kept for itself,
 // deps and multirepo (its cases are in testdata/writer) with one that finds a
@@ -33,7 +36,8 @@ import (
 const storePkg = modulePath + "/internal/store"
 
 var writerAllow = allowList{
-	"internal/store.applyOne": "w is writerOf(db), the writer pool, as Migrate passes it",
+	"internal/store.applyOne":  "w is writerOf(db), the writer pool, as Migrate passes it",
+	"internal/store.revertOne": "w is writerOf(db), the writer pool, as MigrateDown passes it",
 	// Owned by another change in progress; reported, not edited here.
 }
 
@@ -54,6 +58,10 @@ func writerRule(pkgs []*packages.Package) []finding {
 				return true
 			}
 			method := sel.Sel.Name
+			if msg := onWriterPool(p, info, sel); msg != "" {
+				out = append(out, finding{pos: p.Fset.Position(call.Pos()), key: placeKey(p, file, call.Pos()), msg: msg})
+				return true
+			}
 			switch method {
 			case "Begin", "BeginTx", "Exec", "ExecContext":
 			default:
@@ -95,6 +103,37 @@ func writerRule(pkgs []*packages.Package) []finding {
 		})
 	})
 	return out
+}
+
+// onWriterPool is the finding for x.Writer().M outside package store, where
+// x is a *store.DB and M runs a statement or begins a transaction, or "".
+func onWriterPool(p *packages.Package, info *types.Info, sel *ast.SelectorExpr) string {
+	if p.PkgPath == storePkg {
+		return ""
+	}
+	use := ""
+	switch sel.Sel.Name {
+	case "Begin", "BeginTx":
+		use = "BeginWrite"
+	case "Exec", "ExecContext":
+		use = "ExecWrite"
+	case "Query", "QueryContext", "QueryRow", "QueryRowContext", "Prepare", "PrepareContext":
+		use = "ScanWrite, or the reader pool for a read"
+	default:
+		return ""
+	}
+	inner, ok := ast.Unparen(sel.X).(*ast.CallExpr)
+	if !ok {
+		return ""
+	}
+	fn, ok := ast.Unparen(inner.Fun).(*ast.SelectorExpr)
+	if !ok || fn.Sel.Name != "Writer" {
+		return ""
+	}
+	if s := info.Selections[fn]; s == nil || s.Kind() != types.MethodVal || !isNamed(s.Recv(), storePkg, "DB") {
+		return ""
+	}
+	return "runs " + sel.Sel.Name + " straight on Writer(), which an open write pass refuses; use " + use
 }
 
 // readerPool names the reader pool sel is called on, or "" when it is not

@@ -34,6 +34,7 @@ func indexedFiles(t *testing.T, files map[string]string) string {
 // no caller in the graph. The agent tool leads INCOMPLETE and says so; the
 // command printed a table and "No callers found".
 func TestTheCallersCommandSaysWhatTheAgentToolSays(t *testing.T) {
+	parallelTest(t)
 	root := indexedFiles(t, map[string]string{
 		"lib/app.js": `function respond(ctx) {
   return ctx.body
@@ -66,6 +67,7 @@ function callback(p) {
 // TestTheImplementationsCommandListsTheTypesThatReachTheTarget: the command
 // printed the types that name the target, under a count of zero more.
 func TestTheImplementationsCommandListsTheTypesThatReachTheTarget(t *testing.T) {
+	parallelTest(t)
 	root := indexedFiles(t, map[string]string{
 		"a/Base.java": "package a;\npublic interface Base {\n  void run();\n}\n",
 		"a/Mid.java":  "package a;\npublic class Mid implements Base {\n  public void run() {}\n}\n",
@@ -98,6 +100,7 @@ func TestTheImplementationsCommandListsTheTypesThatReachTheTarget(t *testing.T) 
 // TestTheTestsJSONCountsWhatTheToolCounts: audit C-1. tests --json said 603
 // where the tool said 535: the JSON counted helpers in test files.
 func TestTheTestsJSONCountsWhatTheToolCounts(t *testing.T) {
+	parallelTest(t)
 	root := indexedFiles(t, map[string]string{
 		"store.py": "def save():\n    return 1\n",
 		"tests/test_store.py": "from store import save\n\n\ndef _make():\n    return save()\n\n\n" +
@@ -131,6 +134,7 @@ func TestTheTestsJSONCountsWhatTheToolCounts(t *testing.T) {
 // line said "rows 1-87 of 2385 are shown" above a table of 100 rows: the tool
 // behind the line was held to the agent's 24 KB, and the table is not.
 func TestTheCallersCommandCountsTheRowsItPrints(t *testing.T) {
+	parallelTest(t)
 	var b strings.Builder
 	b.WriteString("function target() {\n  return 1\n}\n")
 	for i := 0; i < 150; i++ {

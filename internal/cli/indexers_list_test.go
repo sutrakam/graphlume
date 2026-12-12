@@ -67,6 +67,7 @@ func walkJSON(t *testing.T, path string, v any, value func(path string, v any), 
 }
 
 func TestIndexersListRowsCarryProof(t *testing.T) {
+	parallelTest(t)
 	plan := indexer.Plan{Steps: []indexer.Step{{Project: indexer.Project{Language: indexer.LangTypeScript, Dir: "web"}, Indexer: indexer.SCIPTypeScript}}}
 	rows := listRows(plan, []registry.CheckedLanguage{{Language: "typescript", Files: 10, Checked: 4}})
 	if len(rows) != 1 || rows[0].Files != 10 || rows[0].ProofPct == nil || *rows[0].ProofPct != 40 {

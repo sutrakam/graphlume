@@ -224,6 +224,7 @@ not.
 | `symlink_escapes_root` | The link resolved outside the repository. See [security.md](security.md) |
 | `irregular` | Socket, device or FIFO. Opening a FIFO would block the indexer forever |
 | `unreadable` | Permission denied, broken link, or an unreadable directory |
+| `lfs_pointer` | A Git LFS pointer file (its first line is `version https://git-lfs.github.com/spec/v1`): a stand-in for content not in the checkout, so there is nothing to index |
 | `control_char_in_path` | The path holds a control character (newline, tab, escape, DEL or a C1 control); the file is never opened. See [security.md](security.md) |
 
 Additionally, a file whose language has no definition query is recorded as
@@ -1388,7 +1389,7 @@ response says so rather than pretending to be complete.
 `serve` requires a committed index:
 
 ```
-error: no index at /path/.graphlume/index.db — run 'graphlume init' and 'graphlume index' first
+error: no index at /path/.graphlume/index.db — run 'graphlume init --all' first
 ```
 
 ### `install` — register with every detected client
@@ -1837,8 +1838,33 @@ index:
                                 #   giving the index file's free space back
   include_data_dumps: false     # bool. Default false. true indexes SQL that is
                                 #   only rows, and data files over the size limit
+  submodules: false             # bool. Default false. true walks into git submodule
+                                #   checkouts; linked worktrees are never walked
+  capture: [fields, io]         # []string. Default: every family. Listed families are
+                                #   kept, the rest are not indexed ([] keeps none).
+                                #   fields: field nodes. io: table reads and writes,
+                                #   event publish/consume, outbound HTTP calls.
+                                #   A change re-extracts every file on the next
+                                #   update; an answer that reads a left-out family
+                                #   leads INCOMPLETE
   incremental_engine: v1        # v1 | v2. v2: stable symbol ids and bounded
                                 #   re-resolution on an incremental pass; off for one release
+  atomic_pass_files: 200        # int. Default 200. An incremental pass over at most
+                                #   this many changed files, estimated to fit
+                                #   atomic_pass_budget, commits as one transaction:
+                                #   readers see the index before it or after it.
+                                #   Larger passes apply in slices and answers say
+                                #   "index updating: N of M files". 0 turns it off.
+                                #   At most 1000; a larger value reads as 1000
+  atomic_pass_budget: 2s        # duration. Default 2s. A pass past twice this
+                                #   commits what it has and goes on in slices.
+                                #   At most 10s; a longer one reads as 10s
+  go_goos: [windows]            # list, up to 8. Extra GOOS values the Go type check
+                                #   also loads; a file that only builds there gets
+                                #   compiler-proved edges. Default: the host only
+  go_build_tags: [integration]  # list, up to 8. Extra build tags for those
+                                #   variants. Files no variant accepts are listed
+                                #   as unchecked in answers
 
 engine:                         # behaviour that ships off for one release
   edge_correctness: false       # bool. Fewer exact claims, fewer test matches
@@ -1911,6 +1937,15 @@ One asymmetry to understand: `index.include` **replaces** the default when
 non-empty; `index.exclude` **appends** to it. That is the point — a repository
 can add exclusions but can never un-exclude `.git` or `node_modules`. Negated
 exclude patterns (`!...`) are discarded rather than honoured.
+
+A repository can also lower your limits but never raise them. `context.max_files`,
+`max_symbols`, `max_lines` and `max_graph_depth` may also be set in your user
+config; the result is the smaller of your value and the repository's, and a
+repository's value is capped at 200 files, 2000 symbols and 20000 lines whether
+or not you set one. `mcp.profile`, `capabilities`, `engine.gotypes_scope` and
+`index.incremental_engine` in your user config win over the repository's, and a
+repository can never select the `full` profile. Each value lowered or ignored is
+printed as a warning by every command, `doctor` and `status` included.
 
 #### Hidden files and directories
 
@@ -2055,14 +2090,27 @@ accuracy:
     repo_builds:                # repositories whose own build you agreed to run, per language
       - path: /Users/me/src/shop
         languages: [java]
+        identity:               # written by setup: the repository the yes was given for
+          root_commit: 3f2a9c…  # first-parent root of HEAD's history
+          origin: github.com/me/shop # origin remote, normalised
+          inode: 1234567        # repository root directory's inode (0 on Windows)
     languages: [java, go]       # []string
     ci_proved:                  # repositories and languages you answered "CI only" for
       - path: /Users/me/src/shop
         languages: [java]
+        identity:               # same shape as under repo_builds
+          root_commit: 3f2a9c…
+          origin: github.com/me/shop
+          inode: 1234567
     timeout: "10m"              # Go duration string. Bounds one indexer subprocess
     mount_local_artifacts: false # bool. Give a containerised build the host's ~/.m2
     max_parallel: 2             # int. Compiler indexers run at once (default: half the CPUs, 2 to 4)
     node_heap_mb: 0             # int. Node heap for scip-typescript / scip-python (0 = tool default)
+    max_fold_modules: 200       # int. Modules of one Maven, Gradle or solution build folded into its root run
+    pass_env: []                # list. Extra variables passed to indexers and language servers
+    container_memory: 4g        # docker --memory for every indexer container
+    container_cpus: "2"         # docker --cpus for every indexer container
+    jvm_cache_max: 5g           # Cap on the JVM home's Maven/Gradle/coursier caches, enforced by `workspace prune`
     npm_install: native         # native | npm | npm-ci. How npm-distributed indexers are installed
     managed_node: false         # bool. Let GraphLume download its own pinned Node for the indexers
     container_workcopy: false   # bool. Run a containerised build on a disposable copy of the repository
@@ -2087,12 +2135,19 @@ semantic:                       # written by `graphlume semantic enable`; see se
   declined_sha256: ""
 serve:
   stateless: false              # bool. serve --http keeps no sessions (as --stateless)
+sync:
+  interval: 5m                  # duration. serve --all --sync fetches and updates each repository this often (0 = only on a push webhook)
+ui:
+  idle_exit: 8h                 # duration. The portal hub exits after this long with no request (0 = never)
 pull:
   workflow: ""                  # workflow file index pull and scip pull accept artifacts from
 audit:
   max_mb: 100                   # rotate the audit log past this size
   max_backups: 0                # rotated files kept (0 keeps them all)
   retention_days: 0             # remove rotated files older than this (0 keeps them)
+  compliance: false             # bool. Needs retention_days 0 or >= 365; a server answers 503 while the log cannot be written
+  syslog: ""                    # udp://host:514 or tcp://host:6514: also send each audit line as RFC 5424 (see docs/audit-fields.md)
+  otlp_endpoint: ""             # http://host:4318: also send each audit line to an OTLP/HTTP collector as a log record
 restrictions:                   # the same keys as in .graphlume.yml; may tighten the OS policy and environment, never relax them
   allow_network_downloads: true
   allow_repo_build: true
@@ -2106,16 +2161,36 @@ storage:                        # process-wide SQLite settings; all off by defau
   fdatasync: false              # bool. Linux/FreeBSD/illumos/NetBSD: commit with fdatasync. Env GRAPHLUME_SQLITE_FDATASYNC wins
   publish: atomic               # atomic | flip. flip: old revision removed after publishing, in short steps
   batch_max_age: ""             # duration, e.g. 250ms. A write batch commits when this old even if not full; unset = off
-  file_text: inline             # inline | compressed. compressed: files_fts keeps no text copy; one-way
+  file_text: inline             # accepted for older configs; changes nothing (text is always in file_blobs)
+  allow_network_fs: false       # bool. Keep the index in the checkout even on a network file system (default: ~/.cache/graphlume/idx/<hash>/)
+  shared: true                  # bool. Share committed indexes across a repository's worktrees and clones. Env GRAPHLUME_SHARED_STORE wins
 freshness:                      # how processes share an index
   async_refresh: false          # bool. Answer a tool call without waiting for the edit check (may miss an edit just made)
   writer_lease: true            # bool. One serve per repository writes the index; the others read
   fair_lock: true               # bool. Writers waiting for reindex.lock take it in priority order
   max_watch_dirs: 0             # most directories watch and serve watch; 0 keeps 8192
+watch:
+  max_defer: 10m                # longest a refresh waits on battery below 20% or thermal pressure; 0 never waits
 workspaces:                     # sparse workspaces for --workspace <name>
   - name: orders
     roots: [services/orders, libs/money]
     repo: /Users/me/src/shop    # optional: only this repository (absolute, or relative to this file)
+# The keys below may also be set in .graphlume.yml. Here they are your own
+# choice: a repository can lower a context budget, never raise it, and cannot
+# override the other four.
+context:                        # budgets every pack may spend; the smaller of yours and the repository's applies
+  max_files: 20                 # int, must be >= 1
+  max_symbols: 100              # int
+  max_lines: 5000               # int
+  max_graph_depth: 3            # int, must be 1..10
+mcp:
+  profile: minimal              # minimal | standard | full | compact | frontdoor. Wins over the repository's
+capabilities: [code, impact]    # []string. Wins over the repository's
+engine:
+  gotypes_scope: full           # full | affected. Wins over the repository's
+index:
+  incremental_engine: v1        # v1 | v2. Wins over the repository's
+  location: checkout            # checkout | user. User config only. user: a checkout shared between users (read-only, or owned by another uid) keeps its index in ~/.graphlume/stores/<key>/ and is never written
 ```
 
 | Key | Default | Meaning |
@@ -2123,7 +2198,7 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `accuracy.mode` | `auto` | `fast`: tree-sitter only. `auto`: compiler-backed where a toolchain exists. `exact`: compiler-backed everywhere, fails loudly otherwise |
 | `accuracy.indexers.provision` | `prompt` | `never`: download nothing. `prompt`: ask before each download. `auto`: download without asking, checksums still verified |
 | `accuracy.indexers.runner` | `native` | `native` or `docker`, for every language |
-| `accuracy.indexers.repo_builds` | unset | Written by `graphlume init` when you agree to index Java by running a repository's Maven or Gradle build: asked once per repository, then `resolve` runs scip-java there without `--allow-repo-build`. User config only; a repository cannot grant itself this |
+| `accuracy.indexers.repo_builds` | unset | Written by `graphlume init` when you agree to index Java by running a repository's Maven or Gradle build: asked once per repository, then `resolve` runs scip-java there without `--allow-repo-build`. The answer records the repository's identity (root commit, origin, directory inode); a different repository at the same path is asked again. User config only; a repository cannot grant itself this |
 | `accuracy.indexers.containers` | unset | `java`, `typescript` or `python`: these run in a container and the rest keep `runner`. `graphlume init` adds `java` when you accept the offer, since scip-java is installed only as a container image |
 | `accuracy.indexers.languages` | unset | Restrict which languages get compiler-backed indexing |
 | `accuracy.indexers.timeout` | `10m` | Bounds one indexer subprocess. Applied to the resolved config; an unparseable duration falls back to the default |
@@ -2131,19 +2206,25 @@ workspaces:                     # sparse workspaces for --workspace <name>
 | `accuracy.calibrated_tiers` | `false` | Gives each resolver edge the tier its rule measured against compiler truth in this release's calibration table instead of the rule's built-in tier. Compiler-proved edges never change. Turning it on can move edges between `high`, `medium` and `low`, so `--min-confidence` answers can change. User config only |
 | `accuracy.indexers.max_parallel` | half the CPUs, at least 2 and at most 4 (1 on a one-CPU machine) | How many compiler indexers run at the same time during `resolve`. Above 1, installs still happen one at a time and results keep plan order. Each scip-typescript or scip-python run holds its own Node heap, so raise this only with memory to spare |
 | `accuracy.indexers.node_heap_mb` | unset | Node heap size, in MB, for the Node-based indexers |
+| `accuracy.indexers.max_fold_modules` | `200` | How many modules of one Maven reactor, Gradle multi-project build or .sln/.slnx solution are folded into the root's single indexer run. Modules past the cap stay separate runs |
+| `accuracy.indexers.pass_env` | empty | Environment variables passed to indexers and language servers beyond the built-in allow-list (PATH, HOME, USER, locale, temporary directories, proxy and CA settings, toolchain locations). `GRAPHLUME_*`, `*_TOKEN`, `*_SECRET*`, `*_PASSWORD`, `AWS_*`, `AZURE_*` and `GOOGLE_*` are never passed, whatever this lists. User config only |
 | `deps.max_mb` | `50` | Size cap, in MiB, of the signatures `.graphlume/deps.db` keeps for the dependencies a repository imports and pins directly. Past it the least recently used packages are evicted, in the same transaction that adds a new one. A repository's `.graphlume.yml` can lower it and never raise it; a larger value, 0 or a negative one there is ignored with a warning |
 | `freshness.max_watch_dirs` | `0` (8192) | The most directories `watch`, and the watcher `serve` runs, will place a watch on; past it the watcher refuses to start with `watched directory limit exceeded`. Raise it only after raising the OS budget it protects (`fs.inotify.max_user_watches` on Linux, the open-file limit on macOS). 1 to 1,000,000; 0 keeps the default. User config only |
+| `watch.max_defer` | `10m` | The longest `watch` (and the watcher `serve` runs) holds back an index refresh while the machine is on battery below 20% or under thermal pressure. The watcher says why it is waiting, and refreshes once the wait ends or the machine recovers. A duration such as `10m`; `0` never waits. User config only |
 | `storage.ofd_locking` | `false` | Linux only. Database-file locks become Open File Description locks, which a `close(2)` of another descriptor of the file elsewhere in the process cannot drop. The `-shm` locks stay POSIX. Elsewhere it is ignored. |
 | `storage.fdatasync` | `false` | Commits sync with `fdatasync(2)` instead of `fsync(2)` on Linux, FreeBSD, illumos and NetBSD: as durable, often faster. A seccomp profile that allows `fsync` but not `fdatasync` would fail every commit. |
 | `storage.publish` | `atomic` | `flip`: publishing a new revision only switches which one is current; the previous revision is removed afterwards in transactions of about 200 ms, so readers and other writers never wait seconds on a publish. Until removal finishes the index holds both revisions on disk. |
 | `storage.batch_max_age` | unset | A duration such as `250ms`. An index write batch (1,000 rows) also commits once it has been open that long, so a slow parse cannot hold the write lock, or let the WAL grow, for as long as it takes to fill a batch. Unset keeps commits at 1,000 rows only. |
-| `storage.file_text` | `inline` | `compressed`: the next `graphlume index` rebuilds `files_fts` without its text copy and keeps each file's text once, deflate-compressed, in `file_text`; the index shrinks by about a quarter on source code, and `search` reads the same text back. **The conversion is one-way:** the layout is a property of the index file, it stays when the key is set back to `inline`, and the only way back is to delete the index and rebuild it. |
+| `storage.file_text` | `inline` | Accepted for configs written for earlier releases, and changes nothing. Every index keeps each file's text once, zstd-compressed, in `file_blobs`; `files_fts` indexes it without keeping a copy, and `search` reads the text back from `file_blobs`. |
+| `storage.allow_network_fs` | `false` | On a network file system (NFS, SMB, a Windows UNC path or mapped network drive) the index lives in `~/.cache/graphlume/idx/<hash of the project root>/index.db` on this machine's disk, because SQLite's locks and shared memory are unreliable over a network; the registry records that path. `true` keeps it in `.graphlume/` of the checkout. |
+| `storage.shared` | `true` | `graphlume init --index` on a clean checkout publishes a read-only copy of its index to `~/.graphlume/stores/<key>/`, one store per repository (keyed by its `origin` URL, or its first commit without one) and one copy per commit and settings. A new worktree or clone of the same repository then starts its index from the copy for `HEAD`, or for the nearest of its last 200 ancestors, and indexes only what differs. A copy is used only if this machine stamped it, and a store another user owns or can write is refused. `.graphlume/store.json` names the checkout's store. Committed indexes no branch tip's newest 3 need and older than 30 days are pruned once a day. The store also holds the parse cache (`parse/`): what parsing a file yielded, keyed by its content, path and the extractors' identity, so `index`, hook refreshes and `watch` do not parse again a file whose bytes were parsed before (after a branch switch back, in another worktree). The same daily prune drops its oldest packs past 1 GiB and the caches of other GraphLume versions unused for 7 days. `false` keeps every index in its checkout only, as before, and turns off the parse cache and the post-checkout seeding of a new worktree. |
 | `accuracy.indexers.declined` | unset | The guided setup in `graphlume init` writes here each offer you answered no to (`toolchain:dotnet`, `indexer:scip-python`, `repo-build:<directory>`), so it is offered again only at a terminal, with no as the default (Enter keeps it skipped). `graphlume indexers install --ask-again` empties it |
 
 Every `storage.*` key is read from the user config's `storage:` block only; a
-`.graphlume.yml` has no `storage:` key. Only `GRAPHLUME_SQLITE_OFD_LOCK` and
-`GRAPHLUME_SQLITE_FDATASYNC` (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`)
-override the file; no other `storage.*` key has an environment variable.
+`.graphlume.yml` has no `storage:` key. Only `GRAPHLUME_SQLITE_OFD_LOCK`,
+`GRAPHLUME_SQLITE_FDATASYNC` and `GRAPHLUME_SHARED_STORE`
+(`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`) override the file; no other
+`storage.*` key has an environment variable.
 
 **The WAL stays bounded.** Whatever these keys say, the write-ahead log
 (`index.db-wal`) is watched while the index is open for writing: once it passes
@@ -2204,14 +2285,14 @@ Symptom-first entries with the real messages are in
 [troubleshooting.md](troubleshooting.md). The failure modes worth knowing before
 you hit them:
 
-### `no index at ... — run 'graphlume init' first`
+### `no index at ... — run 'graphlume init --all' first`
 
 ```
-error: no index at /home/me/src/shop/.graphlume/index.db — run 'graphlume init' first
+error: no index at /home/me/src/shop/.graphlume/index.db — run 'graphlume init --all' first
 ```
 
-`index`, `resolve`, `watch` and the query commands all require `.graphlume/index.db` to exist. `init`
-creates it. Check you are in the right directory, or pass `--project`.
+`resolve`, `watch` and the query commands require `.graphlume/index.db` to exist. `index` creates it
+when it is missing, and so does `init`. Check you are in the right directory, or pass `--project`.
 
 ### `no committed index — run 'graphlume index' first`
 

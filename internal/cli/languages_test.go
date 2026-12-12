@@ -11,6 +11,7 @@ import (
 // The report must not count a grammar that extracts nothing as a language
 // with definitions: that is how "206 languages" came to be published.
 func TestLanguagesSeparatesGrammarsThatExtractNothing(t *testing.T) {
+	parallelTest(t)
 	out, err := run(t, t.TempDir(), "--json", "languages")
 	if err != nil {
 		t.Fatalf("languages: %v\n%s", err, out)
@@ -40,6 +41,7 @@ func TestLanguagesSeparatesGrammarsThatExtractNothing(t *testing.T) {
 }
 
 func TestLanguagesTextNamesTheTextOnlyGroup(t *testing.T) {
+	parallelTest(t)
 	out, err := run(t, t.TempDir(), "languages")
 	if err != nil {
 		t.Fatalf("languages: %v\n%s", err, out)

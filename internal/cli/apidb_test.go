@@ -78,6 +78,7 @@ CREATE TABLE transaction_events (
 }
 
 func TestAPIListsEndpointsWithHandlers(t *testing.T) {
+	parallelTest(t)
 	root := apidbFixture(t)
 
 	out, err := run(t, root, "api")
@@ -98,6 +99,7 @@ func TestAPIListsEndpointsWithHandlers(t *testing.T) {
 }
 
 func TestDBSeparatesReadsFromWrites(t *testing.T) {
+	parallelTest(t)
 	root := apidbFixture(t)
 
 	out, err := run(t, root, "db")
@@ -119,6 +121,7 @@ func TestDBSeparatesReadsFromWrites(t *testing.T) {
 // TestDBTableNamesTheWriter is the question this test exists for: not
 // "does anything use this table", but "what exactly writes it, and where".
 func TestDBTableNamesTheWriter(t *testing.T) {
+	parallelTest(t)
 	root := apidbFixture(t)
 
 	out, err := run(t, root, "db", "table", "transactions")
@@ -142,6 +145,7 @@ func TestDBTableNamesTheWriter(t *testing.T) {
 }
 
 func TestAPIAndDBJSON(t *testing.T) {
+	parallelTest(t)
 	root := apidbFixture(t)
 
 	for _, tc := range []struct {
@@ -169,6 +173,7 @@ func TestAPIAndDBJSON(t *testing.T) {
 // TestEmptyResultsExplainCoverage. Both commands can be silent for two very
 // different reasons, and a reader must be able to tell which.
 func TestEmptyResultsExplainCoverage(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "plain.go"),
 		[]byte("package main\n\nfunc main() {}\n"), 0o600); err != nil {
@@ -199,6 +204,7 @@ func TestEmptyResultsExplainCoverage(t *testing.T) {
 }
 
 func TestDBTableRejectsUnknownTable(t *testing.T) {
+	parallelTest(t)
 	root := apidbFixture(t)
 	_, err := run(t, root, "db", "table", "nope")
 	if err == nil {
@@ -214,6 +220,7 @@ func TestDBTableRejectsUnknownTable(t *testing.T) {
 // Flyway migration, so each column is medium and carries the caveat that
 // migrations are not replayed; the same facts are in the JSON.
 func TestDBTableListsColumnsWithTheirSource(t *testing.T) {
+	parallelTest(t)
 	root := apidbFixture(t)
 
 	out, err := run(t, root, "db", "table", "transactions")

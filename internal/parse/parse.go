@@ -116,6 +116,15 @@ type Reference struct {
 	// "not read". See migration 0001.
 	Block bool
 
+	// TypeArgs is the generic argument list written with the type this
+	// reference names, canonical ("Order,int"): the arguments of a supertype
+	// clause (`implements Repo<Order>`), or of the stated type of a call's
+	// receiver (`Repo<User> users; users.save()`). Read for Java, C# and
+	// TypeScript; empty means unknown, never "no arguments". Query-time
+	// interface dispatch compares the two (capability.TypeArgsIncompatible).
+	// Migration 0045.
+	TypeArgs string
+
 	Range model.Range
 }
 

@@ -28,7 +28,7 @@ func callDetail(t *testing.T, root, caller, callee string) string {
 	var d string
 	err = db.QueryRowContext(ctx, `
 		SELECT e.confidence || '/' || e.source || ' ' || COALESCE(e.detail, '')
-		  FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols t ON t.id = e.dst_id
+		  FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols t ON t.id = e.dst_id
 		 WHERE e.index_run_id = ? AND e.kind = 'CALLS' AND s.name = ? AND t.name = ?`,
 		run.ID, caller, callee).Scan(&d)
 	if err != nil {
@@ -42,6 +42,7 @@ func callDetail(t *testing.T, root, caller, callee string) string {
 // a Go package with a syntax error, marks it, and a later full index of the
 // fixed tree proves it again without the mark.
 func TestFullIndexKeepsTheLastGoodProofOfAPackageThatStoppedParsing(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	files := map[string]string{
 		"go.mod": "module example.com/inc\n\ngo 1.22\n",

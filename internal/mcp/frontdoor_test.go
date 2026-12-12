@@ -195,7 +195,7 @@ func TestFrontdoorRoutesSkeletonAndHandoff(t *testing.T) {
 	if text := resultText(res); res.IsError || !strings.Contains(text, "func Add") {
 		t.Fatalf("skeleton through the front door:\n%s", text)
 	}
-	if res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "skeleton", "path": ".env"}); !res.IsError ||
+	if res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "skeleton", "path": ".env"}); (!res.IsError && !strings.Contains(resultText(res), "[REDACTED:sensitive-file]")) ||
 		strings.Contains(resultText(res), skeletonCanary) {
 		t.Fatalf("the front door served a secret-bearing file:\n%s", resultText(res))
 	}
@@ -252,12 +252,12 @@ func TestFrontdoorEditActionsRefusedWhenEditsOff(t *testing.T) {
 	srv, codeFile := editFixture(t, &countingRefresher{})
 	srv.deps.Config.AllowEdits = false
 	ctx := context.Background()
-	for _, args := range []frontdoorArgs{
+	for _, args := range []editArgs{
 		{Action: "replace_body", Name: "Add", Content: "\treturn 0"},
 		{Action: "insert_after", Name: "Add", Content: "func Sub(a, b int) int { return a - b }"},
 		{Action: "safe_delete", Name: "Multiply"},
 	} {
-		res, _, err := srv.graphlumeFrontdoor(ctx, nil, args)
+		res, _, err := srv.graphlumeEdit(ctx, nil, args)
 		if err != nil {
 			t.Fatalf("%s: %v", args.Action, err)
 		}
@@ -265,7 +265,7 @@ func TestFrontdoorEditActionsRefusedWhenEditsOff(t *testing.T) {
 			t.Errorf("%s with edits off was not refused: %s", args.Action, resultText(res))
 		}
 		args.DryRun = true
-		if res, _, err := srv.graphlumeFrontdoor(ctx, nil, args); err != nil || (res != nil && res.IsError) {
+		if res, _, err := srv.graphlumeEdit(ctx, nil, args); err != nil || (res != nil && res.IsError) {
 			t.Errorf("%s dry_run with edits off failed: %v %s", args.Action, err, resultText(res))
 		}
 	}
@@ -336,5 +336,67 @@ func TestFrontDoorImpactUsesDiff(t *testing.T) {
 	text := resultText(res)
 	if !strings.Contains(text, "svc/pay.go") {
 		t.Errorf("impact dry_run did not see diff file svc/pay.go:\n%s", text)
+	}
+}
+
+func listedToolNames(t *testing.T, opts ...fullOption) (map[string]*sdk.Tool, fullServer) {
+	t.Helper()
+	fs := newFullServer(t, seedChain, opts...)
+	res, err := fs.sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]*sdk.Tool{}
+	for _, tl := range res.Tools {
+		m[tl.Name] = tl
+	}
+	return m, fs
+}
+
+// Every listed tool carries a title and the three hints, and only a tool that
+// writes drops readOnlyHint.
+func TestEveryToolAnnotated(t *testing.T) {
+	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull, config.MCPCompact} {
+		tools, _ := listedToolNames(t, withProfile(p), func(d *Deps) { d.Config.AllowEdits = true })
+		if len(tools) == 0 {
+			t.Fatalf("%s lists no tools", p)
+		}
+		for name, tl := range tools {
+			a := tl.Annotations
+			if a == nil || a.Title == "" || a.DestructiveHint == nil {
+				t.Errorf("%s/%s lacks annotations: %+v", p, name, a)
+				continue
+			}
+			if name == "graphlume_edit" {
+				if a.ReadOnlyHint || !*a.DestructiveHint {
+					t.Errorf("graphlume_edit is annotated as harmless: %+v", a)
+				}
+			} else if !a.ReadOnlyHint || *a.DestructiveHint || !a.IdempotentHint {
+				t.Errorf("%s/%s is not annotated read-only: %+v", p, name, a)
+			}
+		}
+	}
+}
+
+// With edits off the edit tool is not listed and the front door refuses its
+// actions, dry run included; with edits on the tool is listed.
+func TestEditActionsNotInReadOnlyFrontDoor(t *testing.T) {
+	tools, fs := listedToolNames(t, withProfile(config.MCPCompact))
+	if _, ok := tools["graphlume_edit"]; ok {
+		t.Fatal("graphlume_edit is listed without --allow-edits")
+	}
+	schema, _ := json.Marshal(tools["graphlume"].InputSchema)
+	for _, a := range []string{"replace_body", "insert_after", "safe_delete"} {
+		if strings.Contains(string(schema), a) {
+			t.Errorf("front door schema still lists %s", a)
+		}
+		text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": a, "name": "Add", "content": "x", "dry_run": true}))
+		if !strings.Contains(text, "graphlume_edit") || !strings.Contains(text, "--allow-edits") {
+			t.Errorf("%s not pointed at graphlume_edit: %s", a, text)
+		}
+	}
+	tools, _ = listedToolNames(t, withProfile(config.MCPCompact), func(d *Deps) { d.Config.AllowEdits = true })
+	if _, ok := tools["graphlume_edit"]; !ok {
+		t.Fatal("graphlume_edit is not listed with edits allowed")
 	}
 }

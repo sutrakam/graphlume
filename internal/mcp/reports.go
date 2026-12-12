@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -64,15 +65,86 @@ func reportTools() []string {
 	return []string{"policy", "arch", "deps", "licenses", "vulns", "sbom", "tour", "adr", "lessons", "events", "upkeep", "rundiff"}
 }
 
-// reportOut is the structured answer of a report tool: the command's own JSON,
-// untouched.
-type reportOut struct{ raw json.RawMessage }
+// DefaultMaxStructuredBytes is the largest structured result a report or
+// structure carries unless Deps.MaxStructuredBytes says otherwise.
+const DefaultMaxStructuredBytes = 256 << 10
+
+// structuredCap is the structured result bound in force.
+func (s *Server) structuredCap() int {
+	if n := s.deps.MaxStructuredBytes; n > 0 {
+		return n
+	}
+	return DefaultMaxStructuredBytes
+}
+
+// reportOut is the structured answer of a report tool, in the envelope every
+// answer has: the one-line summary, GraphLume's verdict on it, where it sits in
+// the whole (page), and the command's own JSON under "report.evidence",
+// untouched and marked untrusted. A report over the structured cap is withheld
+// and the answer says so.
+type reportOut struct {
+	summary string
+	verdict *Verdict
+	page    *Page
+	reason  string
+	raw     json.RawMessage
+}
+
+type reportDoc struct {
+	Summary         string          `json:"summary"`
+	Verdict         *Verdict        `json:"verdict"`
+	Page            *Page           `json:"page"`
+	Truncated       bool            `json:"truncated,omitempty"`
+	TruncatedReason string          `json:"truncated_reason,omitempty"`
+	Report          *reportEvidence `json:"report,omitempty"`
+	Trust           *Trust          `json:"trust"`
+}
+
+// reportEvidence holds the command's own JSON. Its strings come from the
+// repository (file names, manifest fields, comments), so it is marked as
+// evidence rather than merged into GraphLume's envelope.
+type reportEvidence struct {
+	Evidence  json.RawMessage `json:"evidence"`
+	Untrusted bool            `json:"untrusted"`
+}
 
 func (r *reportOut) MarshalJSON() ([]byte, error) {
-	if len(r.raw) == 0 {
-		return []byte("{}"), nil
+	env := reportDoc{Summary: r.summary, Verdict: r.verdict, Page: r.page,
+		Truncated: r.reason != "", TruncatedReason: r.reason,
+		Trust: &Trust{UntrustedFields: []string{"report.evidence"}, Preamble: structuredPreamble}}
+	if r.reason == "" {
+		raw := r.raw
+		if len(raw) == 0 {
+			raw = json.RawMessage("{}")
+		}
+		env.Report = &reportEvidence{Evidence: raw, Untrusted: true}
 	}
-	return r.raw, nil
+	return json.Marshal(env)
+}
+
+// reportAnswer wraps a command's JSON in the envelope. A report is one document,
+// so its page is one of one, or none of one when the cap withheld it.
+func (s *Server) reportAnswer(st indexState, summary string, raw json.RawMessage) *reportOut {
+	out := &reportOut{summary: st.lead + summary, raw: append(json.RawMessage(nil), raw...)}
+	v := &Verdict{Status: VerdictStrong, NextStep: "Nothing further: the structured result is the command's own report."}
+	if st.lead != "" {
+		v.Status = VerdictIncomplete
+		v.Signals = []string{"an update of the index is part way through"}
+		v.NextStep = "Ask again once the update has finished."
+	}
+	page := &Page{Limit: 1, Total: 1, Returned: 1}
+	if limit := s.structuredCap(); len(raw) > limit {
+		out.raw = nil
+		out.reason = fmt.Sprintf("the report is %d KiB, over the %d KiB limit on a structured result; its readable form is in the text, and the same command run on the command line prints it whole",
+			(len(raw)+1023)>>10, (limit+1023)>>10)
+		v.Status = VerdictIncomplete
+		v.Signals = append(v.Signals, "the structured copy was withheld")
+		v.NextStep = "Read the text, or narrow the report with its arguments."
+		page.Returned = 0
+	}
+	v.Edit = EditGateFor(v.Status)
+	out.verdict, out.page = v, page
+	return out
 }
 
 func (s *Server) registerReports(allowed map[string]bool) {
@@ -135,13 +207,16 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 	}
 	out, err := s.deps.Reports.Run(ctx, rr.json...)
 	if err != nil {
-		return failAs[reportOut](failWith("report_failed",
-			"The command could not produce this report. The message says why; fix the arguments or the repository's configuration and ask again.",
-			"%s", err.Error()))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command could not produce this report. The evidence says why; fix the arguments or the repository's configuration and ask again.",
+			"the report command failed; its message is under SOURCE EVIDENCE", err.Error()))
 	}
 	if out.ExitCode != 0 && !containsInt(rr.accept, out.ExitCode) {
-		return failAs[reportOut](failWith("report_failed",
-			"The command exited without a report.", "exit status %d: %s", out.ExitCode, clipRunes(strings.TrimSpace(string(out.Stdout)), 300)))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command exited without a report.",
+			"the report command exited without a report; its output is under SOURCE EVIDENCE",
+			clipRunes(strings.TrimSpace(string(out.Stdout)), 300),
+			fmt.Sprintf("exit_status: %d", out.ExitCode)))
 	}
 	raw := bytes.TrimSpace(out.Stdout)
 	if out.Truncated || len(raw) > maxReportResult {
@@ -150,8 +225,10 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 			"the report is over %d MB", maxReportResult>>20))
 	}
 	if len(raw) == 0 || raw[0] != '{' || !json.Valid(raw) {
-		return failAs[reportOut](failWith("report_failed",
-			"The command did not print a JSON object.", "unexpected output: %s", clipRunes(string(raw), 200)))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command did not print a JSON object.",
+			"the report command printed something other than a JSON object; its output is under SOURCE EVIDENCE",
+			clipRunes(string(raw), 200)))
 	}
 
 	line, body := rr.summary(raw)
@@ -163,7 +240,7 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 	// The structured result stays the command's own JSON; what this server
 	// knows about the index travels in the text and in the result's meta.
 	st := s.indexStateFor(ctx, runID)
-	return st.result(line, runID, status, body), &reportOut{raw: append(json.RawMessage(nil), raw...)}, nil
+	return st.result(line, runID, status, body), s.reportAnswer(st, line, raw), nil
 }
 
 // indexState is what an answer built outside reply still owes the agent about
@@ -190,7 +267,7 @@ func (s *Server) indexStateFor(ctx context.Context, runID int64) indexState {
 	if note := s.enrichmentNote(); note != "" {
 		st.notes = append(st.notes, note)
 	}
-	if note, _ := s.pendingNote(ctx, runID, nil); note != "" {
+	if note, _, _ := s.pendingNote(ctx, runID, nil); note != "" {
 		st.notes = append(st.notes, note)
 		st.lead = leadIncomplete + " — an update of the index is part way through, so some of what is counted here describes files' earlier text. "
 	}
@@ -324,8 +401,8 @@ func requireNotNegative(name string, n int) error {
 }
 
 func badArgs(err error) (*sdk.CallToolResult, *reportOut, error) {
-	return failAs[reportOut](failWith("invalid_argument",
-		"Correct the arguments and call again; retrying unchanged will fail identically.", "%v", err))
+	return failAs[reportOut](failEcho("invalid_argument",
+		"Correct the arguments and call again; retrying unchanged will fail identically.", "the arguments were refused"+errEvidenceTail, err.Error()))
 }
 
 // ---------------------------------------------------------------- policy
@@ -346,7 +423,7 @@ func (s *Server) reportPolicy(ctx context.Context, req *sdk.CallToolRequest, a p
 	return s.runReport(ctx, req, reportRun{
 		json:   append(append([]string{}, cmd...), "--format=json"),
 		text:   append(append([]string{}, cmd...), "--format=text"),
-		accept: []int{2},
+		accept: []int{1}, // policy: an error-severity violation; the report is still printed
 		summary: func(raw json.RawMessage) (string, string) {
 			m := jsonFields(raw)
 			ev := jsonLen(m, "evaluated")
@@ -560,7 +637,7 @@ func (s *Server) reportVulns(ctx context.Context, req *sdk.CallToolRequest, a vu
 	return s.runReport(ctx, req, reportRun{
 		json:   append(append([]string{}, cmd...), "--json"),
 		text:   text,
-		accept: []int{2}, // vulns: advisory data missing or stale; the report is still printed
+		accept: []int{3}, // vulns: advisory data missing or stale; the report is still printed
 		summary: func(raw json.RawMessage) (string, string) {
 			m := jsonFields(raw)
 			// checked:false is either no advisories at all (the ungated
@@ -756,7 +833,7 @@ func (s *Server) reportADR(ctx context.Context, req *sdk.CallToolRequest, a adrA
 		runID, status, _ := s.currentRun(ctx)
 		st := s.indexStateFor(ctx, runID)
 		return st.result(fmt.Sprintf("No architecture decision record matches %q.", clipRunes(a.Query, 80)), runID, status, ""),
-			&reportOut{raw: json.RawMessage(`{"adrs":[]}`)}, nil
+			s.reportAnswer(st, "No architecture decision record matches the query.", json.RawMessage(`{"adrs":[]}`)), nil
 	}
 	return res, out, err
 }
@@ -817,8 +894,9 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 	}
 	out, err := s.deps.Reports.Run(ctx, "events", "--json")
 	if err != nil {
-		return failAs[reportOut](failWith("report_failed",
-			"The command could not produce this report. The message says why.", "%s", err.Error()))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command could not produce this report. The evidence says why.",
+			"the events command failed; its message is under SOURCE EVIDENCE", err.Error()))
 	}
 	raw := bytes.TrimSpace(out.Stdout)
 	if out.Truncated || len(raw) > maxReportResult {
@@ -828,8 +906,10 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 	}
 	var all []json.RawMessage
 	if out.ExitCode != 0 || json.Unmarshal(raw, &all) != nil {
-		return failAs[reportOut](failWith("report_failed",
-			"The command did not print a JSON array.", "unexpected output: %s", clipRunes(string(raw), 200)))
+		return failAs[reportOut](failEvidence("report_failed",
+			"The command did not print a JSON array.",
+			"the events command printed something other than a JSON array; its output is under SOURCE EVIDENCE",
+			clipRunes(string(raw), 200), fmt.Sprintf("exit_status: %d", out.ExitCode)))
 	}
 
 	topic := strings.ToLower(strings.TrimSpace(a.Topic))
@@ -862,12 +942,16 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 		}
 	}
 	eo.Matched = len(eo.Topics)
+	capNote, capClause := s.captureNote(ctx, runID, []string{config.CaptureIO})
+	if capNote != "" {
+		eo.Note = capNote + " " + eo.Note
+	}
 	if eo.Matched > eventsTextRows {
 		fmt.Fprintf(&b, "... and %d more topic(s); the structured result lists every one with its producers and consumers.\n", eo.Matched-eventsTextRows)
 	}
 	res, err := json.Marshal(eo)
 	if err != nil {
-		return failAs[reportOut](failWith("internal", "", "encode events: %v", err))
+		return failAs[reportOut](failEvidence("internal", "", "encode events failed; the error's text is under SOURCE EVIDENCE", err.Error()))
 	}
 
 	var summary string
@@ -883,8 +967,11 @@ func (s *Server) reportEvents(ctx context.Context, req *sdk.CallToolRequest, a e
 		}
 		summary += fmt.Sprintf(", with %d producing and %d consuming site(s), each with its file, line and confidence in the structured result.", producers, consumers)
 	}
+	if capNote != "" {
+		summary = leadIncomplete + " — " + capClause + ". " + summary + " " + capNote
+	}
 	st := s.indexStateFor(ctx, runID)
-	return st.result(summary, runID, status, b.String()), &reportOut{raw: res}, nil
+	return st.result(summary, runID, status, b.String()), s.reportAnswer(st, summary, res), nil
 }
 
 // firstText is the text of a result's first text block.

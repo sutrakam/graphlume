@@ -98,3 +98,68 @@ func Read(metaDir string) *Run {
 	}
 	return &r
 }
+
+// SelfHealFile is the self-heal record's name inside the .graphlume directory.
+const SelfHealFile = "self-heal.status"
+
+// SelfHealInterval is the least time between two self-heals of one index. A
+// file that keeps going bad (a failing disk, a process writing over it) is
+// rebuilt once, then left failing so that status says so.
+const SelfHealInterval = 24 * time.Hour
+
+// SelfHeal is the last time a background pass found the index damaged, set
+// it aside and rebuilt it.
+type SelfHeal struct {
+	// At is when the damaged index was set aside, RFC3339.
+	At string `json:"at"`
+	// Detail says where the damaged file went and why.
+	Detail string `json:"detail"`
+}
+
+// WriteSelfHeal records a self-heal. It replaces the previous record.
+func WriteSelfHeal(metaDir string, at time.Time, detail string) error {
+	body := fmt.Sprintf("timestamp=%s\ndetail=%s\n", at.UTC().Format(time.RFC3339), strings.ReplaceAll(detail, "\n", " "))
+	return os.WriteFile(filepath.Join(metaDir, SelfHealFile), []byte(body), 0o600)
+}
+
+// ReadSelfHeal returns the last self-heal, or nil when there was none or the
+// record cannot be read.
+func ReadSelfHeal(metaDir string) *SelfHeal {
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(metaDir, SelfHealFile)))
+	if err != nil {
+		return nil
+	}
+	var h SelfHeal
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	for sc.Scan() {
+		k, v, ok := strings.Cut(sc.Text(), "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "timestamp":
+			h.At = v
+		case "detail":
+			h.Detail = v
+		}
+	}
+	if h.At == "" {
+		return nil
+	}
+	return &h
+}
+
+// SelfHealDue reports whether a damaged index may be set aside and rebuilt
+// now: no self-heal is recorded within SelfHealInterval of now. A record
+// whose time cannot be read does not hold one back.
+func SelfHealDue(metaDir string, now time.Time) bool {
+	h := ReadSelfHeal(metaDir)
+	if h == nil {
+		return true
+	}
+	at, err := time.Parse(time.RFC3339, h.At)
+	if err != nil {
+		return true
+	}
+	return now.Sub(at) >= SelfHealInterval
+}

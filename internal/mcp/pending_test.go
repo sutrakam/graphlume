@@ -90,3 +90,24 @@ func TestPendingLeadAndVerdictAgree(t *testing.T) {
 		t.Errorf("next step tells the agent to use rows that may describe earlier text: %q", r.Verdict.NextStep)
 	}
 }
+
+// TestAnswerCarriesIndexUpdating: while a sliced pass is part way the answer
+// header says how far, "index updating: N of M files", and says nothing once
+// the pass has ended.
+func TestAnswerCarriesIndexUpdating(t *testing.T) {
+	sess := newGraphTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
+		seedChargeSitesPending("a.go", "b.go", "c.go", "other/x.go")(ctx, reg, runID)
+		if err := reg.DropPendingChanges(ctx, runID, []string{"a.go"}); err != nil {
+			panic(err)
+		}
+	})
+	text, _ := answer(t, sess, "impact", map[string]any{"symbol": "Charge"})
+	if !strings.Contains(text, "index updating: 1 of 4 files") {
+		t.Errorf("answer does not carry the pass's progress:\n%s", text)
+	}
+
+	done := newGraphTestServer(t, seedChargeSites)
+	if text, _ := answer(t, done, "impact", map[string]any{"symbol": "Charge"}); strings.Contains(text, "index updating") {
+		t.Errorf("progress shown with no pass part way:\n%s", text)
+	}
+}

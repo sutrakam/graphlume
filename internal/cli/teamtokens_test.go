@@ -45,6 +45,7 @@ func writeTokensFile(t *testing.T, mode os.FileMode, lines ...string) string {
 }
 
 func TestTokensFileAcceptsWhatCreateTokenWrites(t *testing.T) {
+	parallelTest(t)
 	ci, reviewer := mustToken(t), mustToken(t)
 	path := writeTokensFile(t, 0o600,
 		"# who may read the index",
@@ -80,6 +81,7 @@ func TestTokensFileAcceptsWhatCreateTokenWrites(t *testing.T) {
 }
 
 func TestTokensFileWithABOMIsRead(t *testing.T) {
+	parallelTest(t)
 	tok := mustToken(t)
 	entries, err := parseTokens([]byte("\xef\xbb\xbf" + entryLine(t, "ci", tok, "minimal", "") + "\r\n"))
 	if err != nil || len(entries) != 1 {
@@ -91,6 +93,7 @@ func TestTokensFileWithABOMIsRead(t *testing.T) {
 // way a tokens file goes wrong in practice, and each must be an error and not
 // a line quietly skipped.
 func TestMalformedTokensFilesAreRefused(t *testing.T) {
+	parallelTest(t)
 	tok := mustToken(t)
 	good := entryLine(t, "ci", tok, "minimal", "")
 	hash := hashToken(tok)
@@ -139,6 +142,7 @@ func TestMalformedTokensFilesAreRefused(t *testing.T) {
 }
 
 func TestMissingOrOddTokensFilesAreRefused(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	if _, _, err := loadTokensFile(filepath.Join(dir, "absent.jsonl")); err == nil {
 		t.Error("a missing tokens file was accepted")
@@ -156,6 +160,7 @@ func TestMissingOrOddTokensFilesAreRefused(t *testing.T) {
 }
 
 func TestLookupRefusesExpiredUnknownAndOddTokens(t *testing.T) {
+	parallelTest(t)
 	live, expiring := mustToken(t), mustToken(t)
 	entries, err := parseTokens([]byte(
 		entryLine(t, "live", live, "minimal", "") + "\n" +
@@ -202,6 +207,7 @@ func TestLookupRefusesExpiredUnknownAndOddTokens(t *testing.T) {
 }
 
 func TestTokensFileWarnsWhenOthersCanReadOrWriteIt(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no permission bits to check")
 	}
@@ -232,6 +238,7 @@ func TestTokensFileWarnsWhenOthersCanReadOrWriteIt(t *testing.T) {
 }
 
 func TestTokensFileWarnsAboutEntriesAlreadyExpired(t *testing.T) {
+	parallelTest(t)
 	path := writeTokensFile(t, 0o600,
 		entryLine(t, "old", mustToken(t), "minimal", "2001-01-01"),
 		entryLine(t, "current", mustToken(t), "minimal", "2099-01-01"))
@@ -248,6 +255,7 @@ func TestTokensFileWarnsAboutEntriesAlreadyExpired(t *testing.T) {
 // create-token is the only code that ever writes a token out. It must show it
 // once, store only the hash, and write a line the server accepts.
 func TestCreateTokenPrintsTheSecretOnceAndStoresOnlyItsHash(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	path := filepath.Join(t.TempDir(), "team-tokens.jsonl")
 
@@ -294,8 +302,10 @@ func TestCreateTokenPrintsTheSecretOnceAndStoresOnlyItsHash(t *testing.T) {
 	if strings.Count(text, teamTokenPrefix) != 1 {
 		t.Errorf("the token should appear exactly once in the output:\n%s", text)
 	}
-	if !strings.Contains(text, "only time it is shown") || !strings.Contains(text, "restart") {
-		t.Errorf("the output should say the token is shown once and that a restart loads it:\n%s", text)
+	// A running server re-reads the file when it changes (reloadTokensOn), so
+	// the output says that, not that a restart is needed.
+	if !strings.Contains(text, "only time it is shown") || !strings.Contains(text, "within 5 seconds") || strings.Contains(text, "restart") {
+		t.Errorf("the output should say the token is shown once and that a running server loads it within 5 seconds:\n%s", text)
 	}
 
 	ts, warnings, err := loadTokensFile(path)
@@ -315,6 +325,7 @@ func TestCreateTokenPrintsTheSecretOnceAndStoresOnlyItsHash(t *testing.T) {
 }
 
 func TestCreateTokenWithoutAFilePrintsTheEntry(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	out, err := run(t, root, "serve", "create-token", "--name", "bot")
 	if err != nil {
@@ -343,6 +354,7 @@ func TestCreateTokenWithoutAFilePrintsTheEntry(t *testing.T) {
 }
 
 func TestCreateTokenRefusesWhatTheServerWouldRefuse(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	path := filepath.Join(t.TempDir(), "team-tokens.jsonl")
 	if out, err := run(t, root, "serve", "create-token", "--name", "ci", "--tokens-file", path); err != nil {
@@ -397,6 +409,7 @@ func TestCreateTokenRefusesWhatTheServerWouldRefuse(t *testing.T) {
 // create-token gives the same warning the server does, while the operator is
 // still looking at the file.
 func TestCreateTokenWarnsAboutAnExposedTokensFile(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no permission bits to check")
 	}
@@ -418,6 +431,7 @@ func TestCreateTokenWarnsAboutAnExposedTokensFile(t *testing.T) {
 // A line without a role is a viewer: a token written before roles existed, or
 // without thought, must not gain write access. An unknown role is refused.
 func TestTokenRoles(t *testing.T) {
+	parallelTest(t)
 	tok := mustToken(t)
 	for _, tc := range []struct{ role, want string }{{"", roleViewer}, {"viewer", roleViewer}, {"editor", roleEditor}, {"admin", roleAdmin}} {
 		e, err := checkTokenLine(tokenLine{Name: "ci", SHA256: hashToken(tok), Profile: "minimal", Role: tc.role})
@@ -436,5 +450,108 @@ func TestTokenRoles(t *testing.T) {
 	}
 	if viewer.scopeKey() == editor.scopeKey() {
 		t.Fatal("two roles with one profile share a tool server")
+	}
+}
+
+// writeTokensFixture writes a tokens file of the named tokens, with a comment,
+// and returns its path and each token's secret by name.
+func writeTokensFixture(t *testing.T, root string, names ...string) (string, map[string]string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "team-tokens.jsonl")
+	if err := os.WriteFile(path, []byte("# team tokens\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secrets := map[string]string{}
+	for _, n := range names {
+		out, err := run(t, root, "--json", "serve", "create-token", "--name", n, "--tokens-file", path)
+		if err != nil {
+			t.Fatalf("create-token %s: %v\n%s", n, err, out)
+		}
+		var made struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal([]byte(out), &made); err != nil {
+			t.Fatal(err)
+		}
+		secrets[n] = made.Token
+	}
+	return path, secrets
+}
+
+func TestRevokeToken(t *testing.T) {
+	root := isolate(t)
+	path, secrets := writeTokensFixture(t, root, "ci", "reviewer")
+
+	out, err := run(t, root, "serve", "revoke-token", "ci", "--tokens-file", path)
+	if err != nil {
+		t.Fatalf("revoke-token: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "within 5 seconds") || strings.Contains(out, "until restarted") {
+		t.Errorf("the output should say a running server refuses the token within 5 seconds:\n%s", out)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(file), "# team tokens") {
+		t.Errorf("the comment line was lost:\n%s", file)
+	}
+	ts, _, err := loadTokensFile(path)
+	if err != nil {
+		t.Fatalf("the file no longer loads: %v", err)
+	}
+	if ts.lookup(secrets["ci"]) != nil {
+		t.Error("the revoked token is still accepted")
+	}
+	if ts.lookup(secrets["reviewer"]) == nil {
+		t.Error("revoking one token removed another")
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+			t.Errorf("mode after revoke = %04o, want 0600", fi.Mode().Perm())
+		}
+	}
+
+	// Revoking a name that is not there changes nothing and says so.
+	before, _ := os.ReadFile(path)
+	if out, err := run(t, root, "serve", "revoke-token", "nobody", "--tokens-file", path); err == nil || !strings.Contains(err.Error()+out, "nobody") {
+		t.Errorf("revoking an unknown name: err=%v out=%s", err, out)
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Error("a failed revoke changed the file")
+	}
+}
+
+func TestListTokensNamesScopesAndNeverHashes(t *testing.T) {
+	root := isolate(t)
+	path, secrets := writeTokensFixture(t, root, "ci", "reviewer")
+
+	out, err := run(t, root, "serve", "list-tokens", "--tokens-file", path)
+	if err != nil {
+		t.Fatalf("list-tokens: %v\n%s", err, out)
+	}
+	for _, want := range []string{"ci", "reviewer", "role viewer"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list-tokens output lacks %q:\n%s", want, out)
+		}
+	}
+	for n, s := range secrets {
+		if strings.Contains(out, s) || strings.Contains(out, hashToken(s)) {
+			t.Errorf("list-tokens printed the secret or hash of %s", n)
+		}
+	}
+	js, err := run(t, root, "--json", "serve", "list-tokens", "--tokens-file", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Tokens []map[string]any `json:"tokens"`
+	}
+	if err := json.Unmarshal([]byte(js), &doc); err != nil || len(doc.Tokens) != 2 {
+		t.Fatalf("json = %s (%v)", js, err)
+	}
+	if strings.Contains(js, "sha256") {
+		t.Errorf("JSON carries the hash:\n%s", js)
 	}
 }

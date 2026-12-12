@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	acquiregit "github.com/satyendrakumarsingh/graphlume/internal/acquire/git"
 	"github.com/satyendrakumarsingh/graphlume/internal/autorun"
 	"github.com/satyendrakumarsingh/graphlume/internal/capability"
@@ -20,11 +24,15 @@ import (
 	devctx "github.com/satyendrakumarsingh/graphlume/internal/context"
 	depsdb "github.com/satyendrakumarsingh/graphlume/internal/deps"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/estate"
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexhealth"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/revision"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/verify"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 
@@ -53,6 +61,12 @@ type Deps struct {
 
 	Config config.Config
 	Limits Limits
+
+	// HandoffGitBudget, when positive, bounds handoff's git reads in place
+	// of handoffGitBudget. A caller whose own deadline already bounds the
+	// whole call sets it to that deadline, so git is not cut shorter than
+	// the call: the session-start capsule does.
+	HandoffGitBudget time.Duration
 
 	// History supplies recent commits for hotspots. Optional: without it
 	// the tool answers that no history is available rather than failing, which
@@ -94,6 +108,22 @@ type Deps struct {
 	// current project only.
 	ListAllProjects bool
 
+	// RepoID is the id this repository is served under on a server of
+	// several (serve --all: /r/<id>, the `project` argument). Audit lines and
+	// metrics name the repository by it; empty, they use the base name of
+	// the root.
+	RepoID string
+
+	// PathScope, when not empty, narrows every answer to the files these
+	// '/'-separated globs match: a shared server's token scoped by paths.
+	// See pathscope.go.
+	PathScope []string
+
+	// OpenRevision opens an index of the repository at another revision for
+	// a call that passes at. Optional: without it only the indexes the
+	// shared store keeps are used (see at.go).
+	OpenRevision func(ctx context.Context, rev string) (*revision.Index, error)
+
 	// EditRole names the caller's role when that role, and not the server's
 	// configuration, is why edits are refused (a viewer token on a shared
 	// server started with --allow-edits). Empty otherwise. Only the refusal
@@ -101,6 +131,10 @@ type Deps struct {
 	EditRole string
 
 	Refresher Refresher
+
+	// Indexer re-indexes the project for the front door's 'index' action.
+	// Nil means this server cannot write the index (see jobs.go).
+	Indexer IndexRunner
 
 	// HookPreTool, when set, answers the hook_pre_tool tool: the PreToolUse
 	// decision computed in this process, so an mcp_tool hook avoids a
@@ -115,11 +149,32 @@ type Deps struct {
 	// that resolves inside the repository).
 	Estate EstateService
 
+	// Changesets records the local branches and patches an estate rename
+	// writes. Nil means estate renames can be previewed but not written.
+	Changesets *estate.Changesets
+
+	// Roots lists the project roots this server answers for when the client
+	// named several (see estate's action 'roots'). Nil means it serves one
+	// project and has nothing to list. Set by serve for a stdio server.
+	Roots func() []RootInfo
+
+	// RootRouter, when set, gives every tool the optional `root` argument:
+	// a call naming another registered checkout, or a linked worktree of
+	// one, is answered from that checkout's index (root.go). Nil keeps the
+	// server answering for its own project only.
+	RootRouter *RootRouter
+
 	// Reports runs the read-only reports behind policy, arch, deps, licenses,
 	// vulns, sbom, tour, adr and lessons: the CLI's own commands, in this
 	// process. Nil means none is available, and those tools are not
 	// registered. See reports.go.
 	Reports ReportRunner
+
+	// MaxStructuredBytes caps the structured result of a report or of
+	// structure. Zero means DefaultMaxStructuredBytes. A report over it is
+	// answered without its structured copy and says so; the text is bounded
+	// separately.
+	MaxStructuredBytes int
 
 	// Semantic answers semantic queries over the index's stored vectors with
 	// the model the user consented to, loaded by the CLI. Nil means semantic
@@ -140,6 +195,11 @@ type Deps struct {
 	// that surface stays experimental.
 	PackSemantic devctx.SemanticSearcher
 
+	// Observed returns the observed-profile hotness of the run's symbols
+	// (graphlume traces import), which context packs rank by, as the CLI's
+	// context does; nil, or a nil map, ranks without it.
+	Observed func(ctx context.Context, runID int64) map[int64]float64
+
 	// Dependencies answers the dependency tool and the dependency
 	// signatures context attaches, from .graphlume/deps.db. `serve` supplies
 	// one that fills deps.db lazily, in the background and outside the
@@ -149,11 +209,26 @@ type Deps struct {
 
 // Server wraps the SDK server with GraphLume's tool set.
 type Server struct {
-	sdk     *sdk.Server
-	deps    Deps
-	tools   []string
-	prompts []string
-	limits  Limits
+	sdk *sdk.Server
+
+	// jobs holds the async index jobs; see jobs.go.
+	jobs *jobTable
+
+	// chain is the receiving handler with every middleware applied; see
+	// CallDirect. directOnce opens the session direct calls are attributed to.
+	chain      sdk.MethodHandler
+	directOnce sync.Once
+	directInv  *Invoker
+	directErr  error
+
+	// renameGrants holds the rename previews that may be applied; see renameapply.go.
+	grantsOnce      sync.Once
+	renameGrants    *renameGrants
+	renameGrantsErr error
+	deps            Deps
+	tools           []string
+	prompts         []string
+	limits          Limits
 
 	// exploreEdgePageHook is a test seam for injecting EdgePage errors in explore.
 	exploreEdgePageHook func(ctx context.Context, runID, symID int64, incoming bool, limit, offset int, filter registry.EdgeFilter) ([]registry.EdgeHit, int, error)
@@ -195,6 +270,10 @@ type Server struct {
 	// docs/development.md §4.4 requires bounded buffers. Two entries are enough — a
 	// response only ever needs the run current at the moment it was built —
 	// and keeping one extra tolerates a reindex racing an in-flight request.
+	// at is the revision this server answers at, on the server a call with
+	// at builds over that revision's index; nil on every other. See at.go.
+	at *revision.Index
+
 	runMetaMu    sync.RWMutex
 	runMeta      map[int64]runMeta
 	runMetaOrder []int64
@@ -203,6 +282,10 @@ type Server struct {
 	// changes with every write to the run, so a result computed from the
 	// whole index can be reused while it holds (see taint.go).
 	runStamp atomic.Value // string
+
+	// facts memoises the store reads of the provenance and notes block per
+	// (run stamp, data_version); see provmemo.go.
+	facts factsMemo
 
 	// taint serialises taint analyses and keeps the last one.
 	taint taintCache
@@ -293,6 +376,9 @@ type Server struct {
 	// declared maps every tool addTool saw to its argument names, when
 	// deps.declareArgs is set; nil otherwise. See auditvocab.go.
 	declared map[string][]string
+	// toolArgs maps every registered tool to its argument names, for the
+	// name/symbol alias and the schema-error rewrite. See argsMiddleware.
+	toolArgs map[string][]string
 	// ownersWarming is set while a background read of the commit history is
 	// running for structure; see warmOwners.
 	ownersWarming atomic.Bool
@@ -382,9 +468,15 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	}
 
 	allowed := toolFilter(deps.Config.MCPProfile, deps.AllowTools)
-	s := &Server{
-		sdk:            sdk.NewServer(impl, serverOptions(allowed)),
+	var s *Server
+	opts := serverOptions(allowed)
+	opts.CompletionHandler = func(ctx context.Context, req *sdk.CompleteRequest) (*sdk.CompleteResult, error) {
+		return s.completeArgument(ctx, req)
+	}
+	s = &Server{
+		sdk:            sdk.NewServer(impl, opts),
 		deps:           deps,
+		jobs:           newJobTable(),
 		limits:         limits,
 		assembler:      assembler,
 		ledgers:        newLedgerBook(),
@@ -399,6 +491,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		now:            time.Now,
 		cursors:        cursors,
 		declared:       make(map[string][]string),
+		toolArgs:       make(map[string][]string),
 		stdioSession:   stdioSession,
 		siblingEdits:   acquiregit.SiblingWorktreeEdits,
 		escalations:    newEscalationRing(),
@@ -437,7 +530,20 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 	s.registerResources()
 	s.registerFrontdoor(allowed)
 
-	s.sdk.AddReceivingMiddleware(s.usageMiddleware)
+	// usageMiddleware wraps argsMiddleware so it measures the rewritten result.
+	s.sdk.AddReceivingMiddleware(s.usageMiddleware, s.argsMiddleware)
+	if s.deps.RootRouter != nil {
+		// Outside the argument checks, so `root` is read and dropped before
+		// any schema sees it.
+		s.sdk.AddReceivingMiddleware(s.rootMiddleware)
+	}
+	// Added last, so outermost: it sees the whole chain and keeps it, which is
+	// how CallDirect reaches the tools through the same middleware as a
+	// protocol call without a transport between.
+	s.sdk.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		s.chain = next
+		return next
+	})
 	return s, nil
 }
 
@@ -452,8 +558,14 @@ func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
 	return &sdk.ServerOptions{
 		Instructions: instructionsFor(allowed),
 		Capabilities: &sdk.ServerCapabilities{},
+		// Subscriptions are tracked by the SDK; the handlers accept all.
+		SubscribeHandler:   func(context.Context, *sdk.SubscribeRequest) error { return nil },
+		UnsubscribeHandler: func(context.Context, *sdk.UnsubscribeRequest) error { return nil },
 	}
 }
+
+// Audit is the server's audit log, nil when none is kept.
+func (s *Server) Audit() *AuditLog { return s.deps.Audit }
 
 // Tools lists the registered tool names. For `graphlume serve --list-tools` and
 // for tests asserting a profile's surface.
@@ -462,6 +574,18 @@ func (s *Server) Tools() []string { return append([]string(nil), s.tools...) }
 // Run serves until the context is cancelled or the transport closes.
 func (s *Server) Run(ctx context.Context, t sdk.Transport) error {
 	return s.sdk.Run(ctx, t)
+}
+
+// AddReceivingMiddleware adds middleware to the server and to the chain
+// in-process calls (Invoker.Call, CallDirect) run through. Middleware added
+// straight on SDK() after New is seen by protocol sessions only; a caller that
+// answers or reroutes calls must add it here so in-process callers see it too.
+// Call it before the server serves: the chain is not guarded.
+func (s *Server) AddReceivingMiddleware(mw ...sdk.Middleware) {
+	s.sdk.AddReceivingMiddleware(mw...)
+	for i := len(mw) - 1; i >= 0; i-- {
+		s.chain = mw[i](s.chain)
+	}
 }
 
 // SDK exposes the underlying server, for tests using in-memory transports.
@@ -507,9 +631,14 @@ func profileLists() (minimal, standard []string) {
 		"tables",
 		"config",
 		"outline",
-		"diff",
+		"compress_diff",
 		"plan",
 		"blindspots",
+		// What a branch or an uncommitted edit puts at risk, and a type's
+		// hierarchy: the two questions an agent asked of the full profile most
+		// often, so they no longer need a profile change.
+		"changes",
+		"implementations",
 	)
 
 	return minimal, standard
@@ -519,6 +648,24 @@ func profileLists() (minimal, standard []string) {
 func ProfileTools() (minimal, standard []string) {
 	m, st := profileLists()
 	return append([]string(nil), m...), append([]string(nil), st...)
+}
+
+// ProfileToolCount is how many tools the profile exposes: the figure a client
+// with a tool limit is compared against. `full` counts every tool that can be
+// registered, the conditional ones included, so it is the most the client will
+// be offered.
+func ProfileToolCount(p config.MCPProfile) int {
+	minimal, standard := profileLists()
+	switch p {
+	case config.MCPCompact, config.MCPFrontdoor:
+		return 1
+	case config.MCPStandard:
+		return len(standard)
+	case config.MCPFull:
+		return len(standard) + len(fullOnlyTools()) + len(conditionalTools())
+	default:
+		return len(minimal)
+	}
 }
 
 // fullOnlyTools are exposed by the `full` profile alone.
@@ -531,14 +678,16 @@ func ProfileTools() (minimal, standard []string) {
 // profile, so the choice is made once.
 func fullOnlyTools() []string {
 	return []string{
-		"changes",
+		// The old name of compress_diff, kept for one release.
+		"diff",
 		"patch",
+		"preview_edit",
 		"owners",
 		"busfactor",
 		"callees",
-		"implementations",
 		"trace",
 		"deadcode",
+		"deprecated",
 		"hotspots",
 		"communities",
 		"graph",
@@ -598,7 +747,8 @@ func profileTools(p config.MCPProfile) map[string]bool {
 
 	switch p {
 	case config.MCPCompact, config.MCPFrontdoor:
-		return map[string]bool{"graphlume": true}
+		// graphlume_edit is named here but registers only under --allow-edits.
+		return map[string]bool{"graphlume": true, "graphlume_edit": true}
 	case config.MCPStandard:
 		return set(standard)
 	case config.MCPFull:
@@ -617,43 +767,112 @@ func profileTools(p config.MCPProfile) map[string]bool {
 // that forwards output schemas to its model, three quarters of the context the
 // tool list costs. The envelope is documented once, in the docs and in each
 // answer's own text; here it is named, not described. The structured result is
-// unchanged and still validates against this.
+// unchanged and still validates against this. Trust is named so a client sees
+// that answers mark their untrusted fields. Items name the six fields an
+// agent reads, each optional and the object open, so a field not named (fqn,
+// excerpt, relevance) and a strict validator both keep working.
 func compactOutputSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{` +
-		`"summary":{"type":"string"},"items":{"type":"array"},"notes":{"type":"array"},` +
-		`"truncated":{"type":"boolean"},"next_cursor":{"type":"string"},"index_revision":{"type":"integer"}},"required":["summary"]}`)
+		`"summary":{"type":"string"},"items":{"type":"array","items":{"type":"object","properties":{` +
+		`"kind":{"type":"string"},"name":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},` +
+		`"confidence":{"type":"string"},"why":{"type":"string"}}}},"notes":{"type":"array"},` +
+		`"truncated":{"type":"boolean"},"next_cursor":{"type":"string"},"index_revision":{"type":"integer"},` +
+		`"trust":{"type":"object"}},"required":["summary"]}`)
 }
 
 // addTool registers a tool if the active profile allows it.
 func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk.ToolHandlerFor[In, Out]) {
+	derived := t.InputSchema == nil
+	if s.deps.Roots != nil {
+		addProjectArg[In](t)
+	}
+	if s.deps.RootRouter != nil && derived {
+		addRootArg[In](t)
+	}
 	if s.deps.declareArgs {
-		s.declared[t.Name] = inputArgNames[In]()
+		names := inputArgNames[In]()
+		if sc, ok := t.InputSchema.(*jsonschema.Schema); ok && sc != nil {
+			for _, extra := range []string{projectArg, rootArg} {
+				if _, has := sc.Properties[extra]; has && !slices.Contains(names, extra) {
+					names = append(names, extra)
+					sort.Strings(names)
+				}
+			}
+		}
+		s.declared[t.Name] = names
 	}
 	if allowed != nil && !allowed[t.Name] {
 		return
 	}
+	if len(s.deps.PathScope) > 0 && wholeRepositoryTool(t.Name) {
+		return
+	}
+	registered := inputArgNames[In]()
+	if s.deps.Roots != nil && !slices.Contains(registered, projectArg) {
+		registered = append(registered, projectArg)
+		sort.Strings(registered)
+	}
+	if s.deps.RootRouter != nil && !slices.Contains(registered, rootArg) {
+		registered = append(registered, rootArg)
+		sort.Strings(registered)
+	}
+	s.toolArgs[t.Name] = registered
+	if t.Annotations == nil {
+		t.Annotations = annotationsFor(t.Name)
+	}
 	if t.OutputSchema == nil {
 		t.OutputSchema = compactOutputSchema()
 	}
+	s.annotate(t)
+	read := h
+	h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+		// One call reads one state of the index: every read it makes goes
+		// through a single read transaction, so a commit that lands midway
+		// is not seen by half the answer. A store that cannot hold one
+		// answers as before. This wrapper is inside the edit check's, so
+		// the state it pins is the one the check just wrote.
+		if s.deps.Registry != nil {
+			if sctx, release, err := s.deps.Registry.WithSnapshot(ctx); err == nil {
+				defer release()
+				ctx = sctx
+			}
+		}
+		return read(ctx, req, in)
+	}
 	// Every tool answers from an index that has caught up with the agent's
 	// edits, when the server is set up to check them. Done here so no tool
-	// can forget it; what the check found travels in the context to reply(),
-	// which writes it into the provenance block. The exceptions, handoff and
-	// prompt, are answersBeforeRefresh's.
+	// can forget it, and outside the snapshot wrapper so the snapshot and
+	// the CSR generation advanceSnapshots builds both see what it wrote;
+	// what the check found travels in the context to reply(), which writes
+	// it into the provenance block. The exceptions, handoff and prompt, are
+	// answersBeforeRefresh's.
 	if s.deps.Refresher != nil && !answersBeforeRefresh(t.Name) {
 		inner := h
 		h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-			return inner(withRefresh(ctx, s.deps.Refresher.Refresh(ctx)), req, in)
+			o := s.deps.Refresher.Refresh(ctx)
+			s.advanceSnapshots(ctx, o)
+			res, out, err := inner(withRefresh(ctx, o), req, in)
+			// After the answer, not before: a notification written while the
+			// call is still in flight can be overtaken by its reply.
+			s.notifyRefreshed(ctx, o.Refreshed)
+			return res, out, err
 		}
-	}
-	// Every call records the run it answers from and that run's mutation
-	// sequence, which a paged answer's cursor is bound to; see cursor.go.
-	read := h
-	h = func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-		return read(withRunRead(ctx), req, in)
 	}
 	sdk.AddTool(s.sdk, t, h)
 	s.tools = append(s.tools, t.Name)
+}
+
+// advanceSnapshots hands the run this call's refresh just wrote to the
+// in-memory snapshots built from it: the CSR graph's next generation is
+// patched from the current one with the files the run's change log names,
+// and swapped in before this call reads it. Other calls meanwhile answer
+// from the current generation. A refresh that wrote nothing has nothing to
+// hand on, and a failed build leaves the next reader to build it.
+func (s *Server) advanceSnapshots(ctx context.Context, o RefreshOutcome) {
+	if len(o.Refreshed) == 0 || s.deps.Graph == nil {
+		return
+	}
+	_ = s.deps.Graph.Advance(ctx)
 }
 
 // ------------------------------------------------------------- isError policy
@@ -724,6 +943,16 @@ func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
 			}
 			stamp += fmt.Sprintf("/%d/%d/%d", rs.Total, rs.Resolved, rs.ByCompiler)
 		}
+		// The run's mutation sequence and content fingerprint: its write
+		// count moves with every write to its symbols and files, so a writer
+		// that forgot MarkMutated (and left the run's counts alone) still
+		// moves the stamp and the symbol index is read again. The vector
+		// write count is left out: the symbol index reads no vectors, and
+		// the background embedder writes them in steps of thousands, which
+		// would otherwise drop the index on every step.
+		if fp, err := s.deps.Registry.CatalogueFingerprint(ctx, run.ID); err == nil {
+			stamp += fmt.Sprintf("/%d/%d/%d/%d/%d/%d", fp.MutationSeq, fp.Writes, fp.Files, fp.Symbols, fp.MaxFileID, fp.MaxSymbolID)
+		}
 	}
 	// An incremental update (watch, a git hook's index pass, resolve)
 	// rewrites this run in place under the same ID. The capability cache is
@@ -732,7 +961,6 @@ func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
 	s.capDeps.Freshen(stamp)
 	s.runStamp.Store(stamp)
 	s.rememberRunMeta(run.ID, run.GitRevision, run.StartedUnix, run.FinishedUnix, exactShare)
-	s.noteRunRead(ctx, run.ID)
 	return run.ID, string(run.Status), nil
 }
 
@@ -799,11 +1027,44 @@ func (s *Server) guide(ctx context.Context, req *sdk.CallToolRequest, runID int6
 // same one and because a tool that grew its own wording would eventually grow
 // its own isError with it.
 func (s *Server) missingSymbol(ctx context.Context, req *sdk.CallToolRequest, runID int64, status, name string) (*sdk.CallToolResult, *Response, error) {
+	notes := []string{
+		"The index has no definition under that exact name. Try search for a partial " +
+			"match, check the spelling, or confirm the file is indexed — generated, oversized " +
+			"and excluded files are not. Absence here is not proof the symbol does not exist.",
+	}
 	return s.guide(ctx, req, runID, status,
 		fmt.Sprintf("No symbol named %q in the index.", name),
-		"The index has no definition under that exact name. Try search for a partial "+
-			"match, check the spelling, or confirm the file is indexed — generated, oversized "+
-			"and excluded files are not. Absence here is not proof the symbol does not exist.")
+		append(notes, s.nearNameNote(ctx, runID, name))...)
+}
+
+// nearNameBudget bounds the look for near names: the answer is already a miss,
+// and a slow guess must not make it slower.
+const nearNameBudget = 100 * time.Millisecond
+
+// nearNameNote lists up to five indexed names spelled like name, ready to pass
+// back as name, and says they are spelling matches. Silence is also said: no
+// near name is no proof the symbol is absent, and a lookup that ran out of time
+// says its list may be short.
+func (s *Server) nearNameNote(ctx context.Context, runID int64, name string) string {
+	if s.deps.Registry == nil {
+		return "Near names were not looked up."
+	}
+	near, complete, err := s.deps.Registry.NearNames(ctx, runID, name, 5, nearNameBudget)
+	if err != nil {
+		return "Near names could not be looked up: " + err.Error()
+	}
+	if len(near) == 0 {
+		if !complete {
+			return "No near name was found before the lookup ran out of time. Absence of a suggestion is not proof the symbol does not exist."
+		}
+		return "No indexed name is spelled like that. Absence of a suggestion is not proof the symbol does not exist."
+	}
+	out := "Near names, matched by spelling only (not evidence one is what you meant), each ready to pass as name: " +
+		strings.Join(near, ", ") + "."
+	if !complete {
+		out += " The lookup ran out of time, so this list may be short."
+	}
+	return out
 }
 
 // reply packages a Response as an MCP result, bounded and framed.
@@ -833,6 +1094,14 @@ func (s *Server) replyDeduped(ctx context.Context, req *sdk.CallToolRequest, r *
 
 // respond is reply and replyDeduped.
 func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Response, dedup bool, fresh freshArg) (*sdk.CallToolResult, *Response, error) {
+	// First, before any note is written from the answer's files and before
+	// anything is counted, bounded or graded: what the caller may not see
+	// must not shape the answer it gets.
+	r.narrowToPaths(s.deps.PathScope)
+	if s.at != nil {
+		r.Summary = s.at.Label() + " " + r.Summary
+		r.Notes = append(r.Notes, s.at.Notes()...)
+	}
 	if r.IndexRevision > 0 {
 		if note := s.stagingNote(ctx, r.IndexRevision); note != "" {
 			r.Notes = append(r.Notes, note)
@@ -840,14 +1109,32 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		if note := s.enrichmentNote(); note != "" {
 			r.Notes = append(r.Notes, note)
 		}
-		if note, clause := s.pendingNote(ctx, r.IndexRevision, r.Items); note != "" {
+		if note, clause, progress := s.pendingNote(ctx, r.IndexRevision, r.Items); note != "" {
 			r.Notes = append(r.Notes, note)
 			r.pendingClause = clause
+			r.IndexUpdating = progress
 		}
+		if s.at == nil {
+			// The working tree is not the revision an at answer describes.
+			s.fileStateNotes(ctx, r)
+		}
+		if note, clause := s.captureNote(ctx, r.IndexRevision, r.captureReads); note != "" {
+			r.Notes = append(r.Notes, note)
+			r.captureClause = clause
+		}
+	}
+	s.rebuildingClause(r)
+	if r.IndexRevision > 0 && r.indexVersion == "" {
+		r.indexVersion = s.indexVersion(ctx, r.IndexRevision)
+	}
+	// Before Bound, so the note is charged against the output cap.
+	if note := s.changedSinceSent(ctx, req, r.IndexRevision, r.indexVersion); note != "" {
+		r.Notes = append(r.Notes, note)
 	}
 	if r.Provenance == nil {
 		r.Provenance = s.provenanceFor(ctx, r.IndexRevision)
 	}
+	s.stampContentHashes(ctx, r)
 	s.attachInvariants(ctx, r)
 	// The tool's own summary, kept so the lead can be recomputed in front of
 	// it. What the lead says depends on what Bound cuts, and what Bound cuts
@@ -860,10 +1147,19 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	// A cursor is checked before anything is bounded or graded: rows read at
 	// a position the index no longer has are not an answer to send.
 	if p := r.Page; p != nil && p.takesCursor {
-		if err := s.checkCursor(ctx, req, p, r.IndexRevision); err != nil {
+		if err := s.checkCursor(req, p); err != nil {
+			// A cursor whose row is gone is recoverable (read from the first
+			// page), so it is an answer with guidance, not an error. The
+			// guide carries no Page, so it does not come back through here.
+			var ce *cursorError
+			if errors.As(err, &ce) && ce.code == codeAnchorGone {
+				return s.guide(ctx, req, r.IndexRevision, r.IndexStatus,
+					"anchor_gone: the row this cursor continues after is no longer in the answer, so there are no rows on this page.",
+					ce.hint())
+			}
 			return pageFailure(err)
 		}
-		p.mint = s.cursorMinter(ctx, req, r.IndexRevision)
+		p.mint = s.cursorMinter(req)
 	}
 	r.attachWeakConfidenceNote()
 	r.Bound(s.limits)
@@ -878,6 +1174,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 	for {
 		before := len(r.Items)
 		r.gradeSelf()
+		r.reconcileEpistemic()
 		r.attachWeakConfidenceNote()
 		// THE FIRST LINE. An answer the index cannot stand behind says so
 		// before it says anything else; see Response.lead.
@@ -889,14 +1186,43 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		}
 	}
 
+	// After grading and before the dedup ledger: the caller's own budget cuts
+	// rows from the tail, and only what is kept may count as sent.
+	r.cutToBudget(budgetFrom(ctx))
+
 	if dedup {
-		s.dedup(req, r, fresh)
+		noteReplaced(ctx, replacedPointer, int64(s.dedup(req, r, fresh)))
 	}
 	// Last, so it counts the files named by the answer as sent.
 	s.noteCitations(ctx, req, r)
 	return &sdk.CallToolResult{
 		Content: []sdk.Content{&sdk.TextContent{Text: r.RenderText()}},
 	}, r, nil
+}
+
+// stampContentHashes sets ContentHash on every item that carries an excerpt
+// of a file the index holds at r's revision and has none yet. One lookup per
+// distinct path; a path the index does not hold, or a failed lookup, leaves
+// the item unstamped rather than failing the answer.
+func (s *Server) stampContentHashes(ctx context.Context, r *Response) {
+	if s.deps.Registry == nil || r.IndexRevision == 0 {
+		return
+	}
+	known := map[string]string{}
+	for i := range r.Items {
+		it := &r.Items[i]
+		if it.Excerpt == "" || it.Path == "" || it.ContentHash != "" {
+			continue
+		}
+		h, ok := known[it.Path]
+		if !ok {
+			if f, err := s.deps.Registry.FileByPath(ctx, r.IndexRevision, it.Path); err == nil && f != nil {
+				h = f.ContentHash
+			}
+			known[it.Path] = h
+		}
+		it.ContentHash = h
+	}
 }
 
 // dedup withholds what this session already holds, or records what a fresh
@@ -909,20 +1235,32 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 // which may be several conversations at once. Withholding source from one of
 // them because another was sent it is the failure dedup.go exists to avoid, so
 // there dedup is off.
-func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) {
-	ss := sessionOf(req)
-	if ss == nil || s.deps.SessionMode == SessionModeStateless {
-		return
+//
+// It returns the rendered bytes the answer lost to pointers, for the usage
+// report; zero when nothing was withheld.
+func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) int {
+	l := s.conversationLedger(req)
+	if l == nil {
+		return 0
 	}
-	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
-		return
-	}
-	l := s.ledgers.forSession(ss)
 	if fresh.Fresh {
 		l.servedFresh(s.deps.Config.ProjectName, r)
-		return
+		return 0
 	}
-	l.apply(s.deps.Config.ProjectName, r)
+	return l.apply(s.deps.Config.ProjectName, r)
+}
+
+// conversationLedger is the ledger of the conversation req belongs to, or nil
+// when it has none: no session, a stateless server, or a front-end session.
+func (s *Server) conversationLedger(req *sdk.CallToolRequest) *sessionLedger {
+	ss := sessionOf(req)
+	if ss == nil || s.deps.SessionMode == SessionModeStateless {
+		return nil
+	}
+	if _, frontEnd := s.frontEnds.Load(ss); frontEnd {
+		return nil
+	}
+	return s.ledgers.forSession(ss)
 }
 
 // provenanceFor builds the Provenance envelope for a response reporting
@@ -960,17 +1298,17 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 		}
 	}
 	p := ProvenanceFor(builtAtSHA, s.headSHA(ctx), ageSeconds)
+	s.classifyDivergence(ctx, p)
 	p.LastResolvedAt = resolvedAt
 	p.ExactShare = exactShare
 	if s.deps.MetaDir != "" {
 		p.LastAutoIndex = autorun.Read(s.deps.MetaDir)
 		var q indexhealth.Queue
 		if runID != 0 && s.deps.Registry != nil {
-			if sel, _, owed, err := s.deps.Registry.ResolveQueueStats(ctx, runID); err == nil {
-				q = indexhealth.Queue{Files: int64(sel), TypesOwed: owed.GoTypes}
-			}
-			if n, err := s.deps.Registry.PendingChangeCount(ctx, runID); err == nil {
-				q.Pending = int64(n)
+			f := s.factsFor(ctx, runID)
+			q = f.queue
+			if f.pendingErr == nil {
+				q.Pending = int64(f.pendingN)
 			}
 		}
 		if h := indexhealth.Read(s.deps.MetaDir, filepath.Join(s.deps.MetaDir, "index.db"), runID != 0, q, time.Now()); h.State != indexhealth.StateReady {
@@ -984,6 +1322,22 @@ func (s *Server) provenanceFor(ctx context.Context, runID int64) *Provenance {
 		applyRefresh(p, o)
 	}
 	return p
+}
+
+// classifyDivergence refines a "behind" freshness: when the build commit is
+// not an ancestor of HEAD the index describes another line of history, so it
+// is "diverged". A commit that cannot be read leaves the answer "unknown".
+func (s *Server) classifyDivergence(ctx context.Context, p *Provenance) {
+	if p.Freshness != FreshnessBehind || s.headRepo == nil {
+		return
+	}
+	ok, err := s.headRepo.IsAncestor(ctx, p.BuiltAtSHA, p.HeadSHA)
+	switch {
+	case err != nil:
+		p.Freshness = FreshnessUnknown
+	case !ok:
+		p.Freshness = FreshnessDiverged
+	}
 }
 
 // headSHA returns the repository's current HEAD, read fresh via go-git
@@ -1009,16 +1363,16 @@ func (s *Server) headSHA(ctx context.Context) string {
 // A failed check is reported rather than swallowed: "could not check" and
 // "nothing to check" must not render the same.
 func (s *Server) stagingNote(ctx context.Context, committedID int64) string {
-	staging, err := s.deps.Registry.StagingRun(ctx)
-	if err != nil {
-		return fmt.Sprintf("Could not check whether a newer index is being built: %v.", err)
+	f := s.factsFor(ctx, committedID)
+	if f.stagingErr != nil {
+		return fmt.Sprintf("Could not check whether a newer index is being built: %v.", f.stagingErr)
 	}
-	if staging == nil || staging.ID <= committedID {
+	if f.stagingID == 0 || f.stagingID <= committedID {
 		return ""
 	}
 	return fmt.Sprintf("A newer index (run %d) is being built. This answer is from run %d and may "+
 		"not reflect recent edits; ask again when indexing finishes. If no index is running, "+
-		"a previous one was interrupted.", staging.ID, committedID)
+		"a previous one was interrupted.", f.stagingID, committedID)
 }
 
 // enrichmentNote says, while compiler enrichment runs in the background,
@@ -1050,14 +1404,19 @@ func (s *Server) enrichmentNote() string {
 		"an edge below exact here may become exact, or be withdrawn, soon.%s", done, total, where)
 }
 
-// pendingNote says, while an incremental pass is part way, that the index mixes updated files with files not applied yet, and (clause) names this answer's files among the latter.
-func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (note, clause string) {
-	n, err := s.deps.Registry.PendingChangeCount(ctx, runID)
-	if err != nil || n == 0 {
-		return "", ""
+// pendingNote says, while an incremental pass is part way, that the index mixes updated files with files not applied yet, (clause) names this answer's files among the latter, and progress is the "index updating: N of M files" header.
+func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (note, clause, progress string) {
+	f := s.factsFor(ctx, runID)
+	n := f.pendingN
+	if f.pendingErr != nil || n == 0 {
+		return "", "", ""
 	}
 	note = fmt.Sprintf("An update of the index is part way through: %d changed file(s) are not applied yet, "+
 		"so files already updated sit beside files that still describe their earlier text. Ask again when it finishes.", n)
+	if p, err := s.deps.Registry.PendingProgress(ctx, runID); err == nil && p.String() != "" {
+		progress = p.String()
+		note = progress + ". " + note
+	}
 	seen := map[string]bool{}
 	var paths []string
 	for _, it := range items {
@@ -1067,11 +1426,11 @@ func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (no
 		}
 	}
 	if len(paths) == 0 {
-		return note, ""
+		return note, "", progress
 	}
 	pending, err := s.deps.Registry.PendingAmong(ctx, runID, paths)
 	if err != nil || len(pending) == 0 {
-		return note, ""
+		return note, "", progress
 	}
 	shown := pending
 	if len(shown) > 3 {
@@ -1086,5 +1445,183 @@ func (s *Server) pendingNote(ctx context.Context, runID int64, items []Item) (no
 	} else {
 		clause += " are part of an update not yet applied, so what is shown for them may describe their earlier text"
 	}
-	return note, clause
+	return note, clause, progress
+}
+
+// fileStateNotes is the one place an answer says that a file it rests on has
+// changed since what the answer shows was built from it. There are two such
+// states, each said once per file and in its own words:
+//
+//   - changed on disk since it was indexed, while the edit check could not
+//     catch up (answerFreshNote): the answer opens UNRELIABLE and names it;
+//   - indexed, but changed since the compiler index was built
+//     (proofPendingNote): a note says its relations below exact are not
+//     re-proven yet.
+//
+// A file in the first state is not also named in the second: what the
+// answer shows of it is older than either proof.
+func (s *Server) fileStateNotes(ctx context.Context, r *Response) {
+	root := s.deps.Config.RepoRoot
+	if root == "" || len(r.Items) == 0 || s.deps.Registry == nil {
+		return
+	}
+	seen := map[string]bool{}
+	var paths []string
+	for _, it := range r.Items {
+		if it.Path != "" && !seen[it.Path] {
+			seen[it.Path] = true
+			paths = append(paths, it.Path)
+		}
+	}
+	stale := s.answerFreshNote(ctx, r, root, paths)
+	if len(stale) > 0 {
+		kept := paths[:0:0]
+		for _, p := range paths {
+			if !stale[p] {
+				kept = append(kept, p)
+			}
+		}
+		paths = kept
+	}
+	s.proofPendingNote(ctx, r, root, paths)
+}
+
+// indexMayBeBehind reports whether this call's edit check left files the
+// agent may have changed unindexed: another process held the index, part of
+// the change is still being applied, the check failed, or a git operation
+// deferred it. A check that caught up needs no comparison of its own.
+func indexMayBeBehind(o RefreshOutcome) bool {
+	return o.Busy || o.Pending > 0 || o.Err != nil || o.HeldOp != ""
+}
+
+// answerFreshNote compares the answer's files with the working tree when the
+// edit check may not have caught up (checkAnswerFreshness), puts the files
+// that differ in the first line and returns them.
+func (s *Server) answerFreshNote(ctx context.Context, r *Response, root string, paths []string) map[string]bool {
+	o, ok := refreshFrom(ctx)
+	if !ok || !indexMayBeBehind(o) {
+		return nil
+	}
+	stamps, err := s.deps.Registry.FileStampsAmong(ctx, r.IndexRevision, paths)
+	if err != nil {
+		return nil
+	}
+	files := make([]answerFile, 0, len(stamps))
+	for _, p := range paths {
+		if st, ok := stamps[p]; ok && st.ContentHash != "" {
+			files = append(files, answerFile{Path: p, Hash: st.ContentHash})
+		}
+	}
+	fr := checkAnswerFreshness(ctx, root, files, answerFreshLimits{})
+	r.staleClause = fr.Clause()
+	if note := fr.Note(); note != "" {
+		r.Notes = append(r.Notes, note)
+	}
+	if len(fr.Stale) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(fr.Stale))
+	for _, p := range fr.Stale {
+		out[p] = true
+	}
+	return out
+}
+
+// proofPendingNote marks the files among paths whose compiler proof is
+// outdated (proofcache.Pending) and says so in a note.
+func (s *Server) proofPendingNote(ctx context.Context, r *Response, root string, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	pending, err := proofcache.Pending(ctx, s.deps.Registry, r.IndexRevision, root, paths)
+	if err != nil || len(pending) == 0 {
+		return
+	}
+	r.ProofPending = pending
+	shown := pending
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	list := strings.Join(shown, ", ")
+	if rest := len(pending) - len(shown); rest > 0 {
+		list += fmt.Sprintf(" and %d more", rest)
+	}
+	r.Notes = append(r.Notes, "The compiler proof of "+list+" is outdated (the file changed since the compiler index was built): "+
+		"relations of these files below exact are not re-proven until the next resolve.")
+}
+
+// projectArg is the optional argument every tool takes to name which of the
+// roots a client opened it should answer for.
+const projectArg = "project"
+
+// addProjectArg adds the optional `project` argument to t's input schema,
+// derived as the SDK would derive it; only a server that lists roots has it,
+// so the schema of every other server costs nothing extra. A tool that already has one, or whose
+// schema is written by hand, is left alone. This server answers for one
+// project: the argument is read by the layer in front of it that serves
+// several (internal/cli serve), and ignored here.
+func addProjectArg[In any](t *sdk.Tool) {
+	if t.InputSchema != nil {
+		return
+	}
+	rt := reflect.TypeFor[In]()
+	if rt.Kind() == reflect.Pointer {
+		rt = rt.Elem()
+	}
+	if rt.Kind() != reflect.Struct {
+		return
+	}
+	schema, err := jsonschema.ForType(rt, &jsonschema.ForOptions{})
+	if err != nil || schema == nil || schema.Type != "object" {
+		return
+	}
+	if _, has := schema.Properties[projectArg]; has {
+		return
+	}
+	if schema.Properties == nil {
+		schema.Properties = map[string]*jsonschema.Schema{}
+	}
+	schema.Properties[projectArg] = &jsonschema.Schema{
+		Type: "string",
+		Description: "Which project to answer for. On a server that serves several repositories, a served repository's id " +
+			"(omit it for the repository of the endpoint you are connected to); when the client opened several folders, " +
+			"a root's path or its folder name (omit it for the first indexed root). The estate tool's action 'roots' lists them.",
+	}
+	t.InputSchema = schema
+}
+
+// writingTools are the tools that change the repository. Every other tool
+// reads the index and answers the same way twice.
+var writingTools = map[string]bool{"graphlume_edit": true}
+
+// annotationsFor is the hint block a tool advertises: whether it only reads,
+// whether it can destroy, whether repeating it is harmless, and a title.
+// Clients use these to decide what to auto-approve, so a tool that writes is
+// the one that must not claim readOnlyHint.
+func annotationsFor(name string) *sdk.ToolAnnotations {
+	title := "GraphLume " + strings.ReplaceAll(strings.TrimPrefix(name, "graphlume_"), "_", " ")
+	if name == "graphlume" {
+		title = "GraphLume code intelligence"
+	}
+	closed := false
+	if writingTools[name] {
+		destructive := true
+		return &sdk.ToolAnnotations{Title: title, DestructiveHint: &destructive, OpenWorldHint: &closed}
+	}
+	destructive := false
+	return &sdk.ToolAnnotations{Title: title, ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: &closed}
+}
+
+// rebuildingClause makes the answer open UNRELIABLE while the index is being
+// built again after a damaged one was set aside (store.CheckIndexFile): what
+// the index holds is a part-built replacement.
+func (s *Server) rebuildingClause(r *Response) {
+	if s.deps.MetaDir == "" || store.ReadRebuilding(s.deps.MetaDir) == nil {
+		return
+	}
+	clause := store.RebuildingLead + " (the index file was damaged and was set aside; a new one is being built, so this answer may be missing code that is indexed once it finishes)"
+	if r.staleClause != "" {
+		clause += "; " + r.staleClause
+	}
+	r.staleClause = clause
 }

@@ -253,6 +253,86 @@ func TestUnknownSymbolFailsUsefully(t *testing.T) {
 	}
 }
 
+func TestSymbolUnknownKindListsValid(t *testing.T) {
+	sess := newTestServer(t, seedPaymentGraph)
+	res := callTool(t, sess, "symbol", map[string]any{"name": "PaymentService", "kind": "klass"})
+	text := resultText(res)
+	if !res.IsError {
+		t.Fatalf("an unknown kind was accepted:\n%s", text)
+	}
+	for _, want := range []string{"klass", "class", "function", "type_alias"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("refusal does not mention %q:\n%s", want, text)
+		}
+	}
+}
+
+// TestGraphSQLIgnoresStagingRun: while a run is being written its rows sit in
+// the same tables as the committed run's. The views the graph tool names
+// show the committed run only.
+func TestGraphSQLIgnoresStagingRun(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.OpenMemory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	reg := registry.New(db)
+	run, err := reg.BeginRun(ctx, "fast", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedPaymentGraph(ctx, reg, run.ID)
+	if err := reg.CommitRun(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	staging, err := reg.BeginRun(ctx, "fast", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedPaymentGraph(ctx, reg, staging.ID)
+
+	cfg := config.Defaults()
+	cfg.MCPProfile = config.MCPFull
+	srv, err := New(Deps{Registry: reg, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientT, serverT := sdk.NewInMemoryTransports()
+	go func() { _ = srv.Run(ctx, serverT) }()
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil)
+	sess, err := client.Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+
+	count := func(table string) string {
+		res := callTool(t, sess, "graph", map[string]any{"query": "SELECT count(*) AS n FROM " + table})
+		if res.IsError {
+			t.Fatalf("%s: %s", table, resultText(res))
+		}
+		return resultText(res)
+	}
+	if !strings.Contains(count("symbols"), "| 4 |") {
+		t.Fatalf("the staging run's symbols are not in the symbols table:\n%s", count("symbols"))
+	}
+	for _, tbl := range []string{"symbols_v", "files_v"} {
+		if got := count(tbl); !strings.Contains(got, "| 2 |") {
+			t.Errorf("%s shows more than the committed run:\n%s", tbl, got)
+		}
+	}
+	if got := count("committed_edges_v"); !strings.Contains(got, "| 1 |") {
+		t.Errorf("committed_edges_v shows more than the committed run:\n%s", got)
+	}
+	d := toolDescriptions()["graph"]
+	for _, want := range []string{"symbols_v", "files_v", "committed_edges_v", "fqn", "start_line"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("graph description does not mention %q", want)
+		}
+	}
+}
+
 func TestEmptyArgumentsRejected(t *testing.T) {
 	sess := newTestServer(t, seedPaymentGraph)
 	for _, tool := range []string{"search", "symbol", "callers"} {

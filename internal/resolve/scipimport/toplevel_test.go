@@ -93,7 +93,7 @@ func TestCompilerRelationsOutsideTheIndexedDefinitionsAreAttributed(t *testing.T
 	}
 	var n int
 	if err := dbOf(reg).QueryRowContext(ctx,
-		`SELECT count(*) FROM edges WHERE src_id = ? AND dst_id = ? AND evidence_line = 30 AND source = 'compiler'`,
+		`SELECT count(*) FROM edges_v WHERE src_id = ? AND dst_id = ? AND evidence_line = 30 AND source = 'compiler'`,
 		fc, ids["get"]).Scan(&n); err != nil || n != 1 {
 		t.Errorf("edges from the file caller at line 30 = %d (%v), want 1", n, err)
 	}
@@ -154,7 +154,7 @@ func TestReattributedRelationsAreHighNotExact(t *testing.T) {
 	// reg.Edges omits synthetic file-caller edges, so check the stored rows directly.
 	var high int
 	if err := dbOf(reg).QueryRowContext(ctx,
-		`SELECT count(*) FROM edges WHERE source = ? AND confidence = ?`,
+		`SELECT count(*) FROM edges_v WHERE source = ? AND confidence = ?`,
 		string(model.SourceCompiler), string(model.ConfidenceHigh)).Scan(&high); err != nil {
 		t.Fatal(err)
 	}

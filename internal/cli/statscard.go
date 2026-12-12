@@ -95,8 +95,8 @@ const (
 	cardCitedMeaning = "size when indexed of the indexed files the answers named, each counted once per session " +
 		"and again in every 'graphlume tool call'; an upper bound on reading those files whole, not a measure of anything avoided"
 	cardNetworkMeaning = "HTTP requests GraphLume itself sent, redirects and retries included, as its download path " +
-		"recorded them before sending; package managers it runs to install an indexer are not counted, and neither " +
-		"is anything the agent sends"
+		"recorded them before sending; a program it starts that fetches for itself (gh, or a package manager " +
+		"installing an indexer) counts once per run, not per request, and nothing the agent sends is counted"
 )
 
 // buildStatsCard reduces a summary and a ledger count to the card.
@@ -222,8 +222,8 @@ func renderStatsCard(out io.Writer, c statsCard) {
 	fmt.Fprintln(out, wrapText("Usage GraphLume observed. No saving is claimed: no measurement supports one. "+
 		"Token figures are estimates. Files named is the size of the indexed files the answers pointed at, "+
 		"an upper bound on reading them whole; each 'graphlume tool call' counts them again. "+
-		"Network requests are counted where GraphLume sends them ("+cardLedgerName+"); package managers it "+
-		"runs to install an indexer are not counted, and nothing here describes what the agent sends.", cardWidth))
+		"Network requests are counted where GraphLume sends them ("+cardLedgerName+"); gh and the package "+
+		"managers it runs count once per run, and nothing here describes what the agent sends.", cardWidth))
 }
 
 // renderStatsCardSVG writes the card as one self-contained SVG: no fonts,

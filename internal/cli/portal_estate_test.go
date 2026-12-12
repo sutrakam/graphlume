@@ -51,16 +51,20 @@ func TestPortalRuntimeServesAProjectWhoseEstateFileIsBroken(t *testing.T) {
 	}
 	var body struct {
 		Result struct {
-			Estate struct {
-				Configured bool   `json:"configured"`
-				Error      string `json:"error"`
-			} `json:"estate"`
+			Report struct {
+				Evidence struct {
+					Estate struct {
+						Configured bool   `json:"configured"`
+						Error      string `json:"error"`
+					} `json:"estate"`
+				} `json:"evidence"`
+			} `json:"report"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if !body.Result.Estate.Configured || !strings.Contains(body.Result.Estate.Error, "lists no members") {
-		t.Errorf("upkeep estate = %+v; the page needs the loader's reason", body.Result.Estate)
+	if !body.Result.Report.Evidence.Estate.Configured || !strings.Contains(body.Result.Report.Evidence.Estate.Error, "lists no members") {
+		t.Errorf("upkeep estate = %+v; the page needs the loader's reason", body.Result.Report.Evidence.Estate)
 	}
 }

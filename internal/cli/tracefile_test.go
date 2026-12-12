@@ -13,6 +13,7 @@ import (
 // phases sit inside the command's own span, and it is written even though
 // nothing asked for JSON output.
 func TestTraceFileRecordsNestedPhases(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod":  "module example.com/m\n\ngo 1.22\n",

@@ -1,6 +1,9 @@
 package builtin
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic"
@@ -27,11 +30,35 @@ func TestBuiltinMatchesThePin(t *testing.T) {
 		t.Fatalf("built-in model does not match its pin (%d bytes, pinned %d)", len(b), pin.Size)
 	}
 	other := pin
-	other.SHA256 = "00" + pin.SHA256[2:]
+	other.AssetName = "other.glsm"
 	if Has(other) {
-		t.Fatal("the built-in model was offered for a pin with another SHA-256")
+		t.Fatal("the built-in model was offered for a pin with another asset name")
+	}
+	rehashed := pin
+	rehashed.SHA256 = strings.Repeat("0", 64)
+	if Has(rehashed) {
+		t.Fatal("the built-in model was offered for a pin naming other bytes of the same name and size")
 	}
 	if !Has(pin) {
 		t.Fatal("asking for another pin first changed the answer for the real one")
+	}
+}
+
+// TestBuiltinModelDigest is where the embedded bytes are hashed: the check
+// is here, once per build, and not on every process start.
+func TestBuiltinModelDigest(t *testing.T) {
+	pin, ok := semantic.LookupPin(semantic.DefaultModelID)
+	if !ok {
+		t.Fatal("no default pin")
+	}
+	if Name() == "" {
+		t.Skip("built without -tags embedmodel")
+	}
+	s := sha256.Sum256(asset)
+	if got := hex.EncodeToString(s[:]); got != pin.SHA256 || got != assetSHA256 {
+		t.Fatalf("embedded model has sha256 %s, pinned %s, compiled-in constant %s", got, pin.SHA256, assetSHA256)
+	}
+	if int64(len(asset)) != pin.Size {
+		t.Fatalf("embedded model is %d bytes, pinned %d", len(asset), pin.Size)
 	}
 }

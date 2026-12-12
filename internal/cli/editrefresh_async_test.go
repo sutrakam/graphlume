@@ -10,6 +10,7 @@ import (
 
 // TestAsyncRefreshDoesNotBlockTheCall: a slow check does not hold the call.
 func TestAsyncRefreshDoesNotBlockTheCall(t *testing.T) {
+	parallelTest(t)
 	r, _ := newTestRefresher(t)
 	r.async = true
 	release := make(chan struct{})
@@ -44,6 +45,7 @@ func TestAsyncRefreshDoesNotBlockTheCall(t *testing.T) {
 // TestAsyncRefreshWaitsBrieflyAfterOwnEdit: after Invalidate, a quick check
 // is waited for, so the answer includes the agent's own edit.
 func TestAsyncRefreshWaitsBrieflyAfterOwnEdit(t *testing.T) {
+	parallelTest(t)
 	r, _ := newTestRefresher(t)
 	r.async = true
 	r.checkHook = func(context.Context) devmcp.RefreshOutcome {

@@ -24,6 +24,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/download"
+	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/lockfile"
 	"github.com/satyendrakumarsingh/graphlume/internal/proofsource"
@@ -63,6 +65,19 @@ var (
 	maxArtifactDBBytes       int64 = 4 << 30
 	maxArtifactManifestBytes int64 = 1 << 20
 )
+
+// jsonView is the manifest as a --json document: the manifest file keeps its
+// "schema_version" key (the index database version, an on-disk format), and the
+// document renames it "index_schema_version" so that "schema_version" is the
+// version of the document alone (see JSONSchemaVersion).
+func (m *indexManifest) jsonView() map[string]any {
+	b, _ := json.Marshal(m)
+	var doc map[string]any
+	_ = json.Unmarshal(b, &doc)
+	doc["index_schema_version"] = doc["schema_version"]
+	delete(doc, "schema_version")
+	return doc
+}
 
 // indexManifest is manifest.json. The field order is the declaration order, so
 // two exports of the same snapshot differ only in created_at.
@@ -118,7 +133,7 @@ than no artifact. --allow-dirty overrides both and records "dirty": true.`,
 				return err
 			}
 			if g.JSON {
-				return emitJSON(cmd.OutOrStdout(), m)
+				return emitJSON(cmd.OutOrStdout(), m.jsonView())
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), donePrefix(cmd.OutOrStdout())+
 				"Exported the index at %s to %s (%d files, %d symbols, %d edges, %s, sha256 %s)\n",
@@ -126,7 +141,7 @@ than no artifact. --allow-dirty overrides both and records "dirty": true.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&out, "out", "", "directory to write index.db and manifest.json into (required)")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "directory to write index.db and manifest.json into (required)")
 	cmd.Flags().BoolVar(&allowDirty, "allow-dirty", false,
 		"export even when the working tree has uncommitted changes or the index was built at another commit (recorded as dirty)")
 	return cmd
@@ -278,7 +293,7 @@ func worktreeDirty(ctx context.Context, root string) (bool, error) {
 }
 
 func gitOutput(ctx context.Context, root string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...) //nolint:gosec // fixed git subcommands; root is the project directory
+	cmd := gitexec.Command(ctx, root, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -302,7 +317,7 @@ type pullReport struct {
 	CommitsBehind   int    `json:"commits_behind"`
 	ArtifactID      int64  `json:"artifact_id"`
 	IndexPath       string `json:"index_path"`
-	SchemaVersion   int    `json:"schema_version"`
+	SchemaVersion   int    `json:"index_schema_version"`
 	Files           int64  `json:"files"`
 	Symbols         int64  `json:"symbols"`
 	Edges           int64  `json:"edges"`
@@ -328,6 +343,9 @@ func newIndexPullCmd(g *Global) *cobra.Command {
 		workflow string
 
 		attestation string
+		from        string
+		digest      string
+		job         string
 	)
 	cmd := &cobra.Command{
 		Use:   "pull",
@@ -361,7 +379,14 @@ newest artifact among the previous commits on the first-parent line is used
 run it right away.
 
 An existing index is never replaced without --force. With --force it is kept as
-index.db.bak until the new one is in place.`,
+index.db.bak until the new one is in place.
+
+--from takes the artifact from somewhere other than GitHub: an https:// URL, a
+presigned S3 URL (s3:// itself is not read; no SDK is built in), or
+gitlab:GROUP/PROJECT[@REF] (a public project's job artifact). Such a source
+records no digest, so --digest sha256:<hex> is required and the zip must match
+it. The result is not attested, and the request is written to the network
+ledger like every other download.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if lookback < 0 {
@@ -373,6 +398,7 @@ index.db.bak until the new one is in place.`,
 			}
 			rep, err := pullIndexArtifact(cmd, g, pullOptions{
 				Commit: commit, Repo: repo, Force: force, Lookback: lookback, Workflow: workflow, Attestation: mode,
+				From: from, Digest: digest, Job: job,
 			})
 			if err != nil {
 				return err
@@ -418,6 +444,9 @@ index.db.bak until the new one is in place.`,
 	cmd.Flags().BoolVar(&update, "update", false, "after installing, run an incremental 'graphlume index' to catch up with the working tree")
 	cmd.Flags().IntVar(&lookback, "lookback", defaultPullLookback, "how many earlier first-parent commits to search when the commit has no artifact")
 	cmd.Flags().StringVar(&attestation, "attestation", "auto", "check the artifact's build-provenance attestation: auto (when gh 2.67+ and GitHub support it), required, or off")
+	cmd.Flags().StringVar(&from, "from", "", "fetch the index zip from another source instead of GitHub: an https:// URL (a presigned S3 URL works) or gitlab:GROUP/PROJECT[@REF]; needs --digest")
+	cmd.Flags().StringVar(&digest, "digest", "", "with --from: the SHA-256 of the artifact zip, as sha256:<hex>; the download is refused if it differs")
+	cmd.Flags().StringVar(&job, "job", "", "with --from gitlab:...: the CI job that uploaded the index (default "+defaultGitLabJob+")")
 	cmd.Flags().StringVar(&workflow, "workflow", "", "accept only artifacts uploaded by this workflow file, e.g. .github/workflows/graphlume.yml (default: pull.workflow in user config, else any workflow on the default branch)")
 	return cmd
 }
@@ -430,6 +459,8 @@ type pullOptions struct {
 	Workflow string
 	// Attestation is how strictly the artifact's attestation is checked.
 	Attestation attestMode
+	// From is a non-GitHub source (URL or gitlab:), with Digest pinning the zip.
+	From, Digest, Job string
 }
 
 // ghArtifact is the part of a GitHub artifact listing entry we use.
@@ -480,6 +511,9 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 			"(the current one is kept as %s until the new one is installed)", dbPath, filepath.Base(dbPath)+".bak")
 	}
 
+	if opt.From != "" {
+		return pullFromSource(cmd, g, opt)
+	}
 	if err := refuseIfDownloadsForbidden(g, "graphlume index pull"); err != nil {
 		return nil, err
 	}
@@ -624,6 +658,149 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 	}, nil
 }
 
+// ---------------------------------------------------------------- import
+
+type importReport struct {
+	Dir             string `json:"dir"`
+	Commit          string `json:"commit"`
+	Head            string `json:"head,omitempty"`
+	IndexPath       string `json:"index_path"`
+	SchemaVersion   int    `json:"index_schema_version"`
+	Files           int64  `json:"files"`
+	Symbols         int64  `json:"symbols"`
+	Edges           int64  `json:"edges"`
+	ReplacedExisted bool   `json:"replaced_existing"`
+	Updated         bool   `json:"updated"`
+}
+
+func newIndexImportCmd(g *Global) *cobra.Command {
+	var (
+		force  bool
+		update bool
+	)
+	cmd := &cobra.Command{
+		Use:   "import DIR",
+		Short: "Install a directory written by 'index export' as this project's index",
+		Long: `Installs DIR/index.db and DIR/manifest.json, as written by 'graphlume index
+export', as this project's index. Nothing is downloaded.
+
+The directory is untrusted. It may hold only those two regular files, within the
+size caps; index.db must match the SHA-256 and size in the manifest; and it must
+pass the same checks as 'index pull' (this build's schema version exactly,
+nothing this build does not create, PRAGMA integrity_check, the graph
+invariants 'doctor --verify-index' runs) before anything is swapped in under
+the index lock. Invariants written here are carried into the imported index.
+
+An existing index is replaced only with --force; it is kept as index.db.bak
+until the new one is in place. --update then runs an incremental 'graphlume
+index' to catch up with the working tree.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			rep, err := importIndexDir(cmd, g, args[0], force)
+			if err != nil {
+				return err
+			}
+			if update {
+				if err := runIncrementalAfterPull(cmd, g); err != nil {
+					return err
+				}
+				rep.Updated = true
+			}
+			if g.JSON {
+				return emitJSON(cmd.OutOrStdout(), rep)
+			}
+			w := cmd.OutOrStdout()
+			_, _ = fmt.Fprintf(w, "%sInstalled the index for %s from %s at %s (%d files, %d symbols, %d edges)\n",
+				donePrefix(w), shortSHA(rep.Commit), rep.Dir, rep.IndexPath, rep.Files, rep.Symbols, rep.Edges)
+			if !rep.Updated && rep.Head != "" && rep.Head != rep.Commit {
+				_, _ = fmt.Fprintf(w, "HEAD is %s; run 'graphlume index' to catch up incrementally (or use --update).\n", shortSHA(rep.Head))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&force, "force", false, "replace an existing index (kept as index.db.bak until the new one is installed)")
+	cmd.Flags().BoolVar(&update, "update", false, "after installing, run an incremental 'graphlume index' to catch up with the working tree")
+	return cmd
+}
+
+func importIndexDir(cmd *cobra.Command, g *Global, dir string, force bool) (*importReport, error) {
+	ctx := cmd.Context()
+	dbPath := g.DBPath()
+	if fileExists(dbPath) && !force {
+		return nil, fmt.Errorf("an index already exists at %s; pass --force to replace it "+
+			"(the current one is kept as %s until the new one is installed)", dbPath, filepath.Base(dbPath)+".bak")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		if e.Name() != indexArtifactDB && e.Name() != indexArtifactMani {
+			return nil, fmt.Errorf("refusing the directory: unexpected entry %q (only %s and %s are allowed)",
+				e.Name(), indexArtifactDB, indexArtifactMani)
+		}
+		if !e.Type().IsRegular() {
+			return nil, fmt.Errorf("refusing the directory: %q is not a regular file", e.Name())
+		}
+	}
+	stageParent := filepath.Dir(dbPath)
+	if err := os.MkdirAll(stageParent, 0o750); err != nil {
+		return nil, fmt.Errorf("create %s: %w", stageParent, err)
+	}
+	if err := writeIfAbsent(filepath.Join(stageParent, ".gitignore"), "*\n"); err != nil {
+		return nil, err
+	}
+	stage, err := os.MkdirTemp(stageParent, ".import-")
+	if err != nil {
+		return nil, fmt.Errorf("create a staging directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+
+	steps := newBusySteps(cmd.OutOrStdout(), g)
+	defer steps.stop()
+	steps.step("Copying and verifying the index")
+	// Verified on a private copy, so the files cannot change between the
+	// check and the use.
+	for name, limit := range map[string]int64{indexArtifactDB: maxArtifactDBBytes, indexArtifactMani: maxArtifactManifestBytes} {
+		if err := copyCapped(filepath.Join(dir, name), filepath.Join(stage, name), limit); err != nil {
+			return nil, fmt.Errorf("refusing the directory: %s: %w", name, err)
+		}
+	}
+	m, err := checkExtractedArtifact(stage)
+	if err != nil {
+		return nil, err
+	}
+	candidate := filepath.Join(stage, indexArtifactDB)
+	counts, err := admitIndexCandidate(cmd, candidate, m)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := lockIndex(ctx, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	replaced := fileExists(dbPath)
+	if replaced && !force {
+		return nil, fmt.Errorf("an index appeared at %s while the directory was checked; pass --force to replace it", dbPath)
+	}
+	steps.step("Installing the index")
+	if err := installIndex(ctx, candidate, dbPath); err != nil {
+		return nil, err
+	}
+	if err := proofsource.Save(stageParent, proofsource.Record{
+		Origin: proofsource.OriginSnapshot, Commit: m.Commit, PulledUnix: time.Now().Unix(),
+	}); err != nil {
+		return nil, fmt.Errorf("the index is installed, but its provenance could not be recorded: %w", err)
+	}
+	steps.stop()
+	return &importReport{
+		Dir: dir, Commit: m.Commit, Head: headRevision(ctx, g.Config().RepoRoot), IndexPath: dbPath,
+		SchemaVersion: m.SchemaVersion, Files: counts.Files, Symbols: counts.Symbols, Edges: counts.Edges,
+		ReplacedExisted: replaced,
+	}, nil
+}
+
 // runIncrementalAfterPull is `graphlume index` run in-process on the freshly
 // installed database, for --update.
 func runIncrementalAfterPull(cmd *cobra.Command, g *Global) error {
@@ -726,6 +903,11 @@ func newGHClient(ctx context.Context) (*ghClient, error) {
 }
 
 func (c *ghClient) run(ctx context.Context, outFile string, args ...string) (stdout, stderr string, err error) {
+	// gh reaches GitHub itself, not through GraphLume's dialer, so the
+	// network ledger gets its line here, before gh starts.
+	if err := download.RecordSubprocess("gh", c.fetchHost(), ghPurpose(args)); err != nil {
+		return "", "", err
+	}
 	cmd := exec.CommandContext(ctx, c.path, args...) //nolint:gosec // gh is the user's own CLI; args are fixed API paths
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	if c.host != "" && c.host != "github.com" {
@@ -747,6 +929,27 @@ func (c *ghClient) run(ctx context.Context, outFile string, args ...string) (std
 	}
 	err = cmd.Run()
 	return so.String(), se.String(), err
+}
+
+// fetchHost is the GitHub host gh talks to.
+func (c *ghClient) fetchHost() string {
+	if c.host != "" {
+		return c.host
+	}
+	return "github.com"
+}
+
+// ghPurpose names a gh command for the ledger by its subcommand, e.g.
+// "gh api" or "gh auth status", without the paths or flags after it.
+func ghPurpose(args []string) string {
+	words := []string{"gh"}
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") || strings.Contains(a, "/") || len(words) == 3 {
+			break
+		}
+		words = append(words, a)
+	}
+	return strings.Join(words, " ")
 }
 
 type capWriter struct {
@@ -1257,7 +1460,7 @@ func redactCandidateSymbolText(ctx context.Context, path string) error {
 // installIndex renames the file alone.
 func checkpointRedactedCandidate(ctx context.Context, db *store.DB) error {
 	var busy, logFrames, checkpointed int
-	if err := db.Writer().QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+	if err := db.ScanWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`, nil, &busy, &logFrames, &checkpointed); err != nil {
 		return fmt.Errorf("checkpoint the redacted index: %w", err)
 	}
 	if busy != 0 {
@@ -1270,23 +1473,25 @@ func checkpointRedactedCandidate(ctx context.Context, db *store.DB) error {
 // local indexer does before it stores it (pipeline newSearchText):
 // security.RedactFile on files.path and the text, which suppresses a
 // secret-bearing file such as .env whole and masks credentials line by line
-// elsewhere, with the expanded identifiers recomputed from the result. Both
-// storage layouts are covered (files_fts with its content; contentless
-// files_fts with file_text), and the definition rows of a rewritten file are
-// rebuilt from its new text. As for symbol text, the scan is read-only and the
-// candidate is opened for writing only when a file's text must change.
+// elsewhere, with the expanded identifiers recomputed from the result. The
+// text is read from file_blobs and checked against its recorded SHA-256.
+// files_fts and defs_fts are contentless, so a candidate's index could have
+// been built from text other than what file_blobs serves (a credential a
+// MATCH would still find); both are rebuilt from the redacted text of every
+// file (registry.RebuildStoredFileText), not only of the files whose text
+// changed.
 func redactCandidateFileText(ctx context.Context, path string) error {
-	var changes []registry.StoredFileText
+	var texts []registry.StoredFileText
 	err := func() error {
 		db, err := openReadOnly(ctx, path)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = db.Close() }()
-		changes, err = registry.New(db).StoredFileTextChanges(ctx, redactStoredFileText)
+		texts, err = registry.New(db).StoredFileTexts(ctx, redactStoredFileText)
 		return err
 	}()
-	if err != nil || len(changes) == 0 {
+	if err != nil {
 		return err
 	}
 
@@ -1295,7 +1500,7 @@ func redactCandidateFileText(ctx context.Context, path string) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if err := registry.New(db).RewriteStoredFileText(ctx, changes); err != nil {
+	if err := registry.New(db).RebuildStoredFileText(ctx, texts); err != nil {
 		return err
 	}
 	return checkpointRedactedCandidate(ctx, db)
@@ -1353,30 +1558,18 @@ func checkSchemaObjects(ctx context.Context, db *store.DB) error {
 	if err != nil {
 		return err
 	}
-	// storage.file_text: compressed rebuilds files_fts contentless
-	// (registry.CompressFileText); an index built that way is this build's
-	// too, so its definitions are accepted beside the default ones.
-	if _, err := registry.New(fresh).CompressFileText(ctx); err != nil {
-		return err
-	}
-	compressed, err := schemaObjects(ctx, fresh)
-	if err != nil {
-		return err
-	}
 	have, err := schemaObjects(ctx, db)
 	if err != nil {
 		return err
 	}
 	for key, sqlText := range have {
 		wantSQL, known := want[key]
-		altSQL, altKnown := compressed[key]
-		if !known && !altKnown {
+		if !known {
 			return fmt.Errorf("refusing the artifact: it contains %s, which this build does not create", key)
 		}
 		executable := strings.HasPrefix(key, "trigger ") || strings.HasPrefix(key, "view ") ||
 			strings.Contains(strings.ToUpper(sqlText), "VIRTUAL")
-		matches := (known && normSQL(sqlText) == normSQL(wantSQL)) || (altKnown && normSQL(sqlText) == normSQL(altSQL))
-		if executable && !matches {
+		if executable && normSQL(sqlText) != normSQL(wantSQL) {
 			return fmt.Errorf("refusing the artifact: %s differs from this build's definition", key)
 		}
 	}
@@ -1404,14 +1597,23 @@ func schemaObjects(ctx context.Context, db *store.DB) (map[string]string, error)
 
 // ---------------------------------------------------------------- install
 
-// installIndex moves a verified database into place. The old index, if any, is
-// kept as index.db.bak until the new one is renamed in, and put back if that
-// fails, so a failed pull never leaves the project without an index. The
-// project is without index.db only between two renames; a process killed
-// there leaves index.db.bak, which the next command puts back
-// (restoreInterruptedInstall).
+// installingSuffix names the marker installIndex keeps beside the index while
+// it swaps the files. Only with it present does index.db.bak mean an install
+// was cut off; without it, .bak is a finished install's recovery copy.
+const installingSuffix = ".installing"
+
+// installIndex moves a verified database into place. The old index's
+// invariants are carried into the new one first. The old index, if any, is
+// kept as index.db.bak, put back if the rename fails, and otherwise kept
+// until the next successful index as a recovery copy, so a failed pull never
+// leaves the project without an index. The project is without index.db only
+// between two renames, and only then is index.db.installing present; a
+// process killed there leaves the marker and index.db.bak, and the next
+// command puts the backup back (restoreInterruptedInstall). A .bak without the
+// marker is a finished install's recovery copy and is never put back.
 func installIndex(ctx context.Context, candidate, dbPath string) error {
 	bak := dbPath + ".bak"
+	marker := dbPath + installingSuffix
 	// Checked by the caller; stamped as this machine's before the old index
 	// is moved, so the stamp's SQLite open and write are not inside the
 	// window without an index, and a failure leaves the current one untouched.
@@ -1420,11 +1622,22 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 	}
 	hadOld := fileExists(dbPath)
 	if hadOld {
+		// Invariants are written by people and are not in a pulled index:
+		// they go into the candidate before it replaces the old one.
+		if _, err := carryIntoCandidate(ctx, dbPath, candidate); err != nil {
+			return err
+		}
 		// Fold the old index's -wal into it first so the backup is the whole
 		// index. Best effort: a damaged old index is being replaced anyway.
 		checkpointForBackup(ctx, dbPath)
 		_ = os.Remove(bak)
+		// The marker goes down before the old index moves, so a kill between
+		// the two renames is recognisable as one.
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			return fmt.Errorf("mark the install: %w", err)
+		}
 		if err := os.Rename(dbPath, bak); err != nil {
+			_ = os.Remove(marker)
 			if fileInUse(err) {
 				return fmt.Errorf("set the existing index aside: another process has %s open; "+
 					"close running graphlume processes (serve, watch, the UI) and try again: %w", dbPath, err)
@@ -1438,30 +1651,40 @@ func installIndex(ctx context.Context, candidate, dbPath string) error {
 	_ = os.Remove(dbPath + "-shm")
 	if err := os.Rename(candidate, dbPath); err != nil {
 		if hadOld {
-			_ = os.Rename(bak, dbPath)
+			if os.Rename(bak, dbPath) == nil {
+				_ = os.Remove(marker)
+			}
 		}
 		return fmt.Errorf("install the index: %w", err)
 	}
+	// Installed: from here index.db.bak is a recovery copy, not an
+	// interrupted install.
+	_ = os.Remove(marker)
 	_ = os.Remove(candidate + "-wal")
 	_ = os.Remove(candidate + "-shm")
-	if hadOld {
-		_ = os.Remove(bak)
-	}
+	// index.db.bak stays until the next successful index (dropRecoveryCopies),
+	// so a pulled index that turns out wrong can still be undone.
 	return nil
 }
 
 // restoreInterruptedInstall puts index.db.bak back as the index when an
-// install was cut off between its two renames (a kill, a crash): index.db is
-// missing and the backup is there. Without it every command would report no
-// index while the old one sat beside it. reindex.lock is taken without
-// waiting, so an install still under way, which holds it, is left alone.
+// install was cut off between its two renames (a kill, a crash): the
+// index.db.installing marker is there, index.db is missing and the backup is
+// there. Without it every command would report no index while the old one sat
+// beside it. Without the marker a .bak is a finished install's recovery copy
+// and is left alone, so an index.db removed later (by hand, or by a failed
+// init --force) never brings back the pre-pull index. reindex.lock is taken
+// without waiting, so an install still under way, which holds it, is left
+// alone; a marker found with no install running and nothing to put back is
+// stale and removed.
 func restoreInterruptedInstall(dbPath string) error {
 	bak := dbPath + ".bak"
-	if fileExists(dbPath) || !fileExists(bak) {
+	marker := dbPath + installingSuffix
+	if !fileExists(marker) {
 		return nil
 	}
 	dir := filepath.Dir(dbPath)
-	if refuseLinkedIndexDir(dir) != nil {
+	if refuseLinkedIndexDir(dir) != nil || refuseTrackedIndexDirAt(dir) != nil {
 		return nil // refused by the command that uses the index
 	}
 	lock, err := lockfile.TryLock(filepath.Join(dir, "reindex.lock"))
@@ -1469,7 +1692,13 @@ func restoreInterruptedInstall(dbPath string) error {
 		return nil //nolint:nilerr // held: an install or another writer is under way
 	}
 	defer func() { _ = lock.Unlock() }()
+	if !fileExists(marker) {
+		return nil
+	}
 	if fileExists(dbPath) || !fileExists(bak) {
+		// No install holds the lock, so the marker is left from one that
+		// finished its renames or never started them.
+		_ = os.Remove(marker)
 		return nil
 	}
 	if err := os.Rename(bak, dbPath); err != nil {
@@ -1479,6 +1708,7 @@ func restoreInterruptedInstall(dbPath string) error {
 		}
 		return fmt.Errorf("put back the index an interrupted install left as %s: %w", bak, err)
 	}
+	_ = os.Remove(marker)
 	return nil
 }
 

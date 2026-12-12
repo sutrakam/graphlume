@@ -17,6 +17,7 @@ import (
 // repository. The read now goes through os.Root, which refuses an escaping
 // component at open time, so no interleaving can serve the file outside.
 func TestRepoFileReaderNeverFollowsASwappedDirectoryOut(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need privileges on Windows")
 	}
@@ -80,6 +81,7 @@ func TestRepoFileReaderNeverFollowsASwappedDirectoryOut(t *testing.T) {
 }
 
 func TestRepoFileReaderCapsTheSize(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(root, "package-lock.json"), make([]byte, 64), 0o600))
 	if _, err := repoFileReader(root)("package-lock.json"); err != nil {

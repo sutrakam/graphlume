@@ -25,6 +25,7 @@ coverage.out
 coverage.html
 *.prof
 *.pprof
+!internal/observed/testdata/*.prof
 
 # IDEs, Editors & Operating Systems
 .DS_Store

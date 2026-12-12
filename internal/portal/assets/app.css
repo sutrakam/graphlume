@@ -224,6 +224,12 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
 .sev-caution { color: var(--caution); }
 .sev-good { color: var(--good); }
 .inline-label { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13.5px; color: var(--ink-2); }
+.suggested { margin: 14px 0 0; padding-left: 22px; }
+.suggested > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.suggested > li + li { margin-top: 10px; }
+.suggested .qk { font-size: 12px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; }
+.suggested .qq { flex-basis: 100%; font-weight: 600; }
+.suggested .qe { flex: 1 1 auto; min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
 .tour { margin: 14px 0 0; padding-left: 22px; }
 .tour > li + li { margin-top: 14px; }
 .tour-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
@@ -379,6 +385,7 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 
 .state { margin-top: 26px; padding: 18px 0; border-top: 1px solid var(--line); color: var(--ink-2); max-width: 70ch; }
 .state h2 { font-size: 20px; color: var(--ink); margin-bottom: 6px; }
+.state-links { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .state.bad h2 { color: var(--bad); }
 .busy::after { content: ""; display: inline-block; width: 9px; height: 9px; margin-left: 9px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -803,3 +810,50 @@ table.locked-table thead th, .table-wrap thead th { height: 40px; min-height: 40
 /* Event topics: a busy topic lists its first sites and folds the rest. */
 .more-sites > summary { cursor: pointer; color: var(--ink-3); font-size: 12px; padding: 2px 0; }
 .more-sites[open] > summary { margin-bottom: 4px; }
+
+/* Source view: numbered lines, as the index stored them. */
+.src { background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 70vh; font: 12.5px/1.55 var(--mono); }
+.src-line { display: flex; align-items: baseline; }
+.src-line.on { background: var(--accent-soft); }
+.src-n { flex: none; min-width: 5ch; padding: 0 10px; text-align: right; color: var(--ink-3); text-decoration: none; user-select: none; }
+.src-n:hover, .src-n:focus-visible { color: var(--accent-hi); text-decoration: underline; }
+.src-t { flex: 1; white-space: pre; font: inherit; color: var(--ink); padding-right: 12px; }
+.src-foot { margin: 10px 0; }
+.src-open { margin-left: 8px; }
+
+.mp-announce { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.mp-canvas:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; }
+
+/* The map as a table (the "View as table" toggle). */
+.mp-table { position: absolute; inset: 0; overflow: auto; padding: 12px 16px; background: var(--ground); }
+.mp-table[hidden] { display: none; }
+.mp-tbl { border-collapse: collapse; width: 100%; margin-bottom: 20px; font-size: 12.5px; }
+.mp-tbl caption { text-align: left; font-weight: 650; padding: 4px 0 6px; }
+.mp-tbl th, .mp-tbl td { text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--line); }
+
+/* Forced colours: system colours only, and a visible outline on the map. */
+@media (forced-colors: active) {
+  .mp-canvas { forced-color-adjust: none; border: 1px solid CanvasText; }
+  .mp-canvas:focus-visible { outline: 2px solid Highlight; }
+  .mp-legend, .mp-tbl th, .mp-tbl td { border-color: CanvasText; }
+  .mp-bar button[aria-pressed="true"] { outline: 2px solid Highlight; }
+}
+/* More contrast: stronger lines and ink on the map chrome and the table. */
+@media (prefers-contrast: more) {
+  .mp-legend, .mp-tbl th, .mp-tbl td { border-color: var(--ink); }
+  .mp-legend, .mp-status, .mp-tbl { color: var(--ink); }
+  .mp-canvas:focus-visible { outline-width: 3px; }
+}
+.mp-canvas[hidden], .svg-canvas-wrap[hidden] { display: none !important; } /* beats the inline display the view switch sets */
+
+.mp-guide { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 140px); padding: 6px 10px; background: var(--sheet); border: 1px solid var(--accent); border-radius: 10px; color: var(--ink); font-size: 13px; box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
+.mp-guide[hidden] { display: none; }
+.mp-guide-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+.diff-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.diff-changed { margin-top: 20px; }
+.hunk-file { margin: 10px 0; }
+.hunk-file summary { cursor: pointer; }
+.hunk-syms { margin: 6px 0; padding-left: 20px; }
+.impact-worktree { display: block; margin: 8px 0; }
+@media (max-width: 900px) { .diff-split { grid-template-columns: minmax(0, 1fr); } }

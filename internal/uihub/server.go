@@ -1,23 +1,30 @@
 package uihub
 
 import (
+	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/httpx"
+	"github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/portal"
 	"github.com/satyendrakumarsingh/graphlume/internal/restapi"
 )
 
-// HubAuthHeader names the header that carries the hub's per-start token
-// on the routes that write. No route returns the token (see tokenOK).
+// HubAuthHeader names the header that carries the hub's per-start token.
+// A script sends it; a browser holds the session cookie instead (see
+// SessionCookie). No route returns the token (see tokenOK).
 const HubAuthHeader = "X-GraphLume-Hub-Token"
 
 // Options wires a hub handler.
@@ -30,9 +37,13 @@ type Options struct {
 	// working.
 	HomeProject string
 	Version     string
-	// Token is required on the attach and detach routes, on top of the
-	// guard's loopback and same-origin checks.
+	// Token is required, as HubAuthHeader or as the session cookie it signs,
+	// on every route that reads project data or writes, on top of the guard's
+	// loopback and same-origin checks.
 	Token string
+	// LoginDir is where one-time login codes are read from (see
+	// WriteLoginCode); "" accepts none.
+	LoginDir string
 	// Addr is the address the hub listens on, for the health answer.
 	Addr func() string
 	// Cleaner is what the Indexes page cleans a project with; nil leaves the
@@ -41,6 +52,17 @@ type Options struct {
 	// Enricher starts compiler enrichment from the page's Raise accuracy
 	// button; nil leaves that route answering 404.
 	Enricher Enricher
+	// Revision is the state token of one project's answers, read without
+	// opening a runtime (the page's freshness poll); nil falls back to the
+	// index file's size and modification time.
+	Revision func(ctx context.Context, p Project) string
+	// Audit, when set, receives one record per tool call the hub answers
+	// (POST /p/<id>/api/v1/tools/<name>), written by the same auditor the REST
+	// API's calls go through: tool, outcome and argument shape, never values.
+	// Nil records nothing.
+	Audit *mcp.AuditLog
+	// Stop ends the hub process; nil leaves POST /api/v1/hub/stop answering 404.
+	Stop func()
 }
 
 type server struct {
@@ -51,6 +73,11 @@ type server struct {
 // Handler is the hub: the page under /p/<id>/, that project's API under
 // /p/<id>/api/v1/, and the hub's own routes under /api/v1/hub. Everything is
 // behind portal.Guard, the single-project portal's protections.
+//
+// Every route that answers with project data needs the hub token, as
+// HubAuthHeader or as the session cookie /login and ?hub_token= set (see
+// session.go). Only health (GET /api/v1/hub) and the page's static files
+// answer without it.
 //
 // The writes are attach and detach, which change hub.json and nothing else,
 // and the cleanup routes (see clean.go), which remove what GraphLume left in a
@@ -64,22 +91,25 @@ func Handler(o Options) http.Handler {
 	assets := portal.Assets()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/hub", s.health)
-	mux.HandleFunc("GET /api/v1/hub/projects", s.list)
+	mux.HandleFunc("POST /api/v1/hub/stop", s.stop)
+	mux.HandleFunc("GET /login", s.login)
+	mux.HandleFunc("GET /api/v1/hub/projects", s.read(s.list))
+	mux.HandleFunc("GET /api/v1/hub/search", s.read(s.search))
 	mux.HandleFunc("POST /api/v1/hub/projects/{id}", s.attach)
 	mux.HandleFunc("DELETE /api/v1/hub/projects/{id}", s.detach)
-	mux.HandleFunc("GET /api/v1/hub/clean", s.cleanInventory)
+	mux.HandleFunc("GET /api/v1/hub/clean", s.read(s.cleanInventory))
 	mux.HandleFunc("POST /api/v1/hub/clean/plan", s.cleanPlan)
 	mux.HandleFunc("POST /api/v1/hub/clean/apply", s.cleanApply)
 	mux.HandleFunc("POST /api/v1/hub/projects/{id}/enrich", s.enrichStart)
-	mux.HandleFunc("/api/v1", s.legacy)
-	mux.HandleFunc("/api/v1/", s.legacy)
+	mux.HandleFunc("/api/v1", s.read(s.legacy))
+	mux.HandleFunc("/api/v1/", s.read(s.legacy))
 	mux.HandleFunc("/p/{id}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/p/"+url.PathEscape(r.PathValue("id"))+"/", http.StatusMovedPermanently)
 	})
 	mux.HandleFunc("/p/{id}/", s.project(assets))
 	mux.HandleFunc("/{$}", s.root(assets))
 	mux.Handle("GET /{file}", assets)
-	return portal.Guard(mux)
+	return portal.Guard(httpx.Gzip(s.withLogin(mux)))
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +122,7 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		"hub":          true,
 		"version":      s.Version,
 		"pid":          os.Getpid(),
+		"owner":        OwnerID(),
 		"address":      addr,
 		"home_project": s.HomeProject,
 		// Whether this request carries the hub token. The token itself is
@@ -99,7 +130,22 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 		// token is what the writing routes check (see tokenOK).
 		"authorised": s.tokenOK(r),
 		"enrich":     s.Enricher != nil,
+		"can_stop":   s.Stop != nil,
 	})
+}
+
+// stop ends the hub on the page's request. It needs the hub token like every
+// write, answers first, and stops after the answer has been sent.
+func (s *server) stop(w http.ResponseWriter, r *http.Request) {
+	if !s.authorised(w, r) {
+		return
+	}
+	if s.Stop == nil {
+		writeErr(w, http.StatusNotFound, "this hub cannot be stopped from the page", nil)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"stopping": true, "version": s.Version})
+	go s.Stop()
 }
 
 func (s *server) list(w http.ResponseWriter, _ *http.Request) {
@@ -124,11 +170,16 @@ func (s *server) list(w http.ResponseWriter, _ *http.Request) {
 func (s *server) attach(w http.ResponseWriter, r *http.Request) { s.mutate(w, r, true) }
 func (s *server) detach(w http.ResponseWriter, r *http.Request) { s.mutate(w, r, false) }
 
-// tokenOK reports whether r carries this hub's token. The token reaches a
-// page only through the URL `graphlume ui` prints (?hub_token=…), and the
+// tokenOK reports whether r carries this hub's token, in HubAuthHeader or
+// as the session cookie it signs. The token reaches a browser only through
+// the URL `graphlume ui` prints (?hub_token=…, which the hub trades for the
+// cookie and takes out of the address) or a one-time code (--open); the
 // command reads it from a file only this user can read; no route returns it.
 func (s *server) tokenOK(r *http.Request) bool {
-	return s.Token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get(HubAuthHeader)), []byte(s.Token)) == 1
+	if s.Token == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get(HubAuthHeader)), []byte(s.Token)) == 1 || s.sessionOK(r)
 }
 
 func (s *server) mutate(w http.ResponseWriter, r *http.Request, attach bool) {
@@ -185,9 +236,44 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 		_, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/p/"), "/")
 		rest = "/" + rest
 		if rest == "/api/v1" || strings.HasPrefix(rest, "/api/v1/") {
+			if !s.authorisedRead(r) {
+				writeLoginNeeded(w)
+				return
+			}
+			if rest == "/api/v1/revision" && r.Method == http.MethodGet {
+				s.revision(w, r, id)
+				return
+			}
+			if rest == "/api/v1/events" && r.Method == http.MethodGet {
+				s.events(w, r, id)
+				return
+			}
+			if rest == "/api/v1/config" && r.Method == http.MethodGet {
+				s.settings(w, r, id)
+				return
+			}
+			if rest == "/api/v1/source" && r.Method == http.MethodGet {
+				s.source(w, r, id)
+				return
+			}
 			// The project's API answers with links under its own prefix, not
 			// the home project's /api/v1.
 			s.serveAPI(w, restapi.WithPrefix(r, "/p/"+url.PathEscape(id)), id, rest)
+			return
+		}
+		// Studio, under the project's own address. It is the project's runtime
+		// that answers (see the cli's runtime builder), so the session, the 409
+		// answers and the runtime pool are the API's own.
+		if rest == "/studio" {
+			http.Redirect(w, r, "/p/"+url.PathEscape(id)+"/studio/", http.StatusMovedPermanently)
+			return
+		}
+		if strings.HasPrefix(rest, "/studio/") {
+			if !s.authorisedRead(r) {
+				writeLoginNeeded(w)
+				return
+			}
+			s.serveAPI(w, restapi.WithPrefix(r, "/p/"+url.PathEscape(id)+"/studio"), id, rest)
 			return
 		}
 		// The page itself holds no data, so it is served for any ID: a
@@ -198,6 +284,12 @@ func (s *server) project(assets http.Handler) http.HandlerFunc {
 
 func (s *server) root(assets http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.authorisedRead(r) {
+			// Which project to open is project data: without a session the
+			// page opens and says how to get one.
+			assets.ServeHTTP(w, r)
+			return
+		}
 		target := ""
 		if _, ok := s.Live.Lookup(s.HomeProject); ok {
 			target = s.HomeProject
@@ -229,6 +321,40 @@ type schemaMismatch interface {
 }
 
 func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path string) {
+	name, isCall := strings.CutPrefix(path, restapi.BasePath+"/tools/")
+	if s.Audit == nil || !isCall || name == "" || strings.Contains(name, "/") || r.Method != http.MethodPost {
+		s.serveProject(w, r, id, path)
+		return
+	}
+	var args []byte
+	if r.Body != nil {
+		args, _ = io.ReadAll(io.LimitReader(r.Body, restapi.MaxBodyBytes+1))
+		_ = r.Body.Close()
+		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(args), http.NoBody))
+	}
+	if len(args) > restapi.MaxBodyBytes {
+		args = args[:restapi.MaxBodyBytes]
+	}
+	started := time.Now()
+	rec := &startedWriter{ResponseWriter: w}
+	defer func() {
+		outcome := "ok"
+		if rec.code >= 400 {
+			outcome = "tool_error"
+		}
+		s.Audit.Record(mcp.AuditEvent{
+			Time:       started.UTC().Format(time.RFC3339),
+			Transport:  "portal",
+			Tool:       name,
+			Repo:       id,
+			DurationMS: time.Since(started).Milliseconds(),
+			Outcome:    outcome,
+		}.WithArguments(args))
+	}()
+	s.serveProject(rec, r, id, path)
+}
+
+func (s *server) serveProject(w http.ResponseWriter, r *http.Request, id, path string) {
 	p, ok := s.Live.Lookup(id)
 	if !ok {
 		if _, registered := s.Live.Registered(id); registered {
@@ -243,6 +369,12 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 	}
 	// The catalog's status is cached until the registry changes, so the
 	// directory is looked at again: a moved project is not "not indexed".
+	if p.Status == StatusUnreachable {
+		writeErr(w, http.StatusServiceUnavailable,
+			fmt.Sprintf("%s did not answer within %v (%s); is its disk or network mount reachable?", id, DefaultStatTimeout, p.Path),
+			map[string]any{"code": "unreachable", "project": id})
+		return
+	}
 	if p.Status == StatusPathMissing || !isDir(p.Path) {
 		writePathMissing(w, id, p.Path)
 		return
@@ -251,7 +383,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 		writeNoIndex(w, id, string(p.Status), p.Path)
 		return
 	}
-	h, release, err := s.Runtimes.Acquire(r.Context(), p, s.Catalog.IndexPath(p.Path))
+	h, release, err := s.Runtimes.Acquire(r.Context(), p, s.Catalog.IndexFor(p))
 	if err != nil {
 		if errors.Is(err, ErrHeld) {
 			writeErr(w, http.StatusServiceUnavailable, fmt.Sprintf("%s is being cleaned up; try again when the cleanup ends", id),
@@ -265,7 +397,7 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 			writePathMissing(w, id, p.Path)
 			return
 		}
-		if _, serr := os.Stat(s.Catalog.IndexPath(p.Path)); errors.Is(serr, os.ErrNotExist) {
+		if _, serr := os.Stat(s.Catalog.IndexFor(p)); errors.Is(serr, os.ErrNotExist) {
 			writeNoIndex(w, id, string(StatusNotIndexed), p.Path)
 			return
 		}
@@ -315,10 +447,12 @@ func (s *server) serveAPI(w http.ResponseWriter, r *http.Request, id, path strin
 type startedWriter struct {
 	http.ResponseWriter
 	started bool
+	code    int // the status sent; 0 until a header is written (an implicit 200)
 }
 
 func (w *startedWriter) WriteHeader(code int) {
 	w.started = true
+	w.code = code
 	w.ResponseWriter.WriteHeader(code)
 }
 

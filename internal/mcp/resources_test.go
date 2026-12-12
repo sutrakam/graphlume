@@ -3,9 +3,12 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
@@ -30,7 +33,7 @@ func readResource(t *testing.T, sess *sdk.ClientSession, uri string) (*sdk.ReadR
 	return res, []byte(res.Contents[0].Text)
 }
 
-// TestResourcesListTheDenyListAndThePolicy: every profile lists the two
+// TestResourcesListTheDenyListAndThePolicy: every profile lists the three
 // resources, compact included, and adds no tool for them.
 func TestResourcesListTheDenyListAndThePolicy(t *testing.T) {
 	for _, p := range []config.MCPProfile{config.MCPCompact, config.MCPMinimal, config.MCPFull} {
@@ -46,7 +49,7 @@ func TestResourcesListTheDenyListAndThePolicy(t *testing.T) {
 				t.Errorf("%s: %s has no description or is not JSON: %+v", p, r.URI, r)
 			}
 		}
-		if want := []string{resourceDenyList, resourcePolicy}; !reflect.DeepEqual(uris, want) {
+		if want := []string{resourceDenyList, resourcePolicy, resourceStatus}; !reflect.DeepEqual(uris, want) {
 			t.Errorf("%s: resources %v, want %v", p, uris, want)
 		}
 	}
@@ -212,6 +215,92 @@ func TestResourceDocumentsAreReachableThroughOverview(t *testing.T) {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s: overview's text does not say %q:\n%s", p, want, text)
 			}
+		}
+	}
+}
+
+// TestResourceTemplatesListed: symbol and outline are templates, read through
+// the same handlers as the tools, and status is a plain resource.
+func TestResourceTemplatesListed(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "svc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package svc\n\nfunc entry() {}\n"
+	if err := os.WriteFile(filepath.Join(root, "svc", "flow.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fs := newFullServer(t, seedChain, func(d *Deps) { d.Config.RepoRoot = root })
+	res, err := fs.sess.ListResourceTemplates(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range res.ResourceTemplates {
+		got = append(got, r.URITemplate)
+	}
+	want := []string{resourceOutlineTemplate, resourceSymbolTemplate}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("templates %v, want %v", got, want)
+	}
+	for uri, needle := range map[string]string{
+		"graphlume://symbol/entry":        "entry",
+		"graphlume://outline/svc/flow.go": "entry",
+		resourceStatus:                    "testproj",
+	} {
+		r, err := fs.sess.ReadResource(context.Background(), &sdk.ReadResourceParams{URI: uri})
+		if err != nil {
+			t.Fatalf("read %s: %v", uri, err)
+		}
+		if len(r.Contents) != 1 || !strings.Contains(r.Contents[0].Text, needle) {
+			t.Errorf("read %s: %+v lacks %q", uri, r.Contents, needle)
+		}
+	}
+}
+
+type changedRefresher struct{}
+
+func (changedRefresher) Refresh(context.Context) RefreshOutcome {
+	return RefreshOutcome{Refreshed: []string{"svc/flow.go"}}
+}
+
+// TestResourcesUpdatedAfterRefresh: a client subscribed to status and to a
+// file's outline is told when a refresh re-indexed that file.
+func TestResourcesUpdatedAfterRefresh(t *testing.T) {
+	fs := newFullServer(t, seedChain, func(d *Deps) { d.Refresher = changedRefresher{} })
+	got := make(chan string, 8)
+	client := sdk.NewClient(&sdk.Implementation{Name: "sub", Version: "1"}, &sdk.ClientOptions{
+		ResourceUpdatedHandler: func(_ context.Context, r *sdk.ResourceUpdatedNotificationRequest) {
+			got <- r.Params.URI
+		},
+	})
+	ct, st := sdk.NewInMemoryTransports()
+	go func() { _ = fs.srv.Run(context.Background(), st) }()
+	sess, err := client.Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	for _, u := range []string{resourceStatus, "graphlume://outline/svc/flow.go"} {
+		if err := sess.Subscribe(context.Background(), &sdk.SubscribeParams{URI: u}); err != nil {
+			t.Fatalf("subscribe %s: %v", u, err)
+		}
+	}
+	// The server may still be processing the client's initialized
+	// notification when the first call arrives and drop what it sends then,
+	// so ask again until the notifications come.
+	seen := map[string]bool{}
+	deadline := time.After(5 * time.Second)
+	for len(seen) < 2 {
+		if _, err := sess.CallTool(context.Background(), &sdk.CallToolParams{Name: "overview"}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case u := <-got:
+			seen[u] = true
+		case <-time.After(200 * time.Millisecond):
+		case <-deadline:
+			t.Fatalf("notified %v, want status and outline", seen)
 		}
 	}
 }

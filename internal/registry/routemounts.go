@@ -23,15 +23,15 @@ type FileText struct {
 // merely says the words is filtered out by the caller's own parse.
 func (r *Registry) PythonMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
 		 ORDER BY f.path`,
-		`content : "include router" OR content : "register blueprint"`, runID)
+		`content : "include router" OR content : "register blueprint" OR (content : "urlpatterns" AND content : "include")`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: python mount files: %w", err)
 	}
@@ -93,10 +93,10 @@ func (r *Registry) PythonEndpoints(ctx context.Context, runID int64) ([]Endpoint
 // text has been read.
 func (r *Registry) ExpressMountFiles(ctx context.Context, runID int64) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
@@ -214,10 +214,10 @@ func (r *Registry) RenameEndpoints(ctx context.Context, names map[int64]string) 
 // importing github.com/gin-gonic/gin holds the token "gin".
 func (r *Registry) GoRouterFiles(ctx context.Context, runID int64) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
@@ -267,10 +267,10 @@ func (r *Registry) GoEndpoints(ctx context.Context, runID int64) ([]EndpointRow,
 // with their text.
 func (r *Registry) JSFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
@@ -329,10 +329,10 @@ func (r *Registry) FilesImporting(ctx context.Context, runID int64, importPaths 
 // full-text query, with their text.
 func (r *Registry) PythonFilesMatching(ctx context.Context, runID int64, query string) ([]FileText, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.path, gl_file_text(files_fts.content, ft.codec, ft.z)
+		SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len)
 		  FROM files_fts
 		  JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid
-		  LEFT JOIN file_text ft ON ft.file_id = m.file_id
+		  JOIN file_blobs fb ON fb.file_id = m.file_id
 		  JOIN files f         ON f.id = m.file_id
 		 WHERE files_fts MATCH ?
 		   AND f.index_run_id = ?
@@ -442,14 +442,14 @@ func (r *Registry) ReplaceDerivedEndpoints(ctx context.Context, runID int64, mar
 		written++
 		if _, err := st.exec(ctx, `
 			INSERT OR IGNORE INTO edges
-				(index_run_id, src_id, dst_id, kind, confidence,
-				 evidence_file, evidence_line, source, detail)
-			SELECT index_run_id, ?, dst_id, kind,
+				(index_run_id, src_id, dst_id, kind_id, confidence,
+				 evidence_file_id, evidence_line, source_id, detail)
+			SELECT index_run_id, ?, dst_id, kind_id,
 			       CASE WHEN confidence IN ('exact', 'high') AND ? = 'medium' THEN 'medium' ELSE confidence END,
-			       ?, ?, source, detail
+			       ?, ?, source_id, detail
 			  FROM edges
 			 WHERE index_run_id = ? AND src_id = ? AND confidence <> 'exact'`,
-			newID, string(e.Confidence), e.Path, e.Line, runID, e.Template); err != nil {
+			newID, string(e.Confidence), id, e.Line, runID, e.Template); err != nil {
 			return 0, fmt.Errorf("registry: derived endpoint %s: edges: %w", e.FQN, err)
 		}
 	}

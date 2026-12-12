@@ -55,7 +55,7 @@ func dependencyEdgeRefs(ctx context.Context, q rowsQuerier, runID int64, kinds [
 	query := `
 		SELECT e.src_id, e.dst_id, e.kind, e.confidence, e.evidence_file, e.evidence_line,
 		       ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols ss ON ss.id = e.src_id
 		  JOIN symbols ds ON ds.id = e.dst_id
 		 WHERE e.index_run_id = ? AND e.kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `)`

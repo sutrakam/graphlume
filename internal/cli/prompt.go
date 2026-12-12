@@ -304,9 +304,7 @@ func writePromptResult(cmd *cobra.Command, g *Global, spec devctx.PromptSpec, ho
 		return err
 	}
 	if g.JSON {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(spec)
+		return emitJSON(out, spec)
 	}
 	if !spec.Grounded {
 		_, err := fmt.Fprintln(out, spec.RawPrompt)

@@ -55,7 +55,7 @@ func get(t *testing.T, ts *httptest.Server, path string, mutate func(*http.Reque
 func TestServesThePageAndItsAssets(t *testing.T) {
 	ts := serve(t)
 	for path, want := range map[string]string{
-		"/":        `<script type="module" src="app.js">`,
+		"/":        `<script type="module" src="app.`,
 		"/app.js":  "THE PAGE HAS NO DATA ROUTES OF ITS OWN",
 		"/app.css": "--accent:",
 	} {
@@ -639,5 +639,111 @@ func TestMapEdgeEvidenceLinksToItsWhy(t *testing.T) {
 	}
 	if !strings.Contains(asset(t, "app.js"), "pathHref") {
 		t.Error("app.js no longer defines pathHref, which the map's why? links use")
+	}
+}
+
+// The map is drawn on a canvas, so keyboard reach is wiring a browser test
+// cannot see node by node: the canvas takes focus, its own keydown moves over
+// the scene's nodes and opens the inspector, and a polite live region says
+// which node has focus (card 10.19; tests/portal/specs/map-keyboard.spec.ts
+// drives it in a browser).
+func TestMapCanvasIsKeyboardReachable(t *testing.T) {
+	js := asset(t, "map.js")
+	for _, want := range []string{
+		`role: 'application', tabindex: '0'`,
+		`'aria-live': 'polite'`,
+		`cv.addEventListener('keydown'`,
+		`function nextFocus(`,
+		`selectNode(n)`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("map.js: keyboard support lost %q", want)
+		}
+	}
+	if !strings.Contains(asset(t, "app.css"), ".mp-announce") {
+		t.Error("app.css no longer hides the map's live region")
+	}
+}
+
+var hashedRef = regexp.MustCompile(`(?:src|href)="(app\.[0-9a-f]{8}\.(?:js|css))"`)
+
+// The page names its script and stylesheet by content-hashed paths, which are
+// cached for a year; the page, the plain names and the API are never cached.
+func TestAssetsCachedAPIsNot(t *testing.T) {
+	ts := serve(t)
+	page := get(t, ts, "/", nil)
+	refs := hashedRef.FindAllStringSubmatch(page.body, -1)
+	if len(refs) != 2 {
+		t.Fatalf("the page names %d hashed assets, want its script and stylesheet: %s", len(refs), page.body)
+	}
+	if page.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("the page itself is cacheable: %q", page.header.Get("Cache-Control"))
+	}
+	for _, ref := range refs {
+		resp := get(t, ts, "/"+ref[1], nil)
+		if resp.status != http.StatusOK {
+			t.Fatalf("GET /%s: status %d", ref[1], resp.status)
+		}
+		cc := resp.header.Get("Cache-Control")
+		if !strings.Contains(cc, "max-age=31536000") || !strings.Contains(cc, "private") || strings.Contains(cc, "no-store") {
+			t.Errorf("/%s Cache-Control = %q, want private, max-age=31536000", ref[1], cc)
+		}
+	}
+	// app.js imports map.js by its hashed name, so the module graph is cached
+	// as one.
+	var script string
+	for _, ref := range refs {
+		if strings.HasSuffix(ref[1], ".js") {
+			script = get(t, ts, "/"+ref[1], nil).body
+		}
+	}
+	if strings.Contains(script, "'./map.js'") || !regexp.MustCompile(`'\./map\.[0-9a-f]{8}\.js'`).MatchString(script) {
+		t.Errorf("app.js does not import map.js by its hashed name")
+	}
+	if cc := get(t, ts, "/app.js", nil).header.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("the plain /app.js is cacheable: %q", cc)
+	}
+	if cc := get(t, ts, APIPrefix+"/tools", nil).header.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("the API answer is cacheable: %q", cc)
+	}
+}
+
+// The diff view's worktree mode: WORKTREE and STAGED are understood by the
+// changes tool in any case, never by the impact command a CI job runs, and a
+// CI job cannot see uncommitted edits anyway. So the pull-request command ends
+// at HEAD whenever the page ends the range at the working tree or the index,
+// the switch reads the head case-blind, and the changed side says its source
+// is the stored text, which may predate the edits.
+func TestTheDiffViewNeverAdvertisesAWorktreeHeadToCI(t *testing.T) {
+	js := asset(t, "app.js")
+	start := strings.Index(js, "function prImpactView(")
+	if start < 0 {
+		t.Fatal("app.js no longer defines prImpactView")
+	}
+	view := js[start:]
+	if end := strings.Index(view, "\nfunction "); end > 0 {
+		view = view[:end]
+	}
+	for _, want := range []string{
+		"end.toUpperCase()",
+		"--head ${ciHead}",
+	} {
+		if !strings.Contains(view, want) {
+			t.Errorf("prImpactView does not contain %q", want)
+		}
+	}
+	if strings.Contains(view, "--head ${end}") {
+		t.Error("prImpactView still puts the page's own head, which may be WORKTREE, in the CI command")
+	}
+	hs := strings.Index(js, "function changedHunks(")
+	if hs < 0 {
+		t.Fatal("app.js no longer defines changedHunks")
+	}
+	hunks := js[hs:start]
+	if strings.Contains(hunks, "'Changed hunks'") {
+		t.Error("the changed side shows whole stored files, not hunks; its region label must not say hunks")
+	}
+	if !strings.Contains(hunks, "may predate") {
+		t.Error("in worktree mode the changed side must say its stored source may predate the edits")
 	}
 }

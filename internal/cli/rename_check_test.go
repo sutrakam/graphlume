@@ -33,6 +33,7 @@ func goModule(t *testing.T, files map[string]string) string {
 // TestRenameThatBreaksTheBuildIsUndone: the rename rewrote the definition but
 // missed a use; the build after the write fails, and both files are as before.
 func TestRenameThatBreaksTheBuildIsUndone(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	root := goModule(t, map[string]string{
 		"p/a.go": "package p\n\nfunc Old() {}\n",
@@ -61,6 +62,7 @@ func TestRenameThatBreaksTheBuildIsUndone(t *testing.T) {
 }
 
 func TestRenameOfABrokenPackageIsNotBlockedByIt(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	root := goModule(t, map[string]string{
 		"p/a.go": "package p\n\nfunc Old() {}\n",

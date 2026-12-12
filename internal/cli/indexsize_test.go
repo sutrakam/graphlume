@@ -13,6 +13,7 @@ import (
 // the sum of table pages is no more than the database file, and files beside
 // the database (compiler indexes) are reported under their folder.
 func TestDoctorSizeAccountsForTheIndex(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 	db := projectIndexPath(dir)

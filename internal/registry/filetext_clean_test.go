@@ -44,12 +44,14 @@ func TestStoredTextHasNoNULOrInvalidUTF8(t *testing.T) {
 	if got != want {
 		t.Errorf("file_text = %q, want %q", got, want)
 	}
-	var fts string
-	if err := r.db.QueryRowContext(ctx, `SELECT content FROM files_fts WHERE path = 'a.txt'`).Scan(&fts); err != nil {
+	// files_fts keeps no text (it is contentless); what it indexed is the
+	// cleaned text, word for word.
+	var n int
+	if err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM files_fts WHERE files_fts MATCH '"alpha beta gamma"'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if fts != want {
-		t.Errorf("files_fts content = %q, want %q", fts, want)
+	if n != 1 {
+		t.Errorf("files_fts does not index the cleaned text: %d rows", n)
 	}
 }
 

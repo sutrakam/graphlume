@@ -58,7 +58,9 @@ type verifyJSON struct {
 // runVerifyJSON runs verify --json and returns the report and the exit code.
 func runVerifyJSON(t *testing.T, root string, args ...string) (verifyJSON, int, string) {
 	t.Helper()
-	out, err := run(t, root, append([]string{"verify", "--json"}, args...)...)
+	// stdout only: a deprecated alias such as --fail-on-leads prints its
+	// notice on stderr, and the report is what stdout holds.
+	out, _, err := runSplit(t, root, append([]string{"verify", "--json"}, args...)...)
 	var rep verifyJSON
 	if jerr := json.Unmarshal([]byte(out), &rep); jerr != nil {
 		t.Fatalf("verify --json did not emit a report (%v): %v\n%s", err, jerr, out)
@@ -90,6 +92,7 @@ func (r verifyJSON) count(kind string) int {
 // proved that call, so the finding is a fact and verify exits 1. When the
 // caller's file changes too, it is not reported: it may have been updated.
 func TestVerifyCatchesBrokenExactCaller(t *testing.T) {
+	parallelTest(t)
 	root := verifyGitRepo(t)
 	writeFiles(t, root, map[string]string{
 		"store.go": "package m\n\nfunc Save(id string, n int) error { return nil }\n\nfunc Load(id string) string { return id }\n",
@@ -132,6 +135,7 @@ func TestVerifyCatchesBrokenExactCaller(t *testing.T) {
 // Save stays covered by that test, and Load is unchanged, so nothing is
 // reported as untested.
 func TestVerifyCatchesUnreachedTest(t *testing.T) {
+	parallelTest(t)
 	root := verifyGitRepo(t)
 	writeFiles(t, root, map[string]string{
 		"store.go":        "package m\n\nfunc Save(id string) error {\n\tif id == \"\" {\n\t\treturn nil\n\t}\n\treturn nil\n}\n\nfunc Load(id string) string { return id }\n",
@@ -174,6 +178,7 @@ func TestVerifyCatchesUnreachedTest(t *testing.T) {
 // did not read, and adds a key to a YAML file. Each is reported by name,
 // and no configuration value appears anywhere in the report.
 func TestVerifyDetectsNewDBWriteAndConfigKey(t *testing.T) {
+	parallelTest(t)
 	root := verifyGitRepo(t)
 	gitCommitAll(t, root, map[string]string{
 		"refund.go":      "package m\n\nimport \"database/sql\"\n\nfunc Refund(db *sql.DB) {\n\t_, _ = db.Exec(\"SELECT id FROM orders\")\n}\n",
@@ -234,7 +239,7 @@ func TestVerifyExitCodesUnchangedForCI(t *testing.T) {
 		code  int
 		state string
 	}{
-		{"clean tree is unverified", nil, nil, 2, "unverified"},
+		{"clean tree is unverified", nil, nil, 3, "unverified"},
 		{"covered body edit passes", map[string]string{
 			"store.go": "package m\n\nfunc Save(id string) error {\n\t_ = id\n\treturn nil\n}\n\nfunc Load(id string) string { return id }\n",
 		}, nil, 0, "pass"},
@@ -248,7 +253,7 @@ func TestVerifyExitCodesUnchangedForCI(t *testing.T) {
 			"store.go": "package m\n\nfunc Save(id string, n int) error { return nil }\n\nfunc Load(id string) string { return id }\n",
 		}, nil, 1, "fail"},
 		{"credential file fails", map[string]string{".env": "DB_PASSWORD=x\n"}, nil, 1, "fail"},
-		{"explicit empty change set is unverified", nil, []string{"--changed-from", empty}, 2, "unverified"},
+		{"explicit empty change set is unverified", nil, []string{"--changed-from", empty}, 3, "unverified"},
 	}
 	for _, tc := range cases {
 		reset()
@@ -283,6 +288,7 @@ func gitCommitAll(t *testing.T, root string, files map[string]string) {
 // Save's body changes; TestPlace reaches it through Place, a call edge, and
 // TestLoad only sits beside it, which is a weaker claim and its own command.
 func TestVerifyNamesTheTestsToRun(t *testing.T) {
+	parallelTest(t)
 	root := verifyGitRepo(t)
 	writeFiles(t, root, map[string]string{
 		"store.go": "package m\n\nfunc Save(id string) error {\n\t_ = id\n\treturn nil\n}\n\nfunc Load(id string) string { return id }\n",

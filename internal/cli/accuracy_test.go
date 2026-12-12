@@ -148,7 +148,7 @@ func seedAccuracy(t *testing.T, root string, withCompiler bool) {
 	)
 	for _, e := range heuristic {
 		stmts = append(stmts, fmt.Sprintf(
-			`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+			`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 			                   evidence_file, evidence_line, source)
 			   VALUES(1,%d,%d,'CALLS','%s','%s',%d,'source_code')`,
 			e.src, e.dst, e.confidence, e.file, e.line))
@@ -166,7 +166,7 @@ func seedAccuracy(t *testing.T, root string, withCompiler bool) {
 		compiler = append(compiler, cEdge{2, 200})
 		for _, e := range compiler {
 			stmts = append(stmts, fmt.Sprintf(
-				`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence,
+				`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence,
 				                   evidence_file, evidence_line, source)
 				   VALUES(1,1,%d,'REFERENCES','exact','pkg/a.go',%d,'compiler')`,
 				e.dst, e.line))
@@ -195,6 +195,7 @@ func accuracyFixture(t *testing.T, withCompiler bool) string {
 // beside them, the missed call site named as a miss, and the coverage the rates
 // were computed over.
 func TestAccuracyReportIsActionable(t *testing.T) {
+	parallelTest(t)
 	root := accuracyFixture(t, true)
 
 	out, err := runAccuracyCmd(t, root)
@@ -243,6 +244,7 @@ func flattenSpace(s string) string { return strings.Join(strings.Fields(s), " ")
 // call; counting it would make the denominator 11 and the measurement exactly
 // the unsound one docs/accuracy.md declines to publish.
 func TestAccuracyRecallExcludesNonCallReferences(t *testing.T) {
+	parallelTest(t)
 	root := accuracyFixture(t, true)
 
 	out, err := runAccuracyCmd(t, root, "--json")
@@ -305,6 +307,7 @@ func TestAccuracyRecallExcludesNonCallReferences(t *testing.T) {
 // precision report already holds. TypeScript has call sites and no SCIP index,
 // so it must be present, marked, and carry no rate — never 0%, never absent.
 func TestAccuracyNamesUnmeasuredLanguagesRatherThanScoringThem(t *testing.T) {
+	parallelTest(t)
 	root := accuracyFixture(t, true)
 
 	out, err := runAccuracyCmd(t, root, "--json")
@@ -370,6 +373,7 @@ func TestAccuracyNamesUnmeasuredLanguagesRatherThanScoringThem(t *testing.T) {
 // most: an index with no SCIP import must say it measured nothing, not report
 // zeroes that read as a resolver that finds nothing.
 func TestAccuracyWithoutCompilerFactsMeasuresNothing(t *testing.T) {
+	parallelTest(t)
 	root := accuracyFixture(t, false)
 
 	out, err := runAccuracyCmd(t, root)
@@ -415,6 +419,7 @@ func TestAccuracyWithoutCompilerFactsMeasuresNothing(t *testing.T) {
 // moment a measurement gates a build, somebody tunes the threshold instead of
 // the resolver — the rule doctor's precision report keeps, kept here too.
 func TestAccuracyExitStatusIsNotAGate(t *testing.T) {
+	parallelTest(t)
 	root := accuracyFixture(t, true)
 	if _, err := runAccuracyCmd(t, root); err != nil {
 		t.Fatalf("60%% recall must not be an error: %v", err)
@@ -424,6 +429,7 @@ func TestAccuracyExitStatusIsNotAGate(t *testing.T) {
 // TestAccuracyWithoutIndexNamesTheFix: the two failure modes a user hits before
 // any of this works must not read identically.
 func TestAccuracyWithoutIndexNamesTheFix(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	_, err := runAccuracyCmd(t, root)
 	if err == nil {
@@ -435,6 +441,7 @@ func TestAccuracyWithoutIndexNamesTheFix(t *testing.T) {
 }
 
 func TestAccuracyCompareWithExternalCSV(t *testing.T) {
+	parallelTest(t)
 	root := accuracyFixture(t, true)
 
 	// CSV with 4 right, 2 wrong (one wrong callee_name, one wrong callee_file),

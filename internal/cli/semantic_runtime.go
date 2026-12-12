@@ -41,6 +41,48 @@ type semanticRuntime struct {
 	diag  string
 
 	warnOnce sync.Once
+
+	// deferred: this command's index passes publish without vectors, and
+	// the embedding job writes them after (init). The model still loads,
+	// for the job and for search.
+	deferred bool
+	// jobPath is the embedding job's progress file, which a full pass
+	// closes once it has written every vector.
+	jobPath string
+	// models, when set, is the shared server's one copy of each model,
+	// which every repository's runtime reads instead of decoding its own.
+	models *semanticModels
+}
+
+// semanticModels holds one decoded copy of each semantic model for a
+// process that serves many repositories (`serve --shared`). The consent is
+// the user's, so every repository names the same pinned file; decoding it
+// once per repository multiplied the largest allocation a server makes by
+// the number of repositories it holds. Only a successful load is kept, so a
+// model fetched after a failure is picked up by the next repository opened.
+// Each runtime still checks its own repository's restrictions before it
+// asks for the model.
+type semanticModels struct {
+	mu     sync.Mutex
+	loaded map[string]*semantic.Model
+}
+
+func newSemanticModels() *semanticModels {
+	return &semanticModels{loaded: map[string]*semantic.Model{}}
+}
+
+func (c *semanticModels) open(consent config.SemanticConsent, pin semantic.Pin, cacheDir string) (*semantic.Model, string, error) {
+	key := pin.SHA256 + "\x00" + cacheDir
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m, ok := c.loaded[key]; ok {
+		return m, "", nil
+	}
+	m, path, err := fetch.Open(consent, pin, cacheDir)
+	if err == nil {
+		c.loaded[key] = m
+	}
+	return m, path, err
 }
 
 // The models this build knows, as seams: tests pin a tiny committed model
@@ -67,6 +109,11 @@ func (g *Global) semanticRuntime() *semanticRuntime {
 			log.Warn(msg)
 		})
 		g.sem.restrictions = g.cfg.Restrictions
+		g.sem.deferred = g.embedDeferred
+		g.sem.models = g.semModels
+		if g.cfg.RepoRoot != "" {
+			g.sem.jobPath = embedJobPath(g.DBPath())
+		}
 	})
 	return g.sem
 }
@@ -118,7 +165,11 @@ func (s *semanticRuntime) load() {
 	}
 	// One read: the bytes checked against the pin are the bytes decoded, so
 	// the file cannot be replaced between a check and a load.
-	m, path, err := fetch.Open(s.consent, pin, s.cacheDir)
+	open := fetch.Open
+	if s.models != nil {
+		open = s.models.open
+	}
+	m, path, err := open(s.consent, pin, s.cacheDir)
 	switch {
 	case err == nil:
 	case errors.Is(err, fetch.ErrNotConsented), errors.Is(err, fetch.ErrNotCached), errors.Is(err, fetch.ErrModelMismatch):
@@ -149,17 +200,101 @@ func (g *Global) packSemantic(reg *registry.Registry, experimental bool) devctx.
 // searcher returns semantic search over reg's stored vectors with the
 // loaded model, or nil (an untyped nil, so callers can test it) when
 // semantic search is off for this process.
+//
+// The model is not decoded here: a server builds this at its handshake, and
+// decoding a model costs time and memory a session that never searches by
+// meaning should not pay. Only a cheap check runs (the model is known,
+// permitted, and built in or cached at its pinned size); when it fails the
+// searcher is nil, so search stays lexical by default and packs carry no
+// semantic note, as with semantic search off, and the one diagnostic is
+// warned now. The searcher loads the model on its first query, and a model
+// that still cannot load (its bytes not the pinned hash) answers with
+// devctx.ErrSemanticUnavailable, which every caller turns into the lexical
+// result.
 func (s *semanticRuntime) searcher(reg *registry.Registry) devctx.SemanticSearcher {
-	m, pin := s.Model()
-	if m == nil || reg == nil {
+	if s == nil || reg == nil || !s.consent.Enabled || s.consent.CapProblem() != "" {
 		return nil
 	}
-	return devctx.NewSemanticIndex(reg, m, pin.SHA256)
+	if !s.present() {
+		s.Model() // fails at once, without reading the model, and warns why
+		return nil
+	}
+	return &lazySearcher{rt: s, reg: reg}
+}
+
+// present is the searcher's cheap check that the consented model can load:
+// it is known to this build, permitted, and built in or cached at its pinned
+// size. The model's bytes are not read.
+func (s *semanticRuntime) present() bool {
+	id := strings.TrimSpace(s.consent.Model)
+	if id == "" {
+		id = semantic.DefaultModelID
+	}
+	pin, ok := s.lookup(id)
+	if !ok || fetch.Permitted(s.restrictions, pin) != nil {
+		return false
+	}
+	return fetch.Present(s.consent, pin, s.cacheDir)
+}
+
+// lazySearcher is a semantic searcher that loads the runtime's model on its
+// first query.
+type lazySearcher struct {
+	rt  *semanticRuntime
+	reg *registry.Registry
+
+	once  sync.Once
+	index *devctx.SemanticIndex
+}
+
+var _ devctx.TestInclusiveSearcher = (*lazySearcher)(nil)
+
+func (l *lazySearcher) open() (*devctx.SemanticIndex, error) {
+	l.once.Do(func() {
+		if m, pin := l.rt.Model(); m != nil {
+			l.index = devctx.NewSemanticIndex(l.reg, m, pin.SHA256)
+		}
+	})
+	if l.index == nil {
+		return nil, fmt.Errorf("%w: no model is loaded", devctx.ErrSemanticUnavailable)
+	}
+	return l.index, nil
+}
+
+// SemanticSearch implements devctx.SemanticSearcher.
+func (l *lazySearcher) SemanticSearch(ctx stdctx.Context, runID int64, query string, k int) ([]devctx.SemanticHit, error) {
+	x, err := l.open()
+	if err != nil {
+		return nil, err
+	}
+	return x.SemanticSearch(ctx, runID, query, k)
+}
+
+// IncludingTests implements devctx.TestInclusiveSearcher.
+func (l *lazySearcher) IncludingTests() devctx.SemanticSearcher { return lazyWithTests{l} }
+
+type lazyWithTests struct{ l *lazySearcher }
+
+func (w lazyWithTests) SemanticSearch(ctx stdctx.Context, runID int64, query string, k int) ([]devctx.SemanticHit, error) {
+	x, err := w.l.open()
+	if err != nil {
+		return nil, err
+	}
+	return x.IncludingTests().SemanticSearch(ctx, runID, query, k)
 }
 
 // options is EmbedRun's configuration for the loaded model, or false when
-// semantic search is off for this process.
+// semantic search is off for this process or its index passes defer the
+// vectors to the embedding job.
 func (s *semanticRuntime) options() (pipeline.EmbedOptions, bool) {
+	if s != nil && s.deferred {
+		return pipeline.EmbedOptions{}, false
+	}
+	return s.embedOptions()
+}
+
+// embedOptions is options without the deferral: the embedding job's.
+func (s *semanticRuntime) embedOptions() (pipeline.EmbedOptions, bool) {
 	m, pin := s.Model()
 	if m == nil {
 		return pipeline.EmbedOptions{}, false
@@ -209,5 +344,6 @@ func (s *semanticRuntime) embed(ctx stdctx.Context, reg *registry.Registry, runI
 		}
 		return st, false
 	}
+	markVectorsComplete(s.jobPath, runID, st.Kept)
 	return st, true
 }

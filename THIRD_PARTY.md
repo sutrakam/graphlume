@@ -14,7 +14,7 @@ which fails on an unknown licence or one outside the allowlist.
 | Module | Version | Direct | Licence | Targets |
 |---|---|---|---|---|
 | `dario.cat/mergo` | v1.0.0 | no | BSD-3-Clause | all |
-| `github.com/Microsoft/go-winio` | v0.6.2 | no | MIT | windows/amd64, windows/arm64 |
+| `github.com/Microsoft/go-winio` | v0.6.2 | no | MIT | windows/386, windows/amd64, windows/arm64 |
 | `github.com/ProtonMail/go-crypto` | v1.5.2 | no | BSD-3-Clause | all |
 | `github.com/cespare/xxhash/v2` | v2.3.0 | no | MIT | all |
 | `github.com/cloudflare/circl` | v1.6.5 | no | BSD-3-Clause | all |
@@ -30,12 +30,13 @@ which fails on an unknown licence or one outside the allowlist.
 | `github.com/golang/groupcache` | v0.0.0-20241129210726-2c02b8208cf8 | no | Apache-2.0 | all |
 | `github.com/google/jsonschema-go` | v0.4.3 | yes | MIT | all |
 | `github.com/google/uuid` | v1.6.0 | no | BSD-3-Clause | all |
-| `github.com/inconshreveable/mousetrap` | v1.1.0 | no | Apache-2.0 | windows/amd64, windows/arm64 |
+| `github.com/inconshreveable/mousetrap` | v1.1.0 | no | Apache-2.0 | windows/386, windows/amd64, windows/arm64 |
 | `github.com/jbenet/go-context` | v0.0.0-20150711004518-d14ea06fba99 | no | MIT | all |
 | `github.com/kevinburke/ssh_config` | v1.2.0 | no | MIT | all |
-| `github.com/mattn/go-isatty` | v0.0.24 | no | MIT | darwin/amd64, darwin/arm64, windows/amd64, windows/arm64 |
+| `github.com/klauspost/compress` | v1.20.4 | yes | BSD-3-Clause | all |
+| `github.com/mattn/go-isatty` | v0.0.24 | no | MIT | darwin/amd64, darwin/arm64, freebsd/amd64, windows/386, windows/amd64, windows/arm64 |
 | `github.com/modelcontextprotocol/go-sdk` | v1.9.0 | yes | MIT | all |
-| `github.com/ncruces/go-strftime` | v1.1.0 | no | MIT | darwin/amd64, darwin/arm64, windows/amd64, windows/arm64 |
+| `github.com/ncruces/go-strftime` | v1.1.0 | no | MIT | darwin/amd64, darwin/arm64, freebsd/amd64, windows/386, windows/amd64, windows/arm64 |
 | `github.com/odvcencio/gotreesitter` | v0.58.0 | yes | MIT | all |
 | `github.com/pjbgf/sha1cd` | v0.7.0 | no | Apache-2.0 | all |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | no | BSD-3-Clause | all |
@@ -81,7 +82,7 @@ The `graphlume_<tag>_linux_<arch>_cgo.tar.gz` archives add these.
 
 | Module | Version | Direct | Licence | Targets |
 |---|---|---|---|---|
-| `github.com/mattn/go-pointer` | v0.0.1 | no | MIT | linux/amd64+cgo, linux/arm64+cgo |
+| `github.com/mattn/go-pointer` | v0.0.1 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/go-tree-sitter` | v0.25.0 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/tree-sitter-go` | v0.25.0 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |
 | `github.com/tree-sitter/tree-sitter-java` | v0.23.5 | yes | MIT | linux/amd64+cgo, linux/arm64+cgo |

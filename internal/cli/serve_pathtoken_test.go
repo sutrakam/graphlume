@@ -67,6 +67,7 @@ const pathTokenForTest = "fedcba9876543210fedcba9876543210"
 // for a request from this machine; one that arrived through a tunnel or proxy
 // needs the header, or a separate path token the user opted into.
 func TestPathTokenIsLocalOnlyByDefault(t *testing.T) {
+	parallelTest(t)
 	h := pathTokenHandler(t, httpServeOptions{AllowedHosts: []string{"tunnel.example"}})
 	local := "127.0.0.1:50000"
 
@@ -98,6 +99,7 @@ func TestPathTokenIsLocalOnlyByDefault(t *testing.T) {
 // With the opt-in, a remote request may carry the separate path token, and
 // never the bearer token.
 func TestPathTokenRemoteOptInUsesItsOwnToken(t *testing.T) {
+	parallelTest(t)
 	h := pathTokenHandler(t, httpServeOptions{AllowedHosts: []string{"tunnel.example"}, PathToken: pathTokenForTest})
 	via := map[string]string{"Host": "tunnel.example"}
 	if code, _ := pathTokenRequest(h, mcpPath+"/"+pathTokenForTest, "127.0.0.1:50000", via); code == http.StatusUnauthorized {
@@ -109,6 +111,7 @@ func TestPathTokenRemoteOptInUsesItsOwnToken(t *testing.T) {
 }
 
 func TestRequestIsLocal(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		host, remote string
 		hdr          string

@@ -145,7 +145,7 @@ func TestRunStatsRecomputedWhenAWriteLandsDuringTheScans(t *testing.T) {
 				}
 				written++
 				res, err := db.Writer().ExecContext(ctx, `DELETE FROM edges WHERE id =
-					(SELECT MIN(id) FROM edges WHERE index_run_id = ? AND kind NOT IN ('CONTAINS','DOCUMENTS'))`, run.ID)
+					(SELECT MIN(id) FROM edges_v WHERE index_run_id = ? AND kind NOT IN ('CONTAINS','DOCUMENTS'))`, run.ID)
 				if err != nil {
 					t.Error(err)
 					return

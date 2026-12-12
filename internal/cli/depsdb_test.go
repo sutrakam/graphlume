@@ -50,6 +50,7 @@ func npmDepsFixture(t *testing.T) string {
 // from the pinned version, status and doctor state the size against the
 // cap, and prune --all empties it.
 func TestDepsWarmLookupStatusPrune(t *testing.T) {
+	parallelTest(t)
 	root := npmDepsFixture(t)
 	db := deps.Path(root)
 
@@ -122,6 +123,7 @@ func TestDepsWarmLookupStatusPrune(t *testing.T) {
 // TestDoctorWarnsWhenDepsDBIsOverTheCap: a cap lowered below what deps.db
 // already holds is a warning with the remedy, not a silent overrun.
 func TestDoctorWarnsWhenDepsDBIsOverTheCap(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	src := filepath.Join(t.TempDir(), "pkg")
 	if err := os.MkdirAll(src, 0o755); err != nil {

@@ -67,7 +67,35 @@ function toast(message) {
 
 // ---------------------------------------------------------------- api
 
+const CALL_TIMEOUT_MS = 30000;
+
+// call asks one tool. It ends after CALL_TIMEOUT_MS with an error naming the
+// tool and the wait, so a stalled answer never leaves a page waiting. The
+// caller's own signal still cancels it, and that cancel stays an AbortError.
 async function call(tool, args = {}, { signal } = {}) {
+  const ctl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, CALL_TIMEOUT_MS);
+  const onAbort = () => ctl.abort();
+  if (signal) {
+    if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    return await callOnce(tool, args, ctl.signal);
+  } catch (e) {
+    if (timedOut && e && e.name === 'AbortError') {
+      const err = new Error(`${tool} did not answer within ${CALL_TIMEOUT_MS / 1000} s.`);
+      err.code = 'timeout';
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function callOnce(tool, args, signal) {
   const res = await fetch(`${API}/tools/${tool}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -93,7 +121,12 @@ async function call(tool, args = {}, { signal } = {}) {
     throw err;
   }
   const body = await res.json();
-  return { tool, args, text: body.text, failed: body.is_error, ...(body.result || {}) };
+  // Report tools answer in the common envelope: the command's own fields are
+  // report.evidence. The page reads them at the top, as it always did.
+  const result = body.result || {};
+  const evidence = result.report && result.report.evidence;
+  const flat = evidence && typeof evidence === 'object' && !Array.isArray(evidence) ? evidence : {};
+  return { tool, args, text: body.text, failed: body.is_error, ...flat, ...result };
 }
 
 /* ask is call, remembered for as long as the reader stays on one page. A tab
@@ -121,9 +154,23 @@ function noteRevision(res) {
   if (!rev) return;
   if (seenRevision != null && rev !== seenRevision) {
     kept.clear();
-    toast('The index changed. Answers below may be from before; reload the page to refresh them.');
+    staleBanner();
   }
   seenRevision = rev;
+}
+
+/* The index moved under this page. A toast would be gone in two seconds, so
+   the page says it in a banner that stays until the reader reloads. The time
+   is the first change seen; later changes do not move it. */
+function staleBanner() {
+  const b = $('#stale-banner');
+  if (!b || !b.hidden) return;
+  const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  b.replaceChildren(h('p', null,
+    h('strong', { text: `Index changed at ${at}. ` }),
+    'Answers on this page may be from before. ',
+    h('button', { class: 'btn', type: 'button', text: 'Reload', onclick: () => location.reload() })));
+  b.hidden = false;
 }
 const PER_REVISION = new Set(['overview', 'coverage', 'blindspots', 'hotspots', 'deadcode', 'endpoints', 'tables']);
 const kept = new Map();
@@ -310,8 +357,8 @@ function nameCell(item, path) {
    headings; either can be turned off where it would repeat itself down the
    whole column. On a file's own page every row is in that file, so lineOnly
    shows the line and not the path again. */
-function itemsTable(items, { showWhy = true, relationship = 'Relationship', why = 'How it was found', pathOnName = false, lineOnly = false, whyLink = null } = {}) {
-  const graded = items.some((i) => i.confidence);
+function itemsTable(items, { showWhy = true, relationship = 'Relationship', why = 'How it was found', pathOnName = false, lineOnly = false, whyLink = null, graded: gradedOverride } = {}) {
+  const graded = gradedOverride === undefined ? items.some((i) => i.confidence) : gradedOverride;
   return h('div', { class: 'table-wrap' }, h('table', null,
     h('thead', null, h('tr', null,
       h('th', { text: 'Name' }), relationship && h('th', { text: relationship }),
@@ -471,7 +518,36 @@ function answerBlock(answer, opts = {}) {
   const main = items.length
     ? h('div', null, h('p', { class: 'sub', text: foundLine(answer) }), itemsTable(items, opts))
     : h('div', null, emptyState(answer));
+  if (items.length && answer.next_cursor && answer.tool) main.append(loadMore(answer, items, opts, main));
   return h('div', { class: 'with-aside' }, main, h('aside', null, limitsNote(answer), askNote(answer), opts.aside));
+}
+
+/* loadMore is the button under an answer the tool paged: it asks the same
+   question again with the answer's next_cursor and adds the rows to the table
+   above it. The cursor is the tool's own, so the page never works out an
+   offset; when an answer carries no further cursor the button goes away. */
+function loadMore(answer, items, opts, main) {
+  const graded = items.some((i) => i.confidence);
+  let cursor = answer.next_cursor;
+  const button = h('button', { class: 'btn quiet page-more', type: 'button' }, 'Load more');
+  const status = h('p', { class: 'sub', role: 'status', 'aria-live': 'polite' });
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = '';
+    try {
+      const next = await call(answer.tool, { ...answer.args, cursor });
+      if (next.failed) throw new Error(next.summary || 'The next rows could not be read.');
+      const rows = itemsTable(next.items || [], { ...opts, graded }).querySelectorAll('tbody tr');
+      main.querySelector('tbody').append(...rows);
+      cursor = next.next_cursor;
+      if (!cursor) { button.remove(); return; }
+      button.disabled = false;
+    } catch (err) {
+      status.textContent = `The next rows could not be loaded: ${err.message}`;
+      button.disabled = false;
+    }
+  });
+  return h('div', null, button, status);
 }
 
 /* section loads a tool and replaces its own placeholder with the answer. */
@@ -592,6 +668,8 @@ function homeView() {
       ].map(([href, q, what, tool]) => h('a', { class: 'qcard', href },
         h('span', { class: 'qq', text: q }), h('span', { class: 'qs', text: what }), h('span', { class: 'qw', text: `answered by ${tool}` }))))),
 
+    suggestedSection(),
+
     recent.length && h('section', { class: 'section' },
       h('h2', { text: 'Pick up where you left off' }),
       h('ul', { class: 'rows' }, recent.map(([label, href]) => h('li', { class: 'plain-row' }, h('a', { class: 'name', href, text: label }))))),
@@ -617,6 +695,45 @@ function homeView() {
           ['#/agents', 'See what each tool costs', 'The context every exposed tool spends, per request.']]))),
     tourSection(),
   ];
+}
+
+/* Questions to start from: context asked with no task answers with up to 8
+   questions the index itself raises (names its references could not settle,
+   files much of the code goes through, definitions nothing connects to,
+   communities that refer outward more than inward). Each row names the
+   signal behind it; it is a place to look, not a finding. */
+const QUESTION_SIGNALS = {
+  ambiguous_edges: 'Ambiguous references',
+  bridge: 'Central file',
+  isolated_symbol: 'Isolated definition',
+  low_cohesion_community: 'Loosely held community',
+};
+
+function suggestedSection() {
+  const out = h('div', null);
+  const show = () => out.replaceChildren(pending(ask('context'), 'the suggested questions', suggestedBody, show));
+  show();
+  return h('section', { class: 'section', 'aria-label': 'Questions to start from' },
+    h('h2', { text: 'Questions to start from' }),
+    h('p', { class: 'sub', text: 'Drawn from what the index holds, mixed by kind. Each names the signal it came from: a place to look, not a finding.' }),
+    out);
+}
+
+function suggestedBody(a) {
+  if (a.failed) return emptyState(a);
+  const rows = (a.items || []).filter((i) => i.kind === 'suggested_question');
+  if (!rows.length) return nothing('No question to suggest', ...(a.notes || []).slice(-1));
+  return h('ol', { class: 'suggested' }, rows.map((q) => {
+    const why = q.why || '';
+    const cut = why.indexOf(': ');
+    const signal = cut > 0 ? why.slice(0, cut) : '';
+    const evidence = cut > 0 ? why.slice(cut + 2) : why;
+    return h('li', null,
+      h('span', { class: 'qk', text: QUESTION_SIGNALS[signal] || signal || 'Signal' }),
+      h('span', { class: 'qq', text: q.name || '' }),
+      h('span', { class: 'qe', text: evidence }),
+      q.path && h('a', { class: 'name', href: fileHref(q.path), text: q.path }));
+  }));
 }
 
 /* A reading order for an unfamiliar codebase (tour): entry points first,
@@ -665,6 +782,54 @@ async function variantDefinitions(q) {
   return names.map((name, i) => ({ name, items: found[i].status === 'fulfilled' ? (found[i].value.items || []) : [] })).filter((v) => v.items.length);
 }
 
+/* similarNames is the section of a search that is not about the exact name:
+   definitions whose names start with the query, or, when none do, resemble it
+   (a typo, a substring). The tool pages them by offset; the button asks for
+   the next page and the section says plainly that these are candidates. */
+async function similarNames(q, exactNames) {
+  const ask = (match, offset) => call('symbol', { name: q, match, offset, limit: 25 });
+  let match = 'prefix';
+  let first = await ask(match, 0).catch(() => null);
+  if (!first || !(first.items || []).length) {
+    match = 'fuzzy';
+    first = await ask(match, 0).catch(() => null);
+  }
+  const notExact = (i) => !(exactNames.has(i.name) && i.name === q);
+  const firstItems = ((first && first.items) || []).filter(notExact);
+  if (!firstItems.length) return null;
+  const head = (cols) => h('thead', null, h('tr', null, ...cols.map((c) => h('th', { text: c }))));
+  const row = (i) => h('tr', null,
+    h('td', null, nameCell(i, i.path)),
+    h('td', null, h('span', { class: 'kindtag', text: kindWord(i.kind) })),
+    h('td', null, i.path ? fileLink(i.path, i.line) : ''));
+  const body = h('tbody', null, firstItems.map(row));
+  const status = h('p', { class: 'sub', role: 'status', 'aria-live': 'polite' });
+  let next = (first.page || {}).next_offset || 0;
+  const more = h('button', { class: 'btn quiet page-more', type: 'button', text: 'Show more names' });
+  more.hidden = !next;
+  more.addEventListener('click', async () => {
+    more.disabled = true;
+    status.textContent = '';
+    try {
+      const got = await ask(match, next);
+      if (got.failed) throw new Error(got.summary || 'The next names could not be read.');
+      body.append(...(got.items || []).filter(notExact).map(row));
+      next = (got.page || {}).next_offset || 0;
+      more.hidden = !next;
+    } catch (err) {
+      status.textContent = `The next names could not be loaded: ${err.message}`;
+    }
+    more.disabled = false;
+  });
+  return h('section', { class: 'section', id: 'similar-names' },
+    h('h2', { text: match === 'prefix' ? `Names starting with ${q}` : `Names resembling ${q}` }),
+    h('p', { class: 'sub', text: match === 'prefix'
+      ? 'Definitions whose names begin with what you typed, without regard to case.'
+      : 'No name begins with that. These are close in spelling: a prefix, a substring or a typo away. Candidates, not the name you asked for.' }),
+    h('div', { class: 'table-wrap' }, h('table', null, head(['Name', 'Kind', 'Where']), body)),
+    more, status);
+}
+
 function searchView({ q }) {
   const results = h('div', null, loading(`Searching for ${q}`));
   // A query with a slash or a dot and no space may be a file's path. Asking
@@ -703,6 +868,8 @@ function searchView({ q }) {
             i.path ? fileLink(i.path) : h('span', { class: 'name', text: i.name || '' }),
             i.why && h('span', { class: 'why', text: ' ' + i.why }))))));
       }
+      const similar = await similarNames(q, new Set(defs.map((i) => i.name || q)));
+      if (similar) out.push(similar);
       const variants = defs.length ? [] : await variantDefinitions(q);
       variants.forEach((v) => {
         out.push(h('section', { class: 'section' },
@@ -734,7 +901,16 @@ const SYMBOL_TABS = [
   { id: 'owners', label: 'Owners', tool: 'owners', arg: 'symbol', lazy: true, lede: 'Who has recently changed the code a change to it reaches, and how many people hold its own file. Names only, never addresses.' },
 ];
 
+// The symbol page's own requests share one signal. Each draw of the page
+// aborts the previous draw's, so an answer that is still in flight for a
+// symbol the reader has left never lands on the page that replaced it.
+let symbolRun = null;
+
 function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
+  if (symbolRun) symbolRun.abort();
+  const run = new AbortController();
+  symbolRun = run;
+  const { signal } = run;
   remember(name, symbolHref(name, path, { line }));
   const header = h('div', { class: 'symbol-head' }, h('p', { class: 'crumb busy', text: 'Looking it up' }));
   const verdict = h('p', { class: 'verdict' });
@@ -764,7 +940,8 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
       : def && def.kind === 'endpoint' ? h('a', { class: 'tag', href: routeHref(name, def.path) }, 'See what this route reaches') : null;
     const serves = h('span', { class: 'tags' });
     header.replaceChildren(...[
-      h('p', { class: 'crumb' }, def ? fileLink(def.path, def.line) : 'Not found in the index'),
+      h('p', { class: 'crumb' }, def ? fileLink(def.path, def.line) : 'Not found in the index',
+        def && def.path && def.kind !== 'table' && ' ', def && def.path && def.kind !== 'table' && h('a', { class: 'src-open', href: sourceHref(def.path, def.line), text: 'Read the source' })),
       h('div', { class: 'entity' }, h('h1', { text: name }), def && def.kind && h('span', { class: 'tag', text: kindWord(def.kind) }),
         (a.items || []).length > 1 && h('span', { class: 'tag', text: `${a.items.length} definitions share this name` }), own, serves),
       invariantsBanner(a),
@@ -792,8 +969,17 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     if (line) a.line = Number(line);
     return a;
   };
-  const preload = (t) => call(t.tool, { [t.arg]: name, ...selector() });
-  for (const t of SYMBOL_TABS) if (!t.lazy) cache.set(t.id, preload(t));
+  // Only the open tab asks for its rows. The others ask for their count
+  // (count_only), so a symbol with thousands of callers does not send the rows
+  // of five tabs to be read one. A tab opened later fetches its own body.
+  const preload = (t, rows) => call(t.tool, { [t.arg]: name, ...selector(), ...(rows ? {} : { count_only: true }) }, { signal });
+  const withRows = new Set();
+  for (const t of SYMBOL_TABS) {
+    if (t.lazy) continue;
+    const rows = t.id === tab;
+    if (rows) withRows.add(t.id);
+    cache.set(t.id, preload(t, rows));
+  }
 
   // The one-sentence answer: the judgement from impact, and how many
   // tests reach the symbol. It stays one sentence whatever the index can vouch
@@ -828,17 +1014,20 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     else if (orHigher && riskWhy) caveat.replaceChildren(h('p', { text: `The risk is a floor: ${riskWhy}.` }));
   });
 
+  const countSlots = new Map(SYMBOL_TABS.map((t) => [t.id, h('span', { class: 'c', id: `count-${t.id}` })]));
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': `Views of ${name}` },
     SYMBOL_TABS.map((t) => h('button', {
       role: 'tab', type: 'button', id: `tab-${t.id}`, 'aria-controls': 'tabpanel',
       'aria-selected': String(t.id === tab), tabindex: t.id === tab ? '0' : '-1',
       onclick: () => go({ tab: t.id }),
-    }, t.label, h('span', { class: 'c', id: `count-${t.id}` }))));
+    }, t.label, countSlots.get(t.id))));
   for (const t of SYMBOL_TABS) {
     if (!cache.has(t.id)) continue;
     cache.get(t.id).then((a) => {
-      const slot = $(`#count-${t.id}`);
-      if (!slot) return;
+      // The slot is this draw's own element, not looked up by id: an answer
+      // that arrives after the page was redrawn writes into a detached node.
+      const slot = countSlots.get(t.id);
+      if (signal.aborted) return;
       // The counted total when the tool gives one; a list of candidates is not
       // a count of anything.
       // A refusal because the name has no definition of the kind the tab is
@@ -906,7 +1095,7 @@ function symbolView({ name, path, line, tab = 'callers', floor = '' }) {
     callers: (i) => (isSymbol(i) ? pathHref(i.name, name, i.path, path) : ''),
     calls: (i) => (isSymbol(i) ? pathHref(name, i.name, path, i.path) : ''),
   };
-  (level || !cache.has(spec.id) ? call(spec.tool, args) : cache.get(spec.id))
+  (level || !withRows.has(spec.id) ? call(spec.tool, args) : cache.get(spec.id))
     .then((a) => { panel.lastChild.replaceWith(spec.id === 'owners' ? ownersPanel(a, defined) : answerBlock(a, { whyLink: whyFor[spec.id] })); })
     .catch((err) => { panel.lastChild.replaceWith(failure(spec.label, err)); });
 
@@ -1283,6 +1472,116 @@ function fileRoutesPanel(a, rows, next) {
   return withAside(main, limitsNote(a), askNote(a), next);
 }
 
+/* The source of one file, as the index stored it: redacted when it was
+   indexed, read from the index and not from the working copy. Lines are
+   numbered, each number is a link that marks the line (?line=N), and a long
+   file is read a window at a time. */
+const SOURCE_WINDOW = 400;
+const sourceHref = (path, line) => withQuery(fileHref(path), { tab: 'source', line: line ? String(line) : '' });
+
+/* Open in an editor. The page may build a link for a fixed set of editor
+   schemes and for a path under the repository root, nothing else: a scheme
+   outside the set, an absolute path or one that climbs out with `..` yields no
+   link. The choice is the reader's, kept in this browser. */
+const EDITOR_KEY = 'graphlume.editor';
+const EDITORS = { vscode: 'VS Code', cursor: 'Cursor', idea: 'IntelliJ IDEA' };
+
+function editorLink(scheme, root, path, line) {
+  if (!Object.prototype.hasOwnProperty.call(EDITORS, scheme)) return '';
+  if (typeof root !== 'string' || typeof path !== 'string' || !path) return '';
+  if (!(root.startsWith('/') || /^[A-Za-z]:[\\/]/.test(root))) return '';
+  if (path.startsWith('/') || /[\\\u0000]/.test(path) || path.split('/').some((seg) => seg === '..' || seg === '')) return '';
+  const base = root.replace(/[\\/]+$/, '');
+  const abs = `${base}/${path}`;
+  const n = Number(line) > 0 ? Math.floor(Number(line)) : 0;
+  if (scheme === 'idea') return `idea://open?file=${encodeURIComponent(abs)}${n ? `&line=${n}` : ''}`;
+  return `${scheme}://file/${abs.split('/').map(encodeURIComponent).join('/')}${n ? `:${n}` : ''}`;
+}
+
+function editorScheme() {
+  let v = '';
+  try { v = localStorage.getItem(EDITOR_KEY) || ''; } catch { /* nothing remembered */ }
+  return Object.prototype.hasOwnProperty.call(EDITORS, v) ? v : '';
+}
+
+function setEditorScheme(v) {
+  const next = Object.prototype.hasOwnProperty.call(EDITORS, v) ? v : '';
+  try { if (next) localStorage.setItem(EDITOR_KEY, next); else localStorage.removeItem(EDITOR_KEY); } catch { /* applied, not remembered */ }
+}
+window.editorLink = editorLink; // the editor-link spec drives these directly
+window.editorScheme = editorScheme;
+window.setEditorScheme = setEditorScheme;
+
+/* The bar over a source view: which editor, and a link that opens the file at
+   the marked line. It shows only when the hub knows where the project is. */
+function editorBar(path, line) {
+  const here = (hub.projects || []).find((p) => p.id === hub.current);
+  const root = here && here.path;
+  if (!root) return null;
+  const open = h('a', { class: 'src-open' });
+  const refresh = () => {
+    const href = editorLink(editorScheme(), root, path, line);
+    if (href) { open.href = href; open.textContent = 'Open in editor'; open.hidden = false; } else { open.removeAttribute('href'); open.hidden = true; }
+  };
+  const pick = h('select', { id: 'editor-pick', 'aria-label': 'Editor to open files in',
+    onchange: () => { setEditorScheme(pick.value); refresh(); } },
+    h('option', { value: '', text: 'No editor' }),
+    ...Object.entries(EDITORS).map(([k, label]) => h('option', { value: k, text: label })));
+  pick.value = editorScheme();
+  refresh();
+  return h('div', { class: 'src-foot' }, h('label', { for: 'editor-pick', text: 'Open in ' }), pick, ' ', open);
+}
+
+async function fetchSource(path, from, to) {
+  const res = await fetch(`${API}/source?${new URLSearchParams({ path, from: String(from), to: String(to) })}`, { headers: { Accept: 'application/json' } });
+  noteRevision(res);
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { /* keep the status */ }
+    const err = new Error((body && (typeof body.error === 'string' ? body.error : body.error && body.error.message)) || `The server answered ${res.status}.`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+function sourcePanel(path, line) {
+  const target = Number(line) > 0 ? Number(line) : 0;
+  const rows = h('div', { class: 'src', role: 'region', 'aria-label': `Source of ${path}`, tabindex: '0' });
+  const foot = h('div', { class: 'src-foot' });
+  const bar = editorBar(path, target);
+  const box = h('div', null, bar, rows, foot);
+  const draw = (answer) => {
+    for (const l of answer.lines) {
+      rows.append(h('div', { class: `src-line${l.n === target ? ' on' : ''}`, id: `L${l.n}` },
+        h('a', { class: 'src-n', href: sourceHref(path, l.n), 'aria-label': `Line ${l.n}`, text: String(l.n) }),
+        h('code', { class: 'src-t', text: l.text })));
+    }
+    foot.replaceChildren();
+    if (answer.to < answer.total_lines) {
+      foot.append(h('button', { type: 'button', class: 'btn', text: `Show more (${answer.to} of ${answer.total_lines} lines shown)`,
+        onclick: () => more(answer.to + 1) }));
+    } else {
+      foot.append(h('p', { class: 'sub', text: `${plural(answer.total_lines, 'line')}, as the index stored it. A secret the index kept out is not shown.` }));
+    }
+  };
+  const more = (from) => {
+    foot.replaceChildren(loading('Reading the source'));
+    fetchSource(path, from, from + SOURCE_WINDOW - 1).then(draw)
+      .catch((err) => foot.replaceChildren(failure('The source', err, () => more(from))));
+  };
+  // Open at the marked line, with some of what comes before it.
+  const start = target > 40 ? target - 40 : 1;
+  fetchSource(path, start, Math.max(start + SOURCE_WINDOW - 1, target + 40)).then((answer) => {
+    draw(answer);
+    const at = target && rows.querySelector('.on');
+    if (at) at.scrollIntoView({ block: 'center' });
+  }).catch((err) => box.replaceChildren(err.status === 404
+    ? nothing('No stored text for this file', 'The index holds no text for it: it may be too large, binary or withheld by policy. The working copy is not shown here.')
+    : failure('The source', err, () => render())));
+  return box;
+}
+
 function fileView({ path, ...params }) {
   const slash = path.lastIndexOf('/');
   remember(path, fileHref(path));
@@ -1318,6 +1617,10 @@ function fileView({ path, ...params }) {
     { id: 'routes', label: 'Routes', count: routes.then((a) => routesHere(a).length),
       lede: 'Routes declared in this file, and routes answered by a function in it.',
       panel: () => pending(routes, 'the routes', (a) => fileRoutesPanel(a, routesHere(a), next)) },
+    // The source route is the hub's: `graphlume view` and `serve --http` have none.
+    ...(hub.on ? [{ id: 'source', label: 'Source',
+      lede: 'The file as the index stored it, with line numbers. A secret the index kept out is not shown, and this is not the working copy.',
+      panel: () => sourcePanel(path, params.line) }] : []),
   ];
 
   const body = h('div', null, verdict, tabbed(fileHref(path), params, tabs, `Views of ${path}`));
@@ -1915,6 +2218,38 @@ function pathView({ from = '', to = '', from_path = '', to_path = '' } = {}) {
   return [...head, pending(ask('trace', args), 'the routes', (a) => answerBlock(a, { relationship: 'Hop', why: 'Where it sits' }))];
 }
 
+/* The changed side of the diff view: the changed symbols grouped by file,
+   each file opening the text the index stored for it (redacted when it was
+   indexed, never the working copy) so the code sits beside what it reaches.
+   Whole stored files, not hunks; with the range ending at the working tree
+   or the index, that text may predate the edits that made a symbol changed. */
+function changedHunks(changed, live) {
+  const byFile = new Map();
+  for (const c of changed) {
+    const key = c.path || '(no file)';
+    if (!byFile.has(key)) byFile.set(key, []);
+    byFile.get(key).push(c);
+  }
+  const files = [...byFile].map(([path, syms]) => {
+    const body = h('div', { class: 'hunk-src' });
+    let loaded = false;
+    const box = h('details', { class: 'hunk-file', ontoggle: (e) => {
+      if (!e.target.open || loaded || path === '(no file)') return;
+      loaded = true;
+      body.append(sourcePanel(path, 0));
+    } },
+      h('summary', null, h('code', { text: path }), ` ${plural(syms.length, 'changed symbol')}`),
+      h('ul', { class: 'hunk-syms' }, ...syms.map((c) => h('li', null, h('code', { text: c.fqn || c.name }), h('span', { class: 'sub', text: ` ${c.why || ''}` })))),
+      body);
+    return box;
+  });
+  return h('section', { class: 'section diff-changed', role: 'region', 'aria-label': 'Changed files' },
+    h('h2', { text: 'What changed' }),
+    h('p', { class: 'sub', text: 'Each file opens its stored source, as the index holds it.' }),
+    ...(live ? [h('p', { class: 'sub', text: 'The range ends at uncommitted edits: the stored source may predate them, so it shows the file as last indexed, not the diff.' })] : []),
+    ...(files.length ? files : [h('p', { class: 'sub', text: 'No indexed symbol changed in this range.' })]));
+}
+
 function prImpactView({ base = '', head = '' } = {}) {
   // A commit range, read from the index: what it changed, what depends on
   // that, and which tests reach it. Nothing here is drawn without an answer.
@@ -1931,6 +2266,17 @@ function prImpactView({ base = '', head = '' } = {}) {
     if (b) location.hash = `#/impact?base=${encodeURIComponent(b)}&head=${encodeURIComponent(hd)}`;
   } }, baseInput, headInput, h('button', { type: 'submit', class: 'top-action-btn', text: 'Analyse range' }));
 
+  // The worktree switch: end the range at what is edited and not yet committed.
+  const live = end.toUpperCase() === 'WORKTREE';
+  // STAGED, like WORKTREE, ends the range past the last commit. The CI
+  // command cannot name either: the impact command reads git revisions, and
+  // a CI job only ever sees what was committed, so it ends at HEAD.
+  const uncommitted = live || end.toUpperCase() === 'STAGED';
+  const ciHead = uncommitted ? 'HEAD' : end;
+  const worktree = h('input', { type: 'checkbox', id: 'impact-worktree', checked: live || undefined, onchange: (e) => {
+    const b = baseInput.value.trim() || start;
+    location.hash = `#/impact?base=${encodeURIComponent(b)}&head=${e.target.checked ? 'WORKTREE' : 'HEAD'}`;
+  } });
   const answer = ask('changes', { base: start, head: end });
   const card = (value, label, sub, tone) => h('div', { class: 'metric-card' },
     h('div', { class: `card-val ${tone}`, text: value }),
@@ -1941,6 +2287,7 @@ function prImpactView({ base = '', head = '' } = {}) {
     h('h1', { class: 'page-title', text: 'PR Blast Radius & Diff Impact' }),
     h('p', { class: 'lede', text: `What ${start}..${end} changed, the code that depends on it, and the tests that reach it, read from the index.` }),
     form,
+    h('label', { class: 'sub impact-worktree' }, worktree, ' Include edits not yet committed (head=WORKTREE)'),
     pending(answer, 'the impact of this range', (a) => {
       if (a.failed) return emptyState(a);
       const items = a.items || [];
@@ -1953,10 +2300,14 @@ function prImpactView({ base = '', head = '' } = {}) {
           card(String(count('reached')) + more, 'Code within reach', 'Depends on a changed symbol', 'val-accent'),
           card(String(count('test')) + more, 'Tests that reach it', 'Run these before merging', 'val-good'),
           card(risk ? `${risk[1]}/100` : '—', 'Highest risk', 'The maximum over the changed symbols, never a total', risk && Number(risk[1]) >= 60 ? 'val-caution' : 'val-ink')),
-        answerBlock(a, { relationship: 'Role', why: 'Why it is listed' }),
+        h('div', { class: 'diff-split' },
+          changedHunks(items.filter((i) => i.kind === 'changed'), uncommitted),
+          h('div', { class: 'diff-reach' }, answerBlock(a, { relationship: 'Role', why: 'Why it is listed' }))),
         h('section', { class: 'section' }, h('h2', { text: 'Put this on the pull request' }),
-          h('p', { class: 'sub', text: 'The same analysis as a comment on the pull request, from CI.' }),
-          copyable(`graphlume --json impact --base ${start} --head ${end} > impact.json && graphlume report pr --impact impact.json`)));
+          h('p', { class: 'sub', text: uncommitted
+            ? 'The same analysis as a comment on the pull request, from CI. CI sees only what is committed, so the command ends at HEAD: commit the edits first.'
+            : 'The same analysis as a comment on the pull request, from CI.' }),
+          copyable(`graphlume --json impact --base ${start} --head ${ciHead} > impact.json && graphlume report pr --impact impact.json`)));
     }),
   ];
 }
@@ -2215,6 +2566,46 @@ function sbomPanel(a) {
       h('span', { class: 'name', text: c.name }), h('span', { text: c.version || '—' }), h('span', { class: 'where', text: c.purl || '' })]))),
     h('p', { class: 'sub', text: 'Write the whole document to a file:' }), copyable('graphlume sbom > sbom.cdx.json')),
     askNote(a));
+}
+
+/* Settings: the configuration in force for this project, each value with the
+   layer that decided it (user config, the repository's .graphlume.yml, or the
+   default), and what was held back from the repository's layer. Read-only. */
+async function fetchSettings() {
+  const res = await fetch(`${API}/config`, { headers: { Accept: 'application/json' } });
+  noteRevision(res);
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { /* keep the status */ }
+    const err = new Error((body && (typeof body.error === 'string' ? body.error : body.error && body.error.message)) || `The server answered ${res.status}.`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+const LAYER_WORDS = { user: 'Your user config', repo: 'This repository (.graphlume.yml)', default: 'Default' };
+function settingsView() {
+  // The config route is the hub's: `graphlume view` and `serve --http` have none.
+  if (!hub.on) {
+    return [h('h1', { class: 'page-title', text: 'Settings' }),
+      nothing('Settings are shown by the hub',
+        'This page is served without a hub, which is what reads the configuration. Run this in the project and open it there to see the values in force:',
+        copyable('graphlume ui'))];
+  }
+  return [
+    h('h1', { class: 'page-title', text: 'Settings' }),
+    h('p', { class: 'lede', text: 'The values in force for this project and where each one comes from. This page only reads them: change a value in your user config or in .graphlume.yml.' }),
+    pending(fetchSettings(), 'the settings', (a) => [
+      (a.warnings || []).length
+        ? h('section', { class: 'section', 'aria-label': 'Held back' },
+          h('h2', { text: 'Held back' }),
+          h('ul', { class: 'warns' }, a.warnings.map((w) => h('li', { class: 'sev-caution', text: w }))))
+        : null,
+      h('section', { class: 'section', 'aria-label': 'Effective values' },
+        h('h2', { text: 'Effective values' }),
+        simpleTable(['Setting', 'Value', 'Set by'], (a.values || []).map((v) => [h('code', { text: v.key }), v.value || '(empty)', LAYER_WORDS[v.layer] || v.layer]))),
+    ], () => render()),
+  ];
 }
 
 /* Policy & CI: the rules this repository declares for itself (policy: and
@@ -2603,7 +2994,7 @@ function proofBox(first) {
         e.target.disabled = true; e.target.textContent = 'Starting…';
         try {
           const out = await enrichStart(hub.current);
-          toast(out.already_running ? 'Compiler proof is already running; it runs again for the latest changes.' : 'Compiler proof started.');
+          toast(out.queued ? 'Compiler proof is queued; it starts when the running one finishes.' : out.already_running ? 'Compiler proof is already running; it runs again for the latest changes.' : 'Compiler proof started.');
           since = Date.now(); seen = false; misses = 0; follow();
         } catch (err) { e.target.disabled = false; e.target.textContent = 'Raise accuracy'; toast(err.message); }
       } }),
@@ -2956,39 +3347,61 @@ class DetachedError extends Error {
   }
 }
 
-/* The hub token guards the hub's writes (attach, detach, cleanup, enrich).
-   No route returns it: it arrives once, in the URL `graphlume ui` prints
-   (?hub_token=…), is kept in this origin's storage and taken out of the
-   address. A page opened without it reads everything and is told how to get
-   it when it tries to change something. */
-const HUB_TOKEN_KEY = 'graphlume.hub_token';
-function takeHubToken() {
+/* The hub token guards everything the hub answers with project data, and its
+   writes (attach, detach, cleanup, enrich). No route returns it, and the page
+   never holds it: the link `graphlume ui` prints (?hub_token=…) or the
+   one-time code `graphlume ui --open` opens is traded by the hub for an
+   HttpOnly session cookie that every same-origin request carries. Should an
+   address still show the token (a page restored from history), it is taken
+   out of the address here. */
+function dropHubTokenFromAddress() {
   const params = new URLSearchParams(location.search);
-  const fresh = params.get('hub_token');
-  if (fresh) {
-    try { localStorage.setItem(HUB_TOKEN_KEY, fresh); } catch { /* storage refused: the token lives for this page */ }
-    params.delete('hub_token');
-    const q = params.toString();
-    history.replaceState(history.state, '', location.pathname + (q ? `?${q}` : '') + location.hash);
-    return fresh;
-  }
-  try { return localStorage.getItem(HUB_TOKEN_KEY) || ''; } catch { return ''; }
+  if (!params.has('hub_token')) return;
+  params.delete('hub_token');
+  const q = params.toString();
+  history.replaceState(history.state, '', location.pathname + (q ? `?${q}` : '') + location.hash);
 }
+dropHubTokenFromAddress();
+try { localStorage.removeItem('graphlume.hub_token'); } catch { /* nothing kept */ }
 
-const hub = { on: false, token: takeHubToken(), authorised: false, enrich: false, projects: [], current: currentProject() };
+const hub = { on: false, authorised: false, enrich: false, version: '', canStop: false, projects: [], current: currentProject() };
 
-const hubHeaders = (extra = {}) => ({ Accept: 'application/json', ...(hub.token ? { 'X-GraphLume-Hub-Token': hub.token } : {}), ...extra });
+const hubHeaders = (extra = {}) => ({ Accept: 'application/json', ...extra });
 
 /* What a refused write says: a 403 is a missing or stale token, which only
    the link `graphlume ui` prints can mend. */
 function hubWriteError(res, body) {
-  if (res.status === 403) return new Error('This page cannot make changes: open the link `graphlume ui` printed (it carries the hub\u2019s key), then try again.');
+  if (res.status === 403 || res.status === 401) return new Error('This page cannot make changes: open the link `graphlume ui` printed (or run `graphlume ui --open`), then try again.');
   return new Error(body.error || `The hub answered ${res.status}.`);
 }
 
 /* An ID as one shell word, as the hub's ShellQuote does. */
 function shellQuote(s) {
   return /^[A-Za-z0-9_.,:\/@%+=-]+$/.test(s) ? s : `'${String(s).replace(/'/g, `'\\''`)}'`;
+}
+
+/* The hub process: its version, and Stop and Restart. A hub cannot start
+   itself again, so Restart stops it and gives the command that does. */
+function hubControls() {
+  const box = h('section', { class: 'section hub-controls' });
+  const say = (text, ...more) => box.replaceChildren(h('h2', { text: 'This hub' }), h('p', { class: 'sub', role: 'status', text }), ...more);
+  const stop = async (restart) => {
+    try {
+      const res = await fetch(`${HUB}/stop`, { method: 'POST', headers: hubHeaders() });
+      if (!res.ok) throw new Error(res.status === 403 ? 'the page has no hub token; open it from the URL graphlume ui printed' : `the hub answered ${res.status}`);
+      hub.canStop = false;
+      say(restart ? 'The hub is stopping. Run this in a terminal to start it again.' : 'The hub has stopped. Run graphlume ui to start it again.',
+        copyable('graphlume ui'));
+    } catch (err) {
+      toast(`Could not stop the hub: ${err.message}`);
+    }
+  };
+  box.append(h('h2', { text: 'This hub' }),
+    h('p', { class: 'sub', text: `Hub version ${hub.version || 'unknown'}. After upgrading the command-line tool, restart the hub so it runs the same version.` }),
+    h('div', { class: 'row-actions' },
+      h('button', { type: 'button', class: 'quiet-btn', id: 'hub-stop', text: 'Stop hub', onclick: () => stop(false) }),
+      h('button', { type: 'button', class: 'quiet-btn', id: 'hub-restart', text: 'Restart hub', onclick: () => stop(true) })));
+  return box;
 }
 
 function currentProject() {
@@ -3005,12 +3418,9 @@ async function hubInit() {
   if (!info.hub) return;
   hub.on = true;
   hub.authorised = !!info.authorised;
-  if (hub.token && !hub.authorised) {
-    // A token from an earlier hub on this address: it no longer works.
-    hub.token = '';
-    try { localStorage.removeItem(HUB_TOKEN_KEY); } catch { /* nothing kept */ }
-  }
   hub.enrich = !!info.enrich;
+  hub.version = info.version || '';
+  hub.canStop = !!info.can_stop;
   await hubLoad();
 }
 
@@ -3290,8 +3700,13 @@ function indexesView() {
         : h('span', { class: 'name', text: p.name })),
       h('td', null, h('code', { text: p.id })),
       h('td', null, h('span', { class: `hub-status s-${p.status.replace(/\s+/g, '-')}`, text: p.status })),
-      h('td', { text: p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—' }),
+      h('td', { text: (p.last_indexed_at ? new Date(p.last_indexed_at).toLocaleString() : '—') +
+        (p.head_matches === false ? ' (HEAD has moved)' : '') }),
       h('td', { text: (p.languages || []).join(', ') || '—' }),
+      h('td', { class: 'fresh', text: p.status !== 'indexed' ? '—' : [
+        p.head_matches === false ? 'HEAD moved' : null,
+        p.pending_updates ? 'updates pending' : null,
+        p.watcher_running ? 'watcher running' : 'no watcher'].filter(Boolean).join(' · ') }),
       clean.on && holds(p),
       h('td', null, h('span', { class: 'why', text: p.path || '—' })),
       h('td', null, h('div', { class: 'row-actions' }, button(p), cleanBtn(p))));
@@ -3304,7 +3719,7 @@ function indexesView() {
           for (const box of e.target.closest('table').querySelectorAll('tbody input[data-id]')) box.checked = e.target.checked;
           clean.plan = null; clean.result = null; renderPanel();
         } })),
-        [['Name', 'c-name'], ['ID', 'c-id'], ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang']].map(([t, c]) => h('th', { class: c, text: t })),
+        [['Name', 'c-name'], ['ID', 'c-id'], ['Status', 'c-status'], ['Last indexed', 'c-when'], ['Languages', 'c-lang'], ['Freshness', 'c-fresh']].map(([t, c]) => h('th', { class: c, text: t })),
         clean.on && h('th', { class: 'c-holds', text: 'Holds' }),
         h('th', { class: 'c-path', text: 'Path' }), h('th', { class: 'c-act' }))),
       h('tbody', null, rows.map(row))));
@@ -3326,6 +3741,7 @@ function indexesView() {
     hub.current && hub.on && !hub.projects.some((p) => p.id === hub.current && p.attached) && detachedCard({ project: hub.current, registered: hub.projects.some((p) => p.id === hub.current) }),
     panelBox,
     box,
+    hub.on && hub.authorised && hub.canStop && hubControls(),
   ];
 }
 
@@ -3346,8 +3762,24 @@ function parseHash() {
   return { head, tail: decodeURIComponent(rest.join('/')), params };
 }
 
+/* An address that names no page says so and offers real ones, rather than
+   quietly showing Home as if the link had worked. */
+function unknownRouteView() {
+  let at = location.hash;
+  try { at = decodeURIComponent(at); } catch (_) { /* keep it as typed */ }
+  const link = (href, text) => h('li', null, h('a', { href, text }));
+  return [nothing(`No page at ${at}`,
+    'This address does not match any page in the portal. It may be mistyped, or from a newer or older version.',
+    h('ul', { class: 'state-links' },
+      link('#/home', 'Home'), link('#/map', 'Visual Graph'), link('#/endpoints', 'HTTP Endpoints'),
+      link('#/tables', 'Database Tables'), link('#/doctor', 'Index Health')))];
+}
+
 function render() {
   const { head, tail, params } = parseHash();
+  // @rev belongs to the link, not to the page's own question.
+  const linkedRev = params['@rev'];
+  delete params['@rev'];
   let nodes;
   let section = head;
   let title = head;
@@ -3355,6 +3787,7 @@ function render() {
   if (render.last !== `${head}/${tail}`) asked.clear();
   // A toast belongs to the page that raised it.
   if (render.last !== `${head}/${tail}`) { clearTimeout(toast.timer); $('#toast').classList.remove('on'); }
+  if (!(head === 's' && tail) && symbolRun) symbolRun.abort();
   if (head === 's' && tail) { nodes = symbolView({ name: tail, ...params }); section = ''; title = tail; }
   else if (head === 'f' && tail) { nodes = fileView({ ...params, path: tail }); section = ''; title = tail; }
   else if (head === 'r' && tail) { nodes = routeView({ ...params, signature: tail }); section = ''; title = tail; }
@@ -3378,9 +3811,11 @@ function render() {
   else if (head === 'agents') { nodes = agentsView(); section = 'agents'; title = 'Agents & Setup'; }
   else if (head === 'indexes') { nodes = indexesView(); section = 'indexes'; title = 'Indexes'; }
   else if (head === 'policy') { nodes = policyView(params); section = 'policy'; title = 'Policy & CI'; }
+  else if (head === 'settings') { nodes = settingsView(); section = 'settings'; title = 'Settings'; }
   else if (head === 'estate') { nodes = estateView(params); section = 'estate'; title = 'Estate'; }
   else if (head === 'deps') { nodes = depsView(params); section = 'deps'; title = 'Dependencies'; }
-  else { nodes = homeView(); section = 'home'; title = 'Home'; }
+  else if (head === 'home' || ['s', 'f', 'r', 't', 'search'].includes(head)) { nodes = homeView(); section = 'home'; title = 'Home'; }
+  else { nodes = unknownRouteView(); section = ''; title = 'No page'; }
 
   document.body.classList.toggle('is-map', head === 'map');
   document.body.classList.toggle('is-prose', head === 'agents');
@@ -3399,6 +3834,7 @@ function render() {
   // A tab change keeps the reader where they are; a new page starts at the top.
   if (render.last !== `${head}/${tail}`) { window.scrollTo(0, 0); main.focus({ preventScroll: true }); }
   render.last = `${head}/${tail}`;
+  if (linkedRev != null) revisionNote(main, linkedRev);
 }
 
 // ---------------------------------------------------------------- start
@@ -3447,16 +3883,26 @@ const COMMANDS = [
   ['Map: call flow lanes', '#/map?v=flow'], ['Map: communities', '#/map?v=communities'],
   ['Path between two symbols', '#/path'], ['Explore routes and tables', '#/explore'], ['Estate: repositories read together', '#/estate'], ['Blast radius of a change (PR impact)', '#/impact'],
   ['Plan a change', '#/change'], ['HTTP endpoints', '#/endpoints'], ['Database tables', '#/tables'], ['Events and topics', '#/events'], ['Dependencies, advisories and licences', '#/deps'],
-  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
+  ['Blind spots', '#/blindspots'], ['Policy and CI checks', '#/policy'], ['Settings: effective configuration', '#/settings'], ['Index health (doctor)', '#/doctor'], ['Health: hotspots and churn', '#/health'],
   ['Tool activity feed', '#/feed'], ['SQL query', '#/sql'], ['Connect an agent', '#/agents'], ['Home', '#/home'],
 ];
 const jump = { items: [], at: -1, seq: 0 };
+let jumpIds = 0;
 function jumpRow(kind, text, where, href) {
-  return h('a', { class: 'jump-item', role: 'option', href, 'aria-selected': 'false' },
+  return h('a', { class: 'jump-item', role: 'option', id: `jump-opt-${++jumpIds}`, href, 'aria-selected': 'false' },
     h('span', { class: 'k', text: kind }), h('span', { class: 't', text }), h('span', { class: 'w', text: where || '' }));
 }
-function closeJump() { $('#jump').classList.remove('on'); $('#q').setAttribute('aria-expanded', 'false'); jump.at = -1; }
-function markJump() { jump.items.forEach((el, i) => el.setAttribute('aria-selected', String(i === jump.at))); if (jump.items[jump.at]) jump.items[jump.at].scrollIntoView({ block: 'nearest' }); }
+// A labelled group: the listbox holds only groups, each named by its heading.
+function jumpGroup(label, ...rows) {
+  const id = `jump-grp-${++jumpIds}`;
+  return h('div', { role: 'group', 'aria-labelledby': id }, h('p', { class: 'jump-group', id, text: label }), ...rows);
+}
+function closeJump() { $('#jump').classList.remove('on'); $('#q').setAttribute('aria-expanded', 'false'); $('#q').removeAttribute('aria-activedescendant'); jump.at = -1; }
+function markJump() {
+  jump.items.forEach((el, i) => el.setAttribute('aria-selected', String(i === jump.at)));
+  const cur = jump.items[jump.at];
+  if (cur) { $('#q').setAttribute('aria-activedescendant', cur.id); cur.scrollIntoView({ block: 'nearest' }); } else $('#q').removeAttribute('aria-activedescendant');
+}
 async function fillJump() {
   const q = $('#q').value.trim(); const seq = ++jump.seq; const box = $('#jump');
   const lower = q.toLowerCase();
@@ -3467,20 +3913,19 @@ async function fillJump() {
     if (seq !== jump.seq) return;
     const d = defs.status === 'fulfilled' ? (defs.value.items || []) : [];
     const t = hits.status === 'fulfilled' ? (hits.value.items || []) : [];
-    if (d.length > 8) groups.push(h('p', { class: 'jump-note', text: `“${q}” names ${d.length} definitions. A tool asked for it by name alone refuses to guess; open the one you mean.` }));
-    if (d.length) groups.push(h('p', { class: 'jump-group', text: 'Defined as' }), ...d.slice(0, 12).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || q, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || q, i.path, { line: i.line ? String(i.line) : '' }))));
+    if (d.length) groups.push(jumpGroup('Defined as', d.length > 8 && h('p', { class: 'jump-note', text: `“${q}” names ${d.length} definitions. A tool asked for it by name alone refuses to guess; open the one you mean.` }), ...d.slice(0, 12).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || q, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || q, i.path, { line: i.line ? String(i.line) : '' })))));
     if (!d.length) {
       const vs = await variantDefinitions(q);
       if (seq !== jump.seq) return;
-      vs.forEach((v) => groups.push(h('p', { class: 'jump-group', text: `Defined as ${v.name} (capitalised differently)` }),
-        ...v.items.slice(0, 4).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || v.name, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || v.name, i.path, { line: i.line ? String(i.line) : '' })))));
+      vs.forEach((v) => groups.push(jumpGroup(`Defined as ${v.name} (capitalised differently)`,
+        ...v.items.slice(0, 4).map((i) => jumpRow(kindWord(i.kind) || 'symbol', i.name || v.name, i.path ? `${i.path}:${i.line || ''}` : '', hrefFor(i, i.path) || symbolHref(i.name || v.name, i.path, { line: i.line ? String(i.line) : '' }))))));
     }
-    if (t.length) groups.push(h('p', { class: 'jump-group', text: 'Mentioned in' }), ...t.map((i) => jumpRow('file', i.path || i.name, i.why || '', fileHref(i.path || i.name))));
-    groups.push(jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`));
+    if (t.length) groups.push(jumpGroup('Mentioned in', ...t.map((i) => jumpRow('file', i.path || i.name, i.why || '', fileHref(i.path || i.name)))));
+    groups.push(jumpGroup('Search', jumpRow('search', `All results for “${q}”`, 'Enter', `#/search?q=${encodeURIComponent(q)}`)));
   }
-  if (cmds.length) groups.push(h('p', { class: 'jump-group', text: 'Go to' }), ...cmds);
+  if (cmds.length) groups.push(jumpGroup('Go to', ...cmds));
   box.replaceChildren(...groups);
-  jump.items = [...box.querySelectorAll('.jump-item')]; jump.at = -1;
+  jump.items = [...box.querySelectorAll('.jump-item')]; jump.at = -1; $('#q').removeAttribute('aria-activedescendant');
   box.classList.toggle('on', groups.length > 0); $('#q').setAttribute('aria-expanded', String(groups.length > 0));
 }
 let jumpTimer = 0;
@@ -3509,12 +3954,39 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '?' && !typing) { e.preventDefault(); showKeys(); }
   if (e.key === 'Escape' && typing) { closeJump(); document.activeElement.blur(); }
 });
+$('#permalink').addEventListener('click', async () => {
+  const link = location.href.split('#')[0] + permalinkFor(location.hash || '#/home', indexState.rev);
+  try { await navigator.clipboard.writeText(link); toast('Copied a link to this revision'); }
+  catch { toast('Copy failed. Copy the address bar instead.'); }
+});
 if (!/Mac|iPhone|iPad/.test(navigator.platform)) $('#q-key').textContent = 'Ctrl K';
 
 // ---------------------------------------------------------------- index state
 /* The chip says which index revision answered, and whether HEAD has moved
    since it was built. It asks overview, like any other figure on the page. */
 const indexState = { rev: null };
+window.indexRevision = () => indexState.rev; // the permalink-stale spec reads it
+
+/* A permalink names the index revision that answered it, as @rev after the
+   page's own query. Opening one after the index moved says so (revisionNote),
+   because the answers on the page are from the revision now, not the one the
+   link was copied from. */
+function permalinkFor(hash, rev) {
+  const [base, query = ''] = String(hash).split('?');
+  const p = new URLSearchParams(query);
+  p.delete('@rev');
+  if (rev != null && rev !== '') p.set('@rev', String(rev));
+  const qs = p.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+window.permalinkFor = permalinkFor;
+async function revisionNote(main, linked) {
+  let current = indexState.rev;
+  if (current == null) { try { current = (await refreshIndexState()).rev; } catch (_) { return; } }
+  if (current == null || String(current) === String(linked)) return;
+  if (location.hash.indexOf('@rev') < 0 && location.hash.indexOf('%40rev') < 0) return; // moved on
+  main.prepend(h('p', { class: 'sub', id: 'rev-note', role: 'status', text: `Answer from revision ${linked}; current is ${current}.` }));
+}
 function refreshIndexState() {
   // Resolves with what the index said, so the console can report it; never
   // fills in a revision or status the index did not give. The first reading
@@ -3537,6 +4009,56 @@ function refreshIndexState() {
     return { rev: a.index_revision, status, sha };
   }).catch((e) => { const chip = $('#index-state'); chip.textContent = 'index unreachable'; chip.className = 'index-chip down'; throw e; });
 }
+
+/* The freshness poll asks the revision route, a few stats on the server that
+   open no index and build no runtime, so a tab left open (or eight of them)
+   costs the hub nothing. The overview question runs only when the revision
+   moved, or when the route cannot answer, which is how a down hub shows. */
+let polledRevision = null;
+async function pollFreshness() {
+  if (document.hidden) return;
+  // Without a hub there is no revision route: the overview is the poll.
+  if (!hub.on) { refreshIndexState().catch(() => {}); return; }
+  try {
+    const res = await fetch(`${API}/revision`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (!res.ok) throw new Error(`revision answered ${res.status}`);
+    const body = await res.json();
+    const moved = polledRevision != null && body.revision !== polledRevision;
+    polledRevision = body.revision;
+    if (moved) { kept.clear(); staleBanner(); }
+    if (!moved && indexState.rev != null) return;
+  } catch { /* fall through: overview reports what is wrong */ }
+  refreshIndexState().catch(() => {});
+}
+window.pollFreshness = pollFreshness; // the many-tabs spec drives the poll directly
+
+/* The events stream tells the page the moment the revision moves; the 60 s poll
+   stays as the fallback. A dropped stream (a proxy, sleep and wake, a hub
+   restart) is reopened with backoff, 1 s doubling to 30 s, and every
+   reconnect asks the revision route once, so a change missed while it was
+   down still shows. The backoff resets after an event arrives. The stream is
+   a hub route: `graphlume view` and `serve --http` have none, so there the
+   60 s poll is all there is. */
+let eventSource = null;
+let eventDelay = 1000;
+let eventTimer = null;
+function connectEvents() {
+  if (typeof EventSource === 'undefined' || !hub.on) return;
+  clearTimeout(eventTimer);
+  if (eventSource) eventSource.close();
+  const es = new EventSource(`${API}/events`);
+  eventSource = es;
+  es.addEventListener('revision', () => { eventDelay = 1000; pollFreshness(); });
+  es.onerror = () => {
+    es.close();
+    if (eventSource !== es) return;
+    eventSource = null;
+    eventTimer = setTimeout(() => { pollFreshness(); connectEvents(); }, eventDelay);
+    eventDelay = Math.min(eventDelay * 2, 30000);
+  };
+}
+window.connectEvents = connectEvents; // the live-reconnect spec reopens the stream directly
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollFreshness(); if (!eventSource) connectEvents(); } });
 
 /* The compiler-proof pill: whether the compiler indexers that turn "very
    likely" into "proven" have run, are running or failed (upkeep). Hidden when
@@ -3912,4 +4434,4 @@ hubInit().catch(() => {})
       .then((info) => { if (info.project) $('#project').textContent = info.project; });
   })
   .catch(() => {})
-  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); refreshProof(); setInterval(() => { if (!document.hidden) refreshIndexState().catch(() => {}); }, 60000); });
+  .finally(() => { addEventListener('hashchange', render); render(); refreshIndexState().catch(() => {}); refreshProof(); connectEvents(); setInterval(pollFreshness, 60000); });

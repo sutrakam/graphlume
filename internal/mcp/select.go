@@ -51,6 +51,10 @@ type pageArg struct {
 	Limit  int    `json:"limit,omitempty" jsonschema:"Most rows to return. Default 50, maximum 200."`
 	Offset int    `json:"offset,omitempty" jsonschema:"Rows to skip. The answer names the next offset when more rows exist."`
 	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
+	// CountOnly is the count mode: the answer says how many rows exist and
+	// carries none. A limit of 0 cannot mean this, because 0 is what an
+	// omitted limit decodes to.
+	CountOnly bool `json:"count_only,omitempty" jsonschema:"Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it."`
 }
 
 // page validates the wire values and turns them into a Page with no total yet.
@@ -70,7 +74,8 @@ func (s *Server) page(a pageArg, noun string) (*Page, error) {
 		limit = s.limits.MaxItems
 	}
 	limit = min(limit, s.maxPage())
-	p := &Page{Offset: a.Offset, Limit: limit, noun: noun, max: s.maxPage(), takesCursor: true}
+	p := &Page{Offset: a.Offset, Limit: limit, noun: noun, max: s.maxPage(), takesCursor: true, countOnly: a.CountOnly,
+		scope: s.deps.PathScope}
 	if a.Cursor != "" {
 		if a.Offset > 0 {
 			return nil, invalidCursor("pass cursor or offset, not both (got offset=%d)", a.Offset)
@@ -94,6 +99,8 @@ type symbolQuery struct {
 	// Within narrows a relationship answer to call sites under a path (see
 	// registry.EdgeFilter.Within). Not used to choose the symbol.
 	Within string
+	// ExcludeTests drops call sites in test files (capability.IsTestPath).
+	ExcludeTests bool
 	// Tool and the three parameter names are what the disambiguation answer
 	// prints, so the example it gives can be pasted back unchanged.
 	Tool      string
@@ -104,6 +111,11 @@ type symbolQuery struct {
 	Name string
 	Path string
 	Line int
+
+	// ByID selects a row by its symbol id, for a tool that takes a list of
+	// symbols (context seeds) and has no path or line to narrow with. The
+	// candidate rows then print the id to send back as Param.
+	ByID bool
 
 	// Prefer lists the kinds the tool is about. When several candidates remain
 	// and only some are of these kinds, the others are set aside. PreferWord
@@ -128,6 +140,13 @@ type symbolQuery struct {
 	// Rest is the caller's other arguments, as they should appear after the
 	// selector in the example call.
 	Rest string
+
+	// Write marks a query that selects a definition to change. A server
+	// narrowed to paths (Deps.PathScope) then sees only the definitions in
+	// those paths: one outside them answers as a name the index does not
+	// hold, before anything is read or written, and is never listed among
+	// candidates.
+	Write bool
 
 	// narrowed is set by selectSymbol: the selectors that were applied and
 	// still left several definitions.
@@ -233,6 +252,26 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 		}
 		qualified = total > 0
 	}
+	// scoped narrows a candidate list to the paths a write may touch.
+	scoped := func(list []registry.SymbolCandidate) []registry.SymbolCandidate { return list }
+	if q.Write && len(s.deps.PathScope) > 0 {
+		scope := s.deps.PathScope
+		scoped = func(list []registry.SymbolCandidate) []registry.SymbolCandidate {
+			return keepIn(scope, list, func(c registry.SymbolCandidate) string { return c.FilePath })
+		}
+		kept := scoped(all)
+		if total <= len(all) {
+			total = len(kept)
+		} else {
+			// Rows past the read ones may be in scope; a path selector
+			// reaches them through the store below.
+			total -= len(all) - len(kept)
+		}
+		all = kept
+		if len(all) == 0 && (wantPath == "" || qualified) {
+			total = 0
+		}
+	}
 	if total == 0 {
 		sc, r, _ := s.missingSymbol(ctx, req, runID, status, name)
 		return selection{}, sc, r
@@ -258,7 +297,7 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 				sc, r, _ := failFrom(ierr, "symbol lookup failed: %v", ierr)
 				return selection{}, sc, r
 			}
-			cands = in
+			cands = scoped(in)
 		}
 		cands = matchPath(cands, wantPath)
 		if len(cands) == 0 {
@@ -308,6 +347,10 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 	}
 	if len(how) == 0 {
 		how = []string{"because it is the only one"}
+	}
+	if len(scoped(cands)) == 0 {
+		sc, r, _ := s.missingSymbol(ctx, req, runID, status, name)
+		return selection{}, sc, r
 	}
 	return selection{
 		RunID: runID, Status: status, Target: cands[0],
@@ -417,6 +460,9 @@ func describeCandidate(c registry.SymbolCandidate) string {
 // selectorArgs renders the arguments that select c, in the form the CLI and an
 // MCP call both accept.
 func selectorArgs(q symbolQuery, c registry.SymbolCandidate) string {
+	if q.ByID {
+		return fmt.Sprintf("%s=%d", q.Param, c.ID)
+	}
 	return fmt.Sprintf("%s=%s %s=%d", q.PathParam, quoteArg(c.FilePath), q.LineParam, c.StartLine)
 }
 
@@ -562,6 +608,11 @@ func (s *Server) disambiguate(ctx context.Context, req *sdk.CallToolRequest, run
 			leadAmbiguous, name, matched, q.Tool, q.PathParam, q.LineParam)
 	}
 
+	if q.ByID {
+		summary = fmt.Sprintf("%s — %q names %d definitions and %s answered for none of them. "+
+			"Pass the id of one row below as a %s entry.",
+			leadAmbiguous, name, max(total, len(cands)), q.Tool, q.Param)
+	}
 	resp := &Response{
 		IndexRevision: runID,
 		IndexStatus:   status,
@@ -584,6 +635,18 @@ func (s *Server) disambiguate(ctx context.Context, req *sdk.CallToolRequest, run
 		})
 	}
 
+	if q.ByID {
+		if len(shown) > 0 {
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"Each row is one definition. Repeat the call with that row's id in %s, for example: %s %s",
+				q.Param, q.Tool, selectorArgs(q, shown[0])))
+		}
+		if len(shown) < max(total, len(cands)) {
+			resp.Notes = append(resp.Notes, fmt.Sprintf("%d definition(s) are listed of %d that match.", len(shown), max(total, len(cands))))
+		}
+		sc, r, _ := s.reply(ctx, req, resp)
+		return sc, r
+	}
 	if len(shown) > 0 {
 		example := fmt.Sprintf("%s %s=%s %s%s", q.Tool, q.Param, quoteArg(name), selectorArgs(q, shown[0]), q.Rest)
 		resp.Notes = append(resp.Notes,

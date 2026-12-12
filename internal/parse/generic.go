@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -177,6 +178,10 @@ type genericParser struct {
 	altOnce     sync.Once
 	alt         atomic.Pointer[genericParser]
 	isAlternate bool
+
+	// warmOnce runs the grammar's one-time table build off the clock; see
+	// warm.
+	warmOnce sync.Once
 }
 
 // ParserOption configures a parser.
@@ -260,10 +265,25 @@ func NewRegistry(opts ...ParserOption) Registry {
 }
 
 func (r *registry) ForFile(path string) Parser {
-	return r.ForLanguage(langdetect.FromName(path))
+	return r.plainFor(langdetect.FromName(path))
 }
 
+// ForLanguage is the parser the indexing pipeline asks for. Languages whose
+// files can be view templates come back wrapped so a template's expressions are
+// read too (templateparser.go); ForFile hands back the bare parser, which the
+// callers that need its tree rely on.
 func (r *registry) ForLanguage(language string) Parser {
+	p := r.plainFor(language)
+	if p != nil && embeddingLanguages[language] {
+		p = &embeddedParser{Parser: p, registry: r}
+	}
+	if p != nil && templateLanguages[language] {
+		return &templateParser{Parser: p}
+	}
+	return p
+}
+
+func (r *registry) plainFor(language string) Parser {
 	if language == "" {
 		return nil
 	}
@@ -299,7 +319,7 @@ func (r *registry) ForLanguage(language string) Parser {
 // isSFC reports whether a language is a single-file-component envelope whose
 // declarations live in an embedded script block.
 func isSFC(language string) bool {
-	return language == "vue" || language == "svelte"
+	return language == "vue" || language == "svelte" || language == "astro"
 }
 
 func (r *registry) Languages() []string {
@@ -459,6 +479,44 @@ func deeper(root *ts.Node, limit int) bool {
 	return false
 }
 
+// warm runs one unbounded parse of empty source, once per parser, before any
+// parse that is on a clock.
+//
+// The first parse in a grammar builds the parser's tables. For Kotlin that is
+// about 0.4 s in a normal build and 2.6 s under the race detector, where the
+// parse of a 100-byte file takes a millisecond. Charged to whichever file came
+// first, it ran that file into its wall-clock allowance on a loaded machine:
+// the parse stopped at byte 0 and the file was indexed with no symbols (seen
+// as two Kotlin files with none of their classes, under a loaded race run).
+// The cost does not depend on any file, so it is paid here, outside every
+// allowance; a second worker that wants the same grammar waits for it rather
+// than racing the clock with it.
+func (p *genericParser) warm() {
+	p.warmOnce.Do(func() {
+		if p.lang == nil {
+			return
+		}
+		ps := p.getParser()
+		if ps == nil {
+			return
+		}
+		defer func() {
+			// A grammar that cannot parse even nothing loses only the warm-up:
+			// the parse that follows meets the same fault behind its own barrier.
+			if r := recover(); r != nil {
+				RecoveredPanics.Add(1)
+			}
+		}()
+		ps.SetCancellationFlag(nil)
+		ps.SetTimeoutMicros(0)
+		tree, err := ps.Parse(nil)
+		tree.Release() // nil-safe
+		if err == nil {
+			p.putParser(ps, 0)
+		}
+	})
+}
+
 // getParser takes a pooled Parser or builds one.
 func (p *genericParser) getParser() *ts.Parser {
 	select {
@@ -553,7 +611,23 @@ func (p *genericParser) Parse(ctx context.Context, path string, src []byte) (*Re
 }
 
 // parseFile is the pure-Go runtime's reading of one file, with no fallback.
+// A Python file with a run of 256 comment lines or more is read with the run
+// blanked (see blankCommentRuns); if that reading fails, the file is read
+// again as it is.
 func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) (*Result, error) {
+	if p.entry.Name == "python" && len(src) > 0 && !notebook.Is(path) {
+		if blanked, ok := blankCommentRuns(src); ok {
+			res, err := p.parseFileAsIs(ctx, path, blanked)
+			if err != nil || res == nil || res.Status == StatusFailed {
+				return p.parseFileAsIs(ctx, path, src)
+			}
+			return res, nil
+		}
+	}
+	return p.parseFileAsIs(ctx, path, src)
+}
+
+func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []byte) (*Result, error) {
 	res := &Result{Language: p.entry.Name, Status: StatusOK}
 
 	if len(src) == 0 {
@@ -577,6 +651,9 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 		skip(res, model.ParseReasonTooLarge, tooLargeDetail(int64(len(src)), int64(limit)))
 		return res, nil
 	}
+	// A byte order mark is not text of any language: blank it in place (same
+	// length, so offsets hold) before any grammar reads it.
+	src = langdetect.BlankBOM(src)
 	src = normalizeLoneCR(src)
 	if norm := sourceNormalizers[p.entry.Name]; norm != nil {
 		// A same-length rewrite of text the grammar cannot read, made before
@@ -627,6 +704,21 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			res.Err = err
 			tree.Release()
 			return nil, nil, stop, nil, nil, true, nil //nolint:nilerr // deliberate: recorded on the result, see above
+		}
+		if stop.heapCeilingStopped() {
+			// The process-heap ceiling stopped the parse. What was read is a
+			// prefix cut where the process happened to be, so nothing is
+			// extracted from it; the file stays searchable by its text. The
+			// ceiling measures the whole process heap, so the stop depends on
+			// the run, not the bytes: it is out of budget (never cached, tried
+			// again next run), not a text-only file.
+			res.Status = StatusPartial
+			res.Reason = model.ParseReasonBudgetExceeded
+			res.Err = errors.New(model.FormatParseError(res.Reason, fmt.Sprintf(
+				"the parse hit the process heap ceiling (%s MiB, %s) at byte %d of %d (%s); text is indexed for search, no symbols are extracted",
+				os.Getenv(heapCeilingEnv), heapCeilingEnv, stop.parsedBytes, len(src), model.ParseNoteRunDependent)))
+			tree.Release()
+			return nil, nil, stop, nil, nil, true, nil
 		}
 		if deeper(tree.RootNode(), maxQueryDepth) {
 			// The definition query is quadratic in nesting depth, and has no
@@ -746,9 +838,12 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	// it, and running after the drop is how the first receiver extraction
 	// silently extracted nothing at all. See shape.go.
 	var shapes *shapeFacts
+	// The generic parameters the file declares, read before the tree is
+	// dropped: an argument named like one is a type variable (typeargs.go).
+	typeParams := typeParameterNames(tree.RootNode(), by.lang, src, by.entry.Name)
 	if py == nil {
 		shapes = by.analyzeShapes(tree, src, tags)
-		by.applyStatedTypes(tree, src, tags, shapes)
+		by.applyStatedTypes(ctx, tree, src, tags, shapes)
 		// The names an import binds are written with the path the statement wrote,
 		// so a language that rewrites its paths (langreg.go) rewrites these too.
 		// No language that has bindings and a rewrite had both before Solidity.
@@ -770,11 +865,22 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	// the same reason. See returns.go.
 	returnTypes := by.definitionReturnTypes(tree, src, tags)
 	defFlags := by.definitionFlags(tree, src, origSrc, tags)
+	// A Python test's parameters are uses of the fixtures of their names.
+	pytest := by.pytestFacts(tree, src)
+	if pytest != nil {
+		if defFlags == nil {
+			defFlags = make(map[uint32]int, len(pytest.defs))
+		}
+		for at, f := range pytest.defs {
+			defFlags[at] |= f
+		}
+	}
 	callBlocks := by.rubyCallBlocks(tree, tags)
 
 	// Constructor delegation (`this(...)`, `super(...)`, `: base(...)`) has no
 	// name to tag and is built from the tree. See delegation.go.
 	delegations := by.constructorDelegations(tree, src)
+	delegations = append(delegations, by.fieldWrites(tree, src)...)
 
 	// Each clause head's arity, for the languages that write a function as
 	// several clauses. See clausemerge.go.
@@ -824,6 +930,9 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	// see the reference case below.
 	var objectDropped map[pySite]bool
 
+	// docLines is src split by line, built when the first definition needs it.
+	var docLines [][]byte
+
 	// Groovy's grammar reads a method written with modifiers and no return type
 	// (`private helper(x) { x }`) and a constructor as a CALL, and the definition
 	// query takes the same identifier as the method's name. A method does not call
@@ -868,6 +977,10 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			sym := p.toSymbol(tag)
 			if hasSignature(sym.Kind) {
 				sym.Signature = declarationSignature(src, int(tag.NameRange.StartByte))
+				if docLines == nil {
+					docLines = bytes.Split(src, []byte("\n"))
+				}
+				sym.Doc = leadingDoc(p.entry.Name, docLines, sym.Range.Start.Line, int(tag.NameRange.StartPoint.Row)+1)
 			}
 			// Keyed by the line of the NAME, not of the range: an annotation or an
 			// attribute above the declaration starts the range a line or more earlier
@@ -877,6 +990,11 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			f := defFlags[tag.NameRange.StartByte]
 			sym.Private, sym.Trait = f&model.SymbolFlagPrivate != 0, f&model.SymbolFlagTrait != 0
 			sym.Singleton, sym.Conditional, sym.RefImpl = f&model.SymbolFlagSingleton != 0, f&model.SymbolFlagConditional != 0, f&model.SymbolFlagRefImpl != 0
+			sym.Fixture = f&model.SymbolFlagFixture != 0
+			if docLines == nil {
+				docLines = bytes.Split(src, []byte("\n"))
+			}
+			sym.Deprecated = isDeprecated(p.entry.Name, docLines, sym.Range.Start.Line, int(tag.NameRange.StartPoint.Row)+1)
 			if py != nil {
 				// A nested definition is qualified by what encloses it, so that
 				// two classes' `save` are two names. Module-level definitions
@@ -894,8 +1012,13 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 			if fixed && fix.owner != "" {
 				sym.FQN = model.DefaultFQN(path, fix.owner+"."+sym.Name)
 			}
+			bodyEnd := int(tag.Range.EndByte)
 			if fixed && !hosted[i] && fix.endLine > 0 {
 				sym.Range.End = model.Position{Line: fix.endLine, Col: fix.endCol}
+				bodyEnd = offsetOf(src, sym.Range.End)
+			}
+			if hasSignature(sym.Kind) {
+				definitionHashes(src, &sym, int(tag.Range.StartByte), int(tag.NameRange.StartByte), bodyEnd)
 			}
 			if tag.Kind == macroDefinitionTag {
 				// A macro_rules! is a function by kind and a macro by name:
@@ -977,6 +1100,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 						continue
 					default:
 						r.Receiver, r.ReceiverKind = shape.receiver, shape.kind
+						r.TypeArgs = shape.typeArgs
 						if shape.indirect {
 							r.Kind += IndirectCallSuffix
 						}
@@ -995,6 +1119,10 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 				r.ArgCount = argCounts[site]
 				r.Block = callBlocks[tag.NameRange.StartByte]
 			}
+			if isSupertypeRef(tag.Kind) && typeArgLanguages[p.entry.Name] {
+				// `implements Repo<Order>`: the arguments follow the name.
+				r.TypeArgs = typeArgumentsAfter(src, int(tag.NameRange.StartByte)+len(tag.Name))
+			}
 			if t, ok := implementers[tag.NameRange.StartByte]; ok && isSupertypeRef(tag.Kind) {
 				r.Receiver, r.ReceiverKind = t, model.ReceiverImplementer
 			} else if isSupertypeRef(tag.Kind) {
@@ -1002,12 +1130,22 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 				// supertypeQualifier.
 				r.Receiver = supertypeQualifier(p.entry.Name, src, tag.NameRange.StartByte)
 			}
+			r.TypeArgs = maskTypeParameters(r.TypeArgs, typeParams)
 			res.References = append(res.References, r)
 		}
 	}
 
 	res.References = append(res.References, delegations...)
+	if pytest != nil {
+		res.References = append(res.References, pytest.refs...)
+	}
 	res.Symbols = mergeClauses(dedupeSymbols(res.Symbols), clauseKeys)
+	if len(res.Symbols) > 0 {
+		if docLines == nil {
+			docLines = bytes.Split(src, []byte("\n"))
+		}
+		attachRationale(p.entry.Name, docLines, res.Symbols)
+	}
 	if len(shapeCands) > 0 {
 		res.Symbols, res.RecoveredByShape = addRecovered(res.Symbols, shapeCands, src)
 		if res.RecoveredByShape > 0 && res.Err != nil {
@@ -1020,6 +1158,13 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	// a file of constants, a package comment or a migration; recording it as
 	// partial would make a healthy repository degraded and leave
 	// the word meaning two unrelated things.
+	if cerr := ctx.Err(); cerr != nil {
+		// The stated-type scan stops when ctx is done and keeps what it had
+		// read, so a result finished after a cancellation or a deadline may
+		// lack facts with nothing on it to say so. It is the caller's
+		// cancellation, as it is everywhere above, not a reading of the file.
+		return nil, cerr
+	}
 	return res, nil
 }
 
@@ -1071,7 +1216,9 @@ func (c parserConfig) wallClockCeiling() time.Duration {
 // size-scaled allowance (see budgetBase), never more than the ceiling. A
 // ceiling the caller set below the default is the allowance, which is what a
 // test wants of a one-millisecond one; one set above it is honoured as
-// written, since an operator who raised it meant every file to have it.
+// written, since an operator who raised it meant every file to have it. Under
+// the race detector the size-scaled allowance is stretched by probeScale, as
+// the first-parse one is, still never past the ceiling.
 func (c parserConfig) budget(language string, srcLen int) time.Duration {
 	ceiling := c.wallClockCeiling()
 	if ceiling != DefaultParseCeiling {
@@ -1081,7 +1228,7 @@ func (c parserConfig) budget(language string, srcLen int) time.Duration {
 	if slow, ok := slowGrammarBudgets[language]; ok {
 		base, perKiB = slow.base, slow.perKiB
 	}
-	return min(ceiling, base+time.Duration(srcLen>>10)*perKiB)
+	return min(ceiling, (base+time.Duration(srcLen>>10)*perKiB)*probeScale)
 }
 
 // budgetMicros is budget in the unit the parser takes it in, never zero.
@@ -1336,7 +1483,19 @@ var parseOnceCalls atomic.Uint64
 // parseOnceWithin is parseOnce with the wall-clock allowance given in
 // microseconds (never zero, which the parser reads as no limit).
 func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros uint64) (tree *ts.Tree, stop stopInfo, err error) {
+	return p.parseOnceFrom(ctx, src, micros, nil, true)
+}
+
+// parseOnceFrom is parseOnceWithin, reparsing incrementally from old when old
+// is not nil. old must already carry the edit that turns its source into src
+// (Tree.Edit); the caller keeps ownership of it and releases it once.
+//
+// bounded false parses with no cancellation flag and no clock. Only for a
+// source a bounded parse has already read to the end, or an incremental
+// reparse from such a tree; see opentrees.go for why the controls are left off.
+func (p *genericParser) parseOnceFrom(ctx context.Context, src []byte, micros uint64, old *ts.Tree, bounded bool) (tree *ts.Tree, stop stopInfo, err error) {
 	parseOnceCalls.Add(1)
+	p.warm()
 	ps := p.getParser()
 	if ps == nil {
 		return nil, stop, fmt.Errorf("parser unavailable for %q", p.entry.Name)
@@ -1350,8 +1509,13 @@ func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros 
 	// return, and it must not be able to cancel whatever parse the parser is
 	// handed next.
 	var cancelFlag uint32
-	ps.SetCancellationFlag(&cancelFlag)
-	ps.SetTimeoutMicros(micros)
+	if bounded {
+		ps.SetCancellationFlag(&cancelFlag)
+		ps.SetTimeoutMicros(micros)
+	} else {
+		ps.SetCancellationFlag(nil)
+		ps.SetTimeoutMicros(0)
+	}
 	if p.cfg.iterationLimit > 0 {
 		ps.SetParseWorkLimits(ts.ParseWorkLimits{IterationLimit: p.cfg.iterationLimit})
 	}
@@ -1382,7 +1546,11 @@ func (p *genericParser) parseOnceWithin(ctx context.Context, src []byte, micros 
 		}
 	}()
 
-	tree, err = ps.Parse(src)
+	if old != nil {
+		tree, err = ps.ParseIncremental(src, old)
+	} else {
+		tree, err = ps.Parse(src)
+	}
 	if err != nil {
 		tree.Release() // nil-safe; a tree that came with an error is never read
 		return nil, stop, fmt.Errorf("parser error: %w", err)
@@ -1550,11 +1718,11 @@ func (s stopInfo) describe(ceiling time.Duration) string {
 		return "its stack depth limit"
 	case ts.ParseStopMemoryBudget:
 		if s.memSource == "hard_ceiling" || strings.HasPrefix(s.memSource, "runtime") {
-			return "the process memory ceiling (a safety net that depends on what else the process held; the result can differ between runs)"
+			return "the process memory ceiling (a safety net that depends on what else the process held; " + model.ParseNoteRunDependent + ")"
 		}
 		return "its memory budget"
 	case ts.ParseStopTimeout:
-		return fmt.Sprintf("the %s wall-clock ceiling for a file of this size (a safety net that depends on machine speed; the result can differ between runs)", ceiling)
+		return fmt.Sprintf("the %s wall-clock ceiling for a file of this size (a safety net that depends on machine speed; %s)", ceiling, model.ParseNoteRunDependent)
 	default:
 		return fmt.Sprintf("parser stop reason %q", s.reason)
 	}

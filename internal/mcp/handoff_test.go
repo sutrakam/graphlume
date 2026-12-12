@@ -523,6 +523,31 @@ func TestHandoffGitBudgetDoesNotBoundIndexReads(t *testing.T) {
 	}
 }
 
+// TestHandoffGitBudgetFromDeps: a server whose caller bounds the whole call
+// (the session-start capsule) gives handoff that bound for its git reads, so
+// a slow git is not cut off at handoffGitBudget while the call still has time.
+func TestHandoffGitBudgetFromDeps(t *testing.T) {
+	srv := newHandoffServer(t)
+	old := handoffGitBudget
+	handoffGitBudget = 20 * time.Millisecond
+	t.Cleanup(func() { handoffGitBudget = old })
+	srv.deps.HandoffGitBudget = time.Minute
+
+	g := fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, editMiddle, nil)
+	g.status = func(ctx context.Context, _ string) ([]acquiregit.StatusEntry, []byte, error) {
+		select {
+		case <-time.After(200 * time.Millisecond):
+			return nil, nil, nil
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+	c, text := runHandoff(t, srv, handoffArgs{}, g)
+	if len(c.ChangedSymbols) != 1 || strings.Contains(text, "git status failed") {
+		t.Fatalf("git was cut off at handoffGitBudget, not the server's budget: changed %+v\n%s", c.ChangedSymbols, text)
+	}
+}
+
 // TestHandoffMapsEachFileOnTheSideTheIndexHolds: one changed file the index
 // holds as committed, another it holds in a version that is neither the
 // base's nor the working tree's (edited again after serve re-indexed it).
@@ -580,5 +605,57 @@ func TestHandoffDiskHashesNeverReadThroughASymlink(t *testing.T) {
 	}
 	if h, ok := got["link.go"]; ok {
 		t.Errorf("link.go hashed through its link as %s, want it left out", h)
+	}
+}
+
+// TestHandoffFromPRBrief: from_pr turns the capsule into a task brief in the
+// target client's format, with the findings and the graph context in it.
+func TestHandoffFromPRBrief(t *testing.T) {
+	srv := newHandoffServer(t)
+	refs := map[string]string{"HEAD": builtSHA, builtSHA: builtSHA, "refs/pull/42/head": "2222222222222222222222222222222222222222"}
+
+	var against string
+	_, text := runHandoff(t, srv, handoffArgs{FromPR: "42", Client: "cursor"}, fakeGit(refs, editMiddle, &against))
+	if against != "2222222222222222222222222222222222222222" {
+		t.Fatalf("diffed against %q, want the PR's head ref", against)
+	}
+	for _, want := range []string{"alwaysApply: false", "# Task brief", "## Findings", "svc/flow.go", "line_mapping_unaligned", "## Graph context", "## Tests to run"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("cursor brief lacks %q:\n%s", want, text)
+		}
+	}
+
+	// The brief's own text counts against the budget; a budget too small for
+	// it is reported, not silently exceeded.
+	for _, b := range []int{400, 1500} {
+		cap, txt := runHandoff(t, srv, handoffArgs{FromPR: "diff", Budget: b}, fakeGit(refs, editMiddle, nil))
+		if cap.EstimatedTokens > b || (len(txt)+3)/4 > b {
+			t.Errorf("budget %d: brief is %d tokens, over budget", b, (len(txt)+3)/4)
+		}
+	}
+	cap, txt := runHandoff(t, srv, handoffArgs{FromPR: "diff", Budget: 100}, fakeGit(refs, editMiddle, nil))
+	if cap.EstimatedTokens > 100 && !strings.Contains(txt, "budget_too_small") {
+		t.Errorf("budget 100: %d tokens emitted with no overrun reported:\n%s", cap.EstimatedTokens, txt)
+	}
+	// The caller the fixture holds appears with its entry (it holds no test).
+	_, txt = runHandoff(t, srv, handoffArgs{FromPR: "diff"}, fakeGit(refs, editMiddle, nil))
+	if !strings.Contains(txt, "entry (svc/flow.go:5, high) calls middle") {
+		t.Errorf("brief lacks the fixture's caller entry:\n%s", txt)
+	}
+
+	_, text = runHandoff(t, srv, handoffArgs{FromPR: "diff", Client: "codex"}, fakeGit(refs, editMiddle, nil))
+	if !strings.Contains(text, "# Task brief") || strings.Contains(text, "alwaysApply") || !strings.Contains(text, "AGENTS.md") {
+		t.Fatalf("codex brief:\n%s", text)
+	}
+	_, text = runHandoff(t, srv, handoffArgs{FromPR: "diff"}, fakeGit(refs, editMiddle, nil))
+	if !strings.Contains(text, "Claude Code") || !strings.Contains(text, "modified middle") {
+		t.Fatalf("default client is Claude Code:\n%s", text)
+	}
+
+	for _, bad := range []handoffArgs{{FromPR: "abc"}, {FromPR: "diff", Client: "vim"}, {FromPR: "42", Base: "HEAD"}, {Client: "cursor"}} {
+		res, _, err := srv.buildHandoffWith(context.Background(), nil, bad, fakeGit(refs, editMiddle, nil))
+		if err != nil || res == nil || !res.IsError {
+			t.Fatalf("%+v must be refused as invalid_argument (res %v, err %v)", bad, res, err)
+		}
 	}
 }

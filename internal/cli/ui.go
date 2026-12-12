@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -116,14 +117,17 @@ The portal is READ-ONLY over every index. It opens each index read-only and
 the tools it calls are read-only. Its writes, from the Indexes view and by
 registry ID only, are the hub's own list of attached repositories
 (~/.graphlume/hub.json), cleanup of a project's GraphLume files and starting
-enrichment. They need the hub's per-start token, which is in the URL this
-command prints (?hub_token=...) and is never returned by the hub.
+enrichment. Reading a project and every write need the hub's per-start
+token, which is in the URL this command prints (?hub_token=...) and is never
+returned by the hub. The hub trades it for an HttpOnly session cookie and
+takes it out of the address; --open passes a one-time login code instead, so
+the token never appears in the browser's command line.
 
 It is reachable from this machine only. It binds to 127.0.0.1, accepts only a
 loopback address for --host, refuses requests whose Host header is not a
 loopback name, and refuses cross-origin requests: it renders the structure of
-your codebase and has no login, so a page on the internet must not be able to
-point your own browser at http://localhost:7777 and read it.
+your codebase, so a page on the internet must not be able to point your own
+browser at http://localhost:7777 and read it.
 
 Everything is served from the binary. There is no npm, no build step and no CDN:
 the assets are embedded, and the page's Content-Security-Policy forbids loading
@@ -168,7 +172,7 @@ anything from another origin, so it works offline on a machine with no Node.`,
 		},
 	}
 
-	cmd.Flags().IntVar(&port, "port", defaultUIPort, "port the hub listens on (0 picks a free one; default $GRAPHLUME_UI_PORT, else 7777)")
+	cmd.Flags().IntVar(&port, "port", defaultUIPort, "port the hub listens on (0 picks a free one; $GRAPHLUME_UI_PORT sets it when the flag is absent)")
 	cmd.Flags().StringVar(&host, "host", defaultUIHost,
 		"loopback address to bind (127.0.0.1, ::1 or localhost); the portal has no login and is never served beyond this machine")
 	cmd.Flags().BoolVar(&printOnly, "print-url", false,
@@ -179,7 +183,8 @@ anything from another origin, so it works offline on a machine with no Node.`,
 		"serve the hub in this terminal (Ctrl+C stops it) instead of in the background")
 	cmd.Flags().BoolVarP(&background, "background", "d", false,
 		"kept for compatibility: the hub runs in the background unless --foreground")
-	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g), newUIProjectsCmd(g), newUIAttachCmd(g), newUIDetachCmd(g))
+	_ = cmd.Flags().MarkDeprecated("background", "the hub runs in the background by default; drop the flag, or use --foreground to serve in this terminal")
+	cmd.AddCommand(newUIExportCmd(g), newUIStopCmd(g), newUIProjectsCmd(g), newUIAttachCmd(g), newUIDetachCmd(g), newUIRelocateCmd(g))
 
 	return cmd
 }
@@ -266,14 +271,51 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	defer removeHubToken(os.Getpid())
 	login := loginURL(shown, token)
 	cat := hubCatalog(home)
+	// ctx also ends when the page's Stop button asks the hub to exit.
+	ctx, stopFromPage := stdctx.WithCancel(ctx)
+	defer stopFromPage()
 	hubCtx, stopHub := stdctx.WithCancel(ctx)
 	defer stopHub()
+	// A hub with no request for ui.idle_exit (default 8 h) ends the process,
+	// through the same shutdown path as Ctrl+C.
+	serveCtx, endServe := stdctx.WithCancel(ctx)
+	defer endServe()
+	activity := newHubActivity()
+	idleExit := g.Config().UIIdleExitDuration()
+	// bg holds the hub's own goroutines. They open projects' indexes (the
+	// catalog refresh reads each one, the first Acquire builds a runtime),
+	// so the hub ends them, and then closes the runtimes, before it returns:
+	// nothing writes into an index directory after the hub has stopped.
+	var bg sync.WaitGroup
+	goBG := func(f func()) {
+		bg.Add(1)
+		go func() {
+			defer bg.Done()
+			f()
+		}()
+	}
 	rts := uihub.NewRuntimes(hubCtx, portalRuntime(g), uihub.DefaultConfig())
 	defer rts.Close()
-	live := uihub.NewLive(cat, rts.Retire)
+	defer func() {
+		endServe()
+		stopHub()
+		bg.Wait()
+	}()
+	goBG(func() {
+		activity.WatchIdle(serveCtx, idleExit, time.Minute, func() {
+			g.Log().Info("the portal hub is idle; exiting", "idle_exit", idleExit.String())
+			endServe()
+			stopHub()
+		})
+	})
+	revs := newHubRevisions(cat)
+	live := uihub.NewLive(cat, func(id string) {
+		rts.Retire(id)
+		revs.Forget(id)
+	})
 	live.Refresh()
-	go rts.Run(hubCtx)
-	go func() {
+	goBG(func() { rts.Run(hubCtx) })
+	goBG(func() {
 		t := time.NewTicker(hubRefreshEvery)
 		defer t.Stop()
 		for {
@@ -284,20 +326,38 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 				live.Refresh()
 			}
 		}
-	}()
+	})
 	// Open the project this hub was started for now, so its first page finds
 	// the answer cache already warming rather than starting it.
-	go func() {
+	goBG(func() {
 		if _, release, err := rts.Acquire(hubCtx, proj, g.DBPath()); err == nil {
 			release()
 		}
-	}()
+	})
+	// The hub audits its tool calls at its own door, one log for every
+	// project it serves (GRAPHLUME_AUDIT_LOG, as for serve); the projects'
+	// servers keep none of their own, so a call is not recorded twice.
+	// Under audit.compliance the hub, like serve, answers 503 while its log
+	// cannot be written.
+	hubGate := &auditGate{}
+	hubAudit, closeAudit, err := openAuditLog(g, g.Config(), "", hubGate)
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	if closeAudit != nil {
+		defer closeAudit()
+	}
 	handler := uihub.Handler(uihub.Options{
+		Audit:   hubAudit,
 		Catalog: cat, Live: live, Runtimes: rts,
 		HomeProject: proj.ID, Version: Version, Token: token,
 		Addr:     func() string { return bound },
+		LoginDir: uihub.LoginDir(home),
 		Cleaner:  hubCleaner{home: cat.Home},
-		Enricher: hubEnricher{},
+		Enricher: newHubEnricher(defaultEnrichLimit, 2*time.Second),
+		Revision: revs.Read,
+		Stop:     stopFromPage,
 	})
 
 	if g.JSON {
@@ -325,11 +385,13 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	}
 
 	if opts.Open {
-		go openBrowser(login)
+		// A one-time code, not the token: a browser's arguments are readable
+		// by every process on the machine.
+		go openBrowser(hubOpenURL(uihub.LoginDir(home), shown))
 	}
 
 	httpSrv := &http.Server{
-		Handler: handler,
+		Handler: activity.Wrap(failClosedOnAudit(handler, hubGate.Ready)),
 		// A local server still gets scanned, and an idle half-open connection
 		// should not be able to hold a slot forever (docs/development.md §4.4).
 		ReadHeaderTimeout: 5 * time.Second,
@@ -344,7 +406,7 @@ func runHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	// how a server ENDS rather than how it fails — reporting it as an error
 	// would make `graphlume ui` exit non-zero on every Ctrl-C.
 	g.Log().Info("serving the portal hub", "url", shown)
-	return serveUntilDone(ctx, httpSrv, ln, func(err error) { g.Log().Debug("portal shutdown", "error", err) })
+	return serveUntilDone(serveCtx, httpSrv, ln, func(err error) { g.Log().Debug("portal shutdown", "error", err) })
 }
 
 // serveUntilDone serves on ln until ctx ends, then shuts the server down
@@ -392,8 +454,27 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 
 	info, res, addr := findHub(opts.Host, opts.Port)
 	joined := true
+	restartedFrom := ""
 	switch res {
 	case probeIsHub:
+		// A hub left running from before an upgrade serves the old build's
+		// pages and reads its schema: replace it rather than join it.
+		if hubIsOlder(info.Version, Version) && restartOlderHub(info) {
+			restartedFrom = info.Version
+			joined = false
+			var serr error
+			if info, serr = spawnHub(g, home, opts); serr != nil {
+				return serr
+			}
+		}
+	case probeOtherOwner:
+		// Another user's hub holds the port. Its token is that user's, so it
+		// is never joined: start this user's own hub on the next free port.
+		joined = false
+		opts.Port = hubPortAfterOtherOwner(opts)
+		if info, err = spawnHub(g, home, opts); err != nil {
+			return err
+		}
 	case probeForeign:
 		return fmt.Errorf("%s", portInUseGuidance(addr, opts.Port, errors.New("held by a program that is not a GraphLume hub")))
 	default:
@@ -409,7 +490,7 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 	if g.JSON {
 		if err := emitJSON(out, map[string]any{
 			"url": shown, "login_url": login, "project": proj.ID, "hub_pid": info.PID, "hub_version": info.Version,
-			"address": info.Address, "joined": joined,
+			"address": info.Address, "joined": joined, "restarted_from": restartedFrom,
 		}); err != nil {
 			return err
 		}
@@ -424,15 +505,82 @@ func joinOrStartHub(cmd *cobra.Command, g *Global, opts uiOptions) error {
 		u.TreeItem(false, "Hub:     PID %d · %s · %s", info.PID, info.Address, how)
 		u.TreeItem(false, "Others:  graphlume ui projects · graphlume ui attach <id>")
 		u.TreeItem(true, "Stop:    graphlume ui stop")
-		if info.Version != "" && info.Version != Version {
+		if restartedFrom != "" {
+			u.Info("Restarted the portal hub: it was GraphLume %s, now %s.", restartedFrom, Version)
+		} else if info.Version != "" && info.Version != Version {
 			u.Warn("The running hub is GraphLume %s; this is %s. Restart it to use this version: graphlume ui stop && graphlume ui",
 				info.Version, Version)
 		}
 	}
 	if opts.Open {
-		openBrowser(login)
+		// A code only for a hub shown to be ours (hubTokenFor gave its token):
+		// a program squatting on the port must not be handed one to redeem.
+		open := shown
+		if login != shown {
+			open = hubOpenURL(uihub.LoginDir(home), shown)
+		}
+		openBrowser(open)
 	}
 	return nil
+}
+
+// hubIsOlder reports whether the hub's build is a release older than this
+// one. A version that is not vMAJOR.MINOR.PATCH (a development build, an
+// unnamed one) is never "older": it is left running.
+func hubIsOlder(hub, self string) bool {
+	h, ok1 := releaseTriple(hub)
+	s, ok2 := releaseTriple(self)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range h {
+		if h[i] != s[i] {
+			return h[i] < s[i]
+		}
+	}
+	return false
+}
+
+func releaseTriple(v string) ([3]int, bool) {
+	var t [3]int
+	v = strings.TrimPrefix(v, "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return t, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return t, false
+		}
+		t[i] = n
+	}
+	return t, true
+}
+
+// restartOlderHub stops the hub that answered the probe, when the process
+// registry lists a portal with that pid at that address (the probe is
+// unauthenticated: its pid alone is not trusted). It reports whether the hub
+// is gone; on false the caller joins it and warns.
+func restartOlderHub(info hubInfo) bool {
+	entries, err := hubProcesses()
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Command != "ui" || e.PID <= 0 || e.PID == os.Getpid() || e.PID != info.PID || e.Addr != info.Address {
+			continue
+		}
+		if killHubProcess(e.PID) != nil {
+			return false
+		}
+		forgetHub(e.PID)
+		return true
+	}
+	return false
 }
 
 // hubStopWait is how long ui stop waits for a hub to end after asking it to:

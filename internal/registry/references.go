@@ -49,6 +49,11 @@ type Reference struct {
 	// Block is true for a call that passes a block. See migration
 	// migration 0001.
 	Block bool
+
+	// TypeArgs is the canonical generic argument list written with the type
+	// this reference names; "" is unknown. See parse.Reference.TypeArgs and
+	// migration 0045.
+	TypeArgs string
 }
 
 func (r Reference) flags() int {
@@ -88,7 +93,7 @@ func (w *Writer) AddReference(ctx context.Context, fileID int64, r Reference) er
 	}
 	if _, err := w.exec(ctx, w.st.ref,
 		w.runID, fileID, r.Name, r.Kind, r.Receiver, r.ReceiverKind, r.Line, r.Col, int(r.ArgCount),
-		r.ValueLine, r.ValueCol, boolToInt(r.Reassigns), r.flags(),
+		r.ValueLine, r.ValueCol, boolToInt(r.Reassigns), r.flags(), r.TypeArgs,
 	); err != nil {
 		return w.fail(fmt.Errorf("registry: add reference %q: %w", r.Name, err))
 	}
@@ -145,10 +150,10 @@ func replaceFileReferencesTx(
 		if _, err := st.exec(ctx, `
 			INSERT INTO symbol_references
 				(index_run_id, file_id, name, kind, receiver, receiver_kind, start_line, start_col, arg_count,
-				 value_line, value_col, reassigns, flags, resolution)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending')`,
+				 value_line, value_col, reassigns, flags, type_args, resolution)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending')`,
 			runID, fileID, ref.Name, ref.Kind, ref.Receiver, ref.ReceiverKind, ref.Line, ref.Col, int(ref.ArgCount),
-			ref.ValueLine, ref.ValueCol, boolToInt(ref.Reassigns), ref.flags(),
+			ref.ValueLine, ref.ValueCol, boolToInt(ref.Reassigns), ref.flags(), ref.TypeArgs,
 		); err != nil {
 			return fmt.Errorf("registry: re-add reference %q: %w", ref.Name, err)
 		}
@@ -203,6 +208,11 @@ type FileRefs struct {
 	// every definition (see FileCallerKind), or 0 when it has none. A reference
 	// no symbol of Symbols encloses is attributed to it.
 	FileCaller int64
+
+	// ExternalSites are the {line, col} of call identifiers the compiler proved
+	// leave the repository. A reference at one of them is not bound by the
+	// heuristic resolver. Nil when the compiler has judged none.
+	ExternalSites map[[2]int]struct{}
 }
 
 // EachFileWithRefs streams files that have unresolved references.
@@ -229,7 +239,7 @@ func (r *Registry) EachFilePageWithRefs(ctx context.Context, runID int64, fn fun
 	// indexes written before that fix still contain it, and they are the ones
 	// that most need it — the damage is invisible until someone notices an
 	// edge that should exist and does not.
-	if _, err := r.db.Writer().ExecContext(ctx, `
+	if _, err := r.db.ExecWrite(ctx, `
 		UPDATE symbol_references INDEXED BY idx_refs_bound_sites
 		   SET resolution = 'pending'
 		 WHERE index_run_id = ?
@@ -393,6 +403,9 @@ func (r *Registry) loadFilePage(ctx context.Context, files []fileRow) ([]FileRef
 		if fr.Refs, err = r.refsForFile(ctx, f.id); err != nil {
 			return nil, err
 		}
+		if fr.ExternalSites, err = r.externalSitesForFile(ctx, f.id); err != nil {
+			return nil, err
+		}
 		syms, err := r.FileSymbols(ctx, f.id)
 		if err != nil {
 			return nil, err
@@ -448,7 +461,7 @@ func (r *Registry) importsForFile(ctx context.Context, fileID int64) ([]Import, 
 func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, name, kind, receiver, receiver_kind, start_line, start_col, arg_count,
-		       value_line, value_col, reassigns, flags
+		       value_line, value_col, reassigns, flags, type_args
 		  FROM symbol_references
 		 WHERE file_id = ? AND resolution = 'pending'
 		 ORDER BY start_line, start_col, name`, fileID)
@@ -462,7 +475,7 @@ func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, 
 		ref := Reference{FileID: fileID}
 		var argCount, reassigns, flags int
 		if err := rows.Scan(&ref.ID, &ref.Name, &ref.Kind, &ref.Receiver, &ref.ReceiverKind,
-			&ref.Line, &ref.Col, &argCount, &ref.ValueLine, &ref.ValueCol, &reassigns, &flags); err != nil {
+			&ref.Line, &ref.Col, &argCount, &ref.ValueLine, &ref.ValueCol, &reassigns, &flags, &ref.TypeArgs); err != nil {
 			return nil, err
 		}
 		ref.Block = flags&model.ReferenceFlagBlock != 0
@@ -518,6 +531,10 @@ type SymbolIndexEntry struct {
 	// model.Symbol.RefImpl.
 	RefImpl bool
 
+	// Fixture is true for a Python `@pytest.fixture` function. See
+	// model.Symbol.Fixture.
+	Fixture bool
+
 	// Line and Col are where the definition starts. With FilePath they order
 	// a name's candidates (CandidateBefore), so that the order does not
 	// depend on ids. Filled by the CandidateCache; zero where a caller built
@@ -530,6 +547,7 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 	e.Private, e.Trait = flags&model.SymbolFlagPrivate != 0, flags&model.SymbolFlagTrait != 0
 	e.Singleton, e.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
 	e.RefImpl = flags&model.SymbolFlagRefImpl != 0
+	e.Fixture = flags&model.SymbolFlagFixture != 0
 }
 
 // LoadSymbolIndex returns every symbol in a run, keyed by name.
@@ -789,11 +807,21 @@ func (r *Registry) ResolutionStats(ctx context.Context, runID int64) (Resolution
 	} else if ok {
 		return s, nil
 	}
+	// Changed since: the per-file shares, with the files the change touched
+	// counted again, rather than every reference of the run.
+	if s, ok, err := r.sharesResolutionStats(ctx, runID); err != nil {
+		return ResolutionStats{}, err
+	} else if ok {
+		return s, nil
+	}
 	return r.computeResolutionStats(ctx, runID)
 }
 
 // computeResolutionStats is ResolutionStats read from the reference table.
 func (r *Registry) computeResolutionStats(ctx context.Context, runID int64) (ResolutionStats, error) {
+	if fullFigureScanHook != nil {
+		fullFigureScanHook()
+	}
 	var s ResolutionStats
 	if err := r.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM symbol_references
@@ -1365,28 +1393,29 @@ const (
 		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
 		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
 		  FROM edges e
+		  JOIN files  ef ON ef.id = e.evidence_file_id
 		  JOIN symbols s ON s.id = e.dst_id
-		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
 		  JOIN symbol_references r
 		         ON r.file_id = ef.id
 		        AND r.start_line = e.evidence_line
 		        AND r.name = s.name
 		        AND r.index_run_id = e.index_run_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
+		 WHERE e.index_run_id = ? AND e.source_id = 1 AND e.evidence_line > 0
 		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
 	compilerSitesInSQL = `
 		SELECT r.file_id, r.start_line, r.name, r.id, r.start_col, r.resolution,
 		       r.resolution_source, COALESCE(r.resolved_symbol_id, 0), e.evidence_col, e.dst_id
-		  FROM edges e
+		  FROM temp.compiler_scope cs
+		  JOIN files  ef ON ef.index_run_id = ?1 AND ef.path = cs.path
+		  JOIN edges e
+		         ON e.index_run_id = ?1 AND e.evidence_file_id = ef.id
+		        AND e.source_id = 1 AND e.evidence_line > 0
 		  JOIN symbols s ON s.id = e.dst_id
-		  JOIN files  ef ON ef.path = e.evidence_file AND ef.index_run_id = e.index_run_id
 		  JOIN symbol_references r
 		         ON r.file_id = ef.id
 		        AND r.start_line = e.evidence_line
 		        AND r.name = s.name
 		        AND r.index_run_id = e.index_run_id
-		 WHERE e.index_run_id = ? AND e.source = 'compiler' AND e.evidence_line > 0
-		   AND e.evidence_file IN (SELECT path FROM temp.compiler_scope)
 		 ORDER BY r.file_id, r.start_line, r.name, r.id, e.evidence_col`
 )
 

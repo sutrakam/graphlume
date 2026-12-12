@@ -14,6 +14,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/graph"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/report"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 
 	"github.com/spf13/cobra"
 )
@@ -53,11 +54,6 @@ structural anti-slop and boundary checks.
 Exits 2 if any blocking finding is detected.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			cfg := g.Config()
-			root := cfg.RepoRoot
-			if root == "" {
-				root = "."
-			}
 			if format == "" {
 				if g.JSON {
 					format = "json"
@@ -71,59 +67,10 @@ Exits 2 if any blocking finding is detected.`,
 				return fmt.Errorf("--format %q: want text, json, or sarif", format)
 			}
 
-			entries, err := acquiregit.ChangedPaths(ctx, root, base)
+			findings, checked, err := collectGuardFindings(ctx, g, base, "", threshold)
 			if err != nil {
-				return fmt.Errorf("guard diff: %w", err)
+				return err
 			}
-
-			var paths []string
-			modifiedFiles := make(map[string]bool, len(entries))
-			for _, e := range entries {
-				if e.Deleted() {
-					continue
-				}
-				clean := filepath.ToSlash(e.Path)
-				if diffguard.DetectLanguage(clean) == "" {
-					continue
-				}
-				paths = append(paths, clean)
-				modifiedFiles[clean] = true
-			}
-
-			baseBlobs, _ := acquiregit.BlobsAt(ctx, root, base, paths)
-			boundaryRules := boundaryRulesFromConfig(cfg)
-			eng := diffguard.NewEngine()
-			rootDir, err := os.OpenRoot(root)
-			if err != nil {
-				return fmt.Errorf("guard diff: open root: %w", err)
-			}
-			defer func() { _ = rootDir.Close() }()
-
-			var findings []diffguard.Finding
-			for _, p := range paths {
-				headBytes, err := rootDir.ReadFile(filepath.FromSlash(p))
-				if err != nil {
-					continue
-				}
-				baseBytes := baseBlobs[p]
-				f, err := eng.CheckFile(ctx, "", p, baseBytes, headBytes)
-				if err != nil {
-					return fmt.Errorf("guard diff %s: %w", p, err)
-				}
-				findings = append(findings, f...)
-
-				if len(boundaryRules) > 0 {
-					bf, err := eng.CheckBoundary(ctx, "", p, baseBytes, headBytes, boundaryRules)
-					if err == nil {
-						findings = append(findings, bf...)
-					}
-				}
-			}
-
-			if blast := checkIndexBlastRadius(ctx, g.DBPath(), modifiedFiles, threshold); len(blast) > 0 {
-				findings = append(findings, blast...)
-			}
-
 			blockCount, warnCount := 0, 0
 			for _, f := range findings {
 				if f.Severity == diffguard.SeverityBlock {
@@ -141,7 +88,7 @@ Exits 2 if any blocking finding is detected.`,
 				}
 				if err := emitJSON(out, guardDiffOutput{
 					Base:         base,
-					FilesChecked: len(paths),
+					FilesChecked: checked,
 					BlockCount:   blockCount,
 					WarnCount:    warnCount,
 					Findings:     findings,
@@ -165,15 +112,15 @@ Exits 2 if any blocking finding is detected.`,
 						Confidence:      "high",
 					})
 				}
-				if err := emitJSON(out, report.BuildSARIF(Version, rf)); err != nil {
+				if err := emitStandardJSON(out, report.BuildSARIF(Version, rf)); err != nil {
 					return err
 				}
 			default:
 				u := NewUI(out)
 				if len(findings) == 0 {
-					u.Success("AST Diff Guard (%s): %d file(s) checked, 0 findings", base, len(paths))
+					u.Success("AST Diff Guard (%s): %d file(s) checked, 0 findings", base, checked)
 				} else {
-					u.Header(fmt.Sprintf("AST Diff Guard · base %s (%d file(s) checked)", base, len(paths)))
+					u.Header(fmt.Sprintf("AST Diff Guard · base %s (%d file(s) checked)", base, checked))
 					for _, f := range findings {
 						_, _ = fmt.Fprintf(out, "  %s  %s  %s:%d — %s\n",
 							u.SeverityBadge(f.Severity), f.RuleID, f.FilePath, f.Line, f.Message)
@@ -184,8 +131,8 @@ Exits 2 if any blocking finding is detected.`,
 
 			if blockCount > 0 {
 				return &ExitCodeError{
-					Code: 2,
-					Err:  fmt.Errorf("guard diff found %d blocking issue(s)", blockCount),
+					Code: exitCodeVerdict, Legacy: 2,
+					Err: fmt.Errorf("guard diff found %d blocking issue(s)", blockCount),
 				}
 			}
 			return nil
@@ -254,13 +201,8 @@ func checkIndexBlastRadius(ctx context.Context, dbPath string, modifiedFiles map
 			if err := rows.Scan(&id, &name, &line); err != nil {
 				continue
 			}
-			var inDeg int
-			_ = db.QueryRowContext(ctx, `
-				SELECT COUNT(DISTINCT src_symbol_id) FROM edges
-				WHERE index_run_id = ? AND dst_symbol_id = ? AND kind = 'CALLS'`,
-				run.ID, id,
-			).Scan(&inDeg)
-			if inDeg < threshold {
+			inDeg, err := symbolCallerCount(ctx, db, run.ID, id)
+			if err != nil || inDeg < threshold {
 				continue
 			}
 			var testFiles []string
@@ -282,4 +224,101 @@ func checkIndexBlastRadius(ctx context.Context, dbPath string, modifiedFiles map
 		_ = rows.Close()
 	}
 	return diffguard.CheckBlastRadius(blasts, modifiedFiles, threshold)
+}
+
+// symbolCallerCount is the number of distinct symbols with a CALLS edge to id
+// in the run: the in-degree the blast-radius check compares to its threshold.
+func symbolCallerCount(ctx context.Context, db *store.DB, runID, id int64) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT src_id) FROM edges_v
+		WHERE index_run_id = ? AND dst_id = ? AND kind = 'CALLS'`,
+		runID, id,
+	).Scan(&n)
+	return n, err
+}
+
+// collectGuardFindings runs the structural checks over every changed file
+// against base and returns the findings and the number of files checked. It
+// is shared by `guard diff` and `pr-impact`, so the verdict reads the same
+// findings the guard command prints. head "" checks the working tree; a
+// revision checks that commit's blobs, so a pull request fetched into a ref
+// is checked as committed, whatever the checkout holds.
+func collectGuardFindings(ctx context.Context, g *Global, base, head string, threshold int) ([]diffguard.Finding, int, error) {
+	cfg := g.Config()
+	root := cfg.RepoRoot
+	if root == "" {
+		root = "."
+	}
+	var entries []acquiregit.StatusEntry
+	var err error
+	if head == "" {
+		entries, err = acquiregit.ChangedPaths(ctx, root, base)
+	} else {
+		entries, err = acquiregit.ChangedPathsBetween(ctx, root, base, head)
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("guard diff: %w", err)
+	}
+
+	var paths []string
+	modifiedFiles := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.Deleted() {
+			continue
+		}
+		clean := filepath.ToSlash(e.Path)
+		if diffguard.DetectLanguage(clean) == "" {
+			continue
+		}
+		paths = append(paths, clean)
+		modifiedFiles[clean] = true
+	}
+
+	baseBlobs, _ := acquiregit.BlobsAt(ctx, root, base, paths)
+	boundaryRules := boundaryRulesFromConfig(cfg)
+	eng := diffguard.NewEngine()
+	rootDir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, 0, fmt.Errorf("guard diff: open root: %w", err)
+	}
+	defer func() { _ = rootDir.Close() }()
+
+	var headBlobs map[string][]byte
+	if head != "" {
+		if headBlobs, err = acquiregit.BlobsAt(ctx, root, head, paths); err != nil {
+			return nil, 0, fmt.Errorf("guard diff: read %s: %w", head, err)
+		}
+	}
+
+	var findings []diffguard.Finding
+	for _, p := range paths {
+		var headBytes []byte
+		if head != "" {
+			var ok bool
+			if headBytes, ok = headBlobs[p]; !ok {
+				continue
+			}
+		} else if headBytes, err = rootDir.ReadFile(filepath.FromSlash(p)); err != nil {
+			continue
+		}
+		baseBytes := baseBlobs[p]
+		f, err := eng.CheckFile(ctx, "", p, baseBytes, headBytes)
+		if err != nil {
+			return nil, 0, fmt.Errorf("guard diff %s: %w", p, err)
+		}
+		findings = append(findings, f...)
+
+		if len(boundaryRules) > 0 {
+			bf, err := eng.CheckBoundary(ctx, "", p, baseBytes, headBytes, boundaryRules)
+			if err == nil {
+				findings = append(findings, bf...)
+			}
+		}
+	}
+
+	if blast := checkIndexBlastRadius(ctx, g.DBPath(), modifiedFiles, threshold); len(blast) > 0 {
+		findings = append(findings, blast...)
+	}
+	return findings, len(paths), nil
 }

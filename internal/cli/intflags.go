@@ -10,7 +10,7 @@ import (
 
 // intFlagOwnRange marks an integer flag whose command checks the value
 // itself (a range such as 1 to 50, a port) or for which a negative number
-// means something (scip import --max-bytes: negative is no cap).
+// means something (a negative number is a valid value).
 const intFlagOwnRange = -1 << 31
 
 // intFlagMinimum is the smallest value each integer count, size, depth or
@@ -22,18 +22,18 @@ const intFlagOwnRange = -1 << 31
 var intFlagMinimum = map[string]int{
 	"graphlume watch --max":                1,
 	"graphlume api --offset":               0,
-	"graphlume config --offset":            0,
-	"graphlume db --offset":                0,
-	"graphlume impact --offset":            0,
 	"graphlume bus-factor --commits":       1,
 	"graphlume bus-factor --depth":         0,
 	"graphlume bus-factor --min-commits":   0,
 	"graphlume bus-factor --months":        1,
 	"graphlume communities --members":      0,
+	"graphlume compare --max-per-section":  0,
 	"graphlume compile --max-scope":        0,
+	"graphlume config --offset":            0,
 	"graphlume context --max-files":        0,
 	"graphlume context --max-lines":        0,
 	"graphlume context --max-symbols":      0,
+	"graphlume db --offset":                0,
 	"graphlume diff --max-evidence-sites":  0,
 	"graphlume diff --max-per-section":     0,
 	"graphlume docs --max-components":      0,
@@ -48,10 +48,13 @@ var intFlagMinimum = map[string]int{
 	"graphlume hotspots --commits":         1,
 	"graphlume impact --depth":             0,
 	"graphlume impact --max-seeds":         0,
+	"graphlume impact --offset":            0,
 	"graphlume index --workers":            0,
 	"graphlume index pull --lookback":      0,
+	"graphlume init --workers":             0,
 	"graphlume lesson report --top":        0,
 	"graphlume logs --lines":               1,
+	"graphlume migrate --to":               0,
 	"graphlume owners --commits":           0,
 	"graphlume owners --depth":             0,
 	"graphlume pack --max-file-kb":         0,
@@ -59,9 +62,10 @@ var intFlagMinimum = map[string]int{
 	"graphlume path --max-paths":           1,
 	"graphlume prompt --max-tokens":        0,
 	"graphlume prompt --timeout-ms":        intFlagOwnRange,
+	"graphlume ps profile --seconds":       intFlagOwnRange,
 	"graphlume rename --max-sites":         0,
 	"graphlume report pr --max-rows":       0,
-	"graphlume scip import --max-bytes":    intFlagOwnRange,
+	"graphlume resolve --workers":          0,
 	"graphlume scip pull --lookback":       0,
 	"graphlume scope --max-files":          intFlagOwnRange,
 	"graphlume stats --days":               0,
@@ -74,6 +78,8 @@ var intFlagMinimum = map[string]int{
 	"graphlume tour --width":               1,
 	"graphlume ui --port":                  intFlagOwnRange,
 	"graphlume ui export --depth":          intFlagOwnRange,
+	"graphlume view --port":                intFlagOwnRange,
+	"graphlume watch --workers":            0,
 }
 
 // isIntFlag reports a flag that holds a whole number.

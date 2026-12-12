@@ -35,7 +35,19 @@ type GoTypesOptions struct {
 	// checks every indexed Go file. With a limit, stale proof is retracted
 	// only in these files: a pass over some files cannot speak for the rest.
 	Files []string
+	// Workers is how many packages are checked at once; zero is the
+	// checker's default. See gotypes.Options.Workers.
+	Workers int
+	// Session keeps the checked dependencies between the checks of one
+	// process; nil checks without one. See gotypes.Session.
+	Session *gotypes.Session
+	// GOOS and Tags are the extra build configurations to check besides the
+	// host's (index.go_goos, index.go_build_tags).
+	GOOS, Tags []string
 }
+
+// GoVariants carries index.go_goos and index.go_build_tags to the type check.
+type GoVariants struct{ GOOS, Tags []string }
 
 // GoTypesOutcome is what CheckGoTypes did, for resolve to print.
 type GoTypesOutcome struct {
@@ -43,9 +55,11 @@ type GoTypesOutcome struct {
 	Ran    bool
 	Reason string
 
-	Check  gotypes.Stats
-	Import scipimport.ImportResult
-	Err    error
+	Check gotypes.Stats
+	// Unchecked are Go files no checked build configuration accepted.
+	Unchecked []string
+	Import    scipimport.ImportResult
+	Err       error
 }
 
 // CheckGoTypes type-checks the Go packages of the repository with the standard
@@ -90,13 +104,15 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 	}
 	res, err := gotypes.Check(ctx, gotypes.Options{
 		Root: opts.Root, Files: goFiles, Env: opts.Env,
-		Timeout: opts.Timeout, MemoryLimit: opts.MemoryLimit,
+		Timeout: opts.Timeout, MemoryLimit: opts.MemoryLimit, Session: opts.Session,
+		Workers: opts.Workers, ExtraGOOS: opts.GOOS, ExtraTags: opts.Tags,
 	})
 	if err != nil {
 		out.Err = err
 		return out
 	}
 	out.Check = res.Stats
+	out.Unchecked = res.Unchecked
 	if res.Stats.Packages == 0 {
 		out.Reason = "Go files found but no go.mod covers them"
 		return out
@@ -110,6 +126,8 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 			"packages":            res.Stats.Packages,
 			"files_checked":       res.Stats.FilesChecked,
 			"missing_imports":     res.Stats.MissingImports,
+			"unchecked_files":     capStrings(res.Unchecked, 200),
+			"unchecked_total":     len(res.Unchecked),
 		})
 		_ = os.WriteFile(filepath.Join(dir, "gotypes.json"), data, 0o600)
 	}
@@ -121,7 +139,7 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 	facts := res.CallSites()
 	sites := make([]scipimport.CallSite, len(facts))
 	for i, f := range facts {
-		sites[i] = scipimport.CallSite{Path: f.Path, Line: f.Line, Name: f.Name, Known: f.Known, DstFQN: f.DstFQN}
+		sites[i] = scipimport.CallSite{Path: f.Path, Line: f.Line, Col: f.Col, CallLine: f.CallLine, CallCol: f.CallCol, Name: f.Name, Known: f.Known, DstFQN: f.DstFQN, External: f.External}
 	}
 	out.Import, out.Err = imp.ImportFacts(ctx, res.FileFacts(), sites, gotypes.Tool, gotypes.Detail)
 	return out
@@ -261,3 +279,11 @@ func unjudgedProtector(u gotypes.Unjudged) registry.Protector {
 // packageOf names the package of a repository file by its directory; the root
 // package is ".".
 func packageOf(file string) string { return path.Dir(file) }
+
+// capStrings is the first n of s, so a sidecar file stays small.
+func capStrings(s []string, n int) []string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}

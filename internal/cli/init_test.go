@@ -12,6 +12,7 @@ import (
 )
 
 func TestInitWizardBasic(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	goFile := filepath.Join(dir, "main.go")
 	if err := os.WriteFile(goFile, []byte("package main\n\nfunc main() {}\n"), 0o600); err != nil {
@@ -45,6 +46,7 @@ func TestInitWizardBasic(t *testing.T) {
 }
 
 func TestInitWizardFlags(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	g := &Global{Project: dir}
 

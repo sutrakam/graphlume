@@ -65,6 +65,26 @@ type Options struct {
 	// leaves the run exactly as it would be without one.
 	CacheDir string
 
+	// Workers is how many repository packages are checked at once (resolve
+	// --workers); zero means GRAPHLUME_GOTYPES_WORKERS, else GOMAXPROCS. The
+	// memory budget may hold it lower.
+	Workers int
+
+	// Session, when set, keeps the dependency and standard-library packages
+	// this check loads for the next check of the same session, and answers
+	// from what an earlier one kept. Long-lived processes (watch, serve) hold
+	// one; nil checks as if no earlier check had run. See Session.
+	Session *Session
+
+	// ExtraGOOS and ExtraTags name build configurations to check besides the
+	// host's (index.go_goos, index.go_build_tags). Each GOOS is one more
+	// check with the tags added; tags alone make one more check on the host
+	// GOOS. A file that only a variant accepts gets facts from it; the host
+	// check's facts are never replaced. Files no checked configuration
+	// accepts are listed in Result.Unchecked.
+	ExtraGOOS []string
+	ExtraTags []string
+
 	// noCache runs the uncached check, the reference the cache is proved
 	// against. Tests only.
 	noCache bool
@@ -72,6 +92,9 @@ type Options struct {
 	// 1 is the serial path, the reference the concurrent one is proved
 	// against; 0 means GRAPHLUME_GOTYPES_WORKERS, else GOMAXPROCS.
 	workers int
+	// adm overrides the admission repository packages are checked under
+	// (see admission.go); nil means one on the machine-wide budget.
+	adm *admission
 	// cacheLimit overrides the cache's size bound; tests use it.
 	cacheLimit int64
 	// ctxOverride adjusts the build contexts before anything is read. Tests
@@ -129,14 +152,87 @@ func Check(ctx context.Context, opts Options) (*Result, error) {
 		// so it is replaced by the serial run's.
 		res, _ = runCheck(ctx, opts, root, env, limit, timeout, 1)
 	}
+	checkVariants(ctx, opts, root, env, limit, timeout, res)
 	res.Stats.Elapsed = time.Since(start)
 	return res, nil
+}
+
+// checkVariants runs the configured extra GOOS and tag variants after the
+// host check and folds in what only they can prove: the facts of files the
+// host configuration rejects. The host's own facts, stats and errors stand.
+// Result.Unchecked keeps the files no variant accepted either.
+func checkVariants(ctx context.Context, opts Options, root string, env func(string) string, limit uint64, timeout time.Duration, res *Result) {
+	if len(opts.ExtraGOOS) == 0 && len(opts.ExtraTags) == 0 {
+		return
+	}
+	goos := opts.ExtraGOOS
+	if len(goos) == 0 {
+		goos = []string{""} // the host's, with the extra tags
+	}
+	have := map[string]bool{}
+	for _, f := range res.Files {
+		have[f.Path] = true
+	}
+	stillOut := map[string]bool{}
+	for _, f := range res.Unchecked {
+		stillOut[f] = true
+	}
+	for _, g := range goos {
+		if ctx.Err() != nil {
+			return
+		}
+		vo := opts
+		vo.ExtraGOOS, vo.ExtraTags = nil, nil
+		vo.Session = nil // its packages belong to the host configuration
+		vo.CollectErrors = false
+		prev := opts.ctxOverride
+		tags := opts.ExtraTags
+		vo.ctxOverride = func(c *build.Context) {
+			if prev != nil {
+				prev(c)
+			}
+			if g != "" && g != c.GOOS {
+				c.GOOS = g
+				c.CgoEnabled = false
+			}
+			c.BuildTags = append(append([]string(nil), c.BuildTags...), tags...)
+		}
+		vres, _ := runCheck(ctx, vo, root, env, limit, timeout, 1)
+		if ctx.Err() != nil {
+			return
+		}
+		accepted := map[string]bool{}
+		for f := range stillOut {
+			accepted[f] = true
+		}
+		for _, f := range vres.Unchecked {
+			delete(accepted, f)
+		}
+		for _, f := range vres.Files {
+			if accepted[f.Path] && !have[f.Path] {
+				res.Files = append(res.Files, f)
+				have[f.Path] = true
+			}
+		}
+		for f := range accepted {
+			delete(stillOut, f)
+		}
+	}
+	res.Unchecked = res.Unchecked[:0]
+	for f := range stillOut {
+		res.Unchecked = append(res.Unchecked, f)
+	}
+	res.Unchecked = sortedUnique(res.Unchecked)
 }
 
 // runCheck is one whole check with the given number of workers. mixed reports
 // that a concurrent phase strayed outside its module's build list.
 func runCheck(ctx context.Context, opts Options, root string, env func(string) string, limit uint64, timeout time.Duration, workers int) (res *Result, mixed bool) {
 	l := newLoader(ctx, opts, root, env, limit)
+	if opts.Session != nil {
+		l.session = opts.Session
+		l.fset, l.sessionGen = opts.Session.begin()
+	}
 	l.cache = newExportCache(l, opts.CacheDir)
 	if opts.noCache {
 		l.cache.dir = ""
@@ -167,6 +263,7 @@ func runCheck(ctx context.Context, opts Options, root string, env func(string) s
 	res.Stats = l.stats
 	res.TypeErrors = l.typeErrs
 	res.Unjudged = l.unjudged.sorted()
+	res.Unchecked = sortedUnique(l.unchecked)
 	return res, l.cc.mixed.Load()
 }
 
@@ -187,6 +284,10 @@ func newLoader(ctx context.Context, opts Options, root string, env func(string) 
 		report:    map[string]bool{},
 		allPath:   map[string]*unit{},
 		out:       newBuilder(),
+		adm:       opts.adm,
+	}
+	if l.adm == nil {
+		l.adm = newAdmission(nil)
 	}
 	if len(opts.Overlay) > 0 {
 		l.overlay = make(map[string][]byte, len(opts.Overlay))
@@ -227,13 +328,16 @@ func newLoader(ctx context.Context, opts Options, root string, env func(string) 
 	return l
 }
 
-// loader holds one run's state. Nothing here is shared between runs.
+// loader holds one run's state. Nothing here is shared between runs except
+// what a Session keeps: its file set and the dependency packages in it.
 type loader struct {
-	ctx      context.Context
-	root     string
-	overlay  map[string][]byte // by absolute path
-	collect  bool
-	typeErrs []TypeError
+	unchecked   []string // files the build constraints left out
+	uncheckedMu sync.Mutex
+	ctx         context.Context
+	root        string
+	overlay     map[string][]byte // by absolute path
+	collect     bool
+	typeErrs    []TypeError
 	// seenErr holds the errors already in typeErrs: a package's own file is
 	// checked again with its in-package tests, and says the same thing.
 	seenErr  map[TypeError]bool
@@ -262,7 +366,8 @@ type loader struct {
 	repoFile map[string]string // absolute filename -> repo-relative, every file of every unit
 	report   map[string]bool   // repo-relative files that may carry facts
 
-	cc concurrency // what lets units be checked at once; see concurrency.go
+	cc  concurrency // what lets units be checked at once; see concurrency.go
+	adm *admission  // the memory budget packages are checked under; see admission.go
 
 	heapTick   int // heapTick to memStopped: guarded by cc.memMu
 	heapPeak   uint64
@@ -272,9 +377,13 @@ type loader struct {
 	unjudged Unjudged
 
 	cache *exportCache
-	stats Stats
-	out   *builder
-	impl  []implCandidate
+	// session, when set, keeps dependency packages across the checks of one
+	// process; sessionGen is the generation this check began in (session.go).
+	session    *Session
+	sessionGen int
+	stats      Stats
+	out        *builder
+	impl       []implCandidate
 }
 
 type module struct {
@@ -509,15 +618,18 @@ func (l *loader) scanDir(u *unit) bool {
 			u.rejected++
 			continue
 		}
-		ok, err := l.matchFile(u.dir, n)
-		if err != nil || !ok {
-			u.rejected++
-			continue
-		}
 		abs := filepath.Join(u.dir, n)
 		rel := path.Join(u.rel, n)
 		if u.rel == "." {
 			rel = n
+		}
+		ok, err := l.matchFile(u.dir, n)
+		if err != nil || !ok {
+			u.rejected++
+			if err == nil && (l.only == nil || l.only[rel]) {
+				l.noteUnchecked(rel)
+			}
+			continue
 		}
 		l.addRepoFile(abs, rel)
 		name, cgo := l.packageName(abs)
@@ -546,6 +658,14 @@ func (l *loader) scanDir(u *unit) bool {
 	u.pkgName = best
 	l.stats.FilesRejected += u.rejected
 	return best != ""
+}
+
+// noteUnchecked records a repository file the build constraints of this
+// configuration left out.
+func (l *loader) noteUnchecked(rel string) {
+	l.uncheckedMu.Lock()
+	l.unchecked = append(l.unchecked, rel)
+	l.uncheckedMu.Unlock()
 }
 
 // packageName reads only the package clause and the imports of a file.
@@ -1230,10 +1350,20 @@ func (l *loader) loadExtOwned(j *job, dir, p string, std bool, from *importer) *
 			}
 		})
 		key = l.cache.key(p, std, files, data, deps)
+		if key != "" && l.session != nil {
+			if pkg := l.session.get(l.sessionGen, key, p, deps); pkg != nil {
+				l.count(func(s *Stats) { s.Dependencies++; s.SessionHits++ })
+				l.cache.setKey(pkg, key)
+				return &extEntry{pkg: pkg}
+			}
+		}
 		if key != "" {
 			if pkg := l.cache.read(key, p, deps); pkg != nil {
 				l.count(func(s *Stats) { s.Dependencies++; s.CacheHits++ })
 				l.cache.setKey(pkg, key)
+				if l.session != nil {
+					l.session.put(l.sessionGen, key, pkg)
+				}
 				return &extEntry{pkg: pkg}
 			}
 		}
@@ -1262,6 +1392,9 @@ func (l *loader) loadExtOwned(j *job, dir, p string, std bool, from *importer) *
 	if l.cache.on() && key != "" && pkg != nil && parsed && errs == 0 && l.ctx.Err() == nil && !l.memoryStopped() && pkg.Complete() && cleanImports(l, pkg, deps) {
 		l.cache.setKey(pkg, key)
 		l.cache.write(key, pkg)
+		if l.session != nil {
+			l.session.put(l.sessionGen, key, pkg)
+		}
 	}
 	return &extEntry{pkg: pkg}
 }

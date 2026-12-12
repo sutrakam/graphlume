@@ -76,7 +76,7 @@ func TestLoadCSRReadsTheEdgesOnce(t *testing.T) {
 	if n := csrEdgeScans.Load() - before; n != 1 {
 		t.Errorf("LoadCSR scanned the edges %d times, want 1", n)
 	}
-	rows, err := g.db.QueryContext(ctx, `SELECT src_id, dst_id, kind, confidence FROM edges WHERE index_run_id = ?`, runID)
+	rows, err := g.db.QueryContext(ctx, `SELECT src_id, dst_id, kind, confidence FROM edges_v WHERE index_run_id = ?`, runID)
 	if err != nil {
 		t.Fatal(err)
 	}

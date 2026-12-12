@@ -54,7 +54,7 @@
     "repository": {
       "type": "directory",
       "title": "Repository",
-      "description": "The root of the repository to serve. It must already be indexed with `graphlume init --index`.",
+      "description": "The root of the repository to serve. It must already be set up with `graphlume init --all`.",
       "required": true
     }
   }

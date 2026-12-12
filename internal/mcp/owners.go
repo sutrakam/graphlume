@@ -128,6 +128,14 @@ func (s *Server) findOwners(ctx context.Context, req *sdk.CallToolRequest, args 
 		resp.Items = append(resp.Items, Item{Kind: "person", Name: name, Path: path, Why: why})
 	}
 
+	reached := []string{sel.Target.FilePath}
+	for _, group := range [][]impact.Impacted{blast.Direct, blast.Indirect} {
+		for _, im := range group {
+			reached = append(reached, im.FilePath)
+		}
+	}
+	s.attachCodeowners(resp, reached)
+
 	resp.Notes = append(resp.Notes,
 		"This is who has recently CHANGED the code, not who owns it or who must approve. "+
 			"Someone who wrote it years ago and someone listed in CODEOWNERS may both be absent. "+

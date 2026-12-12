@@ -9,6 +9,7 @@ import (
 )
 
 func TestLessonsRoundTripAndAggregate(t *testing.T) {
+	parallelTest(t)
 	path := filepath.Join(t.TempDir(), ".graphlume", lessonsFile)
 	for _, l := range []lesson{
 		{Task: "one", Missed: []string{"RetryPolicy", "RetryPolicy", "ledger"}, Used: []string{"Service"}, Note: "ranking ignored the retry config"},
@@ -53,6 +54,7 @@ func TestLessonsRoundTripAndAggregate(t *testing.T) {
 }
 
 func TestLessonsEmptyAndRequiredTask(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	if ls, err := readLessons(filepath.Join(dir, "none.jsonl")); err != nil || ls != nil {
 		t.Errorf("a missing file is no lessons, not an error: %v %v", ls, err)

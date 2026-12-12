@@ -21,6 +21,7 @@ import (
 	"math"
 	"os"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // FormatName is the value of the header's "format" field for this version.
@@ -256,10 +257,10 @@ func Decode(data []byte, want Expect) (*Asset, error) {
 		return nil, err
 	}
 	off += int64(h.VocabBytes)
-	rows := make([]int8, v*d)
-	for i, b := range data[off : off+v*d] {
-		rows[i] = int8(b) // #nosec G115 -- reinterpreting the stored two's-complement byte is the format
-	}
+	// The matrix is viewed in place, not copied: an int8 and a byte share
+	// layout and alignment, and Rows is only ever read. data must stay
+	// unchanged for the life of the Asset.
+	rows := unsafe.Slice((*int8)(unsafe.Pointer(&data[off])), v*d) // #nosec G103 -- read-only view of the checked block
 	off += v * d
 	scales := make([]float32, v)
 	for i := range scales {

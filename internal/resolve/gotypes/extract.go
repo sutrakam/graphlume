@@ -17,6 +17,7 @@ type extractor struct {
 	pkg  *types.Package
 
 	callee    map[*ast.Ident]bool              // identifier is the callee of a call expression
+	callAt    map[*ast.Ident]token.Pos         // where the call expression an identifier is the callee of starts
 	construct map[*ast.Ident]bool              // identifier names the type of a composite literal
 	selOf     map[*ast.Ident]*ast.SelectorExpr // the selector an identifier is the Sel of
 	skip      map[*ast.Ident]bool              // receiver type identifiers: declarations, not uses
@@ -35,6 +36,7 @@ func (x *extractor) run(files []*ast.File, report map[string]bool) {
 		}
 		ff := x.s.out.file(rel)
 		x.callee = map[*ast.Ident]bool{}
+		x.callAt = map[*ast.Ident]token.Pos{}
 		x.construct = map[*ast.Ident]bool{}
 		x.selOf = map[*ast.Ident]*ast.SelectorExpr{}
 		x.skip = map[*ast.Ident]bool{}
@@ -202,6 +204,7 @@ func (x *extractor) walk(root ast.Node, haveEncl bool, encl ObjRef, rel string, 
 		case *ast.CallExpr:
 			if id := calleeIdent(n.Fun); id != nil {
 				x.callee[id] = true
+				x.callAt[id] = n.Pos()
 			}
 		case *ast.CompositeLit:
 			if id := calleeIdent(n.Type); id != nil {
@@ -259,6 +262,10 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	p := l.pos(id.Pos())
 	isCallee := x.callee[id]
 	site := Callee{Line: p.Line, Col: p.Column - 1, Name: id.Name}
+	if at, ok := x.callAt[id]; ok {
+		cp := l.pos(at)
+		site.CallLine, site.CallCol = cp.Line, cp.Column-1
+	}
 	record := func() {
 		if isCallee {
 			ff.Callees = append(ff.Callees, site)
@@ -277,6 +284,7 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	}
 	if !repo {
 		x.s.n.External++
+		site.External = true
 		record()
 		return
 	}

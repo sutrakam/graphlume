@@ -15,6 +15,7 @@ import (
 // on a FIFO with no writer it never returned. A non-regular file is refused
 // without blocking.
 func TestTraceLookupOfAFIFODoesNotBlock(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	fifo := filepath.Join(t.TempDir(), "trace.log")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
@@ -41,6 +42,7 @@ func TestTraceLookupOfAFIFODoesNotBlock(t *testing.T) {
 }
 
 func TestTraceLookupRefusesADirectory(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	_, err := run(t, root, "trace-lookup", t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "not a regular file") {

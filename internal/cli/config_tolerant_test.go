@@ -11,6 +11,7 @@ import (
 // diagnose it: status and policy explain run on the defaults with a warning,
 // doctor names the file as a failed check, and every other command refuses.
 func TestBrokenConfigLeavesTheDiagnosticCommands(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "init"); err != nil {
 		t.Fatalf("init: %v\n%s", err, out)

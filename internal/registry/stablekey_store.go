@@ -22,7 +22,8 @@ func loadFileSymbols(ctx context.Context, q rowsQuerier, fileID int64) ([]stored
 	rows, err := q.QueryContext(ctx, `
 		SELECT id, kind, name, fqn, start_line, start_col, end_line, end_col,
 		       COALESCE(signature, ''), COALESCE(doc, ''), exported, confidence, source,
-		       param_count, return_type, flags, stable_key
+		       param_count, return_type, flags, stable_key,
+		       COALESCE(sig_hash, 0), COALESCE(body_hash, 0)
 		  FROM symbols WHERE file_id = ? ORDER BY id`, fileID)
 	if err != nil {
 		return nil, fmt.Errorf("read the file's symbols: %w", err)
@@ -36,7 +37,8 @@ func loadFileSymbols(ctx context.Context, q rowsQuerier, fileID int64) ([]stored
 		s := &st.Sym
 		if err := rows.Scan(&st.ID, &kind, &s.Name, &s.FQN,
 			&s.Range.Start.Line, &s.Range.Start.Col, &s.Range.End.Line, &s.Range.End.Col,
-			&s.Signature, &s.Doc, &exported, &conf, &source, &params, &s.ReturnType, &flags, &st.Key); err != nil {
+			&s.Signature, &s.Doc, &exported, &conf, &source, &params, &s.ReturnType, &flags, &st.Key,
+			&s.SigHash, &s.BodyHash); err != nil {
 			return nil, err
 		}
 		s.ID, s.FileID = st.ID, fileID
@@ -53,6 +55,8 @@ func applySymbolFlags(s *model.Symbol, flags int) {
 	s.Private, s.Trait = flags&model.SymbolFlagPrivate != 0, flags&model.SymbolFlagTrait != 0
 	s.Singleton, s.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
 	s.RefImpl = flags&model.SymbolFlagRefImpl != 0
+	s.Fixture = flags&model.SymbolFlagFixture != 0
+	s.Deprecated = flags&model.SymbolFlagDeprecated != 0
 }
 
 // BackfillStableKeys gives every symbol of a file written before stable keys

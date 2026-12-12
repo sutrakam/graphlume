@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -43,22 +44,22 @@ func (r *Registry) EdgesInto(ctx context.Context, runID int64, ids []int64, kind
 // (?2, a JSON array of ids) of the given kinds (?3). CROSS JOIN keeps the
 // frontier the outer loop, so each id is one probe of idx_edges_src or
 // idx_edges_dst, whatever the statistics say about the run.
-const (
-	edgesFromSQL = `
-		SELECT e.id, e.src_id, e.dst_id, e.kind, e.confidence,
-		       e.evidence_file, e.evidence_line, e.evidence_col, e.source, COALESCE(e.detail,'')
-		  FROM json_each(?2) AS j
-		 CROSS JOIN edges e ON e.index_run_id = ?1 AND e.src_id = j.value
-		 WHERE e.kind IN (SELECT value FROM json_each(?3))
-		 ORDER BY e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line`
-	edgesIntoSQL = `
-		SELECT e.id, e.src_id, e.dst_id, e.kind, e.confidence,
-		       e.evidence_file, e.evidence_line, e.evidence_col, e.source, COALESCE(e.detail,'')
-		  FROM json_each(?2) AS j
-		 CROSS JOIN edges e ON e.index_run_id = ?1 AND e.dst_id = j.value
-		 WHERE e.kind IN (SELECT value FROM json_each(?3))
-		 ORDER BY e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line`
+// They read edges itself, the kind by id (migration 0031), so the kind
+// narrows the index probe.
+var (
+	edgesFromSQL = edgesTouchingSQL("src_id")
+	edgesIntoSQL = edgesTouchingSQL("dst_id")
 )
+
+func edgesTouchingSQL(end string) string {
+	return `
+		SELECT e.id, e.src_id, e.dst_id, ` + store.EdgeKindName("e") + `, e.confidence,
+		       ` + store.EdgeEvidenceFile("e") + `, e.evidence_line, e.evidence_col, ` + store.EdgeSourceName("e") + `, COALESCE(e.detail,'')
+		  FROM json_each(?2) AS j
+		 CROSS JOIN edges e ON e.index_run_id = ?1 AND e.` + end + ` = j.value
+		 WHERE e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (SELECT value FROM json_each(?3)))
+		 ORDER BY e.src_id, e.dst_id, 4, 6, e.evidence_line`
+}
 
 func (r *Registry) edgesTouching(ctx context.Context, query string, runID int64, ids []int64, kinds []model.EdgeKind) ([]model.Edge, error) {
 	if len(ids) == 0 || len(kinds) == 0 {
@@ -99,7 +100,7 @@ func (r *Registry) edgesTouching(ctx context.Context, query string, runID int64,
 // point at, in id order: for EXPOSES, the handlers routes are bound to.
 func (r *Registry) EdgeTargets(ctx context.Context, runID int64, kind model.EdgeKind) ([]int64, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT DISTINCT dst_id FROM edges
+		SELECT DISTINCT dst_id FROM edges_v
 		 WHERE index_run_id = ? AND kind = ?
 		 ORDER BY dst_id`, runID, string(kind))
 	if err != nil {

@@ -29,14 +29,33 @@ import (
 // class's own prefix and read the path attribute (Java, Kotlin); and the cgo
 // backend's queries anchor Go consts and vars, read a decorated Python
 // function once and define TypeScript function-valued bindings.
-const Shared = "5"
+//
+// 6: the extractor sources moved past the golden without a decision: stated
+// receiver types read in one pass per scope, TSX receivers typed as
+// TypeScript's, signature hashes, and wider secret redaction of symbol text.
+// Several can change stored rows, so every file is re-read once.
+//
+// 7: the extractor sources again moved past the golden without a decision
+// (the golden last followed them before batches 4, 8, 11 and 14 merged):
+// leading doc comments and rationale comments on symbols, byte order marks
+// blanked before every scanner, COBOL PERFORM/CALL references, proto and
+// GraphQL type references, embedded-code and template files, assignment
+// writes, and the new analyzers' edges. They change stored rows in many
+// languages, so every file is re-read once. The per-language bumps below for
+// generic arguments (java 2, c_sharp 1, typescript 2, tsx 1) are covered by
+// this one too.
+const Shared = "7"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
 //
 // go 3, java 1, python 1, typescript 1: a file the pure-Go runtime fails on is
 // read by the C runtime in a cgo_parser build, lone-CR-normalised.
-var perLanguage = map[string]int{"go": 3, "java": 1, "python": 1, "typescript": 1}
+//
+// java 2, c_sharp 1, typescript 2, tsx 1: references keep the generic
+// arguments of supertype clauses and stated receiver types, with the file's
+// own type parameters recorded as "?" (parse/typeargs.go).
+var perLanguage = map[string]int{"go": 3, "java": 2, "python": 1, "typescript": 2, "c_sharp": 1, "tsx": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

@@ -41,6 +41,8 @@ func newResolveCmd(g *Global) *cobra.Command {
 	var reResolve bool
 	var resolveTimeout time.Duration
 	var foreground bool
+	var workers int
+	var memLimit string
 
 	cmd := &cobra.Command{
 		Use:   "resolve",
@@ -76,6 +78,14 @@ typescript-language-server, rust-analyzer, jdtls, csharp-ls, ruby-lsp,
 phpactor) for remaining ambiguous call sites (requires --allow-repo-build for
 servers that evaluate project build files).`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateMemoryFlags(workers, memLimit); err != nil {
+				return err
+			}
+			limiter, err := newIndexMemoryLimit(memLimit, g.Log())
+			if err != nil {
+				return err
+			}
+			defer limiter.Restore()
 			ctx := cmd.Context()
 			cfg := g.Config()
 			start := time.Now()
@@ -157,6 +167,7 @@ servers that evaluate project build files).`,
 			stats, err := pipeline.Resolve(ctx, reg, run.ID, pipeline.ResolveOptions{
 				MinConfidence: min,
 				BatchSize:     resolveBatchSize,
+				RepoRoot:      cfg.RepoRoot,
 				OnProgress: func(done int64) {
 					if bar != nil {
 						bar.Update(done, run.FilesIndexed)
@@ -198,6 +209,9 @@ servers that evaluate project build files).`,
 				return err
 			}
 			cfgUse, err := reg.BindConfigUsages(ctx, run.ID)
+			if err == nil {
+				_, err = pipeline.BindDeclared(ctx, reg, run.ID, cfg.RepoRoot)
+			}
 			stopLink()
 			if err != nil {
 				return err
@@ -239,6 +253,7 @@ servers that evaluate project build files).`,
 						Logger:         g.Log(),
 						AllowRepoBuild: allowBuild,
 						Restrictions:   cfg.Restrictions,
+						PassEnv:        cfg.IndexerPassEnv,
 					})
 				}
 				stopGo := func() {}
@@ -246,7 +261,7 @@ servers that evaluate project build files).`,
 					stopGo = whileRunning(ui, "Type-checking Go packages")
 				}
 				endGo := phasetrace.Begin("resolve", "go/types")
-				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot})
+				goOut = pipeline.CheckGoTypes(ctx, reg, run.ID, pipeline.GoTypesOptions{Root: cfg.RepoRoot, Workers: workers, GOOS: cfg.GoGOOS, Tags: cfg.GoBuildTags})
 				endGo()
 				stopGo()
 				if ctx.Err() != nil {
@@ -561,6 +576,8 @@ servers that evaluate project build files).`,
 			return nil
 		},
 	}
+	addMemoryFlags(cmd, &workers, &memLimit)
+	cmd.Flags().Lookup("workers").Usage = "Go packages type-checked at once (default: GRAPHLUME_GOTYPES_WORKERS, else the CPUs; the memory budget may hold it lower)"
 	cmd.Flags().StringVar(&minConfidence, "min-confidence", "", "drop bindings weaker than: high|medium|low")
 	cmd.Flags().StringVar(&accuracy, "accuracy", "",
 		"override the accuracy mode for this run: fast|auto|exact (fast skips the Go type check)")

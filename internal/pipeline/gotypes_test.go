@@ -22,7 +22,7 @@ func (h *harness) edgesInto(dstName string) []edgeRow {
 	h.t.Helper()
 	rows, err := h.db.QueryContext(context.Background(), `
 		SELECT s.name, d.name, e.kind, e.confidence, COALESCE(e.detail,'')
-		  FROM edges e
+		  FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id
 		  JOIN symbols d ON d.id = e.dst_id
 		 WHERE e.index_run_id = ? AND d.name = ? AND e.kind = 'CALLS'

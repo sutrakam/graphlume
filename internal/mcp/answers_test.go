@@ -127,6 +127,7 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"impact":          {"symbol": target},
 		"changes":         {"base": "HEAD"},
 		"patch":           {"path": path, "content": "package p\nfunc F() {}\n"},
+		"preview_edit":    {"path": path, "content": "package p\nfunc F() {}\n"},
 		"owners":          {"symbol": target},
 		"coverage":        {},
 		"rename":          {"name": target, "new_name": target + "Renamed"},
@@ -136,8 +137,10 @@ func callsForEveryTool(target, path string) map[string]map[string]any {
 		"config":          {"key": "DATABASE_URL"},
 		"outline":         {"path": path},
 		"diff":            {"diff": "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"},
+		"compress_diff":   {"diff": "--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-old\n+new\n"},
 		"blindspots":      {},
 		"deadcode":        {"min_certainty": "possible"},
+		"deprecated":      {},
 		"hotspots":        {},
 		"busfactor":       {},
 		"communities":     {},
@@ -1179,5 +1182,34 @@ func TestTheFirstLineGivesItsReasonOnce(t *testing.T) {
 		if !strings.Contains(strings.ToUpper(first), "UNKNOWN") {
 			t.Errorf("%s: first line = %q", tool, first)
 		}
+	}
+}
+
+// TestToolsCountMode: count_only answers how many rows exist and carries none,
+// so a page can put a count on a tab without paying for the rows.
+func TestToolsCountMode(t *testing.T) {
+	fs := serverFor(t, manyCallers)
+	text, res := answer(t, fs.sess, "callers", map[string]any{"name": "cn", "count_only": true})
+	if res.IsError {
+		t.Fatalf("count_only was rejected:\n%s", text)
+	}
+	if n := rowCount(text); n != 0 {
+		t.Errorf("count_only carried %d rows, want none:\n%s", n, text)
+	}
+	if !strings.Contains(firstLine(text), "180 caller(s) of cn") {
+		t.Errorf("first line does not give the count: %q", firstLine(text))
+	}
+	for _, bad := range []string{"truncated:", "so 130 are not shown", "Pass offset="} {
+		if strings.Contains(text, bad) {
+			t.Errorf("a counted answer talks about cut rows (%q):\n%s", bad, text)
+		}
+	}
+	if strings.HasPrefix(firstLine(text), leadIncomplete) {
+		t.Errorf("a counted answer is marked incomplete: %q", firstLine(text))
+	}
+	// The same call without the flag still pages.
+	full, _ := answer(t, fs.sess, "callers", map[string]any{"name": "cn"})
+	if n := rowCount(full); n != 50 {
+		t.Errorf("default page carries %d rows, want 50", n)
 	}
 }

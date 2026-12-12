@@ -30,10 +30,19 @@ func newServeCmd(g *Global) *cobra.Command {
 		watchTree            bool
 		checkEdits           bool
 		allowEdits           bool
+		readOnly             bool
+		toolProfile          string
 		estateFile           string
 		stateless            bool
 		reuseToken           bool
+		syncRepos            bool
+		githubApp            bool
 		allowPathTokenRemote bool
+		serveAllRepos        bool
+		reposFile            string
+		shared               bool
+		sharedDaemon         bool
+		sharedSocket         string
 	)
 
 	cmd := &cobra.Command{
@@ -72,7 +81,8 @@ not exist for it, and --audit-log records the token's name with every call:
 
     graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl
 
-The file is read at start and again on 'graphlume reload' (SIGHUP): added
+The file is read at start, again on 'graphlume reload' (SIGHUP), and again
+when its modification time changes (checked every 5 seconds, on every OS): added
 tokens work at once, removed or expired ones are refused on their next request,
 and a file that no longer parses leaves the tokens as they were.
 
@@ -111,6 +121,20 @@ are not reflected.
 With --watch the server also keeps the index current between questions, as
 'graphlume watch' does. Nothing is printed: stdout is the MCP transport.
 
+With --all it serves every repository in the registry from one listener
+instead of one project, or with --repos FILE the repositories that file lists
+(one registry id or repository root per line). Each repository answers at
+/r/<id>/mcp and /r/<id>/api/v1 and is opened on its first request; /repos
+lists the ids. Every tool takes an optional project argument naming another
+served repository, and the estate tool (full profile) answers across all of
+them. Only an Authorization bearer header is accepted. Without
+--tokens-file the one token comes from GRAPHLUME_MCP_TOKEN or is generated
+into ~/.graphlume/serve-all-token; with it, each named token's repos decide
+which repositories it sees and its paths narrow every answer. /metrics needs
+an admin token with no repos or paths.
+
+    graphlume serve --http 127.0.0.1:7788 --all --profile full
+
 With --estate the full profile also exposes the estate tool, which answers
 what 'graphlume system' answers across a multi-repository estate: HTTP route
 links, shared tables and Go module links between members, and callers and
@@ -126,6 +150,18 @@ The exposed tool set is governed by mcp.profile in .graphlume.yml
 (minimal | standard | full). The default is deliberately small: every tool's
 schema is injected into the agent's context on every request, so a large tool
 surface spends the very context this tool exists to save.
+
+With --shared the process a client launches is a thin relay to one server
+per user, on the socket ~/.graphlume/run/serve.sock (readable and writable by
+you alone). The relay starts that server when none answers, and the server
+exits after 30 minutes with no client. It holds each repository open once,
+with one semantic model, however many clients use it, so many agent windows
+cost about what one does:
+
+    claude mcp add graphlume -- graphlume --project /path/to/repo serve --shared
+
+The server keeps the --profile, --tool-profile, --read-only, --allow-edits
+and --check-edits of the relay that started it.
 
 Responses are bounded and never contain whole files. Repository content is
 labelled as untrusted evidence, because indexed source may have been written by
@@ -148,21 +184,101 @@ someone other than you.`,
 			if httpAddr == "" && allowPathTokenRemote {
 				return errors.New("--allow-path-token-remote applies only with --http")
 			}
+			if githubApp && !serveAllRepos && reposFile == "" {
+				return errors.New("--github-app applies only with --all or --repos")
+			}
+			if syncRepos && !serveAllRepos && reposFile == "" {
+				return errors.New("--sync applies only with --all or --repos")
+			}
 			if tokensFile != "" && allowPathTokenRemote {
 				return errors.New("--allow-path-token-remote cannot be used with --tokens-file: a shared server reads tokens from the Authorization header only")
+			}
+			if shared || sharedDaemon {
+				if httpAddr != "" || serveAllRepos || reposFile != "" || listTools || watchTree || estateFile != "" {
+					return errors.New("--shared serves stdio clients through one server per user; it cannot be used with --http, --all, --repos, --list-tools, --watch or --estate")
+				}
+				if profileFlag != "" {
+					if err := checkProfileFlag(profileFlag); err != nil {
+						return err
+					}
+				}
+				path := sharedSocket
+				if path == "" {
+					p, err := sharedSocketPath()
+					if err != nil {
+						return err
+					}
+					path = p
+				}
+				if sharedDaemon {
+					opts := agentServerOptions{
+						AuditPath:   auditLog,
+						CheckEdits:  checkEdits,
+						FillDeps:    true,
+						AllowEdits:  allowEdits,
+						ReadOnly:    readOnly,
+						ToolProfile: toolProfile,
+						Profile:     config.MCPProfile(profileFlag),
+					}
+					defer registerProcess(g, "serve", "shared "+path, "")()
+					return runSharedServer(ctx, g, opts, path)
+				}
+				execSlimRelay()
+				root := cfg.RepoRoot
+				if root == "" {
+					return errors.New("--shared needs a project: run it inside a repository or give --project")
+				}
+				flags, err := sharedRelayFlags(profileFlag, toolProfile, auditLog, readOnly, allowEdits, checkEdits)
+				if err != nil {
+					return err
+				}
+				runCtx, stopWatch := exitWhenParentDies(ctx, parentPollInterval)
+				defer stopWatch()
+				return relayShared(runCtx, path, root, flags, os.Stdin, os.Stdout)
 			}
 			// The flag, when given, wins over serve.stateless in user config.
 			if !cmd.Flags().Changed("stateless") {
 				stateless = cfg.ServeStateless
 			}
+			if serveAllRepos || reposFile != "" {
+				if err := checkServeAllFlags(httpAddr, serveAllRepos, reposFile, tokensFile, estateFile, allowPathTokenRemote, watchTree, listTools); err != nil {
+					return err
+				}
+				opts := agentServerOptions{
+					AuditPath:   auditLog,
+					CheckEdits:  checkEdits,
+					FillDeps:    true,
+					AllowEdits:  allowEdits,
+					ReadOnly:    readOnly,
+					ToolProfile: toolProfile,
+					SessionMode: serveSessionMode(httpAddr, stateless),
+				}
+				if profileFlag != "" {
+					if err := checkProfileFlag(profileFlag); err != nil {
+						return err
+					}
+					opts.Profile = config.MCPProfile(profileFlag)
+				}
+				defer registerProcess(g, "serve", httpAddr, "")()
+				return serveAll(ctx, g, opts, httpServeOptions{
+					Addr:         httpAddr,
+					AllowRemote:  allowRemote,
+					AllowedHosts: allowedHosts,
+					Stateless:    stateless,
+				}, reposFile, tokensFile, reuseToken, syncRepos, githubApp, cmd.ErrOrStderr())
+			}
 
 			dbPath := g.DBPath()
+			gate := &auditGate{}
 			serverOpts := agentServerOptions{
-				AuditPath:  auditLog,
-				CheckEdits: checkEdits,
-				FillDeps:   true,
-				AllowEdits: allowEdits,
-				Estate:     estateFile,
+				AuditGate:   gate,
+				AuditPath:   auditLog,
+				CheckEdits:  checkEdits,
+				FillDeps:    true,
+				AllowEdits:  allowEdits,
+				ReadOnly:    readOnly,
+				ToolProfile: toolProfile,
+				Estate:      estateFile,
 				// Over stdio the client is this machine's own user.
 				ListAllProjects: httpAddr == "",
 				SessionMode:     serveSessionMode(httpAddr, stateless),
@@ -179,6 +295,12 @@ someone other than you.`,
 				profile = serverOpts.Profile
 			}
 			open := openAgentServer
+			// A stdio server a client launched follows the client's roots
+			// (serve_roots.go) unless --project named one.
+			followRoots := !listTools && g.Project == "" && serveWithoutIndex(httpAddr != "", stdinIsTerminal())
+			if followRoots {
+				serverOpts.RootsView = &rootsView{}
+			}
 			// A client that launched this over a pipe cannot show the user an
 			// exit message, so on a project with no index it gets a running
 			// server whose every answer says what to run. A person at a
@@ -194,9 +316,21 @@ someone other than you.`,
 						"in", cfg.RepoRoot)
 				}
 			}
+			// Every tool takes `root`: another registered checkout, or a
+			// linked worktree of one, answered from its own index.
+			rootRouter, closeRoots := rootRouterFor(ctx, g, serverOpts)
+			defer closeRoots()
+			serverOpts.RootRouter = rootRouter
 			srv, closeServer, err := open(ctx, g, serverOpts)
 			if err != nil {
 				return err
+			}
+			if followRoots {
+				// An index found from the working directory is a guess: the
+				// client's roots, when it has them, decide.
+				if _, statErr := os.Stat(dbPath); statErr == nil {
+					closeServer = attachRootRouting(ctx, g, srv, serverOpts, closeServer)
+				}
 			}
 			defer closeServer()
 
@@ -208,14 +342,24 @@ someone other than you.`,
 					// its own connection; the server reads the committed run
 					// and notices the update on its next request (see
 					// Server.currentRun). Output goes nowhere: on stdio,
-					// stdout is the protocol.
+					// stdout is the protocol. The watcher ends with the server:
+					// serve cancels it and waits for it before returning, so
+					// nothing writes into .graphlume or holds the watch lease
+					// once serve is done.
+					watchCtx, stopWatcher := context.WithCancel(ctx)
+					watcherDone := make(chan struct{})
+					defer func() {
+						stopWatcher()
+						<-watcherDone
+					}()
 					go func() {
-						werr := watchLoop(ctx, g, 300*time.Millisecond, io.Discard, io.Discard)
+						defer close(watcherDone)
+						werr := watchLoop(watchCtx, g, 300*time.Millisecond, io.Discard, io.Discard)
 						if errors.Is(werr, errAlreadyWatched) {
 							g.Log().Info("another GraphLume process already watches this repository; --watch leaves it to that one")
 							return
 						}
-						if werr != nil && ctx.Err() == nil {
+						if werr != nil && watchCtx.Err() == nil {
 							g.Log().Warn("the in-process watcher stopped; answers may describe code from before your edits", "error", werr)
 						}
 					}()
@@ -255,6 +399,8 @@ someone other than you.`,
 					AllowRemote:  allowRemote,
 					AllowedHosts: allowedHosts,
 					Stateless:    stateless,
+					AuditReady:   gate.Ready,
+					Ready:        indexFreshness(dbPath),
 				}, tokensFile)
 			}
 
@@ -308,6 +454,8 @@ someone other than you.`,
 					PathToken:     pathToken,
 					PathTokenFile: pathTokenFile,
 					Stateless:     stateless,
+					AuditReady:    gate.Ready,
+					Ready:         indexFreshness(dbPath),
 				}, g.Log(), cmd.ErrOrStderr(), tokenFrom)
 			}
 
@@ -328,7 +476,9 @@ someone other than you.`,
 				Reader: io.NopCloser(newSessionFilter(os.Stdin, sess, g.Log())),
 				Writer: nopWriteCloser{sess.Writer()},
 			}
-			if err := srv.Run(ctx, transport); err != nil {
+			runCtx, stopWatch := exitWhenParentDies(ctx, parentPollInterval)
+			defer stopWatch()
+			if err := srv.Run(runCtx, transport); err != nil {
 				if errors.Is(err, context.Canceled) {
 					return nil
 				}
@@ -361,12 +511,30 @@ someone other than you.`,
 	cmd.Flags().BoolVar(&reuseToken, "reuse-token", false,
 		"with --http, reuse an existing .graphlume/mcp-token across restarts instead of generating a new one")
 	cmd.Flags().StringVar(&tokensFile, "tokens-file", "", "with --http, accept the named, scoped tokens in this file instead of one token (see 'serve create-token')")
-	cmd.Flags().StringVar(&profileFlag, "profile", "", "MCP profile (minimal, standard, full, compact/frontdoor)")
+	addProfileFlag(cmd, &profileFlag, "")
 	cmd.Flags().BoolVar(&allowEdits, "allow-edits", false,
-		"allow editing actions (replace_body, insert_after, safe_delete) to write changes to disk (otherwise dry-run only)")
+		"list the graphlume_edit tool (replace_body, insert_after, safe_delete) so edits can write to disk (otherwise it is not offered)")
+	cmd.Flags().BoolVar(&readOnly, "read-only", false,
+		"never list the graphlume_edit tool and mark every tool read-only; wins over --allow-edits")
+	cmd.Flags().StringVar(&toolProfile, "tool-profile", "", devmcp.ToolProfileFlagUsage)
 	cmd.Flags().StringVar(&estateFile, "estate", "",
 		"serve the estate tool (full profile) over the members in this estate file (YAML: members: [{name, index}])")
+	cmd.Flags().BoolVar(&serveAllRepos, "all", false,
+		"with --http, serve every repository in the registry, each at /r/<id>/mcp and /r/<id>/api/v1, opened when first asked")
+	cmd.Flags().BoolVar(&syncRepos, "sync", false,
+		"with --all or --repos, fetch each repository every sync.interval and on a push webhook at /hooks/sync/<id> (signed with "+syncSecretEnv+"), and swap in its updated index")
+	cmd.Flags().BoolVar(&githubApp, "github-app", false,
+		"with --all or --repos, answer a GitHub App's pull-request webhooks at /hooks/github-app with a check run holding the pr-impact verdict (credentials from "+githubAppIDEnv+", "+githubAppKeyEnv+" and "+githubAppSecretEnv+")")
+	cmd.Flags().BoolVar(&shared, "shared", false,
+		"relay this stdio client to one server per user on ~/.graphlume/run/serve.sock, starting it when none answers")
+	cmd.Flags().BoolVar(&sharedDaemon, "shared-daemon", false, "run the shared server itself (started by --shared)")
+	cmd.Flags().StringVar(&sharedSocket, "shared-socket", "", "with --shared, the socket of the shared server (default ~/.graphlume/run/serve.sock)")
+	_ = cmd.Flags().MarkHidden("shared-daemon")
+	_ = cmd.Flags().MarkHidden("shared-socket")
+	cmd.Flags().StringVar(&reposFile, "repos", "",
+		"with --http, serve the repositories listed in this file (one registry id or repository root per line) as --all does")
 	cmd.AddCommand(newServeCreateTokenCmd(g))
+	cmd.AddCommand(newServeListTokensCmd(g), newServeRevokeTokenCmd(g))
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }

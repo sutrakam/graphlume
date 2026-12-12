@@ -62,6 +62,23 @@ const (
 	FrameworkCSharpMinimal Framework = "csharp-minimal"
 	FrameworkRustActix     Framework = "rust-actix"
 	FrameworkRustAxum      Framework = "rust-axum"
+	FrameworkASPNetMVC     Framework = "aspnet-mvc"
+	FrameworkRails         Framework = "rails"
+	FrameworkLaravel       Framework = "laravel"
+	FrameworkSymfony       Framework = "symfony"
+	FrameworkPhoenix       Framework = "phoenix"
+	FrameworkSvelteKit     Framework = "sveltekit"
+	FrameworkNuxt          Framework = "nuxt"
+	FrameworkRemix         Framework = "remix"
+	FrameworkTRPC          Framework = "trpc"
+	FrameworkRustRocket    Framework = "rust-rocket"
+	FrameworkJAXRS         Framework = "jax-rs"
+	FrameworkMicronaut     Framework = "micronaut"
+	FrameworkKtor          Framework = "ktor"
+	FrameworkFastify       Framework = "fastify"
+	FrameworkNodeHTTP      Framework = "node-http"
+	FrameworkHono          Framework = "hono"
+	FrameworkExpo          Framework = "expo"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -128,8 +145,11 @@ func SupportedFrameworks() []Framework {
 	return []Framework{
 		FrameworkSpring, FrameworkGoHTTP, FrameworkGoChi,
 		FrameworkFastAPI, FrameworkFlask, FrameworkDjango, FrameworkExpress,
-		FrameworkNest, FrameworkNext,
-		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustAxum,
+		FrameworkNest, FrameworkNext, FrameworkSvelteKit, FrameworkNuxt, FrameworkRemix, FrameworkTRPC,
+		FrameworkCSharpMinimal, FrameworkRustActix, FrameworkRustRocket, FrameworkRustAxum,
+		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
+		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
+		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -165,25 +185,59 @@ func Extract(path string, src []byte) []Route {
 
 	switch lang {
 	case "java":
-		return withPath(append(extractSpring(lines), extra...))
+		routes := append(extractSpring(lines), extractJAXRS(lines)...)
+		routes = append(routes, extractMicronaut(lines)...)
+		if strings.HasSuffix(path, ".kt") || strings.HasSuffix(path, ".kts") {
+			// Kotlin rides the JVM annotation extractors and adds the Ktor
+			// routing DSL, which only Kotlin spells.
+			routes = append(routes, extractKtor(lines)...)
+		}
+		return withPath(append(routes, extra...))
 	case "go":
 		return withPath(append(extractGo(lines), extra...))
 	case "python":
 		routes := extractPython(lines)
 		if isDjangoURLConf(path) {
 			routes = append(routes, extractDjango(lines)...)
+			routes = append(routes, extractDRF(lines)...)
 		}
 		return withPath(append(routes, extra...))
 	case "csharp":
-		return withPath(extractCSharpMinimal(lines))
+		return withPath(append(extractCSharpMinimal(lines), extractAspNetMVC(lines)...))
 	case "rust":
 		return withPath(extractRust(lines))
 	case "proto":
 		return withPath(extractProto(lines))
+	case "ruby":
+		if isRailsRoutesFile(path) {
+			return withPath(extractRails(lines))
+		}
+	case "php":
+		var routes []Route
+		if isLaravelRoutesFile(path) {
+			routes = extractLaravel(path, lines)
+		}
+		return withPath(append(routes, extractSymfony(lines)...))
+	case "elixir":
+		if isPhoenixRouterFile(path) {
+			return withPath(extractPhoenix(lines))
+		}
 	case "js":
-		routes := append(extractExpress(lines), extractNest(lines)...)
+		var routes []Route
+		if hono := extractHono(lines); hono != nil {
+			// A Hono app shares Express's call shapes; its routes are labelled
+			// Hono, not reported twice.
+			routes = append(hono, extractNest(lines)...)
+		} else {
+			routes = append(extractExpress(lines), extractNest(lines)...)
+		}
+		routes = append(routes, extractFastify(lines)...)
+		routes = append(routes, extractNodeHTTP(lines)...)
+		routes = append(routes, extractExpo(path, lines)...)
 		routes = append(routes, extra...)
-		return withPath(append(routes, extractNext(path, lines)...))
+		routes = append(routes, extractNext(path, lines)...)
+		routes = append(routes, extractFSConv(path, lines)...)
+		return withPath(append(routes, extractTRPC(lines)...))
 	}
 	return nil
 }
@@ -344,6 +398,10 @@ func languageOf(path string) string {
 	switch {
 	case strings.HasSuffix(path, ".java"):
 		return "java"
+	case strings.HasSuffix(path, ".kt"), strings.HasSuffix(path, ".kts"):
+		// Kotlin shares Spring's annotations with Java; only the handler
+		// declaration differs (see kotlinFunDecl).
+		return "java"
 	case strings.HasSuffix(path, ".go"):
 		return "go"
 	case strings.HasSuffix(path, ".py"):
@@ -352,13 +410,20 @@ func languageOf(path string) string {
 		return "csharp"
 	case strings.HasSuffix(path, ".rs"):
 		return "rust"
+	case strings.HasSuffix(path, ".rb"):
+		return "ruby"
+	case strings.HasSuffix(path, ".php"):
+		return "php"
+	case strings.HasSuffix(path, ".ex"), strings.HasSuffix(path, ".exs"):
+		return "elixir"
 	case strings.HasSuffix(path, ".proto"):
 		return "proto"
 	case strings.HasSuffix(path, ".graphql"), strings.HasSuffix(path, ".gql"):
 		return "graphql"
 	case strings.HasSuffix(path, ".ts"), strings.HasSuffix(path, ".js"),
 		strings.HasSuffix(path, ".tsx"), strings.HasSuffix(path, ".jsx"),
-		strings.HasSuffix(path, ".mjs"),
+		strings.HasSuffix(path, ".mjs"), strings.HasSuffix(path, ".cjs"),
+		strings.HasSuffix(path, ".mts"), strings.HasSuffix(path, ".cts"),
 		// Single-file components. The <script> block is ordinary JS or TS, and
 		// the line-oriented scan this package uses reads it perfectly well —
 		// the template and style blocks contain none of the patterns it looks
@@ -389,7 +454,10 @@ var (
 	springMethodIn = relazy.New(`RequestMethod\.(\w+)`)
 	// springPathAttr is a mapping's path when it is named: path = "/x",
 	// value = "/x", or the first of an array, value = {"/x", "/y"}.
-	springPathAttr = relazy.New(`\b(?:path|value)\s*=\s*\{?\s*"([^"]*)"`)
+	springPathAttr = relazy.New(`\b(?:path|value)\s*=\s*[{\[]?\s*"([^"]*)"`)
+	// kotlinFunDecl is a Kotlin handler declaration: modifiers, `fun`, optional
+	// type parameters and extension receiver, then the name.
+	kotlinFunDecl = relazy.New(`^\s*(?:(?:public|private|protected|internal|suspend|override|open|inline)\s+)*fun\s+(?:<[^>]*>\s*)?(?:[\w.<>?]+\.)?(\w+)\s*\(`)
 	// javaTypeDecl is a class-like declaration, the point where a class-level
 	// mapping takes effect and a previous class's ends.
 	javaTypeDecl = relazy.New(`(?:^|\s)(?:class|interface|enum|record)\s+[A-Za-z_$]`)
@@ -404,7 +472,7 @@ func springPath(args string) string {
 	if m := springPathAttr.FindStringSubmatch(args); m != nil {
 		return m[1]
 	}
-	positional := strings.TrimLeft(strings.TrimSpace(args), "{ \t\r\n")
+	positional := strings.TrimLeft(strings.TrimSpace(args), "{[ \t\r\n")
 	if strings.HasPrefix(positional, `"`) {
 		return firstQuoted(positional)
 	}
@@ -527,7 +595,10 @@ func extractSpring(lines []string) []Route {
 			Line:       i + 1,
 			Confidence: model.ConfidenceHigh,
 		}
-		r.Handler = handlerAfter(lines, endLine, javaMethodDecl)
+		r.Handler = handlerAfter(lines, endLine, kotlinFunDecl)
+		if r.Handler == "" {
+			r.Handler = handlerAfter(lines, endLine, javaMethodDecl)
+		}
 		out = append(out, r)
 	}
 	return out
@@ -1623,7 +1694,12 @@ func extractCSharpMinimal(lines []string) []Route {
 // ---------------------------------------------------------------- Rust (Actix & Axum)
 
 var (
-	rustActixAttr = relazy.New(`^#\[\s*(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
+	// rustAttr reads `#[get("/x")]` and its path-qualified spellings
+	// (`#[actix_web::get("/x")]`, `#[rocket::get("/x")]`); group 1 is the
+	// qualifier, if any.
+	rustActixAttr = relazy.New(`^#\[\s*((?:\w+::)*)(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
+	rustUseRocket = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?rocket\b|^\s*#\[macro_use\]\s*extern\s+crate\s+rocket\b`)
+	rustUseActix  = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?actix_web\b`)
 	rustAxumRoute = relazy.New(`\.route\s*\(\s*"([^"]*)"\s*,\s*`)
 	rustAxumVerb  = relazy.New(`(get|post|put|patch|delete)\s*\(\s*(\w+)`)
 	rustFnDecl    = relazy.New(`(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(`)
@@ -1631,21 +1707,38 @@ var (
 
 func extractRust(lines []string) []Route {
 	var out []Route
+	// The bare `#[get("/x")]` is Rocket's and Actix's alike: the file's `use`
+	// lines say which crate brought the macro in.
+	rocket, actix := false, false
+	for _, l := range lines {
+		rocket = rocket || rustUseRocket.MatchString(l)
+		actix = actix || rustUseActix.MatchString(l)
+	}
 	for i := 0; i < len(lines); i++ {
 		trimmed := strings.TrimSpace(lines[i])
 		if strings.HasPrefix(trimmed, "//") {
 			continue
 		}
-		// Actix macro attribute: #[get("/path")]
+		// Actix and Rocket macro attribute: #[get("/path")]
 		if m := rustActixAttr.FindStringSubmatch(trimmed); m != nil {
-			verb := strings.ToUpper(m[1])
-			routePath := m[2]
+			verb := strings.ToUpper(m[2])
+			routePath := m[3]
 			handler := rustHandlerAfter(lines, i)
+			fw := FrameworkRustActix
+			switch {
+			case strings.HasPrefix(m[1], "rocket::"):
+				fw = FrameworkRustRocket
+			case strings.HasPrefix(m[1], "actix_web::"):
+			case m[1] != "":
+				continue // some other crate's macro
+			case rocket && !actix:
+				fw = FrameworkRustRocket
+			}
 			out = append(out, Route{
 				Method:     verb,
 				Path:       routePath,
 				Handler:    handler,
-				Framework:  FrameworkRustActix,
+				Framework:  fw,
 				Line:       i + 1,
 				Confidence: model.ConfidenceHigh,
 			})

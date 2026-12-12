@@ -1060,6 +1060,9 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			return res, err
 		}
 		res.Contradicted = n
+		if err := imp.recordExternalSites(ctx, mode, tb, checked); err != nil {
+			return res, err
+		}
 	}
 
 	// Last, and only once every edge is on disk: the reference-level join reads
@@ -1110,11 +1113,19 @@ func addUpgrade(dst *registry.UpgradeStats, src registry.UpgradeStats) {
 // checked. Known is false when it could not say; DstFQN is the declaration it
 // resolved to when that is one the facts define, else "".
 type CallSite struct {
-	Path   string
-	Line   int
-	Name   string
-	Known  bool
-	DstFQN string
+	Path string
+	Line int
+	Col  int
+	// CallLine and CallCol are where the call expression starts, the position
+	// a parser's call reference has. 0, 0 when the producer did not say.
+	CallLine, CallCol int
+	Name              string
+	Known             bool
+	DstFQN            string
+	// External: the compiler resolved the callee to code outside the
+	// repository. The site is recorded so the heuristic resolver leaves it
+	// alone (registry.RecordExternalSites).
+	External bool
 }
 
 type siteKey struct {
@@ -1208,4 +1219,47 @@ func provenOnlyIfDirect(c model.Confidence, m attrib.Match) model.Confidence {
 		return model.ConfidenceHigh
 	}
 	return attrib.Confidence(c, m)
+}
+
+// recordExternalSites replaces, for every file the compiler checked, the
+// positions of the calls it proved leave the repository. The heuristic resolver
+// reads them (registry.ExternalSites) and binds nothing there.
+//
+// A parser's call reference sits where the call expression starts, and every
+// call of a chain (a.F().G()) starts at the same place, so a position is
+// recorded only when every call the compiler saw starting there is external and
+// resolved: one repository call in the chain keeps the whole position open.
+func (imp *Importer) recordExternalSites(ctx context.Context, mode runMode, tb *tables, checked map[string]bool) error {
+	type at struct {
+		path      string
+		line, col int
+	}
+	external := map[at]bool{}
+	for _, s := range mode.sites {
+		if !checked[s.Path] || s.CallLine == 0 {
+			continue
+		}
+		k := at{s.Path, s.CallLine, s.CallCol}
+		ext, seen := external[k]
+		if !seen {
+			ext = true
+		}
+		external[k] = ext && s.External && s.Known
+	}
+	byFile := map[int64][][2]int{}
+	for k, ext := range external {
+		if !ext {
+			continue
+		}
+		if id, ok := tb.fileIDs[k.path]; ok {
+			byFile[id] = append(byFile[id], [2]int{k.line, k.col})
+		}
+	}
+	cleared := make([]int64, 0, len(checked))
+	for p := range checked {
+		if id, ok := tb.fileIDs[p]; ok {
+			cleared = append(cleared, id)
+		}
+	}
+	return imp.reg.ReplaceExternalSites(ctx, cleared, byFile)
 }

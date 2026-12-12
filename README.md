@@ -17,7 +17,7 @@ every answer backed by `file:line` evidence and a confidence level.
 [![CI](https://img.shields.io/github/actions/workflow/status/sutrakam/graphlume/ci.yml?label=CI&style=flat-square&color=111315)](https://github.com/sutrakam/graphlume/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0a7468)](https://github.com/sutrakam/graphlume/releases/latest)
 [![Go Reference](https://img.shields.io/badge/go-reference-111315?style=flat-square&logo=go&logoColor=white)](https://pkg.go.dev/github.com/satyendrakumarsingh/graphlume)
-[![MCP tools](https://img.shields.io/badge/MCP-52_tools-111315?style=flat-square)](docs/reference/mcp-tools.md)
+[![MCP tools](https://img.shields.io/badge/MCP-55_tools-111315?style=flat-square)](docs/reference/mcp-tools.md)
 [![Languages](https://img.shields.io/badge/languages-206-111315?style=flat-square)](#languages)
 [![License](https://img.shields.io/badge/license-Apache--2.0-111315?style=flat-square)](LICENSE)
 
@@ -144,7 +144,7 @@ go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 ```
 
 ```bash
-docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
 ```
 
 ```bash
@@ -165,13 +165,13 @@ graphlume init --all
 
 This builds the index in `.graphlume/index.db`, registers the MCP server with every coding agent it finds, and adds a short guidance block to `AGENTS.md` so the agent uses GraphLume before it falls back to grep. The compiler indexers GraphLume can install itself (pinned, checksum-verified, no npm needed) are offered together in one question, with what each downloads; anything that changes your system, such as a package manager or a build of the repository, is asked on its own; last comes the optional semantic search model (`--no-semantic` skips it). Nothing is installed without your confirmation.
 
-Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v22, and read-only commands and the portal say so until you do. The next `graphlume index` reads every file once more, and the next `resolve` rebuilds the compiler indexes in your user cache directory.
+Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads index schema v23, and read-only commands and the portal say so until you do. The next `graphlume index` reads every file once more, and the next `resolve` rebuilds the compiler indexes in your user cache directory.
 
 **3. Ask your agent**
 
 > *What breaks if I change `<your function>`?*
 
-Agents get answers about the code as it is now: the server re-indexes edited files before it answers. To remove everything later, run `graphlume clean` (this project; `--project NAME` or `--all-projects` for others, `--list` to see them, `--only`/`--keep` to choose what goes) or `graphlume uninstall` (the whole machine); all accept `--dry-run`.
+Agents get answers about the code as it is now: the server re-indexes edited files before it answers. To remove everything later, run `graphlume clean` (this project; `--target NAME` or `--all-projects` for others, `--list` to see them, `--only`/`--keep` to choose what goes) or `graphlume uninstall` (the whole machine); all accept `--dry-run`.
 
 > [!TIP]
 > **Next:** the [user guide](docs/USER_GUIDE.md) walks through setup, connecting each agent and every command by task, with real output.
@@ -264,7 +264,7 @@ Follow a change past the function boundary into routes, data, events and deploym
 | Command | Answers |
 |---|---|
 | `api` | Which endpoints this service exposes (HTTP, gRPC, GraphQL, WebSocket and MCP tools), and the handler behind each |
-| `db` | Which code reads and writes each database table, through raw SQL and through ORM models (SQLAlchemy, GORM, JPA and Prisma; SQLAlchemy models are resolved across files) |
+| `db` | Which code reads and writes each database table, through raw SQL and through ORM models (SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and Ent; SQLAlchemy models are resolved across files) |
 | `events` | Which topics the code publishes to or consumes from: Kafka, RabbitMQ, SQS, SNS, Pub/Sub, ActiveMQ, MQTT, Redis, NATS, Socket.IO, Celery, BullMQ, Temporal |
 | `config` | Where each configuration key is declared and what reads it |
 | `infra` | The services, ports and settings in Dockerfiles, Compose, Kubernetes, Helm and Terraform |
@@ -331,19 +331,19 @@ Fresh on your machine, shared across your team and CI.
 | `migrate` | Upgrade an existing index to this version's schema in place |
 | `export` | The symbol graph as DOT, GraphML, SVG, CSV or JSON for Graphviz, Gephi, yEd or Cytoscape |
 | `docs` | `ARCHITECTURE.md` and `CAPABILITIES.md` generated from the graph, with Mermaid diagrams |
-| `doctor`, `accuracy` | Verify the index's integrity, and measure precision and recall against a compiler index. `doctor` exits 2 on a blocking failure and 0 when checks only warn (`--strict` makes a warning exit 1, for CI); `--locks`, `--size` and `--claude` look at lock holders, disk use and Claude Code's setup, and `--baseline` with `--compare-to` gates an index's size and timings in CI |
+| `doctor`, `accuracy` | Verify the index's integrity, and measure precision and recall against a compiler index. `doctor` exits 3 on a blocking failure and 0 when checks only warn (`--strict` makes a warning exit 1, for CI); `--locks`, `--size` and `--claude` look at lock holders, disk use and Claude Code's setup, and `--baseline` with `--compare-to` gates an index's size and timings in CI |
 | `status` | Whether the index is ready, catching up, being built or stuck, and how much is left |
 | `ps`, `logs` | Which servers, watchers, portals, enrichers and auto-index runs are running, and what background work wrote |
 
 #### MCP tool profiles
 
-52 tools in four profiles, so you decide how much schema enters the agent's context:
+55 tools in four profiles, so you decide how much schema enters the agent's context:
 
 | Profile | Tools | Includes |
 |---|---:|---|
 | `minimal` | 8 | `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
-| `standard` | 19 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `diff`, `coverage`, `blindspots` |
-| `full` | 52 | standard plus `trace`, `callees`, `implementations`, `changes`, `patch`, `owners`, `hotspots`, `deadcode`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `dependency`, `licenses`, `vulns`, `sbom`, `events`, `upkeep`, `rundiff`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint`, `stacktrace` and more |
+| `standard` | 21 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `coverage`, `blindspots`, `changes`, `implementations` |
+| `full` | 55 | standard plus `trace`, `callees`, `diff` (the old name of `compress_diff`), `patch`, `preview_edit`, `owners`, `hotspots`, `deadcode`, `deprecated`, `communities`, `structure`, `tour`, `arch`, `policy`, `deps`, `dependency`, `licenses`, `vulns`, `sbom`, `events`, `upkeep`, `rundiff`, `graph`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint`, `stacktrace` and more |
 | `compact` | 1 | a single front-door tool of about 980 tokens, which also routes `skeleton` and `handoff` |
 
 
@@ -450,6 +450,8 @@ jobs:
 
 All inputs and outputs are in [`action.yml`](action.yml).
 
+For GitLab CI, Jenkins and Azure Pipelines, see the recipes in [GitLab CI](docs/guides/ci/gitlab.md), [Jenkins](docs/guides/ci/jenkins.md) and [Azure Pipelines](docs/guides/ci/azure.md).
+
 ## Why the answers can be trusted
 
 | | |
@@ -457,7 +459,7 @@ All inputs and outputs are in [`action.yml`](action.yml).
 | `high`-confidence edges that are correct | **405 of 420 (96%)** (judge: human, n=420) |
 | Calls in the sampled files that were found | **450 of 529 (85%)** (judge: human, n=529) |
 | Languages, by depth | **206**: 12 typed, 35 resolved, 68 parsed, 91 text only |
-| MCP tools, by profile | `minimal` 8, `standard` 19, `full` 52, `compact` 1 |
+| MCP tools, by profile | `minimal` 8, `standard` 21, `full` 55, `compact` 1 |
 | Network requests made while indexing or answering | **0** |
 
 

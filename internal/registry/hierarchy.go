@@ -96,7 +96,7 @@ func (r *Registry) SupertypeReferences(ctx context.Context, runID, symbolID int6
 			   AND sr.resolution = 'resolved' AND sr.name = ? AND `+hierarchyRefKinds+`
 			EXCEPT
 			SELECT e.evidence_file, e.evidence_line
-			  FROM edges e
+			  FROM edges_v e
 			 WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN ('IMPLEMENTS','EXTENDS'))`,
 		symbolID, runID, name, runID, symbolID).Scan(&withoutEdge); err != nil {
 		return out, fmt.Errorf("registry: supertype references to %q without an edge: %w", name, err)

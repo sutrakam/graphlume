@@ -19,10 +19,11 @@ var noActivity = map[string]bool{
 	"init": true, "setup": true, "index": true, "resolve": true, "status": true,
 	"enrich": true, "upkeep": true, "auto-index": true, "clean": true, "uninstall": true,
 	"install": true, "semantic": true, "indexers": true,
-	"serve": true, "watch": true, "ui": true, "hook": true, "statusline": true,
+	"serve": true, "watch": true, "service": true, "ui": true, "hook": true, "statusline": true,
 	"prompt": true, "tool": true, "logs": true, "ps": true,
 	"minimize-diff": true, "trace-lookup": true, "stats": true,
 	"version": true, "help": true, "completion": true, "agent": true,
+	"upgrade": true,
 }
 
 // activityMessages is what a waiting command says, in the words of its own
@@ -38,6 +39,7 @@ var activityMessages = map[string][]string{
 	"impact":          {"Reading the commits in the range...", "Tracing what the changed code reaches..."},
 	"pr-impact":       {"Reading the diff...", "Tracing the blast radius of each change..."},
 	"dead-code":       {"Listing definitions nothing references...", "Ruling out entry points and exported API..."},
+	"deprecated":      {"Finding definitions marked deprecated...", "Collecting the callers that remain..."},
 	"hotspots":        {"Reading Git history...", "Ranking files by churn against size..."},
 	"bus-factor":      {"Reading Git history...", "Counting who holds the context..."},
 	"owners":          {"Reading Git history...", "Finding who knows this code..."},
@@ -47,6 +49,7 @@ var activityMessages = map[string][]string{
 	"bundle":          {"Collecting index health and configuration...", "Removing paths and secrets from the report..."},
 	"export":          {"Reading the code graph...", "Writing the interchange file..."},
 	"pack":            {"Walking the repository...", "Screening files for secrets...", "Building the prompt pack..."},
+	"docs-check":      {"Reading the index...", "Checking the documents against it..."},
 	"docs":            {"Reading the index...", "Writing the architecture documents..."},
 	"sbom":            {"Reading declared dependencies...", "Writing the CycloneDX document..."},
 	"vulns":           {"Reading declared dependencies...", "Matching them against the advisories..."},
@@ -58,6 +61,7 @@ var activityMessages = map[string][]string{
 	"config":          {"Finding configuration keys...", "Matching them to the code that reads them..."},
 	"arch":            {"Reading the declared architecture...", "Checking the code's dependencies against it..."},
 	"diff":            {"Opening the two indexed runs...", "Comparing their facts..."},
+	"compare":         {"Opening the two commit indexes...", "Comparing their facts..."},
 	"coverage":        {"Reading the coverage report...", "Matching it to indexed files..."},
 	"accuracy":        {"Reading the compiler index...", "Measuring precision and recall..."},
 	"bench":           {"Running the retrieval cases...", "Scoring what each one found..."},

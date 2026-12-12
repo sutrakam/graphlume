@@ -14,6 +14,7 @@ import (
 // The same "not installed" sentence for every project of a language is printed
 // once, with the count, not once per project.
 func TestRenderCompilerIndexersGroupsIdenticalSkips(t *testing.T) {
+	parallelTest(t)
 	skip := "scip-dotnet is not installed"
 	o := pipeline.CompilerIndexOutcome{Steps: []pipeline.CompilerIndexStep{
 		{Indexer: "scip-dotnet", Language: "csharp", Dir: "a", Skipped: skip},
@@ -36,6 +37,7 @@ func TestRenderCompilerIndexersGroupsIdenticalSkips(t *testing.T) {
 }
 
 func TestRenderCompilerIndexersSurfacesPromotionDiagnostics(t *testing.T) {
+	parallelTest(t)
 	o := pipeline.CompilerIndexOutcome{Steps: []pipeline.CompilerIndexStep{
 		{
 			Indexer: "scip-typescript", Language: "typescript", Dir: ".", Ran: true,

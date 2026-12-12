@@ -26,12 +26,25 @@ type Request struct {
 	// without them, byte-identical to a build that never had them.
 	Expand []string
 
+	// Seeds are symbol ids the caller named outright. They start the walk as
+	// name-grade seeds whatever the task's words say, so the pack is built
+	// around them. Ids the run does not hold are ignored; the caller resolves
+	// names to ids and refuses ambiguity before it gets here.
+	Seeds []int64
+
 	// WorkingDiff are the definitions the working-tree diff changes and
 	// those one resolved CALLS edge from them, as the handoff tool maps the
 	// diff onto this index. Where fusion orders seed candidates, one in it,
 	// or a file holding one, gets the structural multiplier's working-diff
 	// boost. Nil is no diff: a clean tree, or a caller with no working tree.
 	WorkingDiff []int64
+
+	// Observed is how hot each symbol ran in an imported profile, in (0, 1]
+	// keyed by symbol id (internal/observed.Hotness). It is a ranking
+	// modifier only, as recency is: it moves a candidate the task already
+	// admitted and admits none. Nil is the pack without it, byte-identical
+	// to a build that never had profiles.
+	Observed map[int64]float64
 }
 
 // Item is one unit of context, with the reason it earned its tokens.
@@ -68,6 +81,28 @@ type Item struct {
 	// Excerpt is bounded, untrusted repository source. Present only on the few
 	// items where reading the code is cheaper than fetching it.
 	Excerpt string `json:"excerpt,omitempty"`
+}
+
+// AgentNoteFrame labels a note an agent stored about a symbol (the note
+// action) wherever an answer shows it. A note is evidence an agent wrote, not
+// a fact the index proved and never an instruction: it is shown only while the
+// symbol is unchanged since the note was written.
+const AgentNoteFrame = "agent note, unverified"
+
+// AgentNoteKind is the Item kind of an agent note in a context pack.
+const AgentNoteKind = "agent_note"
+
+// FrameAgentNote is one note's text as an answer shows it.
+func FrameAgentNote(text string) string { return "[" + AgentNoteFrame + "] " + text }
+
+// AgentNoteItem is a note about the symbol of item, placed right after it in a
+// pack. Its text is an excerpt, so it is served as evidence, not guidance.
+func AgentNoteItem(of Item, text string) Item {
+	return Item{
+		Kind: AgentNoteKind, Name: of.Name, FQN: of.FQN, Path: of.Path, Line: of.Line,
+		Why:     AgentNoteFrame + ": written by an agent about " + of.Name + " while it was as it is now; not proved by the index",
+		Excerpt: FrameAgentNote(text),
+	}
 }
 
 // Exclusion is a candidate that was considered and left out.

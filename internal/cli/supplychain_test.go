@@ -114,6 +114,7 @@ const (
 // read of the same index, and building an index per property made this the
 // slowest file in the package for no extra coverage.
 func TestSupplyChainCommands(t *testing.T) {
+	parallelTest(t)
 	root := supplyFixture(t)
 
 	t.Run("sbom is the only thing on stdout", func(t *testing.T) { sbomIsTheOnlyThingOnStdout(t, root) })
@@ -593,11 +594,11 @@ func vulnsExitCodes(t *testing.T, root string) {
 	}{
 		{"a finding at the gate's level", []string{"--advisories", referenced, "--fail-on", "referenced"}, 1},
 		{"no gate never fails on findings", []string{"--advisories", referenced}, 0},
-		{"a mistyped level", []string{"--advisories", referenced, "--fail-on", "bogus"}, 3},
-		{"an unknown flag", []string{"--advisories", referenced, "--no-such-flag"}, 3},
-		{"a stray argument", []string{"--advisories", referenced, "extra"}, 3},
-		{"a --limit that is not a number", []string{"--advisories", referenced, "--limit", "many"}, 3},
-		{"a path that does not exist", []string{"--advisories", filepath.Join(referenced, "nope.json"), "--fail-on", "affected"}, 2},
+		{"a mistyped level", []string{"--advisories", referenced, "--fail-on", "bogus"}, 2},
+		{"an unknown flag", []string{"--advisories", referenced, "--no-such-flag"}, 2},
+		{"a stray argument", []string{"--advisories", referenced, "extra"}, 2},
+		{"a --limit that is not a number", []string{"--advisories", referenced, "--limit", "many"}, 2},
+		{"a path that does not exist", []string{"--advisories", filepath.Join(referenced, "nope.json"), "--fail-on", "affected"}, 3},
 	}
 	for _, tc := range cases {
 		if code, out := vulnsExitCode(t, root, tc.args...); code != tc.want {
@@ -619,15 +620,15 @@ func vulnsFailsClosedOnUnusableData(t *testing.T, root string) {
 		args []string
 		want int
 	}{
-		{"only non-OSV JSON, gated", []string{"--advisories", junk, "--fail-on", "affected"}, 2},
-		{"only non-OSV JSON, no gate", []string{"--advisories", junk}, 2},
-		{"a named empty array", []string{"--advisories", emptyArray, "--fail-on", "affected"}, 2},
-		{"stale data, gated, nothing found", []string{"--advisories", stale, "--fail-on", "affected"}, 2},
+		{"only non-OSV JSON, gated", []string{"--advisories", junk, "--fail-on", "affected"}, 3},
+		{"only non-OSV JSON, no gate", []string{"--advisories", junk}, 3},
+		{"a named empty array", []string{"--advisories", emptyArray, "--fail-on", "affected"}, 3},
+		{"stale data, gated, nothing found", []string{"--advisories", stale, "--fail-on", "affected"}, 3},
 		{"stale data, no gate", []string{"--advisories", stale}, 0},
 		{"stale data inside a wider max age", []string{"--advisories", stale, "--fail-on", "affected", "--max-age", "3650d"}, 0},
-		{"a max age that is not a duration", []string{"--advisories", stale, "--max-age", "soon"}, 3},
-		{"a zero max age", []string{"--advisories", stale, "--max-age", "0d"}, 3},
-		{"no advisories, gated", []string{"--fail-on", "affected"}, 2},
+		{"a max age that is not a duration", []string{"--advisories", stale, "--max-age", "soon"}, 2},
+		{"a zero max age", []string{"--advisories", stale, "--max-age", "0d"}, 2},
+		{"no advisories, gated", []string{"--fail-on", "affected"}, 3},
 	}
 	for _, tc := range cases {
 		if code, out := vulnsExitCode(t, root, tc.args...); code != tc.want {
@@ -651,8 +652,8 @@ func vulnsFailsClosedOnUnusableData(t *testing.T, root string) {
 			t.Fatalf("%s: not JSON: %v\n%s", dir, err, out)
 		}
 		want := map[string]string{junk: "missing_db", stale: "stale_db"}[dir]
-		if code != 2 || doc.AdvisoryData.Status != want || len(doc.AdvisoryData.Problems) == 0 {
-			t.Errorf("%s: exit %d, advisory_data %+v; want 2 and %s", dir, code, doc.AdvisoryData, want)
+		if code != 3 || doc.AdvisoryData.Status != want || len(doc.AdvisoryData.Problems) == 0 {
+			t.Errorf("%s: exit %d, advisory_data %+v; want 3 and %s", dir, code, doc.AdvisoryData, want)
 		}
 		if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 			t.Errorf("%s: a second document followed the report on stdout (%v)", dir, err)

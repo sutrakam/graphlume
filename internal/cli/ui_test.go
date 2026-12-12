@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
+	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 
 	"github.com/spf13/cobra"
 )
@@ -108,7 +110,7 @@ func TestUIDisplayURLRewritesWildcardBinds(t *testing.T) {
 }
 
 func TestUIPrintURLUsesLoopbackByDefault(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	out, err := runUICommand(t, dir, "--print-url")
 	if err != nil {
@@ -125,14 +127,14 @@ func TestUIPrintURLUsesLoopbackByDefault(t *testing.T) {
 // --print-url names only a URL the portal would serve on: a host it refuses
 // to bind is refused here too.
 func TestUIPrintURLRefusesANonLoopbackHost(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	if out, err := runUICommand(t, t.TempDir(), "--host", "0.0.0.0", "--print-url"); err == nil {
 		t.Fatalf("ui --host 0.0.0.0 --print-url printed %q", strings.TrimSpace(out))
 	}
 }
 
 func TestUIRejectsAnOutOfRangePort(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	if _, err := runUICommand(t, dir, "--port", "70000"); err == nil {
 		t.Fatal("--port 70000 was accepted")
@@ -140,7 +142,7 @@ func TestUIRejectsAnOutOfRangePort(t *testing.T) {
 }
 
 func TestUIWithoutAnIndexNamesTheFix(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	_, err := runUICommand(t, dir)
 	if err == nil {
@@ -155,7 +157,7 @@ func TestUIWithoutAnIndexNamesTheFix(t *testing.T) {
 
 // The portal has no login, so it is never served beyond this machine.
 func TestUIRefusesANonLoopbackHost(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 	for _, args := range [][]string{
@@ -175,7 +177,7 @@ func TestUIRefusesANonLoopbackHost(t *testing.T) {
 // mounts the tool endpoint behind the page, binds where it says it binds, and
 // answers.
 func TestUIServesTheReadOnlyPortalOverAnEphemeralPort(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := t.TempDir()
 	seedIndex(t, dir)
 
@@ -187,6 +189,7 @@ func TestUIServesTheReadOnlyPortalOverAnEphemeralPort(t *testing.T) {
 	go func() { done <- execUI(ctx, dir, buf, "--foreground", "--port", "0", "--json") }()
 
 	url := waitForURL(t, buf)
+	token := loginToken(t, buf.String())
 
 	// The page and its assets are served from the binary.
 	if body := getText(t, url); !strings.Contains(body, "<title>GraphLume") {
@@ -198,12 +201,12 @@ func TestUIServesTheReadOnlyPortalOverAnEphemeralPort(t *testing.T) {
 
 	// The tool endpoint every page reads from answers, and lists the tools.
 	var index map[string]any
-	getJSON(t, url+"api/v1", &index)
+	getJSON(t, url+"api/v1", &index, token)
 	if index == nil {
 		t.Fatal("the tool endpoint returned nothing")
 	}
 	var tools any
-	getJSON(t, url+"api/v1/tools", &tools)
+	getJSON(t, url+"api/v1/tools", &tools, token)
 	if tools == nil {
 		t.Error("the tool endpoint lists no tools")
 	}
@@ -275,6 +278,21 @@ func seedIndex(t *testing.T, project string) {
 	}
 }
 
+// loginToken is the hub token in the startup JSON's login_url.
+func loginToken(t *testing.T, out string) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatalf("startup JSON %q: %v", out, err)
+	}
+	lu, _ := m["login_url"].(string)
+	u, err := neturl.Parse(lu)
+	if err != nil || u.Query().Get("hub_token") == "" {
+		t.Fatalf("login_url %q carries no hub token", lu)
+	}
+	return u.Query().Get("hub_token")
+}
+
 // waitForURL polls the command's JSON output for the address it bound to. The
 // port is ephemeral, so the listener is the only thing that knows it.
 func waitForURL(t *testing.T, buf *syncBuffer) string {
@@ -299,19 +317,24 @@ func waitForURL(t *testing.T, buf *syncBuffer) string {
 	return ""
 }
 
-func getJSON(t *testing.T, url string, v any) {
+// getJSON reads url as JSON; a token, when given, is sent as the hub token,
+// which the hub's project reads need.
+func getJSON(t *testing.T, url string, v any, token ...string) {
 	t.Helper()
-	body := getText(t, url)
+	body := getText(t, url, token...)
 	if err := json.Unmarshal([]byte(body), v); err != nil {
 		t.Fatalf("GET %s: decode %q: %v", url, body, err)
 	}
 }
 
-func getText(t *testing.T, url string) string {
+func getText(t *testing.T, url string, token ...string) string {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatalf("request %s: %v", url, err)
+	}
+	for _, tok := range token {
+		req.Header.Set(uihub.HubAuthHeader, tok)
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -381,8 +404,11 @@ func TestUIOpenOpensTheServedURL(t *testing.T) {
 	url := waitForURL(t, buf)
 	select {
 	case got := <-opened:
-		// The page, with the hub token the page keeps for its writes.
-		if !strings.HasPrefix(got, url+"?hub_token=") {
+		// The hub's login with a one-time code that leads on to the page:
+		// never the hub token, which a browser's arguments would expose.
+		pu, _ := neturl.Parse(url)
+		base := pu.Scheme + "://" + pu.Host
+		if strings.Contains(got, "hub_token") || !strings.HasPrefix(got, base+"/login?code=") {
 			t.Errorf("--open opened %q, the portal is at %q", got, url)
 		}
 		if body := getText(t, got); !strings.Contains(body, "<title>GraphLume") {
@@ -437,5 +463,47 @@ func TestUIPortComesFromTheFlagThenTheEnvironment(t *testing.T) {
 	t.Setenv("GRAPHLUME_UI_PORT", "70000")
 	if _, err := uiPort(defaultUIPort, false); err == nil {
 		t.Error("an out-of-range port was accepted")
+	}
+}
+
+func TestUIOpenURLCarriesNoToken(t *testing.T) {
+	parallelTest(t)
+	url := hubOpenURL(t.TempDir(), "http://127.0.0.1:7777/p/demo/")
+	if strings.Contains(url, "hub_token") || !strings.Contains(url, "/login?code=") {
+		t.Fatal(url)
+	}
+	if !strings.HasPrefix(url, "http://127.0.0.1:7777/login?code=") || !strings.Contains(url, "next=%2Fp%2Fdemo%2F") {
+		t.Fatal(url)
+	}
+}
+
+// The port default is printed by the flag machinery, so the usage text must not
+// repeat it; --background is a no-op kept only so old scripts keep working.
+func TestUIHelpSingleDefault(t *testing.T) {
+	t.Parallel()
+	cmd := newUICmd(&Global{})
+	port := cmd.Flags().Lookup("port")
+	if port == nil {
+		t.Fatal("ui has no --port flag")
+	}
+	help := cmd.Flags().FlagUsages()
+	var line string
+	for _, l := range strings.Split(help, "\n") {
+		if strings.Contains(l, "--port") {
+			line = l
+		}
+	}
+	if n := strings.Count(line, "7777"); n != 1 {
+		t.Fatalf("--port help mentions the default %d times, want once: %q", n, line)
+	}
+	if strings.Count(line, "default") != 1 {
+		t.Fatalf("--port help says default more than once: %q", line)
+	}
+	bg := cmd.Flags().Lookup("background")
+	if bg == nil || bg.Deprecated == "" {
+		t.Fatal("--background is not marked deprecated")
+	}
+	if !bg.Hidden {
+		t.Fatal("deprecated --background should be hidden from help")
 	}
 }

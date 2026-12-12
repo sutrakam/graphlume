@@ -24,18 +24,20 @@ import (
 // calls (taskkill, tasklist, rundll32) run constant names.
 
 var execAllow = allowList{
-	"internal/indexer.ExecRunner.Run":       "the indexer runner: an absolute executable path its callers resolved or installed, argv never repository-derived",
-	"internal/indexer.bashBefore44":         "the bash found on PATH by LookPath, run with a constant script that prints its version",
-	"internal/cli.execSetupRunner.Run":      "argv[0] comes from indexer.SetupItems' compile-time tables, resolved with LookPath",
-	"internal/cli.spawnEnricherAt":          "this graphlume binary (os.Executable), re-run with fixed arguments",
-	"internal/cli.spawnHub":                 "this graphlume binary (os.Executable), started with arguments built here",
-	"internal/cli.ghClient.run":             "gh as exec.LookPath(\"gh\") found it; arguments are fixed API paths",
-	"internal/cli.gitTracksIndex":           "git as exec.LookPath(\"git\") found it; a fixed read-only ls-files with fsmonitor off",
-	"internal/acquire/git.readOnlyGitInput": "git as gitBinary resolved it on PATH; subcommands and arguments built here",
-	"internal/acquire/git.Repo.gitStream":   "git as gitBinary resolved it on PATH; subcommands and arguments built here",
-	"internal/deps.runGo":                   "the go command the caller named (default \"go\"), resolved with exec.LookPath",
-	"internal/lsp.StartClient":              "a language server binary resolved with LookPath from the fixed server specs in probe.go",
-	"internal/tee.Run":                      "the shell from hookShell (/bin/sh, sh on PATH, or cmd), running the command the user's own agent asked to run",
+	"internal/indexer.ExecRunner.Run":  "the indexer runner: an absolute executable path its callers resolved or installed, argv never repository-derived",
+	"internal/indexer.bashBefore44":    "the bash found on PATH by LookPath, run with a constant script that prints its version",
+	"internal/cli.execSetupRunner.Run": "argv[0] comes from indexer.SetupItems' compile-time tables, resolved with LookPath",
+	"internal/cli.spawnEnricherAt":     "this graphlume binary (os.Executable), re-run with fixed arguments",
+	"internal/cli.spawnIndexRebuild":   "this graphlume binary (os.Executable), re-run as auto-index with fixed arguments",
+	"internal/cli.spawnEmbedder":       "this graphlume binary (os.Executable), re-run with fixed arguments",
+	"internal/cli.runIndexChild":       "this graphlume binary (os.Executable), re-run as `index` with fixed arguments",
+	"internal/cli.spawnHub":            "this graphlume binary (os.Executable), started with arguments built here",
+	"internal/cli.spawnSharedServer":   "this graphlume binary (os.Executable), started as the shared server with arguments built here",
+	"internal/cli.slimRelay":           "this graphlume binary (os.Executable), re-run in place with its own arguments and a small runtime",
+	"internal/cli.ghClient.run":        "gh as exec.LookPath(\"gh\") found it; arguments are fixed API paths",
+	"internal/deps.runGo":              "the go command the caller named (default \"go\"), resolved with exec.LookPath",
+	"internal/lsp.StartClient":         "a language server binary resolved with LookPath from the fixed server specs in probe.go",
+	"internal/tee.run":                 "the shell from hookShell (/bin/sh, sh on PATH, or on Windows Git's bash or sh), or with none found the command's own first word, running the command the user's own agent asked to run",
 }
 
 var execFuncs = map[string][]string{

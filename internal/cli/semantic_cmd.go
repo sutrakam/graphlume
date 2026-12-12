@@ -55,7 +55,7 @@ func newSemanticCmd(g *Global) *cobra.Command {
 		Short: "Turn local semantic (by-meaning) search on or off, and see its state",
 		Long:  semanticUsage,
 	}
-	cmd.AddCommand(newSemanticEnableCmd(g), newSemanticDisableCmd(g), newSemanticStatusCmd(g))
+	cmd.AddCommand(newSemanticEnableCmd(g), newSemanticDisableCmd(g), newSemanticStatusCmd(g), newSemanticEmbedCmd(g))
 	return cmd
 }
 
@@ -125,7 +125,7 @@ without one this command stops unless --yes is given.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&assumeYes, "yes", false, "accept a changed pinned model without asking")
+	cmd.Flags().BoolVarP(&assumeYes, "yes", "y", false, "accept a changed pinned model without asking")
 	cmd.Flags().StringVar(&modelDir, "model-dir", "", "install the model from DIR, which holds the pinned asset file, instead of downloading it (air-gapped machines)")
 	return cmd
 }
@@ -310,6 +310,7 @@ func (g *Global) embedExistingIndex(ctx context.Context, res *semanticEnabled) e
 		return fmt.Errorf("embed the index: %w", err)
 	}
 	res.Embedding, res.Run = &st, run.ID
+	markVectorsComplete(embedJobPath(dbPath), run.ID, st.Kept)
 	return nil
 }
 
@@ -500,18 +501,17 @@ the next time it starts.`,
 				return err
 			}
 
-			// The index first, under its lock: a lock that cannot be had
-			// stops the command with nothing changed.
-			dropped, reclaimed, note, err := g.dropVectors(ctx)
-			if err != nil {
-				return err
-			}
 			opts := fetch.Options{Pin: pin}
 			var cached []string
 			if purge {
 				cached = cachedModelFiles(pin)
 			}
-			if err := fetch.Disable(opts, purge); err != nil {
+			// The index first, under its lock: a lock that cannot be had
+			// stops the command with nothing changed. The consent is
+			// cleared before the lock is let go, so an embedding job that
+			// loaded the model earlier finds it off at its next step.
+			dropped, reclaimed, note, err := g.dropVectors(ctx, func() error { return fetch.Disable(opts, purge) })
+			if err != nil {
 				return err
 			}
 			c, err := config.ReadSemanticConsent(uc)
@@ -596,16 +596,32 @@ func cachedModelFiles(pin semantic.Pin) []string {
 // can remove: the note says so and the caller still clears the consent, which
 // matters more. Only a lock that cannot be had is an error, with nothing
 // changed.
-func (g *Global) dropVectors(ctx context.Context) (dropped, reclaimed int64, note string, err error) {
+//
+// whileLocked (the consent's clearing) runs once the vectors are gone and
+// before the lock is let go; its error is the command's. The embedding
+// job's progress file is removed under the lock too, so nothing says
+// vectors are coming.
+func (g *Global) dropVectors(ctx context.Context, whileLocked func() error) (dropped, reclaimed int64, note string, err error) {
 	dbPath := g.DBPath()
 	if _, statErr := os.Stat(dbPath); statErr != nil {
-		return 0, 0, "there is no index in this repository, so there are no vectors to remove", nil
+		removeEmbedJob(embedJobPath(dbPath))
+		return 0, 0, "there is no index in this repository, so there are no vectors to remove", whileLocked()
 	}
 	unlock, err := lockIndex(ctx, dbPath)
 	if err != nil {
 		return 0, 0, "", err
 	}
 	defer unlock()
+	defer func() {
+		if werr := whileLocked(); werr != nil && err == nil {
+			err = werr
+		}
+	}()
+	// The embedding job ends here: no progress file says vectors are
+	// coming, and a detached job still running finds the consent off (and
+	// the file gone) at its next step, under this lock, and stops before
+	// it writes.
+	removeEmbedJob(embedJobPath(dbPath))
 	db, err := openWritableCurrent(ctx, dbPath)
 	if err != nil {
 		var outdated *store.ErrSchemaOutdated
@@ -661,6 +677,8 @@ type semanticStatus struct {
 	BytesEach   int64  `json:"bytes_per_vector,omitempty"`
 	Current     bool   `json:"vectors_current"`
 	Note        string `json:"note,omitempty"`
+	// Job is the embedding job while it has not finished.
+	Job *semantic.JobProgress `json:"embedding_job,omitempty"`
 }
 
 // semanticStatusFor reads the state. deep verifies the cached model's
@@ -759,6 +777,11 @@ func (g *Global) semanticStatusFor(ctx context.Context, deep bool) semanticStatu
 	}
 	want := st.Eligible - st.Capped
 	repair := "run `graphlume semantic enable` to bring them up to date"
+	if p, ok := semantic.ReadJob(embedJobPath(dbPath)); ok && !p.Finished() {
+		st.Job = &p
+		st.Note = firstNonEmpty(st.Note, fmt.Sprintf("the embedding job is %d%% done; search by meaning is degraded "+
+			"until it finishes (`graphlume semantic embed` resumes a job that stopped)", p.Percent()))
+	}
 	switch {
 	case !pinned || !c.Covers(pin.ModelID, pin.SHA256):
 		// the note above already says why
@@ -866,6 +889,9 @@ With --json the same figures are printed as JSON.`,
 				} else {
 					_, _ = fmt.Fprintf(w, "  Current:  NO (index run %d, vectors from run %d)\n", st.IndexRun, st.VectorsRun)
 				}
+			}
+			if st.Job != nil {
+				_, _ = fmt.Fprintf(w, "  Job:      embedding, %d%% done (%d of %d symbols)\n", st.Job.Percent(), st.Job.Done, st.Job.Total)
 			}
 			if st.Note != "" {
 				_, _ = fmt.Fprintf(w, "  Note:     %s\n", st.Note)

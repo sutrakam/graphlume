@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
@@ -51,7 +52,12 @@ type SymbolSignature struct {
 	ParamCount int
 	ReturnType string
 
-	Private, Trait, Singleton, Conditional, RefImpl bool
+	Private, Trait, Singleton, Conditional, RefImpl, Fixture bool
+
+	// SigHash is model.Symbol.SigHash: the declaration as written, which
+	// moves with a parameter's type, a receiver, a type parameter or a
+	// decorator that none of the fields above records. 0 is not computed.
+	SigHash int64
 }
 
 // Key is the signature as one comparable string.
@@ -64,7 +70,8 @@ func (s SymbolSignature) Key() string {
 	}
 	return strings.Join([]string{
 		s.Name, s.Kind, s.FQN, b(s.Exported), fmt.Sprint(s.ParamCount), s.ReturnType,
-		b(s.Private), b(s.Trait), b(s.Singleton), b(s.Conditional), b(s.RefImpl),
+		b(s.Private), b(s.Trait), b(s.Singleton), b(s.Conditional), b(s.RefImpl), b(s.Fixture),
+		strconv.FormatInt(s.SigHash, 16),
 	}, "\x00")
 }
 
@@ -74,7 +81,7 @@ func SignatureOf(s model.Symbol) SymbolSignature {
 		Name: s.Name, Kind: string(s.Kind), FQN: s.FQN, Exported: s.Exported,
 		ParamCount: int(s.ParamCount), ReturnType: s.ReturnType,
 		Private: s.Private, Trait: s.Trait, Singleton: s.Singleton,
-		Conditional: s.Conditional, RefImpl: s.RefImpl,
+		Conditional: s.Conditional, RefImpl: s.RefImpl, Fixture: s.Fixture, SigHash: s.SigHash,
 	}
 }
 
@@ -84,6 +91,7 @@ func (s *SymbolSignature) setFlags(flags int) {
 	s.Private, s.Trait = flags&model.SymbolFlagPrivate != 0, flags&model.SymbolFlagTrait != 0
 	s.Singleton, s.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
 	s.RefImpl = flags&model.SymbolFlagRefImpl != 0
+	s.Fixture = flags&model.SymbolFlagFixture != 0
 }
 
 // FileSnapshot is a file as the committed run holds it, read before an
@@ -110,7 +118,7 @@ func (r *Registry) SnapshotFile(ctx context.Context, runID int64, path string) (
 		return snap, false, fmt.Errorf("registry: snapshot %s: %w", path, err)
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT name, kind, fqn, exported, param_count, return_type, flags
+		SELECT name, kind, fqn, exported, param_count, return_type, flags, COALESCE(sig_hash, 0)
 		  FROM symbols WHERE file_id = ? AND kind <> ?`, fileID, FileCallerKind)
 	if err != nil {
 		return snap, false, fmt.Errorf("registry: snapshot %s: symbols: %w", path, err)
@@ -118,7 +126,7 @@ func (r *Registry) SnapshotFile(ctx context.Context, runID int64, path string) (
 	for rows.Next() {
 		var s SymbolSignature
 		var exported, flags int
-		if err := rows.Scan(&s.Name, &s.Kind, &s.FQN, &exported, &s.ParamCount, &s.ReturnType, &flags); err != nil {
+		if err := rows.Scan(&s.Name, &s.Kind, &s.FQN, &exported, &s.ParamCount, &s.ReturnType, &flags, &s.SigHash); err != nil {
 			_ = rows.Close()
 			return snap, false, err
 		}
@@ -164,18 +172,18 @@ func (r *Registry) HeuristicInheritance(ctx context.Context, runID int64, paths 
 		in := placeholders(len(chunk))
 		rows, err := r.db.QueryContext(ctx, `
 			SELECT e.evidence_file, e.kind, s.name, d.name
-			  FROM edges e
+			  FROM edges_v e
 			  JOIN symbols s ON s.id = e.src_id
 			  JOIN symbols d ON d.id = e.dst_id
 			 WHERE e.id IN (
-			       SELECT id FROM edges WHERE index_run_id = ? AND evidence_file IN (`+in+`)
+			       SELECT id FROM edges_v WHERE index_run_id = ? AND evidence_file IN (`+in+`)
 			       UNION
 			       SELECT e2.id FROM files f JOIN symbols x ON x.file_id = f.id
-			         JOIN edges e2 ON e2.src_id = x.id
+			         JOIN edges_v e2 ON e2.src_id = x.id
 			        WHERE f.index_run_id = ? AND f.path IN (`+in+`)
 			       UNION
 			       SELECT e3.id FROM files f JOIN symbols x ON x.file_id = f.id
-			         JOIN edges e3 ON e3.dst_id = x.id
+			         JOIN edges_v e3 ON e3.dst_id = x.id
 			        WHERE f.index_run_id = ? AND f.path IN (`+in+`))
 			   AND e.kind IN ('EXTENDS','IMPLEMENTS') AND e.source <> 'compiler'`, args...)
 		if err != nil {
@@ -220,12 +228,12 @@ func (r *Registry) EdgeEvidenceTouching(ctx context.Context, runID int64, paths 
 		in := placeholders(len(chunk))
 		rows, err := r.db.QueryContext(ctx, `
 			SELECT DISTINCT e.evidence_file FROM files f JOIN symbols x ON x.file_id = f.id
-			  JOIN edges e ON e.src_id = x.id
+			  JOIN edges_v e ON e.src_id = x.id
 			 WHERE f.index_run_id = ? AND f.path IN (`+in+`)
 			   AND e.source <> 'compiler' AND e.kind IN (`+resolverEdgeKinds+`)
 			UNION
 			SELECT DISTINCT e.evidence_file FROM files f JOIN symbols x ON x.file_id = f.id
-			  JOIN edges e ON e.dst_id = x.id
+			  JOIN edges_v e ON e.dst_id = x.id
 			 WHERE f.index_run_id = ? AND f.path IN (`+in+`)
 			   AND e.source <> 'compiler' AND e.kind IN (`+resolverEdgeKinds+`)`, args...)
 		if err != nil {
@@ -581,7 +589,7 @@ func resetResolutions(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []in
 	q := `
 		DELETE FROM edges WHERE id IN (
 		  SELECT e.id FROM files f
-		    JOIN edges e ON e.index_run_id = f.index_run_id AND e.evidence_file = f.path
+		    JOIN edges_v e ON e.index_run_id = f.index_run_id AND e.evidence_file = f.path
 		   WHERE ` + filter + `
 		     AND e.source <> 'compiler' AND e.kind IN (` + resolverEdgeKinds + `)
 		     AND EXISTS (

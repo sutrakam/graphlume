@@ -15,6 +15,7 @@ import (
 	afs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
@@ -201,6 +202,16 @@ type Plan struct {
 
 	NodeHeapMB  int
 	MaxParallel int
+
+	// PassEnv is accuracy.indexers.pass_env (user config only): variables
+	// passed to every indexer beyond childenv's allow-list.
+	PassEnv []string
+
+	// ContainerMemory and ContainerCPUs bound every indexer container
+	// (accuracy.indexers.container_memory and container_cpus, user config
+	// only). Empty means the Executor's defaults.
+	ContainerMemory string `json:"-"`
+	ContainerCPUs   string `json:"-"`
 
 	// AllowRepoBuild is the caller's opt-in to indexers that run the
 	// repository's own build, carried so that Execute builds the same
@@ -402,6 +413,9 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		ContainerWorkcopy:   cfg.IndexerContainerWorkcopy,
 		JavaOffline:         cfg.IndexerJavaOffline,
 		NodeHeapMB:          cfg.IndexerNodeHeapMB,
+		PassEnv:             cfg.IndexerPassEnv,
+		ContainerMemory:     cfg.IndexerContainerMemory,
+		ContainerCPUs:       cfg.IndexerContainerCPUs,
 		MaxParallel:         cfg.IndexerMaxParallel,
 		AllowRepoBuild:      cfg.Restrictions.PermitRepoBuild(opts.AllowRepoBuild),
 		BuildConsent:        buildConsentFrom(cfg),
@@ -428,7 +442,7 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 	if w, werr := afs.NewWalker(abs, cfg); werr == nil {
 		excluded = w.Excluded
 	}
-	projects, sources, err := detectExcluding(ctx, abs, excluded)
+	projects, sources, err := detectFolding(ctx, abs, excluded, cfg.IndexerMaxFoldModules)
 	if err != nil {
 		return plan, err
 	}
@@ -988,6 +1002,9 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		ContainerWorkcopy:   plan.ContainerWorkcopy,
 		JavaOffline:         plan.JavaOffline,
 		NodeHeapMB:          plan.NodeHeapMB,
+		PassEnv:             plan.PassEnv,
+		ContainerMemory:     plan.ContainerMemory,
+		ContainerCPUs:       plan.ContainerCPUs,
 		NoDownloads:         plan.DownloadsForbiddenBy() != "",
 	}
 	if v, ok := installedGo(plan.Toolchain); ok {
@@ -1180,7 +1197,7 @@ func pruneOutput(dir string, keep []Execution) error {
 	}
 	var failures []error
 	for _, e := range entries {
-		if kept[e.Name()] {
+		if kept[e.Name()] || e.Name() == janitor.OwnerFile {
 			continue
 		}
 		if rmErr := os.RemoveAll(filepath.Join(dir, e.Name())); rmErr != nil {

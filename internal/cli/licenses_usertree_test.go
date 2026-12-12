@@ -10,6 +10,7 @@ import (
 // saying it builds GraphLume's own THIRD_PARTY.md and naming --json, not
 // relayed from go list.
 func TestLicensesInventoryOutsideGraphLumeSourceSaysWhatItIsFor(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"go.mod":  "module example.com/user\n\ngo 1.22\n",

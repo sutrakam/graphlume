@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "graphlume.name" . }}
+  labels:
+    {{- include "graphlume.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate   # a ReadWriteOnce volume cannot be mounted by old and new pod at once
+  selector:
+    matchLabels:
+      {{- include "graphlume.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "graphlume.labels" . | nindent 8 }}
+    spec:
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      containers:
+        - name: graphlume
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - serve
+            - --project=/workspace
+            - --http=0.0.0.0:{{ .Values.service.port }}
+            - --allow-remote
+            - --tokens-file=/etc/graphlume/tokens.json
+            {{- range .Values.allowedHosts }}
+            - --allowed-host={{ . }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: workspace, mountPath: /workspace }
+            - { name: tokens, mountPath: /etc/graphlume, readOnly: true }
+      volumes:
+        - name: workspace
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (include "graphlume.name" .) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tokens
+          secret:
+            secretName: {{ .Values.tokensSecret }}

@@ -83,7 +83,7 @@ func (r *Registry) CompilerProofDigest(ctx context.Context, runID int64, dir str
 		SELECT f.path, f.content_hash,
 		       COALESCE((SELECT tool FROM compiler_coverage c WHERE c.index_run_id = f.index_run_id AND c.file_id = f.id), ''),
 		       COALESCE((SELECT group_concat(source || ':' || n || ':' || s, ',') FROM (
-		           SELECT source, count(*) n, total(id) s FROM edges
+		           SELECT source, count(*) n, total(id) s FROM edges_v
 		            WHERE index_run_id = f.index_run_id AND evidence_file = f.path
 		            GROUP BY source ORDER BY source)), ''),
 		       (SELECT count(*) || ':' || total(src_id + dst_id + evidence_line) FROM edge_withdrawals

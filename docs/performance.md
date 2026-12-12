@@ -826,6 +826,41 @@ the shape a uniform corpus cannot reproduce, and it is why the default stops at
 To go further on a machine with memory to spare, raise the memory limit or pass
 `--workers`, and measure your own tree — the knee moves with average file size.
 
+### The C runtime's pointer registry
+
+The `-tags cgo_parser` build parses through the C tree-sitter binding, and
+every parse registers a handle with the binding's pointer registry (one save,
+one lookup per input read, one release). The upstream registry is one map
+behind one lock, so parallel parse workers could queue on it. The build now
+replaces it with GraphLume's own registry, `internal/thirdparty/gopointer`
+(64 shards, each with its own lock, chosen by the handle's address), through a
+`replace` in `go.mod`. The pure-Go default build never used the registry.
+
+`BenchmarkParseParallel` parses one 11 KB Go file (`internal/parse/backend.go`)
+64 times per iteration, split across 1, 4 or 8 goroutines. Go 1.26.11
+`darwin/amd64` under Rosetta 2, `-benchtime 3s -count 3`, median of three; the
+host was running other builds at the time (load average about 15 on 14
+cores), so the runs vary by up to 25%:
+
+| Goroutines | One lock (parses/s) | 64 shards (parses/s) |
+|---|---|---|
+| 1 | 338 | 312 |
+| 4 | 933 | 1,003 |
+| 8 | 1,171 | 1,300 |
+| 8 ÷ 1 | 3.5× | 4.2× |
+
+**The lock was not the limit.** A mutex profile of the 8-goroutine run on the
+one-lock build (`-mutexprofile`) shows the registry's lock below pprof's
+0.5% cutoff of 3.9 s of contended wait; the wait is in the Go runtime's own
+locks on the cgo callback path (`go_malloc` and `go_free`). The difference
+between the two columns is inside the run-to-run noise. The sharded registry
+stays because it removes a shared lock from every parse at no cost, but the
+C build's parallel scaling is bounded by cgo callbacks, not by this lock.
+
+```
+go test -tags cgo_parser -run '^$' -bench BenchmarkParseParallel -benchtime 3s -count 3 ./internal/parse/
+```
+
 ### What bounds memory instead of the worker count
 
 `pipeline.memBudget`. Workers acquire budget proportional to the bytes they are

@@ -29,8 +29,8 @@ func contradictedFixture(t *testing.T, files []string) (*Registry, int64) {
 			fmt.Sprintf(`INSERT INTO symbols(id, index_run_id, file_id, kind, name, fqn, confidence, source) VALUES(%d,1,%d,'function','caller','%s.caller','high','source_code')`, caller, f, p),
 			fmt.Sprintf(`INSERT INTO symbols(id, index_run_id, file_id, kind, name, fqn, confidence, source) VALUES(%d,1,%d,'function','run','%s.Wrong.run','high','source_code')`, wrong, f, p),
 			fmt.Sprintf(`INSERT INTO symbols(id, index_run_id, file_id, kind, name, fqn, confidence, source) VALUES(%d,1,%d,'function','run','%s.Right.run','high','source_code')`, right, f, p),
-			fmt.Sprintf(`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source) VALUES(1,%d,%d,'CALLS','high','%s',3,'source_code')`, caller, wrong, p),
-			fmt.Sprintf(`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source) VALUES(1,%d,%d,'CALLS','exact','%s',3,'compiler')`, caller, right, p),
+			fmt.Sprintf(`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source) VALUES(1,%d,%d,'CALLS','high','%s',3,'source_code')`, caller, wrong, p),
+			fmt.Sprintf(`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source) VALUES(1,%d,%d,'CALLS','exact','%s',3,'compiler')`, caller, right, p),
 			fmt.Sprintf(`INSERT INTO symbol_references(index_run_id, file_id, name, kind, start_line, resolution, resolved_symbol_id) VALUES(1,%d,'run','reference.call',3,'resolved',%d)`, f, wrong),
 			fmt.Sprintf(`INSERT INTO compiler_coverage(index_run_id, file_id, tool) VALUES(1,%d,'scip-typescript')`, f),
 		)
@@ -47,7 +47,7 @@ func heuristicCallsIn(t *testing.T, reg *Registry, runID int64, path string) int
 	t.Helper()
 	var n int
 	if err := reg.db.QueryRowContext(context.Background(), `
-		SELECT count(*) FROM edges WHERE index_run_id=? AND evidence_file=? AND source<>'compiler' AND kind='CALLS'`,
+		SELECT count(*) FROM edges_v WHERE index_run_id=? AND evidence_file=? AND source<>'compiler' AND kind='CALLS'`,
 		runID, path).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func edgeDump(t *testing.T, reg *Registry, runID int64) string {
 	var lines []string
 	rows, err := reg.db.QueryContext(ctx, `
 		SELECT e.evidence_file, e.evidence_line, s.fqn, d.fqn, e.kind, e.source
-		  FROM edges e JOIN symbols s ON s.id=e.src_id JOIN symbols d ON d.id=e.dst_id
+		  FROM edges_v e JOIN symbols s ON s.id=e.src_id JOIN symbols d ON d.id=e.dst_id
 		 WHERE e.index_run_id=?`, runID)
 	if err != nil {
 		t.Fatal(err)

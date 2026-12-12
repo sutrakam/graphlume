@@ -134,6 +134,7 @@ The same listener serves the tools as plain HTTP at `/api/v1`.
 | `POST /api/v1/tools/{name}` | Calls it. The body is the JSON arguments object |
 | `GET /api/v1/openapi.json` | The same surface as an OpenAPI 3.1 document |
 | `GET /healthz` | `{"status":"ok"}`. No token needed; reveals nothing else |
+| `GET /metrics` | Prometheus text: calls, errors and latency per repo, tool and token name, and watcher updates and lag. Needs a token; with a tokens file, an `admin` token with no `repos` or `paths` |
 
 Call a tool:
 
@@ -425,7 +426,7 @@ graphlume serve --http 127.0.0.1:7788 --tokens-file team-tokens.jsonl \
 ```console
 MCP over HTTP: http://127.0.0.1:7788/mcp
 REST API:      http://127.0.0.1:7788/api/v1  (OpenAPI: http://127.0.0.1:7788/api/v1/openapi.json)
-Tokens: 4 named token(s) from team-tokens.jsonl, read at start and again on 'graphlume reload'
+Tokens: 4 named token(s) from team-tokens.jsonl, read at start and again on 'graphlume reload' or when the file changes
   ci: role viewer, profile minimal, no expiry
   reviewer: role viewer, profile standard, expires 2027-02-01T00:00:00Z
   docs-bot: role viewer, profile standard, only definition, search, no expiry
@@ -453,7 +454,10 @@ One JSON object per line. Blank lines and lines starting with `#` are skipped.
 | `tools` | no | Narrows the profile to these tools. Each must be a tool on that profile; the list can remove tools and never add one |
 | `role` | no | `viewer` (the default), `editor` or `admin`. A viewer's editing tools only preview, even on a server started with `--allow-edits`. An editor's write when the server allows edits. An admin is an editor whose `projects` action lists every project registered on the server's machine. A role never grants what the server withholds |
 | `expires` | no | A date (`2027-01-31`: the token works through that day, UTC) or an RFC 3339 time. Without it the token does not expire |
+| `rate` | no | The token's sustained request rate: `10/s`, `600/m` or `36000/h`. Each token has its own bucket, so one looping caller cannot use up another's. Over the limit the server answers 429 with `Retry-After`. Without it the token is not limited |
+| `burst` | no | How many requests may arrive at once (the bucket size). Needs `rate`; defaults to four seconds of it, at least 1 |
 
+- **Requests with no valid token** are limited per client address (10 a second, bursts of 40), so guessing a token cannot run at wire speed. The address is the connection's peer, never a forwarded-for header.
 - **The file holds hashes, not tokens.** A token is 256 random bits, shown once
   by `create-token` and stored nowhere. A copy of the file lets nobody in. Lose
   a token and you make another; it cannot be recovered. The hash is unsalted,

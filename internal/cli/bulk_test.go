@@ -3,6 +3,7 @@ package cli
 import "testing"
 
 func TestBulkRebuildIsForegroundOnly(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name       string
 		background bool

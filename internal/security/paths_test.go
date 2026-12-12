@@ -252,3 +252,62 @@ func TestTerraformStateIsSuppressedWhole(t *testing.T) {
 		}
 	}
 }
+
+// TestNewSensitivePaths: credential files of common tools are suppressed
+// whole, like .env (X8).
+func TestNewSensitivePaths(t *testing.T) {
+	for _, p := range []string{".dev.vars", ".yarnrc.yml", "gradle.properties", "local.properties", ".docker/config.json",
+		"home/.docker/config.json", "credentials.tfrc.json", ".terraformrc", ".vault-token", "office.ovpn", ".flaskenv"} {
+		if !IsSensitivePath(p) {
+			t.Errorf("%s should be sensitive", p)
+		}
+	}
+	// A config.json outside .docker is ordinary configuration.
+	for _, p := range []string{"config.json", "web/config.json", "docker/config.json"} {
+		if IsSensitivePath(p) {
+			t.Errorf("%s should not be sensitive", p)
+		}
+	}
+}
+
+// TestEnvExampleExemptionIsSuffixOnly: only a name that ENDS in a placeholder
+// marker is exempt; "template" in the middle of a name exempts nothing (X8).
+func TestEnvExampleExemptionIsSuffixOnly(t *testing.T) {
+	if !IsSensitivePath("prod.env.template.real") {
+		t.Error("only a template/sample/example SUFFIX exempts")
+	}
+	if !IsSensitivePath(".env.example.local") {
+		t.Error(".env.example.local is a real local env file")
+	}
+	for _, p := range []string{".env.example", ".env.sample", ".env.template", ".env.dist"} {
+		if IsSensitivePath(p) {
+			t.Errorf("%s stays public", p)
+		}
+	}
+	// Only the four placeholder suffixes exempt; any other ending is a real
+	// environment file.
+	for _, p := range []string{".env.tpl", ".env.defaults", ".env.local.example.bak", "prod.env.tpl"} {
+		if !IsSensitivePath(p) {
+			t.Errorf("%s is not a placeholder suffix and must be suppressed", p)
+		}
+	}
+}
+
+// TestEnvNamedSourceStaysVisible: a module named after the environment is
+// code, not an environment file.
+func TestEnvNamedSourceStaysVisible(t *testing.T) {
+	for _, p := range []string{
+		"src/config.env.ts", "app.env.py", "vite-env.d.ts",
+		"lib/config.env.dart", "App/app.env.swift", "src/settings.env.vue",
+		"src/env.env.svelte", "src/site.env.astro", "Config.env.scala",
+		"config.env.c", "config.env.hpp", "config.env.lua", "config.env.ex",
+		"config.env.mts", "config.env.cts", "build.env.kts", "config.env.sh",
+	} {
+		if IsSensitivePath(p) {
+			t.Errorf("%s is source code and should not be sensitive", p)
+		}
+	}
+	if !IsSensitivePath("deploy/prod.env.local") {
+		t.Error("prod.env.local is an environment file")
+	}
+}

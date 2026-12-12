@@ -139,7 +139,7 @@ func TestAdjacencyCacheFollowsMarkMutated(t *testing.T) {
 	if es, _ := r.EdgesInto(ctx, runID, []int64{ids["Load"]}, model.EdgeCalls); len(es) != 0 {
 		t.Fatalf("Load has %d callers", len(es))
 	}
-	if _, err := r.db.ExecContext(ctx, `INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence,
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence,
 		evidence_file, evidence_line, evidence_col, source, detail) VALUES (?, ?, ?, 'CALLS', 'high', 'b.go', 3, 0, 'source_code', 't')`,
 		runID, ids["Caller"], ids["Load"]); err != nil {
 		t.Fatal(err)

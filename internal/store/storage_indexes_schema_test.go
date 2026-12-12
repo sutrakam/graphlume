@@ -65,8 +65,9 @@ func TestMigration0012Indexes(t *testing.T) {
 			t.Errorf("%s survived 0012", gone)
 		}
 	}
-	if !strings.Contains(edges["idx_edges_src"], "(src_id, kind, index_run_id)") ||
-		!strings.Contains(edges["idx_edges_dst"], "(dst_id, kind, index_run_id)") {
+	// 0031 keeps the shape with the kind as an id.
+	if !strings.Contains(edges["idx_edges_src"], "(src_id, kind_id, index_run_id)") ||
+		!strings.Contains(edges["idx_edges_dst"], "(dst_id, kind_id, index_run_id)") {
 		t.Errorf("edge indexes: %v", edges)
 	}
 
@@ -88,16 +89,16 @@ func TestMigration0012Indexes(t *testing.T) {
 			t.Fatalf("seed %.60q: %v", s, err)
 		}
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, source, evidence_file, evidence_line)
+	_, err = db.ExecContext(ctx, `INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, source, evidence_file, evidence_line)
 		VALUES (1, 1, 2, 'CALLS', 'high', '', 'a.go', 1)`)
 	if err == nil || !strings.Contains(err.Error(), "edges.source must not be empty") {
 		t.Fatalf("an edge with an empty source: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO edges (index_run_id, src_id, dst_id, kind, confidence, source, evidence_file, evidence_line)
+	if _, err := db.ExecContext(ctx, `INSERT INTO edges_v (index_run_id, src_id, dst_id, kind, confidence, source, evidence_file, evidence_line)
 		VALUES (1, 1, 2, 'CALLS', 'high', 'source_code', 'a.go', 1)`); err != nil {
 		t.Fatalf("a valid edge: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE edges SET source = '' WHERE src_id = 1`); err == nil {
+	if _, err := db.ExecContext(ctx, `UPDATE edges_v SET source = '' WHERE src_id = 1`); err == nil {
 		t.Fatal("an edge's source was blanked by UPDATE")
 	}
 

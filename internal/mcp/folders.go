@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
@@ -71,7 +72,9 @@ type structureArgs struct {
 	Depth             int    `json:"depth,omitempty" jsonschema:"How many folder levels below path to group by. Default 1: the folders directly inside path."`
 	IncludeSubfolders *bool  `json:"include_subfolders,omitempty" jsonschema:"Count everything below a listed folder in that folder's figures. Default true. False counts only the files directly in it."`
 	Limit             int    `json:"limit,omitempty" jsonschema:"Most folders to list. Default 200."`
-	Offset            int    `json:"offset,omitempty" jsonschema:"Folders to skip, for the next page. Use next_offset from the previous answer."`
+	Offset            int    `json:"offset,omitempty" jsonschema:"Folders to skip, for the next page. Prefer cursor."`
+	Cursor            string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous answer, in place of offset."`
+	Top               int    `json:"top,omitempty" jsonschema:"Rollup: list the folders and files directly inside path, the heaviest N by definitions, and count the rest in one others row. Default 0: the folder view. A map level uses 36."`
 	Owners            *bool  `json:"owners,omitempty" jsonschema:"Name who has recently changed each folder, from git history. Default true. False skips reading history."`
 	minConfidenceArg
 }
@@ -96,6 +99,10 @@ type folderRow struct {
 	TestedPct *int          `json:"tested_pct,omitempty"`
 	Risk      string        `json:"risk"`
 	Owners    []folderOwner `json:"owners,omitempty"`
+	// Codeowners and RequiredReviewers are what CODEOWNERS names for the
+	// folder's files; absent when the repository has no such file.
+	Codeowners        []string `json:"codeowners,omitempty"`
+	RequiredReviewers []string `json:"required_reviewers,omitempty"`
 }
 
 // folderEdge is the relationships from one folder to another.
@@ -109,19 +116,50 @@ type folderEdge struct {
 	Low    int64  `json:"low"`
 }
 
+// capStructure trims the structured answer to the structured cap: the weakest
+// relationships go first, then folders from the end of the list, and the answer
+// says it was cut.
+func (s *Server) capStructure(rep *folderReport) {
+	limit := s.structuredCap()
+	size := func() int {
+		b, _ := json.Marshal(rep)
+		return len(b)
+	}
+	if size() <= limit {
+		return
+	}
+	for size() > limit && len(rep.Edges) > 0 {
+		rep.Edges = rep.Edges[:len(rep.Edges)-1]
+	}
+	for size() > limit && len(rep.Folders) > 0 {
+		rep.Folders = rep.Folders[:len(rep.Folders)-1]
+	}
+	rep.Truncated = true
+	rep.Notes = append(rep.Notes, fmt.Sprintf("The structured answer was cut to fit %d KiB: edges and folders at the end of the lists are left out. Narrow it with path, depth or top.", (limit+1023)>>10))
+}
+
 // folderReport is the structured answer of structure.
 type folderReport struct {
-	Root          string       `json:"root"`
-	Folders       []folderRow  `json:"folders"`
-	Edges         []folderEdge `json:"edges"`
-	Truncated     bool         `json:"truncated"`
-	NextOffset    *int         `json:"next_offset,omitempty"`
-	Total         int          `json:"total_folders"`
-	MinConfidence string       `json:"min_confidence"`
-	IndexRevision int64        `json:"index_revision"`
-	IndexStatus   string       `json:"index_status,omitempty"`
-	Provenance    *Provenance  `json:"provenance,omitempty"`
-	Notes         []string     `json:"notes,omitempty"`
+	Root      string       `json:"root"`
+	Folders   []folderRow  `json:"folders"`
+	Edges     []folderEdge `json:"edges"`
+	Truncated bool         `json:"truncated"`
+	// Children, Others and TotalChildren are the rollup answer (top was
+	// passed); the folder view leaves them out.
+	Children      []rollupChild `json:"children,omitempty"`
+	Others        *rollupOthers `json:"others,omitempty"`
+	TotalChildren int           `json:"total_children,omitempty"`
+	// NextCursor continues a paged answer: pass it back as cursor.
+	NextCursor string `json:"next_cursor,omitempty"`
+	// NextOffset is the same position as an offset. Deprecated alias of
+	// NextCursor, kept for one release.
+	NextOffset    *int        `json:"next_offset,omitempty"`
+	Total         int         `json:"total_folders"`
+	MinConfidence string      `json:"min_confidence"`
+	IndexRevision int64       `json:"index_revision"`
+	IndexStatus   string      `json:"index_status,omitempty"`
+	Provenance    *Provenance `json:"provenance,omitempty"`
+	Notes         []string    `json:"notes,omitempty"`
 
 	// state is the index state Notes and Provenance were filled from; the
 	// text puts its notes in SYSTEM METADATA and its lead on the first line.
@@ -157,15 +195,15 @@ type folderAcc struct {
 }
 
 func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, args structureArgs) (*sdk.CallToolResult, *folderReport, error) {
-	if args.Depth < 0 || args.Limit < 0 || args.Offset < 0 {
+	if args.Depth < 0 || args.Limit < 0 || args.Offset < 0 || args.Top < 0 {
 		return failAs[folderReport](failWith("invalid_argument",
 			"Pass depth, limit and offset as positive numbers, or omit them.",
 			"depth, limit and offset must not be negative"))
 	}
 	floor, err := parseMinConfidence(args.MinConfidence)
 	if err != nil {
-		return failAs[folderReport](failWith("invalid_argument",
-			"Pass min_confidence as exact, high, medium or low, or omit it.", "%v", err))
+		return failAs[folderReport](failEcho("invalid_argument",
+			"Pass min_confidence as exact, high, medium or low, or omit it.", "min_confidence is not a tier"+errEvidenceTail, err.Error()))
 	}
 	depth := args.Depth
 	if depth == 0 {
@@ -197,6 +235,9 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 	sb, err := s.loadStructureBase(ctx, runID, floor)
 	if err != nil {
 		return failAs[folderReport](failFrom(err, "%v", err))
+	}
+	if args.Top > 0 {
+		return s.rollupAnswer(ctx, sb.files, base, args.Top, floor, runID, status)
 	}
 	files := sb.files
 
@@ -316,12 +357,27 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 		IndexRevision: runID,
 		IndexStatus:   status,
 	}
-	start := min(args.Offset, len(all))
+	offset := args.Offset
+	if args.Cursor != "" {
+		if args.Offset > 0 {
+			return failAs[folderReport](pageFailure(invalidCursor("pass cursor or offset, not both (got offset=%d)", args.Offset)))
+		}
+		pos, err := s.cursors.open(args.Cursor)
+		if err == nil && pos.Question != questionHash(req) {
+			err = invalidCursor("this cursor was issued for a different question; a cursor continues only the call that returned it")
+		}
+		if err != nil {
+			return failAs[folderReport](pageFailure(invalidCursor("%v", err)))
+		}
+		offset = pos.Offset
+	}
+	start := min(offset, len(all))
 	end := min(start+limit, len(all))
 	if end < len(all) {
 		rep.Truncated = true
 		next := end
 		rep.NextOffset = &next
+		rep.NextCursor = s.cursors.mint(cursorPos{Offset: next, Question: questionHash(req)})
 	}
 	page := all[start:end]
 	inPage := map[string]bool{}
@@ -371,6 +427,8 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 		s.attachFolderOwners(ctx, rep, base, depth, withSub, runID)
 	}
 
+	s.attachFolderCodeowners(rep)
+
 	if len(all) == 0 {
 		rep.Notes = append(rep.Notes, fmt.Sprintf("Nothing is indexed under %q. Absence here is not proof the folder is empty: generated, oversized and excluded files are not indexed.", rootOr(base)))
 	}
@@ -389,6 +447,7 @@ func (s *Server) folderStructure(ctx context.Context, req *sdk.CallToolRequest, 
 	rep.Provenance = rep.state.prov
 	rep.Notes = append(rep.Notes, rep.state.notes...)
 
+	s.capStructure(rep)
 	summary, body := renderStructure(rep, floor)
 	return rep.state.result(summary, rep.IndexRevision, status, body), rep, nil
 }
@@ -710,7 +769,7 @@ func renderStructure(r *folderReport, floor model.Confidence) (summary, body str
 	var sum strings.Builder
 	fmt.Fprintf(&sum, "%d folder(s) in %s", r.Total, r.Root)
 	if r.Truncated && r.NextOffset != nil {
-		fmt.Fprintf(&sum, ", %d listed, next page at offset %d", len(r.Folders), *r.NextOffset)
+		fmt.Fprintf(&sum, ", %d listed, next_cursor: %s", len(r.Folders), r.NextCursor)
 	}
 	fmt.Fprintf(&sum, " (\".\" is the repository root). Relationships at confidence %s or better.", floor)
 

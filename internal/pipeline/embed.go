@@ -140,12 +140,15 @@ func EmbedRun(ctx context.Context, reg *registry.Registry, runID int64, o EmbedO
 		return EmbedStats{}, err
 	}
 	defer tx.Rollback()
-	return embedPass(ctx, tx, runID, o, false, func(s registry.EmbeddingSource, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
+	st, err := embedPass(ctx, tx, runID, o, false, func(s registry.EmbeddingSource, text string, sum [sha256.Size]byte) registry.StoredEmbedding {
 		if p, ok := planned[s.SymbolID]; ok && p.sum == sum {
 			return p.e
 		}
 		return embedOne(o.Model, s.SymbolID, text, sum)
 	})
+	// No MarkMutated: the vector writes moved the run's vector write count
+	// (migration 0044), which keys the semantic matrix alone.
+	return st, err
 }
 
 // plannedVector is a vector computed before the write lock, with the hash of
@@ -362,7 +365,7 @@ func embedPass(ctx context.Context, tx *registry.EmbeddingTx, runID int64, o Emb
 // any change to what EmbeddingText produces, or to the kinds embedded:
 // vectors recorded under another recipe are then all read and re-hashed,
 // rather than trusted by the fast pass.
-const embedTextVersion = "1"
+const embedTextVersion = "2"
 
 // textRecipe is what semantic_meta's text_recipe records: the recipe
 // version and the embedded kinds.
@@ -508,7 +511,9 @@ func embedsBefore(a, b registry.EmbeddingSource) bool {
 // EmbeddingText is what is embedded for a symbol: its name split into
 // words, its container split the same way (the enclosing type, or the
 // file's stem for a top-level symbol), the first line of its signature and
-// the first non-empty line of its documentation.
+// the first non-empty line of its documentation. An endpoint adds its route
+// (method and path as written); a caller adds the names of up to three
+// symbols it calls (exact or high), first by name.
 func EmbeddingText(s registry.EmbeddingSource) string {
 	var parts []string
 	add := func(t string) {
@@ -523,9 +528,35 @@ func EmbeddingText(s registry.EmbeddingSource) string {
 		add(name)
 	}
 	add(strings.Join(container(s, name), " "))
+	if s.Kind == string(model.KindEndpoint) {
+		add("route " + name)
+	}
 	add(clipRunes(firstTextLine(s.Signature), embedSignatureRunes))
 	add(clipRunes(firstTextLine(s.Doc), embedDocRunes))
+	if callees := calleeWords(s.Callees); callees != "" {
+		add("calls " + callees)
+	}
 	return strings.ToValidUTF8(strings.Join(parts, " "), "")
+}
+
+// calleeWords is the words of up to registry.EmbeddingCallees callee names:
+// the first by name, so the text does not depend on the order they came in.
+func calleeWords(names []string) string {
+	sorted := append([]string(nil), names...)
+	sort.Strings(sorted)
+	if len(sorted) > registry.EmbeddingCallees {
+		sorted = sorted[:registry.EmbeddingCallees]
+	}
+	var words []string
+	for _, n := range sorted {
+		n = strings.ToValidUTF8(n, "")
+		if w := search.SplitIdentifier(n); len(w) > 0 {
+			words = append(words, strings.Join(w, " "))
+		} else if n != "" {
+			words = append(words, n)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // container returns the words of what encloses the symbol: the qualified

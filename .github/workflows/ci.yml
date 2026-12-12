@@ -2,7 +2,9 @@ name: CI
 
 # Manual only (Actions -> CI -> Run workflow), and only for the repository
 # owner: runs started by anyone else are skipped before any job starts. Jobs
-# form one chain, so the first failure stops everything after it.
+# form one chain, so the first failure stops everything after it. macOS runs
+# in the default chain (short unit and integration tests); Windows is part of
+# the chain but only starts when the windows input is set.
 on:
   workflow_dispatch:
     inputs:
@@ -118,9 +120,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tests=$(go test -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$SHARD" 'NR % n == s % n')
+          tests=$(go test -tags slow -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
-          go test -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
+          go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
 
   portal-e2e:
     name: portal end-to-end (graphlume ui)
@@ -156,7 +158,7 @@ jobs:
       - uses: actions/setup-go@v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: wall-clock parser tests (without -race)
-        run: go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses' ./internal/parse/
+        run: go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses|TestStatedTypesLinear|TestStatedTypesAdversarialScope' ./internal/parse/
       - name: cross-compile without CGO
         env: { CGO_ENABLED: "0" }
         run: |
@@ -180,7 +182,9 @@ jobs:
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: Pure-Go and CGO parsers agree
         env: { CGO_ENABLED: "1" }
-        run: go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
+        run: |
+          go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
+          go test -count=1 -tags cgo_parser -race -run 'TestGoPointer' ./internal/parse/
 
   zero-egress:
     name: zero egress (no network, every connect traced)
@@ -207,6 +211,27 @@ jobs:
       - name: no network used
         run: scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace
 
+  macos:
+    name: macos (unit and integration, short)
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v7
+        with: { go-version: "${{ env.GO_VERSION }}", cache: true }
+      - name: unit tests (short)
+        # internal/cli runs in test-cli on Linux; the scale and soak packages
+        # belong to the deep gates.
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t pkgs < <(go list ./... | grep -v -e '/internal/cli$' -e '/tests/scale$' -e '/tests/soak$' -e '/tests/integration$')
+          go test -short -count=1 -timeout 30m "${pkgs[@]}"
+      - name: integration tests (short)
+        run: go test -short -count=1 -timeout 30m ./tests/integration/
+
   windows:
     name: windows
     needs: build
@@ -224,7 +249,7 @@ jobs:
           $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path install.ps1).Path, [ref]$null, [ref]$errs)
           if ($errs.Count -gt 0) { $errs | ForEach-Object { $_.ToString() }; exit 1 }
       - name: test suite
-        run: go test -count=1 -timeout 30m ./...
+        run: go test -count=1 -tags slow -timeout 30m ./...
 
   deep:
     name: deep (${{ matrix.gate }})

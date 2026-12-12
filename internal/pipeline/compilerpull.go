@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
@@ -74,9 +73,7 @@ func pulledSidecars(root string) []string {
 	if err != nil {
 		return nil
 	}
-	keys, _ := filepath.Glob(filepath.Join(dir, "*.key"))
-	sort.Strings(keys)
-	return keys
+	return sidecarFiles(dir)
 }
 
 func pulledIndexFor(key string) string { return strings.TrimSuffix(key, ".key") + ".scip" }

@@ -140,6 +140,7 @@ func pyCallsRoot(t *testing.T) string {
 }
 
 func TestPythonCallGroundTruth(t *testing.T) {
+	parallelTest(t)
 	root := pyCallsRoot(t)
 	for _, args := range [][]string{{"init"}, {"index"}, {"resolve", "--no-scip"}} {
 		if out, err := run(t, root, args...); err != nil {
@@ -160,7 +161,7 @@ func TestPythonCallGroundTruth(t *testing.T) {
 	edgesAt := func(c pyCallSite) []edge {
 		rows, err := db.Query(`
 			SELECT e.confidence, f.path, s.start_line, COALESCE(e.detail, ''), e.kind, s.kind
-			  FROM edges e
+			  FROM edges_v e
 			  JOIN symbols s ON s.id = e.dst_id
 			  JOIN files f ON f.id = s.file_id
 			 WHERE e.kind IN ('CALLS', 'INSTANTIATES') AND e.source = 'source_code'

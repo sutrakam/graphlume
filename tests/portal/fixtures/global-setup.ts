@@ -187,6 +187,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const token = info.login_url ? new URL(info.login_url).searchParams.get('hub_token') : null;
   if (!token) { hub.kill('SIGTERM'); throw new Error(`the hub printed no login_url with a hub_token: ${JSON.stringify(info)}`); }
   process.env.PORTAL_HUB_TOKEN = token;
+  // The link's token is traded for an HttpOnly session cookie on its first
+  // visit; the pages of every spec start with that cookie.
+  const login = await fetch(info.login_url!, { redirect: 'manual' });
+  const cookie = /graphlume_hub=([0-9a-f]+)/.exec(login.headers.get('set-cookie') ?? '');
+  if (!cookie) { hub.kill('SIGTERM'); throw new Error(`the hub set no session cookie for its login_url (${login.status})`); }
+  process.env.PORTAL_HUB_COOKIE = cookie[1];
   process.env.PORTAL_BIN = bin;
   process.env.PORTAL_HOME = home; // specs that index a project of their own register it here
 

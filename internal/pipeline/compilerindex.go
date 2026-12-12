@@ -21,6 +21,7 @@ import (
 	acqfs "github.com/satyendrakumarsingh/graphlume/internal/acquire/fs"
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
+	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scip"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/scipimport"
@@ -130,6 +131,8 @@ type CompilerIndexStep struct {
 	// importing it would write (same cache key, same proof digest), as does every
 	// other step of its language family; it was not imported again.
 	Current bool
+	// family is the file languages this project's indexer reads (projectFamily).
+	family map[string]bool
 	// key is the cache key the step's index is (or will be) kept under.
 	key string
 	// Skipped is why nothing was imported from this project: a plan blocked it,
@@ -303,7 +306,7 @@ func RunCompilerIndexers(ctx context.Context, reg *registry.Registry, runID int6
 		}
 		cs := CompilerIndexStep{
 			Language: string(s.Project.Language), Dir: s.Project.Dir,
-			Indexer: string(s.Indexer),
+			Indexer: string(s.Indexer), family: projectFamily(s.Project),
 		}
 		switch {
 		case s.Project.Language == indexer.LangGo:
@@ -627,7 +630,7 @@ imports:
 			cs := &out.Steps[i]
 			cs.Current = cur[i]
 			if cs.Current {
-				proof.Keep(projectPaths(files, cs.Language, cs.Dir))
+				proof.Keep(projectPaths(files, cs.family, cs.Dir))
 			}
 		}
 		imported = 0
@@ -979,27 +982,7 @@ func dirLabelOf(d string) string {
 }
 
 // languageFamily is the file languages an indexer reads.
-func languageFamily(l indexer.Language) map[string]bool {
-	switch l {
-	case indexer.LangTypeScript:
-		return map[string]bool{"typescript": true, "tsx": true, "javascript": true, "jsx": true, "vue": true, "svelte": true}
-	case indexer.LangPython:
-		return map[string]bool{"python": true}
-	case indexer.LangJava:
-		return map[string]bool{"java": true, "kotlin": true, "scala": true}
-	case indexer.LangGo:
-		return map[string]bool{"go": true}
-	case indexer.LangCPP:
-		return map[string]bool{"c": true, "cpp": true}
-	case indexer.LangRust:
-		return map[string]bool{"rust": true}
-	case indexer.LangCSharp:
-		return map[string]bool{"c_sharp": true, "csharp": true}
-	case indexer.LangRuby:
-		return map[string]bool{"ruby": true}
-	}
-	return nil
-}
+func languageFamily(l indexer.Language) map[string]bool { return proofcache.LanguageFamily(string(l)) }
 
 // buildInputs are files whose content decides what an indexer reads without
 // being source: how the project is configured and which dependencies it pins.
@@ -1053,7 +1036,7 @@ func cacheKey(root string, s indexer.Step, version, runner string, files []model
 	if s.Installed.Image != "" {
 		put(s.Installed.Image)
 	}
-	family := languageFamily(s.Project.Language)
+	family := projectFamily(s.Project)
 	prefix := ""
 	if s.Project.Dir != "." && s.Project.Dir != "" {
 		prefix = s.Project.Dir + "/"
@@ -1288,12 +1271,15 @@ func hashFile(repo *os.Root, rel string) string {
 type cacheSidecar struct {
 	// NodeVersion is the `node --version` banner of the Node a native
 	// TypeScript or Python index was made with.
-	NodeVersion string            `json:"node_version,omitempty"`
-	Key         string            `json:"key"`
-	Size        int64             `json:"size"`
-	Language    string            `json:"language,omitempty"`
-	Dir         string            `json:"dir,omitempty"`
-	Files       map[string]string `json:"files,omitempty"`
+	NodeVersion string `json:"node_version,omitempty"`
+	Key         string `json:"key"`
+	Size        int64  `json:"size"`
+	Language    string `json:"language,omitempty"`
+	Dir         string `json:"dir,omitempty"`
+	// Family is the file languages the project's indexer read (projectFamily);
+	// an older sidecar has none and the language-wide family stands in.
+	Family []string          `json:"family,omitempty"`
+	Files  map[string]string `json:"files,omitempty"`
 	// ToolVersion is the version the indexer reported when the index was
 	// written, and ToolBinary the fingerprint of the binary that reported it
 	// (toolFingerprint). Together they let a later run whose version probe
@@ -1413,7 +1399,7 @@ func sidecarHasHashes(dir string, p indexer.Project) bool {
 // projectFileHashes is the content hash of every indexed source file the
 // project's indexer reads: the files cacheKey is made of.
 func projectFileHashes(p indexer.Project, files []model.File) map[string]string {
-	family := languageFamily(p.Language)
+	family := projectFamily(p)
 	prefix := ""
 	if p.Dir != "." && p.Dir != "" {
 		prefix = p.Dir + "/"
@@ -1439,7 +1425,7 @@ func writeCacheKey(dir string, p indexer.Project, key string, files []model.File
 		}
 	}
 	raw, err := json.Marshal(cacheSidecar{
-		Key: key, Size: size, SHA256: digest, Language: string(p.Language), Dir: p.Dir,
+		Key: key, Size: size, SHA256: digest, Language: string(p.Language), Dir: p.Dir, Family: familyLanguages(projectFamily(p)),
 		Files:       projectFileHashes(p, files),
 		ToolVersion: toolVersion, ToolBinary: toolBinary,
 		NodeVersion: extra.NodeVersion,
@@ -1559,4 +1545,13 @@ func changedFiles(before, now []model.File) map[string]bool {
 		}
 	}
 	return changed
+}
+
+// projectFamily is languageFamily for one project: a JVM project's family
+// depends on its build tool, since scip-java compiles Kotlin under Gradle only.
+func projectFamily(p indexer.Project) map[string]bool {
+	if p.Language == indexer.LangJava {
+		return indexer.JavaLanguageFamily(p)
+	}
+	return languageFamily(p.Language)
 }

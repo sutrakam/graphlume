@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -41,12 +42,66 @@ var (
 // the coloured output.
 var forceColor bool
 
-// colorSupported reports whether w is an interactive terminal that accepts ANSI escapes.
+// enableVT switches the terminal behind w to interpret ANSI escapes and
+// reports whether it does. Only Windows needs work (vt_windows.go); elsewhere
+// every terminal already interprets them. A test replaces it.
+var enableVT = func(io.Writer) bool { return true }
+
+// colorMode is the --color flag of the command running: auto, always or
+// never. The flag binds to Global.Color, a field of each command tree, and
+// the command's pre-run publishes it here, so building a command tree writes
+// no package state and colorSupported may run on any goroutine.
+var colorMode atomic.Pointer[string]
+
+// setColorMode makes mode the --color value colorSupported reads.
+func setColorMode(mode string) { colorMode.Store(&mode) }
+
+// currentColorMode is the --color value of the command running, auto before
+// one has run.
+func currentColorMode() string {
+	if m := colorMode.Load(); m != nil {
+		return *m
+	}
+	return "auto"
+}
+
+// checkColorMode rejects a --color value other than auto, always or never.
+func checkColorMode(mode string) error {
+	switch mode {
+	case "auto", "always", "never":
+		return nil
+	}
+	return fmt.Errorf("%w: --color %q: use auto, always or never", errInvalidArgument, mode)
+}
+
+// envForcesColor reports whether FORCE_COLOR or CLICOLOR_FORCE asks for
+// colour on a writer that is not a terminal. "0" and "false" ask for none.
+func envForcesColor() bool {
+	for _, k := range []string{"FORCE_COLOR", "CLICOLOR_FORCE"} {
+		if v := os.Getenv(k); v != "" && v != "0" && v != "false" {
+			return true
+		}
+	}
+	return false
+}
+
+// colorSupported reports whether colour goes to w. Order: --color=never is
+// off and --color=always is on (ahead of the environment); then NO_COLOR and
+// TERM=dumb turn it off; then FORCE_COLOR and CLICOLOR_FORCE turn it on for
+// any writer; otherwise it is on for a terminal. Where escapes cannot be
+// enabled (a Windows console without virtual terminal processing) it is off.
 func colorSupported(w io.Writer) bool {
-	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+	mode := currentColorMode()
+	if mode == "never" {
 		return false
 	}
-	if forceColor {
+	if mode != "always" && (os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb") {
+		return false
+	}
+	if !enableVT(w) {
+		return false
+	}
+	if forceColor || mode == "always" || envForcesColor() {
 		return true
 	}
 	if f, ok := w.(interface{ Fd() uintptr }); ok {
@@ -856,7 +911,7 @@ func printInstallSummary(w io.Writer, results []installResult) {
 		// The flags install has: --only picks clients, and --create writes a
 		// config for a client that was not detected, which is every client
 		// here.
-		ui.Hint("Configure a specific tool later: graphlume install --only <name> --create")
+		ui.Hint("Configure a specific tool later: graphlume install --client <name> --create")
 		ui.Hint("List supported tools:           graphlume install --list")
 		ui.Hint("Create configs for all tools:   graphlume install --create")
 		return
@@ -871,7 +926,7 @@ func printInstallSummary(w io.Writer, results []installResult) {
 		files = fmt.Sprintf(" in %d config files", configuredCount)
 	}
 	ui.Success("Registered GraphLume with %d coding %s%s (%s)", len(agents), plural(len(agents), "agent", "agents"), files, sample)
-	ui.Hint("List config files: graphlume install --list  ·  Add another IDE: graphlume install --only <name> --create")
+	ui.Hint("List config files: graphlume install --list  ·  Add another IDE: graphlume install --client <name> --create")
 }
 
 // NextSteps prints what to do after setup: the commands worth knowing, grouped

@@ -16,13 +16,19 @@ import (
 // standard output and standard error apart, as a hook runner sees them.
 func runHook(t *testing.T, projectRoot string, stdin io.Reader, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
+	return runHookContext(t, context.Background(), projectRoot, stdin, args...)
+}
+
+// runHookContext is runHook under ctx.
+func runHookContext(t *testing.T, ctx context.Context, projectRoot string, stdin io.Reader, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
 	root := NewRoot()
 	var out, errb bytes.Buffer
 	root.SetIn(stdin)
 	root.SetOut(&out)
 	root.SetErr(&errb)
 	root.SetArgs(append([]string{"--project", projectRoot, "--quiet"}, args...))
-	err = root.ExecuteContext(context.Background())
+	err = root.ExecuteContext(ctx)
 	return out.String(), errb.String(), err
 }
 
@@ -155,6 +161,7 @@ func TestPromptHookRefusesADeviceAtOnce(t *testing.T) {
 
 // Input over the cap is refused rather than read without bound.
 func TestPromptHookCapsItsInput(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	big := `{"hook_event_name":"UserPromptSubmit","prompt":"` + strings.Repeat("a", hookInputLimit) + `"}`
 	_, _, err := runHook(t, root, strings.NewReader(big), "prompt", "--hook")
@@ -165,6 +172,7 @@ func TestPromptHookCapsItsInput(t *testing.T) {
 
 // Without --hook the task is a required argument, as before.
 func TestPromptNeedsATaskWithoutHook(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "prompt"); err == nil {
 		t.Fatalf("prompt with no task and no --hook succeeded:\n%s", out)

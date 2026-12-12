@@ -69,7 +69,7 @@ func callEdges(t testing.TB, h *harness) []string {
 	t.Helper()
 	rows, err := h.db.QueryContext(context.Background(), `
 		SELECT s.name, d.name, e.confidence, e.source, COALESCE(e.detail, '')
-		  FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
+		  FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id
 		 WHERE e.index_run_id = ? AND e.kind = 'CALLS'
 		 ORDER BY s.name, d.name, e.evidence_line`, h.runID)
 	if err != nil {

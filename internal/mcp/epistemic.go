@@ -1,0 +1,81 @@
+package mcp
+
+import (
+	stdctx "context"
+	"fmt"
+	"sort"
+)
+
+// Epistemic states of an impact or context answer.
+const (
+	epistemicExact      = "exact"
+	epistemicLowerBound = "lower-bound"
+)
+
+// setEpistemic judges an answer about the given member names from the calls the
+// index could not attribute (the unresolved_members view). It sets Epistemic
+// and Causes on r; when the lookup fails it sets nothing, since a claim of
+// "exact" made without having looked would be the overclaim this field exists
+// to prevent.
+func (s *Server) setEpistemic(ctx stdctx.Context, r *Response, runID int64, names []string) {
+	if s.deps.Registry == nil || len(names) == 0 {
+		return
+	}
+	seen := map[string]bool{}
+	uniq := names[:0:0]
+	for _, n := range names {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			uniq = append(uniq, n)
+		}
+	}
+	gaps, err := s.deps.Registry.UnresolvedMembers(ctx, runID, uniq)
+	if err != nil {
+		return
+	}
+	if len(gaps) == 0 {
+		r.Epistemic = epistemicExact
+		return
+	}
+	r.Epistemic = epistemicLowerBound
+	ordered := make([]string, 0, len(gaps))
+	for n := range gaps {
+		ordered = append(ordered, n)
+	}
+	sort.Strings(ordered)
+	const maxCauses = 5
+	for i, n := range ordered {
+		if i == maxCauses {
+			r.Causes = append(r.Causes, fmt.Sprintf("%d more name(s) have calls the index could not attribute", len(ordered)-maxCauses))
+			break
+		}
+		g := gaps[n]
+		if g.Unresolved > 0 {
+			r.Causes = append(r.Causes, fmt.Sprintf(
+				"%d call(s) of %s are on a receiver the index could not bind, so their callers are not listed", g.Unresolved, n))
+		}
+		if g.Ambiguous > 0 {
+			r.Causes = append(r.Causes, fmt.Sprintf(
+				"%d call(s) of %s match more than one overload and are not attributed to any", g.Ambiguous, n))
+		}
+	}
+}
+
+// reconcileEpistemic keeps the epistemic claim no stronger than the coverage
+// grade. "exact" says every call of the names was attributed, which an
+// answer the index grades UNVERIFIED, UNRELIABLE or UNKNOWN cannot promise:
+// it becomes a lower bound, with the grade as its cause. Idempotent.
+func (r *Response) reconcileEpistemic() {
+	if r.Epistemic != epistemicExact || r.Reliability == nil {
+		return
+	}
+	if r.Reliability.Level.rank() > ReliabilityUnverified.rank() {
+		return
+	}
+	r.Epistemic = epistemicLowerBound
+	r.Causes = append(r.Causes, fmt.Sprintf(
+		"the index's coverage for this answer is graded %s, so every call being attributed cannot be claimed", r.Reliability.Level))
+}
+
+// lowerBoundClause is the first-line clause of a lower-bound answer.
+const lowerBoundClause = "some calls could not be attributed, so callers may be missing (epistemic: lower-bound)"

@@ -51,6 +51,12 @@ type editRefresher struct {
 
 	mu   sync.Mutex
 	last time.Time // when the last check began
+	// gitMark is the repository's HEAD and index-state token as of the last
+	// call; a call that finds it changed (stash, reset --hard, checkout) checks
+	// at once instead of waiting out the interval. markMu guards it: a check
+	// holds mu for seconds and the comparison must not wait.
+	markMu  sync.Mutex
+	gitMark string
 	// dirty is set by Invalidate (an edit tool wrote a file) and makes the
 	// next Refresh check at once. Atomic rather than under mu: a check in
 	// progress holds mu for seconds, and the edit's answer must not wait.
@@ -221,6 +227,9 @@ func (r *editRefresher) ensureQueue() *sched.Queue {
 
 // run is one check: checkNow, or the test seam.
 func (r *editRefresher) run(ctx stdctx.Context) devmcp.RefreshOutcome {
+	if r.gitMoved(ctx) {
+		r.dirty.Store(true)
+	}
 	if r.lease != nil && !r.lease.IsLeader() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -234,6 +243,21 @@ func (r *editRefresher) run(ctx stdctx.Context) devmcp.RefreshOutcome {
 		return r.checkHook(ctx)
 	}
 	return r.checkNow(ctx)
+}
+
+// gitMoved reports whether HEAD or the index state differs from the previous
+// call's. The first call only records them. A mark that cannot be read counts
+// as unchanged, so a repository without git costs nothing here.
+func (r *editRefresher) gitMoved(ctx stdctx.Context) bool {
+	mark, err := git.StateMark(ctx, r.g.Config().RepoRoot)
+	if err != nil || mark == "" {
+		return false
+	}
+	r.markMu.Lock()
+	defer r.markMu.Unlock()
+	moved := r.gitMark != "" && r.gitMark != mark
+	r.gitMark = mark
+	return moved
 }
 
 // checkNow is one check, run to the point of answering. Calls are serialised:
@@ -375,6 +399,10 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 		Vectors:           r.g.semanticRuntime().vectors(),
 		Engine:            pipeline.EngineFrom(r.g.Config().IncrementalEngine),
 		GoTypesScope:      r.g.Config().GoTypesScope,
+		GoVariants:        pipeline.GoVariants{GOOS: r.g.Config().GoGOOS, Tags: r.g.Config().GoBuildTags},
+		GoTypes:           goTypesSession(),
+		// reindex.lock is held (acquired above).
+		Atomic: atomicPassUnderLock(r.g.Config()),
 	}); err != nil {
 		return devmcp.RefreshOutcome{LastCheck: began, Err: fmt.Errorf("re-index changed files: %w", err)}
 	}
@@ -493,6 +521,8 @@ func (r *editRefresher) step(ctx stdctx.Context, run *model.IndexRun, batch []pi
 		Resolve: true, Root: r.g.Config().RepoRoot, Vectors: r.g.semanticRuntime().vectors(),
 		Engine:       pipeline.EngineFrom(r.g.Config().IncrementalEngine),
 		GoTypesScope: r.g.Config().GoTypesScope,
+		GoVariants:   pipeline.GoVariants{GOOS: r.g.Config().GoGOOS, Tags: r.g.Config().GoBuildTags},
+		GoTypes:      goTypesSession(),
 	})
 	if err != nil {
 		return err
@@ -650,6 +680,10 @@ func (r *editRefresher) open(ctx stdctx.Context) error {
 	db, err := openWritableCurrent(ctx, r.dbPath)
 	if err != nil {
 		return fmt.Errorf("open the index for writing: %w; run 'graphlume migrate' if the schema is behind", err)
+	}
+	if err := reRedactOnOpen(ctx, r.g, db); err != nil {
+		_ = db.Close()
+		return err
 	}
 	walker, err := fs.NewWalker(r.g.Config().RepoRoot, r.g.Config())
 	if err != nil {

@@ -12,6 +12,7 @@
     Risk        churn × size, bus factor         hotspots, busfactor
     Flow        calls from an entry, by layer    graph (recursive), endpoints
     Communities files that belong together       communities
+    Layers      folders, then communities, then files   structure, communities, graph
     Trace       shortest route A → B             trace
 
   The graph tool returns at most 200 rows, so every query aggregates to the
@@ -42,11 +43,18 @@ const VIEWS = [
   { id: 'risk', label: 'Risk', q: 'Where is the code that changes most and is held by fewest people?' },
   { id: 'flow', label: 'Flow', q: 'What does this entry point call, layer by layer?' },
   { id: 'communities', label: 'Communities', q: 'Which files belong together?' },
+  { id: 'layers', label: 'Layers', q: 'What are the parts at each level, and how do they connect?' },
 ];
 const MAX_CHILDREN = 36;
 const MAX_BOUNDARY = 12;
 const STRONGEST = 60;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+/* Under forced colours or a request for more contrast the tier colours are not
+   reliable, so each edge also carries a glyph and the table view names the tier. */
+const highContrast = { forced: matchMedia('(forced-colors: active)'), more: matchMedia('(prefers-contrast: more)') };
+const contrastOn = () => highContrast.forced.matches || highContrast.more.matches;
+const TIER_GLYPH = { exact: '●', high: '◆', medium: '▲', low: '○' };
+for (const q of Object.values(highContrast)) q.addEventListener('change', () => { if (S.scene) S.scene.dirty = true; });
 
 /* State that outlives one render of the page: the router redraws the whole
    view on every hash change, and the camera, the unfolded symbols and the
@@ -54,6 +62,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const S = {
   done: new Set(), floor: 'medium', refs: false, depth: 3, cam: new Map(), unfold: new Map(), sel: null,
   tab: 'evidence', calls: [], scene: null, hover: null, trace: null, ctx: null, rename: null,
+  persona: 'all', pathMode: null, tour: null,
 };
 
 // ---------------------------------------------------------------- helpers
@@ -164,6 +173,14 @@ function childrenQuery(base, order) {
     WHERE f.index_run_id = ${RUN} ${base ? `AND f.path LIKE ${likePrefix(base)} ESCAPE '\\'` : ''}
     GROUP BY 1 ${order}`;
 }
+/* childRollup asks the structure tool for the children of base: the heaviest
+   MAX_CHILDREN folders and files directly inside it, and the count of the rest
+   as `others`. The rows carry the shape childrenQuery's did. */
+async function childRollup(base, why) {
+  const a = await tool('structure', { path: base, top: MAX_CHILDREN, owners: false, min_confidence: S.floor }, why);
+  const rows = (a.children || []).map((c) => ({ k: c.path, files: String(c.files), syms: String(c.symbols) }));
+  return { rows, others: a.others || null };
+}
 /* rollupFrom is the FROM and WHERE of a read of the file rollup (file_edges):
    rows of the current run, under the kind and confidence filters, with a file
    under base at 'either' end or at 'both'. The rollup holds no row between a
@@ -212,9 +229,11 @@ export function mapView(params, deps) {
   const { h } = D;
   S.view = VIEWS.some((v) => v.id === params.v) ? params.v : (params.v === 'trace' ? 'trace' : 'map');
   if ('arch' in params) S.archOn = params.arch === '1';
+  if ('persona' in params) S.persona = PERSONAS.some((x) => x.id === params.persona) ? params.persona : 'all';
   const at = params.at || '';
   if (at !== S.at) {
-    if (at) S.sel = { type: 'part', key: at, kind: isDir(at) ? 'dir' : 'file', label: lastSeg(at).replace(/\/$/, '') || at, node: at };
+    if (at && S.view === 'layers') S.sel = null;
+    else if (at) S.sel = { type: 'part', key: at, kind: isDir(at) ? 'dir' : 'file', label: lastSeg(at).replace(/\/$/, '') || at, node: at };
     else S.sel = null;
   } else if (S.sel && S.sel.type === 'sym' && at && S.sel.path && !S.sel.path.startsWith(at)) {
     S.sel = { type: 'part', key: at, kind: isDir(at) ? 'dir' : 'file', label: lastSeg(at).replace(/\/$/, '') || at, node: at };
@@ -228,8 +247,10 @@ export function mapView(params, deps) {
   ui.bar = h('div', { class: 'mp-bar' });
   ui.crumbs = h('div', { class: 'mp-crumbs' });
   ui.stage = h('div', { class: 'mp-stage' });
-  ui.canvas = h('canvas', { class: 'mp-canvas', 'aria-label': 'Graph of the code. Use the panel on the right for the same facts as text.', role: 'img' });
+  ui.canvas = h('canvas', { class: 'mp-canvas', 'aria-label': 'Graph of the code. Use the panel on the right for the same facts as text.', role: 'application', tabindex: '0' });
+  ui.announce = h('div', { class: 'mp-announce', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
   ui.status = h('div', { class: 'mp-status', role: 'status' });
+  ui.table = h('div', { class: 'mp-table', hidden: true, 'aria-label': 'The map as a table' });
   ui.legend = h('div', { class: 'mp-legend' });
   ui.mini = h('canvas', { class: 'mp-mini', 'aria-hidden': 'true' });
   ui.zoom = h('div', { class: 'mp-zoom' },
@@ -237,6 +258,7 @@ export function mapView(params, deps) {
     h('button', { type: 'button', title: 'Zoom out', 'aria-label': 'Zoom out', onclick: () => zoomBy(0.8) }, '−'),
     h('button', { type: 'button', title: 'Fit to view (F)', 'aria-label': 'Fit to view', onclick: () => fit(true) }, '⤢'),
     h('button', { type: 'button', title: 'Show or hide the overview', 'aria-label': 'Toggle overview', 'aria-pressed': String(!!S.miniOn), onclick: (e) => { S.miniOn = !S.miniOn; ui.mini.classList.toggle('on', S.miniOn); e.currentTarget.setAttribute('aria-pressed', String(S.miniOn)); size(); if (S.scene) S.scene.dirty = true; } }, '▣'));
+  ui.guide = h('div', { class: 'mp-guide', role: 'region', 'aria-label': 'Guide', 'aria-live': 'polite', hidden: true });
   ui.tip = h('div', { class: 'mp-tip', role: 'tooltip' });
   ui.menu = h('div', { class: 'mp-menu', role: 'menu' });
   ui.insp = h('aside', { class: 'mp-insp', 'aria-label': 'Selection details' });
@@ -244,18 +266,100 @@ export function mapView(params, deps) {
   ui.statusbar = h('div', { class: 'mp-statusbar', role: 'status', 'aria-live': 'polite' });
   ui.tree = h('nav', { class: 'mp-tree', 'aria-label': 'Repository explorer' });
   ui.svgWrap = h('div', { class: 'svg-canvas-wrap' });
-  ui.stage.append(ui.svgWrap, ui.canvas, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
+  ui.stage.append(ui.svgWrap, ui.canvas, ui.table, ui.announce, ui.guide, ui.legend, ui.zoom, ui.mini, ui.status, ui.statusbar);
   ui.body = h('div', { class: `mp-body${S.treeOff ? ' no-tree' : ''}` }, ui.tree, ui.stage, ui.insp);
   ui.root.append(ui.bar, ui.crumbs, ui.body, ui.tip, ui.menu);
   S.ui = ui;
 
   drawBar();
+  drawGuide();
   drawCrumbs();
   drawTree();
   drawInspector();
   bindCanvas();
   load();
   return [ui.root];
+}
+
+/* Persona: "architect" leaves out function and method nodes, so a file reads as
+   its types, tables and routes. Everyone sees every definition. */
+const PERSONAS = [
+  { id: 'all', label: 'Everyone', use: 'Every definition' },
+  { id: 'architect', label: 'Architect', use: 'Hide functions and methods; keep types, tables and routes' },
+];
+const hiddenByPersona = (kind) => S.persona === 'architect' && (kind === 'function' || kind === 'method');
+
+/* The guide strip on the stage: the hint while a path is being picked, and the
+   steps of the tour. It is a live region, so a reader hears each step. */
+function drawGuide() {
+  const ui = S.ui; if (!ui || !ui.guide) return; const { h } = D; const g = ui.guide;
+  if (S.pathMode) {
+    const m = S.pathMode;
+    g.hidden = false;
+    g.replaceChildren(h('span', { class: 'mp-guide-title', text: m.from ? `Start: ${m.from.name}. Pick the end node.` : 'Pick the start node, then the end node.' }),
+      h('button', { type: 'button', class: 'quiet-btn', onclick: cancelPath }, 'Cancel'));
+    return;
+  }
+  const t = S.tour;
+  if (!t) { g.hidden = true; g.replaceChildren(); return; }
+  const stop = t.stops[t.i];
+  const routes = (stop.routes || []).length ? ` · serves ${stop.routes.join(', ')}` : '';
+  g.hidden = false;
+  g.replaceChildren(
+    h('span', { class: 'mp-guide-title', text: `Stop ${t.i + 1} of ${t.stops.length}: ${stop.entry}${routes}${stop.where ? ' · ' + stop.where : ''}` }),
+    h('button', { type: 'button', class: 'quiet-btn', disabled: t.i === 0, onclick: () => tourStep(-1) }, 'Previous'),
+    h('button', { type: 'button', class: 'quiet-btn', disabled: t.i >= t.stops.length - 1, onclick: () => tourStep(1) }, 'Next'),
+    h('button', { type: 'button', class: 'quiet-btn', onclick: stopTour }, 'Stop tour'));
+}
+
+/* Find path: the first node picked is the start, the second the end; trace
+   answers, and the Trace view draws its route. */
+function startPath() { S.tour = null; S.pathMode = { from: null }; drawBar(); drawGuide(); }
+function cancelPath() { S.pathMode = null; drawBar(); drawGuide(); }
+function pathPick(n) {
+  const m = S.pathMode; const sym = n.sym;
+  if (!m.from) { m.from = { name: sym.name, path: sym.path || '', line: sym.line ? String(sym.line) : '' }; drawGuide(); S.ui.announce.textContent = `Start: ${sym.name}. Pick the end node.`; return; }
+  if (m.from.name === sym.name && m.from.path === (sym.path || '')) { S.ui.announce.textContent = 'That is the start node. Pick a different end node.'; return; }
+  const from = m.from; S.pathMode = null;
+  S.traceDraft = { from: from.name, fromPath: from.path, fromLine: from.line, to: sym.name, toPath: sym.path || '', toLine: sym.line ? String(sym.line) : '', auto: true };
+  S.tab = 'trace'; drawBar(); drawGuide(); drawInspector();
+}
+
+/* The guided tour: the entry points the tour tool names, one per stop. Each
+   stop opens the file the entry point is in and moves the camera to it. */
+async function startTour() {
+  S.pathMode = null; drawBar();
+  let a;
+  try { a = await tool('tour', { limit: 6, depth: 2, width: 4 }, 'a reading order from the entry points'); } catch (err) { setStatus(`The tour could not be read: ${err.message}`, 'bad'); return; }
+  const stops = (a.stops || []).map((st) => { const m = /^(.*):(\d+)$/.exec(st.where || ''); return { ...st, path: m ? m[1] : '', line: m ? m[2] : '' }; }).filter((st) => st.entry && st.path);
+  if (!stops.length) { setStatus(a.summary || 'No entry point was found to start a tour from.', 'empty'); return; }
+  S.tour = { stops, i: 0 }; drawGuide(); tourGo();
+}
+function tourStep(d) { const t = S.tour; if (!t) return; t.i = Math.max(0, Math.min(t.stops.length - 1, t.i + d)); drawGuide(); tourGo(); }
+function stopTour() { S.tour = null; drawGuide(); }
+function tourGo() {
+  const t = S.tour; if (!t) return; const stop = t.stops[t.i];
+  const target = hashFor({ v: 'map', at: stop.path });
+  if (location.hash === target && S.scene && S.scene.kind === 'map') tourArrive();
+  else location.hash = target;
+}
+function tourArrive() {
+  const t = S.tour; const sc = S.scene; if (!t || !sc || !S.ui) return; const stop = t.stops[t.i];
+  const n = sc.nodes.find((x) => x.sym && x.sym.name === stop.entry && (!x.sym.path || x.sym.path === stop.path));
+  drawGuide();
+  if (!n) { fit(!reduced.matches); S.ui.announce.textContent = `${stop.entry} is not drawn here${S.persona === 'architect' ? ' (the Architect persona hides functions)' : ''}.`; return; }
+  centerOn(n); focusNode(n);
+}
+/* centerOn puts the node in the middle of the stage at a readable scale. The
+   camera it settles on is written to the canvas, so a test or a script can see
+   that it moved. */
+function centerOn(n) {
+  size();
+  const k = 1;
+  const to = { k, x: S.vw / 2 - n.tx * k, y: S.vh / 2 - n.ty * k };
+  if (!reduced.matches && S.camera) anim = { from: { ...S.camera }, to, t0: performance.now() }; else S.camera = to;
+  S.scene.dirty = true; saveCam();
+  S.ui.canvas.dataset.tourCamera = `${n.label}|${Math.round(to.x)}|${Math.round(to.y)}|${k}`;
 }
 
 function drawBar() {
@@ -282,10 +386,41 @@ function drawBar() {
   const arch = h('label', { class: 'mp-check', title: 'Outline the boxes holding a call the declared architecture forbids (the arch tool).' },
     h('input', { type: 'checkbox', checked: !!S.archOn, onchange: (e) => { S.archOn = e.target.checked; reload(); } }), 'Architecture');
   const treeBtn = h('button', { type: 'button', class: 'quiet-btn mp-treebtn', 'aria-pressed': String(!S.treeOff), title: 'Show or hide the explorer (E)', onclick: toggleTree }, 'Explorer');
-  ui.bar.replaceChildren(treeBtn, views, h('span', { class: 'mp-sep' }), h('span', { class: 'mp-lab', text: 'Show' }), floors, depth, refs, arch,
+  const tableBtn = h('button', { type: 'button', class: 'quiet-btn mp-tablebtn', 'aria-pressed': String(!!S.tableOn), title: 'Read the nodes and relationships as a table instead of the picture',
+    onclick: () => { S.tableOn = !S.tableOn; drawBar(); renderTable(); } }, 'View as table');
+  const persona = h('div', { class: 'seg', role: 'group', 'aria-label': 'Persona' },
+    PERSONAS.map((p) => h('button', { type: 'button', 'aria-pressed': String(S.persona === p.id), title: p.use,
+      onclick: () => { S.persona = p.id; S.unfold.clear(); S.done.clear(); reload(); } }, p.label)));
+  const findPath = h('button', { type: 'button', class: 'quiet-btn', 'aria-pressed': String(!!S.pathMode), title: 'Pick two nodes; trace finds the route from the first to the second',
+    onclick: () => (S.pathMode ? cancelPath() : startPath()) }, 'Find path');
+  const tourBtn = h('button', { type: 'button', class: 'quiet-btn', 'aria-pressed': String(!!S.tour), title: 'Walk the entry points one by one; the camera moves to each',
+    onclick: () => (S.tour ? stopTour() : startTour()) }, 'Tour');
+  ui.bar.replaceChildren(treeBtn, views, h('span', { class: 'mp-sep' }), h('span', { class: 'mp-lab', text: 'Show' }), floors, depth, refs, arch, persona,
     h('span', { class: 'mp-grow' }),
+    tableBtn, findPath, tourBtn,
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => openTrace(), title: 'Shortest route from one symbol to another' }, 'Trace'),
     h('button', { type: 'button', class: 'quiet-btn', onclick: () => { S.tab = 'context'; drawInspector(); }, title: 'What to read for a task' }, 'Context'));
+}
+/* renderTable shows the scene's nodes and relationships as plain tables, with
+   the tier named in words, and hides the picture while it is on. */
+function renderTable() {
+  const ui = S.ui; if (!ui || !ui.table) return;
+  const { h } = D; const on = !!S.tableOn;
+  ui.table.hidden = !on; ui.canvas.hidden = on; ui.svgWrap.hidden = on;
+  if (!on) { ui.table.replaceChildren(); return; }
+  const sc = S.scene;
+  if (!sc) { ui.table.replaceChildren(h('p', { text: 'Nothing is drawn yet.' })); return; }
+  const nodes = sc.nodes.filter((n) => n.label || n.id);
+  const edges = sc.allEdges || sc.edges || [];
+  const label = (id) => { const n = sc.byId && sc.byId.get(id); return n ? (n.label || n.id) : String(id); };
+  const tier = (c) => (D.TIERS && D.TIERS[c] ? `${TIER_GLYPH[c] || ''} ${D.TIERS[c].label}`.trim() : 'not graded');
+  ui.table.replaceChildren(
+    h('table', { class: 'mp-tbl' }, h('caption', { text: `Nodes (${nodes.length})` }),
+      h('thead', null, h('tr', null, ['Name', 'Kind', 'Detail'].map((x) => h('th', { scope: 'col', text: x })))),
+      h('tbody', null, nodes.map((n) => h('tr', null, h('th', { scope: 'row', text: String(n.label || n.id) }), h('td', { text: String(n.kind || n.shape || '') }), h('td', { text: String(n.sub || '') }))))),
+    h('table', { class: 'mp-tbl' }, h('caption', { text: `Relationships (${edges.length})` }),
+      h('thead', null, h('tr', null, ['From', 'To', 'Tier', 'Count'].map((x) => h('th', { scope: 'col', text: x })))),
+      h('tbody', null, edges.map((e) => h('tr', null, h('td', { text: label(e.a) }), h('td', { text: label(e.b) }), h('td', { text: tier(e.conf) }), h('td', { text: String(e.count || 1) }))))));
 }
 function reload() { S.calls = []; drawBar(); load(); }
 
@@ -499,12 +634,12 @@ async function walk(start, depth, why) {
     const r = await sql(`${why}, hop ${d}`, `
       SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el,
              x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
-        FROM edges e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
+        FROM edges_v e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
        WHERE e.index_run_id = ${RUN} AND e.src_id IN ${idList(frontier)} AND e.kind IN ${FLOW_KINDS} AND e.confidence IN ${confIn()}
       UNION ALL
       SELECT e.dst_id AS a, e.src_id AS b, 'DELIVERS' AS k, e.confidence AS c, e.evidence_line AS el,
              x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
-        FROM edges e JOIN symbols ev ON ev.id = e.dst_id JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
+        FROM edges_v e JOIN symbols ev ON ev.id = e.dst_id JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
        WHERE e.index_run_id = ${RUN} AND e.dst_id IN ${idList(frontier)} AND ev.kind = 'event' AND e.kind = 'CONSUMES' AND e.confidence IN ${confIn()}
       ORDER BY a, el`);
     if (r.capped) capped = true;
@@ -537,30 +672,30 @@ async function pathsToData(startIds, maxHops, why) {
   const r = await sql(why, `
     WITH RECURSIVE w(id, d) AS (
       SELECT id, 0 FROM symbols WHERE id IN ${idList(startIds)}
-      UNION SELECT e.dst_id, w.d + 1 FROM edges e JOIN w ON e.src_id = w.id JOIN symbols x ON x.id = e.dst_id
+      UNION SELECT e.dst_id, w.d + 1 FROM edges_v e JOIN w ON e.src_id = w.id JOIN symbols x ON x.id = e.dst_id
        WHERE e.index_run_id = ${RUN} AND w.d < ${maxHops} AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C} AND x.kind <> 'table'
-      UNION SELECT e.src_id, w.d + 1 FROM edges e JOIN w ON e.dst_id = w.id
+      UNION SELECT e.src_id, w.d + 1 FROM edges_v e JOIN w ON e.dst_id = w.id
        WHERE e.index_run_id = ${RUN} AND w.d < ${maxHops} AND e.kind = 'IMPLEMENTS' AND e.confidence IN ${C}),
     m AS (SELECT id, min(d) AS d FROM w GROUP BY id),
     hit AS (SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el, m.d AS d
-              FROM edges e JOIN m ON m.id = e.src_id JOIN symbols t ON t.id = e.dst_id
+              FROM edges_v e JOIN m ON m.id = e.src_id JOIN symbols t ON t.id = e.dst_id
              WHERE e.index_run_id = ${RUN} AND e.kind IN ('READS','WRITES') AND e.confidence IN ${C} AND t.kind = 'table'),
     near AS (SELECT b, min(d) AS d FROM hit GROUP BY b ORDER BY d, b LIMIT 8),
     tail AS (SELECT hit.* FROM hit JOIN near ON near.b = hit.b AND near.d = hit.d),
     back(id) AS (SELECT a FROM tail
-      UNION SELECT e.src_id FROM edges e JOIN back ON e.dst_id = back.id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = back.id
+      UNION SELECT e.src_id FROM edges_v e JOIN back ON e.dst_id = back.id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = back.id
        WHERE e.index_run_id = ${RUN} AND ms.d = md.d - 1 AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C}
-      UNION SELECT e.dst_id FROM edges e JOIN back ON e.src_id = back.id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = back.id
+      UNION SELECT e.dst_id FROM edges_v e JOIN back ON e.src_id = back.id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = back.id
        WHERE e.index_run_id = ${RUN} AND ms.d = md.d - 1 AND e.kind = 'IMPLEMENTS' AND e.confidence IN ${C})
     SELECT e.src_id AS a, e.dst_id AS b, e.kind AS k, e.confidence AS c, e.evidence_line AS el, md.d AS hop,
            x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
-      FROM edges e JOIN back bs ON bs.id = e.src_id JOIN back bd ON bd.id = e.dst_id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = e.dst_id
+      FROM edges_v e JOIN back bs ON bs.id = e.src_id JOIN back bd ON bd.id = e.dst_id JOIN m ms ON ms.id = e.src_id JOIN m md ON md.id = e.dst_id
       JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
      WHERE e.index_run_id = ${RUN} AND md.d = ms.d + 1 AND e.kind IN ${PATH_KINDS} AND e.confidence IN ${C}
     UNION ALL
     SELECT e.dst_id, e.src_id, 'IMPLEMENTED_BY', e.confidence, e.evidence_line, md.d,
            x.name, x.kind, xf.path, x.start_line
-      FROM edges e JOIN back bs ON bs.id = e.dst_id JOIN back bd ON bd.id = e.src_id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = e.src_id
+      FROM edges_v e JOIN back bs ON bs.id = e.dst_id JOIN back bd ON bd.id = e.src_id JOIN m ms ON ms.id = e.dst_id JOIN m md ON md.id = e.src_id
       JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
      WHERE e.index_run_id = ${RUN} AND md.d = ms.d + 1 AND e.kind = 'IMPLEMENTS' AND e.confidence IN ${C}
     UNION ALL
@@ -601,7 +736,7 @@ async function routesUnder(base, limit) {
   const r = await sql(`routes served under ${where(base)}`, `
     SELECT ep.id AS eid, ep.name AS ename, epf.path AS epath, ep.start_line AS eline,
            h.id AS id, h.name AS name, h.kind AS kind, hf.path AS path, h.start_line AS line, e.confidence AS c, e.evidence_line AS el
-      FROM edges e JOIN symbols ep ON ep.id = e.src_id JOIN symbols h ON h.id = e.dst_id
+      FROM edges_v e JOIN symbols ep ON ep.id = e.src_id JOIN symbols h ON h.id = e.dst_id
       LEFT JOIN files epf ON epf.id = ep.file_id LEFT JOIN files hf ON hf.id = h.file_id
      WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.confidence IN ${routeConfIn()}
        ${base ? `AND (${likeCol('hf.path', base)} OR ${likeCol('epf.path', base)})` : ''}
@@ -616,7 +751,7 @@ async function forwardersOf(routeIds) {
   if (!routeIds.length) return [];
   const r = await sql('what forwards requests to these routes', `
     SELECT e.dst_id AS b, g.id AS id, g.name AS name, g.kind AS kind, gf.path AS path, g.start_line AS line, e.confidence AS c, e.evidence_line AS el
-      FROM edges e JOIN symbols g ON g.id = e.src_id LEFT JOIN files gf ON gf.id = g.file_id
+      FROM edges_v e JOIN symbols g ON g.id = e.src_id LEFT JOIN files gf ON gf.id = g.file_id
      WHERE e.index_run_id = ${RUN} AND e.kind = 'CONSUMES' AND e.dst_id IN ${idList(routeIds)} AND e.confidence IN ${routeConfIn()}
      ORDER BY gf.path, e.evidence_line`);
   return r.rows;
@@ -700,7 +835,7 @@ async function focusSymbol(base) {
   }
   const r = await sql(`the most depended-on definition under ${where(base)}`, `
     SELECT s.id AS id, s.name AS name, s.kind AS kind, sf.path AS path, s.start_line AS line, count(*) AS n
-      FROM edges e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
+      FROM edges_v e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
      WHERE e.index_run_id = ${RUN} AND e.kind IN ('CALLS','INSTANTIATES','CONSUMES') AND e.confidence IN ${confIn()}
        ${base ? `AND ${likeCol('sf.path', base)}` : ''}
      GROUP BY s.id ORDER BY n DESC LIMIT 1`);
@@ -720,11 +855,11 @@ async function renderRadial(base, depth) {
   for (let d = 1; d <= depth && frontier.length; d++) {
     const r = await sql(`ring ${d} around ${focus.name}`, `
       SELECT 'out' AS dir, e.src_id AS a, x.id AS id, x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line, e.kind AS k, e.confidence AS c, e.evidence_line AS el
-        FROM edges e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
+        FROM edges_v e JOIN symbols x ON x.id = e.dst_id LEFT JOIN files xf ON xf.id = x.file_id
        WHERE e.index_run_id = ${RUN} AND e.src_id IN ${idList(frontier)} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}
       UNION ALL
       SELECT 'in' AS dir, e.dst_id AS a, x.id AS id, x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line, e.kind AS k, e.confidence AS c, e.evidence_line AS el
-        FROM edges e JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
+        FROM edges_v e JOIN symbols x ON x.id = e.src_id LEFT JOIN files xf ON xf.id = x.file_id
        WHERE e.index_run_id = ${RUN} AND e.dst_id IN ${idList(frontier)} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}`);
     if (r.capped) capped = true;
     const next = []; let placed = 0;
@@ -795,7 +930,7 @@ async function renderCluster(base, depth) {
   const per = [4, 6, 8][depth - 1] || 6;
   const members = await Promise.all(parts.map((p) => sql(`the most used definitions in ${p.k}`, `
     SELECT s.id AS id, s.name AS name, s.kind AS kind, sf.path AS path, s.start_line AS line, count(*) AS n
-      FROM edges e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
+      FROM edges_v e JOIN symbols s ON s.id = e.dst_id JOIN files sf ON sf.id = s.file_id
      WHERE e.index_run_id = ${RUN} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} AND ${isDir(p.k) ? likeCol('sf.path', p.k) : `sf.path = ${q(p.k)}`}
      GROUP BY s.id ORDER BY n DESC LIMIT ${per}`).then((r) => r.rows)));
   const bridges = parts.length > 1 ? (await sql(`relationships between the parts of ${where(base)}`, `
@@ -854,7 +989,7 @@ async function renderSequence(base, depth) {
     const rows = route
       ? (await sql(`the handler serving ${route.name}`, `
           SELECT h.id AS id, h.name AS name, h.kind AS kind, hf.path AS path, h.start_line AS line
-            FROM edges e JOIN symbols h ON h.id = e.dst_id LEFT JOIN files hf ON hf.id = h.file_id
+            FROM edges_v e JOIN symbols h ON h.id = e.dst_id LEFT JOIN files hf ON hf.id = h.file_id
            WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.src_id = ${+route.id} LIMIT 1`)).rows
       : await routesUnder(base, 1);
     if (rows.length) {
@@ -864,7 +999,7 @@ async function renderSequence(base, depth) {
   } else {
     const r = await sql(`the route serving ${entry.name}`, `
       SELECT ep.id AS id, ep.name AS name, epf.path AS path, ep.start_line AS line
-        FROM edges e JOIN symbols ep ON ep.id = e.src_id LEFT JOIN files epf ON epf.id = ep.file_id
+        FROM edges_v e JOIN symbols ep ON ep.id = e.src_id LEFT JOIN files epf ON epf.id = ep.file_id
        WHERE e.index_run_id = ${RUN} AND e.kind = 'EXPOSES' AND e.dst_id = ${+entry.id} LIMIT 1`);
     if (r.rows.length) route = { ...asNode(r.rows[0]), kind: 'endpoint' };
   }
@@ -968,7 +1103,14 @@ function setStatus(text, kind) {
 function drawCrumbs(note, action) {
   const { h } = D; const ui = S.ui; const v = VIEWS.find((x) => x.id === S.view);
   const parts = [h('a', { class: 'mp-crumb', href: hashFor({ at: '' }), text: 'repository' })];
-  if (['map', 'matrix', 'risk', 'pipeline', 'radial', 'cluster', 'sequence'].includes(S.view)) {
+  if (S.view === 'layers') {
+    const L = layerAt(S.at); let acc = '';
+    for (const seg of L.dir.split('/').filter(Boolean)) {
+      acc += seg + '/';
+      parts.push(h('span', { class: 'mp-arrow', text: '›' }), h('a', { class: 'mp-crumb', href: hashFor({ at: acc }), text: seg }));
+    }
+    if (L.com) parts.push(h('span', { class: 'mp-arrow', text: '›' }), h('span', { class: 'mp-crumb', text: S.comName || L.com }));
+  } else if (['map', 'matrix', 'risk', 'pipeline', 'radial', 'cluster', 'sequence'].includes(S.view)) {
     let acc = '';
     for (const seg of S.at.split('/').filter(Boolean)) {
       acc += seg + (S.at.startsWith(acc + seg + '/') ? '/' : '');
@@ -1007,6 +1149,7 @@ async function load() {
     else if (S.view === 'risk') scene = await loadRisk();
     else if (S.view === 'flow') scene = await loadFlow();
     else if (S.view === 'communities') scene = await loadCommunities();
+    else if (S.view === 'layers') scene = await loadLayers(S.at);
     else if (S.view === 'trace') scene = await loadTrace();
     if (seq !== loadSeq) return;
     if (scene.redirect) { location.replace(hashFor(scene.redirect)); return; }
@@ -1022,6 +1165,7 @@ async function load() {
     drawStatus();
     setStatus(scene.empty || '', scene.empty ? 'empty' : '');
     if (S.tab === 'agent') drawInspector();
+    if (S.tour && S.view === 'map') tourArrive();
   } catch (err) {
     if (seq !== loadSeq) return;
     S.ui.canvas.classList.remove('loading');
@@ -1054,7 +1198,7 @@ async function markArchitecture(scene) {
 }
 
 async function loadDirs(base) {
-  const nodesQ = sql(`children of ${base || 'the repository'}`, childrenQuery(base, 'ORDER BY syms DESC, files DESC'));
+  const nodesQ = childRollup(base, `children of ${base || 'the repository'}`);
   const edgesQ = sql(`relationships between the children of ${base || 'the repository'}`, `
     SELECT ${keyExpr('sf.path', base)} AS a, ${keyExpr('df.path', base)} AS b, r.confidence AS c, sum(r.n) AS n
     FROM ${rollupFrom(base, 'either')}
@@ -1064,8 +1208,8 @@ async function loadDirs(base) {
   // wants to click through internal/ to reach internal/x/.
   if (N.rows.length === 1 && isDir(N.rows[0].k) && N.rows[0].k !== base) return { redirect: { at: N.rows[0].k } };
   if (!N.rows.length) return { kind: 'map', nodes: [], edges: [], empty: base ? `Nothing indexed under ${base}.` : 'The index holds no files yet. Run graphlume index.' };
-  const kids = N.rows.slice(0, MAX_CHILDREN);
-  const hidden = N.rows.length - kids.length;
+  const kids = N.rows;
+  const hidden = N.others ? N.others.children : 0;
   const inside = new Set(kids.map((r) => r.k));
   const nodes = kids.map((r) => node(r.k, {
     kind: isDir(r.k) ? 'dir' : 'file', label: lastSeg(r.k, base), sub: `${isDir(r.k) ? `${r.files} files · ` : ''}${r.syms} definitions`,
@@ -1099,7 +1243,7 @@ async function loadDirs(base) {
   // A level with hundreds of lines is unreadable. All of them place the
   // boxes; only the strongest are drawn until the reader asks for the rest.
   const edges = S.allLines ? all : all.slice(0, STRONGEST);
-  const capped = N.capped || E.capped;
+  const capped = E.capped;
   return {
     kind: 'map', orient: lay.orient, hdrs: loneHdr(lay.lone, 'No relationship at this level'), level: base ? 'dir' : 'root', nodes, edges, allEdges: all,
     note: [hidden > 0 ? `${hidden} smaller children are not drawn; the ${MAX_CHILDREN} with most definitions are.` : '',
@@ -1115,13 +1259,15 @@ async function loadFile(path) {
   const fid = `(SELECT id FROM files WHERE index_run_id = ${RUN} AND path = ${q(path)})`;
   const [Sy, Ex, In, Ou] = await Promise.all([
     sql(`definitions in ${path}`, `SELECT s.id AS id, s.name AS name, s.kind AS kind, s.start_line AS line, s.end_line AS end FROM symbols s WHERE s.file_id = ${fid} AND s.kind IN ('function','method','class','interface','type_alias','table','endpoint','event') ORDER BY s.start_line`),
-    sql(`relationships inside ${path}`, `SELECT e.src_id AS a, e.dst_id AS b, e.confidence AS c, e.kind AS k, e.evidence_line AS l FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id WHERE e.index_run_id = ${RUN} AND s.file_id = ${fid} AND d.file_id = ${fid} AND e.src_id <> e.dst_id AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}`),
-    sql(`callers from other files, counted per definition in ${path}`, `SELECT e.dst_id AS id, count(DISTINCT e.src_id) AS n FROM symbols d CROSS JOIN edges e ON e.index_run_id = ${RUN} AND e.dst_id = d.id JOIN symbols s ON s.id = e.src_id WHERE d.file_id = ${fid} AND s.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} GROUP BY 1`),
-    sql(`callees in other files, counted per definition in ${path}`, `SELECT e.src_id AS id, count(DISTINCT e.dst_id) AS n FROM symbols s CROSS JOIN edges e ON e.index_run_id = ${RUN} AND e.src_id = s.id JOIN symbols d ON d.id = e.dst_id WHERE s.file_id = ${fid} AND d.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} GROUP BY 1`),
+    sql(`relationships inside ${path}`, `SELECT e.src_id AS a, e.dst_id AS b, e.confidence AS c, e.kind AS k, e.evidence_line AS l FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id WHERE e.index_run_id = ${RUN} AND s.file_id = ${fid} AND d.file_id = ${fid} AND e.src_id <> e.dst_id AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}`),
+    sql(`callers from other files, counted per definition in ${path}`, `SELECT e.dst_id AS id, count(DISTINCT e.src_id) AS n FROM symbols d CROSS JOIN edges_v e ON e.index_run_id = ${RUN} AND e.dst_id = d.id JOIN symbols s ON s.id = e.src_id WHERE d.file_id = ${fid} AND s.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} GROUP BY 1`),
+    sql(`callees in other files, counted per definition in ${path}`, `SELECT e.src_id AS id, count(DISTINCT e.dst_id) AS n FROM symbols s CROSS JOIN edges_v e ON e.index_run_id = ${RUN} AND e.src_id = s.id JOIN symbols d ON d.id = e.dst_id WHERE s.file_id = ${fid} AND d.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()} GROUP BY 1`),
   ]);
   if (!Sy.rows.length) return { kind: 'map', level: 'file', nodes: [], edges: [], empty: `${path} has no functions, types or tables the index recognises. Its page lists what it holds.` };
+  if (!Sy.rows.some((r) => !hiddenByPersona(r.kind))) return { kind: 'map', level: 'file', nodes: [], edges: [], empty: `${path} holds only functions and methods, which the Architect persona hides. Switch to Everyone to see them.` };
   const inN = new Map(In.rows.map((r) => [r.id, +r.n])), outN = new Map(Ou.rows.map((r) => [r.id, +r.n]));
-  const syms = Sy.rows.slice(0, 60);
+  const shownRows = Sy.rows.filter((r) => !hiddenByPersona(r.kind));
+  const syms = shownRows.slice(0, 60);
   const nodes = syms.map((r) => node('y:' + r.id, { kind: 'sym', label: r.name, sub: `${r.kind} · line ${r.line}`, sym: { id: r.id, name: r.name, path, line: r.line, kind: r.kind }, depth: 0 }));
   const edges = [];
   const seen = new Set(nodes.map((n) => n.id));
@@ -1129,6 +1275,7 @@ async function loadFile(path) {
   // Neighbours the reader unfolded with the ◀ / ▶ pills.
   const unfolded = S.unfold.get(path) || new Map();
   for (const [id, u] of unfolded) {
+    if (hiddenByPersona(u.kind)) continue;
     if (!seen.has(id)) { nodes.push(node(id, { kind: u.kind === 'table' ? 'table' : 'sym', label: u.name, sub: `${u.path}:${u.line}`, sym: u, depth: u.depth, outside: true })); seen.add(id); }
     edges.push({ a: u.dir === 'in' ? id : u.from, b: u.dir === 'in' ? u.from : id, conf: u.conf, count: 1, kinds: [u.k], tiers: { [u.conf]: 1 } });
   }
@@ -1141,7 +1288,7 @@ async function loadFile(path) {
   const lay = layered(nodes, edges);
   return {
     kind: 'map', orient: lay.orient, hdrs: loneHdr(lay.lone, 'Not called from or calling anything here'), level: 'file', nodes, edges,
-    note: `${Sy.rows.length > 60 ? `The first 60 of ${Sy.rows.length} definitions are drawn. ` : ''}◀ n and n ▶ count callers and callees in other files; press one to draw them.`,
+    note: `${shownRows.length < Sy.rows.length ? `The Architect persona hides ${Sy.rows.length - shownRows.length} functions and methods. ` : ''}${shownRows.length > 60 ? `The first 60 of ${shownRows.length} definitions are drawn. ` : ''}◀ n and n ▶ count callers and callees in other files; press one to draw them.`,
   };
 }
 
@@ -1153,7 +1300,7 @@ async function unfold(n, dir) {
   const far = dir === 'in' ? 's' : 'd', near = dir === 'in' ? 'd' : 's';
   const r = await sql(`${dir === 'in' ? 'callers' : 'callees'} of ${sym.name} in other files`, `
     SELECT ${far}.id AS id, ${far}.name AS name, ${far}.kind AS kind, ff.path AS path, ${far}.start_line AS line, e.confidence AS c, e.kind AS k, e.evidence_file AS ef, e.evidence_line AS el
-    FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id JOIN files ff ON ff.id = ${far}.file_id
+    FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id JOIN files ff ON ff.id = ${far}.file_id
     WHERE e.index_run_id = ${RUN} AND ${near}.id = ${+sym.id} AND ${far}.file_id <> ${fid} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}
     ORDER BY CASE e.confidence WHEN 'exact' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END LIMIT 24`);
   const m = S.unfold.get(path) || new Map();
@@ -1302,8 +1449,8 @@ async function loadFlow() {
   const id = +ent.rows[0].id;
   const r = await sql(`what ${t.name} calls, up to ${S.depth} hops`, `
     WITH RECURSIVE w(src, dst, c, k, d) AS (
-      SELECT e.src_id, e.dst_id, e.confidence, e.kind, 1 FROM edges e WHERE e.index_run_id = ${RUN} AND e.src_id = ${id} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}
-      UNION SELECT e.src_id, e.dst_id, e.confidence, e.kind, w.d + 1 FROM edges e JOIN w ON e.src_id = w.dst
+      SELECT e.src_id, e.dst_id, e.confidence, e.kind, 1 FROM edges_v e WHERE e.index_run_id = ${RUN} AND e.src_id = ${id} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()}
+      UNION SELECT e.src_id, e.dst_id, e.confidence, e.kind, w.d + 1 FROM edges_v e JOIN w ON e.src_id = w.dst
       WHERE e.index_run_id = ${RUN} AND w.d < ${S.depth} AND e.kind IN ${kindIn()} AND e.confidence IN ${confIn()})
     SELECT w.src AS a, w.dst AS b, w.c AS c, w.k AS k, min(w.d) AS d, x.name AS name, x.kind AS kind, xf.path AS path, x.start_line AS line
     FROM w JOIN symbols x ON x.id = w.dst JOIN files xf ON xf.id = x.file_id GROUP BY w.src, w.dst ORDER BY d, a LIMIT 200`);
@@ -1350,6 +1497,106 @@ async function loadCommunities() {
     g.members.forEach((m, i) => nodes.push(node(`m:${gi}:${m.path}`, { kind: 'file', label: m.name, sub: m.path, tx: x + cardW / 2, ty: y + headH + i * rowH + rowH / 2, w: cardW - 24, h: rowH - 8, comm: gi, key: m.path, why: m.why })));
   });
   return { kind: 'communities', nodes, edges: [], hulls, fixed: true, note: a.summary };
+}
+
+/* The Layers view. One picture per level, each drawn from the answer of a tool
+   call: the repository's folders, then the communities inside one folder
+   (named by the communities tool), then the files of one community. A box is a
+   container you drill into; a dashed box is a portal to another layer, one per
+   part that the open layer reaches; a line between two containers is the sum of
+   the file relationships between their files, with the tiers counted apart.
+   `at` is '' (folders), 'dir/' (communities in dir) or 'c:dir|id' (files). */
+const topOf = (p) => { const i = String(p).indexOf('/'); return i < 0 ? String(p) : String(p).slice(0, i + 1); };
+const comAt = (dir, id) => `c:${dir}|${id}`;
+function layerAt(at) {
+  if (String(at).startsWith('c:')) { const r = at.slice(2); const i = r.indexOf('|'); return { dir: r.slice(0, i), com: r.slice(i + 1) }; }
+  return { dir: at, com: '' };
+}
+/* aggregate sums file-pair rows into one line per ordered pair of containers.
+   groupOf names the container of a path, or '' for a path that is not drawn.
+   A pair inside one container counts toward that container's `inside`. */
+function aggregate(rows, groupOf) {
+  const agg = new Map(); const inside = new Map(); const weight = new Map();
+  for (const r of rows) {
+    const a = groupOf(r.a), b = groupOf(r.b); const n = +r.n || 0;
+    if (!a || !b) continue;
+    if (a === b) { inside.set(a, (inside.get(a) || 0) + n); continue; }
+    weight.set(a, (weight.get(a) || 0) + n); weight.set(b, (weight.get(b) || 0) + n);
+    const k = a + '>' + b; const g = agg.get(k) || { a, b, conf: 'low', count: 0, tiers: {} };
+    g.count += n; g.conf = maxConf(g.conf, r.c); g.tiers[r.c] = (g.tiers[r.c] || 0) + n; agg.set(k, g);
+  }
+  return { edges: [...agg.values()].sort((x, y) => y.count - x.count), inside, weight };
+}
+async function communitiesIn(dir, members) {
+  const a = await tool('communities', { path: dir, limit: 12, members, min_confidence: S.floor }, `communities inside ${dir || 'the repository'}`);
+  const groups = []; let cur = null;
+  for (const it of a.items || []) {
+    if (it.kind === 'community') { const n = /(\d+) files/.exec(it.why || ''); const un = /(\d+) member\(s\) not listed/.exec(it.why || ''); cur = { id: it.path, name: it.name, files: n ? +n[1] : 0, unlisted: un ? +un[1] : 0, members: [] }; groups.push(cur); }
+    else if (it.kind === 'member' && cur) cur.members.push(it.path);
+  }
+  return { groups, summary: a.summary };
+}
+/* layerScene lays containers and the portals the open layer reaches out as one
+   scene. `ctn` holds the containers; `portalOf(id)` names a part outside them. */
+function layerScene(level, ctn, agg, portalOf, notes) {
+  const nodes = ctn.map((c) => {
+    const cross = agg.weight.get(c.id) || 0; const inn = agg.inside.get(c.id) || 0;
+    return node(c.id, { kind: c.kind || 'dir', label: c.label, sub: `${c.files ? c.files + ' files · ' : ''}${inn} inside · ${cross} crossing`, files: c.files, drill: c.layer != null, layer: c.layer, key: c.key });
+  });
+  const have = new Set(nodes.map((n) => n.id));
+  const outside = [...agg.weight.entries()].filter(([k]) => !have.has(k)).sort((x, y) => y[1] - x[1]);
+  for (const [k, w] of outside.slice(0, MAX_BOUNDARY)) { const p = portalOf(k); nodes.push(node(k, { kind: 'boundary', label: p.label, sub: `portal · ${w} relationships · open it ↗`, boundary: true, drill: p.layer != null, layer: p.layer })); }
+  const shown = new Set(nodes.map((n) => n.id));
+  const all = agg.edges.filter((g) => shown.has(g.a) && shown.has(g.b));
+  const lay = layered(nodes, all);
+  const edges = S.allLines ? all : all.slice(0, STRONGEST);
+  return {
+    kind: 'map', orient: lay.orient, hdrs: loneHdr(lay.lone, 'No relationship at this level'), level, nodes, edges, allEdges: all,
+    note: [...notes, outside.length > MAX_BOUNDARY ? `${outside.length - MAX_BOUNDARY} smaller portals are not drawn.` : '',
+      all.length > edges.length ? `Drawing the ${edges.length} strongest of ${all.length} lines.` : ''].filter(Boolean).join(' '),
+    action: all.length > STRONGEST ? { label: S.allLines ? 'Draw only the strongest' : `Draw all ${all.length}`, fn: () => { S.allLines = !S.allLines; load(); } } : null,
+  };
+}
+async function loadLayers(at) {
+  const L = layerAt(at);
+  const capNote = (E) => (E.capped ? 'The graph tool returns at most 200 rows, so the weakest relationships may be missing.' : '');
+  if (!L.dir && !L.com) {
+    const [N, E] = await Promise.all([childRollup('', 'the folders of the repository'), sql('relationships between the folders', `
+      SELECT ${keyExpr('sf.path', '')} AS a, ${keyExpr('df.path', '')} AS b, r.confidence AS c, sum(r.n) AS n FROM ${rollupFrom('', 'either')} GROUP BY 1, 2, 3 HAVING a <> b ORDER BY n DESC`)]);
+    if (!N.rows.length) return { kind: 'map', nodes: [], edges: [], empty: 'The index holds no files yet. Run graphlume index.' };
+    const kids = new Set(N.rows.map((r) => r.k));
+    const agg = aggregate(E.rows, (p) => (kids.has(p) ? p : ''));
+    const ctn = N.rows.map((r) => ({ id: r.k, label: r.k.replace(/\/$/, ''), files: isDir(r.k) ? +r.files : 0, kind: isDir(r.k) ? 'dir' : 'file', layer: isDir(r.k) ? r.k : null, key: isDir(r.k) ? '' : r.k }));
+    return layerScene('root', ctn, agg, (k) => ({ label: k, layer: k }), [N.others ? `${N.others.children} smaller folders and files are not drawn.` : '', capNote(E)]);
+  }
+  const dir = L.dir;
+  const found = await communitiesIn(dir, L.com ? 200 : 40);
+  const under = (p) => p.startsWith(dir);
+  const E = await sql(`file relationships touching ${dir}`, `SELECT sf.path AS a, df.path AS b, r.confidence AS c, sum(r.n) AS n FROM ${rollupFrom(dir, 'either')} GROUP BY 1, 2, 3 ORDER BY n DESC`);
+  const byId = new Map(found.groups.map((g) => [g.id, g]));
+  const where = new Map(); for (const g of found.groups) for (const m of g.members) where.set(m, g.id);
+  const portalFor = (k) => {
+    if (k.startsWith('f:')) return { label: `other files in ${k.slice(2)}`, layer: null };
+    if (k.startsWith('o:')) return { label: k.slice(2), layer: k.endsWith('/') ? k.slice(2) : null };
+    const g = byId.get(k.slice(2)); return { label: g ? g.name : k.slice(2), layer: comAt(dir, k.slice(2)) };
+  };
+  if (!L.com) {
+    if (!found.groups.length) return { kind: 'map', nodes: [], edges: [], empty: `No communities inside ${dir}. ${found.summary || ''}`.trim() };
+    const listed = found.groups.reduce((s, g) => s + g.members.length, 0);
+    const agg = aggregate(E.rows, (p) => (under(p) ? (where.has(p) ? 'g:' + where.get(p) : 'g:') : 'o:' + topOf(p)));
+    const ctn = found.groups.map((g) => ({ id: 'g:' + g.id, label: g.name, files: g.files, layer: comAt(dir, g.id) }));
+    if (agg.weight.has('g:') || agg.inside.has('g:')) ctn.push({ id: 'g:', label: 'other files', kind: 'file', layer: null });
+    const sc = layerScene('communities', ctn, agg, portalFor, [`Edge counts cover the ${listed} files the communities tool lists; other files under ${dir} are counted in "other files".`, capNote(E)]);
+    return sc;
+  }
+  const g = byId.get(L.com);
+  if (!g) return { kind: 'map', nodes: [], edges: [], empty: `The community ${L.com} is not in ${dir} at this confidence.` };
+  S.comName = g.name;
+  const mine = new Set(g.members);
+  const agg = aggregate(E.rows, (p) => (mine.has(p) ? p : under(p) && where.has(p) ? 'c:' + where.get(p) : under(p) ? 'f:' + dir : 'o:' + topOf(p)));
+  const ctn = g.members.map((m) => ({ id: m, label: m.slice(m.lastIndexOf('/') + 1), kind: 'file', layer: null, key: m }));
+  const sc = layerScene('files', ctn, agg, portalFor, [g.unlisted ? `${g.unlisted} more files of this community are not listed by the tool.` : '', capNote(E)]);
+  return sc;
 }
 
 async function loadTrace() {
@@ -1464,6 +1711,7 @@ function setScene(sc) {
   sc.byId = new Map(sc.nodes.map((n) => [n.id, n]));
   sc.dirty = true; sc.t0 = performance.now();
   S.scene = sc;
+  renderTable();
   const saved = S.cam.get(sc.key);
   if (anchor) fit(!reduced.matches);
   else if (saved) S.camera = { ...saved };
@@ -1588,6 +1836,10 @@ function draw(sc, active, now) {
       const m = bez(g, 0.5); const lbl = String(e.count); c.font = `600 10px ${MONO}`; const tw = c.measureText(lbl).width + 10;
       c.globalAlpha = Math.min(a.alpha, b.alpha); c.fillStyle = C.sheet; rr(c, m.x - tw / 2, m.y - 8, tw, 16, 8); c.fill(); c.strokeStyle = tierCol(e.conf); c.lineWidth = 1; c.stroke();
       c.fillStyle = C.ink; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(lbl, m.x, m.y + 0.5);
+    }
+    if (contrastOn()) {
+      const m = bez(g, 0.35); c.globalAlpha = Math.min(a.alpha, b.alpha); c.font = `700 12px ${MONO}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = C.sheet; c.fillRect(m.x - 7, m.y - 7, 14, 14); c.fillStyle = C.ink; c.fillText(TIER_GLYPH[e.conf] || '?', m.x, m.y + 0.5);
     }
     c.globalAlpha = 1;
   });
@@ -1772,6 +2024,20 @@ function bindCanvas() {
   ui.mini.addEventListener('pointermove', (ev) => { if (mdown) mgo(ev); });
   ui.mini.addEventListener('pointerup', () => { mdown = false; saveCam(); });
   new ResizeObserver(() => { size(); if (S.scene) S.scene.dirty = true; }).observe(ui.stage);
+  cv.addEventListener('keydown', (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey || !S.scene) return;
+    if (ev.key === 'Enter') {
+      const n = S.focus && S.scene.byId.get(S.focus);
+      if (!n) return; ev.preventDefault();
+      if (S.sel && S.sel.node === n.id && (n.drill || n.key || n.sym)) openNode(n); else selectNode(n);
+      return;
+    }
+    const n = nextFocus(S.scene.nodes.filter((x) => x.shape !== 'cell' || x.pair), S.focus, ev.key, ev.shiftKey);
+    if (n === undefined) return;
+    ev.preventDefault();
+    if (n) focusNode(n);
+  });
+  cv.addEventListener('blur', () => { if (S.hover && S.hover.kbd) { S.hover = null; S.scene.dirty = true; } });
   if (!bindCanvas.keys) {
     bindCanvas.keys = true;
     document.addEventListener('keydown', (ev) => {
@@ -1780,9 +2046,44 @@ function bindCanvas() {
       else if (ev.key === 'f' || ev.key === 'F') fit(true);
       else if (ev.key === 'e' || ev.key === 'E') toggleTree();
       else if (ev.key === 'Backspace' && S.at) { ev.preventDefault(); const up = S.at.replace(/[^/]+\/?$/, ''); go({ at: up }); }
-      else if (ev.key === 'Escape') { hideMenu(); S.sel = null; if (S.scene) S.scene.dirty = true; drawInspector(); }
+      else if (ev.key === 'Escape') { hideMenu(); if (S.pathMode) { cancelPath(); return; } S.sel = null; if (S.scene) S.scene.dirty = true; drawInspector(); }
     });
   }
+}
+
+// Keyboard order and direction over the drawn nodes. Returns the node to focus,
+// null to stay (an arrow with nothing that way), or undefined for a key that is
+// not ours (so Tab at either end leaves the canvas).
+function nextFocus(nodes, curId, key, back) {
+  if (!nodes.length) return undefined;
+  const ord = [...nodes].sort((a, b) => (a.ty - b.ty) || (a.tx - b.tx) || String(a.id).localeCompare(String(b.id)));
+  const at = ord.findIndex((n) => n.id === curId);
+  if (key === 'Tab') {
+    if (at < 0) return back ? undefined : ord[0];
+    const i = at + (back ? -1 : 1);
+    return i < 0 || i >= ord.length ? undefined : ord[i];
+  }
+  const dir = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[key];
+  if (!dir) return undefined;
+  if (at < 0) return ord[0];
+  const c = ord[at]; let best = null, bd = Infinity;
+  for (const n of ord) {
+    if (n === c) continue;
+    const dx = n.tx - c.tx, dy = n.ty - c.ty, along = dx * dir[0] + dy * dir[1], across = Math.abs(dx * dir[1] - dy * dir[0]);
+    if (along <= 0) continue;
+    const d = along + 2 * across;
+    if (d < bd) { bd = d; best = n; }
+  }
+  return best;
+}
+function focusNode(n) {
+  S.focus = n.id; S.hover = { n, kbd: true }; S.scene.dirty = true;
+  const cam = S.camera, cv = S.ui.canvas, w = cv.clientWidth, h = cv.clientHeight;
+  if (cam && w) {
+    const sx = n.x * cam.k + cam.x, sy = n.y * cam.k + cam.y;
+    if (sx < 40 || sy < 40 || sx > w - 40 || sy > h - 40) { S.camera = { ...cam, x: cam.x + w / 2 - sx, y: cam.y + h / 2 - sy }; }
+  }
+  S.ui.announce.textContent = `${n.label || n.id}${n.sub ? ', ' + n.sub : ''}. Press Enter for details.`;
 }
 
 function showTip(x, y, hh) {
@@ -1805,8 +2106,9 @@ function labelOf(id) { const n = S.scene && S.scene.byId.get(id); return n ? n.l
 
 function openNode(n) {
   if (n.shape === 'cell') return;
+  if (S.view === 'layers' && n.layer != null) { go({ v: 'layers', at: n.layer }); return; }
   if (n.drill || (n.key && S.view === 'map')) { go({ v: 'map', at: n.boundary ? n.id : n.id }); return; }
-  if (n.key && (S.view === 'risk' || S.view === 'communities')) { location.hash = D.fileHref(n.key); return; }
+  if (n.key && (S.view === 'risk' || S.view === 'communities' || S.view === 'layers')) { location.hash = D.fileHref(n.key); return; }
   if (n.sym && n.sym.name) location.hash = D.symbolHref(n.sym.name, n.sym.path, { line: n.sym.line ? String(n.sym.line) : '' });
 }
 
@@ -1829,6 +2131,7 @@ function copyCall(c) { const args = JSON.parse(JSON.stringify(c.args)); navigato
 // ---------------------------------------------------------------- selection & inspector
 
 function selectNode(n) {
+  if (S.pathMode && n.sym && n.sym.name) { pathPick(n); return; }
   if (n.shape === 'cell') { S.sel = { type: 'edge', a: n.pair[0], b: n.pair[1], node: n.id, label: n.label, cell: true }; }
   else if (n.sym && n.sym.name) S.sel = { type: 'sym', ...n.sym, node: n.id };
   else S.sel = { type: 'part', key: n.key || n.id, kind: n.kind, label: n.label, node: n.id, why: n.why, sub: n.sub };
@@ -1929,7 +2232,7 @@ function tabEvidence(body) {
     let query;
     if (s.a.startsWith('y:') && s.b.startsWith('y:')) {
       query = `SELECT ${cols}
-      FROM edges e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id JOIN files sf ON sf.id = s.file_id JOIN files df ON df.id = d.file_id
+      FROM edges_v e JOIN symbols s ON s.id = e.src_id JOIN symbols d ON d.id = e.dst_id JOIN files sf ON sf.id = s.file_id JOIN files df ON df.id = d.file_id
       WHERE e.index_run_id = ${RUN} AND ${filters} AND e.src_id = ${+s.a.slice(2)} AND e.dst_id = ${+s.b.slice(2)} ${order}`;
     } else {
       // The pair's files come from the rollup, and only their edges are read:
@@ -1940,7 +2243,7 @@ function tabEvidence(body) {
         : `${keyExpr('sf.path', base)} = ${q(s.a)} AND ${keyExpr('df.path', base)} = ${q(s.b)}`;
       query = `WITH p AS (SELECT DISTINCT r.src_file_id AS a, r.dst_file_id AS b FROM ${rollupFrom('', 'either')} AND ${where})
       SELECT ${cols}
-      FROM p CROSS JOIN symbols s ON s.file_id = p.a CROSS JOIN edges e ON e.index_run_id = ${RUN} AND e.src_id = s.id
+      FROM p CROSS JOIN symbols s ON s.file_id = p.a CROSS JOIN edges_v e ON e.index_run_id = ${RUN} AND e.src_id = s.id
       CROSS JOIN symbols d ON d.id = e.dst_id AND d.file_id = p.b JOIN files sf ON sf.id = p.a JOIN files df ON df.id = p.b
       WHERE ${filters} ${order}`;
     }
@@ -2188,7 +2491,8 @@ function tabTrace(body) {
   body.replaceChildren(h('p', { class: 'sub', text: 'The shortest routes from one symbol to another, hop by hop, each with its file, line and how sure it is. No route found is not proof of independence.' }),
     a, b, pinned, h('div', { class: 'mp-actions' }, h('button', { type: 'button', class: 'btn', onclick: () => run() }, 'Trace'),
       h('button', { type: 'button', class: 'btn quiet', onclick: () => { const t = a.value; a.value = b.value; b.value = t; [d.fromPath, d.toPath] = [d.toPath, d.fromPath]; [d.fromLine, d.toLine] = [d.toLine, d.fromLine]; } }, 'Swap')), out);
-  if (S.trace && S.trace.answer && d.from === S.trace.from && d.to === S.trace.to) run(true);
+  if (d.auto) { d.auto = false; run(); }
+  else if (S.trace && S.trace.answer && d.from === S.trace.from && d.to === S.trace.to) run(true);
 }
 
 // ---------------------------------------------------------------- legend
@@ -2223,13 +2527,17 @@ function toggleTree() {
   const b = S.ui.bar.querySelector('.mp-treebtn'); if (b) b.setAttribute('aria-pressed', String(!S.treeOff));
   setTimeout(() => { size(); if (S.scene) S.scene.dirty = true; }, 30);
 }
+/* treeChildren reads one level from the same structure rollup a map level
+   reads (childRollup: one answer serves both); the page only reorders it,
+   folders first, then by name. The rest are one count in others. */
 async function treeChildren(base) {
   if (treeKids.has(base)) return treeKids.get(base);
-  const r = await sql(`entries of ${base || 'the repository'}`,
-    childrenQuery(base, `ORDER BY (CASE WHEN ${childKey('f.path', base)} LIKE '%/' THEN 0 ELSE 1 END), 1`));
-  const rows = r.rows.map((x) => ({ key: x.k, dir: isDir(x.k), files: +x.files, syms: +x.syms }));
-  treeKids.set(base, rows);
-  return rows;
+  const a = await childRollup(base, `entries of ${base || 'the repository'}`);
+  const rows = a.rows.map((c) => ({ key: c.k, dir: isDir(c.k), files: +c.files, syms: +c.syms }))
+    .sort((x, y) => (x.dir === y.dir ? (x.key < y.key ? -1 : x.key > y.key ? 1 : 0) : x.dir ? -1 : 1));
+  const out = { rows, others: a.others };
+  treeKids.set(base, out);
+  return out;
 }
 function drawTree() {
   const { h } = D; const ui = S.ui; if (!ui) return;
@@ -2239,8 +2547,8 @@ function drawTree() {
   const list = h('ul', { class: 'mp-tree-list', role: 'tree' });
   ui.tree.replaceChildren(h('p', { class: 'mp-tree-h', text: 'Explorer' }), list);
   const render = async (base, ul, depth) => {
-    let rows;
-    try { rows = await treeChildren(base); } catch (err) { ul.append(h('li', { class: 'mp-tree-err', text: err.message })); return; }
+    let rows, others;
+    try { ({ rows, others } = await treeChildren(base)); } catch (err) { ul.append(h('li', { class: 'mp-tree-err', text: err.message })); return; }
     for (const r of rows) {
       const open = r.dir && treeOpen.has(r.key);
       const label = lastSeg(r.key, base).replace(/\/$/, '');
@@ -2254,6 +2562,11 @@ function drawTree() {
       li.append(row);
       ul.append(li);
       if (open) { const sub = h('ul', { role: 'group' }); li.append(sub); await render(r.key, sub, depth + 1); }
+    }
+    if (others && others.children) {
+      const more = h('div', { class: 'mp-tree-row' }, h('span', { class: 'mp-tree-name', text: `${others.children} smaller entr${others.children === 1 ? 'y' : 'ies'} not listed` }));
+      more.style.paddingLeft = `${8 + depth * 14}px`;
+      ul.append(h('li', { role: 'treeitem' }, more));
     }
   };
   render('', list, 0).then(() => { const sel = ui.tree.querySelector('.mp-tree-row.cur'); if (sel) sel.scrollIntoView({ block: 'center' }); });

@@ -5,14 +5,21 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/observe"
 )
 
 // auditCanaries are argument values no audit log may contain: what someone was
@@ -350,5 +357,127 @@ func TestAuditReplacesUndeclaredToolNames(t *testing.T) {
 	}
 	if events[4]["tool"] != "search" || events[4]["tool_hash"] != nil {
 		t.Errorf("a declared tool lost its name: %v", events[4])
+	}
+}
+
+// TestAuditSaltWaitsForAWriterStillWriting: a salt file another server has
+// created but not yet filled is waited for, not reported as an error. Before
+// the fix the loser of the creation race gave up after three immediate
+// retries and the full-package run failed now and then.
+func TestAuditSaltWaitsForAWriterStillWriting(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "graphlume")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, auditSaltFile)
+	if err := os.WriteFile(p, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Repeat([]byte{7}, 32)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(50 * time.Millisecond)
+		_ = os.WriteFile(p, want, 0o600)
+	}()
+	got, err := LoadOrCreateAuditSalt(dir)
+	<-done
+	if err != nil {
+		t.Fatalf("LoadOrCreateAuditSalt: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("got a salt other than the one the first writer finished")
+	}
+}
+
+// TestAuditSaltWithoutHardLinks: on a config directory whose filesystem has
+// no hard links, the salt is still created (by an exclusive create), so the
+// server starts, and a second load reads the same salt.
+func TestAuditSaltWithoutHardLinks(t *testing.T) {
+	old := linkAuditSalt
+	linkAuditSalt = func(oldname, newname string) error {
+		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.ENOTSUP}
+	}
+	t.Cleanup(func() { linkAuditSalt = old })
+	dir := filepath.Join(t.TempDir(), "graphlume")
+	salt, err := LoadOrCreateAuditSalt(dir)
+	if err != nil || len(salt) != 32 {
+		t.Fatalf("LoadOrCreateAuditSalt without hard links: %v (%d bytes)", err, len(salt))
+	}
+	again, err := LoadOrCreateAuditSalt(dir)
+	if err != nil || !bytes.Equal(again, salt) {
+		t.Fatalf("the salt changed between loads (%v)", err)
+	}
+}
+
+// TestAuditLineHasRepoAndAddr: an event names the repository's base name, and
+// for an HTTP call the peer address and a printable User-Agent; subject stays
+// absent until single sign-on exists.
+func TestAuditLineHasRepoAndAddr(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "payments")
+	fs := newFullServer(t, seedPaymentGraph, withRepoRoot(root))
+	call := &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "search"}, Extra: &sdk.RequestExtra{
+		TokenInfo: &auth.TokenInfo{UserID: "ci", Extra: map[string]any{"remote_addr": "192.0.2.7"}},
+		Header:    http.Header{"User-Agent": []string{"agent/1.0\nforged"}},
+	}}
+	ev := fs.srv.auditEvent(call, callMeasure{tool: "search", started: time.Now()}, nil)
+	var buf bytes.Buffer
+	NewAuditLog(&buf).Record(ev)
+	var got map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["repo"] != "payments" || got["remote_addr"] != "192.0.2.7" || got["user_agent"] != "agent/1.0forged" {
+		t.Errorf("line lacks repo/addr/agent: %s", buf.String())
+	}
+	if _, ok := got["subject"]; ok {
+		t.Errorf("subject written before SSO exists: %s", buf.String())
+	}
+}
+
+// TestAuditAndMetricsNameTheServedRepoID: a server that knows the id it is
+// served under (serve --all) records that id, not the folder's base name, in
+// both the audit line and the metrics, so two repositories with the same
+// folder name do not merge and the ids match /r/<id> and `project`.
+func TestAuditAndMetricsNameTheServedRepoID(t *testing.T) {
+	var buf bytes.Buffer
+	fs := newFullServer(t, seedPaymentGraph, withRepoRoot(filepath.Join(t.TempDir(), "payments")), func(d *Deps) {
+		d.RepoID = "team-payments"
+		d.Audit = NewAuditLog(&buf)
+	})
+	callTool(t, fs.sess, "search", map[string]any{"query": "Save"})
+	if !strings.Contains(buf.String(), `"repo":"team-payments"`) {
+		t.Errorf("audit line does not name the served id:\n%s", buf.String())
+	}
+	rec := httptest.NewRecorder()
+	observe.Serve().Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(rec.Body.String(), `repo="team-payments"`) {
+		t.Errorf("metrics do not name the served id:\n%s", rec.Body.String())
+	}
+}
+
+// TestRoutedCallIsRecordedWhereItArrived: a call that names another served
+// repository with `project` is answered there, but the session it arrived on
+// records it too, with its own transport and the repository that answered.
+func TestRoutedCallIsRecordedWhereItArrived(t *testing.T) {
+	var buf bytes.Buffer
+	fs := newFullServer(t, seedPaymentGraph, func(d *Deps) {
+		d.RepoID = "alpha"
+		d.Audit = NewAuditLog(&buf)
+	})
+	fs.srv.RouteRepos(RepoRouter{
+		Self:    "alpha",
+		Visible: func(context.Context) []string { return []string{"alpha", "beta"} },
+		Call: func(context.Context, string, string, json.RawMessage) (CallResult, error) {
+			return CallResult{Text: "answered by beta"}, nil
+		},
+	})
+	callTool(t, fs.sess, "search", map[string]any{"query": "Save", "project": "beta"})
+	var ev map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &ev); err != nil {
+		t.Fatalf("want one audit line, got %q: %v", buf.String(), err)
+	}
+	if ev["transport"] != "mcp" || ev["routed_to"] != "beta" || ev["repo"] != "alpha" || ev["tool"] != "search" {
+		t.Errorf("routed call recorded as %v", ev)
 	}
 }

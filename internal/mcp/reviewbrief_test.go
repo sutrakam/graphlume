@@ -102,7 +102,7 @@ func TestReviewBriefPromptOrdersByRawFactors(t *testing.T) {
 		{SHA: "1", Paths: []string{"leaf.go"}},
 	}
 	reports := &fakeReports{out: map[string]ReportOutput{
-		"policy check|json": {ExitCode: 2, Stdout: []byte(`{"evaluated":["forbid_edge"],"violations":[` +
+		"policy check|json": {ExitCode: 1, Stdout: []byte(`{"evaluated":["forbid_edge"],"violations":[` +
 			`{"rule":"forbid_edge","rule_id":"graphlume.policy.forbid-edge","severity":"error","message":"leaf imports db","path":"leaf.go","line":3}]}`)},
 	}}
 	fs := newFullServer(t, seedBriefRepo, withRepoRoot(root), withHistory(hist), withReports(reports))

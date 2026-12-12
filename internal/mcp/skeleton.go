@@ -23,7 +23,30 @@ func (s *Server) registerSkeleton(allowed map[string]bool) {
 	}, s.runSkeleton)
 }
 
+// runSkeleton answers as outline does: skeleton is the old name of outline,
+// kept for one release. Only when the project has no committed index does it
+// fall back to reading the working tree, which outline cannot do.
 func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, args skeletonArgs) (*sdk.CallToolResult, *Response, error) {
+	if s.deps.Registry != nil {
+		if _, _, err := s.currentRun(ctx); err == nil {
+			// The alias is counted under its own name: what outline reports
+			// as signature-only is, asked for as skeleton, a skeleton.
+			before := int64(0)
+			if sc := scratchFrom(ctx); sc != nil {
+				before = sc.replaced.signatures
+			}
+			res, resp, err := s.getFileOutline(ctx, call, fileOutlineArgs(args))
+			if sc := scratchFrom(ctx); sc != nil {
+				sc.replaced.skeletons += sc.replaced.signatures - before
+				sc.replaced.signatures = before
+			}
+			return res, resp, err
+		}
+	}
+	return s.skeletonFromTree(ctx, call, args)
+}
+
+func (s *Server) skeletonFromTree(ctx context.Context, call *sdk.CallToolRequest, args skeletonArgs) (*sdk.CallToolResult, *Response, error) {
 	if strings.TrimSpace(args.Path) == "" {
 		return failWith("invalid_argument",
 			"Pass a file path to skeletonize.",
@@ -35,12 +58,12 @@ func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, arg
 	f, err := s.readRepoFile(args.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return failWith("not_found", "Pass the path of a file in the repository, relative to its root.",
-				"skeleton: %v", err)
+			return failEcho("not_found", "Pass the path of a file in the repository, relative to its root.",
+				"skeleton: no such file"+errEvidenceTail, err.Error())
 		}
-		return failWith("invalid_argument",
+		return failEcho("invalid_argument",
 			"Pass a path relative to the repository root that stays inside it, then call skeleton again.",
-			"skeleton: %v", err)
+			"skeleton: the path is not readable"+errEvidenceTail, err.Error())
 	}
 	// A credentials file is never served, pruned or not: a skeleton of a .env
 	// is the .env, since unknown formats pass through almost verbatim.
@@ -55,6 +78,7 @@ func (s *Server) runSkeleton(ctx context.Context, call *sdk.CallToolRequest, arg
 		return failFrom(err, "skeletonize %s: %v", f.Rel, err)
 	}
 
+	noteReplaced(ctx, replacedSkeleton, int64(res.OriginalBytes-res.SkeletonBytes))
 	summary := fmt.Sprintf("Skeleton for %s: %d bytes -> %d bytes (%.1f%% reduction, %d bodies pruned)",
 		res.FilePath, res.OriginalBytes, res.SkeletonBytes, res.ReductionPct, res.TruncatedBodies)
 

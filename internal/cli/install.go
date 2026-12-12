@@ -23,6 +23,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
 	"github.com/satyendrakumarsingh/graphlume/internal/instrfile"
 )
 
@@ -264,6 +265,7 @@ type installResult struct {
 	Path   string `json:"path"`
 	Action string `json:"action"` // created, updated, unchanged, skipped, manual
 	Note   string `json:"note,omitempty"`
+	Hook   string `json:"hook,omitempty"`
 }
 
 // matchClient checks if client name matches any of the filter strings in only.
@@ -324,21 +326,58 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 				continue
 			}
 		}
-		existing, err := readClientConfig(c, root)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: "could not read: " + err.Error()})
-			continue
-		}
 		var entry agentServerSpec
 		if isProjectScoped(c, root) {
 			entry = projectLevelSpec(spec, root)
 		} else {
 			entry = userLevelSpec(spec, root)
+			if c.GUI {
+				entry.Command = guiCommand(entry.Command)
+			}
 		}
-		merged, err := mergeClientConfig(c, existing, entry)
-		if err != nil {
-			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: err.Error() + "; see " + c.Docs})
+		// The client may rewrite its own file while it is edited here
+		// (Claude Code does, while it runs): claudeconfig.Apply checks the
+		// file did not move under the edit, redoes it once, then gives up.
+		if c.DefaultProfile != "" && specProfile(entry) == "" {
+			entry = withProfile(entry, c.DefaultProfile)
+		}
+		warning := toolLimitWarning(c, specProfile(entry))
+		var readErr, mergeErr error
+		var write func([]byte) error
+		if !dryRun {
+			write = func(merged []byte) error {
+				if err := os.MkdirAll(filepath.Dir(c.Path), 0o750); err != nil {
+					return fmt.Errorf("create directory for %s: %w", c.Name, err)
+				}
+				if err := writeFileAtomic(c.Path, merged); err != nil {
+					return fmt.Errorf("write %s config: %w", c.Name, err)
+				}
+				return nil
+			}
+		}
+		existing, merged, err := claudeconfig.Apply(c.Path,
+			func() ([]byte, error) {
+				b, err := readClientConfig(c, root)
+				readErr = err
+				return b, err
+			},
+			func(before []byte) ([]byte, error) {
+				m, err := mergeClientConfig(c, before, entry)
+				mergeErr = err
+				return m, err
+			}, write)
+		switch {
+		case readErr != nil && !errors.Is(readErr, os.ErrNotExist):
+			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: "could not read: " + readErr.Error()})
 			continue
+		case mergeErr != nil:
+			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: mergeErr.Error() + "; see " + c.Docs})
+			continue
+		case errors.Is(err, claudeconfig.ErrBusy):
+			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual", Note: err.Error()})
+			continue
+		case err != nil:
+			return results, err
 		}
 
 		action := "updated"
@@ -348,15 +387,11 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 		case string(existing) == string(merged):
 			action = "unchanged"
 		}
-		if !dryRun && action != "unchanged" {
-			if err := os.MkdirAll(filepath.Dir(c.Path), 0o750); err != nil {
-				return results, fmt.Errorf("create directory for %s: %w", c.Name, err)
-			}
-			if err := writeFileAtomic(c.Path, merged); err != nil {
-				return results, fmt.Errorf("write %s config: %w", c.Name, err)
-			}
+		hook, err := installClientHook(c, dryRun)
+		if err != nil {
+			return results, err
 		}
-		results = append(results, installResult{Client: c.Name, Path: c.Path, Action: action})
+		results = append(results, installResult{Client: c.Name, Path: c.Path, Action: action, Note: warning, Hook: hook})
 	}
 	return results, nil
 }
@@ -398,26 +433,63 @@ func printInstallResults(w io.Writer, results []installResult, dryRun bool) (wri
 		} else {
 			_, _ = fmt.Fprintf(w, "%-13s %-28s %s\n", verb, r.Client, r.Path)
 		}
+		if r.Note != "" {
+			_, _ = fmt.Fprintf(w, "              warning: %s\n", r.Note)
+		}
+		if r.Hook != "" {
+			_, _ = fmt.Fprintf(w, "              hook: %s\n", r.Hook)
+		}
 		written++
 	}
 	return written
 }
 
-// printClientList shows every supported client: whether it was detected, the
-// file GraphLume writes, and the agents that need a manual step.
-func printClientList(w io.Writer, home, root string, spec agentServerSpec) {
+// clientShortName is the name --client and --only accept for a client: its
+// lower-case words joined with hyphens ("Claude Code" is "claude-code").
+func clientShortName(name string) string {
+	var words []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			words = append(words, cur.String())
+			cur.Reset()
+		}
+	}
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			cur.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return strings.Join(words, "-")
+}
+
+// listedClients is the clients `install` configures automatically, by name.
+func listedClients(home, root string) []mcpClient {
 	clients := mcpClients(home, root)
 	sort.Slice(clients, func(i, j int) bool { return clients[i].Name < clients[j].Name })
-	_, _ = fmt.Fprintln(w, "Configured automatically by `graphlume install`:")
+	out := clients[:0]
 	for _, c := range clients {
-		if c.OnlyIfExists {
-			continue
+		if !c.OnlyIfExists {
+			out = append(out, c)
 		}
+	}
+	return out
+}
+
+// printClientList shows every supported client: its short name, whether it
+// was detected, the file GraphLume writes, and the agents that need a manual
+// step.
+func printClientList(w io.Writer, home, root string, spec agentServerSpec) {
+	_, _ = fmt.Fprintln(w, "Configured automatically by `graphlume install` (the name is what --client accepts):")
+	for _, c := range listedClients(home, root) {
 		state := "not detected"
 		if clientInstalled(c) {
 			state = "detected"
 		}
-		_, _ = fmt.Fprintf(w, "  %-44s %-13s %s\n", c.Name, state, c.Path)
+		_, _ = fmt.Fprintf(w, "  %-44s %-24s %-13s %s\n      %s\n", c.Name, clientShortName(c.Name), state, c.Path, hookSupport(c))
 	}
 	_, _ = fmt.Fprintln(w, "\nSet up by hand (their own command or settings screen):")
 	for _, m := range manualClients() {
@@ -425,6 +497,39 @@ func printClientList(w io.Writer, home, root string, spec agentServerSpec) {
 	}
 	_, _ = fmt.Fprintln(w, "\nNo MCP client (use the CLI): Aider, Plandex. `graphlume install --rules` writes CONVENTIONS.md for Aider.")
 	_, _ = fmt.Fprintln(w, "Remote MCP only: ChatGPT, Android Studio. Run `graphlume serve --http 127.0.0.1:7788` and see docs/guides/coding-agents.md.")
+}
+
+// clientListJSON is `install --list --json`.
+type clientListJSON struct {
+	Clients []clientListEntry `json:"clients"`
+	Manual  []manualListEntry `json:"manual"`
+}
+
+type clientListEntry struct {
+	Name     string `json:"name"`
+	Client   string `json:"client"`
+	Detected bool   `json:"detected"`
+	Path     string `json:"path"`
+	Hooks    string `json:"hooks"`
+}
+
+type manualListEntry struct {
+	Client string `json:"client"`
+	Step   string `json:"step"`
+}
+
+func clientListDoc(home, root string, spec agentServerSpec) clientListJSON {
+	doc := clientListJSON{Clients: []clientListEntry{}, Manual: []manualListEntry{}}
+	for _, c := range listedClients(home, root) {
+		doc.Clients = append(doc.Clients, clientListEntry{
+			Name: clientShortName(c.Name), Client: c.Name, Detected: clientInstalled(c),
+			Path: c.Path, Hooks: hookSupport(c),
+		})
+	}
+	for _, m := range manualClients() {
+		doc.Manual = append(doc.Manual, manualListEntry{Client: m.Name, Step: m.Step(spec)})
+	}
+	return doc
 }
 
 func newInstallCmd(g *Global) *cobra.Command {
@@ -436,14 +541,14 @@ func newInstallCmd(g *Global) *cobra.Command {
 		links       bool
 		profileFlag string
 		onlyClients []string
+		clientFlag  []string
 		noAgentsMD  bool
 		noRules     bool
 		localOnly   bool
 	)
 	cmd := &cobra.Command{
-		Use:         "install",
-		Annotations: map[string]string{textOnlyOutput: "true"},
-		Short:       "Register GraphLume as an MCP server with detected coding agents",
+		Use:   "install",
+		Short: "Register GraphLume as an MCP server with detected coding agents",
 		Long: `Writes GraphLume's MCP registration into the config file of every
 detected coding agent, preserving every other server and setting already there.
 
@@ -489,7 +594,13 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 			}
 			out := cmd.OutOrStdout()
 
+			if (g.JSON || jsonFlag(cmd)) && !list {
+				return fmt.Errorf("%w: '%s' prints text only and has no --json output unless it is --list; run it without --json", errInvalidArgument, cmd.CommandPath())
+			}
 			if list {
+				if g.JSON || jsonFlag(cmd) {
+					return emitJSON(out, clientListDoc(home, root, spec))
+				}
 				printClientList(out, home, root, spec)
 				return nil
 			}
@@ -498,6 +609,7 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 				return nil
 			}
 
+			onlyClients = pickClients(cmd, clientFlag, onlyClients, "only")
 			if err := checkOnlyClients(home, root, onlyClients); err != nil {
 				return err
 			}
@@ -534,8 +646,10 @@ GraphLume before it searches. Pass --no-agents-md to skip creating AGENTS.md.`,
 	cmd.Flags().BoolVar(&noRules, "no-rules", false, "skip creating or updating AGENTS.md and instruction files")
 	cmd.Flags().BoolVar(&list, "list", false, "list every supported agent, whether it is detected, and manual steps for the rest")
 	cmd.Flags().BoolVar(&links, "links", false, "display 1-click install deep links for Cursor, VS Code, Windsurf and LM Studio")
-	cmd.Flags().StringVar(&profileFlag, "profile", "", "MCP profile to configure for agents (minimal, standard, full, compact/frontdoor)")
-	cmd.Flags().StringSliceVar(&onlyClients, "only", nil, "install only for specific clients (e.g. --only claude-code, --only cursor)")
+	addProfileFlag(cmd, &profileFlag, "")
+	cmd.Flags().StringSliceVar(&clientFlag, "client", nil, "install only for specific clients (e.g. --client claude-code, --client cursor)")
+	cmd.Flags().StringSliceVar(&onlyClients, "only", nil, "deprecated alias for --client")
+	_ = cmd.Flags().MarkDeprecated("only", "use --client")
 	cmd.Flags().BoolVar(&noAgentsMD, "no-agents-md", false, "skip creating or updating AGENTS.md when --rules is specified")
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
@@ -560,6 +674,33 @@ func userLevelSpec(spec agentServerSpec, root string) agentServerSpec {
 		out.Args = append(out.Args, a)
 	}
 	return out
+}
+
+// ownExecutable is this program's path, a variable so a test can name one.
+var ownExecutable = os.Executable
+
+// guiCommand is the command a desktop client's entry runs. Such a client does
+// not start from a shell, so a bare "graphlume" is found only if its own PATH
+// holds the folder the binary is in, which it usually does not. The path of
+// this binary is written instead: the package manager's stable shim when it
+// is one (the rule git hooks follow), so an upgrade does not break it. A
+// command that is already a path is kept.
+func guiCommand(command string) string {
+	if filepath.IsAbs(command) {
+		return command
+	}
+	exe, err := ownExecutable()
+	if err != nil {
+		return command
+	}
+	home, _ := os.UserHomeDir()
+	if isStableShimPath(exe, home) {
+		return exe
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved
+	}
+	return exe
 }
 
 // projectLevelSpec is the entry for a config inside the project (.mcp.json,

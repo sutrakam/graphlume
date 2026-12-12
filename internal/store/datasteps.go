@@ -14,6 +14,49 @@ import (
 // leaves neither.
 var dataSteps = map[string]func(ctx context.Context, tx *sql.Tx) error{
 	"redact_symbol_text": redactStoredSymbolText,
+	"name_fold":          backfillNameFold,
+	"code_tokenizer":     rebuildFilesFTSAsCode,
+	"file_blobs":         moveTextToFileBlobs,
+}
+
+// backfillNameFold folds every stored symbol name into name_fold. Rows are
+// collected first, for the reason redactStoredSymbolText gives.
+func backfillNameFold(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, name FROM symbols`)
+	if err != nil {
+		return fmt.Errorf("read symbol names: %w", err)
+	}
+	type change struct {
+		id   int64
+		fold string
+	}
+	var changes []change
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan symbol name: %w", err)
+		}
+		changes = append(changes, change{id, FoldName(name)})
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, `UPDATE symbols SET name_fold = ? WHERE id = ?`)
+	if err != nil {
+		return fmt.Errorf("prepare name fold: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, c := range changes {
+		if _, err := stmt.ExecContext(ctx, c.fold, c.id); err != nil {
+			return fmt.Errorf("fold symbol %d: %w", c.id, err)
+		}
+	}
+	return nil
 }
 
 // redactStoredSymbolText rewrites every stored signature and doc through

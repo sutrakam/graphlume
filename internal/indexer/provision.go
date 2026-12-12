@@ -16,6 +16,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/download"
 	"github.com/satyendrakumarsingh/graphlume/internal/errs"
+	"github.com/satyendrakumarsingh/graphlume/internal/janitor"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 )
 
@@ -852,11 +853,11 @@ func (p *Provisioner) timeout() time.Duration {
 // `toolchain` directive) and `npm` in a repository reads its .npmrc, which can
 // redirect the registry to an attacker's host. A temp directory has neither.
 func scratchDir(purpose string) (string, func(), error) {
-	dir, err := os.MkdirTemp("", "graphlume-provision-"+purpose+"-")
+	dir, cleanup, err := janitor.MkdirTemp("", "graphlume-provision-"+purpose+"-")
 	if err != nil {
 		return "", func() {}, fmt.Errorf("indexer: create scratch dir: %w", err)
 	}
-	return dir, func() { _ = os.RemoveAll(dir) }, nil
+	return dir, cleanup, nil
 }
 
 func (p *Provisioner) goInstall(ctx context.Context, pin Pin) (Installed, error) {
@@ -877,6 +878,9 @@ func (p *Provisioner) goInstall(ctx context.Context, pin Pin) (Installed, error)
 		Dir:     scratch,
 		Env:     goEnv(p.goInstallToolchain(pin)),
 		Timeout: p.timeout(),
+	}
+	if err := recordFetch("indexer.Ensure", ToolGo, goFetchHost(cmd.Env, pin.Module), pin.Module+"@"+pin.Version); err != nil {
+		return Installed{}, err
 	}
 	res, runErr := p.Runner.Run(ctx, cmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{
@@ -950,6 +954,9 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 		Env:     download.ChildEnv(os.Environ()),
 		Timeout: p.timeout(),
 	}
+	if err := recordFetch("indexer.Ensure", ToolNPM, npmFetchHost(installCmd.Env), pin.Ref()); err != nil {
+		return Installed{}, err
+	}
 	res, runErr := p.Runner.Run(ctx, installCmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{
 		Indexer: pin.Indexer, Language: pin.Language, Result: res,
@@ -970,6 +977,9 @@ func (p *Provisioner) npmInstall(ctx context.Context, pin Pin) (Installed, error
 // packVerified packs pkg@version into dir and checks the tarball against
 // sha before anything installs it.
 func (p *Provisioner) packVerified(ctx context.Context, npmBin, dir string, pin Pin, pkg, version, sha string) (string, error) {
+	if err := recordFetch("indexer.Ensure", ToolNPM, npmFetchHost(os.Environ()), pkg+"@"+version); err != nil {
+		return "", err
+	}
 	res, runErr := p.Runner.Run(ctx, Command{
 		Path: npmBin,
 		Args: []string{
@@ -1022,6 +1032,9 @@ func (p *Provisioner) dockerPull(ctx context.Context, pin Pin) (Installed, error
 	cmd := Command{
 		Path: docker, Args: []string{"pull", "--quiet", ref},
 		Env: os.Environ(), Timeout: pullTimeout(p.timeout()),
+	}
+	if err := recordFetch("indexer.Ensure", ToolDocker, imageHost(pin.Image), ref); err != nil {
+		return Installed{}, err
 	}
 	res, runErr := p.Runner.Run(ctx, cmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{
@@ -1346,6 +1359,11 @@ func (p *Provisioner) nugetInstall(ctx context.Context, pin Pin) (Installed, err
 		Dir:     scratch,
 		Env:     env,
 		Timeout: p.timeout(),
+	}
+	// The package itself comes from the verified local file, but its
+	// dependencies may still be resolved from NuGet.
+	if err := recordFetch("indexer.Ensure", ToolDotnet, "api.nuget.org", pin.Ref()); err != nil {
+		return Installed{}, err
 	}
 	res, runErr := p.Runner.Run(ctx, cmd)
 	recordErr(p.Audit, ActionProvision, AuditRecord{

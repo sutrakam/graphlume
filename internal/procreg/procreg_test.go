@@ -3,6 +3,7 @@ package procreg
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -49,5 +50,31 @@ func TestADeadOrForeignEntryIsDropped(t *testing.T) {
 	left, _ := os.ReadDir(dir)
 	if len(left) != 0 {
 		t.Errorf("stale entries left: %d", len(left))
+	}
+}
+
+// TestDeadHubTokenSwept: a hub token left by a `ui` process that died is
+// removed the next time the registry is read; this process's own is kept.
+func TestDeadHubTokenSwept(t *testing.T) {
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	dir, _ := Dir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dead := filepath.Join(dir, "999999.hub-token")
+	own := filepath.Join(dir, strconv.Itoa(os.Getpid())+".hub-token")
+	for _, p := range []string{dead, own} {
+		if err := os.WriteFile(p, []byte("tok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := List(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dead); !os.IsNotExist(err) {
+		t.Fatalf("dead hub token still there: %v", err)
+	}
+	if _, err := os.Stat(own); err != nil {
+		t.Fatalf("own hub token removed: %v", err)
 	}
 }

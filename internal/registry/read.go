@@ -181,34 +181,34 @@ func (r *Registry) Symbols(ctx context.Context, runID int64) ([]model.Symbol, er
 		SELECT s.id, s.file_id, s.kind, s.name, s.fqn,
 		       s.start_line, s.start_col, s.end_line, s.end_col,
 		       COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source,
-		       s.param_count
+		       s.param_count, s.flags
 		  FROM symbols s JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind <> 'file'
 		 ORDER BY f.path, s.start_line, s.fqn`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list symbols: %w", err)
 	}
-	defer rows.Close()
-
-	var out []model.Symbol
-	for rows.Next() {
-		var s model.Symbol
-		var kind, conf, src string
-		var exported, params int
-		if err := rows.Scan(&s.ID, &s.FileID, &kind, &s.Name, &s.FQN,
-			&s.Range.Start.Line, &s.Range.Start.Col, &s.Range.End.Line, &s.Range.End.Col,
-			&s.Signature, &s.Doc, &exported, &conf, &src, &params); err != nil {
-			return nil, fmt.Errorf("registry: list symbols: scan: %w", err)
-		}
-		// The stored value is the Arity encoding itself (zero = unknown).
-		s.ParamCount = model.Arity(params)
-		s.Kind = model.EntityKind(kind)
-		s.Confidence = model.Confidence(conf)
-		s.Source = model.SourceType(src)
-		s.Exported = exported == 1
-		out = append(out, s)
+	out, err := scanSymbolRows(rows, nil)
+	if err != nil {
+		return nil, fmt.Errorf("registry: list symbols: %w", err)
 	}
-	return out, rows.Err()
+	return out, nil
+}
+
+// SymbolDoc returns the doc comment of one symbol, "" when it has none or no
+// longer exists. The context catalogue holds no doc comments and reads the
+// few it shows through this, rather than every symbol's for every run.
+func (r *Registry) SymbolDoc(ctx context.Context, symbolID int64) (string, error) {
+	var doc string
+	err := r.db.QueryRowContext(ctx,
+		`SELECT COALESCE(doc,'') FROM symbols WHERE id = ?`, symbolID).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("registry: symbol doc: %w", err)
+	}
+	return doc, nil
 }
 
 // FileDefinitions is one file of a run with the symbols indexed in it.
@@ -296,8 +296,8 @@ func (r *Registry) Edges(ctx context.Context, runID int64) ([]model.Edge, error)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, src_id, dst_id, kind, confidence,
 		       evidence_file, evidence_line, evidence_col, source, COALESCE(detail,'')
-		  FROM edges WHERE index_run_id = ?
-		   AND NOT EXISTS (SELECT 1 FROM symbols fc WHERE fc.id = edges.src_id AND fc.kind = 'file')
+		  FROM edges_v WHERE index_run_id = ?
+		   AND NOT EXISTS (SELECT 1 FROM symbols fc WHERE fc.id = edges_v.src_id AND fc.kind = 'file')
 		 ORDER BY src_id, dst_id, kind, evidence_file, evidence_line`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list edges: %w", err)
@@ -327,7 +327,7 @@ func (r *Registry) EdgesTo(ctx context.Context, runID, dstID int64) ([]model.Edg
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, src_id, dst_id, kind, confidence,
 		       evidence_file, evidence_line, evidence_col, source, COALESCE(detail,'')
-		  FROM edges WHERE index_run_id = ? AND dst_id = ?
+		  FROM edges_v WHERE index_run_id = ? AND dst_id = ?
 		 ORDER BY kind, evidence_file, evidence_line`, runID, dstID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list edges to %d: %w", dstID, err)
@@ -478,7 +478,7 @@ func supertypeSQLFor(n int, heuristicOnly bool) string {
 		         ROW_NUMBER() OVER (PARTITION BY src_name ORDER BY dst_name) AS rn
 		    FROM (SELECT DISTINCT src.name AS src_name, dst.name AS dst_name
 		            FROM symbols src
-		            CROSS JOIN edges   e   ON e.src_id = src.id AND e.index_run_id = ?
+		            CROSS JOIN edges_v   e   ON e.src_id = src.id AND e.index_run_id = ?
 		            CROSS JOIN symbols dst ON dst.id = e.dst_id AND dst.index_run_id = ?
 		           WHERE src.index_run_id = ?
 		             AND src.name IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `)

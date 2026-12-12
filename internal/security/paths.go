@@ -17,6 +17,9 @@ var (
 	ErrAbsolutePath = errors.New("security: absolute paths are not accepted")
 	ErrOutsideRoot  = errors.New("security: path escapes the repository root")
 	ErrBadRoot      = errors.New("security: repository root is unusable")
+	// ErrAmbiguousPath is a path whose name is not the file it opens on some
+	// file system: a ':' stream suffix or a NAME~<digit> short-name component.
+	ErrAmbiguousPath = errors.New("security: path names a data stream or a short name")
 )
 
 // sensitiveNames are files whose entire content is a credential. Matching is on
@@ -33,6 +36,21 @@ var sensitiveNames = map[string]bool{
 	"secring.gpg": true, "service-account.json": true,
 	"terraform.tfvars": true, "terraform.tfvars.json": true,
 	"master.key": true, "credentials.yml.enc": true,
+	// Local secret stores of common tools: worker dev variables, package
+	// registry auth, build-tool properties that routinely carry signing and
+	// repository passwords, Terraform and Vault tokens, Flask environment.
+	".dev.vars": true, ".yarnrc.yml": true,
+	"gradle.properties": true, "local.properties": true,
+	"credentials.tfrc.json": true, ".terraformrc": true, ".vault-token": true,
+	".flaskenv": true,
+}
+
+// sensitivePathSuffixes are credential files whose base name alone is too
+// common to refuse (config.json), so they are matched with their directory.
+// Each entry is lower-case and starts with "/" so it matches a whole segment;
+// the path is checked with a leading "/" added.
+var sensitivePathSuffixes = []string{
+	"/.docker/config.json",
 }
 
 // sensitiveExts are extensions that carry key material.
@@ -45,6 +63,8 @@ var sensitiveNames = map[string]bool{
 var sensitiveExts = []string{
 	".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk",
 	".gpg", ".asc", ".kdbx", ".tfvars",
+	// A VPN profile usually embeds its client key and certificate inline.
+	".ovpn",
 	// Terraform state holds every attribute of every managed resource as
 	// plain JSON, generated secrets included, whatever the configuration that
 	// produced it looked like.
@@ -90,7 +110,7 @@ var secretBearingFamilies = []string{
 // still runs over it, so a real secret checked into .env.example is still
 // caught by pattern.
 var envExampleSuffixes = []string{
-	".example", ".sample", ".template", ".dist", ".defaults", ".tpl", ".local.example",
+	".example", ".sample", ".template", ".dist",
 }
 
 // IsSensitivePath reports whether a path's content should be suppressed
@@ -122,8 +142,16 @@ func IsSensitivePath(path string) bool {
 	if sensitiveNames[base] {
 		return true
 	}
+	for _, suffix := range sensitivePathSuffixes {
+		if strings.HasSuffix("/"+p, suffix) {
+			return true
+		}
+	}
 	if base == ".env" || strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".env") {
 		return true // .env.production, staging.env
+	}
+	if strings.Contains(base, ".env.") && !hasEnvSourceExt(base) {
+		return true // prod.env.local, prod.env.template.real
 	}
 	for _, ext := range sensitiveExts {
 		if strings.HasSuffix(base, ext) {
@@ -180,21 +208,35 @@ func IsSecretBearingPath(file string) bool {
 	return false
 }
 
+// envSourceExts are source-code extensions. A name such as config.env.ts is a
+// module that reads the environment, not an environment file, so it is
+// pattern-matched rather than suppressed. The list covers the languages the
+// indexer parses plus common component and script formats; it lives here, not
+// in the parse layer, so this package keeps no dependency on the parsers.
+var envSourceExts = map[string]bool{
+	".go": true, ".py": true, ".pyi": true, ".rb": true, ".php": true, ".lua": true, ".pl": true, ".pm": true,
+	".js": true, ".jsx": true, ".mjs": true, ".cjs": true,
+	".ts": true, ".tsx": true, ".mts": true, ".cts": true,
+	".vue": true, ".svelte": true, ".astro": true,
+	".java": true, ".kt": true, ".kts": true, ".scala": true, ".groovy": true, ".clj": true,
+	".cs": true, ".fs": true, ".vb": true,
+	".rs": true, ".swift": true, ".m": true, ".mm": true, ".dart": true, ".zig": true,
+	".c": true, ".h": true, ".cc": true, ".cpp": true, ".cxx": true, ".hpp": true, ".hh": true,
+	".ex": true, ".exs": true, ".erl": true, ".hs": true, ".ml": true, ".r": true, ".jl": true,
+	".sh": true, ".bash": true, ".zsh": true, ".ps1": true,
+}
+
+func hasEnvSourceExt(base string) bool {
+	return envSourceExts[path.Ext(base)]
+}
+
 func isEnvExample(base string) bool {
 	for _, s := range envExampleSuffixes {
 		if strings.HasSuffix(base, s) {
 			return true
 		}
 	}
-	// Variants where the marker is not the final segment: ".env.example.local",
-	// "env.sample.production". Deliberately narrowed to env-ish names — an
-	// "example.pem" is still a .pem, and a key someone called an example is
-	// still a key.
-	if !strings.Contains(base, "env") {
-		return false
-	}
-	return strings.Contains(base, "example") || strings.Contains(base, "sample") ||
-		strings.Contains(base, "template")
+	return false
 }
 
 // ValidatePath resolves requested against repoRoot and refuses anything that
@@ -211,6 +253,10 @@ func isEnvExample(base string) bool {
 //	absolute paths     /etc/passwd, C:\Windows, and drive-relative C:foo
 //	dot-dot            ../../etc/passwd, a/../../etc/passwd
 //	symlinks           a link inside the repo pointing anywhere outside it
+//
+// Names that open something other than what they say are refused too
+// (ErrAmbiguousPath): a data stream suffix (notes.txt:x) and a short-name
+// component (SECRET~1.ENV). See hasAmbiguousName.
 //
 // The symlink case is why both sides are passed through EvalSymlinks. Comparing
 // a resolved target against an UNRESOLVED root is the classic bug: on macOS
@@ -237,6 +283,9 @@ func ValidatePath(repoRoot, requested string) (string, error) {
 		strings.HasPrefix(requested, "/") || strings.HasPrefix(requested, `\`) ||
 		hasDriveLetter(requested) {
 		return "", fmt.Errorf("%w: %q", ErrAbsolutePath, requested)
+	}
+	if hasAmbiguousName(requested) {
+		return "", fmt.Errorf("%w: %q", ErrAmbiguousPath, requested)
 	}
 
 	rel := filepath.Clean(filepath.FromSlash(requested))
@@ -275,6 +324,26 @@ func hasDriveLetter(p string) bool {
 	}
 	c := p[0] | 0x20
 	return c >= 'a' && c <= 'z'
+}
+
+// hasAmbiguousName reports a path whose name is not the file it opens on
+// Windows: a ':' after the volume (the volume itself is refused earlier) names
+// an NTFS alternate data stream, so "notes.txt:x" or ".env::$DATA" reads a
+// stream the name-based classifiers never see; and a component holding
+// '~' followed by a digit can be an 8.3 short name, so SECRET~1.ENV opens a
+// file whose long name is the one the sensitivity rules know. Both are refused
+// on every OS, like hasDriveLetter, so the answer does not depend on the
+// machine serving it.
+func hasAmbiguousName(p string) bool {
+	if strings.ContainsRune(p, ':') {
+		return true
+	}
+	for i := 0; i+1 < len(p); i++ {
+		if p[i] == '~' && p[i+1] >= '0' && p[i+1] <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveExisting evaluates symlinks as far down the path as it can, then

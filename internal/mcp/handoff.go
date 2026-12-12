@@ -29,6 +29,8 @@ type handoffArgs struct {
 	Base   string `json:"base,omitempty" jsonschema:"Git revision to compare the working tree against. Default: the revision the index was built at, so changed lines map onto indexed definitions; HEAD when the index has none. A revision git cannot resolve is refused."`
 	Budget int    `json:"budget,omitempty" jsonschema:"Estimated token budget (bytes/4) for the capsule text, 100 to 20000. Default 1500. Every emitted byte counts."`
 	Goal   string `json:"goal,omitempty" jsonschema:"Optional short description of the session goal to include in the capsule header."`
+	FromPR string `json:"from_pr,omitempty" jsonschema:"Render a task brief instead of a capsule: a pull request number (diffed against refs/pull/<n>/head, which must be fetched) or 'diff' for the working tree's diff."`
+	Client string `json:"client,omitempty" jsonschema:"Target client format of the brief: claude-code (default), cursor or codex. Only with from_pr."`
 }
 
 // Line mapping states of a handoff capsule.
@@ -74,8 +76,8 @@ const (
 
 // handoffGitBudget bounds handoff's git reads (rev-parse, status, diff and
 // the base blobs) together. It bounds nothing else: the index reads that
-// follow run under the call's own deadline. A variable only so a test can
-// shorten it.
+// follow run under the call's own deadline. Deps.HandoffGitBudget replaces
+// it for one server. A variable only so a test can shorten it.
 var handoffGitBudget = 5 * time.Second
 
 // HandoffSymbol is one indexed definition the working tree changed.
@@ -354,6 +356,11 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		return failWith("invalid_argument", "Pass base as a revision, not an option.", "base %q starts with '-'", base)
 	}
 
+	brief, bad := parseBriefArgs(&args, &base)
+	if bad != "" {
+		return failWith("invalid_argument", bad, "from_pr or client is invalid")
+	}
+
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
 		return s.noRun(ctx, call, err)
@@ -386,6 +393,12 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 	}
 
 	repoRoot := s.deps.Config.RepoRoot
+	// The hotspot ranking below reads git history; start it now, so it runs
+	// while the diff is read instead of after it. The later call joins the
+	// same ranking through the cache, which keeps it per HEAD.
+	if repoRoot != "" && s.deps.History != nil {
+		go func() { _, _, _ = s.rankHotspots(context.WithoutCancel(ctx), runID, time.Nanosecond) }()
+	}
 	var lookups []model.Symbol
 	if repoRoot == "" {
 		c.Caveats = append(c.Caveats, "No repository root is configured, so there is no diff to hand off.")
@@ -393,8 +406,8 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		lookups, err = s.handoffDiff(ctx, runID, repoRoot, base, &c, g)
 		var bad errUnresolvableBase
 		if errors.As(err, &bad) {
-			return failWith("invalid_argument", "Pass base as a branch, tag or commit this repository has, or leave it out.",
-				"base %q is not a revision in this repository: %v", bad.base, bad.err)
+			return failEcho("invalid_argument", "Pass base as a branch, tag or commit this repository has, or leave it out.",
+				"base %q is not a revision in this repository"+errEvidenceTail, bad.err.Error(), bad.base)
 		}
 		if err != nil {
 			return failFrom(err, "%v", err)
@@ -426,7 +439,19 @@ func (s *Server) buildHandoffWith(ctx context.Context, call *sdk.CallToolRequest
 		c.Stable = newStableContext(dnr, total, adv)
 	}
 
-	text := formatHandoffCapsule(&c, budget)
+	var text string
+	if brief {
+		// The brief's own text (front matter, findings, tests, task) is
+		// emitted too, so the capsule gets the budget less that overhead.
+		overhead := (len(formatTaskBrief(&c, args, "")) + 3) / 4
+		text = formatTaskBrief(&c, args, formatHandoffCapsule(&c, max(budget-overhead, 1)))
+		if est := (len(text) + 3) / 4; est > budget {
+			text += fmt.Sprintf("\nbudget_too_small: the brief's findings and headings alone take about %d tokens, "+
+				"over the budget of %d. Pass a larger budget.\n", overhead, budget)
+		}
+	} else {
+		text = formatHandoffCapsule(&c, budget)
+	}
 	c.EstimatedTokens = (len(text) + 3) / 4
 	items := make([]Item, 0, len(c.ChangedSymbols))
 	for _, cs := range c.ChangedSymbols {
@@ -479,11 +504,16 @@ func handoffProvenance(p *Provenance) *Provenance {
 // failed index read: mislabelling every change as unindexed would be worse
 // than no answer.
 //
-// The git reads share handoffGitBudget; the index reads run under ctx. On a
+// The git reads share handoffGitBudget (or Deps.HandoffGitBudget); the index
+// reads run under ctx. On a
 // large index the definitions read alone took seconds, and under the git
 // budget it failed the whole call.
 func (s *Server) handoffDiff(ctx context.Context, runID int64, root, base string, c *HandoffCapsule, g handoffGit) ([]model.Symbol, error) {
-	gitCtx, cancel := context.WithTimeout(ctx, handoffGitBudget)
+	budget := handoffGitBudget
+	if s.deps.HandoffGitBudget > 0 {
+		budget = s.deps.HandoffGitBudget
+	}
+	gitCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	explicit := base != ""
 	head, herr := g.revParse(gitCtx, root, "HEAD")
@@ -1098,5 +1128,93 @@ func formatHandoffCapsule(c *HandoffCapsule, budgetTokens int) string {
 			b.WriteString(tail(sec, rem))
 		}
 	}
+	return b.String()
+}
+
+// Target client formats of a task brief.
+const (
+	clientClaudeCode = "claude-code"
+	clientCursor     = "cursor"
+	clientCodex      = "codex"
+)
+
+// parseBriefArgs validates from_pr and client. For a pull request number it
+// sets *base to the ref a fetched pull request lives under. brief reports
+// whether a task brief was asked for.
+func parseBriefArgs(args *handoffArgs, base *string) (brief bool, bad string) {
+	args.Client = strings.ToLower(strings.TrimSpace(args.Client))
+	pr := strings.TrimSpace(args.FromPR)
+	args.FromPR = pr
+	if pr == "" {
+		if args.Client != "" {
+			return false, ("Pass client only together with from_pr.")
+		}
+		return false, ""
+	}
+	switch args.Client {
+	case "":
+		args.Client = clientClaudeCode
+	case clientClaudeCode, clientCursor, clientCodex:
+	default:
+		return false, fmt.Sprintf("Pass client as %s, %s or %s.", clientClaudeCode, clientCursor, clientCodex)
+	}
+	if pr == "diff" {
+		return true, ""
+	}
+	n, aerr := strconv.Atoi(pr)
+	if aerr != nil || n <= 0 || pr != strconv.Itoa(n) {
+		return false, ("Pass from_pr as a pull request number or 'diff'.")
+	}
+	if *base != "" {
+		return false, ("Pass either base or a from_pr number, not both.")
+	}
+	*base = fmt.Sprintf("refs/pull/%d/head", n)
+	return true, ""
+}
+
+// formatTaskBrief wraps the capsule text as a task brief in the target
+// client's convention: findings (what changed, from the capsule), the graph
+// context (callers and tests, the capsule itself) and what to do with them.
+func formatTaskBrief(c *HandoffCapsule, args handoffArgs, capsule string) string {
+	var b strings.Builder
+	src := "the working tree's diff"
+	if args.FromPR != "diff" {
+		src = "pull request " + args.FromPR
+	}
+	switch args.Client {
+	case clientCursor:
+		b.WriteString("---\ndescription: Task brief from " + src + "\nalwaysApply: false\n---\n")
+	case clientCodex:
+		b.WriteString("<!-- Task brief for AGENTS.md or a Codex prompt -->\n")
+	}
+	b.WriteString("# Task brief\n")
+	if args.Client == clientClaudeCode {
+		b.WriteString("For Claude Code: paste as the first message or save as a CLAUDE.md note.\n")
+	}
+	b.WriteString("Source: " + src + "\n")
+	b.WriteString("\n## Findings\n")
+	if len(c.ChangedSymbols) == 0 {
+		b.WriteString("- no indexed definition is changed; see the changed files below\n")
+	}
+	for i, s := range c.ChangedSymbols {
+		if i == 5 {
+			fmt.Fprintf(&b, "- (+%d more in the graph context)\n", len(c.ChangedSymbols)-i)
+			break
+		}
+		fmt.Fprintf(&b, "- %s %s (%s:%d)\n", s.Change, s.Name, s.File, s.StartLine)
+	}
+	b.WriteString("\n## Tests to run\n")
+	if len(c.RecommendedTests) == 0 {
+		b.WriteString("- none found; see the graph context\n")
+	}
+	for i, tn := range c.RecommendedTests {
+		if i == 5 {
+			break
+		}
+		b.WriteString("- " + tn + "\n")
+	}
+	b.WriteString("\n## Graph context\n")
+	b.WriteString(strings.Replace(capsule, "# Session handoff\n", "", 1))
+	b.WriteString("\n## Task\nReview the findings, check the callers that may break, and run the tests above before finishing.\n")
 	return b.String()
 }

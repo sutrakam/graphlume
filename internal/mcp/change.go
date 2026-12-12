@@ -30,8 +30,8 @@ import (
 // endpoint and the portal give one answer.
 
 type changeArgs struct {
-	Base string `json:"base" jsonschema:"The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'."`
-	Head string `json:"head,omitempty" jsonschema:"The revision the change ends at. Default 'HEAD'."`
+	Base string `json:"base,omitempty" jsonschema:"The revision the change starts from: a branch, tag or commit, e.g. 'main' or 'origin/main'. Required, except with view review (default: the merge-base with the default branch)."`
+	Head string `json:"head,omitempty" jsonschema:"The revision the change ends at. Default 'HEAD'. WORKTREE: also what is edited and not yet committed. STAGED: also what is staged."`
 
 	MinConfidence string `json:"min_confidence,omitempty" jsonschema:"Lowest confidence to follow: exact, high, medium or low. Default medium. Use 'high' when the result will gate a merge."`
 
@@ -40,6 +40,14 @@ type changeArgs struct {
 	// changes more than a page of symbols the code that depends on them and
 	// the tests were never reached.
 	Kind string `json:"kind,omitempty" jsonschema:"Return only one list, to page through it with limit and offset: changed (the changed symbols), file (every changed file), reached (code that depends on the changes, tests excluded) or test (tests that reach them). Default: all lists together."`
+
+	// View=review answers the reviewer's question in one budgeted answer: the
+	// changed symbols with the lines touched, their callers (one whose callee
+	// changed and which the range leaves alone is flagged BROKEN CALLER) and
+	// the tests that reach them. Base then defaults to the merge-base with the
+	// default branch.
+	View   string `json:"view,omitempty" jsonschema:"Set 'review' for one answer a reviewer reads: changed symbols with their changed lines, callers (a caller left behind by a changed declaration is flagged BROKEN CALLER) and covering tests. base then defaults to the merge-base with the default branch."`
+	Budget int    `json:"budget,omitempty" jsonschema:"With view review, the estimated token budget for the answer (200 to 20000, default 4000). The least relevant rows are cut first and the answer says so."`
 
 	pageArg
 }
@@ -61,7 +69,25 @@ func (s *Server) registerChange(allowed map[string]bool) {
 }
 
 func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, args changeArgs) (*sdk.CallToolResult, *Response, error) {
+	view := strings.ToLower(strings.TrimSpace(args.View))
+	if view != "" && view != "review" {
+		return failWith("invalid_argument", "Pass view=review, or omit view.", "view %q is not review", args.View)
+	}
+	review := view == "review"
+	budget := 0
+	if review {
+		var berr error
+		if budget, berr = reviewBudget(args.Budget); berr != nil {
+			return failWith("invalid_argument", "Pass budget from 200 to 20000.", "%v", berr)
+		}
+		if strings.TrimSpace(args.Kind) != "" {
+			return failWith("invalid_argument", "view=review lists every part itself; omit kind.", "kind and view=review were both given")
+		}
+	}
 	base := strings.TrimSpace(args.Base)
+	if base == "" && review && s.headRepo != nil && s.headRepo.IsRepo() {
+		base, _ = defaultReviewBase(ctx, s.headRepo.Root())
+	}
 	if base == "" {
 		return failWith("invalid_argument",
 			"Pass 'base' as the branch or commit the change starts from, e.g. base='main'.",
@@ -96,15 +122,34 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			"changes compares two git revisions. To ask about one symbol instead, call impact.")
 	}
 
-	rep, err := s.diffs.analyze(ctx, s.headRepo, fmt.Sprintf("%d|%s", runID, minConf), base, head, func(ctx context.Context) (impact.DiffReport, error) {
+	// WORKTREE and STAGED end the range at the working tree or the index
+	// instead of a commit. The index is compared with HEAD, which is where
+	// uncommitted edits start from, and the edited files join the committed
+	// range's. Their answer depends on files git does not hash, so it is not
+	// cached.
+	var source impact.ChangeSource = s.headRepo
+	scope, headRev := fmt.Sprintf("%d|%s", runID, minConf), head
+	cache := s.diffs.analyze
+	worktreeMode := ""
+	switch strings.ToUpper(head) {
+	case "WORKTREE", "STAGED":
+		worktreeMode = strings.ToUpper(head)
+		source = worktreeSource{repo: s.headRepo, staged: worktreeMode == "STAGED"}
+		headRev = "HEAD"
+		cache = func(ctx context.Context, _ *acquiregit.Repo, _, _, _ string,
+			run func(context.Context) (impact.DiffReport, error)) (impact.DiffReport, error) {
+			return run(ctx)
+		}
+	}
+	rep, err := cache(ctx, s.headRepo, scope, base, headRev, func(ctx context.Context) (impact.DiffReport, error) {
 		return impact.AnalyzeDiff(ctx, s.capDeps, runID, impact.DiffRequest{
-			Changes:   s.headRepo,
-			BaseRev:   base,
-			HeadRev:   head,
-			Runs:      s.deps.Registry,
+			Changes:   source,
 			Revisions: s.headRepo,
+			BaseRev:   base,
+			HeadRev:   headRev,
+			Runs:      s.deps.Registry,
 			IndexRoot: resolvedRoot(s.deps.Config.RepoRoot),
-			Options:   impact.Options{MinConfidence: minConf},
+			Options:   impact.Options{MinConfidence: minConf, OnLevel: levelProgress(ctx, req, "changes")},
 		})
 	})
 	if err != nil {
@@ -144,7 +189,21 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 		return ri > rj
 	})
 	var items []Item
-	want := func(k string) bool { return kind == "" || kind == k }
+	want := func(k string) bool { return !review && (kind == "" || kind == k) }
+	if review {
+		var notes []string
+		items, notes = s.reviewItems(ctx, runID, rep, head)
+		resp.Notes = append(resp.Notes, notes...)
+		// The review budget bounds the rows, through the stated-budget path
+		// (maxBytes, as context's max_tokens does), not the whole answer as
+		// cutToBudget does: a change analysis carries its verdict, notes and
+		// provenance in a header that alone can exceed the 200-token minimum,
+		// and a whole-answer cut would then drop every row, the changed
+		// symbols that lead included. Both count tokens with EstimateTokens'
+		// bytes/4.
+		resp.maxBytes = MaxBytesForTokens(budget)
+		resp.itemCap = len(items)
+	}
 	if want("changed") {
 		for _, seed := range seeds {
 			items = append(items, Item{
@@ -195,7 +254,9 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 			})
 		}
 	}
-	if paged {
+	if review {
+		resp.Items = items
+	} else if paged {
 		paginate(resp, page, items)
 	} else {
 		resp.Items = items
@@ -206,6 +267,25 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 	// arrives as an unbound_references_to_name unknown below.
 	cov := s.coverageFor(ctx, runID, "", "", capability.TargetBinding{}, "what the change reaches")
 	s.applyCoverage(resp, cov, "change analysis")
+	if worktreeMode != "" {
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"head=%s includes files edited since HEAD. Which symbols they hold is read from the index, so "+
+				"a symbol added or moved in those edits is not seen until the index catches up.", worktreeMode))
+	}
+	if worktreeMode != "" {
+		// Distinct non-test callers reached, compared with the session's
+		// previous worktree check. Committed ranges are not a trend.
+		reached := map[string]bool{}
+		for _, im := range rep.Impacted {
+			if !im.IsTest {
+				reached[im.FQN+"\x00"+im.FilePath] = true
+			}
+		}
+		key, _ := s.usageKeyOf(req)
+		if line := s.usage.forKey(key).noteReached(int64(len(reached))); line != "" {
+			resp.Notes = append(resp.Notes, line)
+		}
+	}
 	if !rep.RevisionMatchesRange && rep.IndexedRevision != "" {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
 			"The index was built at %.12s, which is not the head of this range. Symbols added or moved "+
@@ -228,13 +308,19 @@ func (s *Server) analyzeChange(ctx context.Context, req *sdk.CallToolRequest, ar
 	if rep.Truncated {
 		resp.markTruncated(rep.TruncatedReason)
 	}
+	s.attachCodeowners(resp, rep.ChangedFiles)
 	return s.reply(ctx, req, resp)
 }
 
-// resolvedRoot is the project root with symlinks resolved, the form the git
-// layer reports its own root in. See canonicalRoot in internal/cli for why the
-// two must agree.
+// resolvedRoot is the project root made absolute with symlinks resolved, the
+// form the git layer reports its own root in. See canonicalRoot in
+// internal/cli for why the two must agree. A relative root (the default "."
+// of a server built without the CLI) is made absolute first: the git root is
+// always absolute, and no relative path can be located inside it.
 func resolvedRoot(root string) string {
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
 	if real, err := filepath.EvalSymlinks(root); err == nil {
 		return real
 	}
@@ -327,4 +413,57 @@ func (c *diffCache) analyze(ctx context.Context, repo *acquiregit.Repo, scope, b
 	c.mu.Unlock()
 	close(e.done)
 	return e.rep, e.err
+}
+
+// worktreeSource is a ChangeSource whose range ends at the working tree or the
+// index: the commits from the base to HEAD, plus the files git reports as
+// edited since HEAD. A file edited on top of a committed change keeps the
+// committed change's kind; a file deleted on disk is a deletion; an untracked
+// file counts as added in the working tree and is absent from STAGED.
+type worktreeSource struct {
+	repo   *acquiregit.Repo
+	staged bool
+}
+
+func (w worktreeSource) ChangedSince(ctx context.Context, from, _ string) ([]acquiregit.Change, error) {
+	out, err := w.repo.ChangedSince(ctx, from, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	st, err := w.repo.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	at := make(map[string]int, len(out))
+	for i, c := range out {
+		at[c.Path] = i
+	}
+	add := func(p string, kind acquiregit.ChangeKind) {
+		if i, ok := at[p]; ok {
+			if kind == acquiregit.ChangeDeleted {
+				out[i].Kind = kind
+			}
+			return
+		}
+		at[p] = len(out)
+		out = append(out, acquiregit.Change{Path: p, Kind: kind})
+	}
+	for _, p := range st.Staged {
+		add(p, acquiregit.ChangeModified)
+	}
+	if !w.staged {
+		for _, p := range st.Modified {
+			add(p, acquiregit.ChangeModified)
+		}
+		for _, p := range st.Untracked {
+			add(p, acquiregit.ChangeAdded)
+		}
+	}
+	for _, p := range st.Deleted {
+		if !w.staged {
+			add(p, acquiregit.ChangeDeleted)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
 }

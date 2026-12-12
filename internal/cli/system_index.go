@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,14 +15,51 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
 // projectIndexPath is the index file 'graphlume index' writes for the project
 // at root: .graphlume/index.db. Global.DBPath and the estate commands share it
 // so a member is read from the file it was written to.
+//
+// On a network file system the index lives instead in
+// ~/.cache/graphlume/idx/<hash of root>/index.db (see localIndexPath), unless
+// storage.allow_network_fs is set; the registry records whichever path was
+// used.
 func projectIndexPath(root string) string {
+	if indexLocation() == config.IndexLocationUser && sharedstore.ForeignCheckout(root) {
+		if p, ok := sharedstore.UserIndexPath(root); ok {
+			return p
+		}
+	}
+	if name, network := networkFSDetector(root); name != "" && network && !allowNetworkFS() {
+		if p, ok := localIndexPath(root); ok {
+			return p
+		}
+	}
 	return filepath.Join(root, IndexDir, IndexFile)
+}
+
+// networkFSDetector and allowNetworkFS are variables so a test can stand in
+// for a network file system.
+var (
+	networkFSDetector = store.NetworkFileSystem
+	indexLocation     = config.LoadIndexLocation
+	allowNetworkFS    = func() bool { return config.LoadStorageSettings().AllowNetworkFS }
+)
+
+// localIndexPath is the machine-local home of root's index: a directory named
+// by a hash of the cleaned root, so every command finds the same file.
+func localIndexPath(root string) (string, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(root)))
+	return filepath.Join(home, ".cache", "graphlume", "idx", hex.EncodeToString(sum[:8]), IndexFile), true
 }
 
 // memberIndexFile is a member's repository root and the index file indexing it

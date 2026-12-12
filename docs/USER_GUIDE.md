@@ -99,7 +99,7 @@ go install github.com/satyendrakumarsingh/graphlume/cmd/graphlume@latest
 ### In a container
 
 ```bash
-docker run --rm -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
 ```
 
 The image holds the binary and nothing else. For Go code that means no Go standard library to type-check against, so fewer relationships are compiler-proven than with a native install.
@@ -142,15 +142,20 @@ graphlume init --all
 | `--index` | Run initial indexing and symbol resolution passes |
 | `--indexers` | Walk through the compiler indexers detected languages need before indexing (implied by `--all`) |
 | `--agents` | Auto-register the MCP server with detected coding agents |
-| `--ide <all>` | Alias for `--agents` when set to `all` |
+| `--client <name>` | Register only these clients when `--agents` runs, for example `--client claude-code` (`--ide` is a deprecated alias) |
 | `--rules` | Inject agent guidance into `AGENTS.md` / `.cursorrules` |
 | `--hooks` / `--no-hooks` | Install GraphLume's git hooks (`--hooks` is implied by `--all`; `--no-hooks` skips them) |
+| `--no-statusline` | With `--all`, do not install GraphLume's Claude Code status line (it is added only when Claude Code is detected and no settings file sets one) |
 | `--semantic` / `--no-semantic` | Turn on semantic search without a question, or leave it out of `--all` |
+| `--dry-run` | Print every file and git hook init would write, and write nothing |
+| `--plan` | Report what indexing would cover (languages, indexers, exclusions, cost) and write nothing |
 | `--claude` | Register GraphLume's `PreToolUse` hook in `.claude/settings.json` (not part of `--all`) |
 | `--hook <mode>` | With `--claude`: how the `PreToolUse` hook runs (`command` or `mcp`) |
 | `--local` / `--project-scope` | Write only project-scoped agent configs (`.mcp.json`, `.cursor/mcp.json`, …), nothing in your home directory |
 | `--profile <name>` | The MCP profile registered with agents (default `minimal`; see [Profiles](#choose-a-profile)) |
 | `--allow-repo-build` | Allow indexers that run the repository's own build (Maven, Gradle, C/C++ compilers, cargo build scripts) |
+| `--workers N` | Parse concurrency of the index step (default: half the CPUs, 4 to 8). `index` and `watch` take it too; `resolve` accepts it for symmetry |
+| `--memory-limit SIZE` | Soft heap limit for the run, such as `1GiB`, or `off`; refused above the machine memory budget. `index`, `watch` and `resolve` take it too |
 | `--yes` | Without a terminal, accept only the small pinned, checksum-verified downloads: the indexers and, with `--all`, the semantic search model; never a toolchain or a build |
 | `--force` | Recreate the index if one exists |
 | `--keep-nested` | Keep nested `.graphlume` indexes instead of folding or warning |
@@ -228,14 +233,14 @@ graphlume install               # write it
 
 | Flag | What it does |
 |---|---|
-| `--only <client>` | Only these clients, for example `--only claude-code` or `--only cursor` |
+| `--client <name>` | Only these clients, for example `--client claude-code` or `--client cursor` (`--only` is a deprecated alias) |
 | `--local` | Only project-scoped configs |
 | `--links` | Print one-click install links for Cursor, VS Code, Windsurf and LM Studio |
 | `--create` | Write every supported client's config, even where the client is not installed |
 | `--profile <name>` | The MCP profile to register |
 | `--no-rules` | Do not touch `AGENTS.md` or instruction files |
 
-`graphlume setup` does the setup and the registration in one pass, with the `minimal` profile by default. Add `--hooks` to also install a Claude Code SessionStart hook that shows the agent the guidance at every session start and after compaction.
+`graphlume setup` does the setup and the registration in one pass, with the `minimal` profile by default. Add `--session-hook` to also install a Claude Code SessionStart hook that shows the agent the guidance at every session start and after compaction.
 
 ### Several projects on one machine
 
@@ -276,14 +281,14 @@ To serve a project other than the agent's working directory, add `"--project", "
 
 ### Choose a profile
 
-A profile decides how many tools, and how much tool schema, enter the agent's context. There are 52 tools in all (53 with an estate, which adds `estate`).
+A profile decides how many tools, and how much tool schema, enter the agent's context. There are 55 tools in all (56 with an estate, which adds `estate`).
 
 | Profile | Tools | Use it when |
 |---|---:|---|
 | `compact` | 1 | Context is tight. A single front-door tool of about 980 tokens routes the common questions, `skeleton` and `handoff` included. The rest, such as `changes`, `owners`, `hotspots`, `coverage` and the reports, need `standard` or `full`; asking the front door for one names the profile that has it |
 | `minimal` | 8 | You want the core reads: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
-| `standard` | 19 | The agent also edits code: adds `impact`, `tests`, `plan`, `rename`, `blindspots` and the API, database and config tools |
-| `full` | 52 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 14,780 tokens of schema) |
+| `standard` | 21 | The agent also edits code: adds `impact`, `tests`, `plan`, `rename`, `blindspots`, `changes`, `implementations` and the API, database and config tools |
+| `full` | 55 | You want everything, including history, architecture, policy, dependencies, events and the session tools `scope`, `prompt` and `handoff` (about 14,780 tokens of schema) |
 
 
 `graphlume serve` uses `minimal` unless told otherwise, and `init --all`, `setup` and `install` register `minimal` too. To change it, pass `--profile` in the registration, or set it for the project:
@@ -332,7 +337,7 @@ For each agent's details, see [Coding agents](guides/coding-agents.md).
 |---|---|
 | `minimal` | `context` · `overview` · `search` · `symbol` · `definition` · `references` · `callers` · `explore` |
 | `standard` | `impact` · `tests` · `plan` · `rename` · `blindspots` · `endpoints` · `tables` · `config` · `outline` · `diff` · `coverage` |
-| `full` | `callees` · `implementations` · `trace` · `changes` · `patch` · `owners` · `hotspots` · `deadcode` · `busfactor` · `communities` · `structure` · `tour` · `arch` · `adr` · `policy` · `deps` · `licenses` · `vulns` · `sbom` · `events` · `graph` · `lessons` · `stats` · `scope` · `prompt` · `handoff` · `skeleton` · `precheck` · `taint` · `stacktrace` |
+| `full` | `callees` · `implementations` · `trace` · `changes` · `patch` · `owners` · `hotspots` · `deadcode` · `deprecated` · `busfactor` · `communities` · `structure` · `tour` · `arch` · `adr` · `policy` · `deps` · `licenses` · `vulns` · `sbom` · `events` · `graph` · `lessons` · `stats` · `scope` · `prompt` · `handoff` · `skeleton` · `precheck` · `taint` · `stacktrace` |
 
 With `graphlume serve --estate FILE`, the `full` profile also exposes `estate`, which answers callers and impact across several repositories. Each tool's arguments: `graphlume tool describe <tool>`, or the [MCP tools reference](reference/mcp-tools.md).
 
@@ -346,7 +351,8 @@ Pick one. All of them update only the files that changed.
 |---|---|---|
 | Let the server do it | nothing to run | Agents: `serve` re-indexes edited files before it answers (`--check-edits`, on by default) |
 | Watch the tree | `graphlume watch` | Long sessions in the terminal or the portal |
-| Git hooks | `graphlume hooks install` | Re-indexing after every commit, merge and checkout |
+| Watch every repository | `graphlume watch --all` | One process for all repositories that `init` registered |
+| Git hooks | `graphlume hooks install` | Re-indexing after every commit, merge, checkout and rebase |
 | By hand | `graphlume index && graphlume resolve` | Scripts and CI |
 
 ```bash
@@ -358,9 +364,14 @@ graphlume hooks status
 post-commit:   installed (…/.git/hooks/post-commit)
 post-merge:    installed (…/.git/hooks/post-merge)
 post-checkout: installed (…/.git/hooks/post-checkout)
+post-rewrite:  installed (…/.git/hooks/post-rewrite)
 ```
 
-Each hook runs a background re-index that never fails a git operation and logs to `.graphlume/logs/auto-index.log`. GraphLume writes its own marked block into each hook and leaves the rest of the file alone; `graphlume hooks uninstall` removes only that block.
+Each hook runs a background re-index that never fails a git operation and logs to `.graphlume/logs/auto-index.log`. The `post-rewrite` hook runs once at the end of a rebase, so the index catches up after `git rebase` and `git commit --amend`. GraphLume writes its own marked block into each hook and leaves the rest of the file alone; `graphlume hooks uninstall` removes only that block.
+
+**Writers and locks.** `reindex.lock` keeps several processes from writing one index at once. Commands that wait for it take it in arrival order, and background work steps aside for a waiting command; both always apply. Two settings tune this, and both are on by default: `freshness.writer_lease` (one `serve` per repository writes the index, the others read it) and `freshness.fair_lock` (writers that wait for `reindex.lock` take it in priority order instead of whoever polls first). Set either to `false` only to rule it out while troubleshooting.
+
+**Worktrees, many agents and many repositories.** Worktrees of one repository share committed indexes through a store under `~/.graphlume/stores/`, `serve --shared` lets all your agents use one server, and `watch --all` covers every registered repository from one process. See [Worktrees, many agents and many repositories](guides/many-agents.md).
 
 **Skip indexing on a large repository.** When CI builds the index (see [section 13](#13-gate-pull-requests-in-ci)), download it instead:
 
@@ -738,7 +749,7 @@ WHO HAS CONTEXT ON THIS CODE
 | Command | Finds | Useful flags |
 |---|---|---|
 | `arch` | Violations of the architecture declared in `.graphlume.yml` | `--crossings`, `--fail-on high` |
-| `policy check` | Violations of the `policy:` rules, for a branch | `--base`, `--out` (exits 2 on an error-severity violation) |
+| `policy check` | Violations of the `policy:` rules, for a branch | `--base`, `--out` (exits 1 on an error-severity violation) |
 | `blindspots` | Unresolved calls, untested critical code, unmapped endpoints, orphan tables, missing config, unparsed files | `--kind`, `--fail-on` |
 | `dead-code` | Definitions nothing calls or references, graded | `--all`, `--include-exported`, `--path` |
 | `hotspots` | Files that change often relative to their size | `--commits`, `--include-tests` |
@@ -968,7 +979,9 @@ graphlume init && graphlume index && graphlume resolve
 graphlume ci check --base origin/main --format sarif --out graphlume.sarif --fail-on-violations
 ```
 
-`ci check` writes `markdown`, `sarif` or `json`, and exits 2 on an architecture violation or an error-severity policy violation. See [CI/CD gates](operations/ci-cd-gates.md).
+`ci check` writes `markdown`, `sarif` or `json`, and exits 1 on an architecture violation or an error-severity policy violation. See [CI/CD gates](operations/ci-cd-gates.md).
+
+On GitLab CI, Jenkins or Azure Pipelines, copyable pipelines install a pinned release, run `index`, `verify` and `pr-impact`, and fail on the verdict: [GitLab CI](guides/ci/gitlab.md), [Jenkins](guides/ci/jenkins.md), [Azure Pipelines](guides/ci/azure.md).
 
 ---
 
@@ -1013,6 +1026,7 @@ All environment variables are optional:
 | `GRAPHLUME_PROMPT_GROUNDING` | `1`/`0` (or `true`/`false`, `on`/`off`, `yes`/`no`) turns prompt grounding on or off for this shell or hook, whatever the flags and config say; any other value is an error |
 | `GRAPHLUME_ENRICH` | `foreground` makes `resolve` run the compiler indexers before it returns; `background` lets them finish in the background where that is possible |
 | `GRAPHLUME_SQLITE_OFD_LOCK`, `GRAPHLUME_SQLITE_FDATASYNC` | `1`/`0` override `storage.ofd_locking` and `storage.fdatasync` in the user config (Linux open-file-description locks; `fdatasync` instead of `fsync`) |
+| `GRAPHLUME_SHARED_STORE` | `0`/`off` turns off the shared store under `~/.graphlume/stores` (`storage.shared` in the user config): `init --index` neither publishes nor seeds from it, a new worktree's post-checkout hook builds its index cold, and `index`, hook refreshes and `watch` parse every changed file instead of reading the parse cache kept there. `1`/`on` uses it whatever the config says |
 | `GRAPHLUME_MCP_TOKEN` | The bearer token for `serve --http`, at least 24 characters (default: a random token per run, written to `.graphlume/mcp-token`) |
 | `GRAPHLUME_MCP_ALWAYS_LOAD` | `1` asks Claude Code to load the `compact` profile's front-door tool at session start instead of deferring it behind tool search |
 | `GRAPHLUME_AUDIT_LOG` | The audit log file for `serve` and `tool call`, as `--audit-log` sets it |
@@ -1064,7 +1078,7 @@ graphlume clean
 | `clean` | This project's `.graphlume/` directory |
 | `clean --agents` | GraphLume's registration from every detected agent |
 | `clean --hooks` | GraphLume's git hook blocks in this repository |
-| `uninstall` | Everything on this machine: processes, agent registrations, `~/.graphlume` and every registered project (same as `clean --all`) |
+| `uninstall` | Everything on this machine: processes, agent registrations, `~/.graphlume` and every registered project (same as `clean --everything`) |
 | `uninstall --self` | All of the above, and the binary |
 
 `clean --explain` describes every file GraphLume creates and how to recover each one.

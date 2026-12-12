@@ -21,7 +21,7 @@ import (
 const (
 	doctorHealthy  = 0
 	doctorDegraded = 1
-	doctorBlocking = 2
+	doctorBlocking = exitCodeOperational
 )
 
 // doctorExit is the exit status for checks. A warning says what to do and
@@ -60,9 +60,9 @@ func renderDoctor(cmd *cobra.Command, g *Global, checks []check, prec *precision
 			// The report is the one JSON document on stdout; the failure is
 			// said on stderr, not as a second document after it.
 			errorLine(cmd.ErrOrStderr(), err.Error())
-			return &ExitCodeError{Code: code, Silent: true, Err: err}
+			return &ExitCodeError{Code: code, Legacy: 2, Silent: true, Err: err}
 		}
-		return &ExitCodeError{Code: code, Err: err}
+		return &ExitCodeError{Code: code, Legacy: 2, Err: err}
 	case doctorDegraded:
 		// Each warning already says what to do; the status is for scripts.
 		return &ExitCodeError{Code: code, Silent: true,
@@ -251,4 +251,22 @@ func auditRedactionCheck(cfg config.Config) (check, bool) {
 	c.Detail = fmt.Sprintf("enforced (%s): this build never writes arguments; %d audit %s checked, none holds them",
 		r.AuditRedactionBy, checked, plural(checked, "log", "logs"))
 	return c, true
+}
+
+// repoBuildConsentCheck reports recorded consents to run this repository's
+// build that no longer apply: the repository at the path is not the one the
+// yes was given for, or the yes was recorded without an identity. It reports
+// nothing when there are none.
+func repoBuildConsentCheck(cfg config.Config) (check, bool) {
+	probs := cfg.RepoBuildConsentProblems()
+	if len(probs) == 0 {
+		return check{}, false
+	}
+	return check{
+		Name:   "repo build consent",
+		Status: "warn",
+		Detail: strings.Join(probs, "; "),
+		Impact: "these languages' builds do not run until agreed to again; a run that cannot ask refuses them",
+		Remedy: "run 'graphlume init' at a terminal to answer again for this repository, or pass --allow-repo-build for one run",
+	}, true
 }

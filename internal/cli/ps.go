@@ -19,8 +19,12 @@ func registerProcess(g *Global, command, addr, reloads string) func() {
 	})
 	if err != nil {
 		g.Log().Debug("could not record this process for graphlume ps", "error", err)
+		return done
 	}
-	return done
+	// Answer `graphlume ps profile`, through the registry's control file.
+	root := g.Config().RepoRoot
+	stop := procreg.ServeProfiles(func(r procreg.ProfileRequest) (string, error) { return writeRequestedProfile(root, r) })
+	return func() { stop(); done() }
 }
 
 func newPsCmd(g *Global) *cobra.Command {
@@ -74,6 +78,7 @@ they have run. Only this project's, unless --all.`,
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "list every project's, not only this one's")
+	cmd.AddCommand(newPsStopCmd(g), newPsProfileCmd(g))
 	return cmd
 }
 
@@ -88,7 +93,7 @@ request. A file that no longer parses leaves the loaded tokens in place, and
 the server's log says why.
 
 Nothing else needs a reload: every server reads the index afresh for each
-answer. Not available on Windows; restart the server there.`,
+answer. The command is Unix-only; a Windows server reads the file again within 5 seconds of a change.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !reloadSupported {

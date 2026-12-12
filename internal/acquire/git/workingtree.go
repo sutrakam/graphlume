@@ -114,6 +114,23 @@ func TrackedChanges(ctx context.Context, root string) ([]string, error) {
 	return changed, nil
 }
 
+// TrackedFiles lists the files git tracks under pathspec in root, through
+// the read-only runner (fsmonitor off). An error when git or the repository
+// is absent.
+func TrackedFiles(ctx context.Context, root string, pathspec ...string) ([]string, error) {
+	out, err := readOnlyGit(ctx, root, append([]string{"ls-files", "-z", "--"}, pathspec...)...)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			files = append(files, p)
+		}
+	}
+	return files, nil
+}
+
 // ChangedFiles lists every file that differs between root's working tree
 // and HEAD: modified, added, deleted, untracked, and for a rename both the
 // new path and the old one. Untracked files are listed one by one, never as
@@ -293,6 +310,26 @@ func ChangedPaths(ctx context.Context, root, base string) ([]StatusEntry, error)
 	return entries, nil
 }
 
+// ChangedPathsBetween is every path that differs between two committed
+// revisions, relative to root, sorted by path: `git diff --name-status -z -M
+// <base> <head>`. The working tree is not read, so a pull request fetched into
+// a ref is described as committed, whatever the checkout holds.
+func ChangedPathsBetween(ctx context.Context, root, base, head string) ([]StatusEntry, error) {
+	for _, rev := range []string{base, head} {
+		if rev == "" || strings.HasPrefix(rev, "-") {
+			return nil, errBadRevision(rev)
+		}
+	}
+	out, err := readOnlyGit(ctx, root, "diff", "--name-status", "-z", "-M", "--no-ext-diff", "--no-textconv",
+		"--relative", base, head, "--")
+	if err != nil {
+		return nil, err
+	}
+	entries := parseNameStatusZ(out)
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries, nil
+}
+
 // parseNameStatusZ parses `git diff --name-status -z`: a status field ("M",
 // "A", "D", or "R"/"C" followed by a similarity score), then the path, or for
 // a rename or copy the old path and the new one, each NUL-terminated.
@@ -318,4 +355,42 @@ func parseNameStatusZ(out []byte) []StatusEntry {
 		}
 	}
 	return entries
+}
+
+// RangeDiff is the zero-context patch from base to head in root, for a reader
+// that shows the lines a change touched. head is a revision, or WORKTREE (the
+// working tree) or STAGED (the index). Flags are pinned as in WorkingTreeDiff.
+func RangeDiff(ctx context.Context, root, base, head string) ([]byte, error) {
+	if strings.HasPrefix(base, "-") {
+		return nil, errBadRevision(base)
+	}
+	if strings.HasPrefix(head, "-") {
+		return nil, errBadRevision(head)
+	}
+	args := []string{"diff", "--unified=0", "-M", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--relative", "--src-prefix=a/", "--dst-prefix=b/"}
+	switch strings.ToUpper(head) {
+	case "WORKTREE":
+		args = append(args, base)
+	case "STAGED":
+		args = append(args, "--cached", base)
+	default:
+		args = append(args, base, head)
+	}
+	return readOnlyGit(ctx, root, append(args, "--")...)
+}
+
+// MergeBase is the best common ancestor of a and b in root, as a commit id.
+func MergeBase(ctx context.Context, root, a, b string) (string, error) {
+	if strings.HasPrefix(a, "-") {
+		return "", errBadRevision(a)
+	}
+	if strings.HasPrefix(b, "-") {
+		return "", errBadRevision(b)
+	}
+	out, err := readOnlyGit(ctx, root, "merge-base", a, b)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }

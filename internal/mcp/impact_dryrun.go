@@ -30,7 +30,7 @@ func (s *Server) impactDryRun(ctx stdctx.Context, req *sdk.CallToolRequest, args
 	}
 	page, err := s.page(args.pageArg, "dry-run row(s)")
 	if err != nil {
-		return failWith("invalid_argument", "Pass limit and offset as non-negative numbers, or omit them.", "%v", err)
+		return pageFailure(err)
 	}
 	siblings := s.startSiblingCheck(ctx)
 	runID, status, err := s.currentRun(ctx)
@@ -49,9 +49,9 @@ func (s *Server) impactDryRun(ctx stdctx.Context, req *sdk.CallToolRequest, args
 	})
 	switch {
 	case errors.Is(err, planchange.ErrPlannedTargets):
-		return failWith("invalid_argument",
+		return failEcho("invalid_argument",
 			fmt.Sprintf("Pass at least one of planned_symbols and planned_files, at most %d of each.", planchange.MaxDryRunTargets),
-			"%v", err)
+			"the planned targets are missing or too many"+errEvidenceTail, err.Error())
 	case err != nil:
 		return failFrom(err, "dry run: %v", err)
 	}

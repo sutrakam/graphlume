@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 // Lock represents an exclusive cross-process advisory lock.
@@ -19,8 +21,8 @@ type Lock struct {
 // TryLock attempts to acquire an exclusive, non-blocking lock on path.
 // If another process holds the lock, it returns ErrLocked.
 func TryLock(path string) (*Lock, error) {
-	//nolint:gosec // path is the lockfile path explicitly requested by caller
-	f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
+	// Never through a link the repository put in its place.
+	f, err := safefile.OpenNoFollow(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open lockfile %s: %w", path, err)
 	}

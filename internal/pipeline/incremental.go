@@ -22,6 +22,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/langdetect"
 	"github.com/satyendrakumarsingh/graphlume/internal/parse"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
+	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -67,18 +68,30 @@ type IncrementalStats struct {
 	Deleted   int64
 	Unchanged int64
 	Symbols   int64
+	// FilesFromCache is how many changed files' parse results came from the
+	// parse cache instead of a parse.
+	FilesFromCache int64
 	// DefinitionsBackfilled is how many functions and methods were given
 	// definition text because the index was built before it was stored.
 	DefinitionsBackfilled int64
 	// CompilerProofRestored is how many exact edges from a cached SCIP index
 	// were put back after files were replaced; see RestoreCompilerProof.
 	CompilerProofRestored int64
+	// CompilerProofProjects is how many cached compiler indexes that repair
+	// read. Engine v2 keeps a changed file's definitions on their rows, so it
+	// is 0 unless a definition was deleted, inserted or re-signed.
+	CompilerProofProjects int64
 	// ReResolved is how many files had their references resolved again,
 	// changed files included; see reresolve.go for how they are chosen.
 	ReResolved int64
 	// IdentityFallbacks counts files the v2 engine could not update in place
 	// (a UNIQUE conflict) and deleted and re-inserted instead. Each is logged.
 	IdentityFallbacks int
+	// BodyOnlyDefinitions counts definitions the v2 engine kept whose body
+	// changed and whose signature did not (symbols.body_hash moved, sig_hash
+	// did not): edges into them stay and their callers are not resolved
+	// again (gap K7).
+	BodyOnlyDefinitions int
 	// ScopedBinders counts the table and configuration binders that ran over
 	// the changed files only (engine v2, no declaration of their family
 	// changed).
@@ -90,6 +103,10 @@ type IncrementalStats struct {
 	// GoTypesFiles is the Go files the scoped type check read (0 when it did
 	// not run or checked every file).
 	GoTypesFiles int
+	// GoTypesSessionHits is the dependency packages the pass's type check
+	// took from IncrementalOptions.GoTypes, loaded by an earlier check of the
+	// same process (gotypes.Stats.SessionHits).
+	GoTypesSessionHits int
 	// DurableFiles counts changed vendored or generated files, which take
 	// the coarse selection under v2.
 	DurableFiles int
@@ -104,6 +121,16 @@ type IncrementalStats struct {
 	// run is up to date; the files left still differ from the index, so the
 	// next pass finds them again with nothing recorded about this one.
 	Remaining int64
+	// VanishedKept is the modified files left as they were because their
+	// symbols vanished and no parse proved them gone: the parse failed or
+	// stopped early and produced none, twice. Their stored state is kept,
+	// they stay pending, and the next pass tries them again.
+	VanishedKept []string
+
+	// unapplied is the changed files a pass stopped before because
+	// IncrementalOptions.overrun said so: still different from the index,
+	// left out of the pass's resolve, and handed to the next step.
+	unapplied []string
 }
 
 // DiffOptions adjusts how the working tree is compared with the index.
@@ -177,7 +204,10 @@ func DiffWith(
 // The hash answers "did the source change". The recorded version answers
 // "would this build extract the same rows from it". A file indexed before the
 // version was recorded has an empty one, so it is re-parsed once. A different
-// build with unchanged extractors reuses every file.
+// build with unchanged extractors reuses every file. A file whose last parse a
+// run-dependent limit stopped (model.ParseErrorDependsOnRun: the wall clock,
+// the process heap) is never reused either: it is read again until a run
+// reads it on its bytes alone.
 //
 // What a content hash and an extractor version still cannot show is that the
 // RESOLVER binds the same way; Refresh covers that by queueing every file for
@@ -216,9 +246,12 @@ func diffAgainst(
 		if f.ContentHash == "" {
 			pf.unhashed = skipRecord{reason: f.ParseError, size: f.SizeBytes}
 		}
-		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) {
+		if f.Language != "" && f.ExtractorVersion != extractver.Of(f.Language) || model.ParseErrorDependsOnRun(f.ParseError) {
 			// Present, so neither added nor deleted, but never equal: this
-			// build's extractor for the language may read it differently.
+			// build's extractor for the language may read it differently, or
+			// the last parse was stopped by a limit that depends on the run
+			// (the wall clock, the process heap), whose verdict says how busy
+			// the machine was and not what the file holds.
 			pf.hash = ""
 			continue
 		}
@@ -336,6 +369,8 @@ func recordOfSkip(d fs.Discovered, limit int64) skipRecord {
 		reason = parse.TooLargeError(d.SizeBytes, limit)
 	case fs.SkipDataDump:
 		reason = dataDumpError()
+	case fs.SkipLFSPointer:
+		reason = lfsPointerError()
 	}
 	return skipRecord{reason: reason, size: d.SizeBytes}
 }
@@ -351,6 +386,9 @@ func skipReason(d fs.Discovered) string {
 // IncrementalOptions configures an incremental pass.
 type IncrementalOptions struct {
 	Parsers parse.Registry
+	// ParseCache, when set, answers a changed file whose content was parsed
+	// before (a branch switch back) without parsing it. See Options.ParseCache.
+	ParseCache ParseCache
 	// Resolve runs reference resolution for the changed files (and any caller
 	// references un-resolved by their replacement) immediately after indexing,
 	// restoring call edges across the graph.
@@ -385,7 +423,25 @@ type IncrementalOptions struct {
 	// limits the type check after a Go edit to the packages it can change;
 	// anything else checks every Go package.
 	GoTypesScope string
+	// GoVariants are the extra build configurations the type check loads
+	// (index.go_goos, index.go_build_tags).
+	GoVariants GoVariants
+	// GoTypes keeps the type checker's dependency packages from one pass to
+	// the next; a long-lived process (watch, serve) passes the same one to
+	// every pass. Nil checks each pass from the export-data cache.
+	GoTypes *gotypes.Session
+
+	// overrun, when set, is asked before each changed file after the first
+	// one applied; true stops the writes there. The files written are then
+	// resolved, once, and the rest are reported in IncrementalStats.unapplied
+	// for the caller to apply later. A branch switch uses it to keep its one
+	// write pass within the 2x budget rule of AtomicPass.
+	overrun func() bool
 }
+
+// resolvePassForTest, when set, is called each time a pass starts resolving
+// the references its changes moved.
+var resolvePassForTest func()
 
 // Incremental re-indexes only what changed, in place, on the committed run.
 //
@@ -405,7 +461,7 @@ func Incremental(
 	walker *fs.Walker,
 	changes []FileChange,
 	opts IncrementalOptions,
-) (_ IncrementalStats, retErr error) {
+) (retStats IncrementalStats, retErr error) {
 	var stats IncrementalStats
 	defer reg.MarkMutated(ctx, runID)
 
@@ -432,6 +488,30 @@ func Incremental(
 	parsers := opts.Parsers
 	if parsers == nil {
 		parsers = parse.NewRegistry(parse.WithMaxSourceBytes(int(walker.MaxFileSize())))
+	}
+	parsers, cached := withParseCache(parsers, opts.ParseCache)
+	defer func() {
+		cached.flush()
+		retStats.FilesFromCache = cached.fromCache()
+	}()
+
+	// A changed index.capture re-extracts every file, and is recorded on the
+	// run once no change is left to apply. See capture.go.
+	changes, recapture, err := reconcileCapture(ctx, reg, runID, walker, changes)
+	if err != nil {
+		return stats, err
+	}
+	if recapture {
+		defer func() {
+			if retErr != nil {
+				return
+			}
+			if n, err := reg.PendingChangeCount(ctx, runID); err != nil || n > 0 {
+				retErr = err
+				return
+			}
+			retErr = RecordCapture(ctx, reg, runID, walker)
+		}()
 	}
 
 	// Files whose event edges meet at a topic node a replaced or deleted file
@@ -472,6 +552,10 @@ func Incremental(
 	// before that, they are turned back into what a full index without the
 	// check holds.
 	var keptCompiler []int64
+	// Files whose in-place replacement (engine v2) lost a definition's row or
+	// an edge into one, or created one; only these can owe the compiler's
+	// proof back. See RestoreCompilerProof.
+	lostProof := map[string]bool{}
 	defer func() {
 		if len(keptCompiler) == 0 {
 			return
@@ -518,6 +602,23 @@ func Incremental(
 	for i, ch := range changes {
 		if err := ctx.Err(); err != nil {
 			return stats, err
+		}
+		if opts.overrun != nil && ch.Kind != ChangeSame && stats.Added+stats.Modified+stats.Deleted > 0 && opts.overrun() {
+			// Past the budget: what is written is resolved below, the rest
+			// is the caller's. A file not written leaves the plan, as a
+			// file found unchanged does.
+			for _, rest := range changes[i:] {
+				if rest.Kind == ChangeSame {
+					continue
+				}
+				stats.unapplied = append(stats.unapplied, rest.Path)
+				if plan != nil {
+					delete(plan.kinds, rest.Path)
+					delete(plan.before, rest.Path)
+				}
+			}
+			changes = changes[:i]
+			break
 		}
 		stats.Examined++
 
@@ -567,6 +668,33 @@ func Incremental(
 			}
 			if err != nil {
 				return stats, fmt.Errorf("reindex %s: %w", ch.Path, err)
+			}
+			if ch.Kind == ChangeModified && producedNothing(facts) {
+				// The symbols vanished and no parse proved them gone: read
+				// the file once more, then keep the old state if they still
+				// do. A watcher race or a parser fault must not publish an
+				// empty file over a good one.
+				had, err := reg.CountSymbolsOfFile(ctx, runID, ch.Path)
+				if err != nil {
+					return stats, err
+				}
+				if had > 0 {
+					if again, rerr := reindexOne(ctx, walker, parsers, ch.Path, ch.SkipReason); rerr == nil {
+						facts = again
+					}
+					if producedNothing(facts) {
+						stats.VanishedKept = append(stats.VanishedKept, ch.Path)
+						if !ownChanges {
+							changes = slices.Clone(changes)
+							ownChanges = true
+						}
+						changes[i].Kind = ChangeSame
+						if plan != nil {
+							delete(plan.kinds, ch.Path)
+						}
+						continue
+					}
+				}
 			}
 			if len(facts.Analysis.Accesses) > 0 {
 				tableTouched = true
@@ -683,6 +811,10 @@ func Incremental(
 				return stats, fmt.Errorf("replace %s: %w", ch.Path, err)
 			}
 			keptCompiler = append(keptCompiler, placed.KeptCompilerEdges...)
+			stats.BodyOnlyDefinitions += placed.BodyOnly
+			if placed.Fallback || placed.Removed > 0 || placed.Added > 0 || len(placed.Touching) > 0 {
+				lostProof[ch.Path] = true
+			}
 			if placed.Fallback {
 				// Fresh ids: a binding that pointed at one of this file's
 				// declarations is gone, whatever its hash says.
@@ -709,6 +841,9 @@ func Incremental(
 		return stats, err
 	}
 	if opts.Resolve && (stats.Added > 0 || stats.Modified > 0 || stats.Deleted > 0) {
+		if resolvePassForTest != nil {
+			resolvePassForTest()
+		}
 		// Not only the changed files: every file whose references a change
 		// can rebind, so the graph is the one a full index would build.
 		backlog := newResolveBacklog(reg, runID, opts.BacklogDir)
@@ -783,10 +918,11 @@ func Incremental(
 					stats.ScopedClientCalls++
 				}
 			}
-			typed, err := settleOwedChecked(ctx, reg, runID, opts.Root, owedNow, goFiles, wide)
+			typed, sessionHits, err := settleOwedChecked(ctx, reg, runID, opts.Root, opts.GoTypes, opts.GoVariants, owedNow, goFiles, wide)
 			if err != nil {
 				return stats, err
 			}
+			stats.GoTypesSessionHits += sessionHits
 			if typed {
 				// Re-judged by the type check just run, except where the check
 				// did not look: a kept edge in a file outside its scope stands
@@ -803,12 +939,25 @@ func Incremental(
 			}
 		}
 		// The other languages' proof comes from SCIP indexes `resolve` cached.
-		// Replacing a file deleted every proven edge into it from files that
-		// did not change; read those indexes again for exactly those edges.
+		// Engine v1 replaced a file by deleting its rows, and with them every
+		// proven edge into it from files that did not change; read those
+		// indexes again for exactly those edges. Engine v2 keeps the rows and
+		// their edges, so only a file that lost or created a definition, or
+		// an edge into one, is handed over, and a body edit reads no index.
 		// Best effort, like the type check above: the heuristic edges stand.
 		if opts.Root != "" {
-			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, changes)
+			owed := changes
+			if opts.Engine.V2() {
+				owed = nil
+				for _, ch := range changes {
+					if lostProof[ch.Path] {
+						owed = append(owed, ch)
+					}
+				}
+			}
+			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, owed)
 			stats.CompilerProofRestored = int64(r.Restored)
+			stats.CompilerProofProjects = int64(r.Projects)
 		}
 		var changedIDs []int64
 		if opts.Engine.V2() && (!declTables || !declConfig) {
@@ -843,6 +992,9 @@ func Incremental(
 			if _, err := reg.BindConfigUsages(ctx, runID); err != nil {
 				return stats, fmt.Errorf("bind config usages: %w", err)
 			}
+		}
+		if _, err := BindDeclared(ctx, reg, runID, opts.Root); err != nil {
+			return stats, err
 		}
 		// Route mount prefixes (FastAPI, Flask, Express) depend on imports and
 		// mounts that may have changed. The resolve above ran the mount
@@ -956,6 +1108,8 @@ type RefreshOptions struct {
 	// DiffOptions.
 	Rehash  bool
 	Parsers parse.Registry
+	// ParseCache is passed to Incremental; see IncrementalOptions.ParseCache.
+	ParseCache ParseCache
 	// Root is the repository root directory, passed to Incremental.
 	Root string
 	// Now is the wall clock, injectable for tests. It must be the clock file
@@ -1000,6 +1154,17 @@ type RefreshOptions struct {
 	Engine Engine
 	// GoTypesScope is passed to Incremental; see IncrementalOptions.GoTypesScope.
 	GoTypesScope string
+	// GoVariants is passed to Incremental; see IncrementalOptions.GoVariants.
+	GoVariants GoVariants
+	// GoTypes is passed to Incremental; see IncrementalOptions.GoTypes.
+	GoTypes *gotypes.Session
+	// Atomic publishes a small pass whole, as one write transaction; see
+	// AtomicPass. The zero value keeps every pass as Batch and Budget say.
+	Atomic AtomicPass
+	// Switch, when it names two commits, makes the pass a branch switch:
+	// the changes come from git, are written in one write pass and are
+	// resolved once. See Switch.
+	Switch Switch
 }
 
 // Refresh brings a committed run up to date with the working tree, in place,
@@ -1053,22 +1218,48 @@ func Refresh(
 		restamped = true
 	}
 
-	changes, err := DiffWith(ctx, reg, runID, walker, opts.RunningAs, DiffOptions{Rehash: opts.Rehash})
-	if err != nil {
-		return IncrementalStats{}, fmt.Errorf("diff working tree: %w", err)
+	// The verification anchor the pass leaves on the run; see Switch for
+	// why a switch keeps the old one.
+	anchor := started
+	var changes []FileChange
+	files := 0
+	switched := false
+	if !restamped && !opts.Rehash {
+		if changes, files, switched, err = switchChanges(ctx, reg, runID, walker, opts.Switch); err != nil {
+			return IncrementalStats{}, err
+		}
 	}
-	if n := opts.bulkThreshold(len(changes)); n > 0 {
+	if switched {
+		anchor = run.StartedUnix
+	} else {
+		if changes, err = DiffWith(ctx, reg, runID, walker, opts.RunningAs, DiffOptions{Rehash: opts.Rehash}); err != nil {
+			return IncrementalStats{}, fmt.Errorf("diff working tree: %w", err)
+		}
+		files = len(changes)
+	}
+	if n := opts.bulkThreshold(files); n > 0 {
 		if work := countWork(changes); work >= n {
-			return IncrementalStats{}, &ErrBulkChange{Changed: work, Files: len(changes), Threshold: n}
+			// A switch back to content the parse cache holds is cheaper in
+			// place up to a larger share of the run; see switchBulkShare.
+			cachedSwitch := switched && work < opts.switchThreshold(files) &&
+				sampleCached(walker, opts.Parsers, opts.ParseCache, changes)
+			if !cachedSwitch {
+				return IncrementalStats{}, &ErrBulkChange{Changed: work, Files: files, Threshold: n}
+			}
 		}
 	}
 	incOpts := IncrementalOptions{
-		Parsers: opts.Parsers, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
-		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope,
-		ShouldYield: opts.ShouldYield,
+		Parsers: opts.Parsers, ParseCache: opts.ParseCache, Resolve: true, Root: opts.Root, Vectors: opts.Vectors, Workers: opts.Workers,
+		ResolveCap: opts.ResolveCap, BacklogDir: opts.BacklogDir, Engine: opts.Engine, GoTypesScope: opts.GoTypesScope, GoVariants: opts.GoVariants,
+		GoTypes: opts.GoTypes, ShouldYield: opts.ShouldYield,
 	}
 	began := time.Now()
-	stats, err := incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget)
+	var stats IncrementalStats
+	if switched {
+		stats, err = incrementalSwitch(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget, opts.Atomic)
+	} else {
+		stats, err = incrementalInSlices(ctx, reg, runID, walker, changes, incOpts, opts.Batch, opts.Budget, opts.Atomic)
+	}
 	stats.DefinitionsBackfilled = int64(backfilled)
 	if err != nil {
 		return stats, err
@@ -1130,6 +1321,9 @@ func Refresh(
 		if err := reg.RefreshRunStats(ctx, runID); err != nil {
 			return stats, err
 		}
+		// Agent notes about symbols the pass changed or removed are never
+		// shown again; delete them. A failure leaves them unshown, not wrong.
+		_, _ = reg.PruneAgentNotes(ctx, runID)
 	}
 	// The pass succeeded, so this run's contents are now this build's work.
 	// Skipping this would turn the build-crossing rule into a permanent
@@ -1137,7 +1331,7 @@ func Refresh(
 	if err := reg.StampProducer(ctx, runID, opts.RunningAs); err != nil {
 		return stats, err
 	}
-	if err := reg.MarkUpdated(ctx, runID, started); err != nil {
+	if err := reg.MarkUpdated(ctx, runID, anchor); err != nil {
 		return stats, err
 	}
 	return stats, nil
@@ -1230,6 +1424,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	// check an edit to a multi-gigabyte file would be read into memory whole
 	// in order to be told it is too large.
 	limit := walker.MaxFileSize()
+	readLimit := walker.ScanLimit()
 	tooLarge := func(size int64) FileFacts {
 		// Identified by name alone, as the full walk identifies a file it did
 		// not read: that includes how it was identified.
@@ -1249,18 +1444,21 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		if f, ok := contentSkipped(walker, relPath, info, head); ok {
 			return f, nil
 		}
-		return tooLarge(info.Size()), nil
+		// Text over the limit is still read, up to the scan bound.
+		if info.Size() > readLimit {
+			return tooLarge(info.Size()), nil
+		}
 	}
 
 	// Read inside the root, not by the joined name: a directory above the file
 	// can have become a link out of the root since the Lstat, and the open is
 	// non-blocking and judges the handle it got, so a FIFO swapped in after the
 	// Lstat cannot hang the pass either.
-	src, _, err := security.ReadFileContained(walker.Root(), relPath, security.WithMaxBytes(limit))
+	src, _, err := security.ReadFileContained(walker.Root(), relPath, security.WithMaxBytes(readLimit))
 	switch {
 	case errors.Is(err, security.ErrTooLarge):
-		// Grown past the limit since the Lstat; at most limit+1 bytes were read.
-		return tooLarge(limit + 1), nil
+		// Grown past the bound since the Lstat; at most readLimit+1 bytes were read.
+		return tooLarge(readLimit + 1), nil
 	case errors.Is(err, security.ErrOutsideRoot):
 		return unopened(walker, relPath, fs.SkipSymlinkEscape, info.ModTime().Unix()), nil
 	case errors.Is(err, security.ErrNotRegular):
@@ -1283,12 +1481,16 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		return facts, nil
 	}
 
+	hash, rawLen := fs.HashBytes(src), int64(len(src))
+	src, offsets := decodeText(src)
+	gen, ven := walker.LinguistClass(relPath)
 	facts := FileFacts{
+		Marked: gen || ven,
 		File: model.File{
 			Path:        relPath,
 			SizeBytes:   info.Size(),
 			ModTimeUnix: info.ModTime().Unix(),
-			ContentHash: fs.HashBytes(src),
+			ContentHash: hash,
 			ParseStatus: string(parse.StatusOK),
 		},
 		Content: src,
@@ -1299,6 +1501,13 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	// index gave it.
 	det := walker.Detect(relPath, src)
 	facts.File.DetectedBy = string(det.Method)
+	if rawLen > limit {
+		// Over the size limit, as the full walk's Oversized files are.
+		facts.File.Language = det.Language
+		markOversized(&facts, src, limit)
+		offsets.Remap(&parse.Result{Symbols: facts.Symbols})
+		return facts, nil
+	}
 	p := parsers.ForLanguage(det.Language)
 	if p == nil {
 		facts.File.ParseStatus = string(parse.StatusSkipped)
@@ -1357,7 +1566,26 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	if infra.Candidate(relPath) {
 		facts.Infra, facts.HasInfra = infra.Parse(relPath, src)
 	}
+	offsets.Remap(res)
+	offsets.Remap(&parse.Result{Symbols: facts.Analysis.Symbols}) // as the full path does
+	applyCapture(walker, &facts)
 	return facts, nil
+}
+
+// producedNothing reports a parse that was tried, did not finish cleanly and
+// left no symbols: it proves nothing about what the file declares. A clean
+// parse with no symbols is proof (the file was emptied), and a file with no
+// grammar is judged by its content, so neither counts.
+func producedNothing(f FileFacts) bool {
+	switch parse.Status(f.File.ParseStatus) {
+	case parse.StatusFailed, parse.StatusPartial:
+	default:
+		return false
+	}
+	a := f.Analysis
+	return len(f.Symbols) == 0 && len(a.Symbols) == 0 && len(a.Exposures) == 0 &&
+		len(a.Accesses) == 0 && len(a.ConfigReads) == 0 && len(a.EventBindings) == 0 &&
+		len(a.DocMentions) == 0 && len(a.Columns) == 0 && len(f.Calls) == 0 && !f.HasInfra
 }
 
 // fileRowWriter is what writeIncrementalAnalysis and writeIncrementalReferences
@@ -1571,6 +1799,7 @@ func writeIncrementalReferences(
 			ValueCol:     ref.Value.Col,
 			Reassigns:    ref.Reassigns,
 			Block:        ref.Block,
+			TypeArgs:     ref.TypeArgs,
 		})
 	}
 	// The full path writes a doc file's backticked mentions as "documents"
@@ -1590,15 +1819,18 @@ func writeIncrementalReferences(
 // false when the walk would read it, or would call it only too large.
 func contentSkipped(walker *fs.Walker, relPath string, info iofs.FileInfo, head []byte) (FileFacts, bool) {
 	reason := walker.ContentSkip(relPath, info.Size(), head)
-	if reason != fs.SkipBinary && reason != fs.SkipDataDump {
+	if reason != fs.SkipBinary && reason != fs.SkipDataDump && reason != fs.SkipLFSPointer {
 		return FileFacts{}, false
 	}
 	// The manifest problem names the walk's reason, as Runner.processFile's
 	// does; the stored parse error is the full path's wording.
 	facts := unopened(walker, relPath, reason, info.ModTime().Unix())
 	facts.File.SizeBytes = info.Size()
-	if reason == fs.SkipDataDump {
+	switch reason {
+	case fs.SkipDataDump:
 		facts.File.ParseError = dataDumpError()
+	case fs.SkipLFSPointer:
+		facts.File.ParseError = lfsPointerError()
 	}
 	return facts, true
 }

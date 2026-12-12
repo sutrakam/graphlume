@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -119,7 +120,7 @@ func (r *Registry) EnsureFileCallers(ctx context.Context, runID int64) (int, err
 		for _, id := range need[:n] {
 			args = append(args, id)
 		}
-		res, err := r.db.Writer().ExecContext(ctx, insertFileCallerSQL+`
+		res, err := r.db.ExecWrite(ctx, insertFileCallerSQL+`
 			SELECT f.index_run_id, f.id, 'file', '(top level of ' || f.path || ')', f.path || ':(top level of ' || f.path || ')',
 			       1, 0, 1, 0, '', '', 0, 'high', 'source_code'
 			  FROM files f WHERE f.index_run_id = ? AND f.id IN (?`+strings.Repeat(",?", n-1)+`)
@@ -137,7 +138,7 @@ func (r *Registry) EnsureFileCallers(ctx context.Context, runID int64) (int, err
 // FileCaller returns the synthetic caller of one file, creating it when the
 // file has none.
 func (r *Registry) FileCaller(ctx context.Context, runID, fileID int64, path string) (int64, error) {
-	if _, err := r.db.Writer().ExecContext(ctx, insertFileCallerSQL+`
+	if _, err := r.db.ExecWrite(ctx, insertFileCallerSQL+`
 		VALUES (?, ?, 'file', ?, ?, 1, 0, 1, 0, '', '', 0, 'high', 'source_code')`,
 		runID, fileID, FileCallerName(path), FileCallerFQN(path)); err != nil {
 		return 0, fmt.Errorf("registry: create file caller of %s: %w", path, err)
@@ -159,11 +160,11 @@ func (r *Registry) FileCaller(ctx context.Context, runID, fileID int64, path str
 // at, and returns how many went. A file can have code outside its definitions
 // whose references all stayed unbound; its caller would be an unused row.
 func (r *Registry) PruneFileCallers(ctx context.Context, runID int64) (int, error) {
-	res, err := r.db.Writer().ExecContext(ctx, `
+	res, err := r.db.ExecWrite(ctx, `
 		DELETE FROM symbols
 		 WHERE index_run_id = ? AND kind = 'file'
-		   AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.src_id = symbols.id)
-		   AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.dst_id = symbols.id)`, runID)
+		   AND NOT EXISTS (SELECT 1 FROM edges_v e WHERE e.src_id = symbols.id)
+		   AND NOT EXISTS (SELECT 1 FROM edges_v e WHERE e.dst_id = symbols.id)`, runID)
 	if err != nil {
 		return 0, fmt.Errorf("registry: prune file callers: %w", err)
 	}
@@ -181,12 +182,12 @@ func (r *Registry) PruneFileCallersIn(ctx context.Context, runID int64, paths []
 	if err != nil {
 		return 0, err
 	}
-	res, err := r.db.Writer().ExecContext(ctx, `
+	res, err := r.db.ExecWrite(ctx, `
 		DELETE FROM symbols
 		 WHERE index_run_id = ?1 AND kind = 'file'
 		   AND file_id IN (SELECT id FROM files WHERE index_run_id = ?1 AND path IN (SELECT value FROM json_each(?2)))
-		   AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.src_id = symbols.id)
-		   AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.dst_id = symbols.id)`, runID, string(scope))
+		   AND NOT EXISTS (SELECT 1 FROM edges_v e WHERE e.src_id = symbols.id)
+		   AND NOT EXISTS (SELECT 1 FROM edges_v e WHERE e.dst_id = symbols.id)`, runID, string(scope))
 	if err != nil {
 		return 0, fmt.Errorf("registry: prune file callers in: %w", err)
 	}
@@ -229,14 +230,14 @@ type TopLevelEdge struct {
 // where one that draws a node per definition cannot. Ordered like Edges.
 func (r *Registry) TopLevelEdges(ctx context.Context, runID int64) ([]TopLevelEdge, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT e.id, e.src_id, e.dst_id, e.kind, e.confidence,
-		       e.evidence_file, e.evidence_line, e.evidence_col, e.source, COALESCE(e.detail,''), f.path
+		SELECT e.id, e.src_id, e.dst_id, `+store.EdgeKindName("e")+`, e.confidence,
+		       `+store.EdgeEvidenceFile("e")+`, e.evidence_line, e.evidence_col, `+store.EdgeSourceName("e")+`, COALESCE(e.detail,''), f.path
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		  CROSS JOIN edges e INDEXED BY idx_edges_src
 		          ON e.index_run_id = s.index_run_id AND e.src_id = s.id
 		 WHERE s.index_run_id = ? AND s.kind = 'file'
-		 ORDER BY e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line`, runID)
+		 ORDER BY e.src_id, e.dst_id, 4, 6, e.evidence_line`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: top-level edges: %w", err)
 	}
@@ -302,7 +303,7 @@ func (r *Registry) TopLevelCalls(ctx context.Context, runID int64) (TopLevel, er
 		       COALESCE(s.signature,''), COALESCE(s.doc,''), s.exported, s.confidence, s.source
 		  FROM symbols s JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind = 'file'
-		   AND EXISTS (SELECT 1 FROM edges e WHERE e.index_run_id = s.index_run_id AND e.src_id = s.id)
+		   AND EXISTS (SELECT 1 FROM edges_v e WHERE e.index_run_id = s.index_run_id AND e.src_id = s.id)
 		 ORDER BY f.path, s.id`, runID)
 	if err != nil {
 		return out, fmt.Errorf("registry: list top-level callers: %w", err)
@@ -330,8 +331,8 @@ func (r *Registry) TopLevelCalls(ctx context.Context, runID int64) (TopLevel, er
 	erows, err := r.db.QueryContext(ctx, `
 		SELECT id, src_id, dst_id, kind, confidence,
 		       evidence_file, evidence_line, evidence_col, source, COALESCE(detail,'')
-		  FROM edges WHERE index_run_id = ?
-		   AND EXISTS (SELECT 1 FROM symbols fc WHERE fc.id = edges.src_id AND fc.kind = 'file')
+		  FROM edges_v WHERE index_run_id = ?
+		   AND EXISTS (SELECT 1 FROM symbols fc WHERE fc.id = edges_v.src_id AND fc.kind = 'file')
 		 ORDER BY src_id, dst_id, kind, evidence_file, evidence_line`, runID)
 	if err != nil {
 		return out, fmt.Errorf("registry: list top-level edges: %w", err)

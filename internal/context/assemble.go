@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/security"
+	"github.com/satyendrakumarsingh/graphlume/internal/slice"
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
 
@@ -123,6 +124,7 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	// deep in a long file that file-level text ranks out of reach.
 	defEvidence := definitionEvidence(cat, intent, searchDefinitions(ctx, reg, intent, tuning.Thresholds))
 	seeds = addLexicalSeeds(cat, intent, seeds, lexical, defEvidence, tuning.Thresholds)
+	seeds = withExplicitSeeds(cat, seeds, req.Seeds)
 
 	// The caller's expand terms: one more lexical signal, below the task's
 	// own words. Fail open, as for semantic search: a search that cannot
@@ -190,6 +192,7 @@ func assemble(ctx context.Context, cache *catalogueCache, reg Registry, g Graph,
 	pack.Interpretation = interpret(intent, seedNames(cat, seeds), len(reached))
 
 	b := newBuilder(cat, intent, tuning, budget, reg, runID)
+	b.observed = req.Observed
 	b.fromSeeds(seeds)
 	b.fromGraph(reached)
 	b.fromLexical(lexical)
@@ -249,6 +252,9 @@ type builder struct {
 	// chose. Being a root of the walk is not graph evidence for them; see
 	// fromGraph.
 	discoveryRoots map[int64]bool
+
+	// observed is Request.Observed.
+	observed map[int64]float64
 }
 
 // expansionRoots are the seeds the graph walk starts from: every seed except
@@ -740,6 +746,9 @@ func (b *builder) finishSignals(seeds []seed) {
 			}
 			c.centrality = cent
 		}
+		if id > 0 {
+			c.hot = b.observed[id]
+		}
 		if span > 0 && id > 0 {
 			if f, ok := b.cat.files[b.cat.symbols[id].FileID]; ok {
 				c.recency = float64(f.ModTimeUnix-b.cat.minMod) / float64(span)
@@ -965,6 +974,12 @@ func (b *builder) fit(ctx context.Context, ranked []*candidate, excluded *[]Excl
 			it.DiscoveryMode = DiscoveryModeAgentExpansion
 			it.Confidence = ""
 		}
+		if c.via == admitLexical && lexiconOnly(b.intent, c.lexTerms) {
+			// Found only through words the lexicon supplied: a discovery
+			// mode, never a confidence.
+			it.DiscoveryMode = DiscoveryModeDomainLexicon
+			it.Confidence = ""
+		}
 		items = append(items, it)
 	}
 
@@ -1108,7 +1123,12 @@ func (b *builder) addExcerpts(ctx context.Context, items []Item, chosen []*candi
 		if lines <= 0 {
 			continue
 		}
-		excerpt := clipToChars(sliceLines(text, start, lines), c.bodyChars)
+		// A body over its grant is condensed (control flow kept, plain runs
+		// marked with their line range) before any clipping, so the tail of
+		// the unit is not what gets lost.
+		window := sliceLines(text, start, lines)
+		window = condenseBody(window, max(start, 1), b.cat.files[fileID].Language, c.bodyChars)
+		excerpt := clipToChars(window, c.bodyChars)
 		if excerpt == "" {
 			continue
 		}
@@ -1425,6 +1445,11 @@ func (b *builder) addSignatures(ctx context.Context, items []Item, chosen []*can
 		if len(sig) > maxSignatureChars {
 			sig = sig[:maxSignatureChars-1] + "…"
 		}
+		if doc := b.cat.doc(ctx, c.unitID); doc != "" {
+			// The first paragraph of the symbol's own doc comment: what it is
+			// for, on one line, where the signature says only how to call it.
+			sig += "\n// " + doc
+		}
 		clean, _ := security.Redact(sig)
 		items[i].Excerpt = clean
 		c.sigOnly = true
@@ -1464,4 +1489,33 @@ func isAnnotationOrComment(t string) bool {
 		}
 	}
 	return false
+}
+
+// condenseBody is slice.Condense; a variable so the allocator's tests can
+// measure plain clipping, which condensing would otherwise hide.
+var condenseBody = slice.Condense
+
+// withExplicitSeeds puts the caller's own seeds ahead of the ones found from
+// the task. They carry the top name score, so the unit they sit in is shown
+// for them, and a seed the task also found is not listed twice.
+func withExplicitSeeds(cat *catalogue, found []seed, ids []int64) []seed {
+	if len(ids) == 0 {
+		return found
+	}
+	have := map[int64]bool{}
+	out := make([]seed, 0, len(ids)+len(found))
+	for _, id := range ids {
+		sym, ok := cat.symbols[id]
+		if !ok || have[id] {
+			continue
+		}
+		have[id] = true
+		out = append(out, seed{symbolID: id, score: 1, matched: []string{sym.Name}})
+	}
+	for _, s := range found {
+		if !have[s.symbolID] {
+			out = append(out, s)
+		}
+	}
+	return out
 }

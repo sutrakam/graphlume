@@ -12,8 +12,11 @@ package testhome
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/governor"
 )
 
 // Vars are cleared before HOME and USERPROFILE are set to the temporary home:
@@ -37,6 +40,11 @@ func Run(m *testing.M) int {
 	}
 	_ = os.Setenv("HOME", home)
 	_ = os.Setenv("USERPROFILE", home)
+	// The machine-wide memory budget is kept under the throwaway home too,
+	// even if something read the default before HOME moved: a type-check or
+	// parse in a test never reserves in the developer's ~/.graphlume nor
+	// shares a budget with a running GraphLume.
+	governor.SetDefaultBudgetDir(filepath.Join(home, ".graphlume", "governor"))
 	return m.Run()
 }
 

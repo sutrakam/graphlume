@@ -113,8 +113,8 @@ go test -race -timeout 30m $pkgs
 # shard that would time out on a runner times out here first.
 for shard in 1 2 3; do
   current="internal/cli tests, shard $shard of 3 (race detector)"; step "$current"
-  tests=$(go test -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
-  go test -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
+  tests=$(go test -tags slow -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
+  go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
 done
 
 if [ "$QUICK" = 1 ]; then printf '\n\033[32mquick checks passed\033[0m\n'; exit 0; fi
@@ -173,7 +173,7 @@ fi
 
 # --- build ------------------------------------------------------------------
 current="wall-clock parser tests (without -race)"; step "$current"
-go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses' ./internal/parse/
+go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnAbsurdlyNestedFileIsRecordedAsPartialQuickly|TestRetriesDoNotDisturbConcurrentParses|TestStatedTypesLinear|TestStatedTypesAdversarialScope' ./internal/parse/
 
 current="cross-compile without CGO"; step "$current"
 for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
@@ -191,6 +191,7 @@ if [ -z "$cc" ] || ! command -v "$cc" >/dev/null 2>&1; then
   skip "$current" "no C compiler for cgo (go env CC is '${cc}')"
 else
   CGO_ENABLED=1 go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
+  CGO_ENABLED=1 go test -count=1 -tags cgo_parser -race -run 'TestGoPointer' ./internal/parse/
 fi
 
 # The model release binaries carry (-tags embedmodel): obtained once, checked

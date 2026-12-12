@@ -173,7 +173,7 @@ A single SQLite file (pure-Go `modernc.org/sqlite`, `internal/store/sqlite.go:15
 **files** (`:92-123`)
 - Columns: `index_run_id` FK CASCADE; `path`; `language`; `content_hash`; `size_bytes`; `mod_time_unix`; `parse_status` CHECK in {ok, partial, failed, skipped}; `parse_error`, whose leading token is a ParseReason (`pkg/model/parsestatus.go:34-51`); `detected_by`, which is excluded from the digest.
 - Constraint: UNIQUE(index_run_id, path).
-- Indexes: `idx_files_hash`, `idx_files_lang`.
+- Indexes: `idx_files_lang`.
 
 **symbols** (`:125-175`)
 - FKs: run CASCADE, `file_id` CASCADE.
@@ -223,11 +223,14 @@ A single SQLite file (pure-Go `modernc.org/sqlite`, `internal/store/sqlite.go:15
 - A cache with a `valid` flag. `unreferenced` = -1 means not computed. run_language_stats is WITHOUT ROWID with PK(run, language).
 
 **deferred_schema** (`:792-797`)
-- Columns: name PK, kind CHECK index/trigger, sql. These are bulk-load bookkeeping rows. A first index sets the secondary indexes and the `run_stats_*`/`file_rollup_*` triggers aside (`DeferBulkObjects`). A full index over a published run sets aside the triggers only (`DeferTriggers`). Putting a trigger back marks the published run's figures stale (`run_stats.valid=0` and a `file_id=0` rollup row), because a writer outside the index lock may have changed that run meanwhile.
+- Columns: name PK, kind CHECK index/trigger, sql. These are bulk-load bookkeeping rows. A first index sets the secondary indexes and the `run_stats_*`/`file_rollup_*`/`graph_change_*` triggers aside (`DeferBulkObjects`). A full index over a published run sets aside the triggers only (`DeferTriggers`). Putting a trigger back marks the published run's figures stale (`run_stats.valid=0`, a `file_id=0` rollup row and a `file_id=0` graph change row), because a writer outside the index lock may have changed that run meanwhile.
 
 **file_edges / file_symbols / file_rollup_dirty** (`:822-853`)
 - file_edges is WITHOUT ROWID with PK(run, src_file, dst_file, kind, confidence), `n>0`, and `src_file_id<>dst_file_id`. Both file FKs CASCADE.
 - file_rollup_dirty has **no FK** on purpose. `file_id=0` is a sentinel meaning "re-sum the whole run".
+
+**graph_change_log** (migration 0041)
+- WITHOUT ROWID, PK(run, seq, file_id), run FK CASCADE, no file FK. The `graph_change_*` triggers record, under the committed run's current `mutation_seq`, a file at an end of every edge written, deleted or re-pointed, and the file of every symbol deleted or moved. A long-lived reader's CSR snapshot (`internal/snapshot`, `graph.patchCSR`) built at sequence s is patched with the files of rows at seq >= s instead of reading every edge again. `file_id=0` means "load the run whole". `MarkMutated` prunes rows older than `registry.ChangeLogKeep` sequences.
 
 **compiler_coverage** (`:871-876`)
 - PK(run, file_id), CASCADE. A re-indexed file gets a new id and therefore loses its coverage row.
@@ -483,7 +486,7 @@ Analyze results use placeholder negative IDs (`analyze.go:462`). Their FQNs are 
 
 **Default excludes**: `.git`, `node_modules`, `vendor`, `target`, `build`, `dist`, `coverage`, `.graphlume`, `*.min.js`, `*.lock`, `**/testdata/**` (`config.go:700-704`).
 
-**Skip reasons** are stable schema tokens: `too_large`, `binary`, `symlink`, `symlink_escapes_root`, `irregular`, `unreadable`, `data_dump`, `control_char_in_path` (`walk.go`). Skipped files are still recorded (`pipeline.go:834-857`).
+**Skip reasons** are stable schema tokens: `too_large`, `binary`, `symlink`, `symlink_escapes_root`, `irregular`, `unreadable`, `data_dump`, `lfs_pointer`, `control_char_in_path` (`walk.go`). Skipped files are still recorded (`pipeline.go:834-857`).
 
 **Trust rule** (`trust.go:13-46`, `:96-120`). A file is left unread only if all of these hold:
 - it was previously recorded with a hash, or skipped as binary;
@@ -582,7 +585,7 @@ All are pure functions over `(path, src)`, run on the bytes already read. Attrib
 **db** is a SQL *recogniser*, not a parser (`db/sql.go:1-33`):
 - Access modes: READ, WRITE, READ_WRITE, DDL, UNKNOWN.
 - `.sql` files are split on top-level semicolons with quote and comment tracking (`statements.go:58-63`). Prose extensions are skipped (`:34-39`). Files over 4 MiB are not scanned (`statements.go:22`).
-- ORM support covers GORM, JPA and SQLAlchemy. Convention-derived table names get `Certain=false` (`db/orm.go:27-48`); `orm_prisma.go` also exists. ORM limits are 2 MiB and 400 Ki tokens (`db/lex.go:51,56`).
+- ORM support covers GORM, JPA, SQLAlchemy, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and Ent (one `orm_<name>.go` each). Convention-derived table names get `Certain=false` (`db/orm.go:27-48`); `orm_prisma.go` also exists. ORM limits are 2 MiB and 400 Ki tokens (`db/lex.go:51,56`).
 - `CREATE TABLE` declares the table symbol; other statements produce accesses (`analyze.go:243-272`). Column facts are produced too (`:263-270`). Module-level SQL constants credit the functions that use them (`:274-279`, `:596`).
 
 **config** (`config/config.go:1-30`):
@@ -783,7 +786,8 @@ The unit of reset is a whole file (`ResetFileResolutions`, `registry/reresolve.g
 | Layout tokens | Only when files were added or deleted (`oldPaths` set) | Stems and directory base names present on one side only (:583-627). These feed `filesNaming` (receivers) and `filesImporting` | :325-327 | A new directory named `api` or `models` |
 | Project markers / subtrees | An Added or Deleted base name is in `projectMarkers`, `*.csproj` or `*.sln`, and `dir != ""` | Every file under `dir/`, plus **every symbol name defined under it** added to `names` (and from there to filesNaming, returns and imports) | :321-323, :328-341, :199-209 | Adding a nested `package.json` re-resolves the subtree and every file that names anything defined in it, which can be close to the whole repository. A root-level marker is ignored (`dir != ""`) |
 | Classes re-resolved whole | Added or Deleted `go.mod`/`go.work` gives `go`; `__init__.py`/`.pyi` gives `python`; changed name `apply` gives `scala` | Every file of that language | :315-320, :342-351, :185 | Adding one `__init__.py` re-resolves every Python file |
-| Ancestry (rule 5) | After each round, `movedSupertypes(old, now)` over `HeuristicInheritance(paths)` is non-empty | `ancestryMembers`: the transitive supertypes of the moved supers (up to depth 32), then `NamesInFilesDefining` (every name in the files defining them, plus an FQN-substring scan over **all symbols**), then `filesNaming` | :383-460, :832-867; `registry/reresolve.go:~345-400` | Each round runs a full `Resolve`, including the run-wide passes |
+| Incremental group (rule 5) | An Added or Deleted file, or a Modified one whose `referenceableNames` is non-empty (a body-only edit never) | Every file in the same group (`infer.Specs.IncrementalGroup`): the Go, Java or Kotlin package directory; for C#, every file declaring one of the namespaces the file declared before or after (`infer.DeclaredNamespaces` over the stored text). The group's last segment is added to the import keys, so the group's importers are chosen too. Other languages group by file and add nothing | `groupSelection` | A large Go or Java package re-resolves whole on a signature change; a C# signature change reads the stored text of every C# file |
+| Ancestry (rule 6) | After each round, `movedSupertypes(old, now)` over `HeuristicInheritance(paths)` is non-empty | `ancestryMembers`: the transitive supertypes of the moved supers (up to depth 32), then `NamesInFilesDefining` (every name in the files defining them, plus an FQN-substring scan over **all symbols**), then `filesNaming` | :383-460, :832-867; `registry/reresolve.go:~345-400` | Each round runs a full `Resolve`, including the run-wide passes |
 | `maxAncestryRounds`=4 | Selection is still non-empty at round 4 | **Every file not yet resolved** | :86, :389-398 | The whole repository, and **(uncommitted)** this ignores `ResolveCap` |
 
 `Resolve` runs at least once even if nothing is selected, so its run-wide passes see added and deleted files (:232-235, loop condition :388). `SkipGoMounts = !goChanged` and `SkipRouteMounts = !routesTouched` (:375-381, :428).
@@ -1454,7 +1458,7 @@ Limits:
 | Observability | `internal/phasetrace/phasetrace.go`, `internal/observe/*`, `internal/autorun` |
 
 ### Root, `Global` and setup
-- **Persistent flags** (`root.go:195-202`): `--json`, `-v/--verbose`, `-q/--quiet`, `--project`, `--pprof cpu|heap|block|mutex`, `--pprof-out`, `--trace-file`. `--workspace` is per-command, added by `addWorkspaceFlag` (`index.go:144`, `watch.go:51`, `init.go:408`).
+- **Persistent flags** (`root.go:195-202`): `--json`, `-v/--verbose`, `-q/--quiet`, `--project`, `--pprof cpu|heap|heap-peak|block|mutex`, `--pprof-out`, `--trace-file`. `--workspace` is per-command, added by `addWorkspaceFlag` (`index.go:144`, `watch.go:51`, `init.go:408`).
 - **PersistentPreRunE** (`root.go:179-192`) runs in this order: set the download ledger, `phasetrace.Enable` when `--trace-file` is given, `startPprof`, then `g.setup`.
 - **`setup()`** (`root.go:316-398`):
   1. `checkLimitFlags`.
@@ -1614,7 +1618,7 @@ Limits:
 - Anything beyond goes to a `drain` goroutine that owns the lock and works in 100-file steps with no time budget (`:285-294,324-376`).
 
 **enrich**
-- `spawnEnricher` re-executes the binary as `enrich --detached --project <root>` (plus `--allow-repo-build`), with `Setsid`, lowered priority (nice 10), and output to `.graphlume/logs/enrich.log`, which is reset past 4 MiB and refuses symlinks (`enrich.go:389-455`, `enrich_unix.go:14-17`).
+- `spawnEnricher` re-executes the binary as `enrich --detached --project <root>` (plus `--allow-repo-build`), with `Setsid`, lowered priority (`governor.LowerPriority`: nice 10, plus the background band on macOS and the idle I/O class on Linux; the same call lowers `auto-index` and `watch`, never `serve`, and `watch` also takes a soft memory limit the size of the admitted budget, `internal/cli/background.go`), and output to `.graphlume/logs/enrich.log`, which is reset past 4 MiB and refuses symlinks (`enrich.go:389-455`, `enrich_unix.go`).
 - Runs indexers with no index lock. It takes the lock only for import (`BeforeImport`) and figure refresh.
 - Writes a 5 s heartbeat to its state file. Re-runs projects whose files changed or when the `rerun` marker is set, up to 3 passes with a 5 s settle between them (`:194-210,231-348`).
 - `enrich status|wait|stop` subcommands (`enrich_status.go:71,149,186`).
@@ -1640,7 +1644,7 @@ Limits:
 | `accuracy.mode` (user) | fast, auto or exact | `auto` |
 | `accuracy.enrichment` (user) | background or foreground resolve | background (`enrich.go:62`) |
 | `accuracy.indexers.provision` (user) | never, prompt or auto | `prompt` |
-| `.runner`, `.containers`, `.repo_builds`, `.languages`, `.timeout`, `.max_parallel`, `.node_heap_mb`, `.mount_local_artifacts`, `.declined` (user) | What may execute | native, 10 min, `clamp(NumCPU/2, 2, 4)` (`:716-745`) |
+| `.runner`, `.containers`, `.repo_builds`, `.languages`, `.timeout`, `.max_parallel`, `.node_heap_mb`, `.container_memory`, `.container_cpus`, `.mount_local_artifacts`, `.declined` (user) | What may execute | native, 10 min, `clamp(NumCPU/2, 2, 4)` (`:716-745`) |
 | `semantic` consent, `serve.stateless`, `audit.max_mb`/`max_backups`/`retention_days`, `prompt_grounding.*`, `allow_edits`, `estate`, `workspaces[].repo`, `deps` (user) | — | audit 100 MB |
 
 **Environment variables:**
@@ -1663,7 +1667,7 @@ User config writes (declined, consent, container languages, repo builds) go thro
 
 ### Observability
 - **`--trace-file`:** `phasetrace.Enable(cmd.CommandPath())` in pre-run. Written in the `executeRoot` defer whether the command succeeded or failed (`root.go:183-185,537-543`). The lock wait is a phase (`indexlock.go:52`) and resolve phases are traced (`resolve.go:245,324`). The disabled path is one atomic load (`phasetrace.go:5-10`).
-- **`--pprof`:** cpu, heap, block or mutex profiles go to `graphlume-<kind>.pprof` and are flushed on exit (`pprof.go:26-70`, `root.go:544-548`).
+- **`--pprof`:** cpu, heap, heap-peak, block or mutex profiles go to `graphlume-<kind>.pprof` and are flushed on exit; heap-peak samples the live heap (`/gc/heap/live:bytes`) every 20 ms and keeps the heap profile of its largest value (`pprof.go:26-70`, `root.go:544-548`).
 - **`observe`:** an slog logger at warn level, debug under `-v`, JSON under `--json`; the human handler is used on a terminal (`root.go:322-335`). The OTLP/stdout telemetry is off by design (`observe/telemetry.go` header). **`observe.Init` has no caller outside tests anywhere in the repo**, so metrics and spans are never exported from the CLI.
 - **State files:** `reindex.status`, `enrich/state`, `logs/auto-index.log` (5 MiB, one backup), `logs/enrich.log` (4 MiB), procreg entries under the user config `run/` directory (`procreg.go:42-47`).
 
@@ -1765,7 +1769,7 @@ Code: capability/impact/impact.go.
 1. Split `opts.Kinds` into caller kinds and subtype kinds (IMPLEMENTS/EXTENDS) (790). Defaults are depth 3, 2000 nodes, 200 evidence-bearing direct callers, floor medium (133-162).
 2. Run one incoming `graph.Traverse` over the caller kinds. Depth 1 goes to Direct and depth ≥2 to Indirect, in cost-first order with no re-sort (614-678). A node ID with no symbol row is kept as `symbol#N` rather than dropped (650-657).
 3. `expandDispatch` (854) lists implementers in a separate `Dispatch` list. It never puts them in Direct, and it merges its truncation into the report's.
-4. `collectUnknowns` (1127) emits these kinds (355-404): dynamic_dispatch, unexpanded_frontier, unresolved_references, below_confidence_floor, unbound name, name elsewhere, stale_index, unindexed_changes, path_space.
+4. `collectUnknowns` (1127) emits these kinds (355-404): dynamic_dispatch, unexpanded_frontier, unresolved_references, below_confidence_floor, unbound name, name elsewhere, stale_index, unindexed_changes, vendored_changes, path_space.
 5. `countHiddenByFloor` (1229) re-walks without the floor to count what the floor hid. This roughly doubles cost (documented at 81-92).
 6. Risk score (risk.go:102-121), in points:
    - exported: 25

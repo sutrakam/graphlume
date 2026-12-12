@@ -12,6 +12,7 @@ import (
 // that cannot be written fails the run, so a script that asked for the file
 // does not go on as if it had one.
 func TestTraceAndProfileWriteFailureExitsNonZero(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	missing := filepath.Join(t.TempDir(), "no-such-dir", "out")
 	for name, args := range map[string][]string{
@@ -36,7 +37,7 @@ func TestTraceAndProfileWriteFailureExitsNonZero(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{"--project", root, "--quiet", "--trace-file", missing, "verify", "--no-such-flag"})
-	if code := executeRoot(context.Background(), cmd, &out, &out); code != 1 {
-		t.Errorf("command error with a failed trace write: exit %d, want 1\n%s", code, out.String())
+	if code := executeRoot(context.Background(), cmd, &out, &out); code != 2 {
+		t.Errorf("command error with a failed trace write: exit %d, want 2 (usage)\n%s", code, out.String())
 	}
 }

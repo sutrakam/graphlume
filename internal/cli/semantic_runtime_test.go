@@ -87,6 +87,7 @@ func TestSemanticOffWithABadCapSaysSoOnce(t *testing.T) {
 }
 
 func TestSemanticOffWithoutConsentIsSilent(t *testing.T) {
+	parallelTest(t)
 	w := &warnings{}
 	rt := newSemanticRuntime(config.SemanticConsent{}, t.TempDir(), w.add)
 	if m, _ := rt.Model(); m != nil {
@@ -335,5 +336,52 @@ func TestContextPacksSeedFromSemanticOnlyWhenExperimental(t *testing.T) {
 	g.cfg.Semantic.ExperimentalContext = true
 	if g.packSemantic(reg, false) == nil {
 		t.Error("semantic.experimental_context did not turn the pack's semantic seeds on")
+	}
+}
+
+// TestServeHandshakeDoesNotLoadModel: building the server's searcher does
+// not read or decode the model; the first semantic query does.
+func TestServeHandshakeDoesNotLoadModel(t *testing.T) {
+	data, pin := tinyAsset(t)
+	rt, _ := tinyRuntime(t, data, pin)
+	db, err := store.Open(stdctx.Background(), store.Options{Path: filepath.Join(t.TempDir(), "index.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	s := rt.searcher(registry.New(db))
+	if s == nil {
+		t.Fatal("no searcher with semantic search consented")
+	}
+	if rt.model != nil {
+		t.Fatal("the model was loaded before any query")
+	}
+	_, _ = s.SemanticSearch(stdctx.Background(), 1, "card", 5)
+	if rt.model == nil {
+		t.Fatal("the first query did not load the model")
+	}
+}
+
+// TestSearcherOffWhenModelCannotLoad: with consent on but the model file
+// missing, or not the pinned size, there is no searcher, so the search tool
+// stays lexical by default and packs carry no semantic note, as when
+// semantic search is off; the model is still not decoded at the handshake.
+func TestSearcherOffWhenModelCannotLoad(t *testing.T) {
+	data, pin := tinyAsset(t)
+	reg := registry.New(nil)
+	missing, _ := tinyRuntime(t, nil, pin)
+	if s := missing.searcher(reg); s != nil {
+		t.Fatal("a searcher with the model file missing")
+	}
+	short, _ := tinyRuntime(t, data[:len(data)-1], pin)
+	if s := short.searcher(reg); s != nil {
+		t.Fatal("a searcher with a model file that is not the pinned size")
+	}
+	ok, _ := tinyRuntime(t, data, pin)
+	if ok.searcher(reg) == nil {
+		t.Fatal("no searcher with the pinned model cached")
+	}
+	if ok.model != nil {
+		t.Fatal("checking the model decoded it")
 	}
 }

@@ -121,6 +121,10 @@ func mutateSymbolFor(t *testing.T, s *model.Symbol, sigField string) {
 		s.Conditional = !s.Conditional
 	case "RefImpl":
 		s.RefImpl = !s.RefImpl
+	case "Fixture":
+		s.Fixture = !s.Fixture
+	case "SigHash":
+		s.SigHash++
 	default:
 		t.Fatalf("SymbolSignature.%s is new: add it to mutateSymbolFor", sigField)
 	}

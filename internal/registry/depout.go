@@ -214,7 +214,7 @@ func depEdgesFrom(ctx context.Context, q rowsQuerier, runID int64, files []int64
 		       ss.kind = 'file', ss.file_id, ss.start_line, ds.file_id
 		  FROM json_each(?2) t
 		  CROSS JOIN symbols ss ON ss.file_id = t.value
-		  CROSS JOIN edges e ON e.index_run_id = ?1 AND e.src_id = ss.id
+		  CROSS JOIN edges_v e ON e.index_run_id = ?1 AND e.src_id = ss.id
 		  CROSS JOIN symbols ds ON ds.id = e.dst_id
 		 WHERE e.kind IN (`+depKindsSQL+`)`, runID, jsonIDs(files))
 	if err != nil {

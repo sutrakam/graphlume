@@ -148,6 +148,7 @@ func (r *scriptedRunner) Run(_ context.Context, dir string, argv []string, out i
 // modules printed "$ go mod download" 1,213 times, never saying which module,
 // and the first module that failed stopped all the others.
 func TestSetupInManyDirectoriesPrintsOneProgressLineEach(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	var dirs []string
 	for _, d := range []string{"a", "b", "c"} {
@@ -283,6 +284,7 @@ func TestServeFindsTheIndexAboveItsWorkingFolder(t *testing.T) {
 // TestCompilerSummaryIsOneBlockPerIndexer: a monorepo of six TypeScript apps
 // printed "1 files covered, 0 calls proven, ..." six times.
 func TestCompilerSummaryIsOneBlockPerIndexer(t *testing.T) {
+	parallelTest(t)
 	var o pipeline.CompilerIndexOutcome
 	for _, d := range []string{"web0", "web1", "web2"} {
 		s := pipeline.CompilerIndexStep{Indexer: "scip-typescript", Version: "0.3.14", Language: "typescript", Dir: d}
@@ -306,6 +308,7 @@ func TestCompilerSummaryIsOneBlockPerIndexer(t *testing.T) {
 // TestInitAllRepairsADamagedIndex: a damaged index had no repair path short of
 // deleting it by hand. init --all moves it aside, keeps it, and rebuilds.
 func TestInitAllRepairsADamagedIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -334,6 +337,7 @@ func TestInitAllRepairsADamagedIndex(t *testing.T) {
 // "2 of 2 directories could not be prepared" was printed and then the caller's
 // "Failed: ..." said the same thing again.
 func TestSetupFailureInEveryDirectoryIsReportedOnce(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	dirs := []string{filepath.Join(root, "a"), filepath.Join(root, "b")}
 	run := &scriptedRunner{fail: map[string]bool{"a": true, "b": true}}
@@ -400,6 +404,7 @@ func TestAnOfferThatNamedAGoDownloadMakesIt(t *testing.T) {
 // TestGuidanceIsReportedOnce: init printed each file it changed and then the
 // same thing again as a summary; a fifth `init --all` said it a fifth time.
 func TestGuidanceIsReportedOnce(t *testing.T) {
+	parallelTest(t)
 	for lines, want := range map[string]string{
 		"created AGENTS.md with guidance\nappended guidance to CLAUDE.md\n":              "Agent guidance: created AGENTS.md; added to CLAUDE.md",
 		"guidance already present in AGENTS.md\nguidance already present in CLAUDE.md\n": "Agent guidance already in AGENTS.md, CLAUDE.md",
@@ -415,6 +420,7 @@ func TestGuidanceIsReportedOnce(t *testing.T) {
 // TestAndroidJavaIsNotSuggestedAnInstall: the closing "Suggested" line told a
 // repository whose Java is all Android to switch runners, which cannot help.
 func TestAndroidJavaIsNotSuggestedAnInstall(t *testing.T) {
+	parallelTest(t)
 	sugg := []indexer.Suggestion{{Language: "java"}, {Language: "csharp"}}
 	android := "Android Gradle project detected; scip-java does not index Android builds"
 	got := withoutUnindexable(append([]indexer.Suggestion(nil), sugg...), []pipeline.CompilerIndexStep{
@@ -484,6 +490,7 @@ func TestAYesToAJavaBuildIsRememberedAndInstalls(t *testing.T) {
 // to rebuild an index whenever a server started outside the project said
 // there was none.
 func TestOldGuidanceBlockIsReplaced(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	old := agentGuidanceOpen + "\n## GraphLume\n- \"No index has been built\" ... Run `graphlume index`.\n" + agentGuidanceClose + "\n"
 	user := "# Team notes\n\nKeep this line.\n\n"
@@ -522,6 +529,7 @@ func TestOldGuidanceBlockIsReplaced(t *testing.T) {
 // TestABlockWithNoEndMarkerIsLeftAlone: a hand-edited block that lost its end
 // marker is not guessed at.
 func TestABlockWithNoEndMarkerIsLeftAlone(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	body := "notes\n" + agentGuidanceOpen + "\nedited by hand, end marker deleted\n"
 	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte(body), 0o600); err != nil {
@@ -543,6 +551,7 @@ func TestABlockWithNoEndMarkerIsLeftAlone(t *testing.T) {
 // (pid 4242)" did not say whether it was a twenty-minute rebuild or a stray
 // hook, so people and agents started a second one.
 func TestTheLockHolderIsNamedWithItsCommandAndAge(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	lock := filepath.Join(dir, "reindex.lock")
 	started := time.Now().Add(-90 * time.Second).Unix()

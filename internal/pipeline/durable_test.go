@@ -17,3 +17,23 @@ func TestDurableFilesTakeTheCoarsePath(t *testing.T) {
 		t.Errorf("cutoffs %d durable %d, want 1 (a.go) and 2", st.SummaryCutoffs, st.DurableFiles)
 	}
 }
+
+// TestGitattributesMarkedFilesTakeTheCoarsePath checks that a file the root
+// .gitattributes marks linguist-generated or linguist-vendored is durable
+// although its path and header look hand-written.
+func TestGitattributesMarkedFilesTakeTheCoarsePath(t *testing.T) {
+	h := newHarness(t, map[string]string{
+		".gitattributes":      "internal/stubs/*.go linguist-generated\nlib/ext/*.go linguist-vendored\n",
+		"internal/stubs/s.go": "package stubs\n\nfunc S() {}\n",
+		"lib/ext/e.go":        "package ext\n\nfunc E() {}\n",
+		"a.go":                "package p\n\nfunc A() {}\n",
+	})
+	h.resolveAll()
+	h.write("internal/stubs/s.go", "package stubs\n\nfunc S() { _ = 1 }\n")
+	h.write("lib/ext/e.go", "package ext\n\nfunc E() { _ = 1 }\n")
+	h.write("a.go", "package p\n\nfunc A() { _ = 1 }\n")
+	st := h.syncWith(EngineV2)
+	if st.DurableFiles != 2 {
+		t.Errorf("durable %d, want 2 (the marked files)", st.DurableFiles)
+	}
+}

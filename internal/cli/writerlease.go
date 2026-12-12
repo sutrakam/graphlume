@@ -12,6 +12,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/lease"
 	devmcp "github.com/satyendrakumarsingh/graphlume/internal/mcp"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -139,24 +140,37 @@ func (r *editRefresher) leaderPass(ctx stdctx.Context) bool {
 	}
 	meta := filepath.Dir(r.lockPath)
 	began := time.Now()
-	stats, err := pipeline.Refresh(ctx, r.reg, run.ID, r.walker, pipeline.RefreshOptions{
-		RunningAs: run.ProducerVersion, Root: r.g.Config().RepoRoot,
-		Vectors: r.g.semanticRuntime().vectors(),
-		Batch:   autoIndexBatch, Budget: autoIndexBudget, ResolveCap: autoIndexResolveCap,
-		BacklogDir: meta,
-	})
+	stats, err := pipeline.Refresh(ctx, r.reg, run.ID, r.walker, r.leaderRefreshOptions(run.ProducerVersion, meta))
 	if err != nil {
 		return false
 	}
 	if stats.Remaining > 0 {
 		// More to do: touch the hint so the next poll continues, and report
 		// not done in case the touch lands on the same modification time.
-		_ = os.WriteFile(filepath.Join(meta, "reindex.pending"), []byte("continue\n"), 0o600)
+		_ = safefile.WriteNoFollow(filepath.Join(meta, "reindex.pending"), []byte("continue\n"), 0o600)
 		return false
 	}
 	_ = writeRefreshStamp(meta, began)
 	r.requestEmbed(run.ID)
 	return true
+}
+
+// leaderRefreshOptions is the leader pass's capped refresh. It uses the
+// configured engine and Go type-check scope, and the process's one type-check
+// session, as an edit check does, so applying another process's hint does
+// not load the dependency packages again.
+func (r *editRefresher) leaderRefreshOptions(runningAs, meta string) pipeline.RefreshOptions {
+	cfg := r.g.Config()
+	return pipeline.RefreshOptions{
+		RunningAs: runningAs, Root: cfg.RepoRoot,
+		Vectors: r.g.semanticRuntime().vectors(),
+		Batch:   autoIndexBatch, Budget: autoIndexBudget, ResolveCap: autoIndexResolveCap,
+		BacklogDir:   meta,
+		Engine:       pipeline.EngineFrom(cfg.IncrementalEngine),
+		GoTypesScope: cfg.GoTypesScope,
+		GoVariants:   pipeline.GoVariants{GOOS: cfg.GoGOOS, Tags: cfg.GoBuildTags},
+		GoTypes:      goTypesSession(),
+	}
 }
 
 // followerCheck is a follower's edit check: hint the leader and wait briefly
@@ -167,7 +181,7 @@ func (r *editRefresher) followerCheck(ctx stdctx.Context) devmcp.RefreshOutcome 
 	}
 	meta := filepath.Dir(r.lockPath)
 	hint := time.Now()
-	_ = os.WriteFile(filepath.Join(meta, "reindex.pending"), []byte(hint.Format(time.RFC3339Nano)+"\n"), 0o600)
+	_ = safefile.WriteNoFollow(filepath.Join(meta, "reindex.pending"), []byte(hint.Format(time.RFC3339Nano)+"\n"), 0o600)
 	if fi, err := os.Stat(filepath.Join(meta, "reindex.pending")); err == nil {
 		hint = fi.ModTime() // the file system's clock, which the leader compares
 	}

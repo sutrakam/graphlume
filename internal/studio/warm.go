@@ -27,7 +27,7 @@ var seedCalls = []warmCall{
 	{"hotspots", `{"limit":50}`},
 	{"structure", `{"depth":2,"owners":false}`},
 	{"graph", `{"query":"SELECT language, files, definitions, relationships FROM run_language_stats WHERE files > 0 ORDER BY files DESC"}`},
-	{"graph", `{"query":"SELECT confidence, COUNT(*) AS n FROM edges GROUP BY confidence"}`},
+	{"graph", `{"query":"SELECT confidence, COUNT(*) AS n FROM committed_edges_v GROUP BY confidence"}`},
 	{"busfactor", `{}`},
 	{"vulns", `{}`},
 	{"tour", `{}`},
@@ -44,8 +44,8 @@ var seedCalls = []warmCall{
 	{"licenses", `{}`},
 	{"busfactor", `{"commits":200,"limit":50}`},
 	{"busfactor", `{"limit":50,"months":12,"offset":0}`},
-	{"graph", `{"limit":12,"query":"SELECT s.name AS name, s.fqn AS fqn, f.path AS path, s.start_line AS line, s.kind AS kind, COUNT(DISTINCT e.src_id) AS callers\nFROM symbols s JOIN files f ON f.id = s.file_id JOIN edges e ON e.dst_id = s.id AND e.kind = 'CALLS'\nWHERE s.kind IN ('function', 'method') AND NOT (f.path LIKE '%\\_test.%' ESCAPE '\\' OR f.path LIKE '%.test.%' OR f.path LIKE '%.spec.%' OR f.path LIKE '%/tests/%' OR f.path LIKE '%/test/%' OR f.path LIKE '%/__tests__/%' OR f.path LIKE 'test/%' OR f.path LIKE 'tests/%')\nGROUP BY s.id ORDER BY callers DESC, s.name LIMIT 12"}`},
-	{"graph", `{"query":"SELECT s.name AS name, s.fqn AS fqn, f.path AS path, s.start_line AS line, COUNT(*) AS n FROM edges e JOIN symbols s ON s.id = e.dst_id JOIN files f ON f.id = s.file_id WHERE e.kind = 'CALLS' GROUP BY s.id ORDER BY n DESC, s.name LIMIT 1"}`},
+	{"graph", `{"limit":12,"query":"SELECT s.name AS name, s.fqn AS fqn, f.path AS path, s.start_line AS line, s.kind AS kind, COUNT(DISTINCT e.src_id) AS callers\nFROM symbols s JOIN files f ON f.id = s.file_id JOIN edges_v e ON e.dst_id = s.id AND e.kind = 'CALLS'\nWHERE s.kind IN ('function', 'method') AND NOT (f.path LIKE '%\\_test.%' ESCAPE '\\' OR f.path LIKE '%.test.%' OR f.path LIKE '%.spec.%' OR f.path LIKE '%/tests/%' OR f.path LIKE '%/test/%' OR f.path LIKE '%/__tests__/%' OR f.path LIKE 'test/%' OR f.path LIKE 'tests/%')\nGROUP BY s.id ORDER BY callers DESC, s.name LIMIT 12"}`},
+	{"graph", `{"query":"SELECT s.name AS name, s.fqn AS fqn, f.path AS path, s.start_line AS line, COUNT(*) AS n FROM committed_edges_v e JOIN symbols s ON s.id = e.dst_id JOIN files f ON f.id = s.file_id WHERE e.kind = 'CALLS' GROUP BY s.id ORDER BY n DESC, s.name LIMIT 1"}`},
 	{"lessons", `{"top":100}`},
 }
 

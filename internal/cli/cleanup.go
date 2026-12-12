@@ -15,6 +15,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/claudeconfig"
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 )
 
 // The cleanup engine. A project's footprint is a fixed list of parts; every
@@ -463,7 +464,7 @@ func cleanProjectMCP(root, home string, dryRun bool) ([]string, error) {
 			continue
 		}
 		if !dryRun {
-			if err := writeFileAtomic(c.Path, unmerged); err != nil {
+			if err := writeUnmerged(c, unmerged); err != nil {
 				return acts, fmt.Errorf("write %s: %w", c.Path, err)
 			}
 		}
@@ -479,12 +480,20 @@ func cleanProjectIndex(root, _ string, dryRun bool) ([]string, error) {
 	} else if err != nil {
 		return nil, fmt.Errorf("look at %s: %w", p, err)
 	}
+	// The shared store the checkout points at is kept: the repository's
+	// other worktrees and clones start from it. clean --everything removes
+	// it with ~/.graphlume.
+	ptr, shared := sharedstore.ReadPointer(root)
 	if !dryRun {
 		if err := os.RemoveAll(p); err != nil {
 			return nil, fmt.Errorf("remove %s: %w", p, err)
 		}
 	}
-	return []string{fmt.Sprintf("Removed %s directory", IndexDir)}, nil
+	acts := []string{fmt.Sprintf("Removed %s directory", IndexDir)}
+	if shared {
+		acts = append(acts, "The shared index store "+ptr.Dir+" stays: other checkouts of this repository start from it (clean --everything removes it)")
+	}
+	return acts, nil
 }
 
 func cleanProjectCache(root, _ string, dryRun bool) ([]string, error) {
@@ -610,4 +619,31 @@ func printCleanList(out io.Writer, home string) error {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, r.ID, size, holds, r.Root)
 	}
 	return tw.Flush()
+}
+
+// cleanPreview is the JSON answer of `clean --dry-run --json`: what a cleanup
+// would do, by step, in the same units the text lists.
+type cleanPreview struct {
+	DryRun         bool            `json:"dry_run"`
+	Processes      []int           `json:"processes"`
+	Agents         []string        `json:"agents"`
+	Projects       []projectResult `json:"projects"`
+	Global         []string        `json:"global"`
+	Binary         string          `json:"binary,omitempty"`
+	PackageManager string          `json:"package_manager,omitempty"` // the manager that owns the binary, which is left in place
+	Failed         int             `json:"failed,omitempty"`
+	StepFailures   []string        `json:"step_failures,omitempty"`
+}
+
+// printCleanListJSON is printCleanList as one document: the inventory rows.
+func printCleanListJSON(out io.Writer, home string) error {
+	targets, err := registryTargets(home)
+	if err != nil {
+		return fmt.Errorf("read the project registry: %w", err)
+	}
+	rows := cleanInventory(home, targets)
+	if rows == nil {
+		rows = []inventoryRow{}
+	}
+	return emitJSON(out, map[string]any{"projects": rows})
 }

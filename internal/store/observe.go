@@ -25,7 +25,7 @@ const (
 	EnvCrashpoint = "GRAPHLUME_CRASHPOINT"
 	// EnvReaderWatchdog is a duration: log any read open longer; see watchdog.go.
 	EnvReaderWatchdog = "GRAPHLUME_READER_WATCHDOG"
-	// EnvSQLCapture names a directory to record INDEXED BY queries in; see sqlcapture.go.
+	// EnvSQLCapture names a directory to record the statements run in; see sqlcapture.go.
 	EnvSQLCapture = "GRAPHLUME_SQL_CAPTURE"
 )
 
@@ -80,20 +80,29 @@ func observeConfigFromEnv(get func(string) string) observeConfig {
 // observer of another pool on the same file (the writer pool and the reader
 // pool share one, so crash points count both pools' boundaries together);
 // nil makes a new one.
-func openSQL(dsn, path string, obs *observer) (*sql.DB, *observer, error) {
+//
+// want is checked on every connection as the driver creates it, inside
+// every other connector (connpragmas.go), so its reads are not measured.
+//
+// wrap, when not nil, wraps the connector last (outside the measurement
+// connector): the write-pass connector (writepass.go).
+func openSQL(dsn, path string, obs *observer, want pragmaWant, wrap func(driver.Connector) driver.Connector) (*sql.DB, *observer, error) {
 	cfg := loadObserveConfig()
-	if !cfg.enabled() {
-		db, err := sql.Open("sqlite", dsn)
-		return db, nil, err
-	}
 	base, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, nil, err
 	}
-	if obs == nil {
-		obs = newObserver(cfg, path)
+	base = &checkedConnector{base: base, want: want}
+	if cfg.enabled() {
+		if obs == nil {
+			obs = newObserver(cfg, path)
+		}
+		base = &observedConnector{base: base, obs: obs}
 	}
-	return sql.OpenDB(&observedConnector{base: base, obs: obs}), obs, nil
+	if wrap != nil {
+		base = wrap(base)
+	}
+	return sql.OpenDB(base), obs, nil
 }
 
 // observer is the per-DB measurement state.
@@ -187,9 +196,15 @@ func (o *observer) record(site, kind string, began time.Time, err error) {
 const storePkg = "github.com/satyendrakumarsingh/graphlume/internal/store."
 
 // callerSite names the first function outside database/sql, the driver, the
-// runtime and this connector (and DB.BeginWrite, which only picks the pool):
+// runtime, this connector and the write-pass one (and DB.BeginWrite, which only picks the pool):
 // the code that asked for the statement or transaction. "registry.(*Writer).Close", not a full import path.
 func callerSite() string {
+	site, _ := callerFrame()
+	return site
+}
+
+// callerFrame is callerSite and the source file of that function.
+func callerFrame() (site, file string) {
 	pcs := make([]uintptr, 32)
 	n := runtime.Callers(2, pcs)
 	frames := runtime.CallersFrames(pcs[:n])
@@ -199,14 +214,27 @@ func callerSite() string {
 		skip := strings.HasPrefix(fn, "database/sql.") || strings.HasPrefix(fn, "modernc.org/") ||
 			strings.HasPrefix(fn, "runtime.") ||
 			strings.HasPrefix(fn, storePkg+"(*observed") || strings.HasPrefix(fn, storePkg+"(*observer)") ||
-			strings.HasPrefix(fn, storePkg+"callerSite") || fn == storePkg+"(*DB).BeginWrite"
+			strings.HasPrefix(fn, storePkg+"(*pass") || strings.HasPrefix(fn, storePkg+"(*savepointTx)") ||
+			strings.HasPrefix(fn, storePkg+"callerSite") || writeEntry(fn) ||
+			fn == storePkg+"(*DB).QueryContext" || fn == storePkg+"(*DB).QueryRowContext"
 		if !skip && fn != "" {
-			return shortFunc(fn)
+			return shortFunc(fn), f.File
 		}
 		if !more {
-			return "unknown"
+			return "unknown", ""
 		}
 	}
+}
+
+// writeEntry reports whether fn is one of the store's own write entry points
+// (or a closure of one), which callerFrame looks past to their caller.
+func writeEntry(fn string) bool {
+	for _, m := range []string{"BeginWrite", "ExecWrite", "ScanWrite", "outsidePass"} {
+		if fn == storePkg+"(*DB)."+m || strings.HasPrefix(fn, storePkg+"(*DB)."+m+".") {
+			return true
+		}
+	}
+	return false
 }
 
 func shortFunc(fn string) string {
@@ -276,8 +304,9 @@ func (c *observedConn) Prepare(query string) (driver.Stmt, error) {
 }
 
 func (c *observedConn) captureSQL(query string) {
-	if c.obs.capture != nil && strings.Contains(query, "INDEXED BY") {
-		c.obs.capture.note(callerSite(), query)
+	if c.obs.capture != nil {
+		site, file := callerFrame()
+		c.obs.capture.note(site, strings.HasSuffix(file, "_test.go"), query)
 	}
 }
 

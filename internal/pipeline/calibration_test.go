@@ -63,7 +63,7 @@ func TestResolveAppliesTheCalibratedTier(t *testing.T) {
 
 	edge := func() (tier, detail string) {
 		t.Helper()
-		if err := db.QueryRowContext(ctx, `SELECT confidence, COALESCE(detail,'') FROM edges
+		if err := db.QueryRowContext(ctx, `SELECT confidence, COALESCE(detail,'') FROM edges_v
 			WHERE index_run_id = ? AND evidence_line = 12 AND source = 'source_code'`, run.ID).Scan(&tier, &detail); err != nil {
 			t.Fatal(err)
 		}

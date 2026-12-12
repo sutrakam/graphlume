@@ -103,6 +103,7 @@ func ExpressRouters(src []byte) JSRouters {
 			out.Mounts = append(out.Mounts, mount)
 		}
 	}
+	out.Mounts = append(out.Mounts, helperMounts(lines)...)
 	// In-file prefixes, applied in source order so a chain declared top-down
 	// composes: app.use('/api', api); api.use('/v1', v1).
 	for _, m := range out.Mounts {

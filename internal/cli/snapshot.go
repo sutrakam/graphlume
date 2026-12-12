@@ -46,7 +46,7 @@ type snapshotPackReport struct {
 	SHA256        string `json:"sha256"`
 	Commit        string `json:"commit"`
 	Dirty         bool   `json:"dirty,omitempty"`
-	SchemaVersion int    `json:"schema_version"`
+	SchemaVersion int    `json:"index_schema_version"`
 	Files         int64  `json:"files"`
 	Symbols       int64  `json:"symbols"`
 	Edges         int64  `json:"edges"`
@@ -86,7 +86,7 @@ an index built at another commit; --allow-dirty overrides both and records
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&out, "out", "", "file to write (default .graphlume/"+defaultSnapshotName+")")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "file to write (default .graphlume/"+defaultSnapshotName+")")
 	cmd.Flags().BoolVar(&allowDirty, "allow-dirty", false,
 		"pack even when the working tree has uncommitted changes or the index was built at another commit (recorded as dirty)")
 	return cmd
@@ -145,18 +145,20 @@ type snapshotPullReport struct {
 	IndexPath       string `json:"index_path"`
 	Commit          string `json:"commit"`
 	Head            string `json:"head,omitempty"`
-	SchemaVersion   int    `json:"schema_version"`
+	SchemaVersion   int    `json:"index_schema_version"`
 	Files           int64  `json:"files"`
 	Symbols         int64  `json:"symbols"`
 	Edges           int64  `json:"edges"`
 	ReplacedExisted bool   `json:"replaced_existing"`
+	Updated         bool   `json:"updated"`
 }
 
 func newSnapshotPullCmd(g *Global) *cobra.Command {
 	var (
-		from  string
-		sha   string
-		force bool
+		from   string
+		sha    string
+		force  bool
+		update bool
 	)
 	cmd := &cobra.Command{
 		Use:   "pull --from FILE",
@@ -178,8 +180,8 @@ check is swapped in, under the index lock, so a corrupt or oversized file
 leaves the current index untouched. An existing index is replaced only with
 --force; it is kept as index.db.bak until the new one is in place.
 
-Run 'graphlume index' afterwards to catch up with commits made since the
-snapshot; only the files that changed are indexed again.`,
+Run 'graphlume index' afterwards (or pass --update) to catch up with commits
+made since the snapshot; only the files that changed are indexed again.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			rep, err := pullSnapshot(cmd, g, from, sha, force)
@@ -191,13 +193,19 @@ snapshot; only the files that changed are indexed again.`,
 			}); err != nil {
 				return fmt.Errorf("the snapshot is installed, but its provenance could not be recorded: %w", err)
 			}
+			if update {
+				if err := runIncrementalAfterPull(cmd, g); err != nil {
+					return err
+				}
+				rep.Updated = true
+			}
 			if g.JSON {
 				return emitJSON(cmd.OutOrStdout(), rep)
 			}
 			w := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(w, "%sInstalled the snapshot of %s at %s (%d files, %d symbols, %d edges, schema v%d)\n",
 				donePrefix(w), shortSHA(rep.Commit), rep.IndexPath, rep.Files, rep.Symbols, rep.Edges, rep.SchemaVersion)
-			if rep.Head != "" && rep.Head != rep.Commit {
+			if !rep.Updated && rep.Head != "" && rep.Head != rep.Commit {
 				if colorSupported(w) {
 					_, _ = fmt.Fprintf(w, "HEAD is %s.\n", shortSHA(rep.Head))
 					nextStepLine(w, "Catch up:", "graphlume index")
@@ -211,6 +219,7 @@ snapshot; only the files that changed are indexed again.`,
 	cmd.Flags().StringVar(&from, "from", "", "snapshot file to install (required)")
 	cmd.Flags().StringVar(&sha, "sha", "", "expected SHA-256 of the file (default: read from FILE.sha256)")
 	cmd.Flags().BoolVar(&force, "force", false, "replace an existing index (kept as index.db.bak until the new one is installed)")
+	cmd.Flags().BoolVar(&update, "update", false, "after installing, run an incremental 'graphlume index' to catch up with the working tree")
 	return cmd
 }
 

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
+	"github.com/satyendrakumarsingh/graphlume/internal/store"
 	"github.com/satyendrakumarsingh/graphlume/internal/uihub"
 )
 
@@ -24,7 +25,7 @@ import (
 // registered project already uses: --print-url names the ID registration
 // will give it, never the other project's page.
 func TestUIPrintURLNamesTheIDRegistrationWouldGive(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	other := hubRepo(t, "hub-printdup")
 	otherID := registered(t, other, "hub-printdup")
 	mine := hubRepo(t, "hub-printdup")
@@ -45,7 +46,7 @@ func TestUIPrintURLNamesTheIDRegistrationWouldGive(t *testing.T) {
 // Without an index there is nothing for the hub to serve: the URL is still
 // the one the repository will have, and the command says what to run.
 func TestUIPrintURLSaysWhenTheRepositoryIsNotIndexedOrAttached(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	bare := filepath.Join(t.TempDir(), "hub-print-bare")
 	if err := os.MkdirAll(bare, 0o750); err != nil {
 		t.Fatal(err)
@@ -69,7 +70,7 @@ func TestUIPrintURLSaysWhenTheRepositoryIsNotIndexedOrAttached(t *testing.T) {
 }
 
 func TestUIPrintURLJSON(t *testing.T) {
-	t.Parallel()
+	isolateHome(t)
 	dir := hubRepo(t, "hub-print-json")
 	id := registered(t, dir, "hub-print-json")
 	out, err := runUICommand(t, dir, "--port", "7789", "--print-url", "--json")
@@ -144,6 +145,7 @@ func TestUIStopRemovesTheRunEntryAndTheToken(t *testing.T) {
 // ui stop asks the hub to stop (SIGTERM, which runs its graceful shutdown and
 // removes its run entry) and kills it only when it does not.
 func TestStopGracefullyAsksFirstThenKills(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("no SIGTERM for another process on Windows")
 	}
@@ -177,6 +179,7 @@ func TestStopGracefullyAsksFirstThenKills(t *testing.T) {
 }
 
 func TestHubTokenFileIsPrivate(t *testing.T) {
+	parallelTest(t)
 	if err := writeHubToken(31337, "tok"); err != nil {
 		t.Fatal(err)
 	}
@@ -283,9 +286,12 @@ func TestStopProjectProcessesMatchesCanonicalRoots(t *testing.T) {
 	}
 }
 
-// The hub's builder marks an index SQLite cannot read, so the hub answers
-// 409 index_corrupt with the fix instead of a 502.
-func TestPortalRuntimeOnCorruptIndexReturnsIndexCorrupt(t *testing.T) {
+// The hub's builder opens a project like every server (card 14.17): an index
+// SQLite cannot read is set aside, an empty one stands in its place and a
+// rebuild is started, so the hub serves the project, its answers marked
+// UNRELIABLE until the rebuild is done, instead of failing it.
+func TestPortalRuntimeOnCorruptIndexSetsItAsideAndRebuilds(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -303,18 +309,47 @@ func TestPortalRuntimeOnCorruptIndexReturnsIndexCorrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, closeFn, err := portalRuntime(&Global{Quiet: true})(stdctx.Background(), uihub.Project{ID: "a", Path: root})
-	if err == nil {
-		closeFn()
-		t.Fatal("the hub opened a corrupt index")
+	if err != nil {
+		t.Fatalf("the hub refused a project whose corrupt index should have been set aside: %v (%T)", err, err)
 	}
-	var corrupt *uihub.IndexCorruptError
-	if !errors.As(err, &corrupt) {
-		t.Fatalf("error %v (%T) is not an IndexCorruptError; the hub would answer 500", err, err)
+	closeFn()
+	// The answer cache's warm-up runs in the background and the close does
+	// not wait for it; let the index directory settle before t.TempDir
+	// removes it.
+	t.Cleanup(func() { waitDirSettled(filepath.Dir(db), 5*time.Second) })
+	if m, _ := filepath.Glob(db + ".damaged-*"); len(m) != 1 {
+		t.Errorf("the corrupt index was not set aside: %v", m)
+	}
+	if store.ReadRebuilding(filepath.Dir(db)) == nil {
+		t.Error("no rebuilding record, so answers would not say the index is being rebuilt")
+	}
+}
+
+// waitDirSettled returns once the names under dir stop changing between two
+// looks 200 ms apart, or after limit.
+func waitDirSettled(dir string, limit time.Duration) {
+	list := func() string {
+		var names []string
+		_ = filepath.Walk(dir, func(p string, _ os.FileInfo, _ error) error {
+			names = append(names, p)
+			return nil
+		})
+		return strings.Join(names, "\n")
+	}
+	prev := list()
+	for end := time.Now().Add(limit); time.Now().Before(end); {
+		time.Sleep(200 * time.Millisecond)
+		cur := list()
+		if cur == prev {
+			return
+		}
+		prev = cur
 	}
 }
 
 // The fixes printed for each project can be pasted into a shell as they are.
 func TestPrintProjectsQuotesIDsInItsCommands(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	if err := printProjects(&buf, "/home/x", []uihub.Project{
 		{ID: "my proj", Name: "my proj", Path: "/gone/my proj", Status: uihub.StatusPathMissing, Attached: true},

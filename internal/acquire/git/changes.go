@@ -85,8 +85,16 @@ func (r *Repo) ChangedSince(ctx context.Context, from, to string) (out []Change,
 	if err != nil {
 		return nil, err
 	}
+	// Two revisions with the same tree differ in nothing. diffTrees stops at
+	// equal hashes on its own; returning here also skips the rename pass.
+	if fromTree != nil && toTree != nil && fromTree.Hash == toTree.Hash {
+		return []Change{}, nil
+	}
 
-	changes, err := object.DiffTreeWithOptions(ctx, fromTree, toTree, &object.DiffTreeOptions{
+	// diffTrees, not object.DiffTreeWithOptions: go-git's differ reads every
+	// subdirectory tree of every directory it compares, equal or not. See
+	// treediff.go.
+	changes, err := diffTreesWithOptions(ctx, fromTree, toTree, &object.DiffTreeOptions{
 		DetectRenames: true,
 		RenameScore:   60, // go-git's recommended default; matches git's -M50..60 range
 		RenameLimit:   renameLimit,
@@ -229,4 +237,26 @@ func resolveError(repo *gogit.Repository, rev string, err error) error {
 		}
 	}
 	return fmt.Errorf("git: resolve revision %q: %w", rev, err)
+}
+
+// IsAncestor reports whether commit ancestor is reachable from commit
+// descendant (a commit counts as its own ancestor). It reads only commit
+// objects. An unresolvable commit, such as one beyond a shallow boundary, is
+// an error: the caller must say "unknown", not "diverged".
+func (r *Repo) IsAncestor(ctx context.Context, ancestor, descendant string) (bool, error) {
+	if !r.isRepo || r.repo == nil {
+		return false, ErrNotRepository
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	a, err := r.repo.CommitObject(plumbing.NewHash(ancestor))
+	if err != nil {
+		return false, fmt.Errorf("git: read commit %s: %w", ancestor, err)
+	}
+	d, err := r.repo.CommitObject(plumbing.NewHash(descendant))
+	if err != nil {
+		return false, fmt.Errorf("git: read commit %s: %w", descendant, err)
+	}
+	return a.IsAncestor(d)
 }

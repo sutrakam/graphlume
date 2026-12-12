@@ -41,11 +41,12 @@ var deferrableIndexes = []string{
 }
 
 // deferrableTriggerPrefixes select the run_stats and file_rollup triggers
-// (migration 0001). They clear a run's stored coverage figures, or record the
-// files whose rollup rows went stale, when the run's rows change. A staging run
-// has no figures to clear and is summed whole when it is published, so for the
-// duration of its load they do nothing at a cost per row.
-var deferrableTriggerPrefixes = []string{"run_stats_", "file_rollup_"}
+// (migration 0001) and the graph_change triggers (0037). They clear a run's
+// stored coverage figures, or record the files whose rollup rows or graph
+// snapshots went stale, when the run's rows change. A staging run has no
+// figures to clear and is summed and read whole when it is published, so for
+// the duration of its load they do nothing at a cost per row.
+var deferrableTriggerPrefixes = []string{"run_stats_", "file_rollup_", "graph_change_"}
 
 // deferrableTrigger reports whether a trigger is one a first index sets aside.
 func deferrableTrigger(name string) bool {
@@ -300,6 +301,20 @@ func markPublishedStale(ctx context.Context, tx *sql.Tx) error {
 		INSERT OR IGNORE INTO file_rollup_dirty (index_run_id, file_id)
 		SELECT id, 0 FROM index_runs WHERE committed = 1`); err != nil {
 		return fmt.Errorf("mark the published file rollup stale: %w", err)
+	}
+	// The graph change log missed those writes too: file 0 makes every
+	// snapshot of the published run load it whole.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO graph_change_log (index_run_id, seq, file_id)
+		SELECT id, mutation_seq, 0 FROM index_runs WHERE committed = 1`); err != nil {
+		return fmt.Errorf("mark the published graph changed: %w", err)
+	}
+	// And the write count, so a view keyed on the fingerprint reloads too.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO graph_change_count (index_run_id, writes)
+		SELECT id, 1 FROM index_runs WHERE committed = 1
+		    ON CONFLICT (index_run_id) DO UPDATE SET writes = writes + 1`); err != nil {
+		return fmt.Errorf("count the published run's writes: %w", err)
 	}
 	return nil
 }

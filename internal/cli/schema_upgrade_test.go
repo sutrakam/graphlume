@@ -249,6 +249,7 @@ func TestStatusOnOutdatedSchemaDoesNotPrintZeroCounts(t *testing.T) {
 }
 
 func TestSymbolJSONCarriesTheSignature(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if err := os.WriteFile(filepath.Join(root, "a.go"),
 		[]byte("package a\n\nfunc A(x int) (string, error) { return \"\", nil }\n"), 0o600); err != nil {

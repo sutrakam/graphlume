@@ -1,9 +1,11 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestAuditRotationDefaults: with no setting the log rotates at 100 MB and
@@ -65,5 +67,20 @@ func TestAuditRotationSettingsAreBounded(t *testing.T) {
 		if _, err := Load(t.TempDir()); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%q: err %v, want one naming %s", tc.yaml, err, tc.want)
 		}
+	}
+}
+
+func TestUIIdleExitFromUserConfig(t *testing.T) {
+	cfgHome := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", cfgHome)
+	if err := os.WriteFile(filepath.Join(cfgHome, "config.yml"), []byte("ui:\n  idle_exit: 45m\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.UIIdleExitDuration(); got != 45*time.Minute {
+		t.Errorf("ui.idle_exit = %v, want 45m", got)
 	}
 }

@@ -234,3 +234,29 @@ func TestRankTestsOrdersByEvidence(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+// Under a path scope the stable block names, counts and ranks only the files
+// the caller may read.
+func TestStableBlockUnderPathScope(t *testing.T) {
+	hist := fixedHistory{
+		{SHA: "a", When: 1_700_000_000, Paths: []string{"svc/flow.go", "lib/store.go"}},
+		{SHA: "b", When: 1_700_100_000, Paths: []string{"svc/flow.go", "lib/store.go"}},
+		{SHA: "c", When: 1_700_200_000, Paths: []string{"svc/flow.go", "lib/store.go"}},
+	}
+	fs := newFullServer(t, seedScope, withHistory(hist))
+	fs.srv.deps.PathScope = []string{"svc/**"}
+	res := callTool(t, fs.sess, "scope", map[string]any{"task": "change how entry calls middle"})
+	text := resultText(res)
+	for _, f := range []string{"api/billing.pb.go", "data/huge.json", "web/package-lock.json", "rank ", "changes with"} {
+		if strings.Contains(text, f) {
+			t.Errorf("the scoped answer carries %q:\n%s", f, text)
+		}
+	}
+	sc := structured(t, res.StructuredContent).Stable
+	if sc == nil || len(sc.Hotspots) == 0 || !strings.HasPrefix(sc.Hotspots[0], "hotspot: svc/flow.go") {
+		t.Fatalf("the hotspot in the paths is lost: %+v\n%s", sc, text)
+	}
+	if sc.DoNotReadTotal != 0 {
+		t.Errorf("do_not_read_total %d counts files outside the paths", sc.DoNotReadTotal)
+	}
+}

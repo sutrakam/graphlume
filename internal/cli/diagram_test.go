@@ -8,6 +8,7 @@ import (
 )
 
 func TestWriteDiagramMermaid(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	edges := []diagramEdge{
 		{From: "handle", To: "save", Kind: "CALLS", Confidence: "exact"},
@@ -29,6 +30,7 @@ func TestWriteDiagramMermaid(t *testing.T) {
 }
 
 func TestWriteDiagramDOTAndErrors(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	if err := writeDiagram(&b, diagramDOT, "g", []diagramEdge{{From: "a", To: "b", Kind: "CALLS", Confidence: "medium"}}); err != nil {
 		t.Fatal(err)
@@ -42,6 +44,7 @@ func TestWriteDiagramDOTAndErrors(t *testing.T) {
 }
 
 func TestHTMLDiagramLayersAndIsSelfContained(t *testing.T) {
+	parallelTest(t)
 	edges := []diagramEdge{
 		{From: "handle", To: "svc", Kind: "CALLS", Confidence: "exact"},
 		{From: "svc", To: "repo", Kind: "CALLS", Confidence: "low"},
@@ -75,6 +78,7 @@ func TestHTMLDiagramLayersAndIsSelfContained(t *testing.T) {
 }
 
 func TestHTMLDiagramEscapesNamesAndSurvivesCycles(t *testing.T) {
+	parallelTest(t)
 	var b bytes.Buffer
 	edges := []diagramEdge{
 		{From: "<img src=x onerror=alert(1)>", To: "b", Kind: "CALLS", Confidence: "high"},
@@ -94,6 +98,7 @@ func TestHTMLDiagramEscapesNamesAndSurvivesCycles(t *testing.T) {
 }
 
 func TestHTMLDiagramBoxesNeverOverlap(t *testing.T) {
+	parallelTest(t)
 	var edges []diagramEdge
 	for i := 0; i < 12; i++ {
 		edges = append(edges, diagramEdge{From: "root", To: fmt.Sprintf("child-with-a-long-name-%d", i), Kind: "CALLS", Confidence: "high"})

@@ -17,7 +17,7 @@ func callsEdges(t *testing.T, root string) int {
 	defer func() { _ = db.Close() }()
 	var n int
 	if err := db.QueryRow(`
-		SELECT COUNT(*) FROM edges
+		SELECT COUNT(*) FROM edges_v
 		 WHERE kind = 'CALLS'
 		   AND index_run_id = (SELECT id FROM index_runs WHERE committed = 1)`).Scan(&n); err != nil {
 		t.Fatal(err)
@@ -65,6 +65,7 @@ func writeCallerCallee(t *testing.T, root string) (callee string) {
 // there — a false clean bill of health, which is the one governance failure
 // nobody investigates.
 func TestEditingADefinitionKeepsItsCallerEdges(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	callee := writeCallerCallee(t, root)
 
@@ -120,6 +121,7 @@ func TestEditingADefinitionKeepsItsCallerEdges(t *testing.T) {
 // work. This injects the exact damaged state rather than trusting that the
 // repair path is reachable.
 func TestResolveRepairsOrphanedReferences(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeCallerCallee(t, root)
 
@@ -137,7 +139,7 @@ func TestResolveRepairsOrphanedReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`DELETE FROM edges WHERE kind = 'CALLS'`); err != nil {
+	if _, err := db.Exec(`DELETE FROM edges_v WHERE kind = 'CALLS'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`

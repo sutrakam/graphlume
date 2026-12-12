@@ -193,23 +193,29 @@ func TestIndexingScalesLinearly(t *testing.T) {
 	// budget the machine is that much slower right now, and the full run is
 	// given the same factor. A change in the cost's shape is still caught, by
 	// the doubling ratio above, which load cannot hide.
+	//
+	// The queries below are wall-clock budgets on the same loaded machine, so
+	// they take the same factor: under the full suite a nothing-changed
+	// re-index was measured at 2.8s against 2.6s, with the half-size run at
+	// 1.6x its budget, where a quiet run measures under 0.5s.
 	b := budget{fixed: 4 * time.Second, perUnit: 25 * time.Millisecond}
+	load := 1.0
 	if hl := b.at(n / 2); half.elapsed > hl {
-		load := float64(half.elapsed) / float64(hl)
-		t.Logf("the half-size run took %s against its %s budget: this machine is %.1fx slower right now, and the full run's budget is scaled to match",
+		load = float64(half.elapsed) / float64(hl)
+		t.Logf("the half-size run took %s against its %s budget: this machine is %.1fx slower right now, and the full run's and the queries' budgets are scaled to match",
 			half.elapsed.Round(time.Millisecond), hl.Round(time.Millisecond), load)
-		b.fixed = time.Duration(float64(b.fixed) * load)
-		b.perUnit = time.Duration(float64(b.perUnit) * load)
+		b = b.scaled(load)
 	}
 	requireWithin(t, "init + index + resolve", measurement{elapsed: full.elapsed}, b, n)
 
-	t.Run("queries on the indexed tree", func(t *testing.T) { queriesOnIndexedTree(t, root, n) })
+	t.Run("queries on the indexed tree", func(t *testing.T) { queriesOnIndexedTree(t, root, n, load) })
 }
 
 // queriesOnIndexedTree asks the questions a user asks, of a tree this size,
-// and checks both the answers and how long they took.
-func queriesOnIndexedTree(t *testing.T, root string, n int) {
-	q := budget{fixed: 3 * time.Second, perUnit: 2 * time.Millisecond}
+// and checks both the answers and how long they took. load is the machine's
+// slowdown measured by the half-size index run, 1 on a quiet machine.
+func queriesOnIndexedTree(t *testing.T, root string, n int, load float64) {
+	q := budget{fixed: 3 * time.Second, perUnit: 2 * time.Millisecond}.scaled(load)
 
 	// The hub: every generated source file calls util.Log.
 	var callers string
@@ -264,5 +270,5 @@ func queriesOnIndexedTree(t *testing.T, root string, n int) {
 
 	// Re-indexing an unchanged tree must not redo the work.
 	m = measure(func() { graphlume(t, root, "index") })
-	requireWithin(t, "re-index, nothing changed", m, budget{fixed: 2 * time.Second, perUnit: 4 * time.Millisecond}, n)
+	requireWithin(t, "re-index, nothing changed", m, budget{fixed: 2 * time.Second, perUnit: 4 * time.Millisecond}.scaled(load), n)
 }

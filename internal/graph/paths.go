@@ -133,13 +133,47 @@ func (g *Graph) PathsMatchingVia(
 		return combined, nil
 	}
 
+	set, err := g.shortestRoutes(ctx, from, to, maxPaths, maxDepth, kinds, minConf, exclude)
+	return set.Paths, err
+}
+
+// RouteSet is the shortest routes between two symbols with what the search
+// knew beyond the routes it listed.
+type RouteSet struct {
+	// Paths are up to the requested number of routes, in id order.
+	Paths [][]int64
+	// Total is how many routes tie for shortest, counted up to MaxRouteCount.
+	Total int
+	// Capped says the search hit a limit: Total stopped at MaxRouteCount, or
+	// the node cap was reached on the level the target was found on, so a tied
+	// route may have gone unseen.
+	Capped bool
+}
+
+// MaxRouteCount is where counting tied routes stops.
+const MaxRouteCount = 10_000
+
+// PathsCounted is PathsMatching that also reports how many shortest routes
+// tie and whether the search was capped. Unlike PathsMatching it is a plain
+// from-to search: no waypoint, no via.
+func (g *Graph) PathsCounted(ctx context.Context, from, to int64, maxPaths, maxDepth int, kinds []model.EdgeKind, minConf model.Confidence, exclude func(id int64) bool) (RouteSet, error) {
+	if maxPaths <= 0 {
+		maxPaths = DefaultMaxPaths
+	}
+	if maxDepth <= 0 {
+		maxDepth = DefaultMaxDepth
+	}
+	return g.shortestRoutes(ctx, from, to, maxPaths, maxDepth, kinds, minConf, exclude)
+}
+
+func (g *Graph) shortestRoutes(ctx context.Context, from, to int64, maxPaths, maxDepth int, kinds []model.EdgeKind, minConf model.Confidence, exclude func(id int64) bool) (RouteSet, error) {
 	if from == to {
-		return [][]int64{{from}}, nil
+		return RouteSet{Paths: [][]int64{{from}}, Total: 1}, nil
 	}
 
 	runID, err := g.run(ctx)
 	if err != nil {
-		return nil, err
+		return RouteSet{}, err
 	}
 
 	nodeCap := g.pathsCap
@@ -158,10 +192,12 @@ func (g *Graph) PathsMatchingVia(
 	if g.useCSR && g.runID == 0 && g.afterLevel == nil {
 		c, err := g.csrFor(ctx, runID)
 		if err != nil {
-			return nil, err
+			return RouteSet{}, err
 		}
-		hops = func(ctx context.Context, frontier []int64, kinds []model.EdgeKind, dir edgeDir, visit func(hop) error) error {
-			return c.forEachHop(ctx, frontier, kinds, minConf, dir, visit)
+		if c != nil {
+			hops = func(ctx context.Context, frontier []int64, kinds []model.EdgeKind, dir edgeDir, visit func(hop) error) error {
+				return c.forEachHop(ctx, frontier, kinds, minConf, dir, visit)
+			}
 		}
 	}
 
@@ -212,16 +248,16 @@ func (g *Graph) PathsMatchingVia(
 			err = hops(ctx, frontier, []model.EdgeKind{model.EdgeImplements}, dirIn, visit)
 		}
 		if err != nil {
-			return nil, err
+			return RouteSet{}, err
 		}
 		if g.afterLevel != nil {
 			g.afterLevel(depth)
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return RouteSet{}, err
 		}
 		if capped && !found {
-			return nil, fmt.Errorf("%w of %d symbols at depth %d without reaching the target; "+
+			return RouteSet{}, fmt.Errorf("%w of %d symbols at depth %d without reaching the target; "+
 				"a route may exist: narrow the search with edge kinds, a confidence floor or fewer hops",
 				ErrPathsTruncated, nodeCap, depth)
 		}
@@ -229,9 +265,14 @@ func (g *Graph) PathsMatchingVia(
 	}
 
 	if !found {
-		return nil, nil
+		return RouteSet{}, nil
 	}
-	return enumeratePaths(preds, from, to, maxPaths), nil
+	total := countPaths(preds, from, to, MaxRouteCount)
+	return RouteSet{
+		Paths:  enumeratePaths(preds, from, to, maxPaths),
+		Total:  total,
+		Capped: capped || total >= MaxRouteCount,
+	}, nil
 }
 
 func enumeratePaths(preds map[int64][]int64, from, to int64, maxPaths int) [][]int64 {
@@ -270,6 +311,30 @@ func enumeratePaths(preds map[int64][]int64, from, to int64, maxPaths int) [][]i
 	}
 	walk(to)
 	return out
+}
+
+// countPaths counts the routes from `from` to `to` in the layered DAG, each
+// node's count saturating at limit so a dense graph cannot overflow or spin.
+func countPaths(preds map[int64][]int64, from, to int64, limit int) int {
+	memo := map[int64]int{from: 1}
+	var count func(node int64) int
+	count = func(node int64) int {
+		if n, ok := memo[node]; ok {
+			return n
+		}
+		seen := map[int64]bool{}
+		n := 0
+		for _, p := range preds[node] {
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			n = min(n+count(p), limit)
+		}
+		memo[node] = n
+		return n
+	}
+	return count(to)
 }
 
 func compactSorted(ids []int64) []int64 {

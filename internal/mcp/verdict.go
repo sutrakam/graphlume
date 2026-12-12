@@ -22,6 +22,7 @@ package mcp
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -308,7 +309,18 @@ func (r *Response) gradeSelf() {
 		return
 	}
 
-	v := verdictFor(r.Items, r.Reliability, r.Truncated, r.pendingClause)
+	// Rows from a family index.capture left out grade as rows an update has
+	// not applied: the answer may be missing some, as its lead says.
+	incomplete := r.pendingClause
+	if r.captureClause != "" {
+		incomplete = strings.TrimPrefix(incomplete+"; "+r.captureClause, "; ")
+	}
+	// Files changed on disk since indexing grade the same way: the rows of
+	// them the answer holds may be gone.
+	if r.staleClause != "" {
+		incomplete = strings.TrimPrefix(incomplete+"; "+r.staleClause, "; ")
+	}
+	v := verdictFor(r.Items, r.Reliability, r.Truncated, incomplete)
 	if r.Provenance != nil && !r.Provenance.HeadMatchesBuild {
 		softenForStaleIndex(v)
 	}

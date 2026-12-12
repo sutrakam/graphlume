@@ -40,6 +40,8 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/globmatch"
 )
 
 // Component is a named part of the system, defined by path patterns.
@@ -489,68 +491,22 @@ func matchSegs(pattern string, segs []string) bool {
 	return matchSplit(pats, segs)
 }
 
-// matchSplit is the matcher proper: a dynamic program over (pattern segment,
-// path segment) pairs.
+// matchSplit is the matcher proper: the shared linear matcher
+// (internal/globmatch), a dynamic program over (pattern segment, path segment)
+// pairs.
 //
 // A DP rather than the obvious recursion, and this is the load-bearing choice.
 // Recursive `**` handling backtracks, and a pattern like `**/a/**/a/**/a` over a
 // long path costs exponential time — from an untrusted config file, that is a
-// hang, not a slow answer. The table below is O(len(pats) x len(segs)), never
+// hang, not a slow answer. The table is O(len(pats) x len(segs)), never
 // revisits a cell, and both dimensions are capped, so the worst case any
-// .graphlume.yml can buy is a fixed few thousand boolean writes.
-//
-// next[j] means "pats[i+1:] matches segs[j:]"; cur[j] is the same for pats[i:].
-// Both live in fixed-size arrays so a match allocates nothing on the hot path.
+// .graphlume.yml can buy is a fixed few thousand boolean writes. Paths are
+// capped at maxPathSegments, so the table's rows stay on the stack.
 func matchSplit(pats, segs []string) bool {
-	n, m := len(pats), len(segs)
-
-	// Fast path: with no `**` the arity is fixed, so a length mismatch is a
-	// decision and there is nothing to search. This covers most real patterns
-	// and skips the table entirely.
-	if !hasDoubleStar(pats) {
-		if n != m {
-			return false
-		}
-		for i, seg := range segs {
-			if !matchSegment(pats[i], seg) {
-				return false
-			}
-		}
-		return true
-	}
-
-	var nextBuf, curBuf [maxPathSegments + 1]bool
-	next, cur := nextBuf[:m+1], curBuf[:m+1]
-	next[m] = true // an exhausted pattern matches an exhausted path
-
-	for i := n - 1; i >= 0; i-- {
-		if pats[i] == "**" {
-			// Either `**` stops here, or it swallows segs[j] and carries on.
-			cur[m] = next[m]
-			for j := m - 1; j >= 0; j-- {
-				cur[j] = next[j] || cur[j+1]
-			}
-		} else {
-			// A concrete segment must consume exactly one path segment, so
-			// there is no cell where the path has run out.
-			cur[m] = false
-			for j := m - 1; j >= 0; j-- {
-				cur[j] = next[j+1] && matchSegment(pats[i], segs[j])
-			}
-		}
-		cur, next = next, cur
-	}
-	return next[0]
+	return globmatch.Match(pats, segs, isDoubleStar, matchSegment)
 }
 
-func hasDoubleStar(pats []string) bool {
-	for _, p := range pats {
-		if p == "**" {
-			return true
-		}
-	}
-	return false
-}
+func isDoubleStar(p string) bool { return p == globmatch.DoubleStar }
 
 // matchSegment matches one pattern segment against one path segment.
 //

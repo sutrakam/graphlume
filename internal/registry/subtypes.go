@@ -136,7 +136,7 @@ func (r *Registry) SubtypeClosure(ctx context.Context, runID, root int64, filter
 			       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
 			       e.evidence_file, e.evidence_line, e.evidence_col, local.depth, local.crank
 			  FROM local
-			  JOIN edges e      ON e.id = local.eid
+			  JOIN edges_v e      ON e.id = local.eid
 			  JOIN symbols src  ON src.id = e.src_id
 			  JOIN files   srcf ON srcf.id = src.file_id
 			  JOIN symbols dst  ON dst.id = e.dst_id
@@ -183,7 +183,7 @@ func (r *Registry) SubtypeClosure(ctx context.Context, runID, root int64, filter
 		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
 		       e.evidence_file, e.evidence_line, e.evidence_col, best.depth, best.crank
 		  FROM best
-		  JOIN edges e      ON e.id = best.eid
+		  JOIN edges_v e      ON e.id = best.eid
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
@@ -230,7 +230,7 @@ func confidenceOfRank(n int) model.Confidence {
 // placeholder list for the edge kinds, rank the confidence rank expression and
 // floor an optional predicate on it.
 //
-// The recursive step is written "sub CROSS JOIN edges" on purpose. CROSS
+// The recursive step is written "sub CROSS JOIN edges_v" on purpose. CROSS
 // JOIN fixes the join order in SQLite, so each type taken off the queue
 // looks its subtypes up through idx_edges_dst. Written as "edges JOIN sub"
 // the planner read every edge of the run once per queued type: on VS Code
@@ -240,11 +240,11 @@ func subtypeWalkSQL(ph, rank, floor string) string {
 	return `
 		WITH RECURSIVE sub(id, depth, crank, eid) AS (
 			SELECT e.src_id, 1, ` + rank + `, e.id
-			  FROM edges e
+			  FROM edges_v e
 			 WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (` + ph + `)` + floor + `
 			UNION
 			SELECT e.src_id, sub.depth + 1, MIN(sub.crank, ` + rank + `), e.id
-			  FROM sub CROSS JOIN edges e ON e.dst_id = sub.id
+			  FROM sub CROSS JOIN edges_v e ON e.dst_id = sub.id
 			 WHERE e.index_run_id = ? AND e.kind IN (` + ph + `)` + floor + ` AND sub.depth < ?
 			LIMIT ?
 		), ranked AS (

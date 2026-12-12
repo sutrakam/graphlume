@@ -29,6 +29,7 @@ func workflowJob(t *testing.T, wf, name string) string {
 }
 
 func TestReleaseSubmitsWingetWithAPinnedKomac(t *testing.T) {
+	parallelTest(t)
 	job := workflowJob(t, repoFile(t, ".github/workflows/release.yml"), "winget")
 	for _, want := range []string{
 		`KOMAC_VERSION: "2.17.2"`,
@@ -61,6 +62,7 @@ func TestReleaseSubmitsWingetWithAPinnedKomac(t *testing.T) {
 }
 
 func TestWingetDocsNameTheManualSteps(t *testing.T) {
+	parallelTest(t)
 	dist := repoFile(t, "docs/operations/distribution.md")
 	for _, want := range []string{"## Winget", "WINGET_TOKEN", "public_repo", "classic", "wingetcreate", "komac new", "update-manifests.sh"} {
 		if !strings.Contains(dist, want) {
@@ -76,6 +78,7 @@ func TestWingetDocsNameTheManualSteps(t *testing.T) {
 // Every workflow file passes actionlint, where it is installed (CI installs
 // it; a laptop without it skips).
 func TestWorkflowsPassActionlint(t *testing.T) {
+	parallelTest(t)
 	bin, err := exec.LookPath("actionlint")
 	if err != nil {
 		t.Skip("actionlint is not installed")
@@ -83,5 +86,30 @@ func TestWorkflowsPassActionlint(t *testing.T) {
 	out, err := exec.Command(bin, "-no-color", "-ignore", "SC2016").CombinedOutput() // #nosec G204 -- fixed binary, no input
 	if err != nil {
 		t.Errorf("actionlint:\n%s", out)
+	}
+}
+
+// TestReleaseImageSmokeTestedBeforePush: the container image is built into the
+// local daemon and run as an arbitrary uid (version, then init --index on a
+// fixture) in a step that comes before the one that pushes it, so a broken
+// image never reaches the registry.
+func TestReleaseImageSmokeTestedBeforePush(t *testing.T) {
+	wf := repoFile(t, ".github/workflows/release.yml")
+	for _, name := range []string{"image", "image-full"} {
+		job := workflowJob(t, wf, name)
+		smoke := strings.Index(job, "docker run --rm --user 12345:12345")
+		push := strings.Index(job, "push: true")
+		if smoke < 0 {
+			t.Errorf("%s job has no smoke test running the image as an arbitrary uid", name)
+			continue
+		}
+		if push < 0 || smoke > push {
+			t.Errorf("%s job must smoke-test the image before the step that pushes it", name)
+		}
+		for _, want := range []string{"load: true", " version", "init --index"} {
+			if !strings.Contains(job[:push], want) {
+				t.Errorf("%s job: smoke test before the push lacks %q", name, want)
+			}
+		}
 	}
 }

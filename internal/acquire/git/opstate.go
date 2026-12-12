@@ -3,10 +3,11 @@ package git
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/gitexec"
 )
 
 // OperationInProgress reports whether a multi-step git operation is in progress
@@ -44,7 +45,7 @@ func resolveGitDir(root string) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--git-dir")
+	cmd := gitexec.Command(ctx, root, "rev-parse", "--git-dir")
 	if out, err := cmd.Output(); err == nil {
 		dir := strings.TrimSpace(string(out))
 		if dir != "" {

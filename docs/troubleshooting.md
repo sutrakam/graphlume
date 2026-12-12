@@ -7,14 +7,192 @@ behaviour.
 
 ---
 
+## Install
+
+Each entry gives the symptom, the cause, and the fix. Where `doctor` can
+confirm the problem, its check is named; the full list is at the end of this
+page.
+
+### The installer stops with "could not unpack ... this machine's tar cannot read .tar.xz archives"
+
+**Cause.** Release archives are `.tar.xz` from v1.1.0. The installer needs a
+`tar` that can read xz, and this machine's does not.
+
+**Fix.** Install xz (`xz-utils` on Debian and Ubuntu, `xz` on Alpine, Fedora
+and Homebrew) and run the installer again. To avoid xz altogether, install an
+older tag, which was published as `.tar.gz`: `install.sh --version v1.0.0`.
+
+### macOS blocks the binary the first time it runs
+
+**Cause.** macOS Gatekeeper quarantines a file that a browser or another
+downloader wrote. `install.sh` clears the quarantine on the binary it installs
+with `curl`, so this happens only to a binary you copied or downloaded by hand.
+
+**Fix.** Clear the quarantine attribute on that file:
+
+```
+xattr -d com.apple.quarantine /path/to/graphlume
+```
+
+Then run it again. Verify the checksum first, as in
+[Verifying a release](operations/verifying-a-release.md).
+
+### The shell cannot find `graphlume` after install
+
+**Cause.** The install directory (`~/.local/bin` unless you passed `--dir`) is
+not on `PATH`. The installer prints the line to add, and it does not change
+your shell configuration unless you answer its prompt on a terminal.
+
+**Fix.** Add the install directory to `PATH` in your shell's startup file, for
+example `export PATH="$HOME/.local/bin:$PATH"`, then open a new terminal.
+
+### The installer cannot replace `graphlume.exe` (file in use, Windows)
+
+**Cause.** A `graphlume` process is running from that file, usually a `serve`
+started by an MCP client or a `watch` in a terminal. Windows does not let a
+running executable be overwritten.
+
+**Fix.** Stop that process (close the terminal running `watch`, or restart the
+editor or agent that started `serve`), then run the installer again.
+
+### Windows SmartScreen warns that the app is not commonly downloaded
+
+**Cause.** SmartScreen warns about a program it has not seen before. It is not
+a sign that the file is damaged.
+
+**Fix.** Verify the checksum and provenance first
+([Verifying a release](operations/verifying-a-release.md)). Then choose
+**More info**, and **Run anyway**.
+
+### The installer fails with HTTP 403 while finding the latest version
+
+**Cause.** `install.sh` and `install.ps1` ask the GitHub API for the latest
+release tag. Unauthenticated requests share a limit of 60 per hour per IP
+address, so a shared network or a CI runner can exhaust it.
+
+**Fix.** Pin the release instead of asking for "latest": `install.sh --version v1.1.0`.
+Wait for the limit to reset, or run the installer from a network that is not
+shared.
+
+### Downloads fail with a certificate error behind a proxy
+
+**Cause.** A proxy or firewall that re-signs TLS traffic presents a certificate
+that GraphLume's trust roots do not include.
+
+**Fix.** Point `GRAPHLUME_CA_FILE` at a PEM file of the certificate authorities
+your network uses. Then run `graphlume doctor`: the `network trust` check
+reports the proxy in use and the trusted roots, and `GRAPHLUME_CA_FILE` is
+named in its remedy if the file is missing or unreadable.
+
+### The container cannot write `.graphlume` in the project (Docker)
+
+**Cause.** The image runs as a fixed user, and the files it writes into the
+bind-mounted project are owned by that user, not by you.
+
+**Fix.** Run the container as your own uid and gid, so the files it writes are
+yours:
+
+```
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" graphlume index
+```
+
+---
+
+## Agents and MCP
+
+Symptoms here come from the agent's side. Start with `graphlume doctor`, which
+checks the registration, the tool list, the hooks and the index.
+
+### The agent has no GraphLume tools
+
+**Cause.** This project is not registered with the agent, the agent was not
+restarted after registration, or the agent's `.mcp.json` cannot be read.
+
+**Doctor.** `MCP registration` reports a missing or unreadable `.mcp.json`;
+`mcp tools` reports how many tools the profile exposes.
+
+**Fix.** From the project, run `graphlume init --all`, which registers the
+agents and refreshes their entries. Then restart the agent.
+
+### The client reports the GraphLume server as failed to start (binary not found)
+
+**Cause.** The registration names a binary that has moved or was uninstalled,
+for example after an install into a different directory.
+
+**Doctor.** `stale MCP entries` lists the entries that point at a missing
+binary.
+
+**Fix.** Run `graphlume init --all` from the project with the binary you want
+on `PATH`. It rewrites the entries to the current binary.
+
+### The agent's answers describe another repository, or `serve` says there is no index
+
+**Cause.** `serve` answers from the project it was started in. The agent
+started it from a different directory, or the registration names a different
+`--project`.
+
+**Doctor.** `index` and `index location` show the index that this project
+resolves to.
+
+**Fix.** Start from the right directory, or pass `--project /path/to/repo` in
+the registration. Run `graphlume status` in that directory to confirm which
+index answers.
+
+### The client shows only some GraphLume tools (tool cap)
+
+**Cause.** Some clients load only a limited number of tools from all their
+servers. The tools GraphLume exposes depend on its profile: `minimal`,
+`standard`, `full`, `compact` or `frontdoor`.
+
+**Doctor.** `mcp tools` reports the profile and the number of tools it exposes.
+`tool list` warns when that list changes between runs, which makes the
+agent's prompt cache miss.
+
+**Fix.** Choose a smaller profile in `~/.config/graphlume/config.yml`, for
+example `mcp.profile: compact`. The profile is read there and rejected with a
+clear message if it is not one of the five names.
+
+### Two `serve` or `watch` processes on one index: only one writes (writer lease)
+
+**Cause.** Several processes serve the same index. Exactly one of them holds the
+writer lease (`writer.lease` beside the index) and writes. The others answer
+reads and take over the lease within one poll period after the leader exits,
+however it exits.
+
+**Doctor.** `index location` warns when the index is on a network file system.
+The lease is not reliable there, so two machines may both believe they lead.
+
+**Fix.** Nothing is needed on a local disk. On a network file system, move the
+index to local storage, or run one `serve` per index.
+
+### The hook never fires, or every command passes through unchanged
+
+**Cause.** The agent's hook is missing, its configuration cannot be read, or
+another hook rewrites the same commands. A hook whose configuration cannot be
+read passes every call through.
+
+**Doctor.** `Claude hook` and `Claude session hook` check the agent's hook
+entries; `hook configuration` checks GraphLume's own hook file; `hook
+permissions` warns about an allow rule that covers every command; `other Bash
+hooks` lists another hook that rewrites commands; `hook ledger` checks the
+record the hook writes.
+
+**Fix.** Run `graphlume init --claude` to write the hook entries again. For
+the repository's git hooks, run `graphlume hooks install`. If another hook
+rewrites Bash commands, keep one of the two: `graphlume clean --agents` takes
+GraphLume's hooks out.
+
+---
+
 ## Getting started
 
-### `error: no index at /path/.graphlume/index.db — run 'graphlume init' first`
+### `error: no index at /path/.graphlume/index.db — run 'graphlume init --all' first`
 
-**Cause.** `index`, `resolve` and `watch` all require the database file to exist.
-`init` creates it. `serve` reports the same condition with a slightly longer
-message, `no index at ... — run 'graphlume init' and 'graphlume index' first`,
-when it is run from a terminal or with `--http`.
+**Cause.** `resolve` and `watch` require the database file to exist. `index`
+creates it when it is missing; `init --all` creates it and sets up the rest.
+`serve` reports the same condition with a slightly longer message,
+`no index at ... — run 'graphlume init --all' first`, when it
+is run from a terminal or with `--http`.
 
 A `serve` that an MCP client launched (its standard input is a pipe) does not
 exit: the client could only show that as "server disconnected". It starts,
@@ -402,8 +580,9 @@ is raw driver text, not a GraphLume message.
 
 **Fix.** `graphlume init`, then `graphlume index`. `init` finds the damage, moves
 the damaged file aside as `index.db.damaged-<time>`, and creates a new index;
-`index` fills it. The index is a derived artefact; there is nothing in it that
-cannot be rebuilt from the repository. (`init --all` works too, but it is the
+`index` fills it. The index is a derived artefact: everything in it is rebuilt
+from the repository, except the notes agents stored with `annotate`, which stay
+in the set-aside copy. (`init --all` works too, but it is the
 onboarding wizard and also registers agents and writes rules.)
 
 `graphlume doctor` finds this damage too, including pages corrupted in the
@@ -412,6 +591,12 @@ middle of the file while the header and schema still read: it runs SQLite's
 `... is corrupt: ...` and the same fix, and exits 1. On a large index the
 check stops after three seconds without failing; `doctor --verify-index` is
 the complete check.
+
+An MCP server checks the index as it starts. An index up to 64 MiB, or one
+whose SQLite header or length looks wrong, is checked in full before the
+server opens it; a larger one whose header reads is checked in the background,
+so a session does not wait on it. Damage found either way is set aside and
+rebuilt, and the answers say so until the rebuild finishes.
 
 ### `error: create index directory: permission denied`
 
@@ -858,3 +1043,65 @@ the suite. The offending value is deliberately not included in the message.
 
 **Fix.** Use the typed constructors in `internal/observe/redact.go` —
 `observe.Language`, `observe.SizeBucket`, `observe.Confidence`, and so on.
+
+---
+
+## Doctor check reference
+
+`graphlume doctor` prints one line per check, with a status of `ok`, `warn` or
+`fail`. A `warn` does not change its exit status unless you pass `--strict`; a
+`fail` does. The table names each check, when it reports a problem, and where
+the fix is described. A check that is `ok` needs nothing.
+
+| Check | Reports a problem when | Fix |
+|---|---|---|
+| `go runtime` | The Go runtime or platform the binary was built for is unusual | Informational; no action |
+| `configuration` | A config file does not parse | Fix the file `doctor` names; see [Configuration](#configuration) |
+| `user config` | `~/.config/graphlume/config.yml` is malformed | Fix the YAML |
+| `repo config` | `.graphlume.yml` has an unknown or invalid key | See [Configuration](#configuration) |
+| `restrictions` | The OS policy restricts a setting | Informational; the policy owner sets it |
+| `rejected overrides` | A weaker layer tried to relax a policy setting | Remove the override; the policy applies |
+| `os policy` | `/etc/graphlume/policy.json` is present but not accepted | Fix the policy file |
+| `index` | No index exists, or it is unreadable | `graphlume init`, then `graphlume index` |
+| `index location` | The index is on a network file system | Move it to local storage |
+| `set-aside index` | Copies of an older index set aside during a rebuild remain beside it | Informational; they are deleted after 7 days, or delete them sooner if not needed |
+| `sqlite` | The bundled SQLite cannot be opened | Reinstall the binary |
+| `fts5` | The SQLite build lacks full-text search | Reinstall the binary |
+| `schema objects` | Expected tables or indexes are missing | `graphlume index --full` |
+| `storage` | Free pages take a large share of the database | `graphlume doctor --vacuum` |
+| `disk` | The volume holding the index has less free space than the index's own size (warn), or too little for writers to continue (fail) | Free space on that volume; a paused watcher resumes by itself |
+| `vacuum` | Reclaiming free space failed | Check disk space and permissions, then run `graphlume doctor --vacuum` again |
+| `fts optimize` | Optimizing the search index failed | Run `graphlume index --full` |
+| `size limit` | Files over `index.max_file_bytes` are not in the index | See [Files are missing from the index](#files-are-missing-from-the-index) |
+| `parse status` | The index recorded parse failures | See [Indexing](#indexing) |
+| `parse status age` | Parse statuses were written by an older version | `graphlume index --full` |
+| `parser resilience` | Parser panics were recovered while building the index | See [`parser panicked`](#indexing) |
+| `graph` | The graph could not be read | `graphlume doctor --verify-index` |
+| `resolution` | No references were recorded | `graphlume index && graphlume resolve` |
+| `deps.db` | The dependency database is missing or unreadable | Run the command that builds it again |
+| `staged files` | Files an interrupted compiler pass wrote are still in the repository | Remove the files it names, then run `graphlume index` |
+| `shipped toolchains` | A toolchain file in the full edition is missing or the wrong size | Reinstall the full edition |
+| `offline proof` | This machine cannot index with full compiler proof offline | Install the missing indexer or pack; `doctor` lists them |
+| `compiler proof` | GraphLume has no pinned compiler indexer to download for a language on this platform | Informational; install that indexer yourself for compiler proof |
+| `network trust` | A proxy or certificate blocks downloads | See [Downloads fail with a certificate error](#downloads-fail-with-a-certificate-error-behind-a-proxy) |
+| `audit redaction` | The audit log's redaction did not run as expected | Report it with `graphlume doctor --bundle` |
+| `cache plugins` | Cache-warming plugins are enabled and send requests | Disable them if you do not want the requests |
+| `semantic model` | The cached semantic model does not match its pin | Remove the cached model and let it download again |
+| `tee ignore rules` | Raw logs of failed commands are not excluded from git | Add the file `doctor` names to the ignore list it names |
+| `guidance` | The agent's memory file has no rule for GraphLume | `graphlume init --all` writes the rule |
+| `tool list` | The MCP tool list changes between runs | See [The client shows only some GraphLume tools](#the-client-shows-only-some-graphlume-tools-tool-cap) |
+| `mcp tools` | The profile exposes more tools than the client loads | See the tool cap entry in [Agents and MCP](#agents-and-mcp) |
+| `tool limit` | The profile exposes more tools than an installed client accepts | Set `mcp.profile: standard` in `.graphlume.yml`, or run `graphlume install --profile standard` |
+| `MCP registration` | `.mcp.json` is missing or unreadable | See [The agent has no GraphLume tools](#the-agent-has-no-graphlume-tools) |
+| `stale MCP entries` | A registration names a missing binary | See [binary not found](#the-client-reports-the-graphlume-server-as-failed-to-start-binary-not-found) |
+| `mcp registration` | The agent's MCP entry is missing or unreadable | `graphlume init --all` |
+| `Claude hook` | The Claude Code permission rules cannot be read | Fix that file |
+| `Claude session hook` | The session-start hook is missing or duplicated | `graphlume init --claude` |
+| `hook configuration` | GraphLume's hook file cannot be read | Fix the file `doctor` names, or delete it and run `graphlume init --claude` |
+| `hook permissions` | An allow rule covers every `graphlume hook wrap` command | Narrow the rule |
+| `hook ledger` | The hook's record cannot be written or read | Check the permissions of the `.graphlume` directory |
+| `other Bash hooks` | Another hook rewrites the same Bash commands | See [the hooks entry](#the-hook-never-fires-or-every-command-passes-through-unchanged) |
+| `git hooks` | The repository's git hooks are missing or out of date | `graphlume hooks install` |
+| `repo build consent` | Repository build consent was withdrawn or is stale | Run `graphlume init` at a terminal to answer again |
+| `status line` | The status line is not set up | `graphlume statusline install` |
+| `plugin manifest` | The repository's plugin manifest is absent | Informational; the one-line registration still works |

@@ -30,7 +30,7 @@ func TestEventEdgeFilesNamesTheFilesWhoseEdgesMeetAtATopicNode(t *testing.T) {
 		src, dst int64
 		file     string
 	}{{1, 10, "a.go"}, {2, 10, "b.go"}, {3, 10, "c.go"}, {4, 11, "d.go"}} {
-		stmts = append(stmts, fmt.Sprintf(`INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
+		stmts = append(stmts, fmt.Sprintf(`INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, evidence_file, evidence_line, source)
 			VALUES(1,%d,%d,'PUBLISHES','high','%s',%d,'source_code')`, e.src, e.dst, e.file, i+1))
 	}
 	for _, s := range stmts {

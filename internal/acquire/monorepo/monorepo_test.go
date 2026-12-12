@@ -1,11 +1,15 @@
 package monorepo
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func tree(t *testing.T, files map[string]string) string {
@@ -51,7 +55,7 @@ func TestResolveGoWork(t *testing.T) {
 		"libs/log/go.mod":         "module example.com/log\n",
 		"tools/go.mod":            "module example.com/tools\n",
 	})
-	sc, err := Resolve(root, []string{"services/orders"})
+	sc, err := Resolve(context.Background(), root, []string{"services/orders"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +79,7 @@ func TestResolvePNPM(t *testing.T) {
 		"packages/fixtures/package.json":       `{"name":"@acme/fixtures"}`,
 		"apps/web/node_modules/x/package.json": `{"name":"x"}`,
 	})
-	sc, err := Resolve(root, []string{"apps/web"})
+	sc, err := Resolve(context.Background(), root, []string{"apps/web"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +100,7 @@ func TestResolveMaven(t *testing.T) {
 <modules><module>util</module></modules></project>`,
 		"common/util/pom.xml": `<project><groupId>com.acme</groupId><artifactId>util</artifactId></project>`,
 	})
-	sc, err := Resolve(root, []string{"orders"})
+	sc, err := Resolve(context.Background(), root, []string{"orders"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +124,7 @@ func TestResolveBazel(t *testing.T) {
 		"bazel-out/k8/BUILD.bazel":      "",
 		"services/orders/BUILD.missing": "",
 	})
-	sc, err := Resolve(root, []string{"services/orders"})
+	sc, err := Resolve(context.Background(), root, []string{"services/orders"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,13 +145,13 @@ func TestResolveRootInsideAndAboveMembers(t *testing.T) {
 		"lib/go.mod":                 "module example.com/lib\n",
 		"svc/orders/internal/x/x.go": "package x\n",
 	})
-	sc, err := Resolve(root, []string{"svc/orders/internal/x"})
+	sc, err := Resolve(context.Background(), root, []string{"svc/orders/internal/x"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	check(t, sc, []string{"go:svc/orders"}, []string{"lib/**", "svc/billing/**"})
 
-	sc, err = Resolve(root, []string{"svc"})
+	sc, err = Resolve(context.Background(), root, []string{"svc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +171,7 @@ func TestResolveStaysInsideTheRepository(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "go.mod"), filepath.Join(root, "link", "go.mod")); err != nil {
 		t.Fatal(err)
 	}
-	sc, err := Resolve(root, []string{"a"})
+	sc, err := Resolve(context.Background(), root, []string{"a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +179,7 @@ func TestResolveStaysInsideTheRepository(t *testing.T) {
 		t.Errorf("members = %v, want only go:a", got)
 	}
 	for _, bad := range []string{"../x", "/abs", `C:\x`, ".."} {
-		if _, err := Resolve(root, []string{bad}); err == nil {
+		if _, err := Resolve(context.Background(), root, []string{bad}); err == nil {
 			t.Errorf("root %q was accepted", bad)
 		}
 	}
@@ -192,12 +196,12 @@ func TestResolveIsDeterministic(t *testing.T) {
 		"go.work":             "use ./g\n",
 		"g/go.mod":            "module g\n",
 	})
-	first, err := Resolve(root, []string{"p/a", "p/a/"})
+	first, err := Resolve(context.Background(), root, []string{"p/a", "p/a/"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
-		again, err := Resolve(root, []string{"p/a"})
+		again, err := Resolve(context.Background(), root, []string{"p/a"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,7 +222,7 @@ func TestResolveReportsManifestsThatDoNotParse(t *testing.T) {
 		"go.work":             "use ./g\n",
 		"g/go.mod":            "module g\n",
 	})
-	sc, err := Resolve(root, []string{"g"})
+	sc, err := Resolve(context.Background(), root, []string{"g"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,4 +231,87 @@ func TestResolveReportsManifestsThatDoNotParse(t *testing.T) {
 		t.Fatalf("problems = %q", sc.Problems)
 	}
 	check(t, sc, []string{"go:g"}, nil)
+}
+
+// TestWorkspaceGlobLinearTime: a pnpm-workspace.yaml glob of forty "**"
+// segments, checked against a directory forty deep, is decided in time
+// linear in the two, not by trying every way to split the path between the
+// "**" segments.
+func TestWorkspaceGlobLinearTime(t *testing.T) {
+	deep := strings.TrimSuffix(strings.Repeat("a/", 40), "/")
+	globs := []string{
+		strings.Repeat("**/", 40) + "zz",
+		strings.Repeat("**/a*/", 40) + "zz",
+	}
+	done := make(chan time.Duration, 1)
+	go func() {
+		start := time.Now()
+		for i := 0; i < 40; i++ {
+			// Every prefix of the deep directory, as the walk lists them.
+			if matchAny(globs, strings.Join(strings.Split(deep, "/")[:i+1], "/")) {
+				t.Error("a glob ending in zz matched a directory of a/a/...")
+			}
+		}
+		done <- time.Since(start)
+	}()
+	select {
+	case d := <-done:
+		if d > 50*time.Millisecond {
+			t.Errorf("matching took %v, want under 50ms", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("matching did not finish in 5s")
+	}
+
+	root := tree(t, map[string]string{
+		"pnpm-workspace.yaml":      "packages:\n  - '" + strings.Repeat("**/", 40) + "pkg'\n",
+		deep + "/pkg/package.json": `{"name":"deep"}`,
+		"apps/web/package.json":    `{"name":"web"}`,
+	})
+	sc, err := Resolve(context.Background(), root, []string{"apps"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirs(sc.Members); len(got) != 1 || got[0] != "pnpm:"+deep+"/pkg" {
+		t.Errorf("members = %v, want only the deep package", got)
+	}
+}
+
+// TestWorkspaceGlobCap: a manifest listing more globs than MaxManifestGlobs
+// declares nothing, and says so.
+func TestWorkspaceGlobCap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("packages:\n")
+	for i := 0; i <= MaxManifestGlobs; i++ {
+		b.WriteString("  - 'p" + strconv.Itoa(i) + "/*'\n")
+	}
+	root := tree(t, map[string]string{
+		"pnpm-workspace.yaml":    b.String(),
+		"p1/web/package.json":    `{"name":"web"}`,
+		"p2/orders/package.json": `{"name":"orders"}`,
+	})
+	sc, err := Resolve(context.Background(), root, []string{"p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sc.Members) != 0 {
+		t.Errorf("members = %v, want none from an over-long manifest", dirs(sc.Members))
+	}
+	if len(sc.Problems) != 1 || !strings.Contains(sc.Problems[0], "pnpm-workspace.yaml") ||
+		!strings.Contains(sc.Problems[0], strconv.Itoa(MaxManifestGlobs)) {
+		t.Errorf("problems = %q, want one naming the manifest and the limit", sc.Problems)
+	}
+}
+
+// TestResolveHonoursContext: a cancelled context stops Resolve.
+func TestResolveHonoursContext(t *testing.T) {
+	root := tree(t, map[string]string{
+		"pnpm-workspace.yaml":   "packages:\n  - 'apps/*'\n",
+		"apps/web/package.json": `{"name":"web"}`,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Resolve(ctx, root, []string{"apps"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Resolve with a cancelled context = %v, want context.Canceled", err)
+	}
 }

@@ -32,8 +32,12 @@ type ParseSummary struct {
 	// TextOnly is files indexed for full-text search with no definitions,
 	// because their grammar has no definition query or could not be used.
 	TextOnly int64 `json:"text_only"`
-	// TooLarge is files over the size limit: not parsed, not searchable.
+	// TooLarge is files over the size limit: not parsed. LineScanned of them
+	// (reason oversized) are still searchable by text, with definitions read
+	// by a line scan; the rest are not searchable at all.
 	TooLarge int64 `json:"too_large"`
+	// LineScanned is how many of TooLarge are text-indexed and line-scanned.
+	LineScanned int64 `json:"line_scanned,omitempty"`
 	// SkippedOther is every other file no tree was attempted for: no grammar,
 	// binary, empty, symlink and the rest. OtherReasons breaks it down.
 	SkippedOther int64 `json:"skipped_other"`
@@ -132,8 +136,11 @@ func (r *Registry) ParseSummary(ctx context.Context, runID int64) (ParseSummary,
 			case model.ParseReasonTextOnly, model.ParseReasonGrammarUnavailable:
 				s.TextOnly++
 				textLangs[lang]++
-			case model.ParseReasonTooLarge:
+			case model.ParseReasonTooLarge, model.ParseReasonOversized:
 				s.TooLarge++
+				if reason == model.ParseReasonOversized {
+					s.LineScanned++
+				}
 				s.LargestTooLarge = append(s.LargestTooLarge, note)
 			default:
 				s.SkippedOther++
@@ -214,7 +221,7 @@ func (r *Registry) RefreshRunHealth(ctx context.Context, runID int64) error {
 	if abandoned > 0 {
 		status = model.StatusDegraded
 	}
-	if _, err := r.db.Writer().ExecContext(ctx,
+	if _, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET status = ?, parse_failures = ?
 		  WHERE id = ? AND status IN ('ready','degraded')`,
 		string(status), abandoned, runID); err != nil {

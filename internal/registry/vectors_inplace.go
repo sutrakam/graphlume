@@ -178,6 +178,7 @@ func writeFileVectors(ctx context.Context, tx *sql.Tx, meta map[string]string, r
 		return 0, nil
 	}
 	var sources []EmbeddingSource
+	var ids []int64
 	for i := range symbols {
 		s := &symbols[i]
 		if !Embeddable(s.Kind) || s.ID <= 0 || kept[s.ID] {
@@ -188,9 +189,17 @@ func writeFileVectors(ctx context.Context, tx *sql.Tx, meta map[string]string, r
 			Signature: clipChars(s.Signature, embeddingSignatureChars), Doc: clipChars(s.Doc, embeddingDocChars),
 			Path: path, Line: s.Range.Start.Line, Exported: s.Exported,
 		})
+		ids = append(ids, s.ID)
 	}
 	if len(sources) == 0 {
 		return 0, nil
+	}
+	callees, err := calleeNames(ctx, tx, runID, ids)
+	if err != nil {
+		return 0, err
+	}
+	for i := range sources {
+		sources[i].Callees = callees[sources[i].SymbolID]
 	}
 	put, err := tx.PrepareContext(ctx, putEmbeddingSQL)
 	if err != nil {
@@ -271,4 +280,46 @@ func dropChangedVectors(ctx context.Context, tx *sql.Tx, ids []int64) error {
 		}
 	}
 	return nil
+}
+
+// callersOfGoneNames returns the symbols of other files that call, with exact
+// or high confidence, a symbol of path whose name the replacement symbols no
+// longer carry. Their embedded text names the callee, so their vectors go
+// when the file is replaced (dropChangedVectors). Nothing is read unless the
+// index holds vectors for runID.
+func callersOfGoneNames(ctx context.Context, tx *sql.Tx, meta map[string]string, runID int64, path string,
+	next []model.Symbol) ([]int64, error) {
+	if !metaDescribesRun(meta, runID) {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT x.src_id, d.name
+		  FROM edges_v x
+		  JOIN symbols d ON d.id = x.dst_id
+		  JOIN files df ON df.id = d.file_id
+		  JOIN symbols s ON s.id = x.src_id
+		  JOIN files sf ON sf.id = s.file_id
+		 WHERE x.index_run_id = ? AND x.kind = ? AND x.confidence IN (?, ?)
+		   AND df.index_run_id = ? AND df.path = ? AND sf.path <> ?`,
+		runID, string(model.EdgeCalls), string(model.ConfidenceExact), string(model.ConfidenceHigh), runID, path, path)
+	if err != nil {
+		return nil, fmt.Errorf("read the file's callers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	names := make(map[string]bool, len(next))
+	for i := range next {
+		names[next[i].Name] = true
+	}
+	var out []int64
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("scan the file's callers: %w", err)
+		}
+		if !names[name] {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
 }

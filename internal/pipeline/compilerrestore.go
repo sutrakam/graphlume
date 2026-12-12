@@ -42,6 +42,13 @@ type CompilerRestoreOutcome struct {
 // check is re-run in process); SCIP indexes do, and `watch` and `serve`'s
 // per-request check never run `resolve`.
 //
+// Engine v2 replaces a file in place (registry.WithStableIdentity): a
+// definition keeps its row and id, and the proven edges into it from
+// unchanged files stay. The loss is then confined to definitions that were
+// deleted, created or re-signed, and Incremental hands this repair only the
+// files where that happened; after a body edit it is given none and reads no
+// index. The call is kept for those files and for engine v1.
+//
 // THE REPAIR. For each project with a cached index, the index is read again and
 // an edge is written when its source is in a document that still describes its
 // file and its target is a definition in a document that does not (the files
@@ -91,8 +98,8 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 	if err != nil {
 		return out
 	}
-	sidecars, err := filepath.Glob(filepath.Join(dir, "*.key"))
-	if err != nil || len(sidecars) == 0 {
+	sidecars := sidecarFiles(dir)
+	if len(sidecars) == 0 {
 		return out
 	}
 
@@ -115,6 +122,12 @@ func RestoreCompilerProof(ctx context.Context, reg *registry.Registry, runID int
 			continue
 		}
 		family := languageFamily(indexer.Language(rec.Language))
+		if len(rec.Family) > 0 {
+			family = map[string]bool{}
+			for _, l := range rec.Family {
+				family[l] = true
+			}
+		}
 		prefix := ""
 		if rec.Dir != "." && rec.Dir != "" {
 			prefix = rec.Dir + "/"

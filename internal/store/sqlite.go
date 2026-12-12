@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,12 +63,19 @@ type DB struct {
 	// obs is the measurement connector's state; nil unless a GRAPHLUME_*
 	// measurement variable is set (observe.go).
 	obs *observer
+	// snapSlots bounds the snapshots held at once to one fewer than the
+	// reader pool's connections; nil when the pool has no connection to
+	// spare or the store has no separate writer (snapshot.go).
+	snapSlots chan struct{}
 	// guard is the WAL guard (walguard.go); nil without a separate writer.
 	guard *walGuard
 	// autocheckpointOff is set while SetWriterAutocheckpoint(0) is in force:
 	// a deliberately deferred checkpoint (a bulk build) which the guard
 	// respects.
 	autocheckpointOff atomic.Bool
+	// hub is the write-pass state (writepass.go); nil without a separate
+	// writer, where BeginPass is refused.
+	hub *passHub
 }
 
 // Path reports the on-disk location, or "" for in-memory stores.
@@ -81,8 +89,22 @@ func (d *DB) Path() string { return d.path }
 //
 // A goroutine that holds a write transaction must not open another: with one
 // writer connection the second call waits for the first forever.
+//
+// Past walWriterLimitBytes of -wal it first runs the WAL guard's RESTART
+// checkpoint (walguard.go), so writers cannot grow the log without bound.
+//
+// While a write pass is open (BeginPass), a call with the pass's context
+// joins it as a savepoint; any other call waits for the pass to end, up to
+// the busy timeout, and then fails with ErrPassBusy.
 func (d *DB) BeginWrite(ctx context.Context) (*sql.Tx, error) {
-	return d.Writer().BeginTx(ctx, nil)
+	var tx *sql.Tx
+	err := d.outsidePass(ctx, func() error {
+		d.guard.beforeWrite()
+		var err error
+		tx, err = d.Writer().BeginTx(ctx, nil)
+		return err
+	})
+	return tx, err
 }
 
 // writers maps the reader pool of each open store that has a separate writer
@@ -118,7 +140,7 @@ const DefaultAutocheckpointPages = 1000
 // (the one connection of the writer pool, which is never recycled, so the
 // setting stays with it until set again). 0 turns automatic checkpoints off.
 func (d *DB) SetWriterAutocheckpoint(ctx context.Context, pages int) error {
-	_, err := d.Writer().ExecContext(ctx, "PRAGMA wal_autocheckpoint = "+itoa(pages))
+	_, err := d.ExecWrite(ctx, "PRAGMA wal_autocheckpoint = "+itoa(pages))
 	if err == nil {
 		d.autocheckpointOff.Store(pages == 0)
 	}
@@ -214,19 +236,22 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// The writer pool goes through openSQL as the reader pool does: every
 		// write transaction runs on it, so the measurement connector (crash
 		// points, transaction statistics) has to see it.
-		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil)
+		hub := &passHub{}
+		w, obs, err := openSQL(dsn+"&_txlock=immediate", path, nil, wantFor(opts, true), hub.connector(true))
 		if err != nil {
 			return nil, fmt.Errorf("open sqlite writer: %w", err)
 		}
 		w.SetMaxOpenConns(1)
 		w.SetMaxIdleConns(1)
 		w.SetConnMaxLifetime(0)
-		if err := verifyPragmas(ctx, w, Options{SingleConn: true}); err != nil {
+		// Creates the writer's one connection, which checks its pragmas
+		// (WAL included) as it is created.
+		if err := firstConn(ctx, w, path); err != nil {
 			_ = w.Close()
 			return nil, err
 		}
 		readerDSN, _ := buildReaderPoolDSN(opts)
-		db, _, err := openSQL(readerDSN, path, obs)
+		db, _, err := openSQL(readerDSN, path, obs, wantFor(opts, false), hub.connector(false))
 		if err != nil {
 			_ = w.Close()
 			return nil, fmt.Errorf("open sqlite: %w", err)
@@ -248,15 +273,13 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 				}
 				return nil, err
 			}
-			if err := verifyPragmas(ctx, db, opts); err != nil {
-				_ = db.Close()
-				_ = w.Close()
-				return nil, err
-			}
 		}
 		makePrivate(path)
-		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}
-		d.guard = startWALGuard(d)
+		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs, hub: hub}
+		if maxConns > 1 {
+			d.snapSlots = make(chan struct{}, maxConns-1)
+		}
+		startWALGuard(d)
 		writers.Store(db, w)
 		return d, nil
 	}
@@ -267,7 +290,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		// pool's do.
 		dsn += "&_txlock=immediate"
 	}
-	db, obs, err := openSQL(dsn, path, nil)
+	db, obs, err := openSQL(dsn, path, nil, wantFor(opts, path != "" && !opts.ReadOnly), nil)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
@@ -295,9 +318,13 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			}
 		}
 
-		if err := verifyPragmas(ctx, db, opts); err != nil {
-			_ = db.Close()
-			return nil, err
+		if path == "" {
+			// An in-memory store: create its connection so a pragma that did
+			// not take effect is reported by Open.
+			if err := firstConn(ctx, db, path); err != nil {
+				_ = db.Close()
+				return nil, err
+			}
 		}
 	}
 	if path != "" && !opts.ReadOnly {
@@ -315,8 +342,15 @@ func maxOpenConns(opts Options) int {
 		// to ":memory:" would otherwise get its own empty database.
 		return 1
 	}
-	return 8
+	// Capped by the CPUs the process may use: more readers than that only
+	// add page caches without adding parallelism.
+	return max(1, min(8, runtime.GOMAXPROCS(0)))
 }
+
+// readerCachePragma is the page cache of a reader-pool connection (8 MB). The
+// writer keeps the 64 MB cache from connectionPragmas: it is the one
+// connection that rewrites many pages per transaction.
+const readerCachePragma = "cache_size(-8000)"
 
 // memCounter names in-memory databases uniquely.
 //
@@ -352,6 +386,8 @@ func connectionPragmas(opts Options) []string {
 	if opts.FastReadOnly {
 		return []string{
 			"busy_timeout(" + itoa(busyMillis(opts)) + ")",
+			"trusted_schema(0)",
+			"cell_size_check(1)",
 			"temp_store(MEMORY)",
 			"cache_size(-8000)",
 		}
@@ -360,6 +396,13 @@ func connectionPragmas(opts Options) []string {
 		// Referential integrity. The graph invariant gate depends on it.
 		"foreign_keys(1)",
 		"busy_timeout(" + itoa(busyMillis(opts)) + ")",
+		// A database file is input: a repository can commit one, and a
+		// snapshot comes from elsewhere. With trusted_schema off, SQL
+		// functions with side effects cannot run from its views, triggers
+		// or CHECK constraints; with cell_size_check on, a malformed b-tree
+		// page is reported as corruption instead of being read past.
+		"trusted_schema(0)",
+		"cell_size_check(1)",
 		"synchronous(NORMAL)",
 		"temp_store(MEMORY)",
 		"cache_size(-64000)",
@@ -421,6 +464,9 @@ func buildDSN(opts Options) (dsn, path string) {
 func buildReaderPoolDSN(opts Options) (dsn, path string) {
 	params := make([]string, 0, 8)
 	for _, p := range connectionPragmas(opts) {
+		if strings.HasPrefix(p, "cache_size(") {
+			p = readerCachePragma
+		}
 		params = append(params, "_pragma="+p)
 	}
 	params = append(params, "_pragma=journal_size_limit("+itoa(JournalSizeLimitBytes)+")")
@@ -437,47 +483,22 @@ func busyMillis(opts Options) int {
 
 func itoa(i int) string { return fmt.Sprintf("%d", i) }
 
-// verifyPragmas confirms the DSN settings actually took effect.
+// firstConn creates a pool's first connection, which checkedConnector checks
+// as it is created, and reports a damaged file as ErrCorrupt.
 //
-// It samples CONCURRENTLY and across more goroutines than the pool holds, which
-// is the only way to observe a per-connection setting that was applied to just
-// one connection. Checking once on a single borrowed connection is what let the
-// original bug through — the check reused the connection it had configured.
-func verifyPragmas(ctx context.Context, db *sql.DB, opts Options) error {
-	samples := 32
-	if opts.SingleConn {
-		samples = 1 // the one connection there is
+// Pragmas are not sampled across the pool here: every connection is checked
+// when the driver creates it (connpragmas.go), the ones opened later
+// included, so filling the pool at Open to sample it would only make every
+// command load the schema on each of its connections.
+func firstConn(ctx context.Context, db *sql.DB, path string) error {
+	err := db.PingContext(ctx)
+	if err == nil {
+		return nil
 	}
-
-	var (
-		wg  sync.WaitGroup
-		mu  sync.Mutex
-		bad int
-	)
-	for i := 0; i < samples; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var fk int
-			if err := db.QueryRowContext(ctx,
-				`SELECT foreign_keys FROM pragma_foreign_keys`).Scan(&fk); err != nil {
-				return
-			}
-			if fk != 1 {
-				mu.Lock()
-				bad++
-				mu.Unlock()
-			}
-		}()
+	if path != "" && IsCorrupt(err) {
+		return &ErrCorrupt{Path: path, Cause: err}
 	}
-	wg.Wait()
-
-	if bad > 0 {
-		return fmt.Errorf("foreign_keys is off on %d of %d sampled connections; "+
-			"ON DELETE CASCADE would silently not fire and the graph would accumulate "+
-			"dangling rows", bad, samples)
-	}
-	return nil
+	return err
 }
 
 // OpenMemory is a convenience for tests: an in-memory store, fully migrated.

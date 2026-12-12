@@ -49,6 +49,7 @@ func TestSetupFailsWhenAnAgentConfigCannotBeWritten(t *testing.T) {
 // --hook chooses how the hook --claude registers runs; without --claude it is
 // refused rather than ignored.
 func TestInitRefusesHookWithoutClaude(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if out, err := run(t, root, "init", "--hook", "mcp"); err == nil || !strings.Contains(err.Error(), "--hook needs --claude") {
 		t.Fatalf("init --hook without --claude = %v\n%s", err, out)

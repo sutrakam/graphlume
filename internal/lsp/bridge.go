@@ -37,6 +37,9 @@ type BridgeOptions struct {
 	// on the command line, so a caller that skipped that clamp still starts
 	// no such server.
 	Restrictions security.Restrictions
+	// PassEnv is config indexers.pass_env: variables passed to every server
+	// beyond childenv's allow-list.
+	PassEnv []string
 }
 
 // BridgeStep records what happened for one language's LSP bridge run.
@@ -200,6 +203,29 @@ func serverEnv(lang indexer.Language) []string {
 		return []string{"RUSTUP_AUTO_INSTALL=0", "CARGO_NET_OFFLINE=true"}
 	}
 	return nil
+}
+
+// childKind names the childenv kind of a language's server.
+func childKind(lang indexer.Language) string {
+	switch lang {
+	case indexer.LangGo:
+		return "go"
+	case indexer.LangRust:
+		return "rust"
+	case indexer.LangPython:
+		return "python"
+	case indexer.LangTypeScript:
+		return "node"
+	case indexer.LangJava:
+		return "java"
+	case indexer.LangCSharp:
+		return "dotnet"
+	case indexer.LangRuby:
+		return "ruby"
+	case indexer.LangCPP:
+		return "clang"
+	}
+	return string(lang)
 }
 
 // serverRunsRepoCode reports whether starting spec in a repository runs code
@@ -559,6 +585,8 @@ func runLanguageSession(
 		ServerName: spec.Name,
 		Logger:     opts.Logger,
 		Env:        serverEnv(spec.Language),
+		Kind:       childKind(spec.Language),
+		PassEnv:    opts.PassEnv,
 	})
 	if err != nil {
 		step.SkippedReason = fmt.Sprintf("failed to spawn %s: %v", spec.Name, err)

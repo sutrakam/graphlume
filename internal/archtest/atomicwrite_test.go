@@ -43,7 +43,7 @@ var atomicAllow = allowList{
 	"internal/cli.startResolveProfile":         profile,
 	"internal/cli.newAutoIndexCmd":             marker + " (reindex.pending)",
 	"internal/cli.enrichRun":                   marker + " (the enricher's rerun request, empty)",
-	"internal/cli.hubEnricher.Start":           marker + " (the enricher's rerun request, empty)",
+	"internal/cli.enrichQueue.Start":           marker + " (the enricher's rerun request, empty)",
 	"internal/cli.editRefresher.leaderPass":    marker + " (reindex.pending)",
 	"internal/cli.editRefresher.followerCheck": marker + " (reindex.pending)",
 	"internal/cli.nameHolder":                  "the lock's .pid note under .graphlume/, read only to name the holder in a message",
@@ -52,7 +52,6 @@ var atomicAllow = allowList{
 	"internal/cli.captureReadResponse":         "a new debug capture under .graphlume/ with a name of its own, never a file someone else reads while it is written",
 	"internal/cli.writeOverlay":                "files in a private scratch directory made for one go -overlay build check",
 	"internal/cli.ghClient.run":                "a download from gh into a temporary file the caller verifies before it moves anything into place",
-	"internal/cli.spawnHub":                    "the hub's log in ~/.graphlume, truncated for the new hub; not in the repository",
 }
 
 func atomicWriteRule(pkgs []*packages.Package, pkgPath string) []finding {
@@ -72,7 +71,9 @@ func atomicWriteRule(pkgs []*packages.Package, pkgPath string) []finding {
 			switch {
 			case isPkgFunc(f, "os", "Rename"):
 				renames = true
-			case isPkgFunc(f, "os", "WriteFile", "Create"):
+			case isPkgFunc(f, "os", "WriteFile", "Create"),
+				// It truncates and writes in place, refusing only a link.
+				isPkgFunc(f, modulePath+"/internal/safefile", "WriteNoFollow"):
 				writes = append(writes, call)
 			case isPkgFunc(f, "os", "OpenFile") && len(call.Args) == 3 && overwrites(p, call.Args[1]):
 				writes = append(writes, call)

@@ -14,6 +14,7 @@ import (
 // it passes a summed index, fails one holding a dependency no edge makes,
 // and does not compare summaries no rule reads (the run marked for a sum).
 func TestDoctorComparesTheDependencySummariesWithTheEdges(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)

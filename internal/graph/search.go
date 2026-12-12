@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -105,6 +106,10 @@ func costSearch(ctx context.Context, q Query, roots []int64, hubLimit int, hk se
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
+		if !q.Deadline.IsZero() && !time.Now().Before(q.Deadline) {
+			res.truncate(deadlineReason)
+			return res.done(hubLimit, index), nil
+		}
 		cost := h[0].cost
 		var batch []label
 		// One batch can reach a node twice: a deeper, stronger route pops
@@ -182,6 +187,9 @@ func costSearch(ctx context.Context, q Query, roots []int64, hubLimit int, hk se
 		}
 		if kept > 0 && hk.afterLevel != nil {
 			hk.afterLevel(deepest + 1)
+		}
+		if kept > 0 && q.OnLevel != nil {
+			q.OnLevel(deepest+1, len(res.Nodes))
 		}
 	}
 

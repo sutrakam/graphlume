@@ -67,6 +67,14 @@ inputs:
     description: 'auto (default): the installer verifies the GraphLume release signature when cosign or a signed-in gh is available, and warns when neither is. require: install cosign first and fail unless the signature verifies.'
     required: false
     default: 'auto'
+  select-tests-base:
+    description: 'A branch name (for example origin/main). When set, "graphlume tests --select" writes the tests this change needs to graphlume-out/selected-tests.json. The selection rules are read from the merge base with that branch, so the pull request cannot weaken them; tests with uncertain coverage are always selected. Needs enough fetch depth to find the merge base.'
+    required: false
+    default: ''
+  select-tests-evidence:
+    description: 'Path to a coverage map measured at the merge base (used by select-tests-base). It is used only when its commit is the merge base and its SHA-256 digest matches.'
+    required: false
+    default: ''
 
 outputs:
   sarif-path:
@@ -76,6 +84,10 @@ outputs:
     description: 'Path to the generated PR report file'
     value: ${{ inputs.pr-report-out }}
 
+  verdict:
+    description: 'The overall verdict for a pull request: BLOCK, REVIEW or APPROVE (empty outside pull requests). BLOCK fails the job, so the check-run conclusion is failure; thresholds are in .graphlume/review.yml'
+    value: ${{ steps.verdict.outputs.verdict }}
+
 runs:
   using: 'composite'
   steps:
@@ -84,13 +96,19 @@ runs:
       uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
     - name: Ensure GraphLume Binary
+      if: runner.os != 'Windows'
       shell: bash
       env:
         GRAPHLUME_REQUIRE_PROVENANCE: ${{ inputs.verify-provenance == 'require' && '1' || '0' }}
         VERSION: ${{ inputs.version }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        if command -v graphlume >/dev/null 2>&1; then
+        # A binary already on PATH is used only when it is the requested
+        # version (any version when "latest" is requested). A release binary
+        # prints its tag, "graphlume v1.1.0 (commit ...)", so the v is optional.
+        want="${VERSION#v}"
+        if command -v graphlume >/dev/null 2>&1 \
+          && { [ "$VERSION" = "latest" ] || graphlume version 2>/dev/null | grep -Eq "^graphlume v?${want//./\\.}[ -]"; }; then
           echo "Using existing graphlume binary: $(command -v graphlume)"
           graphlume version || true
         else
@@ -100,6 +118,28 @@ runs:
           export PATH="${RUNNER_TEMP}/bin:$PATH"
           graphlume version || true
         fi
+
+    - name: Ensure GraphLume Binary (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        GRAPHLUME_REQUIRE_PROVENANCE: ${{ inputs.verify-provenance == 'require' && '1' || '0' }}
+        VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        $want = $env:VERSION.TrimStart('v')
+        $existing = Get-Command graphlume -ErrorAction SilentlyContinue
+        $current = if ($existing) { (& graphlume version 2>$null | Out-String) } else { "" }
+        if ($existing -and ($env:VERSION -eq 'latest' -or $current -match "^graphlume v?$([regex]::Escape($want))[ -]")) {
+          Write-Host "Using existing graphlume binary: $($existing.Source)"
+        } else {
+          $bin = Join-Path $env:RUNNER_TEMP 'bin'
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          & (Join-Path $env:ACTION_PATH 'install.ps1') -Dir $bin -Version $env:VERSION
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+          $env:Path = "$bin;$env:Path"
+        }
+        graphlume version
 
     - name: Index and Resolve Code Graph
       shell: bash
@@ -148,6 +188,18 @@ runs:
       # doctor exits 1 for a warning, which names its remedy, and 2 for a
       # failed check; only a failed check fails the step.
       run: graphlume doctor --verify-index || [ "$?" -eq 1 ]
+
+    - name: Select Tests
+      if: inputs.select-tests-base != ''
+      shell: bash
+      env:
+        SELECT_BASE: ${{ inputs.select-tests-base }}
+        SELECT_EVIDENCE: ${{ inputs.select-tests-evidence }}
+      run: |
+        mkdir -p graphlume-out
+        set -- tests --select --base "$SELECT_BASE"
+        if [ -n "$SELECT_EVIDENCE" ]; then set -- "$@" --evidence "$SELECT_EVIDENCE"; fi
+        graphlume --json "$@" > graphlume-out/selected-tests.json
 
     - name: Export Index Snapshot
       if: inputs.upload-index == 'true'
@@ -207,9 +259,10 @@ runs:
       shell: bash
       env:
         BASE_REF: ${{ github.base_ref }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         if [ -n "$BASE_REF" ]; then
-          git fetch origin "$BASE_REF" --depth=1 || true
+          sh "${ACTION_PATH}/scripts/action/fetch-base.sh" "$BASE_REF"
           graphlume --json impact --base "origin/$BASE_REF" --head HEAD --limit 0 > graphlume-out/impact.json || true
         fi
 
@@ -219,7 +272,7 @@ runs:
       env:
         BASE_REF: ${{ github.base_ref }}
       run: |
-        # verify exits 1 on a fact and 2 when nothing was verified, and writes
+        # verify exits 1 on a fact and 3 when nothing was verified, and writes
         # its report either way; the comment states it, and the gate below
         # stays the architecture and blindspot rules. Output that is not a
         # report (an error) is removed, so the comment says "not run".
@@ -230,6 +283,37 @@ runs:
         fi
         graphlume --json hotspots > graphlume-out/hotspots.json || rm -f graphlume-out/hotspots.json
 
+    - name: Compute the Verdict
+      id: verdict
+      if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        # pr-impact exits 1 for BLOCK and 0 otherwise; the report and the
+        # comment are still produced, and the last step fails the job.
+        if [ -n "$BASE_REF" ]; then
+          args=(--base "origin/$BASE_REF")
+          if [ -f graphlume-out/verify.json ]; then
+            args+=(--verify graphlume-out/verify.json)
+          fi
+          # Exit 1 is BLOCK (the verdict is still in the output); any other
+          # failure leaves no verdict, which is a warning, not a pass.
+          rc=0
+          graphlume --json pr-impact "${args[@]}" > graphlume-out/verdict.json || rc=$?
+          verdict=""
+          if command -v jq >/dev/null 2>&1; then
+            verdict=$(jq -r '.verdict.verdict // empty' graphlume-out/verdict.json 2>/dev/null || true)
+          fi
+          case "$verdict" in
+            BLOCK|REVIEW|APPROVE) echo "verdict=$verdict" >> "$GITHUB_OUTPUT" ;;
+            *)
+              rm -f graphlume-out/verdict.json
+              echo "::warning::GraphLume produced no verdict (pr-impact exit $rc); the check does not reflect the change"
+              ;;
+          esac
+        fi
+
     - name: Render PR and SARIF Reports
       shell: bash
       env:
@@ -239,7 +323,7 @@ runs:
         mkdir -p "$(dirname "$SARIF_OUT")" "$(dirname "$PR_OUT")"
         graphlume report sarif --arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$SARIF_OUT"
         args=(--arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$PR_OUT")
-        for input in impact verify hotspots; do
+        for input in impact verify hotspots verdict; do
           if [ -f "graphlume-out/$input.json" ]; then
             args+=("--$input" "graphlume-out/$input.json")
           fi
@@ -281,3 +365,10 @@ runs:
       env:
         FAIL_ON: ${{ inputs.fail-on }}
       run: graphlume blindspots --fail-on "$FAIL_ON"
+
+    - name: Enforce the Verdict
+      if: github.event_name == 'pull_request' && steps.verdict.outputs.verdict == 'BLOCK'
+      shell: bash
+      run: |
+        echo "::error::GraphLume verdict BLOCK; see the pull request report for the reasons"
+        exit 1

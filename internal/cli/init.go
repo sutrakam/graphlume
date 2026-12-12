@@ -14,9 +14,11 @@ import (
 
 	"github.com/satyendrakumarsingh/graphlume/internal/config"
 	"github.com/satyendrakumarsingh/graphlume/internal/enrich"
+	"github.com/satyendrakumarsingh/graphlume/internal/indexer"
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
 	"github.com/satyendrakumarsingh/graphlume/internal/resolve/gotypes"
 	"github.com/satyendrakumarsingh/graphlume/internal/semantic/fetch"
+	"github.com/satyendrakumarsingh/graphlume/internal/sharedstore"
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
 )
 
@@ -33,13 +35,19 @@ func newInitCmd(g *Global) *cobra.Command {
 		withClaude   bool
 		withHooks    bool
 		noHooks      bool
+		noStatusline bool
 		hookMode     string
 		noSemantic   bool
 		assumeYes    bool
 		allowBuild   bool
+		dryRun       bool
+		planOnly     bool
 		localOnly    bool
 		profileFlag  string
 		ide          string
+		clientFlag   []string
+		workers      int
+		memLimit     string
 	)
 	cmd := &cobra.Command{
 		Use:   "init",
@@ -83,10 +91,17 @@ func newInitCmd(g *Global) *cobra.Command {
    merges, branch switches and the end of a rebase; nothing keeps running between them.
    Hooks kept in the work tree (core.hooksPath, shared with the team) are left for
    'graphlume hooks install'. --no-hooks leaves them out of --all.
+   With --all, when Claude Code is detected and no settings file sets a statusLine, GraphLume's is
+   installed; another status line is never replaced (the command to switch is printed).
+   --no-statusline leaves it out.
 7. Registers the Claude Code hook that wraps noisy commands and answers whole-file reads and
    symbol searches from the index (when --claude is passed). It changes how Claude Code's tool
    calls run, so --all does not imply it. 'graphlume clean --agents' takes it out.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			sweepAbandonedTemp()
+			if err := validateMemoryFlags(workers, memLimit); err != nil {
+				return err
+			}
 			if withSemantic && noSemantic {
 				return fmt.Errorf("%w: --semantic and --no-semantic contradict each other", errInvalidArgument)
 			}
@@ -98,6 +113,17 @@ func newInitCmd(g *Global) *cobra.Command {
 			if cmd.Flags().Changed("hook") && !withClaude {
 				return fmt.Errorf("%w: --hook needs --claude: it chooses how the hook --claude registers runs", errInvalidArgument)
 			}
+			if len(clientFlag) > 0 {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return err
+				}
+				if err := checkOnlyClients(home, g.cfg.RepoRoot, clientFlag); err != nil {
+					return err
+				}
+				// Naming a client is asking for it to be registered.
+				withAgents = true
+			}
 			switch ide {
 			case "":
 			case "all":
@@ -107,7 +133,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				withAgents = true
 			default:
 				return fmt.Errorf("%w: --ide %q: the only value is all (every supported client detected on this machine, as --agents); "+
-					"for one client, run 'graphlume install --only <client>'", errInvalidArgument, ide)
+					"for named clients, use --client <name>", errInvalidArgument, ide)
 			}
 			wizard := withAll
 			if withAll {
@@ -135,7 +161,21 @@ func newInitCmd(g *Global) *cobra.Command {
 			if err := refuseLinkedIndexDir(dir); err != nil {
 				return err
 			}
+			if err := refuseTrackedIndexDir(cfg.RepoRoot); err != nil {
+				return err
+			}
 
+			if planOnly {
+				return runIndexPlan(ctx, cmd.OutOrStdout(), g)
+			}
+			if dryRun {
+				return runInitDryRun(cmd.OutOrStdout(), g.JSON, initPlan{
+					root: cfg.RepoRoot, force: force, index: withIndex, agents: withAgents, rules: withRules,
+					hooks: withHooks, claude: withClaude, hookMode: hookMode, indexers: withIndexers,
+					semantic: withSemantic || (wizard && !noSemantic), profile: profileFlag,
+					localOnly: localOnly, clients: clientFlag, auditLogPath: filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"),
+				})
+			}
 			if err := os.MkdirAll(dir, 0o750); err != nil {
 				return fmt.Errorf("create %s: %w", dir, err)
 			}
@@ -160,6 +200,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			defer releaseInit()
 
 			existed := false
+			var carried *heldRows
 			if _, err := os.Stat(primary); err == nil && !force {
 				// Running init again is how people check their setup, so it
 				// reuses the index rather than failing. A damaged index is
@@ -196,12 +237,44 @@ func newInitCmd(g *Global) *cobra.Command {
 					}
 				}
 			} else if err == nil && force {
-				if err := os.Remove(primary); err != nil {
+				// Invariants are written by people; a rebuild cannot recreate
+				// them. They are held in memory across the remove and put into
+				// the new index, and the old file is kept as index.db.pre-force
+				// until the next successful index.
+				kept, err := holdHumanRows(ctx, primary)
+				if err != nil {
+					return err
+				}
+				if kept != nil {
+					defer kept.close()
+					carried = kept
+					checkpointForBackup(ctx, primary)
+					_ = os.Remove(primary + preForceSuffix)
+					if err := os.Rename(primary, primary+preForceSuffix); err != nil {
+						return fmt.Errorf("set the existing index aside: %w", err)
+					}
+				} else if err := os.Remove(primary); err != nil {
 					return fmt.Errorf("remove existing index: %w", err)
 				}
 				_ = os.Remove(primary + "-wal")
 				_ = os.Remove(primary + "-shm")
 				g.Log().Warn("removed existing index", "path", primary)
+			}
+
+			// A new index starts from the shared store's committed index of
+			// HEAD or its nearest ancestor, when there is one; the index pass
+			// below then updates it to the working tree. --force starts over.
+			var shared *sharedstore.Store
+			seededFrom := ""
+			if withIndex {
+				shared = sharedStoreFor(g)
+			}
+			if shared != nil && !existed && !force {
+				if _, err := os.Lstat(primary); os.IsNotExist(err) {
+					if head, ok := sharedstore.Head(ctx, cfg.RepoRoot); ok {
+						seededFrom, _ = shared.Seed(cfg.RepoRoot, head)
+					}
+				}
 			}
 
 			initSpin := newProgressBar(cmd.ErrOrStderr(), "init", g.Quiet || g.JSON)
@@ -235,6 +308,14 @@ func newInitCmd(g *Global) *cobra.Command {
 				releaseInit()
 				return err
 			}
+			keptInvariants := 0
+			if carried != nil && carried.db != nil {
+				if keptInvariants, err = store.CarryHumanTables(ctx, carried.db.DB, db); err != nil {
+					_ = db.Close()
+					releaseInit()
+					return fmt.Errorf("put the invariants back (they are still in %s): %w", primary+preForceSuffix, err)
+				}
+			}
 			_ = db.Close()
 			releaseInit()
 
@@ -246,7 +327,11 @@ func newInitCmd(g *Global) *cobra.Command {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Scoped to workspace %q; later commands use it too (graphlume init --workspace \"\" to undo).\n", g.Workspace)
 				}
 			}
-			registerThisProject(ctx, g, cfg, dir, primary, version)
+			// A temporary checkout (--at) is removed once it is indexed, so
+			// it gets no registry entry.
+			if !g.ephemeral {
+				registerThisProject(ctx, g, cfg, dir, primary, version)
+			}
 
 			var hookDid []string
 			if withClaude {
@@ -264,12 +349,18 @@ func newInitCmd(g *Global) *cobra.Command {
 			var doc map[string]any
 			if g.JSON {
 				doc = map[string]any{
-					"project":            cfg.ProjectName,
-					"index_path":         primary,
-					"schema_version":     version,
-					"migrations_applied": applied,
-					"accuracy_mode":      cfg.Accuracy,
-					"indexed":            false,
+					"project":              cfg.ProjectName,
+					"index_path":           primary,
+					"index_schema_version": version,
+					"migrations_applied":   applied,
+					"accuracy_mode":        cfg.Accuracy,
+					"indexed":              false,
+				}
+				if carried != nil {
+					doc["kept_invariants"] = keptInvariants
+				}
+				if seededFrom != "" {
+					doc["seeded_from"] = seededFrom
 				}
 				if withClaude {
 					doc["claude_hook"] = hookDid
@@ -290,8 +381,20 @@ func newInitCmd(g *Global) *cobra.Command {
 			} else {
 				_, _ = fmt.Fprintf(out, "Initialized GraphLume for %q\n", cfg.ProjectName)
 			}
+			if seededFrom != "" {
+				_, _ = fmt.Fprintf(out, "Started the index from the shared store's index of commit %s; it is updated below.\n", shortSHA(seededFrom))
+			}
 			if withClaude {
 				printClaudeHookSetup(out, hookDid)
+			}
+			if carried != nil {
+				if carried.db == nil {
+					_, _ = fmt.Fprintf(out, "The old index could not be read, so no invariants were carried over; it stays at %s "+
+						"(graphlume invariant export can read it once it is moved back).\n", primary+preForceSuffix)
+				} else {
+					_, _ = fmt.Fprintf(out, "kept %d invariant(s); the old index stays at %s until the next successful graphlume index\n",
+						keptInvariants, primary+preForceSuffix)
+				}
 			}
 			if !hasProjectFiles(cfg.RepoRoot) {
 				_, _ = fmt.Fprintf(out, "No source files in %s yet, so the index will be empty. Run graphlume index after you add code.\n", cfg.RepoRoot)
@@ -309,10 +412,15 @@ func newInitCmd(g *Global) *cobra.Command {
 			// One reader for every question init asks, so an answer typed
 			// ahead is not lost to the first reader's buffer.
 			in := bufio.NewReader(cmd.InOrStdin())
-			wantIndexers := (!existed || force || cmd.Flags().Changed("indexers")) &&
+			// A temporary checkout's build (--at) writes to no one, so it
+			// asks nothing: a question would wait unseen.
+			wantIndexers := !g.ephemeral && (!existed || force || cmd.Flags().Changed("indexers")) &&
 				(withIndexers || (withIndex && setupInteractive()))
 			wantIndexers = wantIndexers && (!g.JSON || assumeYes)
 			if wantIndexers {
+				if note := indexer.HostPlatformProofNote(); note != "" {
+					ui.Info("%s (a C++ or Ruby indexer you install yourself still works)", note)
+				}
 				runGuidedSetup(ctx, g, in, out, assumeYes, allowBuild)
 				setupRan = true
 				if ctx.Err() != nil {
@@ -345,11 +453,16 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 
 			if withIndex {
+				// The graph is published before any vector: the index
+				// passes below defer them, and the embedding job writes
+				// them once the graph answers.
+				g.setEmbedDeferred(true)
 				_, _ = fmt.Fprintln(out)
 				ui.StepHeader(1, 2, "Indexing codebase files")
 				g.nestedAfterResolve = true
 				idxCmd := newIndexCmd(g)
 				idxCmd.Annotations = map[string]string{"caller": "init"}
+				forwardMemoryFlags(idxCmd, workers, memLimit)
 				idxCmd.SetContext(ctx)
 				idxCmd.SetOut(out)
 				idxCmd.SetErr(cmd.ErrOrStderr())
@@ -360,6 +473,7 @@ func newInitCmd(g *Global) *cobra.Command {
 				_, _ = fmt.Fprintln(out)
 				ui.StepHeader(2, 2, "Resolving cross-file reference graph")
 				resCmd := newResolveCmd(g)
+				forwardMemoryFlags(resCmd, workers, memLimit)
 				if allowBuild {
 					_ = resCmd.Flags().Set("allow-repo-build", "true")
 				}
@@ -368,6 +482,19 @@ func newInitCmd(g *Global) *cobra.Command {
 				resCmd.SetErr(cmd.ErrOrStderr())
 				if err := resCmd.RunE(resCmd, nil); err != nil {
 					return fmt.Errorf("initial resolve: %w", err)
+				}
+				// Known limit: embedding is deferred, so the committed index
+				// holds no vector yet, and a committed index is never
+				// replaced; a worktree seeded from it runs its own embedding
+				// job. Committing here keeps the graph shared the moment it
+				// answers, before init writes its own files.
+				commitToSharedStore(ctx, g, shared, primary)
+				g.markEmbeddingPending(ctx)
+				if !allowBuild {
+					writeJavaProofNote(out, ctx, cfg.RepoRoot)
+				}
+				if counts := indexedLanguageCounts(ctx, g); counts != nil {
+					writeHeuristicOnlyNote(out, counts)
 				}
 				if doc != nil {
 					doc["indexed"] = true
@@ -407,7 +534,7 @@ func newInitCmd(g *Global) *cobra.Command {
 						Command: "graphlume",
 						Args:    serverArgs,
 					}
-					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, nil)
+					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, clientFlag)
 					if doc != nil {
 						doc["agents"] = results
 					}
@@ -426,6 +553,20 @@ func newInitCmd(g *Global) *cobra.Command {
 				}
 			} else if doc != nil {
 				doc["agents"] = nil
+			}
+
+			if withAll && !noStatusline {
+				// Claude Code's status line, only where none is set.
+				if home, err := os.UserHomeDir(); err == nil {
+					state, err := initStatusline(home, cfg.RepoRoot, localOnly, out)
+					if err != nil {
+						g.Log().Warn("install status line", "error", err)
+						state = "failed: " + err.Error()
+					}
+					if doc != nil {
+						doc["statusline"] = state
+					}
+				}
 			}
 
 			if withRules {
@@ -496,6 +637,21 @@ func newInitCmd(g *Global) *cobra.Command {
 				spin.Stop()
 			}
 
+			if withIndex {
+				// The graph is committed and answering; now its vectors.
+				g.setEmbedDeferred(false)
+				if p := startEmbeddingJob(ctx, g, ui, out); p != nil && doc != nil {
+					doc["embedding_job"] = p
+				}
+				if ctx.Err() != nil {
+					return errInterrupted
+				}
+			}
+
+			if err := tagConfigSchema(cfg.RepoRoot); err != nil {
+				g.Log().Warn("add the schema comment to "+config.RepoConfigName, "error", err)
+			}
+
 			if !setupRan {
 				setupHints(ctx, g, out)
 			}
@@ -524,6 +680,8 @@ func newInitCmd(g *Global) *cobra.Command {
 		},
 	}
 
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print every file init would write and every hook it would install, and write nothing")
+	cmd.Flags().BoolVar(&planOnly, "plan", false, "walk only and report what indexing this repository would cover and cost (languages with proof tier, indexers found or missing, largest excluded trees, time, memory and size estimates), and write nothing")
 	cmd.Flags().BoolVar(&force, "force", false, "recreate the index if it already exists")
 	cmd.Flags().BoolVar(&g.keepNested, "keep-nested", false, keepNestedHelp)
 	cmd.Flags().BoolVar(&withAll, "all", false, "run full onboarding wizard (guided compiler indexer setup, index, resolve, register agents, inject rules)")
@@ -531,18 +689,22 @@ func newInitCmd(g *Global) *cobra.Command {
 	cmd.Flags().BoolVar(&withAgents, "agents", false, "auto-register MCP server with detected coding agents")
 	cmd.Flags().StringVar(&hookMode, "hook", hookModeCommand, "with --claude: how the PreToolUse hook runs; mcp asks the running graphlume server instead of starting a process per tool call (needs a Claude Code that runs mcp_tool PreToolUse hooks; not yet verified against one)")
 	cmd.Flags().BoolVar(&withClaude, "claude", false, "register GraphLume's PreToolUse hook in this project's .claude/settings.json (other hooks are kept), write a default .graphlume/pipeline.toml, and ignore .graphlume/tee/ in .gitignore and .claudeignore; not part of --all")
+	cmd.Flags().StringSliceVar(&clientFlag, "client", nil, "register the MCP server only in the named clients (e.g. --client cursor,claude-code); implies --agents")
 	cmd.Flags().StringVar(&ide, "ide", "", "all: register the MCP server in every supported coding agent and IDE detected on this machine (an alias of --agents)")
+	_ = cmd.Flags().MarkDeprecated("ide", "use --agents, or --client <name>")
 	cmd.Flags().BoolVar(&withRules, "rules", false, "inject agent guidance into AGENTS.md / .cursorrules")
 	cmd.Flags().BoolVar(&withIndexers, "indexers", false, "walk through the compiler indexers detected languages need, before indexing (implied by --all); says what each download is and asks first")
 	cmd.Flags().BoolVar(&withSemantic, "semantic", false, "turn on semantic (by-meaning) search and embed the index, without asking (the flag is the consent); a build without the built-in model takes it from --model-dir or GRAPHLUME_MODEL_MIRROR, verified first (on an existing repository, run \"graphlume semantic enable\" instead)")
 	cmd.Flags().BoolVar(&withHooks, "hooks", false, "install GraphLume's git hooks (post-commit, post-merge, post-checkout, post-rewrite), which update the index in the background (implied by --all)")
+	cmd.Flags().BoolVar(&noStatusline, "no-statusline", false, "with --all, do not install GraphLume's Claude Code status line")
 	cmd.Flags().BoolVar(&noHooks, "no-hooks", false, "with --all, do everything except installing git hooks")
 	cmd.Flags().BoolVar(&noSemantic, "no-semantic", false, "with --all, do everything except the semantic search model")
-	cmd.Flags().BoolVar(&assumeYes, "yes", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
+	cmd.Flags().BoolVarP(&assumeYes, "yes", "y", false, "without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with --all, the semantic search model; never a toolchain or a repository build")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false, "let setup generate compile_commands.json by running the repository's own build, and let resolve run indexers that execute code the repository chooses")
+	addMemoryFlags(cmd, &workers, &memLimit)
 	cmd.Flags().BoolVar(&localOnly, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&localOnly, "project-scope", false, "alias for --local")
-	cmd.Flags().StringVar(&profileFlag, "profile", string(config.DefaultProfile), "MCP profile to configure for agents (minimal, standard, full, compact or frontdoor)")
+	addProfileFlag(cmd, &profileFlag, string(config.DefaultProfile))
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }
@@ -655,7 +817,7 @@ func printInitQualitySummary(ctx context.Context, g *Global, out io.Writer) {
 		return
 	}
 	var edges int64
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges WHERE index_run_id = ?`, run.ID).Scan(&edges); err != nil || edges == 0 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM edges_v WHERE index_run_id = ?`, run.ID).Scan(&edges); err != nil || edges == 0 {
 		return
 	}
 	st := statusReport{Edges: edges}
@@ -679,32 +841,42 @@ func printInitQualitySummary(ctx context.Context, g *Global, out io.Writer) {
 }
 
 // setAsideIfCorrupt moves a damaged index, with its WAL and shared-memory
-// files, to a dated backup beside it and returns the backup's path. An index
+// files, to a dated backup beside it and returns the backup's path; older
+// backups are pruned (pruneSetAside). An index
 // that opens and passes SQLite's quick check is left alone ("" is returned).
+//
+// Only damage moves it: SQLite saying the file is not a readable database
+// (store.IsCorrupt) or quick_check failing. An index that cannot be opened
+// or read for another reason (no permission, locked, busy, a directory it
+// cannot open) is reported as an error and left where it is: setting it
+// aside would discard a good index.
 func setAsideIfCorrupt(ctx context.Context, primary string) (string, error) {
 	damaged := false
 	db, err := store.Open(ctx, store.Options{Path: primary, ReadOnly: true})
 	if err != nil {
+		if !store.IsCorrupt(err) {
+			return "", fmt.Errorf("open the index at %s to check it: %w", primary, err)
+		}
 		damaged = true
 	} else {
 		var verdict string
-		if err := db.DB.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&verdict); err != nil || verdict != "ok" {
+		err := db.DB.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&verdict)
+		_ = db.Close()
+		switch {
+		case err != nil && !store.IsCorrupt(err):
+			return "", fmt.Errorf("check the index at %s: %w", primary, err)
+		case err != nil || verdict != "ok":
 			damaged = true
 		}
-		_ = db.Close()
 	}
 	if !damaged {
 		return "", nil
 	}
-	backup := primary + ".damaged-" + time.Now().UTC().Format("20060102T150405Z")
-	if err := os.Rename(primary, backup); err != nil {
+	backup, err := store.SetAside(primary, "damaged", time.Now())
+	if err != nil {
 		return "", fmt.Errorf("move the damaged index aside: %w", err)
 	}
-	for _, ext := range []string{"-wal", "-shm"} {
-		if _, err := os.Stat(primary + ext); err == nil {
-			_ = os.Rename(primary+ext, backup+ext)
-		}
-	}
+	pruneSetAside(primary, time.Now())
 	return backup, nil
 }
 
@@ -735,4 +907,70 @@ func insideGitRepository(root string) bool {
 			return false
 		}
 	}
+}
+
+// writeHeuristicOnlyNote tells the user which of the indexed languages have no
+// compiler-backed indexer. counts maps a language to its indexed file count.
+// It reports whether it wrote.
+func writeHeuristicOnlyNote(out io.Writer, counts map[string]int) bool {
+	var names []string
+	for _, l := range indexer.HeuristicOnlyLanguages() {
+		if counts[l] > 0 {
+			names = append(names, indexer.HeuristicOnlyDisplay(l))
+		}
+	}
+	if len(names) == 0 {
+		return false
+	}
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintf(out, "%s: heuristic only. No compiler-backed indexer exists for it yet, so its call and reference edges stay graded, never exact.\n", strings.Join(names, ", "))
+	return true
+}
+
+// writeJavaProofNote names the command that gives a Java or Kotlin repository
+// compiler proof. scip-java runs the repository's own Maven or Gradle build,
+// so it never runs unasked: either the user opts in with --allow-repo-build,
+// or the build runs in a Docker container. It reports whether it wrote.
+func writeJavaProofNote(out io.Writer, ctx context.Context, root string) bool {
+	projects, err := indexer.Detect(ctx, root)
+	if err != nil {
+		return false
+	}
+	var java, kotlinWithoutProof bool
+	for _, p := range projects {
+		if p.Language == indexer.LangJava {
+			java = true
+			kotlinWithoutProof = kotlinWithoutProof || !indexer.KotlinCovered(p)
+		}
+	}
+	if !java {
+		return false
+	}
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out, "Java and Kotlin: compiler proof needs the repository's own build to run.")
+	_, _ = fmt.Fprintln(out, "  Run `graphlume resolve --allow-repo-build`, or set accuracy.indexers.runner to docker to build in a Docker container.")
+	if kotlinWithoutProof {
+		_, _ = fmt.Fprintln(out, "  Any Kotlin files get proof under a Gradle build only; under Maven they stay graded.")
+	}
+	return true
+}
+
+// indexedLanguageCounts reads the per-language file counts of the current run,
+// or nil when there is no readable index.
+func indexedLanguageCounts(ctx context.Context, g *Global) map[string]int {
+	db, err := openReadOnly(ctx, g.DBPath())
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = db.Close() }()
+	reg := registry.New(db)
+	run, err := reg.CurrentRun(ctx)
+	if err != nil {
+		return nil
+	}
+	counts, err := reg.LanguageCounts(ctx, run.ID)
+	if err != nil {
+		return nil
+	}
+	return counts
 }

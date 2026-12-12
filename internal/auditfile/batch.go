@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"sync"
+	"time"
 )
 
 // batchQueue bounds the lines waiting for the writer goroutine; a Write past
@@ -84,12 +85,18 @@ func (b *Batcher) Close() error {
 	b.mu.Unlock()
 	<-b.done
 	// Flush needs the lock too, and may meet the same contention that
-	// dropped lines; a few more tries keep the count from being lost.
-	var err error
-	for i := 0; i < 5; i++ {
-		if err = b.w.Flush(); err == nil || !errors.Is(err, ErrLockTimeout) {
-			break
+	// dropped lines. A count of tries scales with LockWait, which can be a
+	// few milliseconds; a peer's batch on a loaded machine outlasts that, so
+	// Close keeps trying for closeFlushWait before the count is given up.
+	deadline := time.Now().Add(closeFlushWait)
+	for {
+		err := b.w.Flush()
+		if err == nil || !errors.Is(err, ErrLockTimeout) || !time.Now().Before(deadline) {
+			return err
 		}
 	}
-	return err
 }
+
+// closeFlushWait bounds how long Close tries to record the drop count past a
+// busy lock.
+const closeFlushWait = 5 * time.Second

@@ -36,13 +36,24 @@ type StorageUserConfig struct {
 	// it takes to fill a batch. Unset or "0" keeps today's behaviour.
 	BatchMaxAge string `yaml:"batch_max_age,omitempty"`
 
-	// FileText is "inline" (default: files_fts stores each file's text next
-	// to its index) or "compressed": the next `graphlume index` rebuilds
-	// files_fts without its text copy and keeps each file's text once,
-	// compressed, in file_text. The index shrinks by about a quarter on source
-	// code. The layout is a property of the index file and stays when this is
-	// switched back; there is no way back short of deleting the index.
+	// FileText ("inline" or "compressed") is accepted for configs written for
+	// earlier releases and changes nothing: every index keeps each file's text
+	// once, zstd-compressed, in file_blobs, and files_fts keeps no copy
+	// (migration 0032).
 	FileText string `yaml:"file_text,omitempty"`
+
+	// Shared (default on) keeps the indexes built for a repository's commits
+	// in one store under ~/.graphlume/stores, shared by its worktrees and its
+	// clones with the same origin, and starts a new checkout's index from
+	// the nearest one. false keeps every index in its checkout only.
+	// GRAPHLUME_SHARED_STORE wins over it.
+	Shared *bool `yaml:"shared,omitempty"`
+
+	// AllowNetworkFS keeps a project's index in its checkout even on a
+	// network file system. Off (default), an index on one lives under
+	// ~/.cache/graphlume/idx/<hash of the root>/ on this machine's disk,
+	// where SQLite's locks and shared memory are reliable.
+	AllowNetworkFS bool `yaml:"allow_network_fs,omitempty"`
 }
 
 // BatchMaxAgeDuration is BatchMaxAge as a duration; 0 when unset or invalid
@@ -107,4 +118,37 @@ func envBool(name string) (on, ok bool) {
 		return false, true
 	}
 	return false, false
+}
+
+// IndexLocationUser is the index.location value that keeps the index of a
+// shared checkout (read-only, or owned by another uid) under
+// ~/.graphlume/stores instead of in the checkout.
+const IndexLocationUser = "user"
+
+// ValidIndexLocation reports whether v is a documented index.location value.
+func ValidIndexLocation(v string) bool {
+	switch v {
+	case "", "checkout", IndexLocationUser:
+		return true
+	}
+	return false
+}
+
+// LoadIndexLocation reads index.location from the user config. It never
+// fails: an unreadable config or an unknown value gives "" (the checkout), and
+// the command's own config load reports it.
+func LoadIndexLocation() string {
+	p, err := UserConfigPath()
+	if err != nil {
+		return ""
+	}
+	uc, ok, err := loadUserConfig(p)
+	if err != nil || !ok {
+		return ""
+	}
+	v := strings.TrimSpace(uc.Index.Location)
+	if !ValidIndexLocation(v) {
+		return ""
+	}
+	return v
 }

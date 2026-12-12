@@ -80,6 +80,7 @@ func (m *MarketingReport) Render() string { return "report" }
 }
 
 func TestQueryCommandsRefuseWithoutAnIndex(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 
 	// Every query command must fail the same way, and must name the fix. A
@@ -105,6 +106,7 @@ func TestQueryCommandsRefuseWithoutAnIndex(t *testing.T) {
 }
 
 func TestQueryCommandsRefuseWithNothingCommitted(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -122,6 +124,7 @@ func TestQueryCommandsRefuseWithNothingCommitted(t *testing.T) {
 }
 
 func TestSearchFindsIndexedText(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "search", "Settle")
@@ -134,6 +137,7 @@ func TestSearchFindsIndexedText(t *testing.T) {
 }
 
 func TestSearchExplainsAnEmptyResult(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "search", "zzzznotpresentanywhere")
@@ -151,6 +155,7 @@ func TestSearchExplainsAnEmptyResult(t *testing.T) {
 }
 
 func TestSymbolFindsDefinitionWithProvenance(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "symbol", "Settle")
@@ -169,6 +174,7 @@ func TestSymbolFindsDefinitionWithProvenance(t *testing.T) {
 }
 
 func TestSymbolExactNotFuzzy(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	// "Settl" is a prefix of a real symbol. Matching it would make every
@@ -187,6 +193,7 @@ func TestSymbolExactNotFuzzy(t *testing.T) {
 }
 
 func TestCallersReportsTheCallAndItsEvidence(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "callers", "Save")
@@ -207,6 +214,7 @@ func TestCallersReportsTheCallAndItsEvidence(t *testing.T) {
 }
 
 func TestCalleesLooksTheOtherWay(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "callees", "Settle")
@@ -231,6 +239,7 @@ func TestCalleesLooksTheOtherWay(t *testing.T) {
 // index resolves a measured fraction of references, so the second is frequently
 // the true statement, and a bare empty result silently asserts the first.
 func TestEmptyRelationshipResultCarriesCoverage(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	// Nothing calls Render.
@@ -247,6 +256,7 @@ func TestEmptyRelationshipResultCarriesCoverage(t *testing.T) {
 }
 
 func TestRelationshipQueryReportsAmbiguity(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	// Two methods named Save would be ambiguous; here only one exists, so
@@ -262,6 +272,7 @@ func TestRelationshipQueryReportsAmbiguity(t *testing.T) {
 }
 
 func TestRelationshipPathFilterRejectsAMissWithContext(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	_, err := run(t, root, "callers", "Save", "--path", "nowhere")
@@ -276,6 +287,7 @@ func TestRelationshipPathFilterRejectsAMissWithContext(t *testing.T) {
 }
 
 func TestMinConfidenceIsValidated(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	_, err := run(t, root, "callers", "Save", "--min-confidence", "bogus")
@@ -288,6 +300,7 @@ func TestMinConfidenceIsValidated(t *testing.T) {
 }
 
 func TestMinConfidenceExactDropsHeuristicEdges(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	// This resolver never emits exact confidence — that is reserved for
@@ -303,6 +316,7 @@ func TestMinConfidenceExactDropsHeuristicEdges(t *testing.T) {
 }
 
 func TestContextAssemblesAPack(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	out, err := run(t, root, "context", "add idempotency to payment settlement")
@@ -324,6 +338,7 @@ func TestContextAssemblesAPack(t *testing.T) {
 }
 
 func TestContextRejectsABlankTask(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	if _, err := run(t, root, "context", "   "); err == nil {
@@ -335,6 +350,7 @@ func TestContextRejectsABlankTask(t *testing.T) {
 // place, because the failure mode is identical for all of them: log output or a
 // human-readable header leaking onto stdout and breaking `jq`.
 func TestQueryJSONIsMachineReadable(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 
 	cases := []struct {
@@ -379,6 +395,7 @@ func mapKeys(m map[string]any) []string {
 // staging rows, every command would intermittently report half a repository
 // while `graphlume index` was running.
 func TestQueryReadsOnlyTheCommittedRun(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	ctx := context.Background()
 
@@ -413,6 +430,7 @@ func mustConfig(t *testing.T, root string) config.Config {
 // one: a name that matches no definition is exit 1, in text and JSON. A
 // --fuzzy search with nothing near is an empty search, exit 0.
 func TestNamedSymbolMissExitsOne(t *testing.T) {
+	parallelTest(t)
 	root := queryFixture(t)
 	for _, args := range [][]string{
 		{"symbol", "Settl"}, {"symbol", "Settl", "--json"}, {"callers", "Settl"}, {"callees", "Settl"},

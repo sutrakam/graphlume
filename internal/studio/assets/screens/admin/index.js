@@ -3,7 +3,7 @@
 //   #/admin/tokens   #/admin/audit
 import { h, mount } from '../../core/h.js';
 import { loadCss } from '../../core/css.js';
-import { isAbort } from '../../core/api.js';
+import { isAbort, BASE } from '../../core/api.js';
 import { plural } from '../../core/format.js';
 import { Page, PageHead, Card, CardHeader, NotAvailable, Skeleton, Segmented } from '../../components/index.js';
 import { parseServerInfo } from './parse.js';
@@ -60,15 +60,15 @@ export default async function admin(ctx) {
   async function loadStrip() {
     let info = null;
     try {
-      const res = await fetch('/api/v1', { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctx.signal });
+      const res = await fetch(BASE + '/api/v1', { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctx.signal });
       if (res.ok) info = parseServerInfo(await res.json());
     } catch (err) {
       if (isAbort(err)) return;
     }
     const tools = ctx.caps && ctx.caps.ok ? ctx.caps.tools.length : null;
     const links = [
-      h('a', { class: 'lnk', href: info && info.openapi ? info.openapi : '/api/v1/openapi.json', target: '_blank', rel: 'noopener' }, 'API docs (OpenAPI)'),
-      h('a', { class: 'lnk', href: '/api/v1', target: '_blank', rel: 'noopener' }, 'Agent connection URL'),
+      h('a', { class: 'lnk', href: info && info.openapi ? info.openapi : BASE + '/api/v1/openapi.json', target: '_blank', rel: 'noopener' }, 'API docs (OpenAPI)'),
+      h('a', { class: 'lnk', href: BASE + '/api/v1', target: '_blank', rel: 'noopener' }, 'Agent connection URL'),
     ];
     if (!info) {
       mount(strip, h('div', { class: 'r ac g8' }, h('span', { class: 'dot crit', aria: { hidden: true } }), h('b', null, 'The server did not answer')), h('span', { class: 'sp' }), ...links);

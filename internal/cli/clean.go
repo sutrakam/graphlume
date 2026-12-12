@@ -24,6 +24,7 @@ import (
 	"github.com/satyendrakumarsingh/graphlume/internal/multirepo"
 	"github.com/satyendrakumarsingh/graphlume/internal/pipeline"
 	"github.com/satyendrakumarsingh/graphlume/internal/procreg"
+	"github.com/satyendrakumarsingh/graphlume/internal/safefile"
 )
 
 func newCleanCmd(g *Global) *cobra.Command {
@@ -44,18 +45,17 @@ func newCleanCmd(g *Global) *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:         "clean",
-		Annotations: map[string]string{textOnlyOutput: "true"},
-		Short:       "Clean GraphLume indexes, caches, processes, and agent configurations",
+		Use:   "clean",
+		Short: "Clean GraphLume indexes, caches, processes, and agent configurations",
 		Long: `Removes GraphLume artifacts, caches, background daemons, and agent integrations.
 
 WHERE (pick one; the default is the current project):
   (none)           The current project.
-  --project X      The registered project X (id, name or directory); repeatable.
+  --target X       The registered project X (id, name or directory); repeatable.
                    Run it from anywhere.
   --all-projects   Every registered project, and nothing machine-wide.
-  --everything     Every project, plus processes, agent registrations and
-                   ~/.graphlume. --all, -a is the same.
+  --everything, -a Every project, plus processes, agent registrations and
+                   ~/.graphlume. (--all is a deprecated alias.)
 
 WHAT (for any of the above; the default is every part):
   --only a,b       Clean only these parts.
@@ -84,8 +84,9 @@ OTHER:
   --list       The registered projects and what GraphLume holds in each
   --hooks      The current project's git hooks only (same as --only hooks)
   --dry-run    Preview every action without changing anything
-  --force, -f  Skip the confirmation that more than one project, --everything
-               and --self ask for
+  --yes, -y    Skip the confirmation that more than one project, --everything
+               and --self ask for, and the one a project clean asks for when
+               its index holds invariants or lessons
   --explain    A guide to every artifact, file and recovery step
 
 EXAMPLES:
@@ -96,13 +97,13 @@ EXAMPLES:
   $ graphlume clean --list
 
   # Detach two projects from Claude and git, keeping their indexes
-  $ graphlume clean --project api --project web --keep index,cache,registry
+  $ graphlume clean --target api --target web --keep index,cache,registry
 
   # Delete every index and leave every setting alone
   $ graphlume clean --all-projects --only index,cache
 
   # Preview a full machine cleanup without making changes
-  $ graphlume clean --all --dry-run
+  $ graphlume clean --everything --dry-run
 
   # Unregister GraphLume from all AI coding agents without deleting indexes
   $ graphlume clean --agents
@@ -111,23 +112,50 @@ EXAMPLES:
   $ graphlume clean --processes
 
   # Completely eradicate GraphLume from your system including binary
-  $ graphlume clean --all --self -f
+  $ graphlume clean --everything --self -y
 
   # Read in-depth architectural explanation of all GraphLume files
   $ graphlume clean --explain`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 
+			// --json answers a preview (--list, --dry-run) as one document; a
+			// cleanup that changes things prints text and refuses it.
+			asJSON := g.JSON || jsonFlag(cmd)
+			if asJSON && !list && !dryRun {
+				return fmt.Errorf("%w: '%s' prints text only and has no --json output unless it is a preview (--list or --dry-run); run it without --json", errInvalidArgument, cmd.CommandPath())
+			}
+			if asJSON && explain {
+				return fmt.Errorf("%w: '%s --explain' prints text only and has no --json output; run it without --json", errInvalidArgument, cmd.CommandPath())
+			}
 			if explain {
 				printCleanExplanation(out)
 				return nil
 			}
 
 			home, _ := os.UserHomeDir()
+			// An old `clean --project NAME` (see the root's pre-run) is read as
+			// --target for one release.
+			if g.cleanLegacyProject != "" && len(projectSpecs) == 0 {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Flag --project %q is not a directory; reading it as a registered project. Use --target to name one; this fallback ends next release.\n", g.cleanLegacyProject)
+				projectSpecs = []string{g.cleanLegacyProject}
+			}
 			root := g.Config().RepoRoot
 
 			if list {
+				if asJSON {
+					return printCleanListJSON(out, home)
+				}
 				return printCleanList(out, home)
+			}
+
+			// Under --json the text below is not printed; the dry run's
+			// findings are gathered into one document instead.
+			textOut := out
+			var doc *cleanPreview
+			if asJSON {
+				out = io.Discard
+				doc = &cleanPreview{DryRun: true, Processes: []int{}, Agents: []string{}, Projects: []projectResult{}, Global: []string{}}
 			}
 
 			parts, err := resolveParts(only, keep)
@@ -148,6 +176,17 @@ EXAMPLES:
 
 			scoped := len(projectSpecs) > 0 || allProjects
 			machine := all || agents || processes || self
+			// A binary a package manager owns is not ours to delete: skip it
+			// before anything is confirmed or removed, and say who removes it.
+			var selfPM string
+			if self {
+				if exe, err := selfExecutable(); err == nil {
+					if pm := packageManagerOf(exe); pm != "" {
+						selfPM = pm
+						self = false
+					}
+				}
+			}
 			isDefaultProjectClean := !machine && !scoped
 			cleanThis := isDefaultProjectClean || all || hooks || (partsGiven && !scoped)
 
@@ -157,7 +196,7 @@ EXAMPLES:
 			case len(projectSpecs) > 0:
 				ts, err := resolveTargets(home, projectSpecs)
 				if err != nil {
-					return fmt.Errorf("--project: %w", err)
+					return fmt.Errorf("--target: %w", err)
 				}
 				targets = ts
 			case allProjects || all:
@@ -190,7 +229,7 @@ EXAMPLES:
 			broad := all || self || len(targets) > 1
 			if broad && !force && !dryRun && !isInteractiveTerminal() {
 				return errors.New("refusing a cleanup of this size without confirmation: no terminal to ask on. " +
-					"Run it again with --force, or preview it with --dry-run")
+					"Run it again with --yes, or preview it with --dry-run")
 			}
 			if broad && !force && !dryRun && isInteractiveTerminal() {
 				what := fmt.Sprintf("%d project(s) (%s)", len(targets), strings.Join(parts.names(), ", "))
@@ -221,6 +260,18 @@ EXAMPLES:
 				}
 			}
 
+			// A project clean that takes the index takes what people wrote
+			// into it (invariants, lessons), which no rebuild brings back.
+			if !broad && !force && !dryRun && parts[partIndex] {
+				ok, err := confirmHumanDataLoss(out, cmd.InOrStdin(), targets, isInteractiveTerminal())
+				if err != nil {
+					return fmt.Errorf("not cleaning: %w", err)
+				}
+				if !ok {
+					return nil
+				}
+			}
+
 			if dryRun {
 				_, _ = fmt.Fprintln(out, warnTitle(out, "[DRY RUN]")+" Previewing cleanup actions:")
 			}
@@ -240,6 +291,9 @@ EXAMPLES:
 				if err != nil {
 					g.Log().Warn("kill processes", "error", err)
 					stepFailures = append(stepFailures, "stop processes: "+err.Error())
+				}
+				if doc != nil {
+					doc.Processes = append(doc.Processes, pids...)
 				}
 				if len(pids) > 0 {
 					verb := "Terminated"
@@ -265,6 +319,9 @@ EXAMPLES:
 					g.Log().Warn("clean agents", "error", err)
 					stepFailures = append(stepFailures, "unregister agents: "+err.Error())
 				}
+				if doc != nil {
+					doc.Agents = append(doc.Agents, agentActions...)
+				}
 				if len(agentActions) > 0 {
 					verb := "Unregistered"
 					if dryRun {
@@ -281,6 +338,15 @@ EXAMPLES:
 			failed := 0
 			for _, t := range targets {
 				res := runProject(t, home, parts, dryRun)
+				if doc != nil {
+					if res.Err != nil {
+						res.Error = res.Err.Error()
+					}
+					if res.Actions == nil {
+						res.Actions = []cleanAction{}
+					}
+					doc.Projects = append(doc.Projects, res)
+				}
 				switch {
 				case res.Skipped != "":
 					_, _ = fmt.Fprintf(out, infoMark(out)+" Skipping %s: %s.\n", t.Root, res.Skipped)
@@ -310,6 +376,9 @@ EXAMPLES:
 				if err != nil {
 					return fmt.Errorf("clean global state: %w", err)
 				}
+				if doc != nil {
+					doc.Global = append(doc.Global, globalActions...)
+				}
 				if len(globalActions) > 0 {
 					verb := "Removed"
 					if dryRun {
@@ -326,6 +395,9 @@ EXAMPLES:
 				if err != nil {
 					return fmt.Errorf("self-removal: %w", err)
 				}
+				if doc != nil {
+					doc.Binary = binaryPath
+				}
 				verb := "Removed"
 				if dryRun {
 					verb = "Would remove"
@@ -333,6 +405,19 @@ EXAMPLES:
 				_, _ = fmt.Fprintf(out, "%s %s GraphLume binary (%s)\n", successMark(out), verb, binaryPath)
 			}
 
+			if selfPM != "" {
+				_, _ = fmt.Fprintf(out, "%s The GraphLume binary was installed by %s and was left in place; remove it with %s.\n",
+					infoMark(out), selfPM, packageManagerUninstall[selfPM])
+			}
+
+			if doc != nil {
+				doc.PackageManager = selfPM
+				doc.Failed = failed
+				doc.StepFailures = stepFailures
+				if err := emitJSON(textOut, doc); err != nil {
+					return err
+				}
+			}
 			if dryRun {
 				_, _ = fmt.Fprintln(out, "\nDry run complete. No files or processes were modified.")
 			} else {
@@ -350,9 +435,11 @@ EXAMPLES:
 		},
 	}
 
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "machine-wide cleanup: processes, agents, ~/.graphlume, and all registered projects")
-	cmd.Flags().BoolVar(&all, "everything", false, "same as --all")
-	cmd.Flags().StringArrayVar(&projectSpecs, "project", nil, "clean this registered project (id, name or directory) instead of the current one; repeatable")
+	cmd.Flags().BoolVarP(&all, "everything", "a", false, "machine-wide cleanup: processes, agents, ~/.graphlume, and all registered projects")
+	// --all was the first name of --everything; it is an alias for one release.
+	cmd.Flags().BoolVar(&all, "all", false, "deprecated alias for --everything")
+	_ = cmd.Flags().MarkDeprecated("all", "use --everything")
+	cmd.Flags().StringArrayVar(&projectSpecs, "target", nil, "clean this registered project (id, name or directory) instead of the current one; repeatable")
 	cmd.Flags().BoolVar(&allProjects, "all-projects", false, "clean every registered project, and nothing machine-wide")
 	cmd.Flags().StringVar(&only, "only", "", "clean only these parts, comma-separated: "+partNames())
 	cmd.Flags().StringVar(&keep, "keep", "", "clean every part except these, comma-separated")
@@ -361,7 +448,11 @@ EXAMPLES:
 	cmd.Flags().BoolVar(&processes, "processes", false, "terminate your running GraphLume processes (not other users')")
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "uninstall GraphLume git hooks from current repository")
 	cmd.Flags().BoolVar(&self, "self", false, "remove the graphlume executable binary itself")
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "skip confirmation prompt on full cleanup")
+	cmd.Flags().BoolVarP(&force, "yes", "y", false, "do not ask: skip the confirmation for a full cleanup and for a project whose index holds invariants or lessons")
+	// --force used to mean "no prompt" here; it is now an alias for one release.
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "deprecated alias for --yes")
+	_ = cmd.Flags().MarkDeprecated("force", "use --yes (-y)")
+	_ = cmd.Flags().MarkShorthandDeprecated("force", "use -y")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show actions without making changes")
 	cmd.Flags().BoolVar(&explain, "explain", false, "display in-depth architectural guide of all artifacts and recovery steps")
 
@@ -426,6 +517,18 @@ var pgrepUsable = func() bool {
 // list does not mean nothing is running.
 func killGraphlumeProcesses(dryRun bool) (pids []int, registryOnly bool, err error) {
 	if !pgrepUsable() {
+		if entries, snapErr := scanProcessSnapshot(); snapErr == nil {
+			var stopped []int
+			for _, pid := range graphlumeSnapshotPIDs(entries, os.Getpid()) {
+				if !dryRun {
+					if err := stopProcess(pid); err != nil {
+						continue // already gone
+					}
+				}
+				stopped = append(stopped, pid)
+			}
+			return stopped, false, nil
+		}
 		pids, err := stopRegisteredProcesses(dryRun)
 		return pids, true, err
 	}
@@ -535,20 +638,65 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 		if _, err := os.Stat(c.Path); err != nil {
 			continue
 		}
-		data, err := readClientConfig(c, root)
+		var removed bool
+		var writeErr error
+		var write func([]byte) error
+		if !dryRun {
+			write = func(unmerged []byte) error {
+				if err := writeUnmerged(c, unmerged); err != nil {
+					writeErr = fmt.Errorf("write %s: %w", c.Path, err)
+					return writeErr
+				}
+				return nil
+			}
+		}
+		_, _, err := claudeconfig.Apply(c.Path,
+			func() ([]byte, error) { return readClientConfig(c, root) },
+			func(data []byte) ([]byte, error) {
+				out, did, err := unmergeClientConfig(c, data, agentMCPName)
+				removed = did
+				if err != nil || !did {
+					return data, err // nothing to take out: nothing to write
+				}
+				return out, nil
+			}, write)
+		if writeErr != nil || errors.Is(err, claudeconfig.ErrBusy) {
+			if writeErr == nil {
+				writeErr = fmt.Errorf("%s: %w", c.Path, err)
+			}
+			return actions, writeErr
+		}
 		if err != nil {
 			continue
 		}
-		unmerged, removed, err := unmergeClientConfig(c, data, agentMCPName)
-		if err != nil || !removed {
+		if !removed {
 			continue
 		}
-		if !dryRun {
-			if err := writeFileAtomic(c.Path, unmerged); err != nil {
-				return actions, fmt.Errorf("write %s: %w", c.Path, err)
-			}
-		}
 		actions = append(actions, fmt.Sprintf("%s (%s)", c.Name, c.Path))
+	}
+	for _, c := range clients {
+		if c.Hook == nil {
+			continue
+		}
+		if _, err := os.Stat(c.Hook.Path); err != nil {
+			continue
+		}
+		var changed bool
+		_, _, err := claudeconfig.Apply(c.Hook.Path,
+			func() ([]byte, error) { return os.ReadFile(c.Hook.Path) }, // #nosec G304 -- fixed client path
+			func(b []byte) ([]byte, error) {
+				out, err := claudeconfig.RemoveHook(b)
+				changed = err == nil && string(out) != string(b)
+				return out, err
+			}, func(b []byte) error {
+				if dryRun {
+					return nil
+				}
+				return writeFileAtomic(c.Hook.Path, b)
+			})
+		if err == nil && changed {
+			actions = append(actions, fmt.Sprintf("%s hook (%s)", c.Name, c.Hook.Path))
+		}
 	}
 	actions = append(actions, cleanStatusLines(home, root, dryRun)...)
 	return append(actions, cleanClaudeHooks(home, root, dryRun)...), nil
@@ -751,14 +899,23 @@ func cleanGlobalState(home string, dryRun bool) ([]string, error) {
 	return actions, nil
 }
 
-func cleanBinarySelf(dryRun bool) (string, error) {
+// selfExecutable is the running binary with symlinks resolved. A variable so
+// this package's tests can stand in a package-managed path.
+var selfExecutable = func() (string, error) {
 	execPath, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("resolve executable: %w", err)
 	}
-	resolved, err := filepath.EvalSymlinks(execPath)
-	if err == nil {
+	if resolved, err := filepath.EvalSymlinks(execPath); err == nil {
 		execPath = resolved
+	}
+	return execPath, nil
+}
+
+func cleanBinarySelf(dryRun bool) (string, error) {
+	execPath, err := selfExecutable()
+	if err != nil {
+		return "", err
 	}
 	if pm := packageManagerOf(execPath); pm != "" {
 		return execPath, fmt.Errorf("%s was installed by %s; remove it with %s so the package manager's records stay consistent",
@@ -786,7 +943,7 @@ OVERVIEW
    - On-demand MCP servers spawned by coding agents (e.g. 'graphlume serve')
    - Live filesystem watchers (e.g. 'graphlume watch')
    Action: Terminated with SIGTERM and fallback kill.
-   Target Flag: --processes (or included in --all)
+   Target Flag: --processes (or included in --everything)
 
 2. PROJECT CODEBASE ARTIFACTS
    - Directory: <project-root>/.graphlume/
@@ -800,19 +957,23 @@ OVERVIEW
      contained only GraphLume guidance, it is deleted cleanly; otherwise, other
      content is preserved byte-for-byte.
    - Project MCP Configs: .mcp.json, .cursor/mcp.json
-   Target: Cleaned by default in current project (or all projects with --all).
+   Target: Cleaned by default in current project (or all projects with --everything).
 
 3. GLOBAL MACHINE STATE & CACHE
    - Directory: ~/.graphlume/
-     Contains 'registry.json' (global project catalog) and 'registry.lock'.
-   Target Flag: --all
+     Contains 'registry.json' (global project catalog), 'registry.lock' and
+     'stores/' (the shared index stores: one per repository, holding the
+     committed indexes its worktrees and clones start from). A project's
+     .graphlume/store.json names its store; cleaning one project keeps the
+     store, which other checkouts use.
+   Target Flag: --everything
 
 4. CODING AGENT MCP CONFIGURATIONS
    - Unregisters the "graphlume" entry across all 30+ supported AI tools:
      Cursor, Claude Desktop, Claude Code, VS Code, Zed, Antigravity,
      Cline, Windsurf, Roo, Continue, Junie, mcphub.nvim, and more.
    - Preserves all other MCP servers, tokens, and settings completely untouched.
-   Target Flag: --agents (or included in --all)
+   Target Flag: --agents (or included in --everything)
 
 5. EXECUTABLE BINARY (SELF-REMOVAL)
    - Removes the 'graphlume' binary from wherever it was installed in PATH
@@ -841,7 +1002,7 @@ func projectCleanRefusal(root, home string) string {
 	if home != "" {
 		h := multirepo.CanonicalPath(home)
 		if r == h {
-			return "it is your home directory, whose .graphlume is GraphLume's global state; use --all for a full cleanup"
+			return "it is your home directory, whose .graphlume is GraphLume's global state; use --everything for a full cleanup"
 		}
 		if strings.HasPrefix(h, r+string(filepath.Separator)) {
 			return "it contains your home directory"
@@ -895,6 +1056,13 @@ func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 		_ = tmp.Close()
 		return err
 	}
+	// The data reaches the disk before the rename and the directory entry
+	// after it, so a power loss leaves the old file or the new one, never an
+	// empty one.
+	if err := safefile.Sync(tmp); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return err
@@ -902,7 +1070,10 @@ func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, target)
+	if err := os.Rename(name, target); err != nil {
+		return err
+	}
+	return safefile.SyncDir(filepath.Dir(target))
 }
 
 // packageManagerOf names the package manager that owns an installed binary,

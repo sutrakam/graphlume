@@ -364,7 +364,7 @@ func TestWalkSkipsOversizedFiles(t *testing.T) {
 		"big.go":   strings.Repeat("x", 4096),
 	})
 
-	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024))
+	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024), WithScanBound(1))
 
 	big, ok := lookup(got, "big.go")
 	if !ok {
@@ -813,10 +813,10 @@ func TestNestedBuildExcludeKeepsTrackedSourceWhenGitignoreSaysSo(t *testing.T) {
 
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
-		"cmd/x/bin/main.go":       "package main\nfunc main() {}\n",
-		"mod/a/build/Gen.java":    "class Gen {}\n",
-		"mod/a/src/Main.java":     "class Main {}\n",
-		".gitignore":              "build/\n",
+		"cmd/x/bin/main.go":    "package main\nfunc main() {}\n",
+		"mod/a/build/Gen.java": "class Gen {}\n",
+		"mod/a/src/Main.java":  "class Main {}\n",
+		".gitignore":           "build/\n",
 	})
 
 	git := func(args ...string) {
@@ -836,5 +836,86 @@ func TestNestedBuildExcludeKeepsTrackedSourceWhenGitignoreSaysSo(t *testing.T) {
 	want := []string{".gitignore", "cmd/x/bin/main.go", "mod/a/src/Main.java"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+// TestBinScriptsAreSourceByDefault: bin/ is where Perl, OCaml (dune), shell
+// and Node projects keep the programs they ship, as source. A default
+// any-depth bin/** exclude dropped them in every repository not under git.
+func TestBinScriptsAreSourceByDefault(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"bin/run.pl":      "use strict;\nsub main { 1 }\n",
+		"bin/main.ml":     "let () = print_endline \"hi\"\n",
+		"bin/deploy":      "#!/usr/bin/env bash\necho deploy\n",
+		"sub/target/a.go": "package a\n",
+	})
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{"bin/deploy", "bin/main.ml", "bin/run.pl"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+// In a git repository any tracked file marks its directory as source,
+// whatever its language; untracked build output is still left out.
+func TestTrackedFileOfAnyLanguageKeepsBuildNamedDir(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"bin/run.pl":     "print \"hi\\n\";\n",
+		"tools/bin/sync": "#!/bin/sh\necho sync\n",
+		"out/gen.ml":     "let x = 1\n",
+	})
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	git("add", "bin/run.pl", "tools/bin/sync")
+	git("commit", "-m", "init")
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{"bin/run.pl", "tools/bin/sync"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}
+
+// Text over the size limit, up to the scan bound, is read: hashed, not
+// skipped, and marked Oversized so the pipeline keeps its text and scans its
+// definitions instead of parsing it. Past the bound it is too large; a file
+// with NULs is binary whatever its size.
+func TestWalkReadsOversizedTextUpToTheScanBound(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"small.go": "package main\n",
+		"big.go":   "package main\n" + strings.Repeat("// x\n", 600),
+		"huge.go":  "package main\n" + strings.Repeat("// x\n", 2000),
+		"blob.go":  "\x00" + strings.Repeat("x", 3000),
+	})
+	got := walkTree(t, root, minimalCfg(), WithMaxFileSize(1024), WithScanBound(4096))
+	big, _ := lookup(got, "big.go")
+	if big.Skipped || !big.Oversized || big.ContentHash == "" {
+		t.Errorf("big.go: skipped=%v oversized=%v hash=%q, want read, oversized and hashed", big.Skipped, big.Oversized, big.ContentHash)
+	}
+	if small, _ := lookup(got, "small.go"); small.Oversized {
+		t.Error("small.go marked oversized")
+	}
+	if huge, _ := lookup(got, "huge.go"); !huge.Skipped || huge.SkipReason != SkipTooLarge || huge.Oversized {
+		t.Errorf("huge.go: %+v, want too large past the bound", huge)
+	}
+	if blob, _ := lookup(got, "blob.go"); !blob.Skipped || blob.SkipReason != SkipBinary {
+		t.Errorf("blob.go: %+v, want binary", blob)
 	}
 }

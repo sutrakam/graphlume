@@ -179,8 +179,11 @@ type RepoConfig struct {
 		LanguageOverrides LanguageOverrides `yaml:"language_overrides"`
 
 		// MaxFileBytes is the largest file that is read, parsed and
-		// text-indexed. Larger files are recorded as skipped, with their size,
-		// and named by `graphlume index` and `graphlume status`.
+		// text-indexed. A larger text file, up to OversizedScanMaxBytes, is
+		// marked oversized: its text is searchable and a line scan finds its
+		// definitions, but it is not parsed. Anything larger is recorded as
+		// skipped, with its size, and named by `graphlume index` and
+		// `graphlume status`.
 		//
 		// SAFE IN UNTRUSTED CONFIG ONLY BECAUSE IT IS BOUNDED. Parsing costs
 		// memory in proportion to the source, so an unbounded value here would
@@ -207,6 +210,24 @@ type RepoConfig struct {
 		// index.max_file_bytes.
 		IncludeDataDumps bool `yaml:"include_data_dumps"`
 
+		// Submodules, when true, walks into git submodule checkouts (a
+		// directory whose .git is a file naming a modules/ git dir). They are
+		// skipped by default: a submodule is another repository's code. A
+		// linked worktree is never walked, whatever this says.
+		//
+		// SAFE IN UNTRUSTED CONFIG: it widens what the walk reads only to
+		// directories already inside the repository root.
+		Submodules bool `yaml:"submodules"`
+
+		// Capture lists the optional families of nodes and edges the index
+		// keeps: "fields" and "io" (see CaptureGroups). Unset keeps every
+		// family; a list keeps only those named, and [] keeps none.
+		//
+		// SAFE IN UNTRUSTED CONFIG: it can only remove rows from the index,
+		// never read, run or answer anything new, and names are checked
+		// against a fixed list.
+		Capture []string `yaml:"capture"`
+
 		// IncrementalEngine is how an incremental pass replaces a changed file
 		// and chooses which other files to resolve again: "v1" (the default)
 		// or "v2" (stable symbol ids and bounded selection; see
@@ -216,6 +237,33 @@ type RepoConfig struct {
 		// build would leave; v2 only does less work to get there. It decides
 		// nothing about what is read, run or answered.
 		IncrementalEngine string `yaml:"incremental_engine"`
+
+		// AtomicPassFiles and AtomicPassBudget bound the incremental pass
+		// that is published whole, as one write transaction, so a reader
+		// never sees it part way (pipeline.AtomicPass): at most this many
+		// changed files, whose estimated work fits the budget (a duration
+		// such as 2s). Larger passes are applied in slices. 0 files turns it
+		// off.
+		//
+		// SAFE IN UNTRUSTED CONFIG: either way the index ends the same; they
+		// decide only whether a pass commits once or in steps, and a pass
+		// over twice the budget commits and goes on in steps. Both are
+		// capped (MaxAtomicPassFiles, MaxAtomicPassBudget), so a checked-in
+		// value cannot hold the write lock and the WAL past those bounds.
+		AtomicPassFiles  *int   `yaml:"atomic_pass_files"`
+		AtomicPassBudget string `yaml:"atomic_pass_budget"`
+
+		// GoBuildTags and GoGOOS name extra build configurations the Go type
+		// check also loads, besides the host's: each listed GOOS (and the
+		// tags, if any) is checked as another variant, and a file that only
+		// builds there then carries compiler-proved edges too. Files no
+		// variant accepts are listed as unchecked in answers.
+		//
+		// SAFE IN UNTRUSTED CONFIG: they only choose which source files the
+		// checker parses (never run), validated as plain identifiers, and the
+		// number of variants is capped (MaxGoVariants).
+		GoBuildTags []string `yaml:"go_build_tags"`
+		GoGOOS      []string `yaml:"go_goos"`
 	} `yaml:"index"`
 
 	// Engine switches on behaviour that ships off for one release before it
@@ -414,6 +462,24 @@ type UserConfig struct {
 			Timeout     string      `yaml:"timeout"`
 			MaxParallel int         `yaml:"max_parallel"`
 			NodeHeapMB  int         `yaml:"node_heap_mb"`
+			// MaxFoldModules caps how many modules of one Maven, Gradle or
+			// solution build are folded into its root run (default 200).
+			MaxFoldModules int `yaml:"max_fold_modules"`
+			// PassEnv names environment variables passed to indexers and
+			// language servers beyond the built-in allow-list (see
+			// internal/childenv). Credentials (*_TOKEN, *_SECRET*,
+			// *_PASSWORD, AWS_*, AZURE_*, GOOGLE_*) and GRAPHLUME_* are
+			// stripped whatever it says. USER CONFIG ONLY: a repository
+			// must not choose what reaches the programs run over it.
+			PassEnv []string `yaml:"pass_env"`
+			// ContainerMemory and ContainerCPUs bound every indexer
+			// container (docker --memory and --cpus). Empty means 4g and 2.
+			ContainerMemory string `yaml:"container_memory"`
+			ContainerCPUs   string `yaml:"container_cpus"`
+			// JVMCacheMax bounds the JVM home's Maven, Gradle and coursier
+			// caches (container_workcopy): `workspace prune` removes the
+			// least recently used artifacts until they fit. Empty means 5g.
+			JVMCacheMax string `yaml:"jvm_cache_max"`
 
 			// MountLocalArtifacts lets a containerised build read and write the
 			// invoking user's local artifact cache (~/.m2).
@@ -468,11 +534,17 @@ type UserConfig struct {
 	// Serve configures `graphlume serve`.
 	Serve ServeUserConfig `yaml:"serve,omitempty"`
 
+	// Sync is the sync: block for `serve --all --sync`; see SyncUserConfig.
+	Sync SyncUserConfig `yaml:"sync,omitempty"`
+
 	// Pull configures `index pull` and `scip pull`.
 	Pull PullUserConfig `yaml:"pull,omitempty"`
 
 	// Audit bounds the audit log that --audit-log writes.
 	Audit AuditUserConfig `yaml:"audit,omitempty"`
+
+	// UI configures the portal hub (`graphlume ui`).
+	UI UIUserConfig `yaml:"ui,omitempty"`
 
 	// Restrictions tighten what the OS policy and the environment allow on
 	// this machine; they cannot relax either. See restrictions.go.
@@ -491,6 +563,42 @@ type UserConfig struct {
 
 	// Freshness opts in to the process-model changes; see FreshnessUserConfig.
 	Freshness FreshnessUserConfig `yaml:"freshness,omitempty"`
+
+	// Watch is the watch: block. USER CONFIG ONLY; see WatchUserConfig.
+	Watch WatchUserConfig `yaml:"watch,omitempty"`
+
+	// The keys below are the ones .graphlume.yml may also set. Here they
+	// are the user's own choice, and the repository layer cannot override
+	// or raise them: see clampRepoLayer.
+	Context      UserContextConfig `yaml:"context,omitempty"`
+	MCP          UserMCPConfig     `yaml:"mcp,omitempty"`
+	Capabilities []string          `yaml:"capabilities,omitempty"`
+	Engine       struct {
+		GoTypesScope string `yaml:"gotypes_scope,omitempty"`
+	} `yaml:"engine,omitempty"`
+	Index struct {
+		IncrementalEngine string `yaml:"incremental_engine,omitempty"`
+		// Location is index.location: "" or "checkout" keeps the index in
+		// the checkout; "user" keeps it under ~/.graphlume/stores for a
+		// checkout shared between users (read-only, or owned by another
+		// uid). USER CONFIG ONLY: a repository cannot redirect where the
+		// index is written.
+		Location string `yaml:"location,omitempty"`
+	} `yaml:"index,omitempty"`
+}
+
+// UserContextConfig is the user's context: block: the budgets a task
+// context may spend. A repository can lower each one, never raise it.
+type UserContextConfig struct {
+	MaxFiles      int `yaml:"max_files,omitempty"`
+	MaxSymbols    int `yaml:"max_symbols,omitempty"`
+	MaxLines      int `yaml:"max_lines,omitempty"`
+	MaxGraphDepth int `yaml:"max_graph_depth,omitempty"`
+}
+
+// UserMCPConfig is the user's mcp: block.
+type UserMCPConfig struct {
+	Profile MCPProfile `yaml:"profile,omitempty"`
 }
 
 // AuditUserConfig is the user-scoped audit: block.
@@ -508,7 +616,20 @@ type AuditUserConfig struct {
 	// RetentionDays removes rotated files rotated longer ago than this.
 	// Unset or 0 keeps them however old.
 	RetentionDays int `yaml:"retention_days,omitempty"`
+	// Compliance turns on the regulated mode: retention_days below 365 is
+	// refused, and a server answers 503 while the log cannot be written.
+	Compliance bool `yaml:"compliance,omitempty"`
+	// Syslog, "udp://host:514" or "tcp://host:6514", also sends every audit
+	// line there as an RFC 5424 message.
+	Syslog string `yaml:"syslog,omitempty"`
+	// OTLPEndpoint, an OTLP/HTTP collector such as http://host:4318, also
+	// receives every audit line as a log record.
+	OTLPEndpoint string `yaml:"otlp_endpoint,omitempty"`
 }
+
+// MinComplianceRetentionDays is the shortest audit.retention_days that
+// audit.compliance accepts.
+const MinComplianceRetentionDays = 365
 
 // DefaultAuditMaxMB is the audit log's rotation size when the user sets none.
 // Rotation alone removes nothing: max_backups and retention_days are off
@@ -524,6 +645,20 @@ const (
 	MaxAuditRetentionDays = 36500
 )
 
+// UIUserConfig is the user-scoped ui: block.
+//
+// USER CONFIG ONLY: how long a hub on this machine lives is the operator's
+// choice, not a repository's.
+type UIUserConfig struct {
+	// IdleExit is how long the hub serves with no request before it exits, as a
+	// Go duration such as "8h". Unset means DefaultUIIdleExit; "0" keeps the
+	// hub running until it is stopped.
+	IdleExit string `yaml:"idle_exit,omitempty"`
+}
+
+// DefaultUIIdleExit is the hub's idle lifetime when the user sets none.
+const DefaultUIIdleExit = 8 * time.Hour
+
 // ServeUserConfig is the user-scoped serve: block.
 //
 // USER CONFIG ONLY. How a server on this machine talks to its clients is the
@@ -535,6 +670,22 @@ type ServeUserConfig struct {
 	// wins over it. It has no effect on stdio.
 	Stateless bool `yaml:"stateless,omitempty"`
 }
+
+// SyncUserConfig is the sync: block of user config. USER CONFIG ONLY: it
+// paces a server of many repositories on this machine.
+type SyncUserConfig struct {
+	// Interval is how often `serve --all --sync` fetches every repository
+	// and updates its index, as a Go duration such as "5m". Unset means
+	// DefaultSyncInterval; "0" syncs only on a push webhook.
+	Interval string `yaml:"interval,omitempty"`
+}
+
+// DefaultSyncInterval is sync.interval when the user sets none.
+const DefaultSyncInterval = 5 * time.Minute
+
+// MinSyncInterval is the shortest sync.interval accepted: a shorter one
+// would have the server fetching more than it answers.
+const MinSyncInterval = 10 * time.Second
 
 // PullUserConfig is the user-scoped pull: block.
 //
@@ -688,12 +839,30 @@ type Config struct {
 	// of skipping them as data_dump. Default false.
 	IncludeDataDumps bool
 
+	// Submodules is index.submodules: walk into submodule checkouts instead
+	// of skipping them. Default false.
+	Submodules bool
+
+	// Capture is index.capture. nil means every family is kept; a non-nil
+	// list keeps only the families it names. Use CaptureEnabled.
+	Capture []string
+
 	// AutoCompact is index.auto_compact: whether writes to the index return
 	// its free pages to the file system. Defaults to true.
 	AutoCompact bool
 
 	// IncrementalEngine is index.incremental_engine: "v1" or "v2".
 	IncrementalEngine string
+
+	// AtomicPassFiles is index.atomic_pass_files (default
+	// DefaultAtomicPassFiles); AtomicPassBudget is index.atomic_pass_budget,
+	// read with AtomicPassBudgetDuration.
+	AtomicPassFiles int
+	// GoBuildTags is index.go_build_tags and GoGOOS is index.go_goos: the
+	// extra build configurations the Go type check loads.
+	GoBuildTags      []string
+	GoGOOS           []string
+	AtomicPassBudget string
 
 	MaxFiles      int
 	MaxSymbols    int
@@ -741,6 +910,16 @@ type Config struct {
 	IndexerTimeout             time.Duration
 	IndexerMaxParallel         int
 	IndexerNodeHeapMB          int
+	// IndexerMaxFoldModules is accuracy.indexers.max_fold_modules (0 = 200).
+	IndexerMaxFoldModules int
+	// IndexerPassEnv is accuracy.indexers.pass_env. User config only.
+	IndexerPassEnv []string
+	// IndexerContainerMemory and IndexerContainerCPUs are
+	// accuracy.indexers.container_memory and container_cpus. User config only.
+	IndexerContainerMemory string
+	IndexerContainerCPUs   string
+	// IndexerJVMCacheMax is accuracy.indexers.jvm_cache_max. User config only.
+	IndexerJVMCacheMax string
 
 	// W6 keys; see UserConfig.Accuracy.Indexers. User config only.
 	IndexerNPMInstall        string
@@ -757,6 +936,8 @@ type Config struct {
 	RepoConfigFile    string
 	UserConfigPresent bool
 	AllowEdits        bool
+	// ReadOnly is serve --read-only: the server drops its write actions.
+	ReadOnly bool
 
 	// Estate is the estate file from user config, absolute. Trusted.
 	Estate string
@@ -768,14 +949,28 @@ type Config struct {
 	// PullWorkflow is pull.workflow from user config. User config only.
 	PullWorkflow string
 
+	// UIIdleExit is ui.idle_exit from user config, as written. Read it
+	// through UIIdleExitDuration. User config only.
+	UIIdleExit string
+	// SyncInterval is sync.interval from user config, as written. Read it
+	// through SyncIntervalDuration. User config only.
+	SyncInterval string
+
 	// AuditMaxMB, AuditMaxBackups and AuditRetentionDays are the audit:
 	// block of user config. User config only.
 	AuditMaxMB         int
 	AuditMaxBackups    int
 	AuditRetentionDays int
+	// AuditCompliance, AuditSyslog and AuditOTLPEndpoint are the rest of
+	// the audit: block; see AuditUserConfig.
+	AuditCompliance   bool
+	AuditSyslog       string
+	AuditOTLPEndpoint string
 
 	// Freshness is the user's freshness: block, as written.
 	Freshness FreshnessUserConfig
+	// Watch is the user's watch: block, as written.
+	Watch WatchUserConfig
 	// RepoEstate is estate: from .graphlume.yml, relative to RepoRoot and
 	// lexically inside it. Untrusted: resolve it with symlinks before use.
 	RepoEstate string
@@ -809,6 +1004,10 @@ type Config struct {
 	// repository config can change it.
 	Storage StorageUserConfig
 
+	// IndexLocation is the user config's index.location ("", "checkout" or
+	// "user"). Nothing in the repository config can set it.
+	IndexLocation string
+
 	// Warnings are settings that were read and deliberately ignored, one
 	// line each, for the CLI to print. Never an error: ignoring them is the
 	// safe behaviour.
@@ -819,6 +1018,17 @@ type Config struct {
 	// GoTypesScope is engine.gotypes_scope: GoTypesScopeFull or
 	// GoTypesScopeAffected.
 	GoTypesScope string
+
+	// userSet records which of the keys .graphlume.yml can also set were
+	// set by the user config, so clampRepoLayer can let the user's choice
+	// win over the repository's.
+	userSet userSetKeys
+}
+
+// userSetKeys names the shared keys the user config set.
+type userSetKeys struct {
+	MaxFiles, MaxSymbols, MaxLines, MaxGraphDepth          bool
+	Profile, Capabilities, GoTypesScope, IncrementalEngine bool
 }
 
 // DefaultMaxFileBytes is the size limit when a repository sets none: 2 MiB.
@@ -834,7 +1044,9 @@ const DefaultMaxFileBytes int64 = 2 << 20
 // engine.gotypes_scope. Full re-checks every Go package after a Go edit;
 // affected re-checks the dirty packages, their reverse importers and the
 // packages a changed method name could make implement an interface
-// (pipeline.GoTypesScope).
+// (pipeline.GoTypesScope), and ends in the edges a full check holds
+// (pipeline.TestAffectedScopeEqualsFull). Full stays the default until that
+// equality is shown on real repositories as well as the fixtures.
 const (
 	GoTypesScopeFull     = "full"
 	GoTypesScopeAffected = "affected"
@@ -851,15 +1063,87 @@ const (
 	HardMaxFileBytes int64 = 8 << 20
 )
 
+// OversizedScanMaxBytes is the largest text file over index.max_file_bytes
+// that is still read, for full-text search and a line-level definition scan
+// (see parse.ScanDefinitions). It is not parsed, so it costs memory in
+// proportion to its size and not to a syntax tree; the bound is fixed and
+// not configurable, so a cloned repository cannot choose it. A file over it
+// is recorded as too large, as before.
+const OversizedScanMaxBytes int64 = 16 << 20
+
 // DefaultBuildOutputExcludes returns the default any-depth build-output
 // exclude globs. Callers apply them only to directories that hold no tracked
 // source files (unless .gitignore lists them).
+//
+// bin/ is not one of them: Perl, OCaml (dune), shell and Node projects keep
+// the programs they ship there as source, and a repository that is not under
+// git has no tracked files to keep them by. The compiled files a .NET or
+// Java bin/ holds are binary and skipped as such.
 func DefaultBuildOutputExcludes() []string {
 	return []string{
 		"**/node_modules/**", "**/target/**", "**/build/**", "**/dist/**",
-		"**/bin/**", "**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
+		"**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
 		"**/__pycache__/**", "**/Pods/**", "**/DerivedData/**",
 	}
+}
+
+// DefaultAtomicPassFiles and DefaultAtomicPassBudget are the limits of an
+// incremental pass published whole (index.atomic_pass_files,
+// index.atomic_pass_budget).
+const (
+	DefaultAtomicPassFiles  = 200
+	DefaultAtomicPassBudget = 2 * time.Second
+)
+
+// MaxAtomicPassFiles and MaxAtomicPassBudget cap index.atomic_pass_files and
+// index.atomic_pass_budget: a larger value is read as the cap. They bound how
+// long one pass holds the write lock, which writers in other processes wait
+// on, and keeps the WAL from being reset.
+const (
+	MaxAtomicPassFiles  = 1000
+	MaxAtomicPassBudget = 10 * time.Second
+)
+
+// AtomicPassBudgetDuration is index.atomic_pass_budget: DefaultAtomicPassBudget
+// when unset, or when Validate would refuse the value, and at most
+// MaxAtomicPassBudget.
+func (c Config) AtomicPassBudgetDuration() time.Duration {
+	if c.AtomicPassBudget == "" {
+		return DefaultAtomicPassBudget
+	}
+	d, err := time.ParseDuration(c.AtomicPassBudget)
+	if err != nil || d <= 0 {
+		return DefaultAtomicPassBudget
+	}
+	return min(d, MaxAtomicPassBudget)
+}
+
+// SyncIntervalDuration is how often serve --all --sync syncs each
+// repository: DefaultSyncInterval when unset, 0 meaning only on a push. A
+// value Validate would refuse also yields the default.
+func (c Config) SyncIntervalDuration() time.Duration {
+	if c.SyncInterval == "" {
+		return DefaultSyncInterval
+	}
+	d, err := time.ParseDuration(c.SyncInterval)
+	if err != nil || d < 0 || (d > 0 && d < MinSyncInterval) {
+		return DefaultSyncInterval
+	}
+	return d
+}
+
+// UIIdleExitDuration is how long the hub may serve with no request before it
+// exits: DefaultUIIdleExit when unset, 0 meaning never. A value Validate would
+// refuse also yields the default.
+func (c Config) UIIdleExitDuration() time.Duration {
+	if c.UIIdleExit == "" {
+		return DefaultUIIdleExit
+	}
+	d, err := time.ParseDuration(c.UIIdleExit)
+	if err != nil || d < 0 {
+		return DefaultUIIdleExit
+	}
+	return d
 }
 
 // Defaults returns a Config with safe defaults applied.
@@ -870,6 +1154,9 @@ func Defaults() Config {
 	exclude := []string{".git/**", "vendor/**"}
 	exclude = append(exclude, DefaultBuildOutputExcludes()...)
 	exclude = append(exclude, "coverage/**", ".graphlume/**", "**/*.min.js", "**/*.lock", "**/testdata/**")
+	// Lockfiles, minified stylesheets, source maps and bundles are generated.
+	exclude = append(exclude, "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock",
+		"**/*.min.css", "**/*.map", "**/*.bundle.js")
 	return Config{
 		Include:            []string{"**"},
 		Exclude:            exclude,
@@ -877,6 +1164,7 @@ func Defaults() Config {
 		MaxFileBytes:       DefaultMaxFileBytes,
 		AutoCompact:        true,
 		IncrementalEngine:  "v1",
+		AtomicPassFiles:    DefaultAtomicPassFiles,
 		MaxFiles:           20,
 		MaxSymbols:         100,
 		MaxLines:           5000,
@@ -889,6 +1177,11 @@ func Defaults() Config {
 		IndexerVueMirrors:  VueMirrorsBeside,
 		IndexerTimeout:     10 * time.Minute,
 		IndexerMaxParallel: defaultIndexerParallel(),
+		// Every indexer container is bounded (indexer.DefaultContainerMemory
+		// and DefaultContainerCPUs hold the same values).
+		IndexerContainerMemory: "4g",
+		IndexerContainerCPUs:   "2",
+		IndexerJVMCacheMax:     "5g",
 		// Prompt grounding is opt-in: off until the user config, a flag or
 		// the environment turns it on.
 		PromptGrounding: PromptGroundingConfig{
@@ -993,7 +1286,9 @@ func LoadWith(repoRoot string, opts LoadOptions) (Config, error) {
 		repoLayer = rc.Restrictions.Layer
 		repoLayer.Name = "repo config " + repoConfigFile
 		cfg.RepoConfigFile = repoConfigFile
+		userCfg := cfg
 		applyRepo(&cfg, rc)
+		cfg.Warnings = append(cfg.Warnings, clampRepoLayer(&userCfg, &cfg)...)
 		if err := validateWorkspaces(rc.Workspaces); err != nil {
 			return cfg, fmt.Errorf("repo config: %w", err)
 		}
@@ -1054,14 +1349,17 @@ func loadUserConfig(path string) (UserConfig, bool, error) {
 // measured in kilobytes; one that is not is generated or hostile.
 const maxRepoConfigBytes = 1 << 20
 
-func loadRepoConfig(path string) (RepoConfig, bool, error) {
-	var rc RepoConfig
+// ReadRepoConfig reads a project config file under the size cap. It returns
+// (nil, false, nil) when the file does not exist, and an error for anything
+// that is not a regular file or is over the limit; callers that parse or
+// rewrite .graphlume.yml use it so no path reads the file unbounded.
+func ReadRepoConfig(path string) ([]byte, bool, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return rc, false, nil
+			return nil, false, nil
 		}
-		return rc, false, err
+		return nil, false, err
 	}
 	// The size check alone is not a bound: a committed link to /dev/zero or
 	// a pipe reports size 0 and never ends when read. So the file must be a
@@ -1069,7 +1367,7 @@ func loadRepoConfig(path string) (RepoConfig, bool, error) {
 	// not return from), and the read itself stops one byte past the limit in
 	// case the file grows between the check and the read.
 	if !info.Mode().IsRegular() {
-		return rc, false, fmt.Errorf("%s is not a regular file", RepoConfigName)
+		return nil, false, fmt.Errorf("%s is not a regular file", RepoConfigName)
 	}
 	tooLarge := func(size int64) error {
 		return fmt.Errorf("%s is %d bytes, over the %d limit; "+
@@ -1078,19 +1376,28 @@ func loadRepoConfig(path string) (RepoConfig, bool, error) {
 			RepoConfigName, size, maxRepoConfigBytes)
 	}
 	if info.Size() > maxRepoConfigBytes {
-		return rc, false, tooLarge(info.Size())
+		return nil, false, tooLarge(info.Size())
 	}
 	f, err := os.Open(path) //nolint:gosec // path is repoRoot + a fixed filename; repoRoot is validated by the CLI
 	if err != nil {
-		return rc, false, err
+		return nil, false, err
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxRepoConfigBytes+1))
 	_ = f.Close()
 	if err != nil {
-		return rc, false, err
+		return nil, false, err
 	}
 	if len(b) > maxRepoConfigBytes {
-		return rc, false, tooLarge(int64(len(b)))
+		return nil, false, tooLarge(int64(len(b)))
+	}
+	return b, true, nil
+}
+
+func loadRepoConfig(path string) (RepoConfig, bool, error) {
+	var rc RepoConfig
+	b, ok, err := ReadRepoConfig(path)
+	if err != nil || !ok {
+		return rc, false, err
 	}
 	// KnownFields makes an unrecognised key an error rather than a silent
 	// no-op. If a repo tries to set an execution field, the user finds out.
@@ -1202,12 +1509,16 @@ func checkGlob(g string) error {
 
 func applyUser(cfg *Config, uc UserConfig) {
 	cfg.Storage = uc.Storage
+	cfg.IndexLocation = strings.TrimSpace(uc.Index.Location)
 	cfg.Freshness = uc.Freshness
+	cfg.Watch = uc.Watch
 	if uc.AllowEdits {
 		cfg.AllowEdits = true
 	}
 	cfg.ServeStateless = uc.Serve.Stateless
 	cfg.PullWorkflow = strings.TrimSpace(uc.Pull.Workflow)
+	cfg.UIIdleExit = strings.TrimSpace(uc.UI.IdleExit)
+	cfg.SyncInterval = strings.TrimSpace(uc.Sync.Interval)
 	// Applied when set at all, so a negative value reaches Validate and is
 	// refused instead of being quietly replaced by the default.
 	if uc.Audit.MaxMB != 0 {
@@ -1215,6 +1526,9 @@ func applyUser(cfg *Config, uc UserConfig) {
 	}
 	cfg.AuditMaxBackups = uc.Audit.MaxBackups
 	cfg.AuditRetentionDays = uc.Audit.RetentionDays
+	cfg.AuditCompliance = uc.Audit.Compliance
+	cfg.AuditSyslog = strings.TrimSpace(uc.Audit.Syslog)
+	cfg.AuditOTLPEndpoint = strings.TrimSpace(uc.Audit.OTLPEndpoint)
 	if uc.Accuracy.Mode != "" {
 		cfg.Accuracy = uc.Accuracy.Mode
 	}
@@ -1250,8 +1564,25 @@ func applyUser(cfg *Config, uc UserConfig) {
 	if uc.Accuracy.Indexers.MaxParallel > 0 {
 		cfg.IndexerMaxParallel = uc.Accuracy.Indexers.MaxParallel
 	}
+	if uc.Accuracy.Indexers.MaxFoldModules > 0 {
+		cfg.IndexerMaxFoldModules = uc.Accuracy.Indexers.MaxFoldModules
+	}
 	if uc.Accuracy.Indexers.NodeHeapMB > 0 {
 		cfg.IndexerNodeHeapMB = uc.Accuracy.Indexers.NodeHeapMB
+	}
+	for _, k := range uc.Accuracy.Indexers.PassEnv {
+		if k = strings.TrimSpace(k); k != "" {
+			cfg.IndexerPassEnv = append(cfg.IndexerPassEnv, k)
+		}
+	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.ContainerMemory); v != "" {
+		cfg.IndexerContainerMemory = v
+	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.ContainerCPUs); v != "" {
+		cfg.IndexerContainerCPUs = v
+	}
+	if v := strings.TrimSpace(uc.Accuracy.Indexers.JVMCacheMax); v != "" {
+		cfg.IndexerJVMCacheMax = v
 	}
 	if v := strings.TrimSpace(uc.Accuracy.Indexers.NPMInstall); v != "" {
 		cfg.IndexerNPMInstall = v
@@ -1286,6 +1617,33 @@ func applyUser(cfg *Config, uc UserConfig) {
 		// Taken as written, so Validate can name a value that is no cap.
 		cfg.DepsMaxMB = uc.Deps.MaxMB
 	}
+	applyUserShared(cfg, uc)
+}
+
+// applyUserShared applies the user's values for the keys .graphlume.yml can
+// also set, and records which were set.
+func applyUserShared(cfg *Config, uc UserConfig) {
+	set := func(v int, dst *int, flag *bool) {
+		if v > 0 {
+			*dst, *flag = v, true
+		}
+	}
+	set(uc.Context.MaxFiles, &cfg.MaxFiles, &cfg.userSet.MaxFiles)
+	set(uc.Context.MaxSymbols, &cfg.MaxSymbols, &cfg.userSet.MaxSymbols)
+	set(uc.Context.MaxLines, &cfg.MaxLines, &cfg.userSet.MaxLines)
+	set(uc.Context.MaxGraphDepth, &cfg.MaxGraphDepth, &cfg.userSet.MaxGraphDepth)
+	if uc.MCP.Profile != "" {
+		cfg.MCPProfile, cfg.userSet.Profile = uc.MCP.Profile, true
+	}
+	if len(uc.Capabilities) > 0 {
+		cfg.Capabilities, cfg.userSet.Capabilities = append([]string(nil), uc.Capabilities...), true
+	}
+	if s := strings.TrimSpace(uc.Engine.GoTypesScope); s != "" {
+		cfg.GoTypesScope, cfg.userSet.GoTypesScope = s, true
+	}
+	if s := strings.TrimSpace(uc.Index.IncrementalEngine); s != "" {
+		cfg.IncrementalEngine, cfg.userSet.IncrementalEngine = s, true
+	}
 }
 
 // applyRepo merges untrusted repository settings.
@@ -1313,11 +1671,29 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	if rc.Index.AutoCompact != nil {
 		cfg.AutoCompact = *rc.Index.AutoCompact
 	}
+	if rc.Index.Capture != nil {
+		cfg.Capture = rc.Index.Capture
+	}
 	if rc.Index.IncludeDataDumps {
 		cfg.IncludeDataDumps = true
 	}
+	if rc.Index.Submodules {
+		cfg.Submodules = true
+	}
 	if rc.Index.IncrementalEngine != "" {
 		cfg.IncrementalEngine = rc.Index.IncrementalEngine
+	}
+	if len(rc.Index.GoBuildTags) > 0 {
+		cfg.GoBuildTags = append([]string(nil), rc.Index.GoBuildTags...)
+	}
+	if len(rc.Index.GoGOOS) > 0 {
+		cfg.GoGOOS = append([]string(nil), rc.Index.GoGOOS...)
+	}
+	if rc.Index.AtomicPassFiles != nil {
+		cfg.AtomicPassFiles = min(*rc.Index.AtomicPassFiles, MaxAtomicPassFiles)
+	}
+	if s := strings.TrimSpace(rc.Index.AtomicPassBudget); s != "" {
+		cfg.AtomicPassBudget = s
 	}
 	if rc.Engine.EdgeCorrectness != nil {
 		cfg.EdgeCorrectness = *rc.Engine.EdgeCorrectness
@@ -1366,10 +1742,20 @@ func applyRepo(cfg *Config, rc RepoConfig) {
 	// by the decoder rather than accepted and ignored.
 }
 
+// containerMemoryRE and containerCPUsRE are the forms container_memory and
+// container_cpus accept: what docker's --memory and --cpus take.
+var (
+	containerMemoryRE = regexp.MustCompile(`^[0-9]+[bkmgBKMG]?$`)
+	containerCPUsRE   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+)
+
 // Validate rejects incoherent configuration.
 func (c Config) Validate() error {
 	if err := c.Storage.Validate(); err != nil {
 		return err
+	}
+	if !ValidIndexLocation(c.IndexLocation) {
+		return fmt.Errorf("index.location %q: want checkout or user", c.IndexLocation)
 	}
 	// Architecture rules are validated here rather than where they are used,
 	// so a typo in a component name is reported when the file is read — with
@@ -1381,10 +1767,27 @@ func (c Config) Validate() error {
 	if err := c.validatePolicy(); err != nil {
 		return err
 	}
+	if err := validateCapture(c.Capture); err != nil {
+		return err
+	}
 	switch c.IncrementalEngine {
 	case "", "v1", "v2":
 	default:
 		return fmt.Errorf("index.incremental_engine %q: want v1 or v2", c.IncrementalEngine)
+	}
+	if err := validateGoVariants("index.go_build_tags", c.GoBuildTags); err != nil {
+		return err
+	}
+	if err := validateGoVariants("index.go_goos", c.GoGOOS); err != nil {
+		return err
+	}
+	if c.AtomicPassFiles < 0 {
+		return fmt.Errorf("index.atomic_pass_files %d: want 0 (off) or more", c.AtomicPassFiles)
+	}
+	if c.AtomicPassBudget != "" {
+		if d, err := time.ParseDuration(c.AtomicPassBudget); err != nil || d <= 0 {
+			return fmt.Errorf("index.atomic_pass_budget %q: want a duration such as 2s", c.AtomicPassBudget)
+		}
 	}
 	// semantic.max_symbols is not checked here: a bad value turns semantic
 	// search off with one diagnostic (SemanticConsent.CapProblem) and must
@@ -1410,6 +1813,15 @@ func (c Config) Validate() error {
 	case "", NPMInstallNPM, NPMInstallNative, NPMInstallNPMCI:
 	default:
 		return fmt.Errorf("accuracy.indexers.npm_install %q: want npm, native or npm-ci", c.IndexerNPMInstall)
+	}
+	if c.IndexerContainerMemory != "" && !containerMemoryRE.MatchString(c.IndexerContainerMemory) {
+		return fmt.Errorf("accuracy.indexers.container_memory %q: want a size such as 4g or 512m", c.IndexerContainerMemory)
+	}
+	if c.IndexerJVMCacheMax != "" && !containerMemoryRE.MatchString(c.IndexerJVMCacheMax) {
+		return fmt.Errorf("accuracy.indexers.jvm_cache_max %q: want a size such as 5g or 512m", c.IndexerJVMCacheMax)
+	}
+	if c.IndexerContainerCPUs != "" && !containerCPUsRE.MatchString(c.IndexerContainerCPUs) {
+		return fmt.Errorf("accuracy.indexers.container_cpus %q: want a number such as 2 or 1.5", c.IndexerContainerCPUs)
 	}
 	switch c.IndexerVueMirrors {
 	case "", VueMirrorsBeside, VueMirrorsShadow:
@@ -1459,6 +1871,19 @@ func (c Config) Validate() error {
 	if m := c.Freshness.MaxWatchDirs; m < 0 || m > MaxMaxWatchDirs {
 		return fmt.Errorf("freshness.max_watch_dirs %d: want 1..%d (0 keeps the default)", m, MaxMaxWatchDirs)
 	}
+	if err := c.Watch.validate(); err != nil {
+		return err
+	}
+	if c.UIIdleExit != "" {
+		if d, err := time.ParseDuration(c.UIIdleExit); err != nil || d < 0 {
+			return fmt.Errorf("ui.idle_exit %q: want a duration such as 8h, or 0 to never exit", c.UIIdleExit)
+		}
+	}
+	if c.SyncInterval != "" {
+		if d, err := time.ParseDuration(c.SyncInterval); err != nil || d < 0 || (d > 0 && d < MinSyncInterval) {
+			return fmt.Errorf("sync.interval %q: want a duration of at least %s such as 5m, or 0 to sync only on a push", c.SyncInterval, MinSyncInterval)
+		}
+	}
 	if c.AuditMaxMB < 0 || c.AuditMaxMB > MaxAuditMaxMB {
 		return fmt.Errorf("audit.max_mb %d: want 1..%d", c.AuditMaxMB, MaxAuditMaxMB)
 	}
@@ -1467,6 +1892,9 @@ func (c Config) Validate() error {
 	}
 	if c.AuditRetentionDays < 0 || c.AuditRetentionDays > MaxAuditRetentionDays {
 		return fmt.Errorf("audit.retention_days %d: want 0..%d (0 keeps rotated files however old)", c.AuditRetentionDays, MaxAuditRetentionDays)
+	}
+	if c.AuditCompliance && c.AuditRetentionDays != 0 && c.AuditRetentionDays < MinComplianceRetentionDays {
+		return fmt.Errorf("audit.retention_days %d: audit.compliance needs at least %d days (or 0 to keep rotated files)", c.AuditRetentionDays, MinComplianceRetentionDays)
 	}
 	// Zero is "not set" for a Config built by hand (tests, embedders); Load
 	// always fills the default in.
@@ -1508,27 +1936,42 @@ func (c Config) validatePolicy() error {
 }
 
 // RepoBuild is one repository whose own build the user agreed to run, and for
-// which languages.
+// which languages. Identity is the repository the yes was given for (see
+// RepoIdentity); a consent without one, or whose identity no longer matches
+// the repository at Path, allows nothing and is asked again.
 type RepoBuild struct {
-	Path      string   `yaml:"path"`
-	Languages []string `yaml:"languages"`
+	Path      string        `yaml:"path"`
+	Languages []string      `yaml:"languages"`
+	Identity  *RepoIdentity `yaml:"identity,omitempty"`
 }
 
 // RepoBuildAllowed reports whether the user agreed to run this repository's
 // own build for lang's indexer (accuracy.indexers.repo_builds). The repository
-// is cfg.RepoRoot, compared after resolving symbolic links. A restriction
-// against repository builds (allow_repo_build: false) beats the agreement.
+// is cfg.RepoRoot, compared after resolving symbolic links, and the agreement
+// must carry the identity of the repository now at that path (RepoIdentity):
+// a different repository at the same path, or a consent recorded without an
+// identity, is not agreed to, so an interactive run asks again and any other
+// run refuses. A restriction against repository builds (allow_repo_build:
+// false) beats the agreement.
 func (c Config) RepoBuildAllowed(lang string) bool {
 	root := canonicalDir(c.RepoRoot)
 	if root == "" || c.Restrictions.RepoBuildForbidden() {
 		return false
 	}
+	var now *RepoIdentity
 	for _, rb := range c.IndexerRepoBuilds {
-		if canonicalDir(rb.Path) != root {
+		if canonicalDir(rb.Path) != root || rb.Identity == nil {
 			continue
 		}
 		for _, l := range rb.Languages {
-			if strings.EqualFold(strings.TrimSpace(l), lang) {
+			if !strings.EqualFold(strings.TrimSpace(l), lang) {
+				continue
+			}
+			if now == nil {
+				id := RepoIdentityOf(root)
+				now = &id
+			}
+			if *rb.Identity == *now {
 				return true
 			}
 		}
@@ -1557,3 +2000,27 @@ const (
 	// EnrichmentForeground makes resolve run them itself, as before.
 	EnrichmentForeground EnrichmentMode = "foreground"
 )
+
+// MaxGoVariants caps how many entries index.go_build_tags and index.go_goos
+// may list: each GOOS is another type-check pass.
+const MaxGoVariants = 8
+
+// validateGoVariants accepts only plain identifiers (letters, digits, '_',
+// '.'), so a value cannot smuggle a constraint expression or a path.
+func validateGoVariants(key string, vals []string) error {
+	if len(vals) > MaxGoVariants {
+		return fmt.Errorf("%s has %d entries, over the %d limit", key, len(vals), MaxGoVariants)
+	}
+	for _, v := range vals {
+		ok := v != ""
+		for _, r := range v {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '.' {
+				ok = false
+			}
+		}
+		if !ok {
+			return fmt.Errorf("%s %q: want a plain name such as linux or integration", key, v)
+		}
+	}
+	return nil
+}

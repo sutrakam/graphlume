@@ -2,6 +2,14 @@
 
 All notable changes to the GraphLume VS Code extension are recorded here.
 
+## 1.1.0
+
+Released with the `graphlume` binary v1.1.0, the first release after 1.0.0 (there is no 1.0.1).
+
+### Changed
+
+- The extension now names the 1.1.0 binary it is built against, and its version follows the binary's.
+
 ## 1.0.0
 
 First version, for the `graphlume` binary v1.0.0.

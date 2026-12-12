@@ -52,3 +52,39 @@ func TestPendingChangesAreReplacedAndDropped(t *testing.T) {
 		t.Fatalf("clearing one run touched another: %d", n)
 	}
 }
+
+// TestPendingTotalKeptAndCleared: a pass that carries on part way keeps the
+// total it set out with, and clearing the pending set clears the total even
+// when no rows are left.
+func TestPendingTotalKeptAndCleared(t *testing.T) {
+	ctx := context.Background()
+	r, db := newTestRegistry(t)
+	run, err := r.BeginRun(ctx, "fast", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest := []PendingChange{{Path: "c.go", Kind: "modified"}, {Path: "d.go", Kind: "modified"}}
+	if err := r.SetPendingChangesOf(ctx, run.ID, rest, 4); err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.PendingProgress(ctx, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.String(); got != "index updating: 2 of 4 files" {
+		t.Fatalf("progress = %q, want 2 of 4", got)
+	}
+	if err := r.DropPendingChanges(ctx, run.ID, []string{"c.go", "d.go"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetPendingChanges(ctx, run.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	var total int
+	if err := db.QueryRowContext(ctx, `SELECT pending_total FROM index_runs WHERE id = ?`, run.ID).Scan(&total); err != nil {
+		t.Fatal(err)
+	}
+	if total != 0 {
+		t.Fatalf("pending_total = %d after the pending set was cleared, want 0", total)
+	}
+}

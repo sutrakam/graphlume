@@ -1,64 +1,24 @@
 package pipeline
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/satyendrakumarsingh/graphlume/internal/proofcache"
 )
 
-// SCIPCacheEnv overrides where compiler indexes are cached. It must be an
-// absolute path. The GitHub Action sets it to a directory inside the
-// workspace so the upload step can find the indexes. It is an environment
-// variable, set by the user or the CI author, never by the repository, so it
-// cannot be used to plant proof.
-const SCIPCacheEnv = "GRAPHLUME_SCIP_CACHE_DIR"
+// SCIPCacheEnv overrides where compiler indexes are cached (proofcache.Env).
+const SCIPCacheEnv = proofcache.Env
 
-// CompilerCacheBase is <user cache dir>/graphlume/scip, the directory every
-// repository's compiler cache sits under, for `graphlume clean --global`. It
-// ignores SCIPCacheEnv: an override is the caller's directory, not
-// graphlume's to delete wholesale.
-func CompilerCacheBase() (string, error) {
-	base, err := os.UserCacheDir()
-	if err != nil {
-		return "", fmt.Errorf("locate the user cache directory for compiler indexes: %w", err)
-	}
-	return filepath.Join(base, "graphlume", "scip"), nil
-}
+// CompilerCacheBase is <user cache dir>/graphlume/scip (proofcache.Base).
+func CompilerCacheBase() (string, error) { return proofcache.Base() }
 
 // CompilerCacheDir is where the compiler indexes for the repository at root
-// are cached and kept: <user cache dir>/graphlume/scip/<key>, where key is
-// the first 16 hex digits of the sha256 of the resolved root.
-//
-// It used to be <root>/.graphlume/scip. A repository could commit an index
-// and a matching sidecar there, and a clone imported them as compiler proof
-// without running any indexer. A directory the clone cannot write closes that.
-func CompilerCacheDir(root string) (string, error) {
-	if o := os.Getenv(SCIPCacheEnv); o != "" {
-		if !filepath.IsAbs(o) {
-			return "", fmt.Errorf("%s=%q must be an absolute path", SCIPCacheEnv, o)
-		}
-		return filepath.Clean(o), nil
-	}
-	base, err := CompilerCacheBase()
-	if err != nil {
-		return "", err
-	}
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
-	}
-	return filepath.Join(base, compilerCacheKeyOf(abs)), nil
-}
+// are cached and kept (proofcache.Dir).
+func CompilerCacheDir(root string) (string, error) { return proofcache.Dir(root) }
 
-func compilerCacheKeyOf(abs string) string {
-	sum := sha256.Sum256([]byte(abs))
-	return hex.EncodeToString(sum[:])[:16]
-}
+func compilerCacheKeyOf(abs string) string { return proofcache.KeyOf(abs) }
 
 // PulledCacheDir is where `graphlume scip pull` puts downloaded indexes for
 // the repository at root.
@@ -68,4 +28,22 @@ func PulledCacheDir(root string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "pulled"), nil
+}
+
+// sidecarFiles lists, sorted, the *.key sidecars in dir. The directory is
+// listed, not globbed: it is a path, and brackets or a star in the cache base
+// or SCIPCacheEnv must not read as a pattern. A directory that cannot be read
+// holds no sidecar.
+func sidecarFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".key") {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
 }

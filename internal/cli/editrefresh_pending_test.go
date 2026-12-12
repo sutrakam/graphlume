@@ -73,6 +73,7 @@ func pendingPaths(t *testing.T, dbPath string, write []registry.PendingChange) [
 // pending set leaves rows that name files as mid-update. A check that finds
 // the tree matching the index clears them: no file is mid-update.
 func TestACheckClearsPendingChangesLeftByAKilledPass(t *testing.T) {
+	parallelTest(t)
 	_, dbPath, r := pendingSetup(t)
 	if left := pendingPaths(t, dbPath, []registry.PendingChange{{Path: "a.go", Kind: "modified"}}); len(left) != 1 {
 		t.Fatalf("seeded pending set: %v", left)
@@ -89,6 +90,7 @@ func TestACheckClearsPendingChangesLeftByAKilledPass(t *testing.T) {
 // The background pass a large edit hands over records the files it has not
 // applied yet, as a sliced refresh does, and leaves none once it finishes.
 func TestABackgroundPassRecordsItsPendingFiles(t *testing.T) {
+	parallelTest(t)
 	root, dbPath, r := pendingSetup(t)
 	r.maxFiles, r.chunk, r.syncBudget = 2, 2, 0
 	gate := make(chan struct{})

@@ -102,6 +102,10 @@ type Request struct {
 	// them first, to say what to do instead; this is the last check before
 	// anything is dialled.
 	Restrictions security.Restrictions
+	// Header is sent with the request to URL's own host only: a redirect to
+	// another host (object storage behind an artifact URL) never sees it,
+	// so a token placed here cannot leak across a redirect.
+	Header http.Header
 }
 
 // AllowedURL reports whether u may be fetched: https anywhere, or plain http
@@ -151,48 +155,67 @@ func Verified(ctx context.Context, r Request) error {
 // verified is Verified with the cap on a download whose size is not pinned
 // given, so a test can exceed it without sending MaxBytes.
 func verified(ctx context.Context, r Request, maxBytes int64) error {
-	const op = "download.Verified"
-	if Offline() && !AllowedLoopback(r.URL) {
-		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: not downloading %s from %s", ErrOffline, r.What, redact(r.URL)))
+	return fetchFile(ctx, "download.Verified", r, maxBytes, true)
+}
+
+// Unpinned downloads a small file that has no digest to pin it, capped at
+// maxBytes: a release's checksum list, whose trust comes from what it is
+// checked against afterwards (its signature, and the files it pins). Every
+// other rule of Verified applies: GRAPHLUME_OFFLINE, restrictions, https,
+// the network ledger, resume and retry. A digest set on r is still checked.
+func Unpinned(ctx context.Context, r Request, maxBytes int64) error {
+	return fetchFile(ctx, "download.Unpinned", r, maxBytes, false)
+}
+
+// refuseRequest is the checks every request makes before anything is
+// dialled: GRAPHLUME_OFFLINE, a restriction, then refuseURL's.
+func refuseRequest(op, u, what string, rs security.Restrictions) error {
+	if err := refuseForbidden(op, u, what, rs); err != nil {
+		return err
 	}
-	if by := r.Restrictions.DownloadsForbiddenBy; by != "" {
+	return refuseURL(op, u, what)
+}
+
+// refuseForbidden refuses a request GRAPHLUME_OFFLINE or a restriction
+// forbids.
+func refuseForbidden(op, u, what string, rs security.Restrictions) error {
+	if Offline() && !AllowedLoopback(u) {
+		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: not downloading %s from %s", ErrOffline, what, redact(u)))
+	}
+	if by := rs.DownloadsForbiddenBy; by != "" {
 		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: %s sets %s: false; not downloading %s from %s",
-			security.ErrRestricted, by, security.KeyAllowNetworkDownloads, r.What, redact(r.URL)))
+			security.ErrRestricted, by, security.KeyAllowNetworkDownloads, what, redact(u)))
 	}
-	if strings.TrimSpace(r.SHA256) == "" && strings.TrimSpace(r.SHA512) == "" {
-		return errs.Wrap(errs.KindInvalid, op, fmt.Errorf("%w: %s has no pinned digest", ErrChecksumMismatch, r.What))
+	return nil
+}
+
+// refuseURL refuses a URL that is not https (or loopback http), one a test
+// may not reach, and any request while GRAPHLUME_CA_FILE is broken.
+func refuseURL(op, u, what string) error {
+	if !AllowedURL(u) {
+		return errs.Wrap(errs.KindInvalid, op, fmt.Errorf("%w: %s", ErrInsecureURL, redact(u)))
 	}
-	if !AllowedURL(r.URL) {
-		return errs.Wrap(errs.KindInvalid, op, fmt.Errorf("%w: %s", ErrInsecureURL, redact(r.URL)))
-	}
-	if networkBlockedInTest(r.URL) {
-		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: %s from %s", ErrNetworkInTest, r.What, redact(r.URL)))
+	if networkBlockedInTest(u) {
+		return errs.Wrap(errs.KindUnsupported, op, fmt.Errorf("%w: %s from %s", ErrNetworkInTest, what, redact(u)))
 	}
 	if _, _, caErr := RootCAs(); caErr != nil {
 		return errs.Wrap(errs.KindInvalid, op, caErr)
 	}
-	// A pinned size is a cut-off: bytes past it are not taken, and a short
-	// file fails the size check below. Without one, the cap is a limit the
-	// file must stay within (strict), reported as ErrTooLarge when it does
-	// not, rather than cut there and then failing the digest.
-	limit, strict := maxBytes, true
-	if r.Size > 0 {
-		limit, strict = r.Size, false
-	}
-	mode := r.Mode
-	if mode == 0 {
-		mode = 0o600
-	}
-	// Every request this client sends, a redirect or a retry included, is
-	// recorded in the network ledger first (ledger.go).
-	client := &http.Client{
+	return nil
+}
+
+// newClient is the one HTTP client a download uses: every request it sends,
+// a redirect or a retry included, is recorded in the network ledger first
+// (ledger.go), each phase has a deadline, and a redirect must stay on https.
+func newClient(what string) *http.Client {
+	return &http.Client{
 		Transport: withLedger(&http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   30 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
 			TLSClientConfig:       tlsConfig(),
-		}, r.What),
+		}, what),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("too many redirects")
@@ -206,6 +229,33 @@ func verified(ctx context.Context, r Request, maxBytes int64) error {
 			return nil
 		},
 	}
+}
+
+// fetchFile is Verified (pinned) or Unpinned.
+func fetchFile(ctx context.Context, op string, r Request, maxBytes int64, pinned bool) error {
+	if err := refuseForbidden(op, r.URL, r.What, r.Restrictions); err != nil {
+		return err
+	}
+	if pinned && strings.TrimSpace(r.SHA256) == "" && strings.TrimSpace(r.SHA512) == "" {
+		return errs.Wrap(errs.KindInvalid, op, fmt.Errorf("%w: %s has no pinned digest", ErrChecksumMismatch, r.What))
+	}
+	if err := refuseURL(op, r.URL, r.What); err != nil {
+		return err
+	}
+	// A pinned size is a cut-off: bytes past it are not taken, and a short
+	// file fails the size check below. Without one, the cap is a limit the
+	// file must stay within (strict), reported as ErrTooLarge when it does
+	// not, rather than cut there and then failing the digest.
+	limit, strict := maxBytes, true
+	if r.Size > 0 {
+		limit, strict = r.Size, false
+	}
+	mode := r.Mode
+	if mode == 0 {
+		mode = 0o600
+	}
+	client := newClient(r.What)
+	client.Transport = sameHostHeaders{base: client.Transport, host: hostOf(r.URL), header: r.Header}
 
 	// A large file over an ordinary connection is reset part way often
 	// enough to matter. Each retry asks only for what is missing (HTTP

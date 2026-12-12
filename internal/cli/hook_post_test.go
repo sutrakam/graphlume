@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/hookledger"
+	"github.com/satyendrakumarsingh/graphlume/internal/hookrouter"
 )
 
 func TestPostToolRecordsFocusAndReads(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, IndexDir), 0o750); err != nil {
 		t.Fatal(err)
@@ -44,6 +46,7 @@ func TestPostToolRecordsFocusAndReads(t *testing.T) {
 // Outside a project, with bad input or no session, nothing is written and
 // nothing fails.
 func TestPostToolIsSilentOnAnythingElse(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	for _, in := range []string{``, `{`, `{"tool_name":"Read","cwd":"` + root + `"}`,
 		`{"session_id":"s","cwd":"` + root + `","tool_name":"Read","tool_input":{"file_path":"x"}}`} {
@@ -51,5 +54,26 @@ func TestPostToolIsSilentOnAnythingElse(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, IndexDir)); !os.IsNotExist(err) {
 		t.Fatalf("post-tool created %s outside a project: %v", IndexDir, err)
+	}
+}
+
+// In enrich mode a Read of a partly parsed file gets a PostToolUse note; in
+// the default mode, and for a file the index does not know, nothing.
+func TestPostToolReadCoverageNoteIsOptIn(t *testing.T) {
+	parallelTest(t)
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, IndexDir), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	read := `{"session_id":"s1","cwd":"` + root + `","tool_name":"Read","tool_input":{"file_path":"` + filepath.Join(root, "a.go") + `"},"tool_response":"x"}`
+	for _, mode := range []string{"deny", "enrich"} {
+		cfg := "hook_mode = \"" + mode + "\"\n"
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(hookrouter.ConfigFile)), []byte(cfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// No index: nothing is known about the file, so nothing is added.
+		if out := postTool(context.Background(), &Global{}, strings.NewReader(read), time.Unix(1, 0)); len(out) != 0 {
+			t.Errorf("%s: %s", mode, out)
+		}
 	}
 }

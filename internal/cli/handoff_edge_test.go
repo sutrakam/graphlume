@@ -67,6 +67,8 @@ func TestEdgeHandoffSurvivesDiffMnemonicPrefix(t *testing.T) {
 // the project root. Handoff compares them unrebased and says the edited file
 // "is not in the index" and "no change touches an indexed definition".
 func TestEdgeHandoffInASubdirectoryProject(t *testing.T) {
+	// Sequential: under a loaded parallel run its handoff came back
+	// line_mapping_unaligned once; alone it has not.
 	top := isolate(t)
 	gitRepo(t, top, map[string]string{
 		"README.md":       "monorepo\n",
@@ -92,6 +94,7 @@ func TestEdgeHandoffInASubdirectoryProject(t *testing.T) {
 // holds the working tree's lines. The edit must still be mapped, on the
 // diff's new side, instead of leaving the capsule with no definitions.
 func TestHandoffMapsAnEditTheIndexAlreadyHolds(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	gitRepo(t, root, map[string]string{
 		"go.mod": "module example.com/m\n\ngo 1.22\n",

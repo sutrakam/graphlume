@@ -59,6 +59,7 @@ func TestIndexersListShowsBlockedSteps(t *testing.T) {
 
 // A full edition's own copy is not one found on PATH.
 func TestStepStatusNamesTheFullEdition(t *testing.T) {
+	parallelTest(t)
 	s := indexer.Step{Project: indexer.Project{Language: indexer.LangPython},
 		Installed: indexer.Installed{Preexisting: true, Shipped: true}}
 	if got := stepStatus(indexer.Plan{}, s); got != "ready (full edition)" {

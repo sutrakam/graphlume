@@ -10,6 +10,7 @@ import (
 // `graphlume --project ~/repo outline src/a.go` failed with "no such file"
 // unless the shell happened to be in ~/repo.
 func TestOutlineResolvesRelativePathsFromTheProjectRoot(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{
 		"pkg/a.go": "package pkg\n\n// Add adds.\nfunc Add(a, b int) int {\n\treturn a + b\n}\n",

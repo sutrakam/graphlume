@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -30,6 +31,7 @@ func decodeJSONObject(t *testing.T, out string) map[string]any {
 // different fields, and the mode field says which one a document is. A
 // count that is zero is printed as 0, not left out.
 func TestIndexJSONNamesItsMode(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	writeFiles(t, root, map[string]string{"go.mod": "module example.com/x\n", "a.go": "package a\n\nconst A = 1\n"})
 	if out, err := run(t, root, "init"); err != nil {
@@ -64,6 +66,7 @@ func TestIndexJSONNamesItsMode(t *testing.T) {
 // HEAD itself, and absent only when it is unknown (--from names a directory,
 // not a commit).
 func TestSCIPPullReportCommitsBehind(t *testing.T) {
+	parallelTest(t)
 	rep := &scipPullReport{}
 	rep.matched("abc", 0, 7)
 	b, err := json.Marshal(rep)
@@ -83,6 +86,7 @@ func TestSCIPPullReportCommitsBehind(t *testing.T) {
 // written as [] or {}; a nil pointer (an unknown value) stays null, and the
 // caller's value is not changed.
 func TestEmitJSONWritesEmptyCollections(t *testing.T) {
+	parallelTest(t)
 	type inner struct {
 		Items []string `json:"items"`
 	}
@@ -200,6 +204,7 @@ func TestJSONCommandsWriteNoNullLists(t *testing.T) {
 // line and its JSON target name the constructor too, and the JSON lists both
 // definitions.
 func TestCallersPicksTheCallableLikeTheTool(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopyHeuristic(t, "payment-platform")
 	const file = "src/main/java/com/pay/service/TransactionService.java"
 
@@ -250,6 +255,7 @@ func TestCallersPicksTheCallableLikeTheTool(t *testing.T) {
 // --json with a JSON document listing them, and the same exit status 1 as the
 // text answer.
 func TestOwnersAmbiguousJSON(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopyHeuristic(t, "payment-platform")
 	out, _, err := runSplit(t, root, "--json", "owners", "TransactionService")
 	var ec *ExitCodeError
@@ -284,20 +290,22 @@ func TestOwnersAmbiguousJSON(t *testing.T) {
 // command or flag that stops cobra before --json itself is parsed, and its
 // code names the class of failure.
 func TestJSONErrorsForEveryFailure(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	empty := isolate(t)
 	for _, c := range []struct {
 		dir  string
 		args []string
 		code string
+		exit int
 	}{
-		{root, []string{"--json", "nosuchcmd"}, "invalid_argument"},
-		{root, []string{"nosuchcmd", "--json"}, "invalid_argument"},
-		{root, []string{"symbol", "Rect", "--bogus", "--json"}, "invalid_argument"},
-		{root, []string{"tour", "-n", "0", "--json"}, "invalid_argument"},
-		{root, []string{"symbol", "--json"}, "invalid_argument"},
-		{root, []string{"callers", "NoSuchName", "--json"}, "not_found"},
-		{empty, []string{"callers", "X", "--json"}, "not_indexed"},
+		{root, []string{"--json", "nosuchcmd"}, "invalid_argument", 2},
+		{root, []string{"nosuchcmd", "--json"}, "invalid_argument", 2},
+		{root, []string{"symbol", "Rect", "--bogus", "--json"}, "invalid_argument", 2},
+		{root, []string{"tour", "-n", "0", "--json"}, "invalid_argument", 2},
+		{root, []string{"symbol", "--json"}, "invalid_argument", 2},
+		{root, []string{"callers", "NoSuchName", "--json"}, "not_found", 1},
+		{empty, []string{"callers", "X", "--json"}, "not_indexed", 3},
 	} {
 		t.Run(strings.Join(c.args, "_"), func(t *testing.T) {
 			cmd := NewRoot()
@@ -305,8 +313,8 @@ func TestJSONErrorsForEveryFailure(t *testing.T) {
 			cmd.SetOut(&out)
 			cmd.SetErr(&errb)
 			code := executeRootArgs(context.Background(), cmd, append([]string{"--project", c.dir, "--quiet"}, c.args...), &out, &errb)
-			if code != 1 {
-				t.Errorf("exit %d, want 1", code)
+			if code != c.exit {
+				t.Errorf("exit %d, want %d", code, c.exit)
 			}
 			var doc jsonError
 			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
@@ -322,6 +330,7 @@ func TestJSONErrorsForEveryFailure(t *testing.T) {
 // TestJSONErrorCodeClasses: each class of failure has its own code, through
 // any amount of wrapping, and the message is the error's own.
 func TestJSONErrorCodeClasses(t *testing.T) {
+	parallelTest(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Skip(err)
@@ -347,7 +356,7 @@ func TestJSONErrorCodeClasses(t *testing.T) {
 			t.Errorf("%v: code %q, want %q", c.err, got, c.code)
 		}
 	}
-	if e := errNoIndex("/p"); e.Error() != "no index at /p — run 'graphlume init' first" {
+	if e := errNoIndex("/p"); e.Error() != "no index at /p — run 'graphlume init --all' first" {
 		t.Errorf("message changed: %q", e)
 	}
 }
@@ -355,6 +364,7 @@ func TestJSONErrorCodeClasses(t *testing.T) {
 // TestHooksStatusJSON: hooks status answers --json, with the exit status the
 // text form has.
 func TestHooksStatusJSON(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	gitRepo(t, root, map[string]string{"a.txt": "x\n"})
 	out, _, err := runSplit(t, root, "--json", "hooks", "status")
@@ -421,8 +431,8 @@ func TestEveryJSONAnswerIsOneDocument(t *testing.T) {
 				return
 			}
 			e, _ := doc["error"].(map[string]any)
-			if code != 1 || e == nil || e["code"] != c.errCode {
-				t.Errorf("exit %d, doc %v; want exit 1 and code %s", code, doc, c.errCode)
+			if code != 2 || e == nil || e["code"] != c.errCode {
+				t.Errorf("exit %d, doc %v; want exit 2 (usage) and code %s", code, doc, c.errCode)
 			}
 		})
 	}
@@ -431,6 +441,7 @@ func TestEveryJSONAnswerIsOneDocument(t *testing.T) {
 // TestDoctorFailureIsOneJSONDocument: a failing check under --json is the
 // check report alone, with exit status 2; no error document follows it.
 func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
+	parallelTest(t)
 	root := isolate(t)
 	if _, err := run(t, root, "init"); err != nil {
 		t.Fatal(err)
@@ -445,7 +456,7 @@ func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO edges(index_run_id, src_id, dst_id, kind, confidence, source)
+		INSERT INTO edges_v(index_run_id, src_id, dst_id, kind, confidence, source)
 		VALUES(1, 1, 9999, 'CALLS', 'high', 'source_code')`); err != nil {
 		t.Fatal(err)
 	}
@@ -456,8 +467,8 @@ func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&errb)
 	code := executeRootArgs(ctx, cmd, []string{"--project", root, "--quiet", "--json", "doctor", "--verify-index"}, &out, &errb)
-	if code != 2 {
-		t.Errorf("exit %d, want 2", code)
+	if code != 3 {
+		t.Errorf("exit %d, want 3", code)
 	}
 	dec := json.NewDecoder(&out)
 	var doc map[string]any
@@ -478,14 +489,21 @@ func TestDoctorFailureIsOneJSONDocument(t *testing.T) {
 // says so on stderr, never on stdout. A handoff budget of 0 and of -5 are
 // refused the same way.
 func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	gitRepo(t, root, nil)
-	for _, args := range [][]string{
-		{"handoff", "--budget", "-5"},
-		{"handoff", "--budget", "0"},
-		{"handoff", "--base", "nosuchref"},
-		{"scope", "x", "--max-files", "-1"},
+	// Every case is refused with invalid_argument, a usage mistake, so every
+	// case exits 2: the exit class and the --json error code agree.
+	for _, c := range []struct {
+		args []string
+		exit int
+	}{
+		{[]string{"handoff", "--budget", "-5"}, 2},
+		{[]string{"handoff", "--budget", "0"}, 2},
+		{[]string{"handoff", "--base", "nosuchref"}, 2},
+		{[]string{"scope", "x", "--max-files", "-1"}, 2},
 	} {
+		args := c.args
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			cmd := NewRoot()
 			var out, errb bytes.Buffer
@@ -496,7 +514,7 @@ func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
 				t.Fatalf("stdout is not a JSON error document: %v\n%s", err, out.String())
 			}
-			if code != 1 || doc.Error.Code != "invalid_argument" || doc.Error.Message == "" || strings.Contains(doc.Error.Message, "SYSTEM METADATA") {
+			if code != c.exit || doc.Error.Code != "invalid_argument" || doc.Error.Message == "" || strings.Contains(doc.Error.Message, "SYSTEM METADATA") {
 				t.Errorf("exit %d, error %+v", code, doc.Error)
 			}
 
@@ -506,7 +524,7 @@ func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
 			cmd.SetOut(&out)
 			cmd.SetErr(&errb)
 			code = executeRootArgs(context.Background(), cmd, append([]string{"--project", root, "--quiet"}, args...), &out, &errb)
-			if code != 1 || strings.TrimSpace(out.String()) != "" || !strings.Contains(errb.String(), "out of range") && !strings.Contains(errb.String(), "nosuchref") {
+			if code != c.exit || strings.TrimSpace(out.String()) != "" || !strings.Contains(errb.String(), "out of range") && !strings.Contains(errb.String(), "nosuchref") {
 				t.Errorf("text: exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
 			}
 		})
@@ -516,6 +534,7 @@ func TestToolBackedCommandFailuresUnderJSON(t *testing.T) {
 // TestResolveReResolveJSONIsOneDocument: resolve --re-resolve --json prints
 // one document, with the reset counts in it rather than a line before it.
 func TestResolveReResolveJSONIsOneDocument(t *testing.T) {
+	parallelTest(t)
 	root := surfaceProject(t)
 	out, _, err := runSplit(t, root, "--json", "resolve", "--re-resolve")
 	if err != nil {
@@ -532,6 +551,7 @@ func TestResolveReResolveJSONIsOneDocument(t *testing.T) {
 // TestSystemIndexJSONIsOneDocument: system index --json prints one document
 // with a result per member; progress goes to stderr.
 func TestSystemIndexJSONIsOneDocument(t *testing.T) {
+	parallelTest(t)
 	a, b := surfaceProject(t), surfaceProject(t)
 	out, _, err := runSplit(t, a, "--json", "system", "index", "--member", "a="+a, "--member", "b="+b)
 	if err != nil {
@@ -558,6 +578,7 @@ func TestSystemIndexJSONIsOneDocument(t *testing.T) {
 // its JSON summary says which, as the text does, rather than the tool's
 // "answered for none".
 func TestAmbiguousJSONSummaryMatchesTheAnswer(t *testing.T) {
+	parallelTest(t)
 	root := fixtureCopyHeuristic(t, "langs/go")
 	for _, cmdName := range []string{"callers", "callees"} {
 		out, _, err := runSplit(t, root, "--json", cmdName, "Area")
@@ -578,6 +599,59 @@ func TestAmbiguousJSONSummaryMatchesTheAnswer(t *testing.T) {
 		where := fmt.Sprintf("%s:%d", doc.Target.Path, doc.Target.Line)
 		if strings.Contains(doc.Summary, "for none") || !strings.Contains(doc.Summary, where) || len(doc.Candidates) != 2 {
 			t.Errorf("%s: summary %q, target %s, %d candidates", cmdName, doc.Summary, where, len(doc.Candidates))
+		}
+	}
+}
+
+// TestNoIndexAdviceSaysInitAll: the advice for a missing index names the
+// command that creates and fills it, not 'init' alone, which leaves it empty.
+func TestNoIndexAdviceSaysInitAll(t *testing.T) {
+	msg := errNoIndex("/p").Error()
+	if !strings.Contains(msg, "graphlume init --all") || strings.Contains(msg, "'graphlume init' first") {
+		t.Errorf("advice = %q, want it to say 'graphlume init --all'", msg)
+	}
+}
+
+// TestIndexCreatesMissingIndex: index in a project init never ran in builds
+// the index instead of refusing.
+func TestIndexCreatesMissingIndex(t *testing.T) {
+	parallelTest(t)
+	root := isolate(t)
+	writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+	out, err := run(t, root, "index")
+	if err != nil {
+		t.Fatalf("index without init: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, IndexDir, IndexFile)); err != nil {
+		t.Fatalf("index not created: %v", err)
+	}
+	sym, err := run(t, root, "symbol", "main")
+	if err != nil || !strings.Contains(sym, "main") {
+		t.Errorf("symbol after index: %v\n%s", err, sym)
+	}
+}
+
+// TestIndexCreatesMissingIndexWithFlags: flags given to index (its own and the
+// global ones) are not handed to the nested init, which would reject them.
+func TestIndexCreatesMissingIndexWithFlags(t *testing.T) {
+	// Cobra falls back to os.Args[1:] for a command with nil args unless the
+	// binary is a test binary; make os.Args look like the real binary's.
+	saved := os.Args
+	t.Cleanup(func() { os.Args = saved })
+	for _, args := range [][]string{
+		{"index", "--quiet"},
+		{"index", "--json"},
+		{"index", "--json", "--full"},
+	} {
+		root := isolate(t)
+		writeFiles(t, root, map[string]string{"main.go": "package main\n\nfunc main() {}\n"})
+		os.Args = append([]string{"graphlume"}, args...)
+		out, err := run(t, root, args...)
+		if err != nil {
+			t.Fatalf("%v without init: %v\n%s", args, err, out)
+		}
+		if _, err := os.Stat(filepath.Join(root, IndexDir, IndexFile)); err != nil {
+			t.Fatalf("%v: index not created: %v", args, err)
 		}
 	}
 }

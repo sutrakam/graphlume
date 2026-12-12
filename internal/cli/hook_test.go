@@ -54,10 +54,21 @@ type hookAnswer struct {
 	} `json:"hookSpecificOutput"`
 }
 
-// preToolUse runs the hook; ok is false for a passthrough.
+// hookUntimed is a context that lifts the pre-tool hook's bounds, for tests
+// about what it answers, not how fast: under -race on a loaded machine a
+// decision outlasts hookDecide and the hook fails open, which says nothing
+// about the answer. TestPreToolFailsOpenQuicklyUnderWriteLock keeps the
+// bounds.
+func hookUntimed() context.Context {
+	return context.WithValue(context.Background(), hookTimesKey{},
+		hookTimes{input: time.Minute, wall: 2 * time.Minute, decide: time.Minute, record: time.Minute})
+}
+
+// preToolUse runs the hook, without its time bounds; ok is false for a
+// passthrough.
 func preToolUse(t *testing.T, root, tool string, input map[string]any) (a hookAnswer, ok bool) {
 	t.Helper()
-	out, errOut, err := runHook(t, root, strings.NewReader(preToolEvent(t, root, tool, input)), "hook", "pre-tool")
+	out, errOut, err := runHookContext(t, hookUntimed(), root, strings.NewReader(preToolEvent(t, root, tool, input)), "hook", "pre-tool")
 	if err != nil || errOut != "" {
 		t.Fatalf("%v %q", err, errOut)
 	}
@@ -71,6 +82,7 @@ func preToolUse(t *testing.T, root, tool string, input map[string]any) (a hookAn
 }
 
 func TestPreToolEndToEnd(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	a, ok := preToolUse(t, root, "Bash", map[string]any{"command": "go test ./...", "timeout": 5})
 	if !ok || !strings.HasSuffix(a.Hook.Input["command"].(string), " hook wrap -- go test ./...") || a.Hook.Decision != "" || a.Hook.Input["timeout"] != float64(5) {
@@ -126,6 +138,7 @@ func TestPreToolEndToEnd(t *testing.T) {
 // Line numbers from an index the file has moved on from would send the agent
 // to the wrong code.
 func TestPreToolDoesNotAnswerForAFileThatChanged(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	big := filepath.Join(root, "billing", "settle.go")
 	src, err := os.ReadFile(big)
@@ -155,6 +168,7 @@ func TestPreToolDoesNotAnswerForAFileThatChanged(t *testing.T) {
 
 // A caller whose line has moved is as wrong as a definition that has.
 func TestGrepIsNotAnsweredWhenACallerChanged(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	writeFiles(t, root, map[string]string{"billing/refund.go": "package billing\n\n// moved\n\n\nfunc RefundCard(amount int) error { return ChargeCard(-amount) }\n"})
 	if a, ok := preToolUse(t, root, "Grep", map[string]any{"pattern": "ChargeCard"}); ok {
@@ -163,6 +177,7 @@ func TestGrepIsNotAnsweredWhenACallerChanged(t *testing.T) {
 }
 
 func TestPreToolHonoursTheProjectsDenyRules(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	writeFiles(t, root, map[string]string{".claude/settings.json": `{"permissions":{"deny":["Bash(go test:*)"]}}`})
 	if a, ok := preToolUse(t, root, "Bash", map[string]any{"command": "go test ./..."}); ok {
@@ -191,6 +206,7 @@ func TestPreToolReadsTheRulesWhereverClaudeDoes(t *testing.T) {
 }
 
 func TestPreToolPassesWhateverItCannotRead(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	for _, in := range []string{"", "{", "[]", `{"tool_name":"Bash"}`, `{"tool_name":"Read","tool_input":{"file_path":"\u0000"}}`,
 		`{"tool_name":"Read","tool_input":{"file_path":"/dev/stdin"}}`, strings.Repeat("[", 100000)} {
@@ -207,6 +223,7 @@ func TestPreToolPassesWhateverItCannotRead(t *testing.T) {
 }
 
 func TestPreToolOutsideAProjectDoesNothing(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	root := NewRoot()
 	var out bytes.Buffer
@@ -250,7 +267,25 @@ func BenchmarkHookPreTool(b *testing.B) {
 	}
 }
 
+// The bounds a call runs under come from its context, so a decision past
+// its bound fails open: the Read of a long indexed file is let through.
+func TestPreToolDecisionBoundFailsOpen(t *testing.T) {
+	parallelTest(t)
+	root := hookProject(t)
+	big := filepath.Join(root, "billing", "settle.go")
+	ctx := context.WithValue(context.Background(), hookTimesKey{},
+		hookTimes{input: time.Minute, wall: time.Minute, decide: time.Nanosecond, record: time.Minute})
+	out, errOut, err := runHookContext(t, ctx, root, strings.NewReader(preToolEvent(t, root, "Read", map[string]any{"file_path": big})), "hook", "pre-tool")
+	if err != nil || errOut != "" || out != "" {
+		t.Fatalf("a decision past its bound was not let through: out=%q errOut=%q err=%v", out, errOut, err)
+	}
+	if _, ok := preToolUse(t, root, "Read", map[string]any{"file_path": big}); !ok {
+		t.Fatal("without the bound the same Read was not answered")
+	}
+}
+
 func TestPreToolFailsOpenQuicklyUnderWriteLock(t *testing.T) {
+	parallelTest(t)
 	root := hookProject(t)
 	db, err := openWritable(context.Background(), &Global{}, filepath.Join(root, IndexDir, IndexFile))
 	if err != nil {

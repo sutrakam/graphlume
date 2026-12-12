@@ -31,6 +31,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/store"
@@ -61,6 +62,10 @@ var ErrNotFound = errors.New("registry: not found")
 type Registry struct {
 	db *store.DB
 
+	// fps caches committed runs' fingerprints by their write position; see
+	// CatalogueFingerprint.
+	fps fingerprintCache
+
 	// now is injectable so tests can control started/finished timestamps.
 	// Timestamps deliberately never feed the digest — see digest.go — but they
 	// do drive abandoned-run reporting.
@@ -80,8 +85,16 @@ type Registry struct {
 	// (docs/development.md §1).
 	producerVersion string
 
+	// redactorVersion is the redaction rules version a new run's text is
+	// written under; see WithRedactorVersion.
+	redactorVersion int
+
 	// adj caches the edges EdgesFrom and EdgesInto read; see adjacency.go.
 	adj adjacencyCache
+
+	// dvConn is the connection DataVersion reads on; see dataversion.go.
+	dvMu   sync.Mutex
+	dvConn *sql.Conn
 }
 
 // Option configures a Registry at construction.
@@ -95,6 +108,15 @@ type Option func(*Registry)
 // direction.
 func WithProducerVersion(v string) Option {
 	return func(r *Registry) { r.producerVersion = v }
+}
+
+// WithRedactorVersion records v as the redaction rules a new run's stored
+// text is written under. A run that carries rows forward from the committed
+// one records the lower of the two versions, so text written under older
+// rules is never marked current. Zero (the default) marks every new run as
+// due for a rewrite.
+func WithRedactorVersion(v int) Option {
+	return func(r *Registry) { r.redactorVersion = v }
 }
 
 // DefaultBatchSize is the number of rows a Writer buffers per transaction.
@@ -137,10 +159,11 @@ func (r *Registry) BeginRun(ctx context.Context, accuracyMode, gitRev string) (*
 	}
 
 	started := r.now()
-	res, err := r.db.Writer().ExecContext(ctx,
-		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version)
-		 VALUES ('indexing', 0, ?, ?, ?, ?)`,
-		started, nullString(gitRev), accuracyMode, r.producerVersion)
+	res, err := r.db.ExecWrite(ctx,
+		`INSERT INTO index_runs (status, committed, started_unix, git_revision, accuracy_mode, producer_version, redactor_version)
+		 VALUES ('indexing', 0, ?1, ?2, ?3, ?4,
+		         min(?5, COALESCE((SELECT redactor_version FROM index_runs WHERE committed = 1), ?5)))`,
+		started, nullString(gitRev), accuracyMode, r.producerVersion, r.redactorVersion)
 	if err != nil {
 		return nil, fmt.Errorf("registry: begin run: %w", err)
 	}
@@ -220,7 +243,7 @@ func (r *Registry) AddRecoveredPanics(ctx context.Context, runID, n int64) error
 	if n <= 0 {
 		return nil
 	}
-	if _, err := r.db.Writer().ExecContext(ctx,
+	if _, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET recovered_panics = COALESCE(recovered_panics, 0) + ? WHERE id = ?`,
 		n, runID); err != nil {
 		return fmt.Errorf("registry: add recovered panics to run %d: %w", runID, err)
@@ -538,7 +561,7 @@ func (r *Registry) ReclaimAbandoned(ctx context.Context) ([]int64, error) {
 	}
 	// A compiler import that died between StageProof and its apply left its
 	// batch; with no other writer open, every staged batch is such a one.
-	if _, err := r.db.Writer().ExecContext(ctx, `DELETE FROM proof_staging`); err != nil {
+	if _, err := r.db.ExecWrite(ctx, `DELETE FROM proof_staging`); err != nil {
 		return nil, fmt.Errorf("registry: reclaim: staged proof: %w", err)
 	}
 	return ids, nil
@@ -596,7 +619,7 @@ func countRun(ctx context.Context, q queryer, runID int64) (Counts, error) {
 	err := q.QueryRowContext(ctx, `
 		SELECT (SELECT count(*) FROM files   WHERE index_run_id = ?),
 		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind NOT IN ('file', 'heading')),
-		       (SELECT count(*) FROM edges   WHERE index_run_id = ?),
+		       (SELECT count(*) FROM edges_v   WHERE index_run_id = ?),
 		       (SELECT count(*) FROM files   WHERE index_run_id = ? AND `+model.SQLParseAbandoned("")+`),
 		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading')`,
 		runID, runID, runID, runID, runID).
@@ -621,7 +644,7 @@ func validateRun(ctx context.Context, q queryer, runID int64) error {
 	// the constraint.
 	var bad int64
 	if err := q.QueryRowContext(ctx,
-		`SELECT count(*) FROM edges WHERE index_run_id = ? AND confidence = 'exact' AND source <> 'compiler'`,
+		`SELECT count(*) FROM edges_v WHERE index_run_id = ? AND confidence = 'exact' AND source <> 'compiler'`,
 		runID).Scan(&bad); err != nil {
 		return fmt.Errorf("registry: validate run %d: exact-edge check: %w", runID, err)
 	}
@@ -635,7 +658,7 @@ func validateRun(ctx context.Context, q queryer, runID int64) error {
 	// edge straddling two runs would be destroyed by the very next swap, so it
 	// is treated as corruption and blocks the commit.
 	if err := q.QueryRowContext(ctx, `
-		SELECT count(*) FROM edges e
+		SELECT count(*) FROM edges_v e
 		  JOIN symbols s ON s.id = e.src_id
 		 WHERE e.index_run_id = ? AND s.index_run_id <> e.index_run_id`, runID).Scan(&bad); err != nil {
 		return fmt.Errorf("registry: validate run %d: src-run check: %w", runID, err)
@@ -644,7 +667,7 @@ func validateRun(ctx context.Context, q queryer, runID int64) error {
 		return fmt.Errorf("registry: run %d has %d edge(s) whose src symbol belongs to another run", runID, bad)
 	}
 	if err := q.QueryRowContext(ctx, `
-		SELECT count(*) FROM edges e
+		SELECT count(*) FROM edges_v e
 		  JOIN symbols s ON s.id = e.dst_id
 		 WHERE e.index_run_id = ? AND s.index_run_id <> e.index_run_id`, runID).Scan(&bad); err != nil {
 		return fmt.Errorf("registry: validate run %d: dst-run check: %w", runID, err)
@@ -678,6 +701,14 @@ func nullString(s string) any {
 	return s
 }
 
+// nullHash stores a symbol hash, 0 (not computed) as NULL.
+func nullHash(h int64) any {
+	if h == 0 {
+		return nil
+	}
+	return h
+}
+
 // StampProducer records that runID has been brought up to date by this build.
 //
 // The full-index path stamps at BeginRun because it creates the run. The
@@ -694,7 +725,7 @@ func nullString(s string) any {
 // part-way would claim the current build's rules for files the current build
 // never touched.
 func (r *Registry) StampProducer(ctx context.Context, runID int64, version string) error {
-	_, err := r.db.Writer().ExecContext(ctx,
+	_, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET producer_version = ? WHERE id = ?`, version, runID)
 	if err != nil {
 		return fmt.Errorf("registry: stamp producer on run %d: %w", runID, err)
@@ -720,7 +751,7 @@ func (r *Registry) StampProducer(ctx context.Context, runID int64, version strin
 // Called only after a pass completes, for the same reason as StampProducer: a
 // run that failed part-way must not claim a revision it did not finish indexing.
 func (r *Registry) StampGitRevision(ctx context.Context, runID int64, rev string) error {
-	_, err := r.db.Writer().ExecContext(ctx,
+	_, err := r.db.ExecWrite(ctx,
 		`UPDATE index_runs SET git_revision = ? WHERE id = ?`, nullString(rev), runID)
 	if err != nil {
 		return fmt.Errorf("registry: stamp git revision on run %d: %w", runID, err)
@@ -737,6 +768,26 @@ func (r *Registry) StampGitRevision(ctx context.Context, runID int64, rev string
 type SymbolTextRedactor func(string) string
 
 var symbolTextRedactor SymbolTextRedactor
+
+// ErrNoRedactor is returned by every write of symbol text (a signature or a
+// doc) made while no SymbolTextRedactor is installed. A process that forgot
+// the wiring fails loudly instead of building an index whose symbols are
+// stored unredacted, or silently without their text.
+var ErrNoRedactor = errors.New("registry: symbol-text redactor not installed")
+
+// requireSymbolTextRedactor reports ErrNoRedactor when any of texts is
+// non-empty and no redactor is installed. Text-free writes need none.
+func requireSymbolTextRedactor(texts ...string) error {
+	if symbolTextRedactor != nil {
+		return nil
+	}
+	for _, t := range texts {
+		if t != "" {
+			return ErrNoRedactor
+		}
+	}
+	return nil
+}
 
 // SetSymbolTextRedactor installs the redactor every write path applies to
 // symbol signatures and docs. Call it once at process start, before any index
@@ -762,9 +813,11 @@ func extractorVersionOf(language string) string {
 	return extractorVersioner(language)
 }
 
-// redactSymbolText applies the injected redactor. Unwired it FAILS CLOSED: the
-// text is withheld entirely rather than stored unredacted, because an
-// identity default would silently reintroduce credentials into the index.
+// redactSymbolText applies the injected redactor. Every write path refuses
+// symbol text with ErrNoRedactor before it gets here when none is installed;
+// as a second line, an unwired call still FAILS CLOSED: the text is withheld
+// entirely rather than stored unredacted, because an identity default would
+// silently reintroduce credentials into the index.
 func redactSymbolText(s string) string {
 	if s == "" {
 		return s
