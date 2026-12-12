@@ -43,7 +43,7 @@ func TestServeExitsOnParentDeath(t *testing.T) {
 	// lingers until the test kills it, which is the parent's death.
 	logf := filepath.Join(dir, "serve.out")
 	script := `"$1" --project "$2" serve <"$3" >"$4" 2>/dev/null & echo $!; sleep 300`
-	sh := exec.Command("sh", "-c", script, "sh", bin, proj, fifo, logf) //nolint:gosec // test binary
+	sh := exec.Command("sh", "-c", script, "sh", bin, proj, fifo, logf) //nolint:gosec // G204: a fixed script run by sh; the binary and paths it uses are positional arguments, never parsed as code
 	stdout, err := sh.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

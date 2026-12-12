@@ -24,7 +24,7 @@ type errNotEnoughDisk struct {
 
 func (e errNotEnoughDisk) Error() string {
 	return fmt.Sprintf("not enough free disk space to %s: it needs about %s and %s is free; the index was not touched",
-		e.op, humanBytes(int64(e.need)), humanBytes(int64(e.have))) //nolint:gosec // sizes fit in int64
+		e.op, humanBytes(int64(e.need)), humanBytes(int64(e.have))) //nolint:gosec // G115: byte counts of a file and of a disk, far below 2^63
 }
 
 // compactSpaceNeeded is what VACUUM writes next to the original: a full copy

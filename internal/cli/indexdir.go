@@ -52,7 +52,7 @@ func refuseTrackedIndexDir(root string) error {
 	defer cancel()
 	files, err := git.TrackedFiles(ctx, root, IndexDir)
 	if err != nil || len(files) == 0 {
-		return nil //nolint:nilerr // no git or no repository: nothing is committed
+		return nil //nolint:nilerr // any git error (none installed, not a repository, the timeout) proves nothing committed; documented above
 	}
 	return fmt.Errorf("%s/ is committed to this repository (%d files); GraphLume will not use it. Remove it from git: git rm -r --cached %s", IndexDir, len(files), IndexDir)
 }
