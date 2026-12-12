@@ -65,7 +65,8 @@ A count is written as `0` when it is zero.
 **Every document carries `schema_version`.** A `--json` document that is an
 object starts with `"schema_version": 1`. The documents a standard fixes (the
 SARIF log, the CycloneDX document) and the top-level lists do not. JSON Schemas
-for the main documents (`error`, `ci-check`, `guard-diff`, `vulns`) are in
+for the main documents (`error`, `ci-check`, `guard-diff`, `vulns`, and the
+`evidence` file `verify` and `pr-impact` write) are in
 `docs/reference/schemas/`; they are generated from the Go structs by
 `go run ./scripts/schemas`, and `TestSchemasMatchStructs` fails when one is out
 of step.
@@ -3465,6 +3466,7 @@ plan as `test_plan` and the change set as `changed_files`, which is what
 | `--fail-on leads\|none` | `leads`: exit non-zero when only leads were found; `none` turns the gate off. `--fail-on-leads` is its deprecated alias |
 | `--min-confidence exact\|high\|medium\|low` | raise the confidence floor |
 | `--local-proof-only` | refuse to verify against compiler proof pulled from CI (`scip pull`, `index pull`) or a snapshot, so `exact` means proved on this machine |
+| `--evidence <file>` | also write the edges the answer relied on to `<file>`; see [Evidence files](#evidence-files). Standard output and the exit code do not change |
 
 With `--changed` or `--changed-from`, each file's before side is read from
 `--base` (default `HEAD`); outside a git repository it cannot be, so checks A to
@@ -3852,6 +3854,7 @@ the impact as GitHub-ready Markdown, or JSON with `--json`.
 | `--verify <file>` | output of `graphlume --json verify`, read by the verdict |
 | `--members <file>` | estate file: lists the member repositories whose contracts (routes, shared tables) this change touches, with owners from their CODEOWNERS; any such repository sends the verdict to `REVIEW` |
 | `--as <name>` | this repository's name in the estate file (default: the root directory's name) |
+| `--evidence <file>` | also write the edges the blast radius was walked along to `<file>`; see [Evidence files](#evidence-files). Standard output, `--out` and the exit code do not change |
 
 The output starts with an overall verdict, `BLOCK`, `REVIEW` or `APPROVE`,
 with its reasons, computed from `policy`, `guard` and the verify findings.
@@ -3873,6 +3876,37 @@ Outside GitHub, the recipes for [GitLab CI](guides/ci/gitlab.md),
 The risk level is `low`, `moderate`, `high` or `unknown`, and `none` when the
 range changes no file: there is nothing to be at risk, which is a different
 answer from a low score. `ci check` and `report pr` say the same.
+
+#### Evidence files
+
+`verify --evidence <file>` and `pr-impact --evidence <file>` write a JSON
+file for an audit or a compliance record: the edges the answer relied on, so a
+reviewer can check each one against the commit it names. It carries
+`"schema": "graphlume.evidence/v1"` and `schema_version`, and its JSON Schema
+is `docs/reference/schemas/evidence.schema.json`.
+
+| Field | Meaning |
+|---|---|
+| `command` | `verify` or `pr-impact` |
+| `index.commit` | the commit the index was built from (empty for an index built outside git); every `file:line` below is read at this commit |
+| `index.proof_source` | where pulled compiler proof came from (a CI run or a snapshot); absent when the proof was computed on this machine |
+| `range` | the revisions compared, as named on the command line (`verify`: the base and `working tree`) |
+| `confidence_floor` | the lowest tier an edge needed to be used |
+| `edges[]` | `kind`, `confidence` (the tier), `from` and `to` (symbol, qualified name, `file`, `line` of each definition), `site` (the `file` and `line` that record the edge, such as the call), and `provenance` |
+| `edges[].provenance` | `source` (`compiler` for proof, otherwise the producer), `detail` (the compiler indexer or the resolver's rule) and, when a compiler upgraded the edge, the `prior_confidence` and `prior_source` it had before |
+
+For `verify` the edges are the calls the caller question read (a signature
+change or removal) and the edges each changed definition's upstream walk
+followed; for `pr-impact`, the edges each changed symbol's blast radius was
+walked along, from a symbol at risk to a changed symbol or another symbol at
+risk. Dispatch reach has no recording edge and is not listed.
+
+The file is deterministic: the same index and arguments write the same bytes.
+Edges are sorted by their `from`, `to`, kind and site; paths are relative to
+the repository (a path the index holds outside it is written as
+`(outside repository)`), and nothing is read from a file body beyond the names
+the answer already shows. The Action writes and uploads both files when its
+`upload-evidence` input is `true`.
 
 ### `affected`
 

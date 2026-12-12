@@ -52,7 +52,8 @@ runs `verify` and `hotspots` over the change, posts one sticky comment with the
 blast radius and the change checks, and writes
 `graphlume-out/graphlume.sarif`. `fetch-depth: 0` is required: the gate compares
 against the base branch and reads history. Its inputs (`fail-on`, `version`,
-`accuracy`, `comment-pr`, `sarif-out`, `pr-report-out`, `upload-index`, `upload-scip`) are listed
+`accuracy`, `comment-pr`, `sarif-out`, `pr-report-out`, `upload-index`, `upload-scip`,
+`upload-evidence`) are listed
 in the [user guide](../USER_GUIDE.md#13-gate-pull-requests-in-ci) and in
 [`action.yml`](../../action.yml).
 

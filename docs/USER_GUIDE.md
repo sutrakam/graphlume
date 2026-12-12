@@ -971,6 +971,7 @@ jobs:
 | `pr-report-out` | `graphlume-out/pr-report.md` | Where the Markdown report is written |
 | `upload-index` | `false` | Upload the index as `graphlume-index-<sha>` for `graphlume index pull`. Use it on `push` runs |
 | `upload-scip` | `false` | Upload the compiler indexes as `graphlume-scip-<sha>` for `graphlume scip pull`. Use it on `push` runs |
+| `upload-evidence` | `false` | On pull requests, write the [evidence files](CLI.md#evidence-files) of `verify` and `pr-impact`, upload them as `graphlume-evidence-<sha>` and link them in the report |
 
 **In any other CI,** run the same check with the CLI:
 

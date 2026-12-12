@@ -29,6 +29,7 @@ func newPRImpactCmd(g *Global) *cobra.Command {
 	var verifyPath string
 	var membersPath string
 	var asMember string
+	var evidencePath string
 
 	cmd := &cobra.Command{
 		Use:   "pr-impact",
@@ -100,6 +101,16 @@ dashboard in GitHub-ready Markdown or JSON, with an overall verdict
 				return err
 			}
 
+			if evidencePath != "" {
+				doc, err := prImpactEvidence(ctx, g, s, rep)
+				if err != nil {
+					return fmt.Errorf("pr-impact: %w", err)
+				}
+				if err := writeEvidenceFile(evidencePath, doc); err != nil {
+					return fmt.Errorf("pr-impact: %w", err)
+				}
+			}
+
 			if g.JSON {
 				if err := emitJSON(cmd.OutOrStdout(), struct {
 					impact.DiffReport
@@ -140,6 +151,7 @@ dashboard in GitHub-ready Markdown or JSON, with an overall verdict
 	cmd.Flags().StringVar(&membersPath, "members", "", "estate file; lists the repositories whose contracts (routes, shared tables) this change touches, with owners from their CODEOWNERS")
 	cmd.Flags().StringVar(&asMember, "as", "", "the name of this repository in the estate file (default: the root directory's name)")
 	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write Markdown report to file instead of stdout")
+	cmd.Flags().StringVar(&evidencePath, "evidence", "", "also write the edges the blast radius relied on, with tiers, both ends as file:line, the index commit and proof provenance, to this JSON file (schema graphlume.evidence/v1)")
 
 	return cmd
 }

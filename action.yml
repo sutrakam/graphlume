@@ -67,6 +67,10 @@ inputs:
     description: 'auto (default): the installer verifies the GraphLume release signature when cosign or a signed-in gh is available, and warns when neither is. require: install cosign first and fail unless the signature verifies.'
     required: false
     default: 'auto'
+  upload-evidence:
+    description: 'On pull requests, run verify and pr-impact with --evidence, upload graphlume-out/evidence-verify.json and evidence-pr-impact.json as an Actions artifact named graphlume-evidence-<commit sha>, and link it at the end of the PR report: the edges each answer relied on, with tiers, both ends as file:line, the index commit and proof provenance (schema graphlume.evidence/v1), for a compliance record.'
+    required: false
+    default: 'false'
   select-tests-base:
     description: 'A branch name (for example origin/main). When set, "graphlume tests --select" writes the tests this change needs to graphlume-out/selected-tests.json. The selection rules are read from the merge base with that branch, so the pull request cannot weaken them; tests with uncertain coverage are always selected. Needs enough fetch depth to find the merge base.'
     required: false
@@ -271,13 +275,18 @@ runs:
       shell: bash
       env:
         BASE_REF: ${{ github.base_ref }}
+        UPLOAD_EVIDENCE: ${{ inputs.upload-evidence }}
       run: |
         # verify exits 1 on a fact and 3 when nothing was verified, and writes
         # its report either way; the comment states it, and the gate below
         # stays the architecture and blindspot rules. Output that is not a
         # report (an error) is removed, so the comment says "not run".
         if [ -n "$BASE_REF" ]; then
-          if ! graphlume --json verify --base "origin/$BASE_REF" > graphlume-out/verify.json; then
+          evidence=()
+          if [ "$UPLOAD_EVIDENCE" = "true" ]; then
+            evidence=(--evidence graphlume-out/evidence-verify.json)
+          fi
+          if ! graphlume --json verify --base "origin/$BASE_REF" "${evidence[@]}" > graphlume-out/verify.json; then
             grep -q '"disposition"' graphlume-out/verify.json || rm -f graphlume-out/verify.json
           fi
         fi
@@ -289,6 +298,7 @@ runs:
       shell: bash
       env:
         BASE_REF: ${{ github.base_ref }}
+        UPLOAD_EVIDENCE: ${{ inputs.upload-evidence }}
       run: |
         # pr-impact exits 1 for BLOCK and 0 otherwise; the report and the
         # comment are still produced, and the last step fails the job.
@@ -296,6 +306,9 @@ runs:
           args=(--base "origin/$BASE_REF")
           if [ -f graphlume-out/verify.json ]; then
             args+=(--verify graphlume-out/verify.json)
+          fi
+          if [ "$UPLOAD_EVIDENCE" = "true" ]; then
+            args+=(--evidence graphlume-out/evidence-pr-impact.json)
           fi
           # Exit 1 is BLOCK (the verdict is still in the output); any other
           # failure leaves no verdict, which is a warning, not a pass.
@@ -314,11 +327,23 @@ runs:
           esac
         fi
 
+    - name: Upload Evidence Artifact
+      id: upload-evidence
+      if: inputs.upload-evidence == 'true' && github.event_name == 'pull_request'
+      uses: actions/upload-artifact@v7
+      with:
+        name: graphlume-evidence-${{ github.sha }}
+        path: |
+          graphlume-out/evidence-verify.json
+          graphlume-out/evidence-pr-impact.json
+        if-no-files-found: warn
+
     - name: Render PR and SARIF Reports
       shell: bash
       env:
         SARIF_OUT: ${{ inputs.sarif-out }}
         PR_OUT: ${{ inputs.pr-report-out }}
+        EVIDENCE_URL: ${{ steps.upload-evidence.outputs.artifact-url }}
       run: |
         mkdir -p "$(dirname "$SARIF_OUT")" "$(dirname "$PR_OUT")"
         graphlume report sarif --arch graphlume-out/arch.json --blindspots graphlume-out/missed.json --out "$SARIF_OUT"
@@ -329,6 +354,9 @@ runs:
           fi
         done
         graphlume report pr "${args[@]}"
+        if [ -f "$PR_OUT" ] && [ -n "$EVIDENCE_URL" ]; then
+          printf '\nEvidence (edges, tiers, index commit): [graphlume-evidence-%s](%s)\n' "$GITHUB_SHA" "$EVIDENCE_URL" >> "$PR_OUT"
+        fi
         if [ -f "$PR_OUT" ]; then
           cat "$PR_OUT" >> "$GITHUB_STEP_SUMMARY"
         fi
