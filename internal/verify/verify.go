@@ -429,6 +429,10 @@ type Verifier struct {
 	reader  SourceReader
 	graph   IndexGraph
 	policy  PolicySource
+
+	// onBroken, when set, is told of each broken caller check A reports
+	// (BrokenCallers).
+	onBroken func(BrokenCaller)
 }
 
 // New returns a Verifier. The zero-option Verifier is useful: it answers

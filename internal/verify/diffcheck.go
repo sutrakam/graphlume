@@ -187,6 +187,10 @@ func (v *Verifier) checkBrokenCallers(ctx context.Context, all []sides, changed 
 					continue
 				}
 				conf := caller.Confidence
+				if v.onBroken != nil {
+					v.onBroken(BrokenCaller{Callee: old.Name, CalleeLine: old.Line, Removed: cur == nil, Reason: reason,
+						Caller: Caller{Name: caller.Name, Path: p, Line: caller.Line, Confidence: conf}})
+				}
 				sev := "medium"
 				if conf == model.ConfidenceExact {
 					sev = "high"

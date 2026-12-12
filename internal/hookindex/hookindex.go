@@ -396,3 +396,58 @@ func (x *Index) ParseStatus(ctx context.Context, p string) (string, error) {
 
 // Revision is the Git commit the committed run was built at, "" when unknown.
 func (x *Index) Revision() string { return x.rev }
+
+// Stored is the file at p as it was indexed, whatever it holds on disk now:
+// its path as the index names it and its definitions, each with the
+// signature, parameter count and signature hash the index recorded. It is
+// nil when the file is not indexed, holds credentials, or was not parsed
+// cleanly, since a definition a partial parse missed would read as removed.
+func (x *Index) Stored(ctx context.Context, p string) (rel string, defs []model.Symbol, err error) {
+	rel, ok := x.Rel(p)
+	if !ok || security.IsSecretBearingPath(rel) {
+		return "", nil, nil
+	}
+	f, err := x.reg.FileByPath(ctx, x.run, rel)
+	if errors.Is(err, registry.ErrNotFound) {
+		return "", nil, nil
+	}
+	if err != nil || f == nil || f.ParseStatus != "ok" {
+		return "", nil, err
+	}
+	defs, err = x.reg.FileDefinitions(ctx, x.run, f.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	return rel, defs, nil
+}
+
+// CallersOf is up to limit calls into the definition id at or above floor,
+// from files unchanged since they were indexed: a call in a file that has
+// changed may have been updated, and its line is no longer where it was.
+// total is how many calls the index holds at or above floor.
+func (x *Index) CallersOf(ctx context.Context, id int64, floor model.Confidence, limit int) (callers []Caller, total int, err error) {
+	edges, total, err := x.reg.EdgePage(ctx, x.run, id, true, limit, 0,
+		registry.EdgeFilter{Kinds: []string{"CALLS"}, MinConfidence: floor})
+	if err != nil {
+		return nil, 0, err
+	}
+	current := map[string]bool{}
+	for _, e := range edges {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		ok, seen := current[e.EvidenceFile]
+		if !seen {
+			f, _, err := x.current(ctx, e.EvidenceFile)
+			if err != nil {
+				return nil, 0, err
+			}
+			ok = f != nil
+			current[e.EvidenceFile] = ok
+		}
+		if ok {
+			callers = append(callers, Caller{Name: e.SrcQualified, Path: e.EvidenceFile, Line: e.EvidenceLine, Confidence: e.Confidence})
+		}
+	}
+	return callers, total, nil
+}

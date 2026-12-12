@@ -51,7 +51,7 @@ class Settings(unittest.TestCase):
             self.assertIn("block-cli.py", s["hooks"]["PreToolUse"][0]["hooks"][0]["command"], name)
             self.assertEqual(name == "control.json", m["mcpServers"] == {}, name)
             if name == "hook-B.json":
-                self.assertEqual(s["hooks"]["PostToolUse"][0]["matcher"], "^(Read|mcp__graphlume__.*)$")
+                self.assertEqual(s["hooks"]["PostToolUse"][0]["matcher"], "^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$")
 
 
 if __name__ == "__main__":

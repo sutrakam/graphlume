@@ -807,19 +807,37 @@ it; `init --claude --remove` takes it out.
 
 ### `hook post-tool`
 
-What Claude Code's PostToolUse hook runs, for `mcp__graphlume__*` tools and
-`Read`. It reads the event as JSON on standard input, prints nothing and always
-exits 0.
+What Claude Code's PostToolUse hook runs, for `mcp__graphlume__*` tools,
+`Read`, `Edit`, `Write` and `MultiEdit`. It reads the event as JSON on standard
+input and always exits 0.
 
 - For a GraphLume answer it keeps the files and lines the answer named, per
   session, so the Read guard can point at the part of a file the agent just
   asked about.
 - For a `Read` it keeps the size of what the Read returned, and whether the Read
   named a range, so `gain` can subtract the reads that followed an outline.
+- For an `Edit`, `Write` or `MultiEdit` of an indexed file it parses that one
+  file, as it is now, and compares its definitions with the ones the index
+  recorded for it, with the check `verify` uses for broken callers. A function
+  or method whose parameter count or signature changed, or that is gone
+  (removed or renamed), and that another file calls at `high` or `exact`
+  confidence, is named with those call sites, up to 10 per definition and a
+  count of the rest, as context added to the call:
+
+  ```
+  GraphLume: 2 callers of ChargeCard may now be broken (parameter count changed from 1 to 2): billing/refund.go:3, billing/settle.go:304
+  ```
+
+  It prints nothing when nothing may be broken, for a file the index does not
+  hold or did not parse cleanly, for a call site in a file changed since it was
+  indexed, on any error, and past its 1 s bound. It never blocks or changes the
+  edit and never re-indexes. The comparison is with the indexed version, so
+  edits made since the last index count too.
 
 It keeps path hashes, line numbers, byte counts and the session id in
-`.graphlume/hooks.db`: never a path, a name or file contents. `init --claude`
-registers it.
+`.graphlume/hooks.db`: never a path, a name or file contents; the edit check
+records nothing. `init --claude` registers it, and adds the edit tools to an
+install made before the edit check.
 
 ### `hook wrap`
 

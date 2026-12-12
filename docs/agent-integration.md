@@ -313,6 +313,20 @@ graphlume status     # revision, counts, resolution coverage
 For files you edited moments ago, read them directly — the guidance says so, so
 the agent will not report a stale definition as current.
 
+With the Claude Code hook installed (`graphlume init --claude`), an edit gets a
+short note when it may have broken callers. After an `Edit`, `Write` or
+`MultiEdit` of an indexed file, `graphlume hook post-tool` parses that one file
+and compares it with the version the index holds; a function whose parameters
+changed, or that was removed or renamed, and that other files call at `high` or
+`exact` confidence, is named with up to 10 of those call sites:
+
+```
+GraphLume: 2 callers of ChargeCard may now be broken (parameter count changed from 1 to 2): billing/refund.go:3, billing/settle.go:304
+```
+
+Nothing is added when nothing may be broken, and the hook never blocks or
+changes the edit. See [`hook post-tool`](reference/cli.md#hook-post-tool).
+
 ---
 
 ## The CLI is the same engine

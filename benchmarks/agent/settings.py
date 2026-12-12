@@ -13,7 +13,7 @@ hooks = arm.get("hooks", "none")
 if hooks in ("A", "A+", "B"):
     pre.append({"matcher": "Bash|Read|Grep|Write", "hooks": [{"type": "command", "command": "graphlume hook pre-tool", "timeout": 5}]})
 if hooks in ("A+", "B"):
-    post.append({"matcher": "^(Read|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]})
+    post.append({"matcher": "^(Read|Edit|Write|MultiEdit|mcp__graphlume__.*)$", "hooks": [{"type": "command", "command": "graphlume hook post-tool", "timeout": 5}]})
 settings = {"hooks": {"PreToolUse": pre}}
 if post:
     settings["hooks"]["PostToolUse"] = post
