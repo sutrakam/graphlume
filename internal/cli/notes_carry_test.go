@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/satyendrakumarsingh/graphlume/internal/registry"
@@ -128,5 +129,38 @@ func TestPullKeepsYourNotesNotTheirs(t *testing.T) {
 		if _, ok := got[theirs]; ok {
 			t.Errorf("the pulled index's note %q was installed: %v", theirs, got)
 		}
+	}
+}
+
+// TestPullDropsThePublishersInvariants: a pulled index arrives with the
+// invariants of whoever exported it; installing it drops them and carries
+// this machine's in.
+func TestPullDropsThePublishersInvariants(t *testing.T) {
+	parallelTest(t)
+	skipWithoutGitOrSh(t)
+	root := indexedRepo(t)
+	art := exportTo(t, root)
+	withIndex(t, filepath.Join(art, "index.db"), func(ctx context.Context, db *store.DB, _ *registry.Registry) {
+		if _, err := db.Writer().ExecContext(ctx, `
+			INSERT INTO invariants(id, target_kind, target_key, title, body, severity, status, proposed_by, approved_by, created_at, updated_at)
+			VALUES ('inv_theirs', 'repo', '*', 'theirs-rule', 'their rule', 'warn', 'approved', 'human:them', 'human:them', 1, 1)`); err != nil {
+			t.Fatal(err)
+		}
+	})
+	addInvariant(t, root, "mine-rule")
+	dbPath := filepath.Join(root, IndexDir, IndexFile)
+	raw, err := os.ReadFile(filepath.Join(art, "index.db"))
+	must(t, err)
+	candidate := filepath.Join(root, IndexDir, "candidate.db")
+	must(t, os.WriteFile(candidate, raw, 0o600))
+	if err := installIndex(context.Background(), candidate, dbPath); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	got := listInvariants(t, root)
+	if !strings.Contains(got, "mine-rule") {
+		t.Errorf("your invariant was lost on install: %s", got)
+	}
+	if strings.Contains(got, "theirs-rule") {
+		t.Errorf("the pulled index's invariant was installed: %s", got)
 	}
 }

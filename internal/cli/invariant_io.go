@@ -67,16 +67,17 @@ func holdHumanRows(ctx stdctx.Context, path string) (*heldRows, error) {
 	return &heldRows{db: mem, n: n}, nil
 }
 
-// clearCandidateNotes deletes the agent and annotate notes a candidate index
-// arrived with (store.NoteTables).
-func clearCandidateNotes(ctx stdctx.Context, candidate string) error {
+// clearCandidateHumanRows deletes the invariants and notes a candidate index
+// arrived with (store.HumanTables): they are whoever exported it, not this
+// machine's.
+func clearCandidateHumanRows(ctx stdctx.Context, candidate string) error {
 	dst, err := openCandidateSingle(ctx, candidate)
 	if err != nil {
 		return fmt.Errorf("open the new index: %w", err)
 	}
-	if err := store.ClearNoteTables(ctx, dst); err != nil {
+	if err := store.ClearHumanTables(ctx, dst); err != nil {
 		_ = dst.Close()
-		return fmt.Errorf("drop the pulled index's notes: %w", err)
+		return fmt.Errorf("drop the pulled index's invariants and notes: %w", err)
 	}
 	_, _ = dst.ExecWrite(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	return dst.Close()

@@ -90,8 +90,8 @@ func TestCarryHumanTablesSharedColumnsOnly(t *testing.T) {
 
 // TestCarryHumanTablesCopiesNotes: agent and annotate notes are carried with
 // their digests; an agent note is numbered again by the new index, so one
-// already there under the same id is not a reason to drop it. ClearNoteTables
-// empties both tables and leaves invariants alone.
+// already there under the same id is not a reason to drop it. ClearHumanTables
+// empties every human table.
 func TestCarryHumanTablesCopiesNotes(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -120,10 +120,10 @@ func TestCarryHumanTablesCopiesNotes(t *testing.T) {
 	if err := to.Writer().QueryRowContext(ctx, `SELECT digest FROM llm_notes`).Scan(&digest); err != nil || digest != "sym:01" {
 		t.Errorf("llm note digest = %q, %v", digest, err)
 	}
-	if err := ClearNoteTables(ctx, to); err != nil {
+	if err := ClearHumanTables(ctx, to); err != nil {
 		t.Fatal(err)
 	}
-	if countRows(t, to, "agent_notes")+countRows(t, to, "llm_notes") != 0 || countRows(t, to, "invariants") != 1 {
-		t.Error("ClearNoteTables did not clear just the notes")
+	if countRows(t, to, "agent_notes")+countRows(t, to, "llm_notes")+countRows(t, to, "invariants") != 0 {
+		t.Error("ClearHumanTables left rows behind")
 	}
 }

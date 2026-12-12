@@ -15,19 +15,14 @@ import (
 // new index as it is.
 var HumanTables = []string{"invariants", "agent_notes", "llm_notes"}
 
-// NoteTables are the HumanTables an agent writes about symbols (the note and
-// annotate actions). A pulled index's own rows in them are another machine's
-// agents' text: they are dropped before this machine's are carried in
-// (ClearNoteTables).
-var NoteTables = []string{"agent_notes", "llm_notes"}
-
-// ClearNoteTables deletes every row of NoteTables in db, in one write
-// transaction. A table db lacks is skipped.
-func ClearNoteTables(ctx context.Context, db *DB) error {
+// ClearHumanTables deletes every row of HumanTables in db, in one write
+// transaction: a pulled index's invariants and notes are another machine's,
+// dropped before this machine's are carried in. A table db lacks is skipped.
+func ClearHumanTables(ctx context.Context, db *DB) error {
 	// The tables are looked up before the transaction holds the writer's
 	// one connection.
 	var present []string
-	for _, table := range NoteTables {
+	for _, table := range HumanTables {
 		cols, err := tableColumns(ctx, db.Writer(), table)
 		if err != nil {
 			return err
@@ -38,11 +33,11 @@ func ClearNoteTables(ctx context.Context, db *DB) error {
 	}
 	tx, err := db.BeginWrite(ctx)
 	if err != nil {
-		return fmt.Errorf("clear notes: %w", err)
+		return fmt.Errorf("clear human tables: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, table := range present {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+quoteIdent(table)); err != nil { //nolint:gosec // G202: table ranges over the constant NoteTables, quoted
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+quoteIdent(table)); err != nil { //nolint:gosec // G202: table ranges over the constant HumanTables, quoted
 			return fmt.Errorf("clear %s: %w", table, err)
 		}
 	}
