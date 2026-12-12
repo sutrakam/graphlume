@@ -23,7 +23,7 @@ cannot use it yet.
 
 | Agent | `--client` | Hooks |
 |---|---|---|
-| Claude Code | `claude-code` | pre-tool, post-tool and session (`graphlume hooks install`) |
+| Claude Code | `claude-code` | pre-tool, post-tool and session (`graphlume init --claude`) |
 | Codex CLI | `codex-cli` | none |
 | Cursor | `cursor` | not yet (the client has hooks GraphLume does not read yet) |
 | VS Code (Copilot) | `vs-code-copilot` | none |

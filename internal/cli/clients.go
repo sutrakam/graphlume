@@ -677,7 +677,7 @@ func hookSupport(c mcpClient) string {
 	case c.Hook != nil:
 		return "hooks: pre-tool on " + c.Hook.Matcher + " (" + c.Hook.Path + ")"
 	case c.Name == "Claude Code":
-		return "hooks: pre-tool, post-tool and session (graphlume hooks install)"
+		return "hooks: pre-tool, post-tool and session (graphlume init --claude)"
 	case hookPayloadDiffers[c.Name]:
 		return "hooks: none (the client has hooks, but a payload GraphLume does not read yet)"
 	}

@@ -46,7 +46,7 @@ func doctorJSON(t *testing.T, pf security.PolicyFile, root string) (int, map[str
 }
 
 // TestDoctorExitCodes: 0 when every check is ok, 1 when one is degraded
-// and --strict is given, 2 when one is blocking (a failure).
+// and --fail-on warn is given, 3 when one is blocking (a failure).
 // The policy checks drive each: a policy with nothing to complain about, a
 // weaker layer that tried to relax it, and a policy file that was refused.
 func TestDoctorExitCodes(t *testing.T) {

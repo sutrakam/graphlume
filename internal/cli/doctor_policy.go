@@ -16,8 +16,9 @@ import (
 	"github.com/sutrakam/graphlume/internal/semantic/fetch"
 )
 
-// Doctor's exit status: every check ok (or, without --strict, only warnings),
-// warnings under --strict, or at least one blocking failure.
+// Doctor's exit status: every check ok (or, without --fail-on warn, only
+// warnings), warnings under --fail-on warn (--strict is its deprecated alias),
+// or at least one blocking failure.
 const (
 	doctorHealthy  = 0
 	doctorDegraded = 1
@@ -26,7 +27,7 @@ const (
 
 // doctorExit is the exit status for checks. A warning says what to do and
 // does not stop anything from working, so it fails the run only when the
-// caller asked for that (--strict, for a CI gate).
+// caller asked for that (--fail-on warn, for a CI gate).
 func doctorExit(checks []check, strict bool) int {
 	code := doctorHealthy
 	for _, c := range checks {
@@ -43,15 +44,15 @@ func doctorExit(checks []check, strict bool) int {
 }
 
 // renderDoctor prints the checks and returns doctor's exit status as an
-// error: nil when healthy (or only warning without --strict), exit 1 when
-// degraded under --strict, exit 2 when blocking.
+// error: nil when healthy (or only warning without --fail-on warn), exit 1
+// when degraded under --fail-on warn, exit 3 when blocking.
 func renderDoctor(cmd *cobra.Command, g *Global, checks []check, prec *precisionReport, strict bool) error {
 	code := doctorExit(checks, strict)
 	if err := writeChecks(cmd, g, checks, prec, map[string]any{"exit_code": code}); err != nil {
 		return err
 	}
 	if !g.JSON && !strict && countStatus(checks, "warn") > 0 && countStatus(checks, "fail") == 0 {
-		fmt.Fprintln(cmd.OutOrStdout(), "Warnings do not fail doctor; pass --strict to exit 1 on them.")
+		fmt.Fprintln(cmd.OutOrStdout(), "Warnings do not fail doctor; pass --fail-on warn to exit 1 on them.")
 	}
 	switch code {
 	case doctorBlocking:
