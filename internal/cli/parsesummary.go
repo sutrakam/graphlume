@@ -54,10 +54,14 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 		})
 	}
 	if s.Incomplete > 0 {
+		value := fmt.Sprintf("%d %s whose parse was stopped early; definitions after the stop are missing",
+			s.Incomplete, files(s.Incomplete))
+		if s.TooSlow > 0 {
+			value += fmt.Sprintf("; %d skipped by refresh as too slow to parse (see below)", s.TooSlow)
+		}
 		out = append(out, summaryLine{
-			Label: "Incomplete",
-			Value: fmt.Sprintf("%d %s whose parse was stopped early; definitions after the stop are missing",
-				s.Incomplete, files(s.Incomplete)),
+			Label:  "Incomplete",
+			Value:  value,
 			Detail: noteLines(s.IncompleteFiles, s.Incomplete, true),
 		})
 	}

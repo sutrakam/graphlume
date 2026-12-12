@@ -17,6 +17,7 @@ package parse
 import (
 	"context"
 	"sync/atomic"
+	"time"
 
 	"github.com/satyendrakumarsingh/graphlume/pkg/model"
 )
@@ -176,6 +177,12 @@ type Result struct {
 	// ParsedBytes is how far into the source the parser got when Reason is
 	// model.ParseReasonBudgetExceeded. Definitions past it are absent.
 	ParsedBytes int
+
+	// ClockLimit is the wall-clock allowance that stopped the parse, when the
+	// clock is what stopped it (model.ParseErrorDependsOnRun holds for Err);
+	// zero for every other result. The index counts such stops per content so
+	// that a file too slow for its allowance is not parsed on every refresh.
+	ClockLimit time.Duration
 
 	// Qualifiers counts the tagged identifiers that were dropped because they
 	// are the receiver or qualifier of a call, not a call: `reader` in

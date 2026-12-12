@@ -317,3 +317,24 @@ func TestTooLargeDataFilesAreNotAdvisedIn(t *testing.T) {
 		t.Errorf("data in different folders: %q, want exclude advice without a root glob", spread)
 	}
 }
+
+// TestParseSummaryNamesTooSlowFiles: a file refresh skipped as too slow to
+// parse is counted on the Incomplete row and listed with the reason the
+// registry gives, which says how to retry.
+func TestParseSummaryNamesTooSlowFiles(t *testing.T) {
+	s := registry.ParseSummary{
+		Files: 1, Incomplete: 1, TooSlow: 1,
+		IncompleteFiles: []registry.FileNote{{Path: "big.go", SizeBytes: 2048,
+			Detail: "skipped: parse too slow (...); or 'graphlume index --full' reads every file again"}},
+	}
+	var row summaryLine
+	for _, l := range parseSummaryLines(s) {
+		if l.Label == "Incomplete" {
+			row = l
+		}
+	}
+	if !strings.Contains(row.Value, "1 skipped by refresh as too slow") ||
+		len(row.Detail) != 1 || !strings.Contains(row.Detail[0], "skipped: parse too slow") {
+		t.Errorf("Incomplete row = %+v", row)
+	}
+}

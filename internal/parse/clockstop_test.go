@@ -77,3 +77,35 @@ func TestClockStopIsMarkedRunDependent(t *testing.T) {
 		t.Errorf("a work-limit stop is marked run-dependent: %v", worked.Err)
 	}
 }
+
+// TestClockStopCarriesItsAllowance: a parse the wall clock stopped names the
+// allowance it ran under (Result.ClockLimit), and the registry reports the same
+// allowance for the same language and size (ParseAllowance), so the index can
+// tell a later run with a larger allowance from one with the same. A stop the
+// clock did not make carries none.
+func TestClockStopCarriesItsAllowance(t *testing.T) {
+	src := []byte(manyGoFuncs(20000))
+	reg := NewRegistry(WithParseCeiling(time.Millisecond))
+	timed, err := reg.ForFile("big.go").Parse(context.Background(), "big.go", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !model.ParseErrorDependsOnRun(timed.Err.Error()) {
+		t.Fatalf("precondition: err=%v, want a wall-clock stop", timed.Err)
+	}
+	allowed, ok := ParseAllowance(reg, "go", len(src))
+	if !ok || timed.ClockLimit != time.Millisecond || allowed != timed.ClockLimit {
+		t.Errorf("ClockLimit=%s, ParseAllowance=%s,%v; want both the 1ms ceiling", timed.ClockLimit, allowed, ok)
+	}
+	if def, _ := ParseAllowance(NewRegistry(), "go", len(src)); def <= time.Millisecond {
+		t.Errorf("default allowance %s is not above the 1ms one", def)
+	}
+
+	worked, err := NewRegistry(WithIterationLimit(500)).ForFile("big.go").Parse(context.Background(), "big.go", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worked.ClockLimit != 0 {
+		t.Errorf("a work-limit stop carries ClockLimit %s", worked.ClockLimit)
+	}
+}

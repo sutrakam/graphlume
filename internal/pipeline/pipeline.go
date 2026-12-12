@@ -74,6 +74,11 @@ type FileFacts struct {
 	// the repository.
 	Content []byte
 
+	// ClockLimit is the wall-clock allowance that stopped the file's parse,
+	// zero when the clock did not stop it (parse.Result.ClockLimit). The
+	// writer counts such stops per content; see registry.ClockStop.
+	ClockLimit time.Duration
+
 	// searchText is Content made ready for the search index by
 	// RegistrySink.PrepareFile, or nil when it was not prepared.
 	searchText *searchText
@@ -1010,6 +1015,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	if res.Err != nil {
 		facts.File.ParseError = res.Err.Error()
 	}
+	facts.ClockLimit = res.ClockLimit
 	facts.Symbols = res.Symbols
 	facts.References = res.References
 	facts.Imports = res.Imports

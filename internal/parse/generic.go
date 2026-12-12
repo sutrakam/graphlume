@@ -322,6 +322,34 @@ func isSFC(language string) bool {
 	return language == "vue" || language == "svelte" || language == "astro"
 }
 
+// AllowanceReporter is a Registry that can say how long it lets one parse
+// run on the wall clock.
+type AllowanceReporter interface {
+	// ParseAllowance is the wall-clock allowance a parse of srcLen bytes of
+	// language is given: the value Result.ClockLimit carries when the clock
+	// stops that parse.
+	ParseAllowance(language string, srcLen int) time.Duration
+}
+
+// ParseAllowance is reg's allowance for a parse of srcLen bytes of language,
+// and false when reg does not report one.
+func ParseAllowance(reg Registry, language string, srcLen int) (time.Duration, bool) {
+	a, ok := reg.(AllowanceReporter)
+	if !ok {
+		return 0, false
+	}
+	return a.ParseAllowance(language, srcLen), true
+}
+
+// ParseAllowance implements AllowanceReporter: the size-scaled allowance (see
+// budgetBase) under the configured ceiling.
+func (r *registry) ParseAllowance(language string, srcLen int) time.Duration {
+	if entry := grammars.DetectLanguageByName(language); entry != nil {
+		language = entry.Name
+	}
+	return r.cfg.budget(language, srcLen)
+}
+
 func (r *registry) Languages() []string {
 	all := grammars.AllLanguages()
 	out := make([]string, 0, len(all))
@@ -1674,6 +1702,9 @@ func (p *genericParser) describeParse(res *Result, tree *ts.Tree, stop stopInfo,
 		res.Err = errors.New(model.FormatParseError(res.Reason, fmt.Sprintf(
 			"parser stopped at byte %d of %d (line %d) on %s; definitions after that point are missing",
 			stop.parsedBytes, len(src), line, stop.describe(p.cfg.budget(p.entry.Name, len(src))))))
+		if stop.reason == ts.ParseStopTimeout {
+			res.ClockLimit = p.cfg.budget(p.entry.Name, len(src))
+		}
 		return
 	}
 

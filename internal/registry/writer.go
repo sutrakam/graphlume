@@ -78,6 +78,10 @@ type Writer struct {
 	inFile     bool
 	rotateDue  bool
 	fileFailed bool
+
+	// clockStopped is the paths parse_clock_stops has a row for, read with
+	// the first NoteParseClock; nil until then.
+	clockStopped map[string]bool
 }
 
 type writerStmts struct {
