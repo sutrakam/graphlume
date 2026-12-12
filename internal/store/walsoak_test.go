@@ -10,15 +10,21 @@ import (
 )
 
 // Short readers running all the time must not keep the WAL from being reset:
-// the -wal file stays under 2*JournalSizeLimitBytes (128 MiB) while they run,
-// and after the writes stop one TRUNCATE checkpoint brings it back to zero.
+// the -wal file never passes walWriterLimitBytes (64 MiB) plus the commit that
+// crosses it, and after the writes stop one TRUNCATE checkpoint brings it back
+// to zero.
 //
 // History: before the WAL guard (walguard.go) four back-to-back readers
 // peaked the log at 236 MB under -race and 3.7 GB without it (4 MiB with no
 // reader) in 20 s of 200 KiB commits, because passive checkpoints cannot pass
 // a reader's read mark and the log restarts only when every reader is on the
-// newest frame. The guard's RESTART checkpoint at WALGuardThresholdBytes
-// (16 MiB) keeps the peak near that threshold. The bound is not tuned to pass.
+// newest frame. Two bounds apply. The guard's RESTART checkpoint at
+// WALGuardThresholdBytes (16 MiB) is the steady state: with the guard running
+// the log peaks near 17 MiB when the machine keeps up (logged, not asserted: a
+// loaded machine slips the tick).
+// The 64 MiB check in BeginWrite is the hard ceiling that holds even when the
+// guard is stopped or backing off; it is what the second test measures, at
+// about 64 MiB. The bounds are not tuned to pass.
 func TestWALStaysBoundedUnderReaders(t *testing.T) {
 	if testing.Short() {
 		t.Skip("soak: skipped with -short")
@@ -33,7 +39,8 @@ func TestWALStaysBoundedUnderReaders(t *testing.T) {
 // it into backoff for seconds while every commit appends (the soak above
 // peaked at 209 MB under a parallel full-suite run). BeginWrite itself runs
 // the RESTART once the log passes walWriterLimitBytes, so with the guard
-// stopped outright the log still stays inside the bound.
+// stopped outright the log peaks at about 64 MiB, not at the guard's 16 MiB,
+// and no higher.
 func TestWriterBoundsWALWithoutGuard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("soak: skipped with -short")
@@ -100,8 +107,10 @@ func walSoak(t *testing.T, readers int, stopGuard bool) {
 		t.Fatalf("-wal is %d bytes after a TRUNCATE checkpoint", fi.Size())
 	}
 	t.Logf("-wal peaked at %d bytes under short readers", peak)
-	if peak > 2*JournalSizeLimitBytes {
-		t.Fatalf("-wal peaked at %d bytes under short readers, want <= %d", peak, 2*JournalSizeLimitBytes)
+	// The ceiling is walWriterLimitBytes plus the commit that crosses it (the
+	// check runs before a commit, not during one); slack covers that commit.
+	if limit := int64(walWriterLimitBytes + soakSlackBytes); peak > limit {
+		t.Fatalf("-wal peaked at %d bytes under short readers, want <= %d", peak, limit)
 	}
 }
 
@@ -118,5 +127,8 @@ const (
 	soakBlobBytes     = 4096
 	soakRowsPerCommit = 50
 	soakKeys          = 20000
-	soakCommits       = 3 * JournalSizeLimitBytes / (soakRowsPerCommit * soakBlobBytes)
+	// soakSlackBytes is room over walWriterLimitBytes for the commit that
+	// crosses it: 50 rows of 4 KiB, a few MiB with page overhead at most.
+	soakSlackBytes = 4 << 20
+	soakCommits    = 3 * JournalSizeLimitBytes / (soakRowsPerCommit * soakBlobBytes)
 )
