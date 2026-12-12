@@ -34,15 +34,20 @@ you can paste it rather than editing it.
 
 ### Claude Code, as a plugin
 
-This repository ships a plugin in `packaging/claude-plugin/` (manifest at
-`packaging/claude-plugin/.claude-plugin/plugin.json`). It registers the same MCP
-server *and* installs the guidance as skills, so one step delivers both halves:
+The plugin is built into the `graphlume` binary. Write it into the project and
+load it from there:
 
 ```
-claude --plugin-dir /path/to/graphlume/packaging/claude-plugin
+graphlume setup --plugin
+claude --plugin-dir .graphlume/claude-plugin
 ```
 
-`--plugin-dir` loads a plugin straight from a directory, without installing it.
+`setup --plugin` writes to `.graphlume/claude-plugin`. It registers the same MCP
+server *and* installs the guidance as skills, so one step delivers both halves.
+Files you edited are kept; `--force` replaces them. `graphlume agent` prints the
+`--plugin-dir` line with your project's real path, and `graphlume agent --check`
+warns when the installed plugin is missing or older than the binary's.
+
 The plugin's `.mcp.json` pins the project root with `${CLAUDE_PROJECT_DIR}`, which Claude
 Code expands to the project you have open:
 
@@ -145,7 +150,7 @@ It reports six things, reading only — it never creates what it finds missing:
 - **mcp tools** — which profile is active and what it exposes
 - **mcp registration** — whether this repository's `.mcp.json` names `graphlume`
 - **guidance** — whether `CLAUDE.md` or `AGENTS.md` carries the marker
-- **plugin manifest** — whether `packaging/claude-plugin/.claude-plugin/plugin.json` is present
+- **plugin manifest** — whether `.graphlume/claude-plugin/.claude-plugin/plugin.json` is present and matches the version this binary ships
 
 Nothing missing is reported as a failure, and the command exits zero unless the
 index is genuinely unreadable. An un-integrated project is the normal starting

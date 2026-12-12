@@ -2068,9 +2068,9 @@ $ graphlume agent --check
 [warn]  guidance          not found in CLAUDE.md or AGENTS.md
                             means: the agent has the tools but no rule telling it when to use them, so it will keep grepping
                             do:    graphlume agent --guidance >> CLAUDE.md
-[warn]  plugin manifest   packaging/claude-plugin/.claude-plugin/plugin.json absent
-                            means: this repository cannot be installed as a Claude Code plugin; the one-line registration still works
-                            do:    not required — see docs/agent-integration.md
+[warn]  plugin manifest   .graphlume/claude-plugin/.claude-plugin/plugin.json absent
+                            means: the GraphLume plugin (skills and the read-only explorer subagent) is not installed here; the one-line registration still works
+                            do:    graphlume setup --plugin
 ```
 
 ```console

@@ -23,6 +23,8 @@ type setupOptions struct {
 	hooks       bool
 	skills      bool
 	subagent    bool
+	plugin      bool
+	force       bool
 	local       bool
 	profile     string
 	onlyClients []string
@@ -59,6 +61,9 @@ func newSetupCmd(g *Global) *cobra.Command {
 		"also install the GraphLume agent skills (explore, impact, refactor, debug, pr-review) into .claude/skills, .cursor/rules and .factory/skills")
 	cmd.Flags().BoolVar(&opts.subagent, "subagent", false,
 		"also install the read-only graphlume-explorer subagent into .claude/agents (an existing file is kept)")
+	cmd.Flags().BoolVar(&opts.plugin, "plugin", false,
+		"also write the Claude Code plugin built into this binary to .graphlume/claude-plugin, for 'claude --plugin-dir' (files you edited are kept)")
+	cmd.Flags().BoolVar(&opts.force, "force", false, "with --plugin, replace plugin files that differ from the built-in copy")
 	cmd.Flags().BoolVar(&opts.local, "local", false, "write only project-scoped configs (.mcp.json, .cursor/mcp.json, ...)")
 	cmd.Flags().BoolVar(&opts.local, "project-scope", false, "alias for --local")
 	addProfileFlag(cmd, &opts.profile, string(config.DefaultProfile))
@@ -214,6 +219,15 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 		skillsDid = d
 	}
 
+	var pluginWrote, pluginKept []string
+	if opts.plugin {
+		w, k, err := installPlugin(cfg.RepoRoot, opts.dryRun, opts.force)
+		if err != nil {
+			failures = append(failures, "install plugin: "+err.Error())
+		}
+		pluginWrote, pluginKept = w, k
+	}
+
 	var subagentPath string
 	var subagentWrote bool
 	if opts.subagent {
@@ -354,6 +368,9 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 
 	if opts.skills {
 		printSkillsInstall(out, skillsDid, opts.dryRun)
+	}
+	if opts.plugin {
+		printPluginInstall(out, pluginWrote, pluginKept, opts.dryRun)
 	}
 	if opts.subagent {
 		printSubagentInstall(out, subagentPath, subagentWrote, opts.dryRun)

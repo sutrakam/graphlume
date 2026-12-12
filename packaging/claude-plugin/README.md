@@ -7,11 +7,16 @@ install it and put it on `PATH` first.
 
 ## Install
 
-Load the plugin from this folder for one session:
+Write the plugin built into the binary to `.graphlume/claude-plugin` and load
+it:
 
 ```
-claude --plugin-dir packaging/claude-plugin
+graphlume setup --plugin
+claude --plugin-dir .graphlume/claude-plugin
 ```
+
+Files you edited are kept; `--force` replaces them. `graphlume agent --check`
+warns when the installed copy is missing or older than the binary's.
 
 Or install only the subagent into a project, which writes
 `.claude/agents/graphlume-explorer.md`:
