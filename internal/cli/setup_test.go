@@ -222,3 +222,71 @@ func TestInstallSkillsRefusesALinkLeadingOutOfTheProject(t *testing.T) {
 		t.Errorf("files were written outside the project, through the link: %v", entries)
 	}
 }
+
+func TestSetupSubagentOptIn(t *testing.T) {
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := newSetupCmd(&Global{Project: dir})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"--no-index", "--no-rules", "--local"}, args...))
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("setup %v: %v\n%s", args, err, out.String())
+		}
+	}
+	dst := func(dir string) string { return filepath.Join(dir, ".claude", "agents", "graphlume-explorer.md") }
+
+	off := t.TempDir()
+	run(off)
+	if _, err := os.Stat(dst(off)); err == nil {
+		t.Errorf("subagent installed without --subagent")
+	}
+
+	dry := t.TempDir()
+	run(dry, "--dry-run", "--subagent")
+	if _, err := os.Stat(dst(dry)); err == nil {
+		t.Errorf("--dry-run wrote the subagent")
+	}
+
+	dir := t.TempDir()
+	run(dir, "--subagent")
+	b, err := os.ReadFile(dst(dir))
+	if err != nil || !bytes.Contains(b, []byte("name: graphlume-explorer")) {
+		t.Fatalf("--subagent: err=%v body=%q", err, b)
+	}
+	if err := os.WriteFile(dst(dir), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(dir, "--subagent")
+	if b, _ := os.ReadFile(dst(dir)); string(b) != "mine" {
+		t.Errorf("setup replaced an existing subagent file")
+	}
+}
+
+func TestSetupPluginOptIn(t *testing.T) {
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := newSetupCmd(&Global{Project: dir})
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"--no-index", "--no-rules", "--local"}, args...))
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("setup %v: %v\n%s", args, err, out.String())
+		}
+	}
+	manifest := func(dir string) string {
+		return filepath.Join(dir, ".graphlume", "claude-plugin", ".claude-plugin", "plugin.json")
+	}
+	off := t.TempDir()
+	run(off)
+	if _, err := os.Stat(manifest(off)); err == nil {
+		t.Errorf("plugin written without --plugin")
+	}
+	dir := t.TempDir()
+	run(dir, "--plugin")
+	if _, err := os.Stat(manifest(dir)); err != nil {
+		t.Errorf("--plugin: %v", err)
+	}
+}

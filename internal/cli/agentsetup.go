@@ -110,7 +110,11 @@ const agentMCPName = "graphlume"
 
 // pluginManifestPath is where a Claude Code plugin manifest lives, relative to
 // the plugin root. Verified against the plugin reference documentation.
-const pluginManifestPath = ".claude-plugin/plugin.json"
+const pluginManifestPath = ".graphlume/claude-plugin/.claude-plugin/plugin.json"
+
+// pluginDirPath is where `setup --plugin` writes the plugin embedded in the
+// binary, relative to the project root: the folder `claude --plugin-dir` loads.
+const pluginDirPath = ".graphlume/claude-plugin"
 
 // maxGuidanceScanBytes bounds how much of a candidate memory file --check will
 // read looking for the marker.
@@ -245,7 +249,7 @@ func runAgentPrint(cmd *cobra.Command, g *Global) error {
 		Root:       cfg.RepoRoot,
 		Server:     spec,
 		ClaudeCode: fmt.Sprintf("claude mcp add %s -- %s %s", spec.Name, spec.Command, strings.Join(spec.Args, " ")),
-		PluginDir:  fmt.Sprintf("claude --plugin-dir %s", cfg.RepoRoot),
+		PluginDir:  fmt.Sprintf("claude --plugin-dir %s", filepath.Join(cfg.RepoRoot, filepath.FromSlash(pluginDirPath))),
 		Profile:    string(cfg.MCPProfile),
 		Tools:      agentToolNames(cmd.Context(), g),
 		Guidance:   agentGuidance,
@@ -618,21 +622,7 @@ func agentWiringChecks(ctx stdctx.Context, root string) ([]check, error) {
 		})
 	}
 
-	// Plugin manifest.
-	manifest := filepath.Join(root, filepath.FromSlash(pluginManifestPath))
-	if _, err := os.Stat(manifest); err == nil {
-		out = append(out, check{
-			Name: "plugin manifest", Status: "ok",
-			Detail: pluginManifestPath + " present — installable with 'claude --plugin-dir " + root + "'",
-		})
-	} else {
-		out = append(out, check{
-			Name: "plugin manifest", Status: "warn",
-			Detail: pluginManifestPath + " absent",
-			Impact: "this repository cannot be installed as a Claude Code plugin; the one-line registration still works",
-			Remedy: "not required — see docs/agent-integration.md",
-		})
-	}
+	out = append(out, pluginCheck(root))
 	return out, nil
 }
 

@@ -157,7 +157,7 @@ func TestAgentPrintsRegistrationAndGuidance(t *testing.T) {
 	}
 	for _, want := range []string{
 		"claude mcp add graphlume -- graphlume --project " + root + " serve",
-		"claude --plugin-dir " + root,
+		"claude --plugin-dir " + filepath.Join(root, ".graphlume", "claude-plugin"),
 		"stdio",
 		agentGuidanceOpen,
 		agentGuidanceClose,
@@ -387,5 +387,81 @@ func TestAgentCheckSeesIndexAndTools(t *testing.T) {
 	}
 	if !strings.Contains(out, "graphlume index") {
 		t.Errorf("--check must name the command that fixes it\n---\n%s", out)
+	}
+}
+
+// TestAgentCheckPluginStates: the plugin users load is the embedded one that
+// `setup --plugin` writes under .graphlume/claude-plugin, so the check reads
+// that copy and compares its version with the binary's.
+func TestAgentCheckPluginStates(t *testing.T) {
+	root := isolate(t)
+	status := func() check {
+		t.Helper()
+		out, err := runAgent(t, root, "--check", "--json")
+		if err != nil {
+			t.Fatalf("--check --json: %v\n%s", err, out)
+		}
+		var doc struct {
+			Checks []check `json:"checks"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("not JSON: %v\n%s", err, out)
+		}
+		for _, c := range doc.Checks {
+			if c.Name == "plugin manifest" {
+				return c
+			}
+		}
+		t.Fatal("no plugin manifest check")
+		return check{}
+	}
+	if c := status(); c.Status != "warn" || !strings.Contains(c.Remedy, "graphlume setup --plugin") {
+		t.Errorf("missing: %+v", c)
+	}
+
+	if _, _, err := installPlugin(root, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if c := status(); c.Status != "ok" {
+		t.Errorf("current: %+v", c)
+	}
+
+	manifest := filepath.Join(root, filepath.FromSlash(pluginManifestPath))
+	if err := os.WriteFile(manifest, []byte(`{"name":"graphlume","version":"0.0.1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := status()
+	if c.Status != "warn" || !strings.Contains(c.Detail, "out of date") || !strings.Contains(c.Remedy, "graphlume setup --plugin") {
+		t.Errorf("stale: %+v", c)
+	}
+}
+
+func TestInstallPluginKeepsEditsUnlessForced(t *testing.T) {
+	root := t.TempDir()
+	if _, _, err := installPlugin(root, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".graphlume")); err == nil {
+		t.Fatal("dry run wrote files")
+	}
+	if _, _, err := installPlugin(root, false, false); err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(root, ".graphlume", "claude-plugin", "agents", "graphlume-explorer.md")
+	if err := os.WriteFile(agent, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, kept, err := installPlugin(root, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(agent); string(b) != "mine" || len(kept) != 1 {
+		t.Errorf("edit not kept: %q kept=%v", b, kept)
+	}
+	if _, _, err := installPlugin(root, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(agent); string(b) == "mine" {
+		t.Errorf("--force did not replace the edited file")
 	}
 }

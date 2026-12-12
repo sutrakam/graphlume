@@ -1,5 +1,5 @@
 {
   "name": "graphlume",
-  "description": "GraphLume code-graph skills: explore, impact, refactor, debug, pr-review",
+  "description": "GraphLume code-graph skills (explore, impact, refactor, debug, pr-review) and the graphlume-explorer read-only subagent",
   "version": "1.0.0"
 }
