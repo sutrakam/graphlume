@@ -843,7 +843,7 @@ func (s *Server) planRename(ctx context.Context, req *sdk.CallToolRequest, args 
 	if args.AllowHeuristic {
 		grantSites = append(grantSites, plan.Review...)
 	}
-	if tok, note := s.grantRename(ctx, args.Name, args.NewName, dedupeSites(grantSites), args.AllowHeuristic && len(plan.Review) > 0); tok != "" {
+	if tok, note := s.grantRename(ctx, lookup.RunID, args.Name, args.NewName, dedupeSites(grantSites), args.AllowHeuristic && len(plan.Review) > 0); tok != "" {
 		plan.PlanToken = tok
 		if args.AllowHeuristic && len(plan.Review) > 0 {
 			resp.Notes = append(resp.Notes, "To write the "+fmt.Sprint(len(plan.Apply))+

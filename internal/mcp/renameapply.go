@@ -161,7 +161,13 @@ func (s *Server) clock() time.Time {
 // grantRename prepares the previewed sites for an apply and, when every file
 // still holds what it held and every site can be located, returns the token
 // that applies exactly them. note says why there is no token.
-func (s *Server) grantRename(ctx context.Context, name, newName string, sites []RenameEdit, heuristic bool) (token, note string) {
+//
+// The sites are lines the index read in run runID. A file whose bytes on disk
+// are not the bytes the index read (its content hash differs) has moved on:
+// its line may now hold some other occurrence of the name, so it gets no
+// token, and an apply never edits by stale lines (audit 14). A server with
+// no registry has no index to compare with and skips that check.
+func (s *Server) grantRename(ctx context.Context, runID int64, name, newName string, sites []RenameEdit, heuristic bool) (token, note string) {
 	if !s.deps.Config.AllowEdits {
 		return "", "Read-only: this preview cannot be applied. Editing is off for this server or token."
 	}
@@ -181,6 +187,12 @@ func (s *Server) grantRename(ctx context.Context, name, newName string, sites []
 			f, prob, err := ed.Load(site.Path)
 			if err != nil || prob != nil || !f.Exists {
 				return "", "No plan_token: " + site.Path + " cannot be edited safely, so this preview is not applyable."
+			}
+			if s.deps.Registry != nil {
+				indexed, ierr := s.deps.Registry.FileByPath(ctx, runID, site.Path)
+				if ierr != nil || indexed == nil || indexed.ContentHash != f.Hash() {
+					return "", "No plan_token: " + site.Path + " changed since it was indexed, so its lines may not be the lines this preview names; run 'graphlume index' and preview again."
+				}
 			}
 			fe = &edit.FileEdit{Path: site.Path, WantHash: f.Hash(), Old: name, New: newName, Lines: map[int][]int{}}
 			byPath[site.Path] = fe
