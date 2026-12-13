@@ -275,10 +275,19 @@ func TestPackageMapIsCurrent(t *testing.T) {
 	}
 }
 
+// privateLayerPaths are layer entries that scripts/publish.sh leaves out of
+// the public tree. Where the directory is absent the entry is not stale.
+var privateLayerPaths = map[string]bool{"internal/studio": true} // publish: private path
+
 func TestEveryLayerEntryNamesAPackage(t *testing.T) {
 	pkgs := loadModule(t)
 	for _, l := range packageLayers {
 		for _, path := range l.paths {
+			if privateLayerPaths[path] {
+				if _, err := os.Stat(filepath.Join(moduleRoot, filepath.FromSlash(path))); err != nil {
+					continue
+				}
+			}
 			found := false
 			for _, p := range pkgs {
 				if productPackage(p) && pathUnder(strings.TrimPrefix(p.PkgPath, modulePath+"/"), path) {
