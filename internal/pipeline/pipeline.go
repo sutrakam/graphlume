@@ -15,7 +15,9 @@ import (
 	"math"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -459,7 +461,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	// Deterministic ordering. The registry digest that backs the determinism
 	// gate must not depend on scheduling, so work is dispatched in a stable
 	// order even though completion order varies.
-	sort.Slice(discovered, func(i, j int) bool { return discovered[i].Path < discovered[j].Path })
+	sortByPath(discovered)
 
 	var (
 		symbols, refs, imports   atomic.Int64
@@ -1123,5 +1125,16 @@ func applyCapture(w *fs.Walker, facts *FileFacts) {
 		facts.Analysis.Accesses = nil
 		facts.Analysis.EventBindings = nil
 		facts.Calls = nil
+	}
+}
+
+// sortByPath puts ds in path order, the order work is dispatched in. The
+// walker already returns that order (Walker.Walk sorts by the same byte
+// comparison), so a sorted list is only checked; a list from anywhere else
+// is still sorted.
+func sortByPath(ds []fs.Discovered) {
+	byPath := func(a, b fs.Discovered) int { return strings.Compare(a.Path, b.Path) }
+	if !slices.IsSortedFunc(ds, byPath) {
+		slices.SortFunc(ds, byPath)
 	}
 }
