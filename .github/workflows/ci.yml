@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  actions: write # a failed job cancels the rest of the run (the stop step below)
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -54,6 +55,11 @@ jobs:
         run: go mod tidy && git diff --exit-code go.mod go.sum
       - name: THIRD_PARTY.md matches the module graph
         run: go run ./cmd/graphlume licenses --check
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   test:
     name: test
@@ -82,7 +88,7 @@ jobs:
         with:
           name: coverage-unit
           path: coverage-unit.out
-          retention-days: 14
+          retention-days: 1 # merged by the coverage job in the same run
       - name: end-to-end on this repository
         shell: bash
         run: |
@@ -110,6 +116,11 @@ jobs:
           gl="$RUNNER_TEMP/graphlume"
           "$gl" init && "$gl" index && "$gl" resolve
           "$gl" bench ../../fixtures/bench/payment.yml --fail-on-regression
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   test-sharded:
     name: test internal/${{ matrix.pkg }} (${{ matrix.shard }} of 3)
@@ -139,7 +150,12 @@ jobs:
         with:
           name: coverage-${{ matrix.pkg }}-${{ matrix.shard }}
           path: coverage-${{ matrix.pkg }}-${{ matrix.shard }}.out
-          retention-days: 14
+          retention-days: 1 # merged by the coverage job in the same run
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   coverage:
     name: coverage by package
@@ -166,7 +182,12 @@ jobs:
         with:
           name: coverage
           path: coverage.out
-          retention-days: 14
+          retention-days: 7
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   test-cli:
     name: test internal/cli (${{ matrix.shard }} of 3)
@@ -190,6 +211,11 @@ jobs:
           tests=$(go test -tags slow -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
           go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   portal-e2e:
     name: portal end-to-end (graphlume ui)
@@ -214,6 +240,11 @@ jobs:
         working-directory: tests/portal
         env: { CI: "1" }
         run: npm run test:ci
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   build:
     name: release targets and vulnerabilities
@@ -237,6 +268,11 @@ jobs:
         with:
           go-version-input: "${{ env.GO_VERSION }}"
           check-latest: false
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   cgo-differential:
     name: CGO parser differential
@@ -252,6 +288,11 @@ jobs:
         run: |
           go test -count=1 -tags cgo_parser -run 'Differential|TestBothBackendsLoadAndParse|TestCGO' ./internal/parse/
           go test -count=1 -tags cgo_parser -race -run 'TestGoPointer' ./internal/parse/
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   zero-egress:
     name: zero egress (no network, every connect traced)
@@ -277,6 +318,11 @@ jobs:
           [ "$rc" -eq 1 ] || { echo "::error::the zero-egress gate did not catch the negative control (exit $rc)"; exit 1; }
       - name: no network used
         run: scripts/verify-zero-egress.sh --model-asset "$RUNNER_TEMP/blink-code-16m-int8.glsm" --strace
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   macos:
     name: macos (unit and integration, short)
@@ -298,6 +344,11 @@ jobs:
           go test -short -count=1 -timeout 30m "${pkgs[@]}"
       - name: integration tests (short)
         run: go test -short -count=1 -timeout 30m ./tests/integration/
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   windows:
     name: windows
@@ -317,6 +368,11 @@ jobs:
           if ($errs.Count -gt 0) { $errs | ForEach-Object { $_.ToString() }; exit 1 }
       - name: test suite
         run: go test -count=1 -tags slow -timeout 30m ./...
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   deep:
     name: deep (${{ matrix.gate }})
@@ -348,6 +404,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - run: ${{ matrix.run }}
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   real-corpus:
     name: real repository (${{ matrix.name }})
@@ -389,3 +450,8 @@ jobs:
           a=$("$gl" index --full --digest --json | grep -o '"registry_digest": *"[^"]*"')
           b=$("$gl" index --full --digest --json | grep -o '"registry_digest": *"[^"]*"')
           [ "$a" = "$b" ] || { echo "::error::two indexes of the same tree disagree"; exit 1; }
+      - name: stop the run on the first failure
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
