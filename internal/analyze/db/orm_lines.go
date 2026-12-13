@@ -8,7 +8,7 @@ import (
 )
 
 // The line-oriented ORM extractors (Django, EF Core, TypeORM, ActiveRecord,
-// Eloquent, Sequelize, Drizzle, Mongoose, Ent) share one shape: a file
+// Eloquent, Sequelize, Drizzle, Mongoose, Ent, Doctrine, Exposed) share one shape: a file
 // declares models, each model resolves to a table, and a later call on a
 // declared model's name is a query site.
 //

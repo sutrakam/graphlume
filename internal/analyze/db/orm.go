@@ -27,10 +27,12 @@ import "strings"
 // # Three ecosystems, chosen
 //
 // GORM, JPA/Hibernate and SQLAlchemy were the first three. Prisma, Django,
-// EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and
-// Ent followed, each in its own orm_<name>.go, each gated on the framework's
-// own import or base class and each reporting a table only for a model the
-// same file declares.
+// EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose,
+// Ent, Knex, Kysely, Doctrine, Diesel, SeaORM, Ecto and Exposed followed,
+// each in its own orm_<name>.go, each gated on the framework's own import or
+// base class and each reporting a table only for a model the same file
+// declares or a table spelled as a literal. MyBatis XML mappers are SQL and go
+// through Parse (mybatis.go); sqlc query files are .sql files and need nothing.
 //
 // # Where the table name comes from
 //

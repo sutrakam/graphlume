@@ -6080,7 +6080,8 @@ it" is the one asked before changing a column. `db` pages its list with
 `--limit` and `--offset`, as [`api`](#api) does.
 
 Reads and writes are found in SQL text (including SQL held in a constant or
-written in pieces) and through ORM models: SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and Ent.
+written in pieces), in MyBatis XML mappers and sqlc query files, and through ORM models and query builders: SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose, Ent, Knex, Kysely, Doctrine, Diesel, SeaORM, Ecto and Exposed.
+A query builder's table is read only when it is a string literal; a table passed in a variable is not guessed.
 A SQLAlchemy model imported from another file reaches its table through its
 import path, and a model that two files map to different tables is left
 unbound, not guessed.
