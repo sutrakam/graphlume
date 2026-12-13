@@ -97,7 +97,12 @@ func (s *Server) editedSinceIndexed(ctx context.Context, runID int64, language s
 	gctx, cancel := context.WithTimeout(ctx, editedBudget)
 	defer cancel()
 	changed, err := acquiregit.ChangedFiles(gctx, root)
-	if err != nil || len(changed) == 0 {
+	if err != nil {
+		// A status that ran out of its budget is a check that did not
+		// finish, not a clean tree: the answer must not read as complete.
+		return editedClause(gctx.Err() != nil && ctx.Err() == nil, answerFreshness{})
+	}
+	if len(changed) == 0 {
 		return ""
 	}
 	stamps, err := s.deps.Registry.FileStampsAmong(ctx, runID, changed)
@@ -116,11 +121,25 @@ func (s *Server) editedSinceIndexed(ctx context.Context, runID int64, language s
 		}
 		files = append(files, answerFile{Path: p, Hash: st.ContentHash})
 	}
-	stale := checkAnswerFreshness(ctx, root, files, answerFreshLimits{}).Stale
-	if len(stale) == 0 {
-		return ""
+	return editedClause(false, checkAnswerFreshness(ctx, root, files, answerFreshLimits{}))
+}
+
+// editedUnchecked is the clause for a check that could not finish: git status
+// ran out of its budget, or files git names as changed were not hashed.
+const editedUnchecked = "whether indexed files were edited since they were indexed could not be checked in time, " +
+	"so recent changes may not be in it"
+
+// editedClause words what editedSinceIndexed found. Files it never looked at
+// are never called stale, and never called unchanged either.
+func editedClause(statusTimedOut bool, fresh answerFreshness) string {
+	if len(fresh.Stale) > 0 {
+		return fmt.Sprintf("%d indexed file(s) were edited and not re-indexed (such as %s), so their changes are not in it",
+			len(fresh.Stale), fresh.Stale[0])
 	}
-	return fmt.Sprintf("%d indexed file(s) were edited and not re-indexed (such as %s), so their changes are not in it", len(stale), stale[0])
+	if statusTimedOut || fresh.Unchecked > 0 {
+		return editedUnchecked
+	}
+	return ""
 }
 
 // couldHoldAnswer counts the unparsed files that could hold a row of an answer
