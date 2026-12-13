@@ -1758,7 +1758,7 @@ func parseChecks(cmd *cobra.Command, dbPath string) []check {
 		}
 		if isOnlyData && (len(s.FailedFiles) > 0 || len(s.IncompleteFiles) > 0) {
 			parsed.Impact = "codebase is intact; definitions in data/migration dumps reached parse ceiling"
-			parsed.Remedy = "add database migration dumps to .graphlumeignore, or raise index.budget_seconds in .graphlume.yml"
+			parsed.Remedy = dataDumpRemedy
 		} else {
 			parsed.Impact = "definitions in these files, and every edge through them, are missing from answers"
 			parsed.Remedy = "read the reason beside each file; a file stopped on a limit can be excluded or split"
@@ -3127,3 +3127,8 @@ func checkStatusStale(ctx context.Context, g *Global, st statusReport, spec stri
 	}
 	return nil
 }
+
+// dataDumpRemedy is what doctor suggests when only data or migration dumps
+// stopped on a parse limit.
+const dataDumpRemedy = "exclude database migration dumps with .graphlumeignore or index.exclude in .graphlume.yml; " +
+	"the parse limits cannot be raised, so a dump that reaches them is excluded or split"
