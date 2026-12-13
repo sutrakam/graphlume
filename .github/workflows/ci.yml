@@ -19,7 +19,7 @@ on:
 
 permissions:
   contents: read
-  actions: write # a failed job cancels the rest of the run (the stop step below)
+  actions: write # a failed job cancels the rest of the run (the stop step below); checkouts do not keep the token
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: gofmt
@@ -68,7 +69,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0 }
+        with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: unit and integration tests (race detector, coverage)
@@ -134,7 +135,7 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0 }
+        with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: race-detector tests with coverage, one third of them
@@ -164,6 +165,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -200,7 +202,7 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0 }
+        with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: race-detector tests, one third of them
@@ -224,6 +226,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -253,6 +256,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: wall-clock parser tests (without -race)
@@ -281,6 +285,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: Pure-Go and CGO parsers agree
@@ -301,6 +306,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       # The model is rebuilt from the pinned upstream weights and must match
@@ -331,7 +337,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0 }
+        with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: unit tests (short)
@@ -358,6 +364,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: installer script parses
@@ -400,7 +407,7 @@ jobs:
             run: GRAPHLUME_EQUIV_REPOS="$PWD@30" GRAPHLUME_ORACLE_REPORT=oracle-report.jsonl go test -count=1 -timeout 50m -run 'TestOracleGitReplay$' ./internal/pipeline/
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0 }
+        with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - run: ${{ matrix.run }}
@@ -426,7 +433,7 @@ jobs:
           - { name: scrapy, url: "https://github.com/scrapy/scrapy.git", sha: "c7eacdbb30a4563bbbe04ed02781768f4e19eabb" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { path: graphlume }
+        with: { persist-credentials: false, path: graphlume }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache-dependency-path: graphlume/go.sum }
       - name: build
