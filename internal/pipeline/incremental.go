@@ -1521,7 +1521,9 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 		return facts, nil
 	}
 
-	hash, rawLen := fs.HashBytes(src), int64(len(src))
+	sum, hash := contentSum(src)
+	rawLen := int64(len(src))
+	raw := src
 	src, offsets := decodeText(src)
 	gen, ven := walker.LinguistClass(relPath)
 	facts := FileFacts{
@@ -1569,7 +1571,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	}
 	facts.File.Language = p.Language()
 
-	res, err := p.Parse(ctx, relPath, src)
+	res, err := p.Parse(withContentSum(ctx, raw, sum), relPath, src)
 	if err != nil {
 		return facts, err
 	}

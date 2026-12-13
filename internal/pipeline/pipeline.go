@@ -993,7 +993,8 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	if !ok {
 		return facts, outcomeSkipped
 	}
-	r.adoptReadHash(&facts, src)
+	sum := r.adoptReadHash(&facts, src)
+	raw := src
 	src, offsets := decodeText(src)
 	facts.Content = src
 	if d.Oversized {
@@ -1003,7 +1004,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		return facts, outcomeSkipped
 	}
 
-	res, err := p.Parse(ctx, d.Path, src)
+	res, err := p.Parse(withContentSum(ctx, raw, sum), d.Path, src)
 	if err != nil {
 		// Only cancellation reaches here; parse problems come back in res.
 		facts.File.ParseStatus = string(parse.StatusFailed)
