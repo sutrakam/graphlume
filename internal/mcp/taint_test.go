@@ -56,6 +56,7 @@ func taintResponse(t *testing.T, fs fullServer) (Response, string) {
 }
 
 func TestTaintToolReportsAPathNeverExact(t *testing.T) {
+	parallelTest(t)
 	r, text := taintResponse(t, newFullServer(t, seedTaint))
 	if len(r.Items) != 1 {
 		t.Fatalf("want 1 finding, got %d:\n%s", len(r.Items), text)
@@ -71,6 +72,7 @@ func TestTaintToolReportsAPathNeverExact(t *testing.T) {
 
 // No entry points is unresolved, not a clean bill of health.
 func TestTaintToolSaysEmptyIsUnresolved(t *testing.T) {
+	parallelTest(t)
 	r, text := taintResponse(t, newFullServer(t, seedChain))
 	if len(r.Items) != 0 || !strings.Contains(text, "unresolved") {
 		t.Fatalf("want no findings, said to be unresolved:\n%s", text)
@@ -81,6 +83,7 @@ func TestTaintToolSaysEmptyIsUnresolved(t *testing.T) {
 }
 
 func TestTaintToolRefusesOutOfRangeBudgets(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	for _, args := range []map[string]any{{"max_call_depth": 99}, {"max_states_per_source": -1}} {
 		if res := callTool(t, fs.sess, "taint", args); !res.IsError {
@@ -93,6 +96,7 @@ func TestTaintToolRefusesOutOfRangeBudgets(t *testing.T) {
 // and concurrent callers run one at a time; a write to the run changes the
 // stamp, so the next call walks the new graph.
 func TestTaintIsReusedUntilTheIndexChanges(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedTaint)
 	first, _ := taintResponse(t, fs)
 	done := make(chan Response, 4)

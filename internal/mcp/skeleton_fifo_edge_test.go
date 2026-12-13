@@ -15,6 +15,7 @@ import (
 // A FIFO in the repository must not block skeleton forever: opening it
 // without a writer would hang the call (and the session) on a blocking open.
 func TestEdgeSkeletonOnAFIFODoesNotBlock(t *testing.T) {
+	parallelTest(t)
 	root := edgeRepo(t)
 	if err := syscall.Mkfifo(filepath.Join(root, "pipe.go"), 0o600); err != nil {
 		t.Skipf("mkfifo: %v", err)

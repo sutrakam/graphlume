@@ -49,6 +49,7 @@ func seedDispatchBoundary(ctx context.Context, reg *registry.Registry, runID int
 }
 
 func TestTraceBoundaryReport(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedDispatchBoundary)
 	res := callTool(t, fs.sess, "trace", map[string]any{"from": "entry", "to": "target"})
 	if res.IsError {
@@ -81,6 +82,7 @@ func TestTraceBoundaryReport(t *testing.T) {
 // A route that exists carries no boundary report, and neither does a clean
 // no-route answer with no unbound call on the reachable side.
 func TestTraceBoundaryAbsentWhenNothingUnbound(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	res := callTool(t, fs.sess, "trace", map[string]any{"from": "leaf", "to": "entry"})
 	if resp := structured(t, res.StructuredContent); resp.Boundary != nil {

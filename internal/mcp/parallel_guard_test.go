@@ -14,7 +14,7 @@ import (
 // minParallelTests is how many tests must run in parallel. It is raised as
 // each batch of tests is converted, so a test that loses parallelTest is a
 // decision someone makes, not drift.
-const minParallelTests = 550
+const minParallelTests = 771
 
 // globalStateCalls are calls that change what the whole process sees: its
 // environment, working directory, memory settings, or a hook another package

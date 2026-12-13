@@ -36,6 +36,7 @@ type seqOut struct {
 // call, the snapshot is taken after the edit check, so the call reads what the
 // check wrote, and the CSR graph's next generation is built by the check.
 func TestRefreshLandsBeforeSnapshot(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "i.db")})
 	if err != nil {

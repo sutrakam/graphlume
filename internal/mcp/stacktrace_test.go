@@ -27,6 +27,7 @@ runtime.main()
 // frame is the first item, the structured result carries every frame, and
 // the frames outside the repository are listed rather than dropped.
 func TestStackTraceToolNamesThePrimarySuspect(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	res := callTool(t, fs.sess, "stacktrace", map[string]any{"trace": flowPanic})
 	text := resultText(res)
@@ -72,6 +73,7 @@ func TestStackTraceToolNamesThePrimarySuspect(t *testing.T) {
 // TestStackTraceToolRefusesOversizeAndEmpty: the 256 KB cap is a refusal with
 // a remedy, and an empty trace is an argument error.
 func TestStackTraceToolRefusesOversizeAndEmpty(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	big := strings.Repeat("x", stacktrace.MaxInputBytes+1)
 	if res := callTool(t, fs.sess, "stacktrace", map[string]any{"trace": big}); !res.IsError ||
@@ -86,6 +88,7 @@ func TestStackTraceToolRefusesOversizeAndEmpty(t *testing.T) {
 // TestStackTraceToolIsFullProfileOnly: no new tool joins the smaller
 // profiles.
 func TestStackTraceToolIsFullProfileOnly(t *testing.T) {
+	parallelTest(t)
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPCompact} {
 		fs := newFullServer(t, seedChain, withProfile(p))
 		res, err := fs.sess.ListTools(context.Background(), nil)

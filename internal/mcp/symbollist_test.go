@@ -39,6 +39,7 @@ func seedScoped(ctx context.Context, reg *registry.Registry, runID int64) {
 }
 
 func TestSymbolListByPackageKind(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedScoped)
 	_, res := answer(t, sess, "symbol", map[string]any{"within": "billing/", "kind": "function"})
 	if res.IsError {

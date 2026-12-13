@@ -11,6 +11,7 @@ import (
 // context with no task is the entry point for someone new to the repository:
 // it suggests where to start asking, from the index's own weak and central spots.
 func TestContextWithoutTaskSuggestsQuestions(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedGroups(2, 3, model.ConfidenceHigh))
 	res := callTool(t, fs.sess, "context", map[string]any{})
 	text := resultText(res)
@@ -38,6 +39,7 @@ func TestContextWithoutTaskSuggestsQuestions(t *testing.T) {
 // A signal that could not be read is not an absence: the answer must not say
 // the index holds nothing to ask about, and it is marked incomplete.
 func TestSuggestedQuestionsReadFailureIsNotAbsence(t *testing.T) {
+	parallelTest(t)
 	resp := suggestionsResponse(7, "ready", questions.Signals{}, []string{"isolated symbols could not be read: boom"})
 	all := strings.Join(resp.Notes, "\n")
 	if strings.Contains(all, "The index holds no") {

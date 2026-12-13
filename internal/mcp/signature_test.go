@@ -28,6 +28,7 @@ func seedSigned(ctx context.Context, reg *registry.Registry, runID int64) {
 // The signature is repository text, so it must arrive under SOURCE EVIDENCE
 // (untrusted), never in the INFERRED rows (audit W-8).
 func TestSymbolToolShowsTheSignatureAsEvidence(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedSigned)
 	text, res := answer(t, fs.sess, "symbol", map[string]any{"name": "Charge"})
 	if res.IsError {

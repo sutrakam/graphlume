@@ -6,6 +6,7 @@ import (
 )
 
 func TestVerdictForAllExactIsTrustworthy(t *testing.T) {
+	parallelTest(t)
 	v := VerdictFor([]Item{
 		{Confidence: "exact"}, {Confidence: "exact"}, {Confidence: "exact"},
 	})
@@ -18,6 +19,7 @@ func TestVerdictForAllExactIsTrustworthy(t *testing.T) {
 }
 
 func TestVerdictForAllLowIsUnreliable(t *testing.T) {
+	parallelTest(t)
 	v := VerdictFor([]Item{
 		{Confidence: "low"}, {Confidence: "low"},
 	})
@@ -31,6 +33,7 @@ func TestVerdictForAllLowIsUnreliable(t *testing.T) {
 }
 
 func TestVerdictForMixedIsMixedAndCountsTiers(t *testing.T) {
+	parallelTest(t)
 	v := VerdictFor([]Item{
 		{Confidence: "exact"}, {Confidence: "low"}, {Confidence: "low"}, {Confidence: "medium"},
 	})
@@ -49,6 +52,7 @@ func TestVerdictForMixedIsMixedAndCountsTiers(t *testing.T) {
 // are none" and "we could not resolve them", and an agent told "no callers"
 // will delete the method.
 func TestVerdictForEmptyIsAmbiguousNotProven(t *testing.T) {
+	parallelTest(t)
 	v := VerdictFor(nil)
 	if v.Status != VerdictEmpty {
 		t.Errorf("Status = %q, want %q", v.Status, VerdictEmpty)
@@ -61,6 +65,7 @@ func TestVerdictForEmptyIsAmbiguousNotProven(t *testing.T) {
 // Items with no confidence are not relationship results (a search hit, say) and
 // must not drag the verdict down.
 func TestVerdictIgnoresItemsWithoutConfidence(t *testing.T) {
+	parallelTest(t)
 	v := VerdictFor([]Item{
 		{Confidence: "exact"}, {Confidence: ""}, {Confidence: ""},
 	})
@@ -77,6 +82,7 @@ func TestVerdictIgnoresItemsWithoutConfidence(t *testing.T) {
 // bare SQL text column, and graph/cost.go already guards one layer down for
 // "a new edge kind that forgets to set confidence".
 func TestVerdictForUngradedItemsDoesNotClaimEmptiness(t *testing.T) {
+	parallelTest(t)
 	items := []Item{
 		{Kind: "calls", Name: "a"},
 		{Kind: "calls", Name: "b"},
@@ -106,6 +112,7 @@ func TestVerdictForUngradedItemsDoesNotClaimEmptiness(t *testing.T) {
 // TestVerdictForNoItemsIsStillEmpty holds the other side of the same branch:
 // nothing returned is genuinely ambiguous and must keep saying so.
 func TestVerdictForNoItemsIsStillEmpty(t *testing.T) {
+	parallelTest(t)
 	if v := VerdictFor([]Item{}); v.Status != VerdictEmpty {
 		t.Errorf("Status = %q, want %q for a genuinely empty set", v.Status, VerdictEmpty)
 	}
@@ -120,6 +127,7 @@ func TestVerdictForNoItemsIsStillEmpty(t *testing.T) {
 // compiler proved the binding AT INDEX TIME, which is exactly what staleness
 // invalidates.
 func TestStaleIndexSoftensAProvenVerdict(t *testing.T) {
+	parallelTest(t)
 	fresh := &Response{
 		Items:      []Item{{Kind: "calls", Confidence: "exact"}},
 		Provenance: ProvenanceFor("abc1234567", "abc1234567", 5),
@@ -155,6 +163,7 @@ func TestStaleIndexSoftensAProvenVerdict(t *testing.T) {
 // TestGradeSelfIsIdempotent: reply may grade twice when charging the verdict's
 // own rendered bytes costs an item. Signals must not accumulate.
 func TestGradeSelfIsIdempotent(t *testing.T) {
+	parallelTest(t)
 	r := &Response{
 		Items:      []Item{{Kind: "calls", Confidence: "exact"}},
 		Provenance: ProvenanceFor("abc1234567", "def7654321", 5),
@@ -171,6 +180,7 @@ func TestGradeSelfIsIdempotent(t *testing.T) {
 // TestUngradedItemsGetNoVerdict: a full-text search hit has no binding to
 // grade, so grading it would manufacture a claim out of the absence of one.
 func TestUngradedItemsGetNoVerdict(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Items: []Item{{Kind: "match", Path: "a.go", Line: 3}}}
 	r.gradeSelf()
 	if r.Verdict != nil {
@@ -182,6 +192,7 @@ func TestUngradedItemsGetNoVerdict(t *testing.T) {
 // must be computed after Bound, or an agent could read
 // counts{exact:4, low:46} beside twelve items.
 func TestVerdictDescribesTheItemsTheAgentReceived(t *testing.T) {
+	parallelTest(t)
 	l := DefaultLimits()
 	l.MaxItems = 12
 

@@ -50,6 +50,7 @@ func skeletonFixture(t *testing.T) (root, outside string) {
 // the root without containment and read an absolute one as given, so
 // ~/.aws/credentials came back almost verbatim, over HTTP too.
 func TestSkeletonRefusesPathsOutsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	root, outside := skeletonFixture(t)
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink(filepath.Join(outside, "credentials"), filepath.Join(root, "pkg", "notes.go")); err != nil {
@@ -95,6 +96,7 @@ func TestSkeletonRefusesPathsOutsideTheRepository(t *testing.T) {
 // identity is a credential is never served, whatever its suffix, and neither
 // is a link with an innocent name that points at one.
 func TestSkeletonRefusesSecretBearingFiles(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink(filepath.Join(root, ".env"), filepath.Join(root, "pkg", "readme.txt")); err != nil {
@@ -126,6 +128,7 @@ func TestSkeletonRefusesSecretBearingFiles(t *testing.T) {
 // repository but are not its files. skeleton and outline served the audit
 // log verbatim, other sessions' ids and task text included.
 func TestRepoFileRefusesStateDirectories(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	for _, d := range []string{".graphlume", ".git", filepath.Join("vendor", "dep", ".git")} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o750); err != nil {
@@ -175,6 +178,7 @@ func TestRepoFileRefusesStateDirectories(t *testing.T) {
 // TestSkeletonCapsTheFileSize: a file larger than index.max_file_bytes is
 // refused rather than read whole into memory and answered.
 func TestSkeletonCapsTheFileSize(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	big := "package pkg\n\n" + strings.Repeat("// padding line for the size cap\n", 200)
 	if err := os.WriteFile(filepath.Join(root, "pkg", "big.go"), []byte(big), 0o600); err != nil {
@@ -194,6 +198,7 @@ func TestSkeletonCapsTheFileSize(t *testing.T) {
 // tool. A relative path works, and so does an absolute path inside the root,
 // which an agent echoing back a path the index reported may send.
 func TestSkeletonServesFilesInsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, nil, withRepoRoot(root), withProfile(config.MCPFull))
 	for _, p := range []string{"pkg/ok.go", "./pkg/ok.go", filepath.Join(root, "pkg", "ok.go")} {

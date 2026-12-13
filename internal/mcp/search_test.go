@@ -12,6 +12,7 @@ import (
 )
 
 func TestFTSQueryTurnsPunctuationIntoPhrases(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		raw, want string
 		rewritten []string
@@ -85,6 +86,7 @@ func seedSearchable(ctx context.Context, reg *registry.Registry, runID int64) {
 // `error_code: internal ... fts5: syntax error`, with the hint to fall back to
 // search.
 func TestSearchCodeAcceptsThePunctuationIdentifiersCarry(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedSearchable)
 
 	cases := []struct{ query, wantPath string }{
@@ -123,6 +125,7 @@ func TestSearchCodeAcceptsThePunctuationIdentifiersCarry(t *testing.T) {
 }
 
 func TestSearchCodeSaysWhatItSearchedFor(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedSearchable)
 	text, _ := answer(t, sess, "search", map[string]any{"query": "errors.New"})
 	if !strings.Contains(text, `Searched for "errors New" as adjacent words`) {
@@ -137,6 +140,7 @@ func TestSearchCodeSaysWhatItSearchedFor(t *testing.T) {
 // TestSearchCodeWithNothingToSearchForIsGuidance: a query of punctuation alone
 // has no word in it. That is the caller's to fix and is not a malfunction.
 func TestSearchCodeWithNothingToSearchForIsGuidance(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedSearchable)
 	for _, q := range []string{"->", "::", "...", "$", "@#"} {
 		text, res := answer(t, sess, "search", map[string]any{"query": q})
@@ -152,6 +156,7 @@ func TestSearchCodeWithNothingToSearchForIsGuidance(t *testing.T) {
 // TestSearchCodeLimitIsClampedNotReset: limit=500 must not return the default
 // twenty.
 func TestSearchCodeLimitIsClampedNotReset(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, _ := reg.NewWriter(ctx, runID)
 		for i := 0; i < 60; i++ {
@@ -185,6 +190,7 @@ func TestSearchCodeLimitIsClampedNotReset(t *testing.T) {
 // TestClipSearchQuery: the cap falls on a character boundary and never
 // leaves half a word as the last term.
 func TestClipSearchQuery(t *testing.T) {
+	parallelTest(t)
 	if got, cut := clipSearchQuery("short query"); cut || got != "short query" {
 		t.Errorf("a short query was cut: %q %v", got, cut)
 	}
@@ -208,6 +214,7 @@ func TestClipSearchQuery(t *testing.T) {
 // TestSearchReturnsLines: a matching file comes with the lines that matched,
 // at most three, each with its line number.
 func TestSearchReturnsLines(t *testing.T) {
+	parallelTest(t)
 	seed := func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {
@@ -247,6 +254,7 @@ func TestSearchReturnsLines(t *testing.T) {
 // answer within the byte bound, with no more than the default number of files
 // and three lines under each.
 func TestDefaultAnswersWithinBound(t *testing.T) {
+	parallelTest(t)
 	seed := func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {
@@ -285,6 +293,7 @@ func TestDefaultAnswersWithinBound(t *testing.T) {
 // TestSearchWithinLangOffset: within narrows a search to a directory, lang to
 // a language, and offset skips the first files so a second page is reachable.
 func TestSearchWithinLangOffset(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, _ := reg.NewWriter(ctx, runID)
 		add := func(path, lang string) {

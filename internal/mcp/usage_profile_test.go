@@ -13,6 +13,7 @@ import (
 // compact and frontdoor into minimal, so `stats` named a surface of 8 tools
 // for a server exposing one.
 func TestActiveProfileReportsCompact(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	for p, want := range map[config.MCPProfile]config.MCPProfile{
 		config.MCPCompact:   config.MCPCompact,

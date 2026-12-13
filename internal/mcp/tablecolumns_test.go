@@ -50,6 +50,7 @@ func seedSchemaColumns(ctx context.Context, reg *registry.Registry, runID int64)
 // lists its columns after it, each at the confidence its source earns, and
 // says once what the migration caveat means.
 func TestTablesListsColumnsAtTheirSourcesConfidence(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedSchemaColumns)
 	res := callTool(t, sess, "tables", map[string]any{"table": "users"})
 	text := resultText(res)

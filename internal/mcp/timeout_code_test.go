@@ -13,6 +13,7 @@ import (
 // a failure to report, not "cancelled by the caller", whose hint tells the
 // agent to ignore it. A caller's own cancellation stays "cancelled".
 func TestServerDeadlineIsATimeoutNotACancellation(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	srv.toolTimeout = 50 * time.Millisecond
 
@@ -51,6 +52,7 @@ func TestServerDeadlineIsATimeoutNotACancellation(t *testing.T) {
 // answer is a timeout naming the remedy. The handler may report it through
 // failFrom, or as a bare error the SDK wraps without an error code.
 func TestToolTimeoutNotReportedAsCancelled(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	srv.toolTimeout = 50 * time.Millisecond
 	req := &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "handoff"}}

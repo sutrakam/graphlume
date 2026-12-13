@@ -7,6 +7,7 @@ import (
 
 // limit is an alias of max_files, and max_tokens wins over both.
 func TestContextSizeKnobPrecedence(t *testing.T) {
+	parallelTest(t)
 	const maxItems = 50
 	// With no size given, the item cap is the one of the default budget.
 	def := budgetForTokens(contextDefaultTokens).MaxFiles

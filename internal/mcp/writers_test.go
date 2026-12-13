@@ -41,6 +41,7 @@ func seedWriters(ctx context.Context, reg *registry.Registry, runID int64) {
 // TestWritersListsOnlyTheWriteSites: the writers action answers "who writes
 // this field" from WRITES edges and does not list plain references.
 func TestWritersListsOnlyTheWriteSites(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedWriters, withProfile(config.MCPCompact))
 	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "writers", "name": "balance"}))
 	if !strings.Contains(text, "Deposit") {
