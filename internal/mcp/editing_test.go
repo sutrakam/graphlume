@@ -109,6 +109,7 @@ func (c *countingRefresher) Refresh(context.Context) RefreshOutcome { return Ref
 func (c *countingRefresher) Invalidate()                            { c.invalidated++ }
 
 func TestEditingTools(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 
 	// 1-2. replace_symbol_body: a dry run writes nothing, a commit writes.
@@ -184,6 +185,7 @@ func TestEditingTools(t *testing.T) {
 // viewer scope on a server started with edits allowed answers a write with a
 // refusal that names the role; an editor scope writes.
 func TestScopedRoleDecidesWhetherEditsWrite(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 
 	srv, codeFile := editFixture(t, &countingRefresher{})
@@ -218,6 +220,7 @@ func TestScopedRoleDecidesWhetherEditsWrite(t *testing.T) {
 // A role cannot grant what the server withheld: an editor scope on a server
 // without --allow-edits is refused with the server's own reason.
 func TestScopedRoleCannotWidenEdits(t *testing.T) {
+	parallelTest(t)
 	srv, _ := editFixture(t, &countingRefresher{})
 	srv.deps.Config.AllowEdits = false
 	editor, err := srv.ScopedAs(config.MCPFull, nil, Permissions{AllowEdits: true, Role: "editor"})

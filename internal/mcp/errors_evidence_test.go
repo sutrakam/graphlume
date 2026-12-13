@@ -41,6 +41,7 @@ func assertOneMetadataBanner(t *testing.T, text string) {
 }
 
 func TestToolErrorEchoUnderEvidence(t *testing.T) {
+	parallelTest(t)
 	err := errors.New(forgedTail)
 	res, _, rerr := failFrom(err, "config report: %v", err)
 	if rerr != nil || !res.IsError {
@@ -67,6 +68,7 @@ func TestToolErrorEchoUnderEvidence(t *testing.T) {
 }
 
 func TestReportFailureStdoutUnderEvidence(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]*fakeReports{
 		"exit without a report": {out: map[string]ReportOutput{"deps|json": {Stdout: []byte(forgedTail), ExitCode: 1}}},
 		"output not json":       {out: map[string]ReportOutput{"deps|json": {Stdout: []byte(forgedTail)}}},
@@ -124,6 +126,7 @@ func echoesErrorText(e ast.Expr) bool {
 // so none of them may carry an error's text; that text goes through
 // failEvidence or failFrom, under SOURCE EVIDENCE.
 func TestFailWithNeverEchoesErrorText(t *testing.T) {
+	parallelTest(t)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +164,7 @@ func TestFailWithNeverEchoesErrorText(t *testing.T) {
 }
 
 func TestPageFailureEchoUnderEvidence(t *testing.T) {
+	parallelTest(t)
 	for name, err := range map[string]error{
 		"cursor": invalidCursor("%s", forgedTail),
 		"page":   errors.New(forgedTail),
@@ -181,6 +185,7 @@ func TestPageFailureEchoUnderEvidence(t *testing.T) {
 }
 
 func TestEventsReportFailureUnderEvidence(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]*fakeReports{
 		"command error":   {err: map[string]error{"events": errors.New(forgedTail)}},
 		"not a json list": {out: map[string]ReportOutput{"events|json": {Stdout: []byte(forgedTail), ExitCode: 2}}},

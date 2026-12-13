@@ -32,6 +32,7 @@ func (b *blockingRefresher) Refresh(ctx context.Context) RefreshOutcome {
 // working tree itself and maps each file on the side the index holds, so it
 // answers without the check.
 func TestHandoffDoesNotWaitForTheEditRefresh(t *testing.T) {
+	parallelTest(t)
 	r := &blockingRefresher{release: make(chan struct{})}
 	t.Cleanup(func() { close(r.release) })
 	sess := connectTo(t, newHandoffServerWith(t, r))
@@ -55,6 +56,7 @@ func TestHandoffDoesNotWaitForTheEditRefresh(t *testing.T) {
 // is behind and what catches it up, without running the check itself. An
 // index already holding every edit has nothing to say.
 func TestHandoffSaysWhenTheIndexIsBehind(t *testing.T) {
+	parallelTest(t)
 	r := &blockingRefresher{release: make(chan struct{})}
 	t.Cleanup(func() { close(r.release) })
 	srv := newHandoffServerWith(t, r)
@@ -89,6 +91,7 @@ func TestHandoffSaysWhenTheIndexIsBehind(t *testing.T) {
 // an edited file. Grounding is a hint read from the index as it stands, so
 // it answers without the check.
 func TestPromptDoesNotWaitForTheEditRefresh(t *testing.T) {
+	parallelTest(t)
 	r := &blockingRefresher{release: make(chan struct{})}
 	t.Cleanup(func() { close(r.release) })
 	sess := connectTo(t, newHandoffServerWith(t, r))

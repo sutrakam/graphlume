@@ -46,6 +46,7 @@ func historyRepo(t *testing.T) string {
 }
 
 func TestSymbolHistory(t *testing.T) {
+	parallelTest(t)
 	root := historyRepo(t)
 	got, err := symbolHistory(context.Background(), root, "a.go", 3, 5, 10)
 	if err != nil {

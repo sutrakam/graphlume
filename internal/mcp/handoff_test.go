@@ -25,6 +25,7 @@ const (
 )
 
 func TestHandoffParseUnifiedDiff(t *testing.T) {
+	parallelTest(t)
 	diff := `diff --git a/pkg/auth/login.go b/pkg/auth/login.go
 index 111..222 100644
 --- a/pkg/auth/login.go
@@ -71,6 +72,7 @@ new file mode 100644
 // an added "++ text" as "+++ text". Inside a hunk those are content, not file
 // headers, and must not overwrite the file's paths.
 func TestHandoffParseUnifiedDiffIgnoresHeaderLikeBodyLines(t *testing.T) {
+	parallelTest(t)
 	diff := `diff --git a/m.lua b/m.lua
 index 111..222 100644
 --- a/m.lua
@@ -199,6 +201,7 @@ const editMiddle = `diff --git a/svc/flow.go b/svc/flow.go
 // at is gone, so the diff falls back to HEAD, whose line numbers are not the
 // index's. Nothing may be mapped onto indexed definitions.
 func TestHandoffStaleFallbackDoesNotMapLines(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	var against string
 	c, text := runHandoff(t, srv, handoffArgs{}, fakeGit(map[string]string{"HEAD": headSHA}, editMiddle, &against))
@@ -240,6 +243,7 @@ func TestHandoffStaleFallbackDoesNotMapLines(t *testing.T) {
 // a function removed from a file are reported as deleted, first, with the
 // callers that now call nothing.
 func TestHandoffDeletedFunctionReportsCallers(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	refs := map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}
 
@@ -299,6 +303,7 @@ rename to svc/flow2.go
 // numbers are not the base's, so nothing may be mapped, and a failed check is
 // not taken as a match.
 func TestHandoffIndexOfOtherContentIsNotAligned(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	refs := map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}
 
@@ -327,6 +332,7 @@ func TestHandoffIndexOfOtherContentIsNotAligned(t *testing.T) {
 }
 
 func TestHandoffContentHashCandidates(t *testing.T) {
+	parallelTest(t)
 	lf := []byte("a\nb\n")
 	got := contentHashCandidates(lf)
 	if len(got) != 2 || got[0] != fs.HashBytes(lf) || got[1] != fs.HashBytes([]byte("a\r\nb\r\n")) {
@@ -348,6 +354,7 @@ func hasCaller(c *HandoffCapsule, name, of string) bool {
 
 // A failed git step is a caveat, and untracked files are listed.
 func TestHandoffSurfacesGitFailures(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	g := fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, "", nil)
 	g.diff = func(context.Context, string, string) ([]byte, error) { return nil, errors.New("boom") }
@@ -371,6 +378,7 @@ func TestHandoffSurfacesGitFailures(t *testing.T) {
 }
 
 func TestHandoffRefusesBadArguments(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	for _, args := range []handoffArgs{{Base: "--output=/tmp/x"}, {Budget: 5}, {Budget: 1 << 20}} {
 		res, _, _ := srv.buildHandoffWith(context.Background(), nil, args, realHandoffGit)
@@ -385,6 +393,7 @@ func TestHandoffRefusesBadArguments(t *testing.T) {
 // a git_unavailable caveat on an answer that exits 0. With git itself failing
 // it stays a caveat.
 func TestHandoffRefusesAnUnresolvableBase(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	res, _, err := srv.buildHandoffWith(context.Background(), nil, handoffArgs{Base: "no-such-branch"},
 		fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, "", nil))
@@ -412,6 +421,7 @@ func TestHandoffRefusesAnUnresolvableBase(t *testing.T) {
 // untracked changes were invisible and not reflected, contradicting the
 // changed files listed above it.
 func TestHandoffProvenanceDoesNotDenyTheWorkingTree(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	_, resp, err := srv.buildHandoffWith(context.Background(), nil, handoffArgs{},
 		fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, editMiddle, nil))
@@ -430,6 +440,7 @@ func TestHandoffProvenanceDoesNotDenyTheWorkingTree(t *testing.T) {
 }
 
 func TestShortSHAShortensOnlyCommitIDs(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]string{
 		builtSHA:         "11111111",
 		"no-such-branch": "no-such-branch",
@@ -445,6 +456,7 @@ func TestShortSHAShortensOnlyCommitIDs(t *testing.T) {
 // The text never exceeds the budget when the never-dropped part fits, every
 // cut is counted, and a budget too small for that part says so.
 func TestHandoffBudgetCountsEveryByte(t *testing.T) {
+	parallelTest(t)
 	c := HandoffCapsule{
 		BaseRef: builtSHA, LineMapping: mappingAligned, Goal: "refactor auth",
 		Caveats:         []string{"The index was built at 1111111; HEAD is 2222222."},
@@ -481,6 +493,7 @@ func TestHandoffBudgetCountsEveryByte(t *testing.T) {
 
 // Over MCP, the structured result carries the whole capsule.
 func TestHandoffJSONCarriesTheCapsule(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	res := callTool(t, fs.sess, "handoff", map[string]any{"budget": 400})
 	if res.IsError {
@@ -504,6 +517,7 @@ func TestHandoffJSONCarriesTheCapsule(t *testing.T) {
 // under the git budget and failed one call in five with "context deadline
 // exceeded".
 func TestHandoffGitBudgetDoesNotBoundIndexReads(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	srv.handoffGitBudget = 20 * time.Millisecond
 
@@ -525,6 +539,7 @@ func TestHandoffGitBudgetDoesNotBoundIndexReads(t *testing.T) {
 // (the session-start capsule) gives handoff that bound for its git reads, so
 // a slow git is not cut off at the server's own handoffGitBudget while the call still has time.
 func TestHandoffGitBudgetFromDeps(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	srv.handoffGitBudget = 20 * time.Millisecond
 	srv.deps.HandoffGitBudget = time.Minute
@@ -550,6 +565,7 @@ func TestHandoffGitBudgetFromDeps(t *testing.T) {
 // The first is mapped; only the second is left unmapped, by name. The whole
 // capsule used to go line_mapping_unaligned and name nothing.
 func TestHandoffMapsEachFileOnTheSideTheIndexHolds(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	twoFiles := editMiddle + `diff --git a/svc/store.go b/svc/store.go
 --- a/svc/store.go
@@ -587,6 +603,7 @@ func TestHandoffMapsEachFileOnTheSideTheIndexHolds(t *testing.T) {
 // working tree's side of a linked path is not the target's content. Hashing
 // through the link would claim the index holds a file it never read.
 func TestHandoffDiskHashesNeverReadThroughASymlink(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "real.go"), []byte("package p\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -607,6 +624,7 @@ func TestHandoffDiskHashesNeverReadThroughASymlink(t *testing.T) {
 // TestHandoffFromPRBrief: from_pr turns the capsule into a task brief in the
 // target client's format, with the findings and the graph context in it.
 func TestHandoffFromPRBrief(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	refs := map[string]string{"HEAD": builtSHA, builtSHA: builtSHA, "refs/pull/42/head": "2222222222222222222222222222222222222222"}
 

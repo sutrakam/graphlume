@@ -13,6 +13,7 @@ import (
 // oneDefinitionAmbiguousCalls is click's convert_type: one definition and
 // references that were not bound to it.
 func TestAmbiguousIsExplainedByTheNumberOfDefinitions(t *testing.T) {
+	parallelTest(t)
 	one := serverFor(t, unboundName)
 	text := mustAnswer(t, one, "impact", map[string]any{"symbol": "decode"})
 	if strings.Contains(text, "several definitions share the name") {
@@ -46,6 +47,7 @@ func recursiveWithTwoCallSites(b *indexBuilder) {
 }
 
 func TestTheCrossReferenceToFindCallersQuotesNoWrongNumber(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, recursiveWithTwoCallSites)
 	impact := mustAnswer(t, fs, "impact", map[string]any{"symbol": "build_query"})
 	callers := mustAnswer(t, fs, "callers", map[string]any{"name": "build_query"})
@@ -81,6 +83,7 @@ func deepChainWithUnboundCallers(b *indexBuilder) {
 }
 
 func TestAnUnknownRiskStillSaysItWasCutAtADepthLimit(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, deepChainWithUnboundCallers)
 	text := mustAnswer(t, fs, "impact", map[string]any{"symbol": "f0"})
 	first := firstLine(text)
@@ -98,6 +101,7 @@ func TestAnUnknownRiskStillSaysItWasCutAtADepthLimit(t *testing.T) {
 // TestCallersCarriesCallersAndCallSitesApart: audit W-11. The Callers tab
 // showed 27 (call sites) under a line saying 10 callers.
 func TestCallersCarriesCallersAndCallSitesApart(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, recursiveWithTwoCallSites)
 	_, res := answer(t, fs.sess, "callers", map[string]any{"name": "build_query"})
 	r := wireResponse(t, res)

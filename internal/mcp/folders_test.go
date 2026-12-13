@@ -105,6 +105,7 @@ func folderByPath(rep folderReport, p string) *folderRow {
 }
 
 func TestStructureRollsFilesUpToFolders(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFolders)
 	rep, text, isErr := structureCall(t, fs, map[string]any{"owners": false})
 	if isErr {
@@ -158,6 +159,7 @@ func TestStructureRollsFilesUpToFolders(t *testing.T) {
 }
 
 func TestStructureMarksModulesAndTestedShare(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFolders)
 	rep, _, _ := structureCall(t, fs, map[string]any{"path": "svc", "depth": 2, "owners": false})
 	api := folderByPath(rep, "svc/api")
@@ -189,6 +191,7 @@ func TestStructureMarksModulesAndTestedShare(t *testing.T) {
 }
 
 func TestStructureHonoursTheConfidenceFloor(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFolders)
 	rep, text, _ := structureCall(t, fs, map[string]any{"min_confidence": "exact", "owners": false})
 	for _, e := range rep.Edges {
@@ -206,6 +209,7 @@ func TestStructureHonoursTheConfidenceFloor(t *testing.T) {
 }
 
 func TestStructureWithoutSubfoldersCountsDirectFilesOnly(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFolders)
 	rep, _, _ := structureCall(t, fs, map[string]any{"path": "svc", "depth": 2, "include_subfolders": false, "owners": false})
 	api := folderByPath(rep, "svc/api")
@@ -223,6 +227,7 @@ func TestStructureWithoutSubfoldersCountsDirectFilesOnly(t *testing.T) {
 }
 
 func TestStructurePagesAndSaysSo(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFolders)
 	first, text, _ := structureCall(t, fs, map[string]any{"limit": 1, "owners": false})
 	if len(first.Folders) != 1 || !first.Truncated || first.NextOffset == nil || first.Total != 3 {
@@ -241,6 +246,7 @@ func TestStructurePagesAndSaysSo(t *testing.T) {
 }
 
 func TestStructureRejectsBadArguments(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFolders)
 	for name, args := range map[string]map[string]any{
 		"negative depth":  {"depth": -1},
@@ -260,6 +266,7 @@ func TestStructureRejectsBadArguments(t *testing.T) {
 }
 
 func TestStructureRiskOrdersBusyUntestedFoldersFirst(t *testing.T) {
+	parallelTest(t)
 	maxIn := int64(100)
 	zero, full := 0, 100
 	busyUntested := folderRisk(folderRow{Symbols: 10, CallsIn: 100, TestedPct: &zero}, maxIn)
@@ -273,6 +280,7 @@ func TestStructureRiskOrdersBusyUntestedFoldersFirst(t *testing.T) {
 }
 
 func TestCleanFolderNormalisesPaths(t *testing.T) {
+	parallelTest(t)
 	for in, want := range map[string]string{"": "", ".": "", "./": "", "/": "", "svc/": "svc", "./svc/api/": "svc/api", `svc\api`: "svc/api"} {
 		if got, ok := cleanFolder(in); !ok || got != want {
 			t.Errorf("cleanFolder(%q) = %q, %v; want %q", in, got, ok, want)
@@ -286,6 +294,7 @@ func TestCleanFolderNormalisesPaths(t *testing.T) {
 // TestStructureStructuredCapped: structure trims its folder and edge lists to
 // the structured cap and says it did.
 func TestStructureStructuredCapped(t *testing.T) {
+	parallelTest(t)
 	full, _, _ := structureCall(t, newFullServer(t, seedFolders), map[string]any{"owners": false})
 	raw, _ := json.Marshal(full)
 	capped, text, isErr := structureCall(t, newFullServer(t, seedFolders, withStructuredCap(len(raw)-1)), map[string]any{"owners": false})
@@ -304,6 +313,7 @@ func TestStructureStructuredCapped(t *testing.T) {
 // paged tool, takes it back as cursor, and still reports the deprecated
 // next_offset beside it.
 func TestPagingFieldConsistent(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFolders)
 	first, text, isErr := structureCall(t, fs, map[string]any{"owners": false, "limit": 1})
 	if isErr {

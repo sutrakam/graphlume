@@ -17,6 +17,7 @@ func lowCoverageJavaTargetBoundWithValueUse(b *indexBuilder) {
 }
 
 func TestALanguageWideRateDoesNotMakeAFullyAccountedSymbolUnreliable(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, lowCoverageJavaTargetBound)
 	calls := callsForEveryTool("update", "svc/Service.java")
 
@@ -47,6 +48,7 @@ func TestALanguageWideRateDoesNotMakeAFullyAccountedSymbolUnreliable(t *testing.
 }
 
 func TestTheLanguageWideRateStandsWhenTheSymbolsOwnAccountingIsNotComplete(t *testing.T) {
+	parallelTest(t)
 	// A reference spelled like the symbol that was bound to nothing.
 	fs := serverFor(t, lowCoverageJava)
 	for _, tool := range []string{"callers", "impact", "tests", "plan"} {

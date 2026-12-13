@@ -29,6 +29,7 @@ const hostInlineResultCharCap = 25000
 // inline cap itself moved. Update hostInlineResultCharCap with that evidence
 // first, then the limit — never the other way round.
 func TestDefaultLimitsFitHostInlineToolResultCap(t *testing.T) {
+	parallelTest(t)
 	got := DefaultLimits().MaxTotalBytes
 
 	if got >= hostInlineResultCharCap {
@@ -53,6 +54,7 @@ func TestDefaultLimitsFitHostInlineToolResultCap(t *testing.T) {
 // what actually bounds the response. The arrangement is only safe because Bound
 // applies the total after each item, so this test holds it to that.
 func TestBoundEnforcesTotalBytesAgainstOversubscribedItemBudget(t *testing.T) {
+	parallelTest(t)
 	l := DefaultLimits()
 
 	if l.MaxItems*l.MaxExcerptBytes <= l.MaxTotalBytes {
@@ -97,6 +99,7 @@ func TestBoundEnforcesTotalBytesAgainstOversubscribedItemBudget(t *testing.T) {
 // small items (overhead dominates), few large ones (excerpts dominate), and
 // metadata far beyond any plausible real value (the unbounded axis).
 func TestRenderedLengthNeverExceedsTheCap(t *testing.T) {
+	parallelTest(t)
 	l := DefaultLimits()
 
 	cases := []struct {
@@ -159,6 +162,7 @@ func TestRenderedLengthNeverExceedsTheCap(t *testing.T) {
 // so eager that it starves an ordinary answer. A response that fits should keep
 // every item and say nothing about truncation.
 func TestBoundKeepsWhatItCanFit(t *testing.T) {
+	parallelTest(t)
 	l := DefaultLimits()
 
 	r := &Response{Summary: "small", IndexRevision: 1, IndexStatus: "fresh"}
@@ -183,6 +187,7 @@ func TestBoundKeepsWhatItCanFit(t *testing.T) {
 // TestItemMetadataIsClipped pins the field bounds that make the total a
 // guarantee rather than an estimate.
 func TestItemMetadataIsClipped(t *testing.T) {
+	parallelTest(t)
 	l := DefaultLimits()
 
 	r := &Response{Summary: "clip", Items: []Item{{
@@ -223,6 +228,7 @@ func TestItemMetadataIsClipped(t *testing.T) {
 // a 2-byte original — currently FAILS, proving clip returns the longer
 // string.
 func TestClipNeverReturnsSomethingLongerThanTheOriginal(t *testing.T) {
+	parallelTest(t)
 	full := "ab"
 	got := clip(full, 1)
 
@@ -242,6 +248,7 @@ func TestClipNeverReturnsSomethingLongerThanTheOriginal(t *testing.T) {
 // that merely exceed MaxExcerptLines — currently FAILS, proving boundExcerpt
 // returns the longer string.
 func TestBoundExcerptLineTruncationNeverReturnsSomethingLongerThanTheOriginal(t *testing.T) {
+	parallelTest(t)
 	full := "a\nb"
 	l := Limits{MaxExcerptLines: 1}
 
@@ -263,6 +270,7 @@ func TestBoundExcerptLineTruncationNeverReturnsSomethingLongerThanTheOriginal(t 
 // trimmed off a short excerpt — currently FAILS, proving boundExcerpt returns
 // the longer string.
 func TestBoundExcerptByteTruncationNeverReturnsSomethingLongerThanTheOriginal(t *testing.T) {
+	parallelTest(t)
 	full := "abcdef"
 	l := Limits{MaxExcerptBytes: 5}
 
@@ -281,6 +289,7 @@ func TestBoundExcerptByteTruncationNeverReturnsSomethingLongerThanTheOriginal(t 
 // A confidence and source every row shares is said once, above the rows, once
 // there are enough of them; a mixed answer tags each row.
 func TestASharedTagIsSaidOnceAndAMixedAnswerTagsEveryRow(t *testing.T) {
+	parallelTest(t)
 	row := func(conf, src string) Item {
 		return Item{Kind: "calls", Name: "f", Path: "a.go", Line: 1, Confidence: conf, Source: src}
 	}
@@ -309,6 +318,7 @@ func TestASharedTagIsSaidOnceAndAMixedAnswerTagsEveryRow(t *testing.T) {
 // outgrew the 24 KB answer, every row was dropped, and the agent was told
 // "showing rows 0 of 535 test(s) (offset 0). Pass a smaller offset".
 func TestALongNoteNeverCostsAPagedAnswerEveryRow(t *testing.T) {
+	parallelTest(t)
 	items := make([]Item, 100)
 	for i := range items {
 		items[i] = Item{Kind: "test", Name: fmt.Sprintf("TestCase%03d", i), Path: "store/store_test.go",
@@ -330,6 +340,7 @@ func TestALongNoteNeverCostsAPagedAnswerEveryRow(t *testing.T) {
 }
 
 func TestAnEmptyFirstPageIsNotToldToPassASmallerOffset(t *testing.T) {
+	parallelTest(t)
 	got := pageSentence(&Page{Offset: 0, Total: 535, noun: "test(s)", max: 200})
 	if strings.Contains(got, "smaller offset") || !strings.Contains(got, "Pass a smaller limit") {
 		t.Errorf("offset 0 of 535: %q", got)

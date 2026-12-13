@@ -62,6 +62,7 @@ func structuredItems(t *testing.T, raw any) []Item {
 }
 
 func TestSearchExpandFindsAgentExpansionLeads(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seedExpansion(seeded))
 	text, res := answer(t, fs.sess, "search", map[string]any{
@@ -117,6 +118,7 @@ func TestSearchExpandFindsAgentExpansionLeads(t *testing.T) {
 }
 
 func TestSearchExpandFusesInHybridDeterministically(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seedExpansion(seeded),
 		withSemantic(namedSemantic{seeded: seeded, names: []string{"RenderBanner", "CapturePayment"}}))
@@ -146,6 +148,7 @@ func TestSearchExpandFusesInHybridDeterministically(t *testing.T) {
 }
 
 func TestContextAndPromptTakeExpand(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seedExpansion(seeded))
 	task := "where do we charge the customer"
@@ -181,6 +184,7 @@ func TestContextAndPromptTakeExpand(t *testing.T) {
 }
 
 func TestPromptGroundingTakesExpand(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	// No repository root: grounding offers only files it finds on disk
 	// under one, and this index's files are rows, not files.
@@ -218,6 +222,7 @@ func TestPromptGroundingTakesExpand(t *testing.T) {
 // TestFrontDoorPassesExpand: on the compact profile expand is an argument of
 // the one tool, not a new tool.
 func TestFrontDoorPassesExpand(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seedExpansion(seeded), withProfile(config.MCPCompact))
 	if tools := fs.srv.Tools(); len(tools) != 1 {

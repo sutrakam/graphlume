@@ -45,6 +45,7 @@ func FuzzParseUnifiedDiff(f *testing.F) {
 // caller and test out of an 800-token capsule (budget_too_small) while the
 // goal itself is emitted whole, 25x over the budget. See the edge findings.
 func TestEdgeHandoffLongGoalDoesNotEvictTheCapsule(t *testing.T) {
+	parallelTest(t)
 	c := HandoffCapsule{
 		BaseRef: builtSHA, LineMapping: mappingAligned, Goal: strings.Repeat("g", 100000),
 		TruncatedCounts: map[string]int{},
@@ -62,6 +63,7 @@ func TestEdgeHandoffLongGoalDoesNotEvictTheCapsule(t *testing.T) {
 // When git cannot run, nothing was diffed: the changed files and the changes
 // outside definitions are unknown, so they read "unresolved", never "none".
 func TestHandoffWithoutGitSaysChangedFilesAreUnresolved(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	g := fakeGit(map[string]string{}, "", nil)
 	c, text := runHandoff(t, srv, handoffArgs{}, g)
