@@ -9,11 +9,11 @@
 
 # GraphLume
 
-**Exact when a compiler proved it. Honest when it didn't.**
+**GraphLume is a local code knowledge graph and MCP server for AI coding agents.** GraphLume answers who calls this, what breaks and which tests cover it, with `file:line` evidence and a confidence level on every edge.
 
-Compiler-proven code intelligence for AI coding agents: the change-safety layer<br>
-that answers who calls this, what breaks and which tests cover it,<br>
-with `file:line` evidence and a confidence level on every edge.
+*Exact when a compiler proved it. Honest when it didn't.*
+
+Compiler-proven code intelligence for AI coding agents: the change-safety layer for your agent's edits.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/sutrakam/graphlume/ci.yml?label=CI&style=flat-square&color=111315)](https://github.com/sutrakam/graphlume/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0a7468)](https://github.com/sutrakam/graphlume/releases/latest)
@@ -21,7 +21,7 @@ with `file:line` evidence and a confidence level on every edge.
 [![Signed releases](https://img.shields.io/badge/releases-signed_(Sigstore)-111315?style=flat-square)](docs/operations/verifying-a-release.md)
 [![High-confidence edges](https://img.shields.io/badge/high--confidence_edges-405_of_420_correct-111315?style=flat-square)](BENCHMARKS.md#accuracy)
 
-[Docs](docs/USER_GUIDE.md) · [Quickstart](#quickstart) · [Benchmarks](BENCHMARKS.md) · [Agents](#supported-agents) · [Languages](#languages) · [Discussions](https://github.com/sutrakam/graphlume/discussions)
+[Docs](docs/USER_GUIDE.md) · [Quickstart](#quickstart) · [Benchmarks](BENCHMARKS.md) · [Agents](#coding-agents-graphlume-supports) · [Languages](#languages-graphlume-supports) · [Discussions](https://github.com/sutrakam/graphlume/discussions)
 
 <sub>Local · no network requests while indexing or answering · one Go binary · Apache-2.0 · by <a href="https://github.com/sutrakam">Sutrakam</a></sub>
 
@@ -36,7 +36,13 @@ curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh 
 cd your-project && graphlume init --all
 ```
 
-`init --all` asks before it downloads anything (compiler indexers, the optional semantic search model), then builds the index in `.graphlume/`, registers the MCP server with the coding agents it finds, adds a short guidance block to the instruction files you already have (`CLAUDE.md`, `.cursorrules`, ...), installs Git hooks that keep the index fresh, and, when Claude Code is detected and has no status line, installs GraphLume's. It writes `AGENTS.md` only with `--agents-md`. To do less, run the single steps instead (`--index`, `--agents`, `--rules`, `--hooks`) or skip parts of `--all` with `--no-hooks`, `--no-statusline` and `--no-semantic`; `--dry-run` prints every file it would write.
+`graphlume init --all` runs five steps for the project it is in:
+
+- **Asks first.** GraphLume asks before it downloads anything (compiler indexers, the optional semantic search model).
+- **Builds the index** in `.graphlume/`.
+- **Registers the MCP server** with the coding agents it finds, and adds a short guidance block to the instruction files you already have (`CLAUDE.md`, `.cursorrules`, ...). GraphLume writes `AGENTS.md` only with `--agents-md`.
+- **Installs Git hooks** that keep the index fresh and, when Claude Code is detected and has no status line, installs GraphLume's.
+- **Does less on request.** Run the single steps instead (`--index`, `--agents`, `--rules`, `--hooks`), skip parts of `--all` with `--no-hooks`, `--no-statusline` and `--no-semantic`, or print every file it would write with `--dry-run`.
 
 Then check the wiring with `graphlume agent --check`, and ask your agent:
 
@@ -142,7 +148,7 @@ note: This is a LOWER BOUND. Static analysis cannot see reflection, dynamic disp
 
 Methods, raw results and what is weak: [BENCHMARKS.md](BENCHMARKS.md) and [docs/accuracy.md](docs/accuracy.md).
 
-## What your agent asks
+## What GraphLume answers for coding agents
 
 | Your agent asks | GraphLume answers with |
 |---|---|
@@ -169,7 +175,7 @@ Methods, raw results and what is weak: [BENCHMARKS.md](BENCHMARKS.md) and [docs/
   only edits are `rename` and Go `move`, limited to sites it can defend. Use
   your IDE's language server for anything else.
 
-## How it works
+## How GraphLume indexes and resolves code
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.png">
@@ -180,7 +186,7 @@ Methods, raw results and what is weak: [BENCHMARKS.md](BENCHMARKS.md) and [docs/
 2. **Resolve.** References are bound to their definitions and graded `exact`, `high`, `medium` or `low`. Ambiguous names are refused, not guessed.
 3. **Answer.** Agents query the graph over MCP. Every answer is bounded and paged, names its evidence, and states what it could not see.
 
-## Supported agents
+## Coding agents GraphLume supports
 
 `graphlume init --all` (or `graphlume install`) registers itself with 30 agents and editors, and prints the steps for 16 more. `graphlume install --list` shows which are detected on your machine.
 
@@ -213,7 +219,7 @@ Manual configuration for any `mcp.json` client:
 Per-agent details: [coding agents](docs/guides/coding-agents.md).
 </details>
 
-## Languages
+## Languages GraphLume supports
 
 206 languages in four tiers, so you know what you get for each (`graphlume languages` prints them):
 
@@ -239,7 +245,7 @@ Where a compiler indexer runs, edges reach `exact`:
 
 PHP, Swift and Dart have no compiler indexer and stay heuristic. `graphlume indexers install` adds the pinned, checksum-verified indexers.
 
-## Capabilities
+## GraphLume capabilities by task
 
 | Pillar | What it answers | Key commands |
 |---|---|---|
@@ -306,24 +312,20 @@ jobs:
 
 All inputs and outputs are in [`action.yml`](action.yml). Recipes for [GitLab CI](docs/guides/ci/gitlab.md), [Jenkins](docs/guides/ci/jenkins.md) and [Azure Pipelines](docs/guides/ci/azure.md).
 
-## How it compares
+## How GraphLume compares with other approaches
 
 Grep finds text. A language server answers in one editor and one repository. Name-matching code graphs link by name. GraphLume marks which links a compiler proved, grades the rest, and refuses names it cannot resolve.
 
-<details>
-<summary><b>By class of tool</b>, including where each one wins</summary>
-
-| | grep / ripgrep | Language servers | Vector search | Name-matching code graphs | **GraphLume** |
-|---|:---:|:---:|:---:|:---:|:---:|
-| Callers through interfaces and methods | ✗ | ✓ in one editor | ✗ | By name only | ✓ compiler-resolved where an indexer runs |
-| Says how sure it is, per answer | ✗ | ✗ | ✗ | ✗ | ✓ four levels |
-| Refuses ambiguous matches instead of guessing | n/a | n/a (resolved by the compiler) | ✗ | ✗ | ✓ |
-| Blast radius with the tests that cover it | ✗ | ✗ | ✗ | Partial | ✓ |
-| Routes, database tables and events in the graph | ✗ | ✗ | ✗ | Partial | ✓ |
-| Across repositories | ✗ | ✗ | ✗ | ✗ | ✓ |
-| **Where it wins** | A one-off string search; nothing to index | Zero setup in one editor | Finding code by meaning when no name says so | Fast to build across many languages | A change's reach, graded and with evidence |
-
-</details>
+| | grep / ripgrep | Language servers | Vector search | Name-matching code graphs | Whole-file context | Hosted code graphs | **GraphLume** |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Callers through interfaces and methods | ✗ | ✓ in one editor | ✗ | By name only | ✗ | Varies | ✓ compiler-resolved where an indexer runs |
+| Says how sure it is, per answer | ✗ | ✗ | ✗ | ✗ | ✗ | Varies | ✓ four levels |
+| Refuses ambiguous matches instead of guessing | n/a | n/a (resolved by the compiler) | ✗ | ✗ | n/a | Varies | ✓ |
+| Blast radius with the tests that cover it | ✗ | ✗ | ✗ | Partial | ✗ | Varies | ✓ |
+| Routes, database tables and events in the graph | ✗ | ✗ | ✗ | Partial | ✗ | Varies | ✓ |
+| Across repositories | ✗ | ✗ | ✗ | ✗ | ✗ | Varies | ✓ |
+| Runs with no network requests | ✓ | ✓ | Varies | Varies | ✓ | ✗ | ✓ |
+| **Where it wins** | A one-off string search; nothing to index | Zero setup in one editor | Finding code by meaning when no name says so | Fast to build across many languages | No setup; fine for one small file | A shared index with no local install | A change's reach, graded and with evidence |
 
 Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VECTOR_RAG.md).
 
@@ -338,7 +340,7 @@ Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VEC
 
 Report a vulnerability privately as described in [SECURITY.md](.github/SECURITY.md). Details: [security model](docs/security.md).
 
-## Docs your agent can read
+## GraphLume docs and llms.txt for agents
 
 - [`llms.txt`](llms.txt): what GraphLume is and where each document lives, for an agent to read first.
 - [`llms-install.md`](llms-install.md): step-by-step setup an agent can follow.
@@ -346,22 +348,37 @@ Report a vulnerability privately as described in [SECURITY.md](.github/SECURITY.
 
 ## FAQ
 
-**When is it not worth it?**
+**When is GraphLume not worth it?**
 On a small single-language project, for one-file edits, or when a string search answers the question. See [when not to use GraphLume](#when-not-to-use-graphlume).
 
 **What does `exact` mean?**
 A compiler proved the edge: the Go type checker built into GraphLume, or a language's SCIP indexer. Nothing else may claim it. Everything else is graded `high`, `medium` or `low`. See [confidence levels](docs/confidence.md).
 
 **Does GraphLume send my code anywhere?**
-No. It runs on your machine, stores its index in `.graphlume/` inside the project, and makes no network requests while indexing or answering.
+No. GraphLume runs on your machine, stores its index in `.graphlume/` inside the project, and makes no network requests while indexing or answering.
 
-**Which AI coding agents does it work with?**
-Any agent that supports MCP. It registers itself with 30 agents and editors, including Claude Code, Codex CLI, Cursor, VS Code with Copilot, Windsurf, Antigravity, Gemini CLI and Zed, and prints the steps for 16 more. Agents without MCP can call the CLI with `--json` or the REST API.
+**Which AI coding agents does GraphLume work with?**
+Any agent that supports MCP. GraphLume registers itself with 30 agents and editors, including Claude Code, Codex CLI, Cursor, VS Code with Copilot, Windsurf, Antigravity, Gemini CLI and Zed, and prints the steps for 16 more. Agents without MCP can call the CLI with `--json` or the REST API.
 
-**How is it different from vector search or RAG over code?**
-Embeddings return text that looks similar. GraphLume returns relationships that exist, resolved by syntax and, where available, a compiler, with a confidence level on each one.
+**How is GraphLume different from vector search or RAG over code?**
+Vector search returns text that looks similar. GraphLume returns relationships that exist, resolved by syntax and, where available, a compiler, with a confidence level on each one.
 
-**Is it free?**
+**Is GraphLume a knowledge graph?**
+Yes. GraphLume stores definitions, calls, routes, database tables and events in one local graph, with a confidence level on every edge.
+
+**How do I install GraphLume?**
+Run the install script from the [Quickstart](#quickstart), then `graphlume init --all` in your project. Homebrew, npm, pipx, Go, Docker and Nix also work.
+
+**Which languages does GraphLume support?**
+206 languages in four tiers: 13 typed, 37 resolved, 66 parsed and 90 text only. Compiler-proven `exact` edges cover Go, TypeScript, JavaScript, Python, Java, Scala, Kotlin, C, C++, C#, Rust and Ruby. See [languages](#languages-graphlume-supports).
+
+**How does GraphLume connect to my agent over MCP?**
+`graphlume init --all` registers GraphLume's MCP server with your agents. The default profile exposes 8 tools; the `compact` profile exposes one front-door tool of about 1,330 tokens. See [MCP tools](docs/reference/mcp-tools.md).
+
+**Does GraphLume reduce the context my agent reads?**
+GraphLume returns bounded, paged answers and budgeted context packs instead of whole files. GraphLume publishes no savings figure until a paired, billed benchmark exists.
+
+**Is GraphLume free?**
 Yes. GraphLume is open source under the Apache License 2.0.
 
 More questions: [docs/FAQ.md](docs/FAQ.md).

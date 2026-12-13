@@ -10,6 +10,13 @@ so and names the corpus.
 
 ---
 
+## Is GraphLume a code knowledge graph?
+
+Yes. GraphLume is a local code knowledge graph and MCP server for AI coding
+agents: it stores definitions, calls, routes, database tables and events in one
+graph under `.graphlume/`, and puts a confidence level on every edge. See
+[What does `exact` mean?](#what-does-exact-mean).
+
 ## When is it not worth it?
 
 On a small single-language project, for a one-file edit, or when a string
@@ -142,7 +149,7 @@ are looking at rather than rendering all three identically.
 
 ## Why doesn't it use an LLM?
 
-Because every part of this tool that a model could plausibly do is a part whose
+Because every part of GraphLume that a model could plausibly do is a part whose
 value depends on it being reproducible.
 
 The argument is made in four package docs, and it is the same argument each
@@ -477,10 +484,10 @@ was stopped early) and `partial_parses` (files with `parse_status = 'partial'`).
 ## What does it deliberately not do?
 
 Enough that it has its own page: [NON-GOALS.md](NON-GOALS.md). The short list —
-it is not a code-search engine competing on retrieval, it does not use a model
-as a resolver, it does not persist runtime spans alongside a static index, it
-does not ship vulnerability data, it does not infer your architecture, and it
-does not widen its MCP tool surface.
+GraphLume is not a code-search engine competing on retrieval, does not use a model
+as a resolver, does not persist runtime spans alongside a static index, does
+not ship vulnerability data, does not infer your architecture, and does
+not widen its MCP tool surface.
 
 ## Where do I go next?
 

@@ -1,4 +1,4 @@
-# Why Vector RAG Fails for Code: The Case for Deterministic Graph Intelligence
+# Why a Code Graph Beats Vector Search for Coding Agents
 
 *An engineering perspective on why vector embeddings and semantic search break down on real codebases, and why deterministic AST graphs with calibrated confidence tiers are the only reliable foundation for AI coding agents.*
 

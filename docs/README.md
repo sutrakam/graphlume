@@ -38,7 +38,7 @@ key. This page lists every page once, in five groups.
 | Page | What it covers |
 |---|---|
 | [CLI reference](CLI.md) | Every command and flag, with exit codes |
-| [CLI reference, copy](reference/cli.md) | The same page with links relative to `reference/`, rebuilt by `scripts/sync-cli-reference.sh` |
+| [CLI reference, copy](reference/cli.md) | A generated copy of the canonical [CLI reference](CLI.md), with links relative to `reference/`, rebuilt by `scripts/sync-cli-reference.sh` |
 | [MCP tools](reference/mcp-tools.md) | The agent tools: arguments, profiles and how to read an answer |
 | [Query language](reference/query-language.md) | The index tables and the read-only SQL over them |
 | [Naming conventions](reference/naming-conventions.md) | How tools, commands, flags and routes are named |

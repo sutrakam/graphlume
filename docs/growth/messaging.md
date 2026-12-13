@@ -39,6 +39,7 @@ Copy these exactly. The limit column is the tightest place each one goes.
 | `one-line` | 100 characters: MCP Registry `description`, aqua | Compiler-proven code intelligence for AI coding agents, served locally over MCP. |
 | `short` | About 170 characters: npm, PyPI summary, `.mcpb` description, Scoop, winget short description, AUR, nfpm, Docker MCP catalog, GitHub description fallback | Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary. |
 | `long` | 350 characters: GitHub description, winget description, `.mcpb` long description (first paragraph), directory forms | Compiler-proven code intelligence for AI coding agents. A local MCP server and CLI: callers, blast radius, tests, routes and tables, each with file:line evidence and a confidence level. Exact edges from SCIP and the Go type checker; graded tree-sitter edges elsewhere. One Go binary, no network requests while indexing or answering. |
+| `definition` | README hero definition line, llms.txt first paragraph; not a manifest string | GraphLume is a local code knowledge graph and MCP server for AI coding agents. GraphLume answers who calls this, what breaks and which tests cover it, with `file:line` evidence and a confidence level on every edge. |
 | `action` | 125 characters: GitHub Action `description` | Blast radius for pull requests from a local code graph: callers by confidence, tests to run, policy checks and SARIF. |
 | `claude-plugin` | Claude Code plugin and marketplace entry | Compiler-proven code intelligence in Claude Code: the GraphLume MCP server, five skills (explore, impact, refactor, debug, pr-review) and a read-only explorer subagent. |
 | `vscode` | VS Code extension: it describes the extension, not the product | Callers, impact, tests and implementations for the symbol under the cursor, read from the local GraphLume index. Every row carries its confidence tier. |
@@ -93,7 +94,7 @@ Telemetry is off unless explicitly turned on
 
 ## How it compares
 
-Use classes, never product names.
+Use classes, never product names. The classes: grep and ripgrep, language servers, vector search over code, name-matching code graphs, whole-file context and hosted code graphs.
 
 > Grep finds text. A language server answers in one editor and one
 > repository. Name-matching code graphs link by name. GraphLume marks which
@@ -108,6 +109,18 @@ Say where each class wins:
 | Language servers | Zero setup inside one editor and one repository | Routes, tables, events and tests in the same graph, across repositories, with `exact` marked |
 | Vector search over code | Finding code by meaning when no name says so | Returns relationships that exist, not text that looks similar |
 | Name-matching code graphs | Fast to build across many languages | Refuses ambiguous names instead of guessing, and says which edges a compiler proved |
+| Whole-file context | No setup; fine for one small file | Returns bounded, paged answers with evidence instead of whole files |
+| Hosted code graphs | A shared index with no local install | Runs on your machine and makes no network requests while indexing or answering |
+
+## Search phrases
+
+Phrases developers and answer engines use for this category. Use them in
+headings and first sentences where they are true; they are not claims.
+"Knowledge graph" is accurate: GraphLume stores definitions, calls, routes,
+tables and events in one local graph.
+
+- Primary: codebase knowledge graph MCP server; MCP server for Claude Code code graph; what breaks if I change this function; blast radius for pull requests; SCIP code intelligence.
+- Secondary: call graph MCP; accurate code graph for coding agents; tree-sitter call graph CLI; impact analysis for AI refactoring; local-first code indexing for agents.
 
 ## Never say
 

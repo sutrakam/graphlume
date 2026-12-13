@@ -2,7 +2,7 @@
 
 > Compiler-proven code intelligence for AI coding agents. A local MCP server and CLI: callers, blast radius, tests, routes and tables, each with file:line evidence and a confidence level. Exact edges from SCIP and the Go type checker; graded tree-sitter edges elsewhere. One Go binary, no network requests while indexing or answering.
 
-Exact when a compiler proved it. Honest when it didn't. Licence: Apache-2.0. Maintainer: Sutrakam (https://github.com/sutrakam). MCP Registry name: io.github.sutrakam/graphlume.
+GraphLume is a local code knowledge graph and MCP server for AI coding agents. Exact when a compiler proved it. Honest when it didn't. Licence: Apache-2.0. Maintainer: Sutrakam (https://github.com/sutrakam). MCP Registry name: io.github.sutrakam/graphlume.
 
 Key facts:
 
@@ -32,6 +32,7 @@ Key facts:
 - [Protocols](https://github.com/sutrakam/graphlume/blob/main/docs/guides/protocols.md): MCP over HTTP, REST API and team servers
 - [FAQ](https://github.com/sutrakam/graphlume/blob/main/docs/FAQ.md): the questions an evaluator asks
 - [Glossary](https://github.com/sutrakam/graphlume/blob/main/docs/glossary.md): SCIP, call graph, blast radius, confidence-graded edge
+- [Comparing tools](https://github.com/sutrakam/graphlume/blob/main/docs/how-to/compare-tools.md): a fair, repeatable comparison against compiler-adjudicated ground truth
 
 ## Trust
 
@@ -45,6 +46,8 @@ Key facts:
 - [Verifying a release](https://github.com/sutrakam/graphlume/blob/main/docs/operations/verifying-a-release.md): checksums, Sigstore signatures, provenance and SBOMs
 
 ## Optional
+
+- [llms-full.txt](https://github.com/sutrakam/graphlume/blob/main/llms-full.txt): every document above in one file
 
 - [Why not vector RAG](https://github.com/sutrakam/graphlume/blob/main/docs/WHY_NOT_VECTOR_RAG.md): why a code graph instead of embeddings
 - [Non-goals](https://github.com/sutrakam/graphlume/blob/main/docs/NON-GOALS.md): what GraphLume deliberately does not do
