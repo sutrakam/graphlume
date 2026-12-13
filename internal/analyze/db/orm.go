@@ -124,8 +124,6 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 		out = append(out, mongooseStatements(text)...)
 		out = append(out, knexStatements(text)...)
 		out = append(out, kyselyStatements(text)...)
-		out = append(out, knexStatements(text)...)
-		out = append(out, kyselyStatements(text)...)
 	default:
 		return nil
 	}

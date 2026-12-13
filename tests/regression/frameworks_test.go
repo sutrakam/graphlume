@@ -60,6 +60,7 @@ var frameworkFixtures = map[api.Framework]frameworkFixture{
 	api.FrameworkPlay:          {"conf/routes", "GET     /health     controllers.Health.check()\n"},
 	api.FrameworkKoa:           {"src/router.js", "const Router = require('@koa/router');\nconst router = new Router();\nrouter.get('/health', health);\nmodule.exports = router;\n"},
 	api.FrameworkVapor:         {"Sources/App/routes.swift", "import Vapor\n\nfunc routes(_ app: Application) throws {\n    app.get(\"health\") { req in \"ok\" }\n}\n"},
+	api.FrameworkHapi:          {"server.js", "const Hapi = require('@hapi/hapi');\nconst server = Hapi.server({ port: 3000 });\nserver.route({ method: 'GET', path: '/health', handler: health });\n"},
 }
 
 var discoveryClaim = regexp.MustCompile(`Discovery covers ([a-z0-9, -]+)\.`)
