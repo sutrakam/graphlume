@@ -275,7 +275,7 @@ func TestPackageMapIsCurrent(t *testing.T) {
 	}
 }
 
-// privateLayerPaths are layer entries that scripts/publish.sh leaves out of
+// privateLayerPaths are layer entries that the public export leaves out of
 // the public tree. Where the directory is absent the entry is not stale.
 var privateLayerPaths = map[string]bool{"internal/studio": true} // publish: private path
 
