@@ -249,7 +249,7 @@ func TestPublicFactsVersions(t *testing.T) {
 	}
 	want := top[1]
 	for _, rel := range []string{"server.json", "packaging/mcpb/manifest.json", "packaging/claude-plugin/.claude-plugin/plugin.json",
-		"gemini-extension.json", ".cursor-plugin/plugin.json"} {
+		"gemini-extension.json", ".cursor-plugin/plugin.json", "editors/vscode/package.json"} {
 		var m struct{ Version string }
 		if err := json.Unmarshal([]byte(repoFile(t, rel)), &m); err != nil {
 			t.Fatalf("%s: %v", rel, err)
@@ -260,6 +260,28 @@ func TestPublicFactsVersions(t *testing.T) {
 	}
 	if !regexp.MustCompile(`(?m)^  version:\n(?:    .*\n)*?    default: 'v` + regexp.QuoteMeta(want) + `'`).MatchString(repoFile(t, "action.yml")) {
 		t.Errorf("action.yml's version input does not default to v%s", want)
+	}
+}
+
+// CITATION.cff names the release the CHANGELOG's top section records, and
+// that section's date. update-manifests.sh stamps both from the tag and
+// RELEASE_DATE; the CHANGELOG heading is dated by hand, so the two meet here.
+func TestPublicFactsCitationMatchesTheChangelog(t *testing.T) {
+	parallelTest(t)
+	top := regexp.MustCompile(`(?m)^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$`).FindStringSubmatch(repoFile(t, "CHANGELOG.md"))
+	if top == nil {
+		t.Fatal("CHANGELOG.md has no dated release section")
+	}
+	cff := repoFile(t, "CITATION.cff")
+	for _, f := range []struct{ key, want string }{{"version", top[1]}, {"date-released", top[2]}} {
+		m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(f.key) + `: "?([^"\n]*)"?$`).FindStringSubmatch(cff)
+		if m == nil {
+			t.Errorf("CITATION.cff has no %s line", f.key)
+			continue
+		}
+		if m[1] != f.want {
+			t.Errorf("CITATION.cff %s is %q; CHANGELOG's latest release says %s", f.key, m[1], f.want)
+		}
 	}
 }
 
