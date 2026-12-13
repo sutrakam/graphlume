@@ -299,7 +299,7 @@ func (c *CSRGraph) forEachHop(ctx context.Context, ids []int64, kinds []model.Ed
 	return nil
 }
 
-// csrEdgeScans counts the SELECT ... FROM edges_v queries LoadCSR runs.
+// csrEdgeScans counts the scans of the run's edges LoadCSR runs.
 var csrEdgeScans atomic.Int64
 
 // loadedEdge is one edge held between LoadCSR's scan and its placement.
@@ -335,10 +335,31 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 	edgeHint = min(edgeHint, maxCSRIndex)
 	nodeHint := min(symHint, 2*edgeHint, maxCSRIndex)
 
+	// Kind names come from edge_kinds, read once. Through edges_v every edge
+	// row ran a subquery for its kind's name (migration 0031) and the name
+	// was then interned here again; the table has a handful of rows.
+	kindName := make(map[int64]string)
+	krows, err := tx.QueryContext(ctx, `SELECT id, name FROM edge_kinds`)
+	if err != nil {
+		return nil, fmt.Errorf("csr: read edge kinds: %w", err)
+	}
+	for krows.Next() {
+		var id int64
+		var name string
+		if err := krows.Scan(&id, &name); err != nil {
+			_ = krows.Close()
+			return nil, fmt.Errorf("csr: scan edge kind: %w", err)
+		}
+		kindName[id] = name
+	}
+	if err := krows.Close(); err != nil {
+		return nil, fmt.Errorf("csr: edge kinds: %w", err)
+	}
+
 	csrEdgeScans.Add(1)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT src_id, dst_id, kind, confidence
-		FROM edges_v
+		SELECT src_id, dst_id, kind_id, confidence
+		FROM edges
 		WHERE index_run_id = ?
 	`, runID)
 	if err != nil {
@@ -369,18 +390,20 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 
 	var kinds []model.EdgeKind
 	var confs []model.Confidence
-	kindIdx := make(map[string]uint8)
+	kindIdx := make(map[int64]uint8)
 	confIdx := make(map[string]uint8)
-	kindOf := func(b []byte) (uint8, error) {
-		if i, ok := kindIdx[string(b)]; ok {
+	// A kind id edge_kinds does not hold reads as "", as the view's NULL
+	// name did; the foreign key keeps that from happening.
+	kindOf := func(id int64) (uint8, error) {
+		if i, ok := kindIdx[id]; ok {
 			return i, nil
 		}
 		if len(kinds) >= 256 {
 			return 0, fmt.Errorf("csr: more than 256 edge kinds in run %d", runID)
 		}
-		k := internKind(b)
+		k := internKind([]byte(kindName[id]))
 		i := uint8(len(kinds)) //nolint:gosec // bounded by the 256 check above
-		kindIdx[string(k)] = i
+		kindIdx[id] = i
 		kinds = append(kinds, k)
 		return i, nil
 	}
@@ -399,9 +422,9 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 	}
 
 	for rows.Next() {
-		var srcID, dstID int64
-		var kind, conf sql.RawBytes
-		if err := rows.Scan(&srcID, &dstID, &kind, &conf); err != nil {
+		var srcID, dstID, kindID int64
+		var conf sql.RawBytes
+		if err := rows.Scan(&srcID, &dstID, &kindID, &conf); err != nil {
 			return nil, fmt.Errorf("csr: scan edge: %w", err)
 		}
 		src, err := nodeOf(srcID)
@@ -412,7 +435,7 @@ func (g *Graph) LoadCSR(ctx context.Context, runID int64) (*CSRGraph, error) {
 		if err != nil {
 			return nil, err
 		}
-		k, err := kindOf(kind)
+		k, err := kindOf(kindID)
 		if err != nil {
 			return nil, err
 		}
