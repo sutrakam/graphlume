@@ -17,12 +17,13 @@ var manifestPaths = []string{
 	"charts/api/values.yaml",
 	"charts/api/templates/deployment.yaml",
 	"infra/main.tf",
+	"cfn/app.template.json",
 	"README.md",
 }
 
 var knownFormats = map[Format]bool{
 	FormatDockerfile: true, FormatCompose: true, FormatKubernetes: true,
-	FormatHelm: true, FormatTerraform: true,
+	FormatHelm: true, FormatTerraform: true, FormatCloudFormation: true,
 }
 
 var knownSources = map[EnvSource]bool{
@@ -35,6 +36,7 @@ var fuzzSeeds = []string{
 	composeSrc,
 	k8sSrc,
 	terraformSrc,
+	cfnSrc,
 	"FROM\nENV\nARG\nEXPOSE\nENTRYPOINT\n",
 	"# escape=`\nFROM a `\n",
 	"FROM a \\",

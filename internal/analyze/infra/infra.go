@@ -87,6 +87,8 @@ const (
 	FormatHelm       Format = "helm"
 	FormatTerraform  Format = "terraform"
 	FormatWorkflow   Format = "workflow"
+	// FormatCloudFormation is an AWS CloudFormation or SAM template.
+	FormatCloudFormation Format = "cloudformation"
 )
 
 // EnvSource says where an environment variable's value comes from. The value
@@ -327,6 +329,7 @@ const (
 	classHelmValues
 	classHelmTemplate
 	classWorkflow // a CI workflow under .github/workflows
+	classCFNJSON  // a CloudFormation template written as JSON
 	classYAML     // needs content to decide: Kubernetes, or an unrelated YAML file
 )
 
@@ -352,6 +355,11 @@ func classify(path string) class {
 	yamlish := strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml")
 	if yamlish && (strings.HasPrefix(p, ".github/workflows/") || strings.Contains(p, "/.github/workflows/")) {
 		return classWorkflow
+	}
+	// A JSON template is only a candidate under a template's conventional
+	// names; any other .json is data, and Parse would refuse it anyway.
+	if base == "template.json" || strings.HasSuffix(base, ".template.json") || strings.HasSuffix(base, ".cfn.json") {
+		return classCFNJSON
 	}
 	inTemplates := strings.Contains(p, "/templates/") || strings.HasPrefix(p, "templates/")
 	if !yamlish {
@@ -387,6 +395,8 @@ func formatOf(c class) Format {
 		return FormatTerraform
 	case classWorkflow:
 		return FormatWorkflow
+	case classCFNJSON:
+		return FormatCloudFormation
 	case classHelmChart, classHelmValues, classHelmTemplate:
 		return FormatHelm
 	case classYAML:
@@ -412,7 +422,8 @@ func Parse(path string, src []byte) (File, bool) {
 		// An oversized generic YAML is only reported if it looks like a
 		// manifest. Reporting every large YAML in a repository as an unreadable
 		// Kubernetes file would bury the ones that are.
-		if c == classYAML && !looksKubernetes(src[:min(len(src), 1<<16)]) {
+		head := src[:min(len(src), 1<<16)]
+		if (c == classYAML || c == classCFNJSON) && !looksKubernetes(head) && !looksCloudFormation(head) {
 			return File{}, false
 		}
 		return File{
@@ -428,6 +439,8 @@ func Parse(path string, src []byte) (File, bool) {
 		return parseTerraform(path, src), true
 	case classWorkflow:
 		return parseWorkflow(path, src), true
+	case classCFNJSON:
+		return parseCloudFormationFile(path, src)
 	case classCompose:
 		return parseCompose(path, src), true
 	case classHelmChart:
