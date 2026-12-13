@@ -1513,15 +1513,10 @@ survive. The numbers this project publishes, and how they were produced, are in
 
 ### `languages` — which languages resolve, and how far
 
-```
-$ graphlume languages
-TIER              COUNT  WHAT YOU GET
-typed             12     definitions, imports, receiver discrimination by arity or class — references can reach 'high'
-resolved          35     definitions and imports — references bind across files
-parsed            68     definitions and search only — no cross-file references claimed
-with definitions  115
-text only         91     no definition query: full-text search only, no symbols
-```
+`graphlume languages` prints how many languages sit in each tier and lists the
+typed and resolved ones; `--format markdown` prints the full matrix, kept as the
+[languages reference](reference/languages.md), with the compiler indexer that
+proves each language and the route frameworks and ORMs recognised in its files.
 
 The tiers are computed from what the parser can do at run time, so this output cannot
 disagree with what the binary does. Read it before trusting an empty

@@ -5250,7 +5250,12 @@ graphlume v1.1.0 → v1.2.0 at /usr/local/bin/graphlume
 ### `languages`
 
 **Answers:** which languages does this binary actually resolve, and to what
-depth? No flags beyond `--verbose`, which lists the parsed-tier grammars too.
+depth? `--verbose` lists the parsed-tier and text-only grammars too.
+`--format markdown` prints the full capability matrix: every language with its
+tier, the compiler indexer that proves it, and the route frameworks and ORMs
+recognised in its files. That output is the
+[languages reference](reference/languages.md), so the counts are never typed by
+hand; `--json` prints the tiers as a document.
 
 The tiers are computed from what the parser can do at run time, not read from a
 list, so this output cannot disagree with what the binary does. A language is
@@ -5267,28 +5272,21 @@ actually yields was checked by hand; see
 ```
 $ graphlume languages
 TIER              COUNT  WHAT YOU GET
-typed             13     definitions, imports, receiver discrimination by arity or class — references can reach 'high'
-resolved          37     definitions and imports — references bind across files
-parsed            66     definitions and search only — no cross-file references claimed
-with definitions  116    
-text only         90     no definition query: full-text search only, no symbols
-total             206    
-
-typed:    [c_sharp cpp go java javascript kotlin php python ruby rust scala tsx typescript]
-resolved: [apex astro bash c clojure cmake crystal cuda d dart elixir erlang fortran fsharp gdscript glsl graphql groovy haskell hcl hlsl julia lua matlab nim objc ocaml perl powershell proto r rescript solidity svelte swift vue zig]
-heuristic only (no compiler-backed indexer): [dart php swift]
-
-(66 parsed-tier and 90 text-only languages not listed; pass --verbose)
+typed             …      definitions, imports, receiver discrimination by arity or class — references can reach 'high'
+…
 ```
+
+The counts, and every language in each tier, are in the
+[languages reference](reference/languages.md).
 
 Read the tiers as a coverage statement before trusting an empty relationship
 result: a `parsed`-tier language will never produce a caller, and the absence is
 a property of the tier, not of the code.
 
-A file in a `text only` language (Perl, Haskell, Pascal, COBOL, Nix, Assembly and
-the rest) is found by `search` and never by `symbol`; the index records it as
-skipped with reason `text_only`. `--verbose` and `--json` (`text_only`) list
-those languages.
+A file in a `text only` language is found by `search` and never by `symbol`;
+the index records it as skipped with reason `text_only`. `--verbose`, `--json`
+(`text_only`) and the languages reference list those languages.
+
 
 ### `hooks install`, `hooks status`, `hooks uninstall`
 

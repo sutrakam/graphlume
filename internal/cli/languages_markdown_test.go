@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -66,5 +67,25 @@ func TestLanguagesRefusesAnUnknownFormat(t *testing.T) {
 	_, err := run(t, t.TempDir(), "languages", "--format", "html")
 	if err == nil || exitFor(err, false) != exitCodeUsage {
 		t.Fatalf("languages --format html: %v (exit %d), want a usage error (exit 2)", err, exitFor(err, false))
+	}
+}
+
+// TestTierCountsAreGeneratedNotTyped: docs/ROADMAP.md said 12/35/68/91 and
+// docs/USER_GUIDE.md pasted the same sample long after the binary moved to
+// 13/37/66/90. These pages point at docs/reference/languages.md instead;
+// README.md, llms.txt and messaging.md keep counts that
+// TestPublicFactsLanguageTiers checks.
+func TestTierCountsAreGeneratedNotTyped(t *testing.T) {
+	parallelTest(t)
+	prose := regexp.MustCompile("\\b\\d+ (?:languages )?(?:are )?`(?:typed|resolved|parsed)`")
+	table := regexp.MustCompile(`(?m)^(?:typed|resolved|parsed|text only) +\d+ `)
+	for _, rel := range []string{"docs/CLI.md", "docs/ROADMAP.md", "docs/USER_GUIDE.md"} {
+		text := repoFile(t, rel)
+		if m := prose.FindString(flatText(text)); m != "" {
+			t.Errorf("%s types a tier count (%q); point at docs/reference/languages.md instead", rel, m)
+		}
+		if m := table.FindString(text); m != "" {
+			t.Errorf("%s pastes `graphlume languages` output (%q); point at docs/reference/languages.md instead", rel, strings.TrimSpace(m))
+		}
 	}
 }
