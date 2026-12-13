@@ -6034,9 +6034,15 @@ names the next page's offset.
 
 Routes are discovered from the framework's own spelling — a Spring annotation, a
 Go router registration, a FastAPI or Flask decorator, a Django `path()` in a
-urlconf, an Express member call, a NestJS controller decorator — never from
-strings that merely look like paths. Django routes are reported at `medium`
-confidence, since the `include()` mount prefix is not visible from the file.
+urlconf, an Express member call, a NestJS controller decorator, a Sinatra or
+Grape verb block, a line of Play's `conf/routes`, a Koa router call, a hapi
+`server.route` object, a Vapor `app.get` — never from strings that merely look
+like paths, and only in a file that imports the framework (or, for Play, is
+its routes file). Django routes are reported at `medium` confidence, since the
+`include()` mount prefix is not visible from the file; so are a modular
+Sinatra app's, every Grape API's, a Play sub-router file's, a Koa router's
+with no `new Koa()` in its file, a hapi plugin's and a Vapor route
+collection's, for the same reason.
 A `.proto` service's methods, GraphQL resolvers (NestJS, Spring, gqlgen,
 Strawberry, Graphene, Ariadne, Apollo-style maps), WebSocket endpoints and MCP
 tools are read the same way and bound to the function that runs them. Outbound
@@ -6066,7 +6072,7 @@ $ graphlume api
 METHOD & PATH           HANDLER         DECLARED AT
 POST /payment/callback  handleCallback  …/controller/CallbackController.java:21
 
-1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs, sveltekit, nuxt, remix, trpc, csharp-minimal, rust-actix, rust-rocket, rust-axum, aspnet-mvc, rails, laravel, symfony, phoenix, grpc, graphql, websocket, mcp.
+1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs, sveltekit, nuxt, remix, trpc, csharp-minimal, rust-actix, rust-rocket, rust-axum, aspnet-mvc, rails, laravel, symfony, phoenix, jax-rs, micronaut, ktor, fastify, node-http, hono, expo, sinatra, play, koa, vapor, hapi, grape, grpc, graphql, websocket, mcp.
 5 further route(s) are declared in test files and are not counted above — they
 are fixtures, not this service's API.
 ```

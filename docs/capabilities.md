@@ -57,7 +57,7 @@ Follow a change past the function boundary into routes, data, events and deploym
 
 | Command | Answers |
 |---|---|
-| `api` | Which endpoints this service exposes (HTTP, gRPC, GraphQL, WebSocket and MCP tools), and the handler behind each |
+| `api` | Which endpoints this service exposes (HTTP, gRPC, GraphQL, WebSocket and MCP tools), and the handler behind each, for the frameworks `graphlume api` lists (Spring, Express, FastAPI, Rails, Sinatra, Grape, Play, Koa, hapi, Vapor and more) |
 | `db` | Which code reads and writes each database table, through raw SQL (including MyBatis XML mappers and sqlc query files) and through ORM models and query builders (SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose, Ent, Knex, Kysely, Doctrine, Diesel, SeaORM, Ecto and Exposed; SQLAlchemy models are resolved across files) |
 | `events` | Which topics the code publishes to or consumes from: Kafka, RabbitMQ, SQS, SNS, Pub/Sub, ActiveMQ, MQTT, Redis, NATS, Socket.IO, Celery, BullMQ, Temporal |
 | `config` | Where each configuration key is declared and what reads it |
