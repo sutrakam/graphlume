@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	afs "github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/edit"
 )
 
@@ -40,7 +41,7 @@ func TestRenameThatBreaksTheBuildIsUndone(t *testing.T) {
 		"p/b.go": "package p\n\nvar _ = Old\n",
 	})
 	ed := edit.New(root)
-	p, probs, err := ed.PrepareDirect(ctx, "p/a.go", "", []byte("package p\n\nfunc New() {}\n"))
+	p, probs, err := ed.PrepareDirect(ctx, "p/a.go", afs.HashBytes([]byte("package p\n\nfunc Old() {}\n")), []byte("package p\n\nfunc New() {}\n"))
 	if err != nil || len(probs) > 0 {
 		t.Fatalf("prepare: %v %v", err, probs)
 	}
@@ -69,7 +70,7 @@ func TestRenameOfABrokenPackageIsNotBlockedByIt(t *testing.T) {
 		"p/c.go": "package p\n\nvar _ = missing\n",
 	})
 	ed := edit.New(root)
-	p, _, err := ed.PrepareDirect(ctx, "p/a.go", "", []byte("package p\n\nfunc New() {}\n"))
+	p, _, err := ed.PrepareDirect(ctx, "p/a.go", afs.HashBytes([]byte("package p\n\nfunc Old() {}\n")), []byte("package p\n\nfunc New() {}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
