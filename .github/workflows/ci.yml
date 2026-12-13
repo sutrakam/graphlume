@@ -124,26 +124,36 @@ jobs:
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   test-sharded:
-    name: test internal/${{ matrix.pkg }} (${{ matrix.shard }} of 3)
+    name: test internal/${{ matrix.pkg }} (${{ matrix.shard }} of ${{ matrix.of }})
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
-        pkg: [mcp, pipeline]
-        shard: [1, 2, 3]
+        # internal/pipeline runs its tests one at a time, so it needs more
+        # shards than internal/mcp to stay well inside the timeout under -race.
+        include:
+          - { pkg: mcp, shard: 1, of: 3 }
+          - { pkg: mcp, shard: 2, of: 3 }
+          - { pkg: mcp, shard: 3, of: 3 }
+          - { pkg: pipeline, shard: 1, of: 6 }
+          - { pkg: pipeline, shard: 2, of: 6 }
+          - { pkg: pipeline, shard: 3, of: 6 }
+          - { pkg: pipeline, shard: 4, of: 6 }
+          - { pkg: pipeline, shard: 5, of: 6 }
+          - { pkg: pipeline, shard: 6, of: 6 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
-      - name: race-detector tests with coverage, one third of them
-        env: { PKG: "${{ matrix.pkg }}", SHARD: "${{ matrix.shard }}" }
+      - name: race-detector tests with coverage, one shard of them
+        env: { PKG: "${{ matrix.pkg }}", SHARD: "${{ matrix.shard }}", OF: "${{ matrix.of }}" }
         shell: bash
         run: |
           set -euo pipefail
-          tests=$(go test -list . "./internal/$PKG/" | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$SHARD" 'NR % n == s % n')
+          tests=$(go test -list . "./internal/$PKG/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
           go test -race -covermode=atomic -coverprofile="coverage-$PKG-$SHARD.out" -timeout 25m \
             -run "^($(echo "$tests" | paste -sd '|' -))\$" "./internal/$PKG/"
@@ -210,7 +220,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tests=$(go test -tags slow -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$SHARD" 'NR % n == s % n')
+          tests=$(go test -tags slow -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
           go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
       - name: stop the run on the first failure

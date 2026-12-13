@@ -115,17 +115,33 @@ pkgs=$(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$' -e '/inte
 # packages pass their timeout. GRAPHLUME_CI_PARALLEL overrides it.
 go test -race -p "${GRAPHLUME_CI_PARALLEL:-4}" -covermode=atomic -coverprofile="$tmp/coverage.out" -timeout 30m $pkgs
 
-# CI splits internal/mcp and internal/pipeline across three runners each
+# CI splits internal/mcp across three runners and internal/pipeline across six
 # (ci.yml test-sharded), each shard with a 25-minute bound and its own
 # profile; the coverage job checks them together.
-for pkg in mcp pipeline; do
-  for shard in 1 2 3; do
-    current="internal/$pkg tests, shard $shard of 3 (race detector)"; step "$current"
-    tests=$(go test -list . "./internal/$pkg/" | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
-    go test -race -covermode=atomic -coverprofile="$tmp/coverage-$pkg-$shard.out" -timeout 25m \
-      -run "^($(echo "$tests" | paste -sd '|' -))\$" "./internal/$pkg/"
-    cat "$tmp/coverage-$pkg-$shard.out" >> "$tmp/coverage.out"
+# internal/mcp in 3 shards, one after another. internal/pipeline runs its tests
+# one at a time, so it takes 6 shards, run 3 at once (each uses about one core).
+shard_list() { # pkg shard of
+  go test -list . "./internal/$1/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$3" -v s="$2" 'NR % n == s % n' | paste -sd '|' -
+}
+for shard in 1 2 3; do
+  current="internal/mcp tests, shard $shard of 3 (race detector)"; step "$current"
+  go test -race -covermode=atomic -coverprofile="$tmp/coverage-mcp-$shard.out" -timeout 25m \
+    -run "^($(shard_list mcp "$shard" 3))\$" ./internal/mcp/
+  cat "$tmp/coverage-mcp-$shard.out" >> "$tmp/coverage.out"
+done
+for wave in "1 2 3" "4 5 6"; do
+  current="internal/pipeline tests, shards $wave of 6 (race detector)"; step "$current"
+  pids=""
+  for shard in $wave; do
+    go test -race -covermode=atomic -coverprofile="$tmp/coverage-pipeline-$shard.out" -timeout 25m \
+      -run "^($(shard_list pipeline "$shard" 6))\$" ./internal/pipeline/ >"$tmp/pipeline-$shard.log" 2>&1 &
+    pids="$pids $!"
   done
+  failed=0
+  for pid in $pids; do wait "$pid" || failed=1; done
+  for shard in $wave; do echo "-- shard $shard of 6"; cat "$tmp/pipeline-$shard.log"; done
+  [ "$failed" -eq 0 ] || exit 1
+  for shard in $wave; do cat "$tmp/coverage-pipeline-$shard.out" >> "$tmp/coverage.out"; done
 done
 
 current="coverage by package, held to tests/coverage/ci-floors.txt"; step "$current"
