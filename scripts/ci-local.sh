@@ -115,18 +115,18 @@ pkgs=$(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$' -e '/inte
 # packages pass their timeout. GRAPHLUME_CI_PARALLEL overrides it.
 go test -race -p "${GRAPHLUME_CI_PARALLEL:-4}" -covermode=atomic -coverprofile="$tmp/coverage.out" -timeout 30m $pkgs
 
-# CI splits internal/mcp across three runners and internal/pipeline across six
+# CI splits internal/mcp across two runners and internal/pipeline across six
 # (ci.yml test-sharded), each shard with a 25-minute bound and its own
 # profile; the coverage job checks them together.
-# internal/mcp in 3 shards, one after another. internal/pipeline runs its tests
+# internal/mcp in 2 shards, one after another. internal/pipeline runs its tests
 # one at a time, so it takes 6 shards, run 3 at once (each uses about one core).
 shard_list() { # pkg shard of
   go test -race -covermode=atomic -list . "./internal/$1/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$3" -v s="$2" 'NR % n == s % n' | paste -sd '|' -
 }
-for shard in 1 2 3; do
-  current="internal/mcp tests, shard $shard of 3 (race detector)"; step "$current"
+for shard in 1 2; do
+  current="internal/mcp tests, shard $shard of 2 (race detector)"; step "$current"
   go test -race -covermode=atomic -coverprofile="$tmp/coverage-mcp-$shard.out" -timeout 25m \
-    -run "^($(shard_list mcp "$shard" 3))\$" ./internal/mcp/
+    -run "^($(shard_list mcp "$shard" 2))\$" ./internal/mcp/
   cat "$tmp/coverage-mcp-$shard.out" >> "$tmp/coverage.out"
 done
 for wave in "1 2 3" "4 5 6"; do
