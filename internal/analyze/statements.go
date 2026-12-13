@@ -31,6 +31,9 @@ func statementsIn(path string, src []byte) []located {
 	if strings.HasSuffix(lower, ".sql") {
 		return sqlFileStatements(string(src))
 	}
+	if strings.HasSuffix(lower, ".xml") {
+		return mapperStatements(path, src)
+	}
 	// Markdown, documentation, and prose files do not run embedded SQL queries.
 	if strings.HasSuffix(lower, ".md") || strings.HasSuffix(lower, ".markdown") ||
 		strings.HasSuffix(lower, ".txt") || strings.HasSuffix(lower, ".rst") ||
@@ -353,4 +356,26 @@ func onlyJoiners(between string) bool {
 		}
 	}
 	return plus <= 1
+}
+
+// mapperStatements reads a MyBatis XML mapper. Each statement element is SQL
+// written out in full, so it goes through db.Parse exactly as a .sql file's
+// statements do; one whose dynamic elements were dropped is not certain. Any
+// other XML file holds no SQL this package reads.
+func mapperStatements(path string, src []byte) []located {
+	if !db.IsMyBatisMapperPath(path) {
+		return nil
+	}
+	var out []located
+	for _, m := range db.MyBatisMapperSQL(string(src)) {
+		st, ok := db.Parse(m.Text)
+		if !ok {
+			continue
+		}
+		if m.Dynamic {
+			st.Certain = false
+		}
+		out = append(out, located{Statement: st, Line: m.Line, Framework: "mybatis"})
+	}
+	return out
 }
