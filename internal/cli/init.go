@@ -169,7 +169,12 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 			cfg := g.Config()
 			dir := filepath.Join(cfg.RepoRoot, IndexDir)
-			primary := filepath.Join(dir, IndexFile)
+			// The index file is where every later command looks for it:
+			// projectIndexPath moves it off a network file system (Docker for
+			// Mac's virtiofs bind mounts among them) to ~/.cache/graphlume/idx/.
+			// Writing it to dir/IndexFile here left index and every other
+			// command looking for a lock in a directory nobody created.
+			primary := g.DBPath()
 			// Before anything is read or written through it.
 			if err := refuseLinkedIndexDir(dir); err != nil {
 				return err
@@ -191,6 +196,11 @@ func newInitCmd(g *Global) *cobra.Command {
 			}
 			if err := os.MkdirAll(dir, 0o750); err != nil {
 				return fmt.Errorf("create %s: %w", dir, err)
+			}
+			if idxDir := filepath.Dir(primary); idxDir != dir {
+				if err := os.MkdirAll(idxDir, 0o700); err != nil {
+					return fmt.Errorf("create %s: %w", idxDir, err)
+				}
 			}
 			if err := writeIfAbsent(filepath.Join(dir, ".gitignore"), "*\n"); err != nil {
 				return err
