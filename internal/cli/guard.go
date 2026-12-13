@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 	"github.com/sutrakam/graphlume/internal/capability"
@@ -37,6 +38,32 @@ type guardDiffOutput struct {
 	BlockCount   int                 `json:"block_count"`
 	WarnCount    int                 `json:"warn_count"`
 	Findings     []diffguard.Finding `json:"findings"`
+	// Skipped lists changed files that were not checked, and why.
+	Skipped []guardSkip `json:"skipped,omitempty"`
+}
+
+// guardSkip is a changed file guard diff did not check.
+type guardSkip struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// guardSkipUnsupported is the reason for a file in a language diffguard has
+// no queries for (anything but Go, Python, JavaScript, TypeScript and Java).
+const guardSkipUnsupported = "unsupported language"
+
+// guardSkipLine is the text output's note on skipped files, at most ten
+// named.
+func guardSkipLine(skipped []guardSkip) string {
+	names := make([]string, 0, min(len(skipped), 10))
+	for _, s := range skipped[:min(len(skipped), 10)] {
+		names = append(names, s.Path)
+	}
+	line := "  skipped: " + guardSkipUnsupported + ": " + strings.Join(names, ", ")
+	if n := len(skipped) - len(names); n > 0 {
+		line += fmt.Sprintf(" and %d more", n)
+	}
+	return line + "\n"
 }
 
 func newGuardDiffCmd(g *Global) *cobra.Command {
@@ -67,7 +94,7 @@ Exits 2 if any blocking finding is detected.`,
 				return fmt.Errorf("--format %q: want text, json, or sarif", format)
 			}
 
-			findings, checked, err := collectGuardFindings(ctx, g, base, "", threshold)
+			findings, checked, skipped, err := collectGuardFindings(ctx, g, base, "", threshold)
 			if err != nil {
 				return err
 			}
@@ -92,6 +119,7 @@ Exits 2 if any blocking finding is detected.`,
 					BlockCount:   blockCount,
 					WarnCount:    warnCount,
 					Findings:     findings,
+					Skipped:      skipped,
 				}); err != nil {
 					return err
 				}
@@ -126,6 +154,9 @@ Exits 2 if any blocking finding is detected.`,
 							u.SeverityBadge(f.Severity), f.RuleID, f.FilePath, f.Line, f.Message)
 					}
 					u.Error("Guard summary: %d block, %d warn", blockCount, warnCount)
+				}
+				if len(skipped) > 0 {
+					_, _ = fmt.Fprint(out, guardSkipLine(skipped))
 				}
 			}
 
@@ -239,12 +270,13 @@ func symbolCallerCount(ctx context.Context, db *store.DB, runID, id int64) (int,
 }
 
 // collectGuardFindings runs the structural checks over every changed file
-// against base and returns the findings and the number of files checked. It
+// against base and returns the findings, the number of files checked and the
+// changed files it skipped. It
 // is shared by `guard diff` and `pr-impact`, so the verdict reads the same
 // findings the guard command prints. head "" checks the working tree; a
 // revision checks that commit's blobs, so a pull request fetched into a ref
 // is checked as committed, whatever the checkout holds.
-func collectGuardFindings(ctx context.Context, g *Global, base, head string, threshold int) ([]diffguard.Finding, int, error) {
+func collectGuardFindings(ctx context.Context, g *Global, base, head string, threshold int) ([]diffguard.Finding, int, []guardSkip, error) {
 	cfg := g.Config()
 	root := cfg.RepoRoot
 	if root == "" {
@@ -258,10 +290,11 @@ func collectGuardFindings(ctx context.Context, g *Global, base, head string, thr
 		entries, err = acquiregit.ChangedPathsBetween(ctx, root, base, head)
 	}
 	if err != nil {
-		return nil, 0, fmt.Errorf("guard diff: %w", err)
+		return nil, 0, nil, fmt.Errorf("guard diff: %w", err)
 	}
 
 	var paths []string
+	var skipped []guardSkip
 	modifiedFiles := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		if e.Deleted() {
@@ -269,6 +302,7 @@ func collectGuardFindings(ctx context.Context, g *Global, base, head string, thr
 		}
 		clean := filepath.ToSlash(e.Path)
 		if diffguard.DetectLanguage(clean) == "" {
+			skipped = append(skipped, guardSkip{Path: clean, Reason: guardSkipUnsupported})
 			continue
 		}
 		paths = append(paths, clean)
@@ -280,14 +314,14 @@ func collectGuardFindings(ctx context.Context, g *Global, base, head string, thr
 	eng := diffguard.NewEngine()
 	rootDir, err := os.OpenRoot(root)
 	if err != nil {
-		return nil, 0, fmt.Errorf("guard diff: open root: %w", err)
+		return nil, 0, nil, fmt.Errorf("guard diff: open root: %w", err)
 	}
 	defer func() { _ = rootDir.Close() }()
 
 	var headBlobs map[string][]byte
 	if head != "" {
 		if headBlobs, err = acquiregit.BlobsAt(ctx, root, head, paths); err != nil {
-			return nil, 0, fmt.Errorf("guard diff: read %s: %w", head, err)
+			return nil, 0, nil, fmt.Errorf("guard diff: read %s: %w", head, err)
 		}
 	}
 
@@ -305,7 +339,7 @@ func collectGuardFindings(ctx context.Context, g *Global, base, head string, thr
 		baseBytes := baseBlobs[p]
 		f, err := eng.CheckFile(ctx, "", p, baseBytes, headBytes)
 		if err != nil {
-			return nil, 0, fmt.Errorf("guard diff %s: %w", p, err)
+			return nil, 0, nil, fmt.Errorf("guard diff %s: %w", p, err)
 		}
 		findings = append(findings, f...)
 
@@ -320,5 +354,5 @@ func collectGuardFindings(ctx context.Context, g *Global, base, head string, thr
 	if blast := checkIndexBlastRadius(ctx, g.DBPath(), modifiedFiles, threshold); len(blast) > 0 {
 		findings = append(findings, blast...)
 	}
-	return findings, len(paths), nil
+	return findings, len(paths), skipped, nil
 }

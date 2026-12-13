@@ -5885,7 +5885,9 @@ graphlume guard diff --base HEAD --format sarif
 | `--format FMT` | output format: `text`, `json`, or `sarif` |
 | `--threshold N` | caller in-degree threshold for `AST004_UNCOVERED_BLAST_RADIUS` warnings (default `5`) |
 
-Exits `2` if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
+A changed file in a language with no structural queries (anything but Go, Python, JavaScript, TypeScript and Java) is skipped, never failed: the text output ends with `skipped: unsupported language: <paths>`, and `--json` lists it under `skipped` with `"reason": "unsupported language"`.
+
+Exits `1` (`2` under `--exit-codes legacy`) if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
 
 ### `invariant`
 

@@ -54,6 +54,24 @@
       "description": "The version of this document's shape. It changes only when a field is removed or its meaning changes.",
       "type": "integer"
     },
+    "skipped": {
+      "items": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "warn_count": {
       "type": "integer"
     }
