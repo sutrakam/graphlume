@@ -214,13 +214,19 @@ func TestDiscoveryToolsOnTheDemoWorkspace(t *testing.T) {
 
 	t.Run("events answers what the command prints", func(t *testing.T) {
 		a, _ := callFixtureTool(t, root, "events")
-		var got struct {
-			Total  int               `json:"total"`
-			Topics []json.RawMessage `json:"topics"`
+		// The topics sit in the report's evidence, like every report tool's.
+		var env struct {
+			Report struct {
+				Evidence struct {
+					Total  int               `json:"total"`
+					Topics []json.RawMessage `json:"topics"`
+				} `json:"evidence"`
+			} `json:"report"`
 		}
-		if err := json.Unmarshal(a.Result, &got); err != nil {
+		if err := json.Unmarshal(a.Result, &env); err != nil {
 			t.Fatal(err)
 		}
+		got := env.Report.Evidence
 		raw, err := run(t, root, "--json", "events")
 		if err != nil {
 			t.Fatal(err)
