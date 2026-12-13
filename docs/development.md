@@ -127,14 +127,15 @@ three times as long.
 | Scale | Index and query budgets on generated repositories | `go test ./tests/scale/` | `deep` (on demand, larger sizes) | 1 to 4 min default |
 | Soak (`-tags soak`) | Long-running watcher and indexing; see Tier 3 | `go test -tags soak -race ./tests/soak/...` | `deep` (on demand) | 2 min short, 8 min a test in CI |
 | Latency (`-tags perf`) | p95 context assembly on a large registry; see Tier 5 | `go test -tags perf -run 'TestP95\|TestCatalogueCacheRemoves' ./internal/context/` | `deep` (on demand) | 10 to 25 min |
-| Coverage floors | Each package's own-test coverage against `tests/coverage/ci-floors.txt` | see "Coverage" below | `test` | seconds (after the race run) |
+| Coverage floors | Each package's own-test coverage against `tests/coverage/ci-floors.txt` | see "Coverage" below | `coverage` | seconds (after `test` and `test-mcp`) |
 
 ### Coverage
 
 Every CI run measures coverage in the `test` job (`go test -race
--covermode=atomic -coverprofile=coverage.out`, every package but `internal/cli`,
-which runs sharded). The job summary lists each package's figure and the
-profile is kept as the `coverage` artifact for 14 days. These figures credit a
+-covermode=atomic`, every package but `internal/cli` and `internal/mcp`) and in
+the three `test-mcp` shards. The `coverage` job joins those profiles, lists each
+package's figure in its summary and keeps the joined profile as the `coverage`
+artifact for 14 days. `internal/cli` runs sharded without a profile. These figures credit a
 package only with its own tests.
 
 `tests/coverage/ci-floors.txt` holds floors for some packages; a run fails when

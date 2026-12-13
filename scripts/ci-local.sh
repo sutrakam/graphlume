@@ -109,12 +109,21 @@ fullpath="$PATH"
 export PATH="$minbin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 current="unit and integration tests (race detector, coverage)"; step "$current"
-pkgs=$(go list ./... | grep -v '/internal/cli$')
-# shellcheck disable=SC2086 # one package path per word
+pkgs=$(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$')
 # Four test binaries at a time, as on CI's 4-core runners: with one per CPU
 # the race detector's memory (5-10x) sends a laptop into swap and the large
 # packages pass their timeout. GRAPHLUME_CI_PARALLEL overrides it.
 go test -race -p "${GRAPHLUME_CI_PARALLEL:-4}" -covermode=atomic -coverprofile="$tmp/coverage.out" -timeout 30m $pkgs
+
+# CI splits internal/mcp across three runners (ci.yml test-mcp), each with a
+# 25-minute bound and its own profile; the coverage job checks them together.
+for shard in 1 2 3; do
+  current="internal/mcp tests, shard $shard of 3 (race detector)"; step "$current"
+  tests=$(go test -list . ./internal/mcp/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
+  go test -race -covermode=atomic -coverprofile="$tmp/coverage-mcp-$shard.out" -timeout 25m \
+    -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/mcp/
+  cat "$tmp/coverage-mcp-$shard.out" >> "$tmp/coverage.out"
+done
 
 current="coverage by package, held to tests/coverage/ci-floors.txt"; step "$current"
 GRAPHLUME_CI_COVER_PROFILE="$tmp/coverage.out" go test -count=1 -run TestCoverageHoldsTheCIFloors ./tests/coverage/
