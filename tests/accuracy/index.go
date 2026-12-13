@@ -80,3 +80,46 @@ func IndexEdges(ctx context.Context, dir string) ([]Edge, error) {
 	}
 	return out, nil
 }
+
+// CorpusDigest indexes dir in memory, resolves it, and returns the content
+// digest of the database (store.ContentDigest): row ids, run ids and times are
+// left out, so two runs over the same files must agree. It repeats IndexEdges'
+// steps rather than sharing them, so a change to one cannot hide in the other.
+func CorpusDigest(ctx context.Context, dir string) (string, error) {
+	db, err := store.OpenMemory(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	reg := registry.New(db)
+	run, err := reg.BeginRun(ctx, "auto", "accuracy")
+	if err != nil {
+		return "", err
+	}
+	writer, err := reg.NewWriter(ctx, run.ID)
+	if err != nil {
+		return "", err
+	}
+	sink := pipeline.NewRegistrySink(writer)
+	walker, err := fs.NewWalker(dir, config.Config{ProjectName: "accuracy"})
+	if err != nil {
+		return "", err
+	}
+	if _, err := pipeline.NewRunner(walker, pipeline.Options{Workers: 2}).Run(ctx, sink); err != nil {
+		return "", fmt.Errorf("index: %w", err)
+	}
+	if err := sink.Flush(ctx); err != nil {
+		return "", err
+	}
+	if err := reg.CommitRun(ctx, run.ID); err != nil {
+		return "", err
+	}
+	if _, err := pipeline.Resolve(ctx, reg, run.ID, pipeline.ResolveOptions{}); err != nil {
+		return "", fmt.Errorf("resolve: %w", err)
+	}
+	res, err := store.ContentDigest(ctx, db.DB)
+	if err != nil {
+		return "", err
+	}
+	return res.Digest, nil
+}

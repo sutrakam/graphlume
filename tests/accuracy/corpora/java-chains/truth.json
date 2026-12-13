@@ -1,0 +1,10 @@
+{
+  "language": "java",
+  "provenance": "hand",
+  "edges": [
+    {"kind": "CALLS", "from": "shop/Main.java:run", "to": "shop/Repo.java:locate"},
+    {"kind": "CALLS", "from": "shop/Main.java:run", "to": "shop/Order.java:persist"},
+    {"kind": "CALLS", "from": "shop/Main.java:run", "to": "shop/Entity.java:stamp"},
+    {"kind": "INHERITS", "from": "shop/Order.java:Order", "to": "shop/Entity.java:Entity"}
+  ]
+}
