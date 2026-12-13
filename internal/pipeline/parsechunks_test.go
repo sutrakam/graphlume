@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
 	"strings"
@@ -85,6 +86,11 @@ func TestParseChunksBoundMemory(t *testing.T) {
 	defer debug.SetGCPercent(debug.SetGCPercent(20))
 
 	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	// The heap is the process's: what earlier tests left is collected and
+	// the rise from there is what this run holds.
+	runtime.GC()
+	metrics.Read(sample)
+	base := sample[0].Value.Uint64()
 	var peak atomic.Uint64
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -114,8 +120,8 @@ func TestParseChunksBoundMemory(t *testing.T) {
 	if stats.FilesIndexed != files {
 		t.Fatalf("indexed %d files, want %d", stats.FilesIndexed, files)
 	}
-	if got := peak.Load(); got > 400<<20 {
-		t.Errorf("heap high-water mark %d MB, want under 400 MB", got>>20)
+	if got := peak.Load() - min(base, peak.Load()); got > 400<<20 {
+		t.Errorf("heap high-water mark %d MB above the %d MB it started at, want under 400 MB", got>>20, base>>20)
 	}
 	if stats.ParseChunks < 300<<20/ParseChunkBytes {
 		t.Errorf("%d parse chunks, want at least %d", stats.ParseChunks, 300<<20/ParseChunkBytes)
