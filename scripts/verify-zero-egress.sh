@@ -217,7 +217,7 @@ if [ -z "$arch" ]; then
   *) arch=amd64 ;;
   esac
 fi
-image=golang:1.26.11
+image=golang:1.26.12
 [ -z "$full_image" ] || image=$full_image
 docker_args=()
 if [ "$strace_on" = 1 ]; then

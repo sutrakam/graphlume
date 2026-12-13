@@ -13,68 +13,68 @@ which fails on an unknown licence or one outside the allowlist.
 
 | Module | Version | Direct | Licence | Targets |
 |---|---|---|---|---|
-| `dario.cat/mergo` | v1.0.0 | no | BSD-3-Clause | all |
-| `github.com/Microsoft/go-winio` | v0.6.2 | no | MIT | windows/386, windows/amd64, windows/arm64 |
+| `dario.cat/mergo` | v1.0.2 | no | BSD-3-Clause | all |
+| `github.com/Microsoft/go-winio` | v0.6.4 | no | MIT | windows/386, windows/amd64, windows/arm64 |
 | `github.com/ProtonMail/go-crypto` | v1.5.2 | no | BSD-3-Clause | all |
 | `github.com/cespare/xxhash/v2` | v2.3.0 | no | MIT | all |
 | `github.com/cloudflare/circl` | v1.6.5 | no | BSD-3-Clause | all |
-| `github.com/cyphar/filepath-securejoin` | v0.6.1 | no | BSD-3-Clause AND MPL-2.0 | all |
+| `github.com/cyphar/filepath-securejoin` | v0.7.0 | no | BSD-3-Clause AND MPL-2.0 | all |
 | `github.com/dustin/go-humanize` | v1.1.0 | no | MIT | all |
 | `github.com/emirpasic/gods` | v1.18.1 | no | BSD-2-Clause | all |
 | `github.com/fsnotify/fsnotify` | v1.10.1 | yes | BSD-3-Clause | all |
 | `github.com/go-git/gcfg` | v1.5.1-0.20230307220236-3a3c6141e376 | no | BSD-3-Clause | all |
 | `github.com/go-git/go-billy/v5` | v5.9.2 | yes | Apache-2.0 | all |
-| `github.com/go-git/go-git/v5` | v5.19.3 | yes | Apache-2.0 | all |
+| `github.com/go-git/go-git/v5` | v5.19.4 | yes | Apache-2.0 | all |
 | `github.com/go-logr/logr` | v1.4.4 | no | Apache-2.0 | all |
 | `github.com/go-logr/stdr` | v1.2.2 | no | Apache-2.0 | all |
 | `github.com/golang/groupcache` | v0.0.0-20241129210726-2c02b8208cf8 | no | Apache-2.0 | all |
-| `github.com/google/jsonschema-go` | v0.4.3 | yes | MIT | all |
+| `github.com/google/jsonschema-go` | v0.4.4 | yes | MIT | all |
 | `github.com/google/uuid` | v1.6.0 | no | BSD-3-Clause | all |
 | `github.com/inconshreveable/mousetrap` | v1.1.0 | no | Apache-2.0 | windows/386, windows/amd64, windows/arm64 |
 | `github.com/jbenet/go-context` | v0.0.0-20150711004518-d14ea06fba99 | no | MIT | all |
-| `github.com/kevinburke/ssh_config` | v1.2.0 | no | MIT | all |
-| `github.com/klauspost/compress` | v1.20.4 | yes | BSD-3-Clause | all |
+| `github.com/kevinburke/ssh_config` | v1.6.0 | no | MIT | all |
+| `github.com/klauspost/compress` | v1.20.5 | yes | BSD-3-Clause | all |
 | `github.com/mattn/go-isatty` | v0.0.24 | no | MIT | darwin/amd64, darwin/arm64, freebsd/amd64, windows/386, windows/amd64, windows/arm64 |
-| `github.com/modelcontextprotocol/go-sdk` | v1.9.0 | yes | MIT | all |
-| `github.com/ncruces/go-strftime` | v1.1.0 | no | MIT | darwin/amd64, darwin/arm64, freebsd/amd64, windows/386, windows/amd64, windows/arm64 |
+| `github.com/modelcontextprotocol/go-sdk` | v1.9.1 | yes | MIT | all |
+| `github.com/ncruces/go-strftime` | v1.2.1 | no | MIT | darwin/amd64, darwin/arm64, freebsd/amd64, windows/386, windows/amd64, windows/arm64 |
 | `github.com/odvcencio/gotreesitter` | v0.58.0 | yes | MIT | all |
-| `github.com/pjbgf/sha1cd` | v0.7.0 | no | Apache-2.0 | all |
+| `github.com/pjbgf/sha1cd` | v0.8.0 | no | Apache-2.0 | all |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | no | BSD-3-Clause | all |
 | `github.com/scip-code/scip/bindings/go/scip` | v0.10.0 | yes | Apache-2.0 | all |
-| `github.com/segmentio/asm` | v1.1.3 | no | MIT | all |
+| `github.com/segmentio/asm` | v1.2.1 | no | MIT-0 | all |
 | `github.com/segmentio/encoding` | v0.5.4 | no | MIT | all |
-| `github.com/sergi/go-diff` | v1.3.2-0.20230802210424-5b0b94c5c0d3 | no | MIT | all |
-| `github.com/skeema/knownhosts` | v1.3.1 | no | Apache-2.0 | all |
-| `github.com/sourcegraph/beaut` | v0.0.0-20240611013027-627e4c25335a | no | Apache-2.0 | all |
+| `github.com/sergi/go-diff` | v1.4.5 | no | MIT | all |
+| `github.com/skeema/knownhosts` | v1.3.3 | no | Apache-2.0 | all |
+| `github.com/sourcegraph/beaut` | v0.0.0-20261111132315-09cb7452b181 | no | Apache-2.0 | all |
 | `github.com/spf13/cobra` | v1.10.2 | yes | Apache-2.0 | all |
-| `github.com/spf13/pflag` | v1.0.9 | yes | BSD-3-Clause | all |
+| `github.com/spf13/pflag` | v1.1.0 | yes | BSD-3-Clause | all |
 | `github.com/xanzy/ssh-agent` | v0.3.3 | no | Apache-2.0 | all |
 | `github.com/yosida95/uritemplate/v3` | v3.0.2 | no | BSD-3-Clause | all |
-| `go.opentelemetry.io/auto/sdk` | v1.2.1 | no | Apache-2.0 | all |
-| `go.opentelemetry.io/otel` | v1.47.0 | yes | BSD-3-Clause | all |
-| `go.opentelemetry.io/otel/exporters/stdout/stdoutmetric` | v1.47.0 | yes | BSD-3-Clause | all |
-| `go.opentelemetry.io/otel/exporters/stdout/stdouttrace` | v1.47.0 | yes | BSD-3-Clause | all |
-| `go.opentelemetry.io/otel/log` | v1.47.0 | no | BSD-3-Clause | all |
-| `go.opentelemetry.io/otel/metric` | v1.47.0 | yes | BSD-3-Clause | all |
-| `go.opentelemetry.io/otel/sdk` | v1.47.0 | yes | BSD-3-Clause | all |
-| `go.opentelemetry.io/otel/sdk/metric` | v1.47.0 | yes | BSD-3-Clause | all |
-| `go.opentelemetry.io/otel/trace` | v1.47.0 | yes | BSD-3-Clause | all |
-| `golang.org/x/crypto` | v0.59.0 | no | BSD-3-Clause | all |
-| `golang.org/x/net` | v0.63.0 | yes | BSD-3-Clause | all |
-| `golang.org/x/oauth2` | v0.36.0 | no | BSD-3-Clause | all |
+| `go.opentelemetry.io/auto/sdk` | v1.2.2 | no | Apache-2.0 | all |
+| `go.opentelemetry.io/otel` | v1.48.0 | yes | BSD-3-Clause | all |
+| `go.opentelemetry.io/otel/exporters/stdout/stdoutmetric` | v1.48.0 | yes | BSD-3-Clause | all |
+| `go.opentelemetry.io/otel/exporters/stdout/stdouttrace` | v1.48.0 | yes | BSD-3-Clause | all |
+| `go.opentelemetry.io/otel/log` | v1.48.0 | no | BSD-3-Clause | all |
+| `go.opentelemetry.io/otel/metric` | v1.48.0 | yes | BSD-3-Clause | all |
+| `go.opentelemetry.io/otel/sdk` | v1.48.0 | yes | BSD-3-Clause | all |
+| `go.opentelemetry.io/otel/sdk/metric` | v1.48.0 | yes | BSD-3-Clause | all |
+| `go.opentelemetry.io/otel/trace` | v1.48.0 | yes | BSD-3-Clause | all |
+| `golang.org/x/crypto` | v0.61.0 | no | BSD-3-Clause | all |
+| `golang.org/x/net` | v0.65.0 | yes | BSD-3-Clause | all |
+| `golang.org/x/oauth2` | v0.38.0 | no | BSD-3-Clause | all |
 | `golang.org/x/sync` | v0.25.0 | yes | BSD-3-Clause | all |
-| `golang.org/x/sys` | v0.50.0 | yes | BSD-3-Clause | all |
-| `golang.org/x/term` | v0.48.0 | yes | BSD-3-Clause | all |
-| `golang.org/x/text` | v0.44.0 | yes | BSD-3-Clause | all |
-| `golang.org/x/time` | v0.15.0 | no | BSD-3-Clause | all |
-| `golang.org/x/tools` | v0.52.0 | yes | BSD-3-Clause | all |
+| `golang.org/x/sys` | v0.51.0 | yes | BSD-3-Clause | all |
+| `golang.org/x/term` | v0.49.0 | yes | BSD-3-Clause | all |
+| `golang.org/x/text` | v0.45.0 | yes | BSD-3-Clause | all |
+| `golang.org/x/time` | v0.16.0 | no | BSD-3-Clause | all |
+| `golang.org/x/tools` | v0.54.0 | yes | BSD-3-Clause | all |
 | `google.golang.org/protobuf` | v1.36.12 | yes | BSD-3-Clause | all |
 | `gopkg.in/warnings.v0` | v0.1.2 | no | BSD-2-Clause | all |
 | `gopkg.in/yaml.v3` | v3.0.1 | yes | MIT | all |
 | `modernc.org/libc` | v1.80.1 | yes | BSD-3-Clause | all |
 | `modernc.org/mathutil` | v1.7.1 | no | BSD-3-Clause | all |
 | `modernc.org/memory` | v1.12.1 | no | BSD-3-Clause | all |
-| `modernc.org/sqlite` | v1.63.0 | yes | BSD-3-Clause AND MIT | all |
+| `modernc.org/sqlite` | v1.64.0 | yes | BSD-3-Clause AND MIT | all |
 
 ## Linked only into the cgo builds
 
@@ -94,7 +94,7 @@ The `graphlume_<tag>_linux_<arch>_cgo.tar.gz` archives add these.
 MPL-2.0 §3.2: the source of each module below is available at the Go
 module proxy, at the exact version linked.
 
-- `github.com/cyphar/filepath-securejoin` v0.6.1 (BSD-3-Clause AND MPL-2.0): source at https://proxy.golang.org/github.com/cyphar/filepath-securejoin/@v/v0.6.1.zip
+- `github.com/cyphar/filepath-securejoin` v0.7.0 (BSD-3-Clause AND MPL-2.0): source at https://proxy.golang.org/github.com/cyphar/filepath-securejoin/@v/v0.7.0.zip
 
 ## Model weights
 

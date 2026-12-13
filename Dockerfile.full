@@ -18,7 +18,7 @@
 # release blocker; see IMAGE_FULL_NOTICE for what it contains.
 
 # Keep in step with GO_VERSION in .github/workflows/*.yml and Dockerfile.
-ARG GO_VERSION=1.26.11
+ARG GO_VERSION=1.26.12
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-bookworm AS build
 

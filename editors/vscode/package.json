@@ -268,8 +268,8 @@
     "package": "npx @vscode/vsce package --no-dependencies"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^22.20.8",
     "@types/vscode": "~1.90.0",
-    "typescript": "^5.9.0"
+    "typescript": "^7.0.2"
   }
 }

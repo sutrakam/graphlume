@@ -27,7 +27,7 @@
 
 # Keep in step with GO_VERSION in .github/workflows/*.yml and the toolchain
 # line in go.mod.
-ARG GO_VERSION=1.26.11
+ARG GO_VERSION=1.26.12
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 
