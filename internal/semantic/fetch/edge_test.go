@@ -242,8 +242,10 @@ func TestEdgeDiskFullDuringDownload(t *testing.T) {
 	if n := srv.requests(); n != 1 {
 		t.Errorf("a full disk made %d download requests; a local write error must not be retried", n)
 	}
-	// The retries this must not make wait 1+2+3 s between them.
-	if took > 5*time.Second {
+	// One request above is the proof that nothing was retried; the time also
+	// counts starting a child process, seconds on a loaded machine under the
+	// race detector, so it only guards against a hang.
+	if took > time.Minute {
 		t.Errorf("disk-full enable took %s; a local write error must fail at once", took.Round(time.Millisecond))
 	}
 	t.Logf("disk-full enable failed after %s: %s", took.Round(time.Millisecond), strings.TrimSpace(string(out)))
