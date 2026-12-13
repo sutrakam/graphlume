@@ -104,6 +104,8 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 		out = activeRecordStatements(text)
 	case strings.HasSuffix(lower, ".php"):
 		out = append(eloquentStatements(text), doctrineStatements(text)...)
+	case strings.HasSuffix(lower, ".rs"):
+		out = append(dieselStatements(text), seaORMStatements(text)...)
 	case strings.HasSuffix(lower, ".prisma"):
 		out = prismaSchemaStatements(text)
 	case strings.HasSuffix(lower, ".ts"), strings.HasSuffix(lower, ".tsx"),
