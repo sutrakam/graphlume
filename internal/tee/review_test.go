@@ -31,8 +31,10 @@ func TestALeftoverProcessSurvives(t *testing.T) {
 	if r.ExitCode != 0 || !strings.Contains(r.Shown, "started") {
 		t.Fatalf("%+v", r)
 	}
+	// Ticks are a second apart on an idle machine; the window is wide so a
+	// loaded one still sees five.
 	var b []byte
-	for range 30 {
+	for range 120 {
 		time.Sleep(500 * time.Millisecond)
 		if b, _ = os.ReadFile(filepath.Join(root, "ticks")); strings.Count(string(b), "x") >= 5 {
 			return
@@ -59,14 +61,19 @@ func TestAKilledWrapperLeavesTheOutput(t *testing.T) {
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	for range 400 {
+	started := false
+	for range 1200 {
 		if _, err := os.Stat(filepath.Join(root, "started")); err == nil {
+			started = true
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	_ = c.Process.Kill()
 	_ = c.Wait()
+	if !started {
+		t.Fatal("the child test never reached its command in 60 s")
+	}
 	files := logs(t, root)
 	if len(files) != 1 {
 		t.Fatalf("%v", files)
