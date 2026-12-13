@@ -36,6 +36,7 @@ package portal
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -45,6 +46,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,6 +99,10 @@ type assetSet struct {
 	plain  map[string][]byte // plain name -> bytes as embedded
 	hashed map[string][]byte // hashed name -> bytes with references rewritten
 	page   []byte            // index.html with references rewritten
+	// gz is the gzip of each served text file worth compressing, keyed by
+	// the name it is served at ("index.html" for the page). Built once with
+	// the set: the files are fixed at build time.
+	gz map[string][]byte
 }
 
 // buildAssetSet hashes every file other than index.html. A file's hash covers
@@ -149,6 +155,10 @@ func buildAssetSet(fsys fs.FS) (*assetSet, error) {
 		}
 	}
 	set.page, err = set.rewrite("index.html", func(dep string) (string, error) { return resolve(dep, map[string]bool{}) })
+	if err != nil {
+		return nil, err
+	}
+	set.gz, err = precompress(set)
 	return set, err
 }
 
@@ -172,6 +182,75 @@ func (s *assetSet) rewrite(name string, hashedName func(string) (string, error))
 		}
 	}
 	return []byte(out), nil
+}
+
+// gzipMinBytes is the size a file must exceed to be precompressed: below it
+// the gzip header costs more than it saves. The same bound httpx.Gzip uses.
+const gzipMinBytes = 1024
+
+// precompress gzips, once, every served text file over gzipMinBytes that
+// gzip makes smaller: the page, and each other asset under its hashed and its
+// plain name. No minification: that would need a JavaScript build.
+func precompress(set *assetSet) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	add := func(name string, body []byte) error {
+		if len(body) <= gzipMinBytes || !compressible(name) {
+			return nil
+		}
+		var buf bytes.Buffer
+		zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		if err != nil {
+			return err
+		}
+		if _, err := zw.Write(body); err != nil {
+			return err
+		}
+		if err := zw.Close(); err != nil {
+			return err
+		}
+		if buf.Len() < len(body) {
+			out[name] = buf.Bytes()
+		}
+		return nil
+	}
+	if err := add("index.html", set.page); err != nil {
+		return nil, err
+	}
+	for name, body := range set.hashed {
+		if err := add(name, body); err != nil {
+			return nil, err
+		}
+	}
+	for name, body := range set.plain {
+		if name == "index.html" {
+			continue // served as set.page
+		}
+		if err := add(name, body); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// compressible reports whether a file of this name is text that gzip shrinks.
+func compressible(name string) bool {
+	switch path.Ext(name) {
+	case ".html", ".js", ".css", ".svg", ".json":
+		return true
+	}
+	return false
+}
+
+// addVary adds token to the Vary header unless a value there already names it.
+func addVary(h http.Header, token string) {
+	for _, v := range h.Values("Vary") {
+		for _, part := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				return
+			}
+		}
+	}
+	h.Add("Vary", token)
 }
 
 // immutableCache is for the hashed paths only: the bytes behind a path never
@@ -204,6 +283,24 @@ func serveAssets(set *assetSet) http.HandlerFunc {
 		}
 		if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
 			w.Header().Set("Content-Type", ct)
+		}
+		if gz := set.gz[name]; gz != nil {
+			// One address, two encodings: a cache must key on the request's
+			// Accept-Encoding.
+			addVary(w.Header(), "Accept-Encoding")
+			// A range names bytes of the file as it is, so it is answered
+			// from those. ServeContent sets no Content-Length once
+			// Content-Encoding is set, so the gzip copy is written here.
+			if r.Header.Get("Range") == "" && httpx.AcceptsGzip(r) {
+				h := w.Header()
+				h.Set("Content-Encoding", "gzip")
+				h.Set("Content-Length", strconv.Itoa(len(gz)))
+				w.WriteHeader(http.StatusOK)
+				if r.Method != http.MethodHead {
+					_, _ = w.Write(gz)
+				}
+				return
+			}
 		}
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
 	}
