@@ -382,6 +382,18 @@ someone other than you.`,
 				return nil
 			}
 
+			// Load what many tools share (the symbol index, the graph, the
+			// recent history) beside the server, as studio and the UI hub
+			// do, so the first tool call does not pay seconds for it on a
+			// large index. Nothing waits for it: the handshake is answered
+			// at once, and a call that arrives first loads what it needs
+			// itself. The deferred stop runs before closeServer (deferred
+			// above), so the warm-up never reads a closed index. A project
+			// with no index has nothing to warm.
+			if _, statErr := os.Stat(dbPath); statErr == nil {
+				defer startServePrewarm(ctx, srv)()
+			}
+
 			addr, reloads := httpAddr, ""
 			if addr == "" {
 				addr = "stdio"
