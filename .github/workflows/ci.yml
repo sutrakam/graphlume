@@ -153,7 +153,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tests=$(go test -list . "./internal/$PKG/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
+          tests=$(go test -race -covermode=atomic -list . "./internal/$PKG/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
           go test -race -covermode=atomic -coverprofile="coverage-$PKG-$SHARD.out" -timeout 25m \
             -run "^($(echo "$tests" | paste -sd '|' -))\$" "./internal/$PKG/"
@@ -220,7 +220,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tests=$(go test -tags slow -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
+          tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
           go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
       - name: stop the run on the first failure

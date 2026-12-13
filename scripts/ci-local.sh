@@ -121,7 +121,7 @@ go test -race -p "${GRAPHLUME_CI_PARALLEL:-4}" -covermode=atomic -coverprofile="
 # internal/mcp in 3 shards, one after another. internal/pipeline runs its tests
 # one at a time, so it takes 6 shards, run 3 at once (each uses about one core).
 shard_list() { # pkg shard of
-  go test -list . "./internal/$1/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$3" -v s="$2" 'NR % n == s % n' | paste -sd '|' -
+  go test -race -covermode=atomic -list . "./internal/$1/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$3" -v s="$2" 'NR % n == s % n' | paste -sd '|' -
 }
 for shard in 1 2 3; do
   current="internal/mcp tests, shard $shard of 3 (race detector)"; step "$current"
@@ -152,7 +152,7 @@ GRAPHLUME_CI_COVER_PROFILE="$tmp/coverage.out" go test -count=1 -run TestCoverag
 # shard that would time out on a runner times out here first.
 for shard in 1 2 3; do
   current="internal/cli tests, shard $shard of 3 (race detector)"; step "$current"
-  tests=$(go test -tags slow -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
+  tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
   go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
 done
 
