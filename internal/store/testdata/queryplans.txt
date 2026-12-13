@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: 79d4a28d46433289
+# source-fingerprint: fc20c5f5a9520454
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -383,10 +383,12 @@ SELECT (SELECT count(*) FROM edges WHERE index_run_id = ?1), (SELECT count(*) FR
   SEARCH symbols USING COVERING INDEX idx_symbols_fqn (index_run_id=?)
 
 ### graph.(*Graph).LoadCSR
-SELECT src_id, dst_id, kind, confidence FROM edges_v WHERE index_run_id = ?
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+SELECT id, name FROM edge_kinds
+  SCAN edge_kinds
+
+### graph.(*Graph).LoadCSR
+SELECT src_id, dst_id, kind_id, confidence FROM edges WHERE index_run_id = ?
+  SEARCH edges USING INDEX edges_identity (index_run_id=?)
 
 ### graph.(*Graph).NeighboursDetailed
 SELECT dst_id, (SELECT name FROM edge_kinds WHERE id = kind_id), confidence, COALESCE((SELECT path FROM files WHERE id = evidence_file_id), evidence_path, ''), evidence_line, evidence_col, (SELECT name FROM edge_sources WHERE id = source_id), COALESCE(detail,'') FROM edges INDEXED BY idx_edges_src WHERE index_run_id = ? AND src_id = ?
@@ -839,31 +841,6 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4)) SELECT e.src
 
 ### graph.(*Graph).readFileEdges
 WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
-  COMPOUND QUERY
-  LEFT-MOST SUBQUERY
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 2
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 2
-  SEARCH e USING INDEX idx_edges_src (src_id=?)
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 12
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  UNION ALL
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 4
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 4
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  LIST SUBQUERY 5
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  CREATE BLOOM FILTER
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 8
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-
-### graph.(*Graph).readFileEdges
-WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
@@ -1435,299 +1412,523 @@ SELECT e.src_id, src.name, srcf.path, e.dst_id, dst.name, e.kind, e.confidence, 
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ?
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ?
   SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
 
 ### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND (e.evidence_file = ? OR e.evidence_file LIKE ? ESCAPE '\')
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\')
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
 
 ### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file NOT IN (SELECT value FROM json_each(?))
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  LIST SUBQUERY 1
+  LIST SUBQUERY 2
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?)
-  SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-
-### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\'
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND (e.evidence_file = ? OR e.evidence_file LIKE ? ESCAPE '\')
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-
-### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file LIKE ? ESCAPE '\'
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-
-### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file NOT IN (SELECT value FROM json_each(?))
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 1
+  LIST SUBQUERY 2
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.src_id = ?
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?))
+  SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\')
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\'
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  LIST SUBQUERY 3
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 4
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id = ?
   SEARCH e USING COVERING INDEX edges_identity (index_run_id=? AND src_id=?)
 
 ### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind IN (?)
-  SEARCH e USING COVERING INDEX edges_identity (index_run_id=? AND src_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-
-### registry.(*Registry).EdgePage
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id = ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\')
   SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND (e.evidence_file = ? OR e.evidence_file LIKE ? ESCAPE '\') ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\'
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  LIST SUBQUERY 2
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?))
+  SEARCH e USING COVERING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+
+### registry.(*Registry).EdgePage
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 4
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\') ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
   CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  LIST SUBQUERY 1
+  LIST SUBQUERY 5
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 5
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\') ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 6
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  LIST SUBQUERY 6
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
   CORRELATED SCALAR SUBQUERY 5
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 6
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND (e.evidence_file = ? OR e.evidence_file LIKE ? ESCAPE '\') ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR ORDER BY
-
-### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file LIKE ? ESCAPE '\' ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
-  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR ORDER BY
-
-### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
-  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 7
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 6
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR ORDER BY
-
-### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
-  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\') ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind IN (?) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
-  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR ORDER BY
-
-### registry.(*Registry).EdgePage
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
   CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  LIST SUBQUERY 5
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 7
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 6
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).EdgePage
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line, e.id LIMIT ? OFFSET ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).EdgeTargets
@@ -2093,78 +2294,211 @@ SELECT i.file_id, i.path, i.alias, i.start_line FROM file_imports i JOIN files f
   USE TEMP B-TREE FOR LAST TERM OF ORDER BY
 
 ### registry.(*Registry).IncomingEdgeCount
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind NOT IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-
-### registry.(*Registry).IncomingEdgeCount
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind NOT IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND (e.evidence_file = ? OR e.evidence_file LIKE ? ESCAPE '\')
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-
-### registry.(*Registry).IncomingEdgeCount
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind NOT IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file LIKE ? ESCAPE '\'
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-
-### registry.(*Registry).IncomingEdgeCount
-SELECT COUNT(*) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind NOT IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file NOT IN (SELECT value FROM json_each(?))
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?))
+  SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
   LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  LIST SUBQUERY 2
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  LIST SUBQUERY 2
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  LIST SUBQUERY 2
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 5
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?))
+  SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\')
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\')
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\'
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  LIST SUBQUERY 3
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\'
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingEdgeCount
+SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id NOT IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  LIST SUBQUERY 3
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).IncomingEdgeCounts
 SELECT e.dst_id, COUNT(*) FROM edges e INDEXED BY idx_edges_dst WHERE e.index_run_id = ? AND e.dst_id IN (?) GROUP BY e.dst_id
   SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
 
 ### registry.(*Registry).IncomingSourceCount
-SELECT COUNT(DISTINCT e.src_id) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
-  SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ?
+  SEARCH e USING COVERING INDEX edges_identity (index_run_id=?)
 
 ### registry.(*Registry).IncomingSourceCount
-SELECT COUNT(DISTINCT e.src_id) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND (e.evidence_file = ? OR e.evidence_file LIKE ? ESCAPE '\')
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\')
   SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).IncomingSourceCount
-SELECT COUNT(DISTINCT e.src_id) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file LIKE ? ESCAPE '\'
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
   SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).IncomingSourceCount
-SELECT COUNT(DISTINCT e.src_id) FROM edges_v e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND e.evidence_file NOT IN (SELECT value FROM json_each(?))
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\'
   SEARCH e USING INDEX edges_identity (index_run_id=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 1
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingSourceCount
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  LIST SUBQUERY 2
   SCAN json_each VIRTUAL TABLE INDEX 1:
   CREATE BLOOM FILTER
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingSourceCount
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?))
+  SEARCH e USING COVERING INDEX edges_identity (index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+
+### registry.(*Registry).IncomingSourceCount
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+
+### registry.(*Registry).IncomingSourceCount
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\')
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingSourceCount
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\'
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingSourceCount
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  LIST SUBQUERY 3
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).IncomingSourceCount
+SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?))
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 4
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).IndexPosition
 SELECT id, COALESCE(mutation_seq, 0) FROM index_runs WHERE committed = 1
@@ -2261,6 +2595,62 @@ SELECT sr.resolution, COALESCE(sr.resolved_symbol_id, 0) = ?, COUNT(*) FROM symb
 ### registry.(*Registry).NamesInFilesDefining
 SELECT name, fqn FROM symbols WHERE index_run_id = ? AND kind <> 'file'
   SEARCH symbols USING INDEX idx_symbols_fqn (index_run_id=?)
+
+### registry.(*Registry).OutgoingEdgeCounts
+SELECT e.src_id, COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id IN (?) AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\') GROUP BY e.src_id
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).OutgoingEdgeCounts
+SELECT e.src_id, COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? GROUP BY e.src_id
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+
+### registry.(*Registry).OutgoingEdgeCounts
+SELECT e.src_id, COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id IN (?) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' GROUP BY e.src_id
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).OutgoingEdgeCounts
+SELECT e.src_id, COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id IN (?) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) GROUP BY e.src_id
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  LIST SUBQUERY 2
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).OutgoingEdgeCounts
+SELECT e.src_id, COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id IN (?) AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? GROUP BY e.src_id
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+
+### registry.(*Registry).OutgoingEdgeCounts
+SELECT e.src_id, COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id IN (?) AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) GROUP BY e.src_id
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 4
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).OutgoingEdgeCounts
+SELECT e.src_id, COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id IN (?) AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) GROUP BY e.src_id
+  SEARCH e USING COVERING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 1
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+
+### registry.(*Registry).OutgoingEdgeCounts
+SELECT e.src_id, COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.src_id IN (?) GROUP BY e.src_id
+  SEARCH e USING COVERING INDEX edges_identity (index_run_id=? AND src_id=?)
 
 ### registry.(*Registry).OverloadChoices
 SELECT COUNT(*) FROM symbols s JOIN edges_v e ON e.dst_id = s.id AND e.index_run_id = ? WHERE s.index_run_id = ? AND s.fqn = ? AND e.kind = 'CALLS' AND instr(COALESCE(e.detail, ''), ?) > 0
@@ -3585,69 +3975,291 @@ SELECT COALESCE(NULLIF(language, ''), 'unknown') AS lang, COUNT(*), 0 FROM files
   USE TEMP B-TREE FOR GROUP BY
 
 ### registry.(*Registry).edgesFor
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\') ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).edgesFor
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind IN (?) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
-  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
-  USE TEMP B-TREE FOR ORDER BY
-
-### registry.(*Registry).edgesFor
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX idx_edges_dst (dst_id=?)
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).edgesFor
-SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, e.kind, e.confidence, e.source, COALESCE(e.detail,''), e.evidence_file, e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges_v e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind IN (?) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 5
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 7
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 6
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.dst_id = ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND (COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') = ? OR COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\') ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
   SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
-  CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
   CORRELATED SCALAR SUBQUERY 3
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 5
-  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
   CORRELATED SCALAR SUBQUERY 4
-  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  LIST SUBQUERY 5
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') LIKE ? ESCAPE '\' AND COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, '') NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  CORRELATED SCALAR SUBQUERY 5
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 7
+  SCAN json_each VIRTUAL TABLE INDEX 1:
+  CREATE BLOOM FILTER
+  CORRELATED SCALAR SUBQUERY 6
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (?)) ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX idx_edges_src (src_id=? AND kind_id=? AND index_run_id=?)
+  LIST SUBQUERY 4
+  SEARCH edge_kinds USING COVERING INDEX sqlite_autoindex_edge_kinds_1 (name=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).edgesFor
+SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name, (SELECT name FROM edge_kinds WHERE id = e.kind_id), e.confidence, (SELECT name FROM edge_sources WHERE id = e.source_id), COALESCE(e.detail,''), COALESCE((SELECT path FROM files WHERE id = e.evidence_file_id), e.evidence_path, ''), e.evidence_line, e.evidence_col, COALESCE(dst.fqn,''), COALESCE(dstf.path,'') FROM edges e JOIN symbols src ON src.id = e.src_id JOIN files srcf ON srcf.id = src.file_id JOIN symbols dst ON dst.id = e.dst_id LEFT JOIN files dstf ON dstf.id = dst.file_id WHERE e.index_run_id = ? AND e.src_id = ? ORDER BY CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, srcf.path, e.evidence_line LIMIT ?
+  SEARCH src USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH srcf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  SEARCH dst USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH dstf USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH edge_kinds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 2
+  SEARCH edge_sources USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 3
+  SEARCH files USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).edgesTouching
