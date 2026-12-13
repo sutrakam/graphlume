@@ -79,11 +79,10 @@ func TestCompactSchemaFigureInDocs(t *testing.T) {
 	}
 	measured := float64(tools[0].EstimatedTokens)
 	for _, path := range compactFigureDocs {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+		text, ok := readDoc(t, path)
+		if !ok {
+			continue
 		}
-		text := strings.Join(strings.Fields(string(raw)), " ")
 		found := 0
 		for _, re := range compactFigureRes {
 			for _, m := range re.FindAllStringSubmatch(text, -1) {
