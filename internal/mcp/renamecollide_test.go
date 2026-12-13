@@ -45,6 +45,7 @@ func seedGoRename(ctx context.Context, reg *registry.Registry, runID int64) {
 }
 
 func TestRenameCollisionWarns(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServerAt(t, t.TempDir(), seedGoRename)
 	got := resultText(callTool(t, sess, "rename", map[string]any{"name": "helper", "new_name": "Taken"}))
 	if !strings.Contains(got, "already defines Taken") || !strings.Contains(got, "pkg/b.go") {
@@ -57,6 +58,7 @@ func TestRenameCollisionWarns(t *testing.T) {
 }
 
 func TestRenameGoExportFlipFlagged(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServerAt(t, t.TempDir(), seedGoRename)
 	got := resultText(callTool(t, sess, "rename", map[string]any{"name": "helper", "new_name": "Helper"}))
 	if !strings.Contains(got, "changes whether helper is exported") || !strings.Contains(got, "other/d.go") {

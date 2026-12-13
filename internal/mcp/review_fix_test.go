@@ -10,6 +10,7 @@ import (
 )
 
 func TestReviewDeclarationChanged(t *testing.T) {
+	parallelTest(t)
 	rng := registry.SymbolHit{StartLine: 10, EndLine: 20}
 	body := []reviewHunk{{newStart: 14, newEnd: 15}}
 	decl := []reviewHunk{{newStart: 9, newEnd: 10}}
@@ -33,6 +34,7 @@ func TestReviewDeclarationChanged(t *testing.T) {
 }
 
 func TestReviewBrokenCallerOnlyOnExactOrHigh(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		conf   model.Confidence
 		broken bool

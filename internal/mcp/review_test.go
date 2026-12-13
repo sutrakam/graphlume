@@ -77,6 +77,7 @@ func reviewCall(t *testing.T, fs fullServer, extra map[string]any) string {
 }
 
 func TestReviewViewListsChangedSymbolsCallersTests(t *testing.T) {
+	parallelTest(t)
 	root := reviewRepo(t, "package svc\nfunc leaf() { println(1) }\n")
 	fs := newFullServer(t, seedReview(1), withRepoRoot(root))
 	got := reviewCall(t, fs, nil)
@@ -91,6 +92,7 @@ func TestReviewViewListsChangedSymbolsCallersTests(t *testing.T) {
 }
 
 func TestReviewViewFlagsBrokenCaller(t *testing.T) {
+	parallelTest(t)
 	// Line 1 is leaf's declaration: its signature moved, and middle (in a file
 	// this change leaves alone) still calls the old one.
 	root := reviewRepo(t, "package svc2\n")
@@ -102,6 +104,7 @@ func TestReviewViewFlagsBrokenCaller(t *testing.T) {
 }
 
 func TestReviewViewBudget(t *testing.T) {
+	parallelTest(t)
 	root := reviewRepo(t, "package svc\nfunc leaf() { println(1) }\n")
 	fs := newFullServer(t, seedReview(60), withRepoRoot(root))
 	small := reviewCall(t, fs, map[string]any{"budget": 300})

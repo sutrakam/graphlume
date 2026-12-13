@@ -90,6 +90,7 @@ func callPattern(t *testing.T, sess *sdk.ClientSession, args map[string]any) (st
 var tokenRE = regexp.MustCompile(`plan_token=([0-9a-f]+\.[0-9a-f]+)`)
 
 func TestPatternActionSearchesIndexedFiles(t *testing.T) {
+	parallelTest(t)
 	sess, _ := patternServer(t, false)
 	text, isErr := callPattern(t, sess, map[string]any{"query": "os.Remove($P);", "lang": "go"})
 	if isErr {
@@ -110,6 +111,7 @@ func TestPatternActionSearchesIndexedFiles(t *testing.T) {
 // A rewrite answers with a plan and writes nothing; only the plan_token,
 // passed back, writes, and exactly the planned content.
 func TestPatternRewriteIsPlanOnly(t *testing.T) {
+	parallelTest(t)
 	sess, root := patternServer(t, true)
 	text, isErr := callPattern(t, sess, map[string]any{"query": "os.Remove($P);", "lang": "go", "content": "_ = os.Remove($P)"})
 	if isErr {
@@ -141,6 +143,7 @@ func TestPatternRewriteIsPlanOnly(t *testing.T) {
 // A rewrite that would not parse is refused: the plan says so and carries no
 // token, and nothing is written.
 func TestPatternRewriteRefusesParseError(t *testing.T) {
+	parallelTest(t)
 	sess, root := patternServer(t, true)
 	text, isErr := callPattern(t, sess, map[string]any{"query": "os.Remove($P)", "lang": "go", "content": "os.Remove($P"})
 	if isErr {
@@ -157,6 +160,7 @@ func TestPatternRewriteRefusesParseError(t *testing.T) {
 // A read-only server plans but gives no token, and a pattern token is not a
 // rename token.
 func TestPatternRewriteReadOnlyHasNoToken(t *testing.T) {
+	parallelTest(t)
 	sess, _ := patternServer(t, false)
 	text, _ := callPattern(t, sess, map[string]any{"query": "os.Remove($P);", "lang": "go", "content": "_ = os.Remove($P)"})
 	if tokenRE.MatchString(text) || !strings.Contains(text, "Read-only") {

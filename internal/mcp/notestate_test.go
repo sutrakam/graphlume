@@ -46,6 +46,7 @@ func reindexNoteFile(t *testing.T, reg *registry.Registry, runID int64, hash str
 // is current again after a confirm, and is listed as orphaned once Charge is
 // deleted. A note that is not current is never shown without its marker.
 func TestNoteGoesStaleWhenItsSymbolChanges(t *testing.T) {
+	parallelTest(t)
 	_, fs := listedToolNames(t, withProfile(config.MCPCompact), func(d *Deps) { d.Config.AllowEdits = true })
 	ctx := context.Background()
 	run, err := fs.reg.CurrentRun(ctx)

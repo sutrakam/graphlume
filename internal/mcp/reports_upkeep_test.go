@@ -6,6 +6,7 @@ import (
 )
 
 func TestUpkeepSaysWhatKeepsTheIndexCurrent(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"upkeep|json": {Stdout: []byte(`{"compiler_proof":{"present":true,"phase":"done","done":2,"total":2,"failed":0,"summary":"finished 3m ago, 2 of 2 indexers"},` +
 			`"keep_current":{"mode":"hooks","hooks":{"post_commit":true,"post_merge":true,"post_checkout":true},"watchers":0},` +

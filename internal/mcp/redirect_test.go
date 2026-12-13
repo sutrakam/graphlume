@@ -56,6 +56,7 @@ func seedGeneratedProto(ctx context.Context, reg *registry.Registry, runID int64
 // .proto a person edits, in the structured result and in the text an agent
 // reads; a hand-written definition carries no redirect.
 func TestGeneratedRedirectReturnsProtoSource(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedGeneratedProto)
 	want := redirect.Redirect{
 		From: "gen/user/v1/user.pb.go", Generator: "protoc-gen-go", MarkerLine: 1,
@@ -109,6 +110,7 @@ func jsonEqual(t *testing.T, a, b any) bool {
 // that says what to do or why nothing was chosen, and a hostile header
 // cannot push a long path past the clip.
 func TestRedirectRenderingCoversEveryStatus(t *testing.T) {
+	parallelTest(t)
 	long := strings.Repeat("d/", 300) + "x.proto"
 	for _, tc := range []struct {
 		rd   redirect.Redirect

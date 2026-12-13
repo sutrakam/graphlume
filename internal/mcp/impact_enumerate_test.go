@@ -54,6 +54,7 @@ func seedChargeSites(ctx context.Context, reg *registry.Registry, runID int64) {
 // impact with enumerate lists every direct site in its bucket, the low one
 // included, with the count of each, and refuses a confidence floor.
 func TestImpactToolEnumeratesSitesByBucket(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedChargeSites)
 	text, res := answer(t, sess, "impact", map[string]any{"symbol": "Charge", "enumerate": true})
 	if res.IsError {
@@ -82,6 +83,7 @@ func TestImpactToolEnumeratesSitesByBucket(t *testing.T) {
 // impact in dry_run mode checks a planned edit: the callers to update, and
 // each planned target the index lacks named as not in the index.
 func TestImpactToolDryRunPlansAnEdit(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedChargeSites)
 	text, res := answer(t, sess, "impact", map[string]any{
 		"mode":            "dry_run",

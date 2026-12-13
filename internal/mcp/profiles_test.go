@@ -22,6 +22,7 @@ import (
 
 // TestProfilesOnlyNameRegisteredTools is the check that was missing.
 func TestProfilesOnlyNameRegisteredTools(t *testing.T) {
+	parallelTest(t)
 	registered := registeredToolNames(t)
 
 	for _, p := range []config.MCPProfile{
@@ -42,6 +43,7 @@ func TestProfilesOnlyNameRegisteredTools(t *testing.T) {
 // TestEveryRegisteredToolIsReachableFromSomeProfile catches the mirror defect:
 // a tool that was built, registered, and then reachable from no profile at all.
 func TestEveryRegisteredToolIsReachableFromSomeProfile(t *testing.T) {
+	parallelTest(t)
 	reachable := map[string]bool{}
 	for _, p := range []config.MCPProfile{
 		config.MCPMinimal,

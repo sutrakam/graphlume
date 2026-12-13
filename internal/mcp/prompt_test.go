@@ -17,6 +17,7 @@ import (
 // An unreadable GRAPHLUME_PROMPT_GROUNDING in the server's environment no
 // longer stops the server from starting; the prompt tool refuses instead.
 func TestPromptToolRefusesAnUnreadableGroundingEnv(t *testing.T) {
+	parallelTest(t)
 	bad := `GRAPHLUME_PROMPT_GROUNDING="maybe": want 1, 0, true, false, on, off, yes or no`
 	fs := newFullServer(t, seedChain, func(d *Deps) { d.Config.PromptGrounding.EnvError = bad })
 	res := callTool(t, fs.sess, "prompt", map[string]any{"task": "fix the leaf"})
@@ -31,6 +32,7 @@ func TestPromptToolRefusesAnUnreadableGroundingEnv(t *testing.T) {
 // Grounding is off by default, so the agent that calls `prompt` on a default
 // setup is told it is off and how the user turns it on, not just "disabled".
 func TestPromptToolSaysHowToTurnGroundingOn(t *testing.T) {
+	parallelTest(t)
 	if config.Defaults().PromptGrounding.Enabled {
 		t.Fatal("prompt grounding must be off by default")
 	}
@@ -50,6 +52,7 @@ func TestPromptToolSaysHowToTurnGroundingOn(t *testing.T) {
 // scope, in the shape `graphlume verify --contract` reads. Without it, or
 // when nothing was grounded, there is none.
 func TestPromptEmitsACompactContractForVerify(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv := newHandoffServer(t)
 	srv.deps.Config.PromptGrounding.Enabled = true

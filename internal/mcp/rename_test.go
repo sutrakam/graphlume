@@ -3,6 +3,7 @@ package mcp
 import "testing"
 
 func TestPartitionEditsSplitsApplyableFromReviewable(t *testing.T) {
+	parallelTest(t)
 	plan := partitionEdits([]RenameEdit{
 		{Path: "a.go", Line: 10, Confidence: "exact"},
 		{Path: "b.go", Line: 20, Confidence: "high"},
@@ -22,6 +23,7 @@ func TestPartitionEditsSplitsApplyableFromReviewable(t *testing.T) {
 }
 
 func TestPartitionEditsRefusesToClaimCompleteness(t *testing.T) {
+	parallelTest(t)
 	plan := partitionEdits([]RenameEdit{{Path: "a.go", Line: 1, Confidence: "exact"}})
 	if plan.Complete {
 		t.Error("a plan may never claim completeness; GraphLume cannot prove it found every reference")
@@ -32,6 +34,7 @@ func TestPartitionEditsRefusesToClaimCompleteness(t *testing.T) {
 }
 
 func TestPartitionEditsOnAnEmptySetIsStillAWarnedPlan(t *testing.T) {
+	parallelTest(t)
 	plan := partitionEdits(nil)
 	if len(plan.Apply) != 0 || len(plan.Review) != 0 {
 		t.Errorf("empty input must give an empty plan, got %+v", plan)
@@ -42,6 +45,7 @@ func TestPartitionEditsOnAnEmptySetIsStillAWarnedPlan(t *testing.T) {
 }
 
 func TestPartitionEditsIsDeterministic(t *testing.T) {
+	parallelTest(t)
 	in := []RenameEdit{
 		{Path: "z.go", Line: 1, Confidence: "exact"},
 		{Path: "a.go", Line: 9, Confidence: "exact"},

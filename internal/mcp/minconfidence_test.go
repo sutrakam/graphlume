@@ -181,6 +181,7 @@ func advertisedMinConfidence(t *testing.T, sess *sdk.ClientSession) map[string]b
 // parseMinConfidence's, so the message content — not just error-or-not — is
 // what this asserts.
 func TestMinConfidenceIsAdvertisedExactlyWhereItIsAccepted(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServerAt(t, t.TempDir(), seedMixedConfidence)
 	advertised := advertisedMinConfidence(t, sess)
 
@@ -244,6 +245,7 @@ func TestMinConfidenceIsAdvertisedExactlyWhereItIsAccepted(t *testing.T) {
 // way to notice. The error must also NAME the tiers: "invalid value" leaves the
 // caller guessing at the vocabulary.
 func TestInvalidMinConfidenceIsRejectedNamingTheTiers(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 	for name, takesIt := range minConfidenceSurface {
 		if !takesIt {
@@ -279,6 +281,7 @@ func TestInvalidMinConfidenceIsRejectedNamingTheTiers(t *testing.T) {
 // avoid widening blast radii, and context defaults to medium to
 // suppress ungrounded low-tier guesses.
 func TestOmittingMinConfidenceChangesNothing(t *testing.T) {
+	parallelTest(t)
 	equivalent := map[string]string{
 		"symbol":     "low",
 		"definition": "low",
@@ -308,6 +311,7 @@ func TestOmittingMinConfidenceChangesNothing(t *testing.T) {
 // A filter that silently shrinks the answer is the failure this whole feature
 // exists to avoid: a short list read as "nothing else exists".
 func TestMinConfidenceFiltersWeakResults(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 	for _, tool := range []string{"symbol", "definition", "references", "callers"} {
 		t.Run(tool, func(t *testing.T) {
@@ -332,6 +336,7 @@ func TestMinConfidenceFiltersWeakResults(t *testing.T) {
 // fire on minConf != low alone, so a floor that admits everything it was
 // handed would still claim an omission that never happened.
 func TestFloorNoteOnlyClaimsRealOmissions(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 
 	t.Run("symbol: the only match already clears the floor", func(t *testing.T) {
@@ -462,6 +467,7 @@ func seedMixedConfidence(ctx context.Context, reg *registry.Registry, runID int6
 }
 
 func TestWeakConfidenceWarningAdvisoryNote(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 
 	t.Run("callers warns when low confidence callers are included", func(t *testing.T) {
@@ -499,6 +505,7 @@ func TestWeakConfidenceWarningAdvisoryNote(t *testing.T) {
 }
 
 func TestMinConfidenceParameterDescriptions(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 	res, err := sess.ListTools(context.Background(), nil)
 	if err != nil {
@@ -548,6 +555,7 @@ func TestMinConfidenceParameterDescriptions(t *testing.T) {
 // agent that read the schema believed it was seeing name-only relationships
 // and was not.
 func TestImpactFloorIsDocumentedAsItBehaves(t *testing.T) {
+	parallelTest(t)
 	want := "Default " + string(impact.DefaultMinConfidence)
 
 	sess := newGraphTestServer(t, seedMixedConfidence)
@@ -597,6 +605,7 @@ func TestImpactFloorIsDocumentedAsItBehaves(t *testing.T) {
 }
 
 func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
+	parallelTest(t)
 	got, err := parseContextMinConfidence("")
 	if err != nil {
 		t.Fatalf("parseContextMinConfidence: %v", err)
@@ -627,6 +636,7 @@ func TestContextMinConfidenceDescriptionMatchesDefault(t *testing.T) {
 }
 
 func TestPlanMinConfidenceDescriptionMatchesDefault(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 	res, err := sess.ListTools(context.Background(), nil)
 	if err != nil {

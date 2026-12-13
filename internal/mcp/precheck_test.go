@@ -36,6 +36,7 @@ func precheckOf(t *testing.T, fs fullServer, path, content string) (verify.Prech
 // Over MCP: a Python file is unverified (passed null), never a pass; broken
 // Go is a go_syntax failure with its line; parsing Go says it is syntax only.
 func TestPrecheckToolIsHonestAboutWhatItChecked(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 
 	py, text := precheckOf(t, fs, "app/main.py", "def broken(:\n")

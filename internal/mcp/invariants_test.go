@@ -10,6 +10,7 @@ import (
 )
 
 func TestMCPJustInTimeInvariantsDelivery(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 

@@ -10,6 +10,7 @@ import (
 )
 
 func TestAnswerOpensUnreliableWhileIndexRebuilding(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	s := &Server{deps: Deps{MetaDir: dir}}
 	r := &Response{}

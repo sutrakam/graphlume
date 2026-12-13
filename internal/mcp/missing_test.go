@@ -54,6 +54,7 @@ func registryWith(t *testing.T, seed func(context.Context, *registry.Registry, i
 }
 
 func TestMissingSymbolSuggestsNearNames(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedNames("Charge", "Refund"))
 	text, res := answer(t, sess, "callers", map[string]any{"symbol": "Chargee"})
 	if res.IsError {
@@ -70,6 +71,7 @@ func TestMissingSymbolSuggestsNearNames(t *testing.T) {
 }
 
 func TestSuggestionsBoundedAndTimed(t *testing.T) {
+	parallelTest(t)
 	var names []string
 	for i := 0; i < 12; i++ {
 		names = append(names, fmt.Sprintf("Charge%c", 'A'+i))
@@ -98,6 +100,7 @@ func TestSuggestionsBoundedAndTimed(t *testing.T) {
 }
 
 func TestNoSuggestionsSaysSo(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedNames("Charge", "Refund"))
 	_, res := answer(t, sess, "callers", map[string]any{"symbol": "Zzqxjw"})
 	r := structured(t, res.StructuredContent)

@@ -40,6 +40,7 @@ func estRepo(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+// Sequential: its time bound does not hold beside the parallel tests.
 func TestEstateRenamePlansPerRepo(t *testing.T) {
 	app := estRepo(t, map[string]string{"main.go": "package app\n\nfunc run() {}\n\n// l\nfunc x() {\n}\n", "other.go": "package app\n"})
 	web := estRepo(t, map[string]string{"web.go": "package web\n\nfunc a() {}\n\nfunc b() {}\n\nfunc c() {}\n\nfunc d() {}\n\nfunc Fetch() { lib.Do() }\n"})
@@ -110,6 +111,7 @@ func estateEnvelopeText(t *testing.T, fs fullServer, action string) string {
 }
 
 func TestCrossRepoTrace(t *testing.T) {
+	parallelTest(t)
 	est := newFakeEstate()
 	fs := newFullServer(t, seedChain, withEstate(est))
 	res := callTool(t, fs.sess, "trace", map[string]any{"from": "useOrders", "member": "web"})
@@ -135,6 +137,7 @@ func TestCrossRepoTrace(t *testing.T) {
 }
 
 func TestEstateFindFusesMemberRankings(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withEstate(newFakeEstate()))
 	r, text := estateEnvelope(t, fs.sess, map[string]any{"action": "find", "symbol": "Do"})
 	if len(r.Items) != 3 {

@@ -63,6 +63,7 @@ func rootTestServer(t *testing.T, rr *RootRouter) *sdk.ClientSession {
 // worktrees is refused before anything is opened for it, including a
 // directory whose name only starts with a registered one's.
 func TestRootOutsideRegistryRefused(t *testing.T) {
+	parallelTest(t)
 	self, repo := t.TempDir(), t.TempDir()
 	built := 0
 	pool := multirepo.NewPool(multirepo.RuntimePoolConfig{}, func(_ context.Context, root string) (*multirepo.Runtime, error) {
@@ -103,6 +104,7 @@ func TestRootOutsideRegistryRefused(t *testing.T) {
 // A linked worktree of a registered repository resolves to itself: the
 // checkout's own index, not the repository's.
 func TestRootResolvesLinkedWorktree(t *testing.T) {
+	parallelTest(t)
 	repo, wt := t.TempDir(), t.TempDir()
 	admin := filepath.Join(repo, ".git", "worktrees", "wt")
 	if err := os.MkdirAll(admin, 0o755); err != nil {
@@ -131,6 +133,7 @@ func TestRootResolvesLinkedWorktree(t *testing.T) {
 // Roots are served from the runtime pool: past its byte budget the least
 // recently used one is closed, and the server's own root never takes a slot.
 func TestRootPoolEvictsByBudget(t *testing.T) {
+	parallelTest(t)
 	self, a, b := t.TempDir(), t.TempDir(), t.TempDir()
 	var mu sync.Mutex
 	closed := map[string]int{}

@@ -32,6 +32,7 @@ func scopeItems(n int) []Item {
 // A tool that holds its whole result filters before it pages: the total is
 // what the token may read and every page is full.
 func TestPathScopePaginateCountsOnlyReadable(t *testing.T) {
+	parallelTest(t)
 	l := DefaultLimits()
 	var seen []string
 	offset := 0
@@ -72,6 +73,7 @@ func TestPathScopePaginateCountsOnlyReadable(t *testing.T) {
 // total is not one the token may be told, even when this page lost nothing,
 // and paging still reaches every readable row.
 func TestPathScopeStorePagedTotalWithheld(t *testing.T) {
+	parallelTest(t)
 	l := DefaultLimits()
 	all := scopeItems(30)
 	var seen []string
@@ -110,6 +112,7 @@ func TestPathScopeStorePagedTotalWithheld(t *testing.T) {
 // A rename plan and a test plan are never trimmed by the bounds, so the
 // scope has to narrow them itself.
 func TestPathScopeNarrowsPlans(t *testing.T) {
+	parallelTest(t)
 	r := &Response{
 		Summary: "Rename touches 4 sites.",
 		RenamePlan: &RenamePlan{
@@ -148,6 +151,7 @@ func TestPathScopeNarrowsPlans(t *testing.T) {
 // summary and notes are withheld when they name a file outside the paths,
 // even when no row was dropped.
 func TestPathScopeNarrowsEveryFileBlock(t *testing.T) {
+	parallelTest(t)
 	r := &Response{
 		Summary: "No route found from A (lib/a.go:3) to B (lib/b.go:9) within 6 hop(s).",
 		Notes:   []string{"This is not proof that none exists.", "unbound call to x at lib/c.go:4"},
@@ -200,6 +204,7 @@ func TestPathScopeNarrowsEveryFileBlock(t *testing.T) {
 // pathLikeTokens are what the text check reads as files; prose and
 // qualified names are not.
 func TestPathScopeTextCheck(t *testing.T) {
+	parallelTest(t)
 	for s, want := range map[string]bool{
 		"Found 3 result(s).":                    true,
 		"see svc/a.go:12 and svc/b.go.":         true,
@@ -218,6 +223,7 @@ func TestPathScopeTextCheck(t *testing.T) {
 // paths-scoped server does not offer them, and a token that names one is
 // refused at start, not served the whole repository.
 func TestPathScopeWithholdsWholeRepositoryTools(t *testing.T) {
+	parallelTest(t)
 	srv, _ := editFixture(t, &countingRefresher{})
 	full, err := srv.ScopedAs(config.MCPFull, nil, Permissions{Role: "viewer"})
 	if err != nil {

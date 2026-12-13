@@ -10,6 +10,7 @@ import (
 // stale. What they owe is that the working tree is untouched: every byte of a
 // CRLF, BOM, no-final-newline or Latin-1 file is the same after the call.
 func TestPatchAndPreviewEditLeaveEveryByte(t *testing.T) {
+	parallelTest(t)
 	files := map[string]string{
 		"crlf.go":   "package p\r\n\r\nfunc F() {}\r\n",
 		"bom.go":    "\xEF\xBB\xBFpackage p\n\nfunc G() {}\n",

@@ -36,6 +36,7 @@ func readResource(t *testing.T, sess *sdk.ClientSession, uri string) (*sdk.ReadR
 // TestResourcesListTheDenyListAndThePolicy: every profile lists the three
 // resources, compact included, and adds no tool for them.
 func TestResourcesListTheDenyListAndThePolicy(t *testing.T) {
+	parallelTest(t)
 	for _, p := range []config.MCPProfile{config.MCPCompact, config.MCPMinimal, config.MCPFull} {
 		fs := newFullServer(t, seedChain, withProfile(p))
 		res, err := fs.sess.ListResources(context.Background(), nil)
@@ -65,6 +66,7 @@ func TestResourcesListTheDenyListAndThePolicy(t *testing.T) {
 // not to read: the same list, by the same function, context's stable block
 // carries.
 func TestDenyListResourceServesTheClassifiers(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedScope)
 	res, raw := readResource(t, fs.sess, resourceDenyList)
 	var got DenyList
@@ -100,6 +102,7 @@ func TestDenyListResourceServesTheClassifiers(t *testing.T) {
 // served, and the files are unresolved, not an empty list that reads as
 // "nothing to avoid".
 func TestDenyListWithoutAnIndexIsUnresolved(t *testing.T) {
+	parallelTest(t)
 	db, err := store.OpenMemory(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +126,7 @@ func TestDenyListWithoutAnIndexIsUnresolved(t *testing.T) {
 // block the server runs with, each configured rule with its SARIF id, in the
 // catalogue's order.
 func TestPolicyResourceServesTheActiveRules(t *testing.T) {
+	parallelTest(t)
 	limit := policy.MaxOutDegree{Scope: "svc", Limit: 40}
 	active := policy.Policy{
 		ForbidEdge:   []policy.ForbidEdge{{Name: "no store from api", From: "api/**", To: "svc/**"}},
@@ -165,6 +169,7 @@ func TestPolicyResourceServesTheActiveRules(t *testing.T) {
 }
 
 func TestUnknownResourceIsNotFound(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	if _, err := fs.sess.ReadResource(context.Background(), &sdk.ReadResourceParams{URI: "graphlume://conventions"}); err == nil {
 		t.Fatal("an unknown resource was read")
@@ -176,6 +181,7 @@ func TestUnknownResourceIsNotFound(t *testing.T) {
 // which every profile exposes (compact as action: overview), carries them
 // in its structured result and names them in its notes.
 func TestResourceDocumentsAreReachableThroughOverview(t *testing.T) {
+	parallelTest(t)
 	limit := policy.MaxOutDegree{Scope: "svc", Limit: 40}
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPCompact} {
 		fs := newFullServer(t, seedScope, withProfile(p), withPolicy(policy.Policy{MaxOutDegree: &limit}))
@@ -222,6 +228,7 @@ func TestResourceDocumentsAreReachableThroughOverview(t *testing.T) {
 // TestResourceTemplatesListed: symbol and outline are templates, read through
 // the same handlers as the tools, and status is a plain resource.
 func TestResourceTemplatesListed(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "svc"), 0o755); err != nil {
 		t.Fatal(err)
@@ -267,6 +274,7 @@ func (changedRefresher) Refresh(context.Context) RefreshOutcome {
 // TestResourcesUpdatedAfterRefresh: a client subscribed to status and to a
 // file's outline is told when a refresh re-indexed that file.
 func TestResourcesUpdatedAfterRefresh(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, func(d *Deps) { d.Refresher = changedRefresher{} })
 	got := make(chan string, 8)
 	client := sdk.NewClient(&sdk.Implementation{Name: "sub", Version: "1"}, &sdk.ClientOptions{

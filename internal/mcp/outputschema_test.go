@@ -30,6 +30,7 @@ func outputSchemaOf(t *testing.T, fs fullServer, tool string) map[string]any {
 
 // The items array names the fields an agent reads, each optional.
 func TestOutputSchemaItemsTyped(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	for _, tool := range []string{"callers", "outline", "search"} {
 		sc := outputSchemaOf(t, fs, tool)
@@ -53,6 +54,7 @@ func TestOutputSchemaItemsTyped(t *testing.T) {
 // requirement is unchanged and the item schema is open, so a field it does not
 // name (fqn, excerpt, relevance), an empty item or an absent items passes.
 func TestOutputSchemaBackwardCompatible(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	sc := outputSchemaOf(t, fs, "callers")
 	if req, _ := sc["required"].([]any); len(req) != 1 || req[0] != "summary" {

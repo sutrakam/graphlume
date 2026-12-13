@@ -23,6 +23,7 @@ const compactSchemaTokens = 1326
 // its measured schema cost. Every exposed schema rides on every request an
 // agent makes, so this is the figure the compact profile is chosen for.
 func TestProfileSchemaTokenBudget(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	ctx := context.Background()
 	inv, err := fs.srv.NewInvoker(ctx, "cli")
@@ -66,6 +67,7 @@ var compactFigureRes = []*regexp.Regexp{
 // compact profile to the schema cost the server measures now, within 3%, so
 // the figure is re-stated when the front door grows rather than left behind.
 func TestCompactSchemaFigureInDocs(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	ctx := context.Background()
 	inv, err := fs.srv.NewInvoker(ctx, "cli")
@@ -157,6 +159,7 @@ func readDoc(t *testing.T, path string) (string, bool) {
 // profile gains `estate` when an estate is configured; both counts are
 // accepted, and the unqualified "N tools in all" is held to the full count.
 func TestProfileToolCountsInDocs(t *testing.T) {
+	parallelTest(t)
 	count := func(id config.MCPProfile, opts ...fullOption) int {
 		fs := newFullServer(t, seedChain, append([]fullOption{withProfile(id), withReports(&fakeReports{})}, opts...)...)
 		res, err := fs.sess.ListTools(context.Background(), nil)
@@ -214,6 +217,7 @@ var profileSchemaRes = []*regexp.Regexp{
 // 3%, as TestCompactSchemaFigureInDocs does for compact: BENCHMARKS.md once
 // said 14,777 tokens for full on one line and 19,240 on another.
 func TestProfileSchemaFiguresInDocs(t *testing.T) {
+	parallelTest(t)
 	measured := map[string]float64{}
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
 		fs := newFullServer(t, seedChain, withProfile(p), withReports(&fakeReports{}))

@@ -11,6 +11,7 @@ import (
 // framed as a non-answer through Reliability, so the first line opens with
 // the UNKNOWN lead rather than carrying the word inside the summary.
 func TestPDGSkippedFunctionLeadsUnknown(t *testing.T) {
+	parallelTest(t)
 	meta := t.TempDir()
 	srv := pdgServer(t, meta)
 	rec, ok := pdg.Load(meta)

@@ -27,6 +27,7 @@ func packArgsFor() map[string]any {
 }
 
 func TestPackByteStableAcrossCalls(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
 	a := resultText(callTool(t, fs.sess, "graphlume", packArgsFor()))
@@ -40,6 +41,7 @@ func TestPackByteStableAcrossCalls(t *testing.T) {
 }
 
 func TestPackByteStableAcrossUnrelatedReindex(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
 	before := resultText(callTool(t, fs.sess, "graphlume", packArgsFor()))
@@ -60,6 +62,7 @@ func TestPackByteStableAcrossUnrelatedReindex(t *testing.T) {
 }
 
 func TestPackUnchangedSinceEtag(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
 	args := packArgsFor()
@@ -78,6 +81,7 @@ func TestPackUnchangedSinceEtag(t *testing.T) {
 }
 
 func TestEtagChangesWhenUsedSymbolChanges(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
 	args := packArgsFor()

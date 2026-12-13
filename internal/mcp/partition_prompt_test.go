@@ -12,6 +12,7 @@ import (
 // to keep a partition whose independence is unproven with the work its reason
 // names, and to show the plan before starting anyone.
 func TestPartitionPromptKeepsUnprovenPartitionsTogether(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	fs := newFullServer(t, seedChain)
 	got, err := fs.sess.GetPrompt(ctx, &sdk.GetPromptParams{

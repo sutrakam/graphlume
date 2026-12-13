@@ -38,6 +38,7 @@ func seedOutbound(ctx context.Context, reg *registry.Registry, runID int64) {
 }
 
 func TestOutboundCallsListed(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedOutbound, withProfile(config.MCPCompact))
 	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "outbound"}))
 	for _, want := range []string{"/billing/charge", "/users.UserService/Get", "/graphql", "via grpc", "via graphql", "svc/client.go"} {

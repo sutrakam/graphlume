@@ -28,6 +28,7 @@ func renameFixture(t *testing.T, allowEdits bool) (*Server, string, []RenameEdit
 }
 
 func TestRenameApplyNeedsToken(t *testing.T) {
+	parallelTest(t)
 	s, root, sites := renameFixture(t, true)
 	ctx := context.Background()
 
@@ -56,6 +57,7 @@ func TestRenameApplyNeedsToken(t *testing.T) {
 }
 
 func TestRenameApplyRefusesChangedFile(t *testing.T) {
+	parallelTest(t)
 	s, root, sites := renameFixture(t, true)
 	ctx := context.Background()
 	tok, note := s.grantRename(ctx, 0, "Old", "Fresh", sites, false)
@@ -76,6 +78,7 @@ func TestRenameApplyRefusesChangedFile(t *testing.T) {
 }
 
 func TestRenameTokenSingleUse(t *testing.T) {
+	parallelTest(t)
 	s, _, sites := renameFixture(t, true)
 	ctx := context.Background()
 	tok, _ := s.grantRename(ctx, 0, "Old", "Fresh", sites, false)
@@ -88,6 +91,7 @@ func TestRenameTokenSingleUse(t *testing.T) {
 }
 
 func TestRenameTokenExpiresAfterFifteenMinutes(t *testing.T) {
+	parallelTest(t)
 	s, _, sites := renameFixture(t, true)
 	now := time.Now()
 	s.now = func() time.Time { return now }
@@ -99,6 +103,7 @@ func TestRenameTokenExpiresAfterFifteenMinutes(t *testing.T) {
 }
 
 func TestRenameReadOnlyGivesNoTokenAndRefusesApply(t *testing.T) {
+	parallelTest(t)
 	s, root, sites := renameFixture(t, false)
 	tok, note := s.grantRename(context.Background(), 0, "Old", "Fresh", sites, false)
 	if tok != "" || !strings.Contains(note, "Read-only") {
@@ -113,6 +118,7 @@ func TestRenameReadOnlyGivesNoTokenAndRefusesApply(t *testing.T) {
 }
 
 func TestRenameRefusesHeuristicByDefault(t *testing.T) {
+	parallelTest(t)
 	s, root, sites := renameFixture(t, true)
 	ctx := context.Background()
 	tok, note := s.grantRename(ctx, 0, "Old", "Fresh", sites, true)
@@ -166,6 +172,7 @@ func TestRenamePostconditionMismatchReported(t *testing.T) {
 }
 
 func TestRenameDeltaFlagsUnplannedChange(t *testing.T) {
+	parallelTest(t)
 	gr := renameGrant{name: "Old", newName: "Fresh", edits: []edit.FileEdit{{Path: "a.go", Lines: map[int][]int{1: {-1}}}}}
 	before := map[string][]byte{"a.go": []byte("Old()\nkeep\n")}
 	if d := renameDelta(before, map[string][]byte{"a.go": []byte("Fresh()\nkeep\n")}, gr); len(d) != 0 {

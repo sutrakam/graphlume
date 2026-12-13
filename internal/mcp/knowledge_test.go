@@ -69,6 +69,7 @@ func knowledgeFixture() authoredHistory {
 }
 
 func TestListKnowledgeRisksIsOnTheFullProfileOnly(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedKnowledge)
 	if !containsTool(full.srv.Tools(), "busfactor") {
 		t.Error("the full profile does not expose busfactor")
@@ -89,6 +90,7 @@ func containsTool(tools []string, name string) bool {
 }
 
 func TestListKnowledgeRisksRanksTheMostConcentratedFirst(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedKnowledge, withOwners(knowledgeFixture()))
 	res := callTool(t, fs.sess, "busfactor", map[string]any{})
 	text := resultText(res)
@@ -124,6 +126,7 @@ func TestListKnowledgeRisksRanksTheMostConcentratedFirst(t *testing.T) {
 // The answer goes into a model's context. It must never carry an address, in
 // the text or in the structured form.
 func TestListKnowledgeRisksNeverReturnsAnAddress(t *testing.T) {
+	parallelTest(t)
 	h := knowledgeFixture()
 	// One author whose git name IS their address, and one name sharing an
 	// address with another, which the answer mentions by name only.
@@ -152,6 +155,7 @@ func TestListKnowledgeRisksNeverReturnsAnAddress(t *testing.T) {
 }
 
 func TestListKnowledgeRisksHonoursItsArguments(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedKnowledge, withOwners(knowledgeFixture()))
 
 	one := resultText(callTool(t, fs.sess, "busfactor", map[string]any{"limit": 1}))
@@ -221,6 +225,7 @@ func TestListKnowledgeRisksHonoursItsArguments(t *testing.T) {
 // No history is a state of the world. The answer says nothing was measured,
 // which is not the same as nothing being at risk.
 func TestListKnowledgeRisksWithoutHistoryIsGuidance(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedKnowledge)
 	res := callTool(t, fs.sess, "busfactor", map[string]any{})
 	text := strings.Join(strings.Fields(resultText(res)), " ")
@@ -242,6 +247,7 @@ func TestListKnowledgeRisksWithoutHistoryIsGuidance(t *testing.T) {
 // A long author name must not push a row past the per-item bound and take the
 // figures after it with it.
 func TestListKnowledgeRisksBoundsLongNames(t *testing.T) {
+	parallelTest(t)
 	long := strings.Repeat("Aurelia-Maximiliana ", 20)
 	h := authoredHistory(authored(6, 0, long, "a@example.com", "svc/flow.go"))
 	fs := newFullServer(t, seedKnowledge, withOwners(h))

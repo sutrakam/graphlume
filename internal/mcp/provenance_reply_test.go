@@ -11,6 +11,7 @@ import (
 // skeleton and prompt answers name the committed run, so their provenance
 // line describes the index that exists instead of "revision 0, no commit".
 func TestSkeletonAndPromptNameTheCurrentRun(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	root := srv.deps.Config.RepoRoot
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n\nfunc A() int {\n\treturn 1\n}\n"), 0o600); err != nil {
@@ -42,6 +43,7 @@ func TestSkeletonAndPromptNameTheCurrentRun(t *testing.T) {
 // to the response's size bound, and the bodies a Python skeleton prunes are
 // counted.
 func TestSkeletonReturnsTheWholeSkeletonAndCountsPythonBodies(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	root := srv.deps.Config.RepoRoot
 	var b strings.Builder

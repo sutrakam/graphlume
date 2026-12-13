@@ -11,6 +11,7 @@ import (
 )
 
 func TestSearchGraphTool(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
 	ctx := context.Background()
 
@@ -53,6 +54,7 @@ func TestSearchGraphTool(t *testing.T) {
 // renders under SOURCE EVIDENCE, below GraphLume's own one-line statement,
 // never as unlabelled text.
 func TestGraphRowsAreSourceEvidence(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
 	text, _ := answer(t, fs.sess, "graph", map[string]any{"query": "SELECT name FROM symbols ORDER BY name"})
 	meta, evidence, ok := strings.Cut(text, "=== SOURCE EVIDENCE ===")
@@ -71,6 +73,7 @@ func TestGraphRowsAreSourceEvidence(t *testing.T) {
 }
 
 func TestGraphToolStructuredRows(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
 	_, res := answer(t, fs.sess, "graph", map[string]any{
 		"query": "SELECT name, 'A | B' AS sig FROM symbols WHERE name = 'entry'",
@@ -97,6 +100,7 @@ func TestGraphToolStructuredRows(t *testing.T) {
 // TestGraphErrorHasHint: a rejected query is an invalid_argument whose hint
 // names the tables and columns the query may use.
 func TestGraphErrorHasHint(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
 	text, res := answer(t, fs.sess, "graph", map[string]any{"query": "SELECT nope FROM no_such_table"})
 	if !res.IsError {

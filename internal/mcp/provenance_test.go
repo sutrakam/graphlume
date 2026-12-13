@@ -15,6 +15,7 @@ import (
 )
 
 func TestProvenanceMatchingHeadIsNotStale(t *testing.T) {
+	parallelTest(t)
 	p := ProvenanceFor("abc123", "abc123", 30)
 	if !p.HeadMatchesBuild {
 		t.Error("identical SHAs must report HeadMatchesBuild")
@@ -25,6 +26,7 @@ func TestProvenanceMatchingHeadIsNotStale(t *testing.T) {
 }
 
 func TestProvenanceDifferentHeadIsStale(t *testing.T) {
+	parallelTest(t)
 	p := ProvenanceFor("abc123", "def456", 30)
 	if p.HeadMatchesBuild {
 		t.Error("different SHAs must not report HeadMatchesBuild")
@@ -38,6 +40,7 @@ func TestProvenanceDifferentHeadIsStale(t *testing.T) {
 // NOTHING about staged, unstaged or untracked files, and a field named
 // "is_stale: false" implies otherwise. The caveat must always be present.
 func TestProvenanceNeverClaimsACleanWorktree(t *testing.T) {
+	parallelTest(t)
 	p := ProvenanceFor("abc123", "abc123", 0)
 	lower := strings.ToLower(p.Caveat)
 	if !strings.Contains(lower, "uncommitted") && !strings.Contains(lower, "unstaged") {
@@ -48,6 +51,7 @@ func TestProvenanceNeverClaimsACleanWorktree(t *testing.T) {
 // An unknown HEAD — not a git repository, or git unavailable — must not be
 // rendered as a match.
 func TestProvenanceUnknownHeadIsNotAMatch(t *testing.T) {
+	parallelTest(t)
 	p := ProvenanceFor("abc123", "", 10)
 	if p.HeadMatchesBuild {
 		t.Error("an unknown HEAD must never report a match")
@@ -58,6 +62,7 @@ func TestProvenanceUnknownHeadIsNotAMatch(t *testing.T) {
 // mismatch wording ("built from  but HEAD is ...") would render with a
 // blank commit; this must be worded as its own case instead.
 func TestProvenanceEmptyBuiltAtSHAIsWordedDistinctly(t *testing.T) {
+	parallelTest(t)
 	p := ProvenanceFor("", "abc123", 10)
 	if p.HeadMatchesBuild {
 		t.Error("an empty build SHA must never report a match")
@@ -72,6 +77,7 @@ func TestProvenanceEmptyBuiltAtSHAIsWordedDistinctly(t *testing.T) {
 }
 
 func TestProvenanceCarriesAge(t *testing.T) {
+	parallelTest(t)
 	p := ProvenanceFor("abc123", "abc123", 4242)
 	if p.AgeSeconds != 4242 {
 		t.Errorf("AgeSeconds = %d, want 4242", p.AgeSeconds)
@@ -79,6 +85,7 @@ func TestProvenanceCarriesAge(t *testing.T) {
 }
 
 func TestFreshnessStates(t *testing.T) {
+	parallelTest(t)
 	cases := []struct{ built, head, want string }{
 		{"abc123", "abc123", FreshnessCurrent},
 		{"abc123", "def456", FreshnessBehind},
@@ -104,6 +111,7 @@ func TestFreshnessStates(t *testing.T) {
 // repository: a build commit that is not an ancestor of HEAD is diverged, an
 // ancestor stays behind, and an unreadable build commit falls back to unknown.
 func TestClassifyDivergence(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	repo, err := gogit.PlainInit(dir, false)
 	if err != nil {
