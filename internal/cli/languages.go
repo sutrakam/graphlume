@@ -54,7 +54,10 @@ func buildLanguageReport() languageReport {
 }
 
 func newLanguagesCmd(g *Global) *cobra.Command {
-	var verbose bool
+	var (
+		verbose bool
+		format  string
+	)
 	cmd := &cobra.Command{
 		Use:   "languages",
 		Short: "Report what GraphLume can do for each language it parses",
@@ -74,12 +77,26 @@ of a language's definitions and calls are actually found was measured by hand
 and varies widely within every tier: see BENCHMARKS.md.
 
 The groups are derived from what the parser can do at run time, not from a
-list, so this output always matches what the binary can actually do.`,
+list, so this output always matches what the binary can actually do.
+
+--format markdown prints every language with its tier, the compiler indexer
+that proves it, and the route frameworks and ORMs recognised in its files;
+docs/reference/languages.md is that output.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			rep := buildLanguageReport()
 
-			if g.JSON {
+			// The global --json asks for JSON like every other command does;
+			// an explicit --format still decides.
+			if g.JSON && !cmd.Flags().Changed("format") {
 				return emitJSON(cmd.OutOrStdout(), rep)
+			}
+			switch format {
+			case "markdown":
+				_, err := fmt.Fprint(cmd.OutOrStdout(), renderLanguagesMarkdown(rep))
+				return err
+			case "text":
+			default:
+				return exitUsage(fmt.Errorf("--format %q: want text or markdown (--json prints the report as JSON)", format))
 			}
 
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
@@ -108,5 +125,6 @@ list, so this output always matches what the binary can actually do.`,
 		},
 	}
 	cmd.Flags().BoolVar(&verbose, "verbose", false, "list the parsed-tier and text-only languages too")
+	cmd.Flags().StringVar(&format, "format", "text", "output format: text, or markdown for the full capability matrix")
 	return cmd
 }
