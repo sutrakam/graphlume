@@ -103,6 +103,7 @@ The archive names carry the release tag (e.g. `v1.1.0`; macOS and Linux archives
 | **Linux ARMv7** | 32-bit Raspberry Pi OS and other 32-bit ARM | `graphlume_v1.1.0_linux_armv7.tar.xz` |
 | **Linux x86** | 32-bit Linux | `graphlume_v1.1.0_linux_386.tar.xz` |
 | **FreeBSD AMD64** | FreeBSD on x86_64 | `graphlume_v1.1.0_freebsd_amd64.tar.xz` |
+| **FreeBSD ARM64** | FreeBSD on arm64 (aarch64) | `graphlume_v1.1.0_freebsd_arm64.tar.xz` |
 
 Every archive holds the binary, `LICENSE`, `NOTICE` and `README.md` at its top level, with no enclosing directory. Unpack it (`tar -xJf` for a `.tar.xz`) and move `graphlume` (or `graphlume.exe`) to a directory on your `PATH`. A binary downloaded with a browser on macOS is quarantined; `xattr -d com.apple.quarantine graphlume` clears it.
 

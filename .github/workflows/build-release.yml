@@ -162,6 +162,16 @@ jobs:
           CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/freebsd_amd64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/freebsd_amd64/
           tar -cf - -C dist/freebsd_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_freebsd_amd64.tar.xz"
+          echo "==> Building freebsd/arm64"
+          mkdir -p dist/freebsd_arm64
+          CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/freebsd_arm64/graphlume ./cmd/graphlume
+          # Smoke check: a cross build cannot run here, so read what it was built as.
+          meta="$(go version -m dist/freebsd_arm64/graphlume)"
+          for want in 'GOOS=freebsd' 'GOARCH=arm64' 'CGO_ENABLED=0'; do
+            printf '%s\n' "$meta" | grep -q "$want" || { echo "::error::freebsd/arm64 binary lacks $want"; exit 1; }
+          done
+          cp LICENSE NOTICE README.md THIRD_PARTY.md dist/freebsd_arm64/
+          tar -cf - -C dist/freebsd_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md | xz -T0 -9e > "dist/graphlume_${VERSION}_freebsd_arm64.tar.xz"
 
           # The _cgo archives are built in a manylinux2014 image (glibc 2.17)
           # so they run on old distributions; check-glibc.sh fails the build
@@ -206,9 +216,9 @@ jobs:
             --binary dist/linux_amd64_cgo/graphlume --binary dist/linux_arm64_cgo/graphlume \
             --binary dist/windows_amd64/graphlume.exe --binary dist/windows_arm64/graphlume.exe \
             --binary dist/linux_armv7/graphlume --binary dist/linux_386/graphlume \
-            --binary dist/windows_386/graphlume.exe --binary dist/freebsd_amd64/graphlume
+            --binary dist/windows_386/graphlume.exe --binary dist/freebsd_amd64/graphlume --binary dist/freebsd_arm64/graphlume
 
-          rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64 dist/windows_arm64 dist/linux_armv7 dist/linux_386 dist/windows_386 dist/freebsd_amd64
+          rm -rf dist/darwin_amd64 dist/darwin_arm64 dist/universal_mac dist/linux_amd64 dist/linux_arm64 dist/linux_amd64_cgo dist/linux_arm64_cgo dist/windows_amd64 dist/windows_arm64 dist/linux_armv7 dist/linux_386 dist/windows_386 dist/freebsd_amd64 dist/freebsd_arm64
 
           echo "==> Generating SHA256 checksums"
           # shellcheck disable=SC2035

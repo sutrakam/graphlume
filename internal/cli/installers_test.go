@@ -70,8 +70,8 @@ func workflowArchives(t *testing.T) []releaseArchive {
 	for _, m := range zipRE.FindAllStringSubmatch(wf, -1) {
 		out = append(out, releaseArchive{name: m[1], members: strings.Fields(m[2])})
 	}
-	if len(out) != 10 {
-		t.Fatalf("read %d versioned archives out of build-release.yml, want the 10 release targets: %+v\n"+
+	if len(out) != 11 {
+		t.Fatalf("read %d versioned archives out of build-release.yml, want the 11 release targets: %+v\n"+
 			"If the workflow now builds archives another way, teach this test the new shape; "+
 			"the installers depend on the layout it is checking.", len(out), out)
 	}
@@ -115,7 +115,7 @@ func TestInstallersMatchTheReleaseWorkflow(t *testing.T) {
 	if !strings.Contains(sh, `tar -xJf "${tmp}/${archive}"`) {
 		t.Error("install.sh does not unpack the .tar.xz archive with tar -xJf")
 	}
-	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64", "linux_armv7", "linux_386", "freebsd_amd64"} {
+	for _, target := range []string{"darwin_amd64", "darwin_arm64", "linux_amd64", "linux_arm64", "linux_armv7", "linux_386", "freebsd_amd64", "freebsd_arm64"} {
 		name := "graphlume_${VERSION}_" + target + ".tar.xz"
 		if _, ok := byName[name]; !ok {
 			t.Errorf("install.sh can ask for %s, which build-release.yml does not build", name)
@@ -699,6 +699,7 @@ func TestInstallShDetectsArmv7(t *testing.T) {
 		{"Linux", "i686", "linux", "386"},
 		{"Linux", "i386", "linux", "386"},
 		{"FreeBSD", "amd64", "freebsd", "amd64"},
+		{"FreeBSD", "arm64", "freebsd", "arm64"},
 	} {
 		release, archive, _, _ := installShReleaseFor(t, version, tc.osName, tc.arch, ".tar.xz")
 		bin := t.TempDir()
