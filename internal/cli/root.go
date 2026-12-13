@@ -69,6 +69,9 @@ type Global struct {
 	hookReadOnly bool
 	JSON         bool
 	Verbose      bool
+	// LogLevel, set by --log-level, is debug, info, warn or error; empty
+	// leaves -v, -q or the default (warn) to decide (resolveLogLevel).
+	LogLevel string
 	// At, set by --at, is the revision a read command answers at; see at.go.
 	At string
 	// ephemeral is set on the Global that indexes a temporary checkout for
@@ -149,6 +152,7 @@ func (g *Global) cloneForBackground(workers int, noExternalCompilers bool) *Glob
 		JSON:                g.JSON,
 		Verbose:             g.Verbose,
 		Quiet:               g.Quiet,
+		LogLevel:            g.LogLevel,
 		Project:             g.Project,
 		Workspace:           g.Workspace,
 		cfg:                 g.cfg,
@@ -269,8 +273,9 @@ QUICK START:
 	pf := root.PersistentFlags()
 	pf.BoolVar(&g.JSON, "json", false, "emit machine-readable JSON on stdout")
 	pf.StringVar(&g.ExitCodes, "exit-codes", "", "set to legacy to restore the exit codes used before the 0/1/2/3/4 convention (one release)")
-	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose logging")
-	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "suppress all logging")
+	pf.BoolVarP(&g.Verbose, "verbose", "v", false, "verbose output and debug logging (--log-level debug)")
+	pf.BoolVarP(&g.Quiet, "quiet", "q", false, "no progress output, and log errors only (--log-level error)")
+	pf.StringVar(&g.LogLevel, "log-level", "", "log records at this level and above to stderr: debug, info, warn or error (default warn)")
 	pf.StringVar(&g.Project, "project", "", "project root (default: current directory)")
 	pf.StringVar(&g.At, "at", "", atHelp)
 	pf.StringVar(&g.Pprof, "pprof", "", "write a Go profile of this command when it ends: cpu|heap|heap-peak|block|mutex (heap-peak: the heap at its largest; read it with go tool pprof)")
@@ -511,18 +516,18 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	}
 	// Diagnostics stay out of what a person reads unless they ask for them:
 	// commands print their own progress and results.
-	level := "warn"
-	if g.Verbose {
-		level = "debug"
+	levelSet := false
+	if f := cmd.Flags().Lookup("log-level"); f != nil {
+		levelSet = f.Changed
 	}
-	g.log = observe.New(observe.Options{
-		Level: level,
-		JSON:  g.JSON,
-		Quiet: g.Quiet,
-	})
-	// At a terminal, and unless the records were asked for (--verbose) or
-	// are read by a program (--json), a warning is shown as a warning.
-	if !g.JSON && !g.Quiet && !g.Verbose && colorSupported(cmd.ErrOrStderr()) {
+	level, err := resolveLogLevel(g.LogLevel, levelSet, g.Verbose, g.Quiet)
+	if err != nil {
+		return err
+	}
+	g.log = observe.New(observe.Options{Level: level, JSON: g.JSON})
+	// At a terminal, and unless debug records were asked for or are read
+	// by a program (--json), a record is shown the way a person reads it.
+	if !g.JSON && level != "debug" && colorSupported(cmd.ErrOrStderr()) {
 		g.log = slog.New(observe.WithTrace(newHumanLogHandler(cmd.ErrOrStderr(), observe.Level(level))))
 	}
 
@@ -1083,3 +1088,33 @@ func nearestIndexedRoot(dir string) string {
 // and nothing else changes. The public source tree leaves out the Studio this
 // way.
 var optionalCommands []func(*Global) *cobra.Command
+
+// resolveLogLevel is the log level a run uses. --log-level wins when given;
+// -v means debug and -q means error. A combination that asks for two levels
+// is refused rather than one being picked silently.
+func resolveLogLevel(level string, levelSet, verbose, quiet bool) (string, error) {
+	if verbose && quiet {
+		return "", fmt.Errorf("%w: --verbose and --quiet contradict each other; pass one of them, or --log-level", errInvalidArgument)
+	}
+	if levelSet {
+		switch level {
+		case "debug", "info", "warn", "error":
+		default:
+			return "", fmt.Errorf("%w: --log-level %q: want debug, info, warn or error", errInvalidArgument, level)
+		}
+		if verbose && level != "debug" {
+			return "", fmt.Errorf("%w: --verbose means --log-level debug, and --log-level %s was given too; pass one", errInvalidArgument, level)
+		}
+		if quiet && level != "error" {
+			return "", fmt.Errorf("%w: --quiet means --log-level error, and --log-level %s was given too; pass one", errInvalidArgument, level)
+		}
+		return level, nil
+	}
+	switch {
+	case verbose:
+		return "debug", nil
+	case quiet:
+		return "error", nil
+	}
+	return "warn", nil
+}

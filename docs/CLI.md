@@ -18,8 +18,9 @@ Available on every command.
 | `--json` | emit machine-readable JSON on stdout |
 | `--project <dir>` | project root (default: current directory) |
 | `--at <rev>` | answer `search`, `symbol`, `references`, `callers`, `callees`, `implementations`, `path` and `query` at another commit, branch or tag. The shared store's kept index of that commit is used when there is one; otherwise the commit is checked out into a temporary detached worktree, indexed, and both are removed when the command ends. The answer is labelled on stderr with the commit, and with the files that index could not parse. Every other command refuses it |
-| `-q`, `--quiet` | suppress all logging |
-| `-v`, `--verbose` | verbose logging |
+| `--log-level <level>` | write log records at this level and above to stderr: `debug`, `info`, `warn` (the default) or `error`. `-v` means `debug` and `-q` means `error`; `-v` with `-q`, or a `--log-level` that contradicts either, is refused (exit 2) |
+| `-q`, `--quiet` | print no progress, and log errors only (`--log-level error`) |
+| `-v`, `--verbose` | verbose output and debug logging (`--log-level debug`) |
 | `--exit-codes legacy` | restore the exit codes used before the convention in [Exit codes](#exit-codes), for one release |
 | `--color <mode>` | colour the output: `auto` (default: on for a terminal), `always` or `never`. In `auto`, `FORCE_COLOR` or `CLICOLOR_FORCE` (any value but `0` or `false`) turns colour on for a pipe or file, and `NO_COLOR` or `TERM=dumb` turns it off. The flag wins over all of them, and `always` still needs a terminal that accepts escape sequences |
 | `--allow-root` | run as root; without it every command but `version`, `help`, `completion` and bare `statusline` refuses, because it would make `~/.graphlume` and the index root-owned. Only the bare `statusline` is exempt, because it writes nothing; `statusline install` and `statusline remove` write Claude Code's settings file and refuse like any other command. The `hook` commands never fail a tool call, so as root they do not refuse: they record nothing and keep no log, and `hook wrap` still runs the command |
