@@ -6,7 +6,7 @@
 #
 # Every input is pinned: the base image by digest (golang:1.26-bookworm, read
 # 2026-12-02), Claude Code by version, the corpora by commit sha.
-FROM golang:1.26-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52
+FROM golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 git ca-certificates nodejs npm \
