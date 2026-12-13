@@ -179,6 +179,18 @@ func text(n *yaml.Node) string {
 	return n.Value
 }
 
+// tag returns a node's application tag — CloudFormation's `!Ref`, `!GetAtt`,
+// `!Sub` — or "" for a node with none. yaml.v3 keeps such a tag on the node it
+// decorates, scalar or sequence, and resolves nothing about it, so no decoder
+// change is needed to read one. YAML's own tags (`!!str`, `!!map`, which the
+// decoder fills in for plain nodes) are not application tags.
+func tag(n *yaml.Node) string {
+	if n == nil || !strings.HasPrefix(n.Tag, "!") || strings.HasPrefix(n.Tag, "!!") {
+		return ""
+	}
+	return n.Tag
+}
+
 // str is text plus this package's redaction and bounds, for anything that will
 // be printed.
 func (w *walk) str(n *yaml.Node) string { return safe(text(n)) }
