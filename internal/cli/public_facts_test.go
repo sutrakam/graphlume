@@ -54,7 +54,7 @@ func messagingStrings(t *testing.T) map[string]string {
 			out[m[1]] = m[2]
 		}
 	}
-	for _, k := range []string{"name", "tagline", "category", "one-line", "short", "long", "action", "claude-plugin", "vscode", "jetbrains"} {
+	for _, k := range []string{"name", "tagline", "category", "one-line", "short", "long", "action", "claude-plugin", "vscode", "jetbrains", "citation"} {
 		if out[k] == "" {
 			t.Fatalf("docs/growth/messaging.md has no %q string", k)
 		}
@@ -357,6 +357,7 @@ func TestPublicFactsDescriptions(t *testing.T) {
 		{"build-pypi.py SUMMARY", "short", lineValue("scripts/release/build-pypi.py", `(?m)^SUMMARY = (".*")$`)},
 		{"action.yml description", "action", lineValue("action.yml", `(?m)^description: (.*)$`)},
 		{"JetBrains plugin description", "jetbrains", lineValue("editors/jetbrains/src/main/resources/META-INF/plugin.xml", `<description>(.*)</description>`)},
+		{"CITATION.cff abstract", "citation", lineValue("CITATION.cff", `(?m)^abstract: (".*")$`)},
 	}
 	for _, c := range checks {
 		if c.got != msg[c.key] {

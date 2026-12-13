@@ -44,6 +44,7 @@ Copy these exactly. The limit column is the tightest place each one goes.
 | `claude-plugin` | Claude Code plugin and marketplace entry | Compiler-proven code intelligence in Claude Code: the GraphLume MCP server, five skills (explore, impact, refactor, debug, pr-review) and a read-only explorer subagent. |
 | `vscode` | VS Code extension: it describes the extension, not the product | Callers, impact, tests and implementations for the symbol under the cursor, read from the local GraphLume index. Every row carries its confidence tier. |
 | `jetbrains` | JetBrains plugin: it describes the plugin, not the product | Registers the GraphLume MCP server with Junie through graphlume setup. |
+| `citation` | CITATION.cff `abstract`: how the software is described when cited; not a manifest string | A local-first code knowledge graph and MCP server for AI coding agents, with file:line evidence and a confidence level on every relationship. |
 
 Alternate lines, for social bios and section headers: "Know which answers to
 trust." "Proven, graded, or unknown. Never guessed." "Every edge has a
