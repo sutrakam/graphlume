@@ -572,7 +572,7 @@ func restoreMemoryTemplate(ctx context.Context, db *DB) error {
 	if memTemplate.err != nil || memTemplate.uri == "" {
 		return nil
 	}
-	conn, err := db.DB.Conn(ctx)
+	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("open memory store: %w", err)
 	}
