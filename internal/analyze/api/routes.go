@@ -80,6 +80,7 @@ const (
 	FrameworkHono          Framework = "hono"
 	FrameworkExpo          Framework = "expo"
 	FrameworkSinatra       Framework = "sinatra"
+	FrameworkPlay          Framework = "play"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -151,7 +152,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
 		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
-		FrameworkSinatra,
+		FrameworkSinatra, FrameworkPlay,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -173,6 +174,10 @@ var httpMethods = map[string]bool{
 // framework's own spelling — an annotation, a router method call — not a bare
 // string that looks like a path.
 func Extract(path string, src []byte) []Route {
+	// Play's routes file has no extension, so no language of its own.
+	if IsPlayRoutesFile(path) {
+		return withPath(extractPlay(path, strings.Split(string(src), "\n")))
+	}
 	lang := languageOf(path)
 	if lang == "" {
 		return nil
