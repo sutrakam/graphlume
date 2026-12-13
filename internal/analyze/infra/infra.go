@@ -89,6 +89,9 @@ const (
 	FormatWorkflow   Format = "workflow"
 	// FormatCloudFormation is an AWS CloudFormation or SAM template.
 	FormatCloudFormation Format = "cloudformation"
+	// FormatGitLabCI is a .gitlab-ci.yml pipeline or a file it includes
+	// from .gitlab/ci/.
+	FormatGitLabCI Format = "gitlab-ci"
 )
 
 // EnvSource says where an environment variable's value comes from. The value
@@ -330,6 +333,7 @@ const (
 	classHelmTemplate
 	classWorkflow // a CI workflow under .github/workflows
 	classCFNJSON  // a CloudFormation template written as JSON
+	classGitLabCI // .gitlab-ci.yml, or a pipeline file under .gitlab/ci
 	classYAML     // needs content to decide: Kubernetes, or an unrelated YAML file
 )
 
@@ -355,6 +359,10 @@ func classify(path string) class {
 	yamlish := strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml")
 	if yamlish && (strings.HasPrefix(p, ".github/workflows/") || strings.Contains(p, "/.github/workflows/")) {
 		return classWorkflow
+	}
+	if base == ".gitlab-ci.yml" || base == ".gitlab-ci.yaml" ||
+		yamlish && (strings.HasPrefix(p, ".gitlab/ci/") || strings.Contains(p, "/.gitlab/ci/")) {
+		return classGitLabCI
 	}
 	// A JSON template is only a candidate under a template's conventional
 	// names; any other .json is data, and Parse would refuse it anyway.
@@ -397,6 +405,8 @@ func formatOf(c class) Format {
 		return FormatWorkflow
 	case classCFNJSON:
 		return FormatCloudFormation
+	case classGitLabCI:
+		return FormatGitLabCI
 	case classHelmChart, classHelmValues, classHelmTemplate:
 		return FormatHelm
 	case classYAML:
@@ -441,6 +451,8 @@ func Parse(path string, src []byte) (File, bool) {
 		return parseWorkflow(path, src), true
 	case classCFNJSON:
 		return parseCloudFormationFile(path, src)
+	case classGitLabCI:
+		return parseGitLabCI(path, src), true
 	case classCompose:
 		return parseCompose(path, src), true
 	case classHelmChart:

@@ -76,7 +76,14 @@ type entry struct {
 // Merged pairs come last and are not deduplicated: this package builds
 // inventories, and a duplicate key is dropped by the callers that care (see
 // keySet) rather than by pretending YAML's override rules were applied here.
-func (w *walk) entries(n *yaml.Node) []entry {
+func (w *walk) entries(n *yaml.Node) []entry { return w.entriesAt(n, 0) }
+
+// maxMergeDepth bounds how far merge keys are followed. A merge that names its
+// own mapping (`a: &x {<<: *x}`) is a cycle, and an honest file nests a few
+// levels at most.
+const maxMergeDepth = 8
+
+func (w *walk) entriesAt(n *yaml.Node, depth int) []entry {
 	n = w.deref(n)
 	if n == nil || n.Kind != yaml.MappingNode {
 		return nil
@@ -93,7 +100,9 @@ func (w *walk) entries(n *yaml.Node) []entry {
 		}
 		if k.Value == "<<" {
 			for _, m := range w.mergeSources(v) {
-				merged = append(merged, w.entries(m)...)
+				if depth < maxMergeDepth {
+					merged = append(merged, w.entriesAt(m, depth+1)...)
+				}
 			}
 			continue
 		}

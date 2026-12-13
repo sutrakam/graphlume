@@ -18,12 +18,13 @@ var manifestPaths = []string{
 	"charts/api/templates/deployment.yaml",
 	"infra/main.tf",
 	"cfn/app.template.json",
+	".gitlab-ci.yml",
 	"README.md",
 }
 
 var knownFormats = map[Format]bool{
 	FormatDockerfile: true, FormatCompose: true, FormatKubernetes: true,
-	FormatHelm: true, FormatTerraform: true, FormatCloudFormation: true,
+	FormatHelm: true, FormatTerraform: true, FormatCloudFormation: true, FormatGitLabCI: true,
 }
 
 var knownSources = map[EnvSource]bool{
@@ -37,6 +38,7 @@ var fuzzSeeds = []string{
 	k8sSrc,
 	terraformSrc,
 	cfnSrc,
+	gitlabSrc,
 	"FROM\nENV\nARG\nEXPOSE\nENTRYPOINT\n",
 	"# escape=`\nFROM a `\n",
 	"FROM a \\",
