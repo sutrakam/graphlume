@@ -82,6 +82,7 @@ const (
 	FrameworkSinatra       Framework = "sinatra"
 	FrameworkPlay          Framework = "play"
 	FrameworkKoa           Framework = "koa"
+	FrameworkVapor         Framework = "vapor"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -153,7 +154,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
 		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
-		FrameworkSinatra, FrameworkPlay, FrameworkKoa,
+		FrameworkSinatra, FrameworkPlay, FrameworkKoa, FrameworkVapor,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -178,6 +179,10 @@ func Extract(path string, src []byte) []Route {
 	// Play's routes file has no extension, so no language of its own.
 	if IsPlayRoutesFile(path) {
 		return withPath(extractPlay(path, strings.Split(string(src), "\n")))
+	}
+	// Swift has no other route extractor here, and no languageOf entry.
+	if strings.HasSuffix(path, ".swift") {
+		return withPath(extractVapor(strings.Split(string(src), "\n")))
 	}
 	lang := languageOf(path)
 	if lang == "" {
