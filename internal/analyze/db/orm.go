@@ -94,8 +94,10 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	switch {
 	case strings.HasSuffix(lower, ".go"):
 		out = append(gormStatements(text), entStatements(text)...)
-	case strings.HasSuffix(lower, ".java"), strings.HasSuffix(lower, ".kt"), strings.HasSuffix(lower, ".kts"):
+	case strings.HasSuffix(lower, ".java"):
 		out = jpaStatements(text)
+	case strings.HasSuffix(lower, ".kt"), strings.HasSuffix(lower, ".kts"):
+		out = append(jpaStatements(text), exposedStatements(text)...)
 	case strings.HasSuffix(lower, ".py"):
 		out = append(sqlAlchemyStatements(text), djangoStatements(path, text)...)
 	case strings.HasSuffix(lower, ".cs"):
