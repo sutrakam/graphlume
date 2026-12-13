@@ -130,6 +130,36 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	return normaliseORM(out)
 }
 
+// ORMFrameworks names, for every ORM ORMStatements recognises (the Framework
+// an ORMStatement carries), the grammars (as `graphlume languages` names
+// them) whose files it reads for it. It is the ORM column of
+// docs/reference/languages.md.
+func ORMFrameworks() map[string][]string {
+	js := []string{"javascript", "tsx", "typescript"}
+	return map[string][]string{
+		"gorm":         {"go"},
+		"ent":          {"go"},
+		"jpa":          {"java", "kotlin"},
+		"sqlalchemy":   {"python"},
+		"django":       {"python"},
+		"efcore":       {"c_sharp"},
+		"activerecord": {"ruby"},
+		"eloquent":     {"php"},
+		"prisma":       {"javascript", "prisma", "tsx", "typescript"},
+		"typeorm":      js,
+		"sequelize":    js,
+		"drizzle":      js,
+		"mongoose":     js,
+		"knex":         js,
+		"kysely":       js,
+		"doctrine":     {"php"},
+		"diesel":       {"rust"},
+		"seaorm":       {"rust"},
+		"ecto":         {"elixir"},
+		"exposed":      {"kotlin"},
+	}
+}
+
 // mapping is a resolved entity-to-table decision, and how sure it is.
 type mapping struct {
 	table string

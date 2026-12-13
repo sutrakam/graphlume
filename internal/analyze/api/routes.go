@@ -161,6 +161,59 @@ func SupportedFrameworks() []Framework {
 	}
 }
 
+// FrameworkLanguages names, for every framework SupportedFrameworks lists,
+// the grammars (as `graphlume languages` names them) whose files Extract
+// reads for it. It is the route column of docs/reference/languages.md.
+// Kotlin files are read by the JVM extractors; every JS-family file (.js,
+// .ts, .tsx, .vue, .svelte, .astro) by the JS ones.
+func FrameworkLanguages() map[Framework][]string {
+	js := []string{"javascript", "tsx", "typescript"}
+	jvm := []string{"java", "kotlin"}
+	return map[Framework][]string{
+		FrameworkSpring:    jvm,
+		FrameworkJAXRS:     jvm,
+		FrameworkMicronaut: jvm,
+		FrameworkKtor:      {"kotlin"},
+		FrameworkGoHTTP:    {"go"},
+		FrameworkGoChi:     {"go"},
+		FrameworkFastAPI:   {"python"},
+		FrameworkFlask:     {"python"},
+		FrameworkDjango:    {"python"},
+		FrameworkExpress:   js,
+		FrameworkNest:      js,
+		FrameworkNext:      js,
+		FrameworkRemix:     js,
+		FrameworkTRPC:      js,
+		FrameworkFastify:   js,
+		FrameworkNodeHTTP:  js,
+		FrameworkHono:      js,
+		FrameworkExpo:      js,
+		FrameworkSinatra:   {"ruby"},
+		// Play's conf/routes has no grammar of its own; it is listed under the
+		// languages of the controllers it points at.
+		FrameworkPlay:          {"java", "scala"},
+		FrameworkKoa:           js,
+		FrameworkVapor:         {"swift"},
+		FrameworkHapi:          js,
+		FrameworkGrape:         {"ruby"},
+		FrameworkSvelteKit:     {"javascript", "svelte", "typescript"},
+		FrameworkNuxt:          {"javascript", "typescript"},
+		FrameworkCSharpMinimal: {"c_sharp"},
+		FrameworkASPNetMVC:     {"c_sharp"},
+		FrameworkRustActix:     {"rust"},
+		FrameworkRustRocket:    {"rust"},
+		FrameworkRustAxum:      {"rust"},
+		FrameworkRails:         {"ruby"},
+		FrameworkLaravel:       {"php"},
+		FrameworkSymfony:       {"php"},
+		FrameworkPhoenix:       {"elixir"},
+		FrameworkGRPC:          {"proto"},
+		FrameworkGraphQL:       js,
+		FrameworkWebSocket:     {"java", "javascript", "kotlin", "python", "tsx", "typescript"},
+		FrameworkMCP:           {"go", "javascript", "python", "tsx", "typescript"},
+	}
+}
+
 // httpMethods are the verbs treated as routes. HEAD and OPTIONS are omitted
 // deliberately: frameworks synthesise them, so reporting them as declared
 // endpoints would inflate an API surface with routes nobody wrote.
