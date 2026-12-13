@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 // Options configures a store. The zero value is usable for tests via
@@ -40,6 +40,9 @@ type Options struct {
 	// setup for one-shot read-only hook/status lookups that immediately query
 	// the schema themselves.
 	FastReadOnly bool
+	// memName names an in-memory database instead of a fresh name; the
+	// migrated template uses it so new memory stores can copy it.
+	memName string
 }
 
 // DB wraps a *sql.DB with GraphLume's connection policy applied.
@@ -426,7 +429,10 @@ func buildDSN(opts Options) (dsn, path string) {
 	}
 
 	if opts.Path == "" {
-		name := fmt.Sprintf("graphlume-mem-%d", memCounter.Add(1))
+		name := opts.memName
+		if name == "" {
+			name = fmt.Sprintf("graphlume-mem-%d", memCounter.Add(1))
+		}
 		return "file:" + name + "?mode=memory&cache=shared&" + strings.Join(params, "&"), ""
 	}
 
@@ -507,11 +513,85 @@ func OpenMemory(ctx context.Context) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A copy of a store migrated once in this process, then Migrate, which
+	// finds every migration applied. Running the migrations themselves costs
+	// a test about 80 ms, and seconds under the race detector.
+	if err := restoreMemoryTemplate(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if _, err := Migrate(ctx, db.DB, func() int64 { return 0 }); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return db, nil
+}
+
+// memTemplate is an in-memory store migrated once per process and kept open,
+// so its shared-cache database lives as long as the process and new memory
+// stores can copy it.
+var memTemplate struct {
+	once sync.Once
+	uri  string
+	db   *DB
+	err  error
+}
+
+// memTemplateName names the template's in-memory database.
+const memTemplateName = "graphlume-mem-template"
+
+// restorer is the driver connection's restore from another database.
+type restorer interface {
+	NewRestore(srcURI string) (*sqlite.Backup, error)
+}
+
+// restoreMemoryTemplate copies the migrated template into db, a new memory
+// store. Where the driver connection cannot restore, or the migrations are a
+// test's own, db is left as it is and Migrate builds it the slow way.
+func restoreMemoryTemplate(ctx context.Context, db *DB) error {
+	// The template holds the embedded migrations; a test that swapped them
+	// (WithMigrationsForTesting) gets its own, applied by Migrate.
+	if migrationOverride.Load() != nil {
+		return nil
+	}
+	memTemplate.once.Do(func() {
+		t, err := Open(ctx, Options{memName: memTemplateName})
+		if err == nil {
+			_, err = Migrate(ctx, t.DB, func() int64 { return 0 })
+		}
+		if err != nil {
+			if t != nil {
+				_ = t.Close()
+			}
+			memTemplate.err = err
+			return
+		}
+		memTemplate.db = t
+		memTemplate.uri = "file:" + memTemplateName + "?mode=memory&cache=shared"
+	})
+	if memTemplate.err != nil || memTemplate.uri == "" {
+		return nil
+	}
+	conn, err := db.DB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("open memory store: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	return conn.Raw(func(dc any) error {
+		r, ok := dc.(restorer)
+		if !ok {
+			return nil
+		}
+		b, err := r.NewRestore(memTemplate.uri)
+		if err != nil {
+			return fmt.Errorf("copy the migrated template: %w", err)
+		}
+		if _, err := b.Step(-1); err != nil {
+			_ = b.Finish()
+			return fmt.Errorf("copy the migrated template: %w", err)
+		}
+		return b.Finish()
+	})
 }
 
 // VerifyFTS5 confirms the FTS5 module is present in this build.
