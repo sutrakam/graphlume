@@ -14,9 +14,7 @@ import (
 // agent to ignore it. A caller's own cancellation stays "cancelled".
 func TestServerDeadlineIsATimeoutNotACancellation(t *testing.T) {
 	srv := newHandoffServer(t)
-	old := defaultToolTimeout
-	defaultToolTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { defaultToolTimeout = old })
+	srv.toolTimeout = 50 * time.Millisecond
 
 	slow := func(ctx context.Context, _ string, _ sdk.Request) (sdk.Result, error) {
 		<-ctx.Done()
@@ -54,9 +52,7 @@ func TestServerDeadlineIsATimeoutNotACancellation(t *testing.T) {
 // failFrom, or as a bare error the SDK wraps without an error code.
 func TestToolTimeoutNotReportedAsCancelled(t *testing.T) {
 	srv := newHandoffServer(t)
-	old := defaultToolTimeout
-	defaultToolTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { defaultToolTimeout = old })
+	srv.toolTimeout = 50 * time.Millisecond
 	req := &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "handoff"}}
 
 	ownBudget := func(ctx context.Context, _ string, _ sdk.Request) (sdk.Result, error) {

@@ -63,7 +63,7 @@ type Deps struct {
 	Limits Limits
 
 	// HandoffGitBudget, when positive, bounds handoff's git reads in place
-	// of handoffGitBudget. A caller whose own deadline already bounds the
+	// of defaultHandoffGitBudget. A caller whose own deadline already bounds the
 	// whole call sets it to that deadline, so git is not cut shorter than
 	// the call: the session-start capsule does.
 	HandoffGitBudget time.Duration
@@ -229,6 +229,14 @@ type Server struct {
 	tools           []string
 	prompts         []string
 	limits          Limits
+
+	// Bounds a server starts with from the package defaults. A test shortens
+	// them on its own server rather than on the package, so it can run in
+	// parallel with the others.
+	lexicalBudget     time.Duration // defaultLexicalBudget
+	lexicalMaxMatches int           // defaultLexicalMaxMatches
+	handoffGitBudget  time.Duration // defaultHandoffGitBudget; Deps.HandoffGitBudget replaces it
+	toolTimeout       time.Duration // defaultToolTimeout
 
 	// exploreEdgePageHook is a test seam for injecting EdgePage errors in explore.
 	exploreEdgePageHook func(ctx context.Context, runID, symID int64, incoming bool, limit, offset int, filter registry.EdgeFilter) ([]registry.EdgeHit, int, error)
@@ -474,29 +482,33 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		return s.completeArgument(ctx, req)
 	}
 	s = &Server{
-		sdk:            sdk.NewServer(impl, opts),
-		deps:           deps,
-		jobs:           newJobTable(),
-		limits:         limits,
-		assembler:      assembler,
-		ledgers:        newLedgerBook(),
-		capDeps:        capDeps,
-		runMeta:        make(map[int64]runMeta),
-		headRepo:       headRepo,
-		worktree:       worktree,
-		prechecker:     prechecker,
-		depsSvc:        depsSvc,
-		hotspots:       rankings,
-		usage:          newUsageBook(),
-		now:            time.Now,
-		cursors:        cursors,
-		declared:       make(map[string][]string),
-		toolArgs:       make(map[string][]string),
-		stdioSession:   stdioSession,
-		siblingEdits:   acquiregit.SiblingWorktreeEdits,
-		escalations:    newEscalationRing(),
-		indexPosition:  deps.Registry.IndexPosition,
-		workingChanges: acquiregit.ChangedFiles,
+		sdk:               sdk.NewServer(impl, opts),
+		deps:              deps,
+		jobs:              newJobTable(),
+		limits:            limits,
+		lexicalBudget:     defaultLexicalBudget,
+		lexicalMaxMatches: defaultLexicalMaxMatches,
+		handoffGitBudget:  defaultHandoffGitBudget,
+		toolTimeout:       defaultToolTimeout,
+		assembler:         assembler,
+		ledgers:           newLedgerBook(),
+		capDeps:           capDeps,
+		runMeta:           make(map[int64]runMeta),
+		headRepo:          headRepo,
+		worktree:          worktree,
+		prechecker:        prechecker,
+		depsSvc:           depsSvc,
+		hotspots:          rankings,
+		usage:             newUsageBook(),
+		now:               time.Now,
+		cursors:           cursors,
+		declared:          make(map[string][]string),
+		toolArgs:          make(map[string][]string),
+		stdioSession:      stdioSession,
+		siblingEdits:      acquiregit.SiblingWorktreeEdits,
+		escalations:       newEscalationRing(),
+		indexPosition:     deps.Registry.IndexPosition,
+		workingChanges:    acquiregit.ChangedFiles,
 	}
 	if share != nil {
 		s.siblingEdits = share.siblingEdits

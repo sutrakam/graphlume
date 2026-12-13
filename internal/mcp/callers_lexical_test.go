@@ -54,20 +54,16 @@ func TestCallersLexicalScanBounded(t *testing.T) {
 	body := "package p\n\nfunc Other() {\n" + strings.Repeat("\tRender()\n", 20) + "}\n"
 	root := lexicalRepo(t, body)
 
-	old := lexicalMaxMatches
-	lexicalMaxMatches = 5
-	t.Cleanup(func() { lexicalMaxMatches = old })
 	fs := serverFor(t, lexicalIndex, withRepoRoot(root))
+	fs.srv.lexicalMaxMatches = 5
 	_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render"})
 	r := wireResponse(t, res)
 	if len(r.LexicalCandidates) != 5 || !strings.Contains(strings.Join(r.Notes, "\n"), "stopped at 5 matches") {
 		t.Errorf("match cap not applied or not said: %d candidates, notes %q", len(r.LexicalCandidates), r.Notes)
 	}
 
-	lexicalMaxMatches = old
-	oldBudget := lexicalBudget
-	lexicalBudget = time.Nanosecond
-	t.Cleanup(func() { lexicalBudget = oldBudget })
+	fs.srv.lexicalMaxMatches = defaultLexicalMaxMatches
+	fs.srv.lexicalBudget = time.Nanosecond
 	_, res = answer(t, fs.sess, "callers", map[string]any{"name": "Render"})
 	r = wireResponse(t, res)
 	if !strings.Contains(strings.Join(r.Notes, "\n"), "stopped after the time budget") {

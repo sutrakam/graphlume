@@ -12,10 +12,11 @@ import (
 )
 
 // The lexical scan of callers is bounded: it is a cross-check on the index,
-// not a second index.
-var (
-	lexicalBudget     = 500 * time.Millisecond
-	lexicalMaxMatches = 200
+// not a second index. A server starts with these bounds
+// (Server.lexicalBudget, Server.lexicalMaxMatches).
+const (
+	defaultLexicalBudget     = 500 * time.Millisecond
+	defaultLexicalMaxMatches = 200
 )
 
 // LexicalCandidate is a line that reads like a call of the target but that the
@@ -44,24 +45,24 @@ func lexicalFamilyOf(language string) map[string]bool {
 }
 
 // lexicalDeadlineKey carries a deadline shared by every lexical scan of one
-// call: a batch of several callers items spends one lexicalBudget between
+// call: a batch of several callers items spends one s.lexicalBudget between
 // them, not one each.
 type lexicalDeadlineKey struct{}
 
 // withLexicalBudget returns ctx carrying one lexical scan deadline from now,
 // unless it carries one already.
-func withLexicalBudget(ctx context.Context) context.Context {
+func (s *Server) withLexicalBudget(ctx context.Context) context.Context {
 	if _, ok := ctx.Value(lexicalDeadlineKey{}).(time.Time); ok {
 		return ctx
 	}
-	return context.WithValue(ctx, lexicalDeadlineKey{}, time.Now().Add(lexicalBudget))
+	return context.WithValue(ctx, lexicalDeadlineKey{}, time.Now().Add(s.lexicalBudget))
 }
 
 // lexicalCallers scans the files of the target's language family for
 // word-bounded `name(` lines and adds those with no recorded edge to
 // resp.LexicalCandidates; when there are none it says the scan agrees. The
-// scan stops at lexicalBudget (shared by a whole batch, see
-// withLexicalBudget) or lexicalMaxMatches and says so.
+// scan stops at s.lexicalBudget (shared by a whole batch, see
+// withLexicalBudget) or s.lexicalMaxMatches and says so.
 //
 // Only the first page scans: a later page continues the rows, and the
 // candidates were given with the first. within narrows the scan as it narrows
@@ -103,7 +104,7 @@ func (s *Server) lexicalCallers(ctx context.Context, resp *Response, runID int64
 	}
 	sort.Strings(paths)
 
-	deadline := time.Now().Add(lexicalBudget)
+	deadline := time.Now().Add(s.lexicalBudget)
 	if shared, ok := ctx.Value(lexicalDeadlineKey{}).(time.Time); ok && shared.Before(deadline) {
 		deadline = shared
 	}
@@ -166,8 +167,8 @@ scan:
 			if known[n] {
 				continue
 			}
-			if len(found) >= lexicalMaxMatches {
-				stopped = fmt.Sprintf("at %d matches", lexicalMaxMatches)
+			if len(found) >= s.lexicalMaxMatches {
+				stopped = fmt.Sprintf("at %d matches", s.lexicalMaxMatches)
 				break scan
 			}
 			found = append(found, LexicalCandidate{Path: p, Line: n, Label: "lexical"})

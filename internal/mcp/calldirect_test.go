@@ -38,9 +38,7 @@ func TestCallDirectRunsMiddleware(t *testing.T) {
 	}
 
 	// The deadline the server sets applies: an expired one is a timeout.
-	old := defaultToolTimeout
-	defaultToolTimeout = time.Nanosecond
-	t.Cleanup(func() { defaultToolTimeout = old })
+	fs.srv.toolTimeout = time.Nanosecond
 	_, _, err = fs.srv.CallDirect(ctx, "callees", map[string]any{"name": "entry"})
 	var te *ToolError
 	if !errors.As(err, &te) || !strings.Contains(te.Text, "error_code: timeout") {
@@ -48,7 +46,7 @@ func TestCallDirectRunsMiddleware(t *testing.T) {
 	}
 
 	// An unknown tool is refused and recorded, as over the protocol.
-	defaultToolTimeout = old
+	fs.srv.toolTimeout = defaultToolTimeout
 	if _, _, err := fs.srv.CallDirect(ctx, "no_such_tool", nil); !errors.Is(err, ErrUnknownTool) {
 		t.Errorf("unknown tool: %v", err)
 	}
