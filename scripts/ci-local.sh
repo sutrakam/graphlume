@@ -109,20 +109,23 @@ fullpath="$PATH"
 export PATH="$minbin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 current="unit and integration tests (race detector, coverage)"; step "$current"
-pkgs=$(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$')
+pkgs=$(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$' -e '/internal/pipeline$')
 # Four test binaries at a time, as on CI's 4-core runners: with one per CPU
 # the race detector's memory (5-10x) sends a laptop into swap and the large
 # packages pass their timeout. GRAPHLUME_CI_PARALLEL overrides it.
 go test -race -p "${GRAPHLUME_CI_PARALLEL:-4}" -covermode=atomic -coverprofile="$tmp/coverage.out" -timeout 30m $pkgs
 
-# CI splits internal/mcp across three runners (ci.yml test-mcp), each with a
-# 25-minute bound and its own profile; the coverage job checks them together.
-for shard in 1 2 3; do
-  current="internal/mcp tests, shard $shard of 3 (race detector)"; step "$current"
-  tests=$(go test -list . ./internal/mcp/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
-  go test -race -covermode=atomic -coverprofile="$tmp/coverage-mcp-$shard.out" -timeout 25m \
-    -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/mcp/
-  cat "$tmp/coverage-mcp-$shard.out" >> "$tmp/coverage.out"
+# CI splits internal/mcp and internal/pipeline across three runners each
+# (ci.yml test-sharded), each shard with a 25-minute bound and its own
+# profile; the coverage job checks them together.
+for pkg in mcp pipeline; do
+  for shard in 1 2 3; do
+    current="internal/$pkg tests, shard $shard of 3 (race detector)"; step "$current"
+    tests=$(go test -list . "./internal/$pkg/" | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
+    go test -race -covermode=atomic -coverprofile="$tmp/coverage-$pkg-$shard.out" -timeout 25m \
+      -run "^($(echo "$tests" | paste -sd '|' -))\$" "./internal/$pkg/"
+    cat "$tmp/coverage-$pkg-$shard.out" >> "$tmp/coverage.out"
+  done
 done
 
 current="coverage by package, held to tests/coverage/ci-floors.txt"; step "$current"

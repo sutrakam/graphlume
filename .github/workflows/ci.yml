@@ -66,15 +66,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: unit and integration tests (race detector, coverage)
-        # internal/cli and internal/mcp run in test-cli and test-mcp, split
-        # across runners: under -race each takes 30 minutes or more on one.
+        # internal/cli runs in test-cli, internal/mcp and internal/pipeline in
+        # test-sharded, split across runners: under -race each takes 30
+        # minutes or more on one.
         # The profile credits each package with its own tests only; the weekly
         # workflow measures cross-package. The coverage job checks the floors
-        # over this profile and the test-mcp shards' together.
+        # over this profile and the test-sharded ones together.
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t pkgs < <(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$')
+          mapfile -t pkgs < <(go list ./... | grep -v -e '/internal/cli$' -e '/internal/mcp$' -e '/internal/pipeline$')
           go test -race -covermode=atomic -coverprofile=coverage-unit.out -timeout 30m "${pkgs[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() && hashFiles('coverage-unit.out') != '' }}
@@ -110,14 +111,15 @@ jobs:
           "$gl" init && "$gl" index && "$gl" resolve
           "$gl" bench ../../fixtures/bench/payment.yml --fail-on-regression
 
-  test-mcp:
-    name: test internal/mcp (${{ matrix.shard }} of 3)
+  test-sharded:
+    name: test internal/${{ matrix.pkg }} (${{ matrix.shard }} of 3)
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
+        pkg: [mcp, pipeline]
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -125,23 +127,23 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: race-detector tests with coverage, one third of them
-        env: { SHARD: "${{ matrix.shard }}" }
+        env: { PKG: "${{ matrix.pkg }}", SHARD: "${{ matrix.shard }}" }
         shell: bash
         run: |
           set -euo pipefail
-          tests=$(go test -list . ./internal/mcp/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$SHARD" 'NR % n == s % n')
+          tests=$(go test -list . "./internal/$PKG/" | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
-          go test -race -covermode=atomic -coverprofile="coverage-mcp-$SHARD.out" -timeout 25m \
-            -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/mcp/
+          go test -race -covermode=atomic -coverprofile="coverage-$PKG-$SHARD.out" -timeout 25m \
+            -run "^($(echo "$tests" | paste -sd '|' -))\$" "./internal/$PKG/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: coverage-mcp-${{ matrix.shard }}
-          path: coverage-mcp-${{ matrix.shard }}.out
+          name: coverage-${{ matrix.pkg }}-${{ matrix.shard }}
+          path: coverage-${{ matrix.pkg }}-${{ matrix.shard }}.out
           retention-days: 14
 
   coverage:
     name: coverage by package
-    needs: [test, test-mcp]
+    needs: [test, test-sharded]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -151,7 +153,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with: { pattern: coverage-*, merge-multiple: true, path: profiles }
       - name: held to tests/coverage/ci-floors.txt
-        # One profile from the unit job and the test-mcp shards (a block run by
+        # One profile from the unit job and the test-sharded shards (a block run by
         # two shards counts once). The report goes to the job summary; a
         # package more than two points below its floor fails the job.
         shell: bash
