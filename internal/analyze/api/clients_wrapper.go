@@ -45,7 +45,7 @@ func fetchWrapperConsumers(src []byte) (calls, unread []Call) {
 		}
 		for k := i; k < len(lines) && k < i+8; k++ {
 			if loc := jsFetchCall.FindStringSubmatchIndex(lines[k]); loc != nil {
-				if regexp.MustCompile(`\b` + regexp.QuoteMeta(param) + `\b`).MatchString(lines[k][loc[1]:]) {
+				if containsWord(lines[k][loc[1]:], param) {
 					wrappers[name] = i
 				}
 				break
@@ -80,4 +80,35 @@ func fetchWrapperConsumers(src []byte) (calls, unread []Call) {
 		calls = append(calls, c)
 	}
 	return calls, unread
+}
+
+// containsWord reports whether s contains w with a word boundary at each
+// end: the match of `\b` + regexp.QuoteMeta(w) + `\b`, done by hand so a
+// wrapper candidate does not compile a pattern for each line it looks at.
+// RE2's \b is ASCII, so a byte of a multi-byte rune is a non-word byte, as
+// the rune is a non-word rune.
+func containsWord(s, w string) bool {
+	for from := 0; from <= len(s); {
+		j := strings.Index(s[from:], w)
+		if j < 0 {
+			return false
+		}
+		i := from + j
+		if atWordBoundary(s, i) && atWordBoundary(s, i+len(w)) {
+			return true
+		}
+		from = i + 1
+	}
+	return false
+}
+
+// atWordBoundary reports whether position i of s is an ASCII word boundary.
+func atWordBoundary(s string, i int) bool {
+	before := i > 0 && isWordByte(s[i-1])
+	after := i < len(s) && isWordByte(s[i])
+	return before != after
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || '0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 }
