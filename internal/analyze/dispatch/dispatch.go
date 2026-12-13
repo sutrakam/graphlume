@@ -258,9 +258,43 @@ func hasJSX(p *parsed, f funcSpan) bool {
 	return false
 }
 
+// callsName reports whether text calls name: name, not preceded by a word
+// character, '$' or '.', then optional white space and '('. It is the match
+// of `(^|[^\w$.])name\s*\(` done by hand. reactEdges asks it for every line
+// of a component and every setter the component declares, and compiling that
+// pattern on each call was most of the cost of the pass.
 func callsName(text, name string) bool {
-	re := regexp.MustCompile(`(^|[^\w$.])` + regexp.QuoteMeta(name) + `\s*\(`)
-	return re.MatchString(text)
+	for from := 0; from <= len(text); {
+		j := strings.Index(text[from:], name)
+		if j < 0 {
+			return false
+		}
+		i := from + j
+		if i == 0 || !isCallPrefixByte(text[i-1]) {
+			k := i + len(name)
+			for k < len(text) && isRegexpSpace(text[k]) {
+				k++
+			}
+			if k < len(text) && text[k] == '(' {
+				return true
+			}
+		}
+		from = i + 1
+	}
+	return false
+}
+
+// isCallPrefixByte reports whether b is one of [0-9A-Za-z_$.], the bytes
+// that may not come right before a called name. A byte of a multi-byte rune
+// is never one of them, as the rune is not.
+func isCallPrefixByte(b byte) bool {
+	return b == '_' || b == '$' || b == '.' ||
+		'0' <= b && b <= '9' || 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
+}
+
+// isRegexpSpace reports whether b is in RE2's \s: [\t\n\f\r ].
+func isRegexpSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
 }
 
 type site struct {
