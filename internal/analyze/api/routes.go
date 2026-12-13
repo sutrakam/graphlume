@@ -84,6 +84,7 @@ const (
 	FrameworkKoa           Framework = "koa"
 	FrameworkVapor         Framework = "vapor"
 	FrameworkHapi          Framework = "hapi"
+	FrameworkGrape         Framework = "grape"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -155,7 +156,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
 		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
-		FrameworkSinatra, FrameworkPlay, FrameworkKoa, FrameworkVapor, FrameworkHapi,
+		FrameworkSinatra, FrameworkPlay, FrameworkKoa, FrameworkVapor, FrameworkHapi, FrameworkGrape,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -226,7 +227,7 @@ func Extract(path string, src []byte) []Route {
 		if isRailsRoutesFile(path) {
 			return withPath(extractRails(lines))
 		}
-		return withPath(extractSinatra(lines))
+		return withPath(append(extractSinatra(lines), extractGrape(lines)...))
 	case "php":
 		var routes []Route
 		if isLaravelRoutesFile(path) {
