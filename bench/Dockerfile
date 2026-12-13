@@ -3,6 +3,8 @@
 #   docker build -f bench/Dockerfile -t graphlume-bench .
 #   docker run --rm -v "$PWD/out:/out" graphlume-bench bench/run-deterministic.sh /usr/local/bin/graphlume /out/det
 #   docker run --rm -e ANTHROPIC_API_KEY -v "$PWD/out:/out" graphlume-bench bench/run-agent.sh /out/agent
+#   docker run --rm -e CLAUDE_CODE_OAUTH_TOKEN -v "$PWD/out:/out" graphlume-bench bench/run-agent.sh /out/agent
+#     (subscription instead of an API key: token from `claude setup-token`, no per-call charge)
 #
 # Every input is pinned: the base image by digest (golang:1.26-bookworm, read
 # 2026-12-02), Claude Code by version, the corpora by commit sha.

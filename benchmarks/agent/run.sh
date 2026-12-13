@@ -20,12 +20,16 @@
 # exit_code 124 and errored 1.
 # Transcripts are kept in OUT/runs/. Nothing in your checkout is touched.
 #
-# Run it inside the graphlume-bench container (bench/Dockerfile), with
-# ANTHROPIC_API_KEY set. It refuses to run elsewhere (set
-# GRAPHLUME_BENCH_CONTAINER=1 to override knowingly). The child claude gets a
-# minimal environment (PATH, HOME, TMPDIR, ANTHROPIC_API_KEY, GOPATH, GOCACHE,
-# GOFLAGS, CLAUDE_PROJECT_DIR), so no other secret is inherited, and Bash is
-# scoped to go build/vet/test, git diff/status/log and read-only listing. It spends real money: tasks x arms x repeats runs.
+# Run it inside the graphlume-bench container (bench/Dockerfile), with exactly
+# one credential set: ANTHROPIC_API_KEY (billed per call) or
+# CLAUDE_CODE_OAUTH_TOKEN (a Claude subscription, from `claude setup-token`;
+# runs count against the plan's usage limits, not money). Both set is refused,
+# so a run is never billed by accident. It refuses to run outside the container
+# (set GRAPHLUME_BENCH_CONTAINER=1 to override knowingly). The child claude gets
+# a minimal environment (PATH, HOME, TMPDIR, the one credential, GOPATH,
+# GOCACHE, GOFLAGS, CLAUDE_PROJECT_DIR), so no other secret is inherited, and
+# Bash is scoped to go build/vet/test, git diff/status/log and read-only
+# listing. With an API key it spends real money: tasks x arms x repeats runs.
 # Analyse with:  benchmarks/agent/analyze.py OUT/results.jsonl --baseline A --treatment B
 # Requires git, python3, claude, and graphlume on PATH for GraphLume arms.
 # ==============================================================================
@@ -33,6 +37,16 @@ set -euo pipefail
 
 [[ -f /.dockerenv || -n "${GRAPHLUME_BENCH_CONTAINER:-}" ]] || {
   echo 'run inside the bench container (set GRAPHLUME_BENCH_CONTAINER=1 to override knowingly)' >&2; exit 2; }
+
+# Exactly one credential reaches the child claude (PREREG amendment 2026-12-13).
+if [[ -n "${ANTHROPIC_API_KEY:-}" && -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]]; then
+  echo 'set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN, not both' >&2; exit 2
+fi
+if [[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]]; then
+  AUTH=(CLAUDE_CODE_OAUTH_TOKEN="$CLAUDE_CODE_OAUTH_TOKEN"); AUTH_MODE=subscription
+else
+  AUTH=(ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}"); AUTH_MODE=api-key
+fi
 
 BENCH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TASKS="" ARMS="" REPEATS=5 OUT="" MODEL="" MAXTURNS=40 SEED=1 TIMEOUT=1800 CLAUDE="${CLAUDE:-claude}"
@@ -96,7 +110,7 @@ while read -r TASK ARM REP; do
   # 3. the run
   read -r SETTINGS MCP < <(python3 "$BENCH/settings.py" "$ARMFILE" "$BENCH" "$W" "$RUN")
   START=$(date +%s)
-  (cd "$W" && python3 "$BENCH/with-timeout.py" "$TIMEOUT" env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}" \
+  (cd "$W" && python3 "$BENCH/with-timeout.py" "$TIMEOUT" env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" "${AUTH[@]}" \
       ${GOPATH:+GOPATH="$GOPATH"} ${GOCACHE:+GOCACHE="$GOCACHE"} ${GOFLAGS:+GOFLAGS="$GOFLAGS"} ${STUB_ANSWER:+STUB_ANSWER="$STUB_ANSWER"} ${STUB_SLEEP:+STUB_SLEEP="$STUB_SLEEP"} \
       CLAUDE_PROJECT_DIR="$W" "$CLAUDE" -p "$PROMPT" --output-format stream-json --verbose \
       --strict-mcp-config --mcp-config "$MCP" --settings "$SETTINGS" --setting-sources project,local \

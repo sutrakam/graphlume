@@ -17,9 +17,11 @@
 # A repository whose exact resolve fails is skipped and named; its language
 # then has fewer repositories, and its cells may be held.
 #
-# --allow-repo-build: scip-java runs the repository's own Maven or Gradle build,
-# which executes code from the repository (plugins, wrapper scripts). This script
-# passes the flag ONLY for corpus repositories whose language is java, on the
+# --allow-repo-build: scip-java (Java, Kotlin), rust-analyzer (Cargo build
+# scripts) and scip-dotnet (MSBuild restore) run the repository's own build,
+# which executes code from the repository (plugins, wrapper scripts, build.rs).
+# This script passes the flag ONLY for corpus repositories whose language is
+# java, kotlin, rust or csharp, on the
 # disposable clones it makes under <work-dir>, never for any other repository or
 # language, and it installs scip-java under <work-dir>/home. Do not copy that flag
 # into anything that resolves code you have not pinned and reviewed. Java builds
@@ -54,9 +56,13 @@ YAML
 
 echo "binary: $("$bin" version)"
 skipped=()
-while IFS=$'\t' read -r name url sha lang; do
+while IFS=$'\t' read -r name url sha lang oracle; do
+  if [ "$oracle" != 1 ]; then
+    echo "skip $name: no compiler indexer for $lang (deterministic track only)" >&2
+    continue
+  fi
   allow=()
-  if [ "$lang" = java ]; then allow=(--allow-repo-build); fi
+  case $lang in java | kotlin | rust | csharp) allow=(--allow-repo-build) ;; esac
   for side in h c; do
     dir=$work/$side/$name
     if [ ! -d "$dir/.git" ]; then
@@ -76,8 +82,9 @@ while IFS=$'\t' read -r name url sha lang; do
     -heuristic "$work/h/$name/.graphlume/index.db" -truth "$work/c/$name/.graphlume/index.db" \
     -out "$work/evidence/$name.json")
 done < <(python3 -c 'import json,sys
-for r in json.load(open(sys.argv[1]))["repos"]:
-    print(r["name"], r["url"], r["sha"], r["language"], sep="\t")' "$corpus")
+d = json.load(open(sys.argv[1]))
+for r in d["repos"]:
+    print(r["name"], r["url"], r["sha"], r["language"], int(r["language"] in d["oracle"]), sep="\t")' "$corpus")
 
 (cd "$root" && go run ./scripts/bench/calibrate table -evidence "$work/evidence" -corpus "$corpus" \
   -out internal/calibration/table_gen.go -changelog "$work/CHANGELOG.fragment" -date "$(date -u +%F)")
