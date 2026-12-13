@@ -79,6 +79,7 @@ const (
 	FrameworkNodeHTTP      Framework = "node-http"
 	FrameworkHono          Framework = "hono"
 	FrameworkExpo          Framework = "expo"
+	FrameworkSinatra       Framework = "sinatra"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -150,6 +151,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
 		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
+		FrameworkSinatra,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -212,6 +214,8 @@ func Extract(path string, src []byte) []Route {
 		if isRailsRoutesFile(path) {
 			return withPath(extractRails(lines))
 		}
+		return withPath(extractSinatra(lines))
+		return withPath(extractSinatra(lines))
 	case "php":
 		var routes []Route
 		if isLaravelRoutesFile(path) {

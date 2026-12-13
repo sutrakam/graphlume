@@ -56,6 +56,7 @@ var frameworkFixtures = map[api.Framework]frameworkFixture{
 	api.FrameworkNodeHTTP:      {"server.js", "import http from 'node:http';\nhttp.createServer((req, res) => {\n  if (req.method === 'GET' && req.url === '/health') { res.end('ok'); }\n});\n"},
 	api.FrameworkHono:          {"app.ts", "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/ping', (c) => c.text('pong'));\n"},
 	api.FrameworkExpo:          {"app/users/[id]+api.ts", "export async function GET(request: Request) { return Response.json({}); }\n"},
+	api.FrameworkSinatra:       {"app.rb", "require 'sinatra'\n\nget '/health' do\n  'ok'\nend\n"},
 }
 
 var discoveryClaim = regexp.MustCompile(`Discovery covers ([a-z0-9, -]+)\.`)
