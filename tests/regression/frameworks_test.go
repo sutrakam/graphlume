@@ -58,6 +58,7 @@ var frameworkFixtures = map[api.Framework]frameworkFixture{
 	api.FrameworkExpo:          {"app/users/[id]+api.ts", "export async function GET(request: Request) { return Response.json({}); }\n"},
 	api.FrameworkSinatra:       {"app.rb", "require 'sinatra'\n\nget '/health' do\n  'ok'\nend\n"},
 	api.FrameworkPlay:          {"conf/routes", "GET     /health     controllers.Health.check()\n"},
+	api.FrameworkKoa:           {"src/router.js", "const Router = require('@koa/router');\nconst router = new Router();\nrouter.get('/health', health);\nmodule.exports = router;\n"},
 }
 
 var discoveryClaim = regexp.MustCompile(`Discovery covers ([a-z0-9, -]+)\.`)

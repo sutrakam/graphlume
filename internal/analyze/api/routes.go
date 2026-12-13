@@ -81,6 +81,7 @@ const (
 	FrameworkExpo          Framework = "expo"
 	FrameworkSinatra       Framework = "sinatra"
 	FrameworkPlay          Framework = "play"
+	FrameworkKoa           Framework = "koa"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -152,7 +153,7 @@ func SupportedFrameworks() []Framework {
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
 		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
-		FrameworkSinatra, FrameworkPlay,
+		FrameworkSinatra, FrameworkPlay, FrameworkKoa,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
 	}
 }
@@ -237,6 +238,10 @@ func Extract(path string, src []byte) []Route {
 			// A Hono app shares Express's call shapes; its routes are labelled
 			// Hono, not reported twice.
 			routes = append(hono, extractNest(lines)...)
+		} else if koa := extractKoa(lines); koa != nil {
+			// Koa routers share Express's call shapes too; labelled Koa and
+			// prefixed by the router, not reported twice.
+			routes = append(koa, extractNest(lines)...)
 		} else {
 			routes = append(extractExpress(lines), extractNest(lines)...)
 		}
