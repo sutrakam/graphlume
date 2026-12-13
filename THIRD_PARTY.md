@@ -23,7 +23,7 @@ which fails on an unknown licence or one outside the allowlist.
 | `github.com/emirpasic/gods` | v1.18.1 | no | BSD-2-Clause | all |
 | `github.com/fsnotify/fsnotify` | v1.10.1 | yes | BSD-3-Clause | all |
 | `github.com/go-git/gcfg` | v1.5.1-0.20230307220236-3a3c6141e376 | no | BSD-3-Clause | all |
-| `github.com/go-git/go-billy/v5` | v5.9.2 | no | Apache-2.0 | all |
+| `github.com/go-git/go-billy/v5` | v5.9.2 | yes | Apache-2.0 | all |
 | `github.com/go-git/go-git/v5` | v5.19.3 | yes | Apache-2.0 | all |
 | `github.com/go-logr/logr` | v1.4.4 | no | Apache-2.0 | all |
 | `github.com/go-logr/stdr` | v1.2.2 | no | Apache-2.0 | all |
