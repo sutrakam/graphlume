@@ -21,6 +21,12 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
+// altRetryHook, when a test sets it, is told of every second parse on the
+// other recovery route: the grammar, and whether that parse's tree was kept.
+// It is nil in the binary. It exists to measure whether the alternate route
+// still fires on real code before it is deleted (retry_measure_test.go).
+var altRetryHook atomic.Pointer[func(grammar string, kept bool)]
+
 // DefaultParseCeiling is the wall-clock time after which a single file's parse
 // is stopped. It is a LAST-RESORT SAFETY NET, not the parse budget.
 //
@@ -1411,6 +1417,9 @@ func (p *genericParser) parseTreeRoutes(ctx context.Context, src []byte, micros 
 	}
 
 	tree2, stop2, err2 := alt.parseOnceWithin(ctx, src, micros)
+	if h := altRetryHook.Load(); h != nil {
+		(*h)(p.entry.Name, err2 == nil && tree2 != nil && (!stop2.early || stop2.parsedBytes > stop.parsedBytes))
+	}
 	if err2 != nil || tree2 == nil {
 		// The second route failed outright. The first attempt's partial tree
 		// is still the best reading there is.
