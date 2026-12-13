@@ -659,13 +659,23 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	var seq, chunkBytes int64
 	// endChunk waits until every file dispatched so far is written, then
 	// closes the trees the chunk left in the parsers' pools.
+	//
+	// The writer nudges wroteOne after each file; the poll is a safety net,
+	// so one timer serves the whole wait (Reset discards a stale tick, Go
+	// 1.23+), where a time.After per turn made a timer for every file written.
 	endChunk := func() bool {
-		for done.Load() < seq {
-			select {
-			case <-wroteOne:
-			case <-time.After(20 * time.Millisecond):
-			case <-ctx.Done():
-				return false
+		if done.Load() < seq {
+			const poll = 20 * time.Millisecond
+			tick := time.NewTimer(poll)
+			defer tick.Stop()
+			for done.Load() < seq {
+				select {
+				case <-wroteOne:
+				case <-tick.C:
+				case <-ctx.Done():
+					return false
+				}
+				tick.Reset(poll)
 			}
 		}
 		r.drainPools()
