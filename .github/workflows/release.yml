@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GO_VERSION: "1.26.11"
+  GO_VERSION: "1.26.12"
   IMAGE: ghcr.io/sutrakam/graphlume
 
 jobs:
@@ -174,7 +174,7 @@ jobs:
           if [ ! -s dist/RELEASE_NOTES.md ]; then echo "::error::CHANGELOG.md has no section for $v"; exit 1; fi
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ needs.vars.outputs.tag_name }}
           name: ${{ needs.vars.outputs.title }}
@@ -605,8 +605,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with: { node-version: "22" }
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: "26" }
 
       - name: Package the Extension
         shell: bash
