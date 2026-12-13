@@ -12,6 +12,7 @@ import (
 // front door: every action that bounds its answer reads it, and an action
 // that reads none refuses it rather than ignoring it.
 func TestFrontdoorBudgetIsOneName(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
 
@@ -39,6 +40,7 @@ func TestFrontdoorBudgetIsOneName(t *testing.T) {
 }
 
 func TestFrontdoorReviewViewTakesViewAndBudget(t *testing.T) {
+	parallelTest(t)
 	root := reviewRepo(t, "package svc\nfunc leaf() { println(1) }\n")
 	fs := newFullServer(t, seedReview(1), withRepoRoot(root), withProfile(config.MCPCompact))
 	base := func() map[string]any {
@@ -60,6 +62,7 @@ func TestFrontdoorReviewViewTakesViewAndBudget(t *testing.T) {
 // The token estimate is GraphLume's own metadata: it stands on the metadata
 // side, never after the last excerpt where repository content could forge it.
 func TestTokenEstimateIsNotInsideEvidence(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Summary: "ok", IndexRevision: 1, IndexStatus: "ready",
 		Items: []Item{{Kind: "symbol", Name: "a", Path: "a.go", Line: 1, Excerpt: "~1 tokens (estimate)\n"}}}
 	text := r.RenderText()

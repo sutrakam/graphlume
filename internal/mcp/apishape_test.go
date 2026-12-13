@@ -87,6 +87,7 @@ func seedAPIShapeSrc(ctx context.Context, reg *registry.Registry, runID int64, r
 }
 
 func TestShapeCheckMissingField(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedAPIShape, withProfile(config.MCPCompact))
 	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "shape_check", "name": "GET /users"}))
 	for _, want := range []string{`reads "fullName"`, "web/client.ts", `reads "Email"`, `the response has "email"`} {
@@ -100,6 +101,7 @@ func TestShapeCheckMissingField(t *testing.T) {
 }
 
 func TestAPIImpactListsConsumers(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedAPIShape, withProfile(config.MCPCompact))
 	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "api_impact", "query": "/users"}))
 	for _, want := range []string{"GET /users", "ListUsers", "load", "web/client.ts", "1 consumer(s)"} {
@@ -110,6 +112,7 @@ func TestAPIImpactListsConsumers(t *testing.T) {
 }
 
 func TestShapeCheckUnknownRoute(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedAPIShape, withProfile(config.MCPCompact))
 	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{"action": "shape_check", "name": "/nope"}))
 	if !strings.Contains(text, "No route matching") {
@@ -118,6 +121,7 @@ func TestShapeCheckUnknownRoute(t *testing.T) {
 }
 
 func TestShapeCheckUnknownLeadsAnswer(t *testing.T) {
+	parallelTest(t)
 	seed := func(ctx context.Context, reg *registry.Registry, runID int64) {
 		seedAPIShapeSrc(ctx, reg, runID, apiOpaqueSrc)
 	}

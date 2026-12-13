@@ -33,6 +33,7 @@ func toolReference(t *testing.T) string {
 // and gave impact a default its code does not have. Nothing failed,
 // because nothing compared the two.
 func TestToolReferenceMatchesTheServer(t *testing.T) {
+	parallelTest(t)
 	page := toolReference(t)
 
 	type profile struct {
@@ -157,6 +158,7 @@ func TestToolReferenceMatchesTheServer(t *testing.T) {
 // TestExportedTableIsDocumented keeps the page's copy of the one table that
 // says where the index's exported flag can be trusted in step with the table.
 func TestExportedTableIsDocumented(t *testing.T) {
+	parallelTest(t)
 	page := toolReference(t)
 	start := strings.Index(page, "| Language | Why the flag is trusted |")
 	if start < 0 {
@@ -196,6 +198,7 @@ func TestExportedTableIsDocumented(t *testing.T) {
 // about 80% (a Go file that is mostly bodies). Every answer reports its own
 // measured reduction; the description must not promise a range.
 func TestSkeletonClaimsOnlyMeasuredReductions(t *testing.T) {
+	parallelTest(t)
 	desc := toolDescriptions()["skeleton"]
 	page := toolReference(t)
 	start := strings.Index(page, "### `skeleton`\n")
@@ -226,6 +229,7 @@ func TestSkeletonClaimsOnlyMeasuredReductions(t *testing.T) {
 // the totals they state are held to what the server registers as the CLI
 // serves it (report tools on, no estate).
 func TestReadmeAndGuideStateTheToolCounts(t *testing.T) {
+	parallelTest(t)
 	count := map[string]int{}
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
 		fs := newFullServer(t, seedChain, withProfile(p), withReports(&fakeReports{}))

@@ -29,6 +29,7 @@ func groupNamed(rows []AuditGroup, name string) (AuditGroup, bool) {
 }
 
 func TestSummarizeAuditTotalsByToolTransportAndDay(t *testing.T) {
+	parallelTest(t)
 	var log strings.Builder
 	for _, ev := range []AuditEvent{
 		{Time: "2026-11-10T09:00:00Z", Transport: "mcp", Tool: "callers", DurationMS: 4, Outcome: "ok", ResultBytes: 1001, StructuredBytes: 1200, CitedFiles: 2, CitedFileBytes: 5000},
@@ -111,6 +112,7 @@ func TestSummarizeAuditTotalsByToolTransportAndDay(t *testing.T) {
 // The summary a server's own log produces must agree with what the server
 // reported for the same calls while the session was live.
 func TestAuditSummaryAgreesWithTheSessionReport(t *testing.T) {
+	parallelTest(t)
 	var log bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&log)))
 
@@ -153,6 +155,7 @@ func TestAuditSummaryAgreesWithTheSessionReport(t *testing.T) {
 // A log is a file someone left on for months. Lines that are not events are
 // counted and skipped; none of them stops the summary.
 func TestSummarizeAuditSkipsWhatIsNotAnEvent(t *testing.T) {
+	parallelTest(t)
 	good := auditLine(t, AuditEvent{Time: "2026-11-12T09:00:00Z", Transport: "cli", Tool: "callers", Outcome: "ok", ResultBytes: 10})
 	log := good +
 		"\n" + // blank: ignored, not counted as damage
@@ -179,6 +182,7 @@ func TestSummarizeAuditSkipsWhatIsNotAnEvent(t *testing.T) {
 // A configuration change line sits in the same file as the calls. It is not a
 // call and not damage.
 func TestSummarizeAuditIgnoresConfigChangeLines(t *testing.T) {
+	parallelTest(t)
 	good := auditLine(t, AuditEvent{Time: "2026-11-12T09:00:00Z", Transport: "cli", Tool: "callers", Outcome: "ok", ResultBytes: 10})
 	change := `{"time":"2026-11-12T09:00:00Z","event":"config_change","what":"tokens_file","new_sha256":"ab"}` + "\n"
 	sum, err := SummarizeAudit(strings.NewReader(good+change), AuditSummaryOptions{})
@@ -191,6 +195,7 @@ func TestSummarizeAuditIgnoresConfigChangeLines(t *testing.T) {
 }
 
 func TestSummarizeAuditOfAnEmptyLog(t *testing.T) {
+	parallelTest(t)
 	sum, err := SummarizeAudit(strings.NewReader(""), AuditSummaryOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -208,6 +213,7 @@ func TestSummarizeAuditOfAnEmptyLog(t *testing.T) {
 }
 
 func TestSummarizeAuditHonoursTheTimeRange(t *testing.T) {
+	parallelTest(t)
 	var log strings.Builder
 	for _, at := range []string{"2026-11-09T23:59:59Z", "2026-11-10T00:00:00Z", "2026-11-10T12:00:00+05:30", "2026-11-11T00:00:00Z"} {
 		log.WriteString(auditLine(t, AuditEvent{Time: at, Transport: "cli", Tool: "callers", Outcome: "ok"}))
@@ -229,6 +235,7 @@ func TestSummarizeAuditHonoursTheTimeRange(t *testing.T) {
 // The arguments say what someone was working on. A summary is the thing people
 // paste elsewhere, so it must carry none of them.
 func TestAuditSummaryNeverCarriesArgumentsOrSessions(t *testing.T) {
+	parallelTest(t)
 	log := auditLine(t, AuditEvent{
 		Time: "2026-11-12T09:00:00Z", Session: "sess-7f3a", Transport: "mcp", Tool: "context",
 		LegacyArguments: json.RawMessage(`{"task":"rotate the billing signing key"}`), DurationMS: 40, Outcome: "ok", ResultBytes: 900,
@@ -248,6 +255,7 @@ func TestAuditSummaryNeverCarriesArgumentsOrSessions(t *testing.T) {
 // Keys come from the file, so every dimension is bounded however many
 // distinct ones the file holds.
 func TestSummarizeAuditBoundsEveryDimension(t *testing.T) {
+	parallelTest(t)
 	var log strings.Builder
 	letters := func(i int) string {
 		return string(rune('a'+i%26)) + string(rune('a'+(i/26)%26)) + string(rune('a'+(i/676)%26))
@@ -320,6 +328,7 @@ func TestSummarizeAuditBoundsEveryDimension(t *testing.T) {
 
 // A damaged line must not be able to subtract from the totals.
 func TestSummarizeAuditIgnoresNegativeFigures(t *testing.T) {
+	parallelTest(t)
 	log := `{"time":"2026-11-12T09:00:00Z","transport":"cli","tool":"callers","outcome":"ok","result_bytes":-500,"duration_ms":-9,"cited_file_bytes":-1}` + "\n" +
 		auditLine(t, AuditEvent{Time: "2026-11-12T09:00:01Z", Transport: "cli", Tool: "callers", Outcome: "ok", ResultBytes: 40, DurationMS: 3})
 	sum, err := SummarizeAudit(strings.NewReader(log), AuditSummaryOptions{})

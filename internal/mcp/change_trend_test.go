@@ -11,6 +11,7 @@ import (
 // grows from one check to the next in a session, one line says so with both
 // counts.
 func TestChangesReportsGrowingBreakage(t *testing.T) {
+	parallelTest(t)
 	u := newSessionUsage()
 	if line := u.noteReached(3); line != "" {
 		t.Fatalf("the first check has nothing to compare with, got %q", line)
@@ -25,6 +26,7 @@ func TestChangesReportsGrowingBreakage(t *testing.T) {
 }
 
 func TestNoTrendLineWhenShrinking(t *testing.T) {
+	parallelTest(t)
 	u := newSessionUsage()
 	u.noteReached(11)
 	if line := u.noteReached(3); line != "" {
@@ -40,6 +42,7 @@ func TestNoTrendLineWhenShrinking(t *testing.T) {
 }
 
 func TestTrendIsPerSession(t *testing.T) {
+	parallelTest(t)
 	a, b := newSessionUsage(), newSessionUsage()
 	a.noteReached(3)
 	if line := b.noteReached(11); line != "" {

@@ -20,6 +20,7 @@ import (
 // the files that index could not parse; an action that reads source is
 // refused with at.
 func TestAtRevisionAnswersOldCallersMCP(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	live, err := store.OpenMemory(ctx)
 	if err != nil {

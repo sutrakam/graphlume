@@ -101,6 +101,7 @@ func seedStripeCaller(ctx context.Context, reg *registry.Registry, runID int64) 
 // version declares no such name, and for a package deps.db has not filled
 // answers INCOMPLETE without writing anything.
 func TestDependencyToolAnswersFromThePinnedSource(t *testing.T) {
+	parallelTest(t)
 	root, db := depsRepo(t)
 	fs := newFullServer(t, seedStripeCaller, withRepoRoot(root))
 	before := digest(t, db)
@@ -139,6 +140,7 @@ func TestDependencyToolAnswersFromThePinnedSource(t *testing.T) {
 // items, with the call sites, at high confidence; a call into the standard
 // library gets none.
 func TestContextAttachesDependencySignatures(t *testing.T) {
+	parallelTest(t)
 	root, db := depsRepo(t)
 	fs := newFullServer(t, seedStripeCaller, withRepoRoot(root))
 	before := digest(t, db)
@@ -170,6 +172,7 @@ func TestContextAttachesDependencySignatures(t *testing.T) {
 // budget of its own, used up the call's 60 s, and the coverage read after it
 // failed. With under 5 s left it is skipped, and the answer says so.
 func TestDependencySignaturesStayOutOfAShortDeadline(t *testing.T) {
+	parallelTest(t)
 	root, _ := depsRepo(t)
 	fs := newFullServer(t, seedStripeCaller, withRepoRoot(root))
 	runID, _, err := fs.srv.currentRun(context.Background())

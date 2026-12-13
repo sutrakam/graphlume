@@ -35,6 +35,7 @@ disputed:
 // declared edge labelled "declared", lists the disputed edge under a note, and
 // carries the stale link and the declared/indexed conflict.
 func TestDeclaredEdgeAnsweredWithLabel(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".graphlume"), 0o755); err != nil {

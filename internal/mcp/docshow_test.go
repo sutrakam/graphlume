@@ -28,6 +28,7 @@ func seedDocumented(ctx context.Context, reg *registry.Registry, runID int64) {
 }
 
 func TestSymbolShowsDoc(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, seedDocumented)
 	for _, args := range []map[string]any{
 		{"name": "IssueRefund"},

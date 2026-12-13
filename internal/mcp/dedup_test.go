@@ -148,6 +148,7 @@ const (
 // that simply lost its source reads to an agent as "GraphLume found nothing
 // here", which is a worse answer than the duplication it removed.
 func TestSecondCallForAnUnchangedRangeReturnsAPointer(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sess := f.connect(t)
@@ -201,6 +202,7 @@ func TestSecondCallForAnUnchangedRangeReturnsAPointer(t *testing.T) {
 // The index is genuinely rebuilt between the two calls, on one live session —
 // the case an mtime check or an index-freshness flag would get wrong.
 func TestChangedFileIsServedInFullAgain(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sess := f.connect(t)
@@ -238,6 +240,7 @@ func TestChangedFileIsServedInFullAgain(t *testing.T) {
 // lines each reads as full of holes while saving nothing. The floor is a floor:
 // repeated, unchanged, provably held — and still served.
 func TestSubFloorRangeIsNeverDeduped(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("tiny", minDedupLines-1), 1, minDedupLines-1, dedupSymbol)
 	sess := f.connect(t)
@@ -262,6 +265,7 @@ func TestSubFloorRangeIsNeverDeduped(t *testing.T) {
 // first one was told. Getting this wrong would suppress source a new agent has
 // never seen — the one failure worse than the duplication being removed.
 func TestFreshSessionServesEverything(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 
@@ -292,6 +296,7 @@ func TestFreshSessionServesEverything(t *testing.T) {
 // Which of the concurrent calls wins the race to serve first is not, and cannot
 // be, deterministic; that every one of them is answerable is.
 func TestConcurrentCallsInOneSessionAreRaceFree(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sess := f.connect(t)
@@ -338,6 +343,7 @@ func TestConcurrentCallsInOneSessionAreRaceFree(t *testing.T) {
 // the transport's own serialisation, so -race sees the shared maps and slices
 // rather than whatever the SDK happens to funnel.
 func TestLedgerIsRaceFreeUnderDirectConcurrency(t *testing.T) {
+	parallelTest(t)
 	l := newSessionLedger()
 
 	var wg sync.WaitGroup
@@ -386,6 +392,7 @@ func TestLedgerIsRaceFreeUnderDirectConcurrency(t *testing.T) {
 // one — every withheld item must save strictly more than its pointer costs, and
 // the note is charged against the total before anything is applied.
 func TestDedupNeverBreaksTheRenderedCap(t *testing.T) {
+	parallelTest(t)
 	l := newSessionLedger()
 	limits := DefaultLimits()
 
@@ -431,6 +438,7 @@ func TestDedupNeverBreaksTheRenderedCap(t *testing.T) {
 // LARGER while asking the agent to reason about an indirection, so the whole
 // dedup is abandoned for that response.
 func TestSmallSavingIsNotWorthTheNote(t *testing.T) {
+	parallelTest(t)
 	l := newSessionLedger()
 
 	// Ten lines: over the line floor, but only just enough bytes that the
@@ -467,6 +475,7 @@ func TestSmallSavingIsNotWorthTheNote(t *testing.T) {
 // counters keep counting through it, which is the only way to tell "nothing
 // repeated" from "the ledger threw it all away".
 func TestEvictedRangesAreServedAgain(t *testing.T) {
+	parallelTest(t)
 	l := newSessionLedger()
 	body := strings.Repeat("padding line for a range that is worth deduplicating\n", 20)
 
@@ -508,6 +517,7 @@ func TestEvictedRangesAreServedAgain(t *testing.T) {
 // TestPointerlessItemsAreNeverWithheld: an item GraphLume cannot locate cannot
 // be pointed at, so it is always served. No line number, no dedup.
 func TestPointerlessItemsAreNeverWithheld(t *testing.T) {
+	parallelTest(t)
 	l := newSessionLedger()
 	body := strings.Repeat("a line of source that would otherwise be worth withholding\n", 12)
 
@@ -534,6 +544,7 @@ func TestPointerlessItemsAreNeverWithheld(t *testing.T) {
 // looking at its callers — the commonest shape of a GraphLume conversation, and
 // the one that would pay for the same body twice.
 func TestMeasuredTwoCallSequence(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 

@@ -17,6 +17,7 @@ import (
 // agent no longer holds. It serves the lines in full, and afterwards the
 // session holds them again, so the next plain call points back once more.
 func TestFreshServesFullExcerpts(t *testing.T) {
+	parallelTest(t)
 	for _, c := range []struct {
 		tool string
 		args map[string]any
@@ -63,6 +64,7 @@ func TestFreshServesFullExcerpts(t *testing.T) {
 // with fresh: true, so every tool whose answer can withhold an excerpt must
 // take fresh, and no tool that never withholds advertises it.
 func TestOnlyToolsTakingFreshWithhold(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedPaymentGraph)
 	res, err := fs.sess.ListTools(context.Background(), nil)
 	if err != nil {
@@ -97,6 +99,7 @@ func TestOnlyToolsTakingFreshWithhold(t *testing.T) {
 // remember, so it never withholds an excerpt and keeps no ledger. The same
 // calls over stateful HTTP are deduped, which shows the fixture would catch it.
 func TestDedupOffInStateless(t *testing.T) {
+	parallelTest(t)
 	for _, c := range []struct {
 		mode    SessionMode
 		deduped bool

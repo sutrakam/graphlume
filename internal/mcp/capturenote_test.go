@@ -22,6 +22,7 @@ func seedCapture(kept []string, all bool) func(context.Context, *registry.Regist
 // family out, so the tables answer is empty because nothing was extracted,
 // and its first line says so instead of reading as "no code touches a table".
 func TestTablesOnAnIndexWithoutIOLeadsIncomplete(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedCapture([]string{config.CaptureFields}, false))
 	text, res := answer(t, sess, "tables", map[string]any{})
 	if res.IsError {
@@ -37,6 +38,7 @@ func TestTablesOnAnIndexWithoutIOLeadsIncomplete(t *testing.T) {
 
 // A graph query is judged by the tables and kinds it names.
 func TestCaptureReadsOfSQL(t *testing.T) {
+	parallelTest(t)
 	for q, want := range map[string]string{
 		"SELECT count(*) FROM data_access":               "io",
 		"SELECT * FROM symbols WHERE kind = 'field'":     "fields",
@@ -51,6 +53,7 @@ func TestCaptureReadsOfSQL(t *testing.T) {
 // TestCaptureNoteOnlyForLeftOutFamilies guards the default and an answer
 // that reads a family the run kept.
 func TestCaptureNoteOnlyForLeftOutFamilies(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		name string
 		kept []string

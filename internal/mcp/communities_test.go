@@ -75,6 +75,7 @@ func seedGroupsUnder(root string, groups, size int, bridge model.Confidence) fun
 func withLimits(l Limits) fullOption { return func(d *Deps) { d.Limits = l } }
 
 func TestFindCommunitiesGroupsFilesAndListsTheirMembers(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedGroups(2, 3, model.ConfidenceHigh))
 	res := callTool(t, fs.sess, "communities", map[string]any{})
 	text := resultText(res)
@@ -101,6 +102,7 @@ func TestFindCommunitiesGroupsFilesAndListsTheirMembers(t *testing.T) {
 // The obligation every tool here carries: the answer says what the index could
 // not see, in the text a model reads, not only in a structured field.
 func TestFindCommunitiesStatesWhatTheIndexCouldNotSee(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedGroups(2, 3, model.ConfidenceHigh))
 	text := resultText(callTool(t, fs.sess, "communities", map[string]any{}))
 	for _, want := range []string{
@@ -116,6 +118,7 @@ func TestFindCommunitiesStatesWhatTheIndexCouldNotSee(t *testing.T) {
 
 // The two calls must agree byte for byte: same ids, same labels, same order.
 func TestFindCommunitiesIsTheSameOnEveryCall(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedGroups(4, 3, model.ConfidenceHigh))
 	first := resultText(callTool(t, fs.sess, "communities", map[string]any{}))
 	for i := 0; i < 5; i++ {
@@ -128,6 +131,7 @@ func TestFindCommunitiesIsTheSameOnEveryCall(t *testing.T) {
 // A low-confidence bridge is the wrong binding that would chain every group
 // into one. It is left out by default, counted, and admitted on request.
 func TestFindCommunitiesLeavesLowConfidenceLinksOutUnlessAsked(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedGroups(2, 3, model.ConfidenceLow))
 
 	text := resultText(callTool(t, fs.sess, "communities", map[string]any{}))
@@ -145,6 +149,7 @@ func TestFindCommunitiesLeavesLowConfidenceLinksOutUnlessAsked(t *testing.T) {
 }
 
 func TestFindCommunitiesHonoursPathAndCountsWhatCrossesIt(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedGroups(2, 3, model.ConfidenceHigh))
 	text := resultText(callTool(t, fs.sess, "communities", map[string]any{"path": "g01/"}))
 	if strings.Contains(text, "- community g00") || !strings.Contains(text, "- community g01") {
@@ -158,6 +163,7 @@ func TestFindCommunitiesHonoursPathAndCountsWhatCrossesIt(t *testing.T) {
 // Each cut is stated: communities beyond the limit, members beyond the member
 // bound, and members given up so the communities asked for fit one answer.
 func TestFindCommunitiesCountsEverythingItCuts(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedGroups(6, 4, model.ConfidenceHigh))
 
 	text := resultText(callTool(t, fs.sess, "communities", map[string]any{"limit": 2, "members": 1}))
@@ -201,6 +207,7 @@ func TestFindCommunitiesCountsEverythingItCuts(t *testing.T) {
 // must stay inside the inline limit, every member row must keep its own path
 // and its count, and anything dropped to fit must be said to be dropped.
 func TestFindCommunitiesStaysBoundedOnLongPaths(t *testing.T) {
+	parallelTest(t)
 	root := strings.Repeat("deeply/nested/", 13) // 182 bytes before the group directory
 	fs := newFullServer(t, seedGroupsUnder(root, 8, 6, model.ConfidenceHigh))
 	text := resultText(callTool(t, fs.sess, "communities", map[string]any{}))
@@ -219,6 +226,7 @@ func TestFindCommunitiesStaysBoundedOnLongPaths(t *testing.T) {
 }
 
 func TestFindCommunitiesWithNothingToGroupIsNotAFailure(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, nil)
 	res := callTool(t, fs.sess, "communities", map[string]any{})
 	text := resultText(res)
@@ -234,6 +242,7 @@ func TestFindCommunitiesWithNothingToGroupIsNotAFailure(t *testing.T) {
 }
 
 func TestFindCommunitiesRejectsBadArguments(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedGroups(2, 3, model.ConfidenceHigh))
 	for name, args := range map[string]map[string]any{
 		"negative limit":     {"limit": -1},
@@ -248,6 +257,7 @@ func TestFindCommunitiesRejectsBadArguments(t *testing.T) {
 
 // The tool costs every request of a session its schema, so it is opt-in.
 func TestFindCommunitiesIsOnTheFullProfileOnly(t *testing.T) {
+	parallelTest(t)
 	has := func(p config.MCPProfile) bool {
 		fs := newFullServer(t, nil, withProfile(p))
 		for _, name := range fs.srv.Tools() {
@@ -268,6 +278,7 @@ func TestFindCommunitiesIsOnTheFullProfileOnly(t *testing.T) {
 // The tool reports what the capability reports: one set of defaults per
 // surface, one statement of limits for both.
 func TestFindCommunitiesCarriesTheCapabilitysLimitsVerbatim(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedGroups(2, 3, model.ConfidenceHigh))
 	text := resultText(callTool(t, fs.sess, "communities", map[string]any{}))
 	if !strings.Contains(text, "note: "+communities.Limits) {

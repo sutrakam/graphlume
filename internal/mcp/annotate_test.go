@@ -9,6 +9,7 @@ import (
 )
 
 func TestAnnotateActionStoresLabelledNote(t *testing.T) {
+	parallelTest(t)
 	_, fs := listedToolNames(t, withProfile(config.MCPCompact), func(d *Deps) { d.Config.AllowEdits = true })
 	text := resultText(callTool(t, fs.sess, "graphlume_edit", map[string]any{
 		"action": "annotate", "name": "entry", "content": "adds two numbers", "model": "test-model",
@@ -42,6 +43,7 @@ func TestAnnotateActionStoresLabelledNote(t *testing.T) {
 // TestSymbolAnswerShowsTheNoteLabelledLLM pins the promise annotate makes:
 // the note is read back in the symbol answer, labelled llm.
 func TestSymbolAnswerShowsTheNoteLabelledLLM(t *testing.T) {
+	parallelTest(t)
 	_, fs := listedToolNames(t, withProfile(config.MCPCompact), func(d *Deps) { d.Config.AllowEdits = true })
 	callTool(t, fs.sess, "graphlume_edit", map[string]any{
 		"action": "annotate", "name": "entry", "content": "adds two numbers", "model": "test-model",

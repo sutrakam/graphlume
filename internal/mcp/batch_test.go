@@ -17,6 +17,7 @@ func batchItems(pairs ...[2]any) []any {
 }
 
 func TestBatchSharesHeader(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	text := resultText(callTool(t, fs.sess, "graphlume", map[string]any{
 		"action": "batch",
@@ -34,6 +35,7 @@ func TestBatchSharesHeader(t *testing.T) {
 }
 
 func TestBatchPerItemReliability(t *testing.T) {
+	parallelTest(t)
 	subs := []batchResult{
 		{action: "callers", resp: &Response{IndexRevision: 3, IndexStatus: "complete", Summary: "2 callers."}},
 		{action: "callees", resp: &Response{IndexRevision: 3, IndexStatus: "complete",
@@ -59,6 +61,7 @@ func TestBatchPerItemReliability(t *testing.T) {
 }
 
 func TestBatchRefusesWriteActions(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	cases := map[string][]any{
 		"write":  batchItems([2]any{"callers", map[string]any{"name": "leaf"}}, [2]any{"replace_body", map[string]any{"name": "leaf"}}),
@@ -78,6 +81,7 @@ func TestBatchRefusesWriteActions(t *testing.T) {
 }
 
 func TestBatchRefusesIndex(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "batch",
 		"items": batchItems([2]any{"overview", map[string]any{}}, [2]any{"index", map[string]any{"async": true}})})
@@ -89,6 +93,7 @@ func TestBatchRefusesIndex(t *testing.T) {
 // What an item answers beyond its rows and notes survives the merge: the
 // lower-bound marking, the cursor that continues it, and the rest.
 func TestBatchKeepsItemExtras(t *testing.T) {
+	parallelTest(t)
 	subs := []batchResult{
 		{action: "impact", resp: &Response{IndexRevision: 3, Summary: "impact.", Epistemic: epistemicLowerBound,
 			Causes: []string{"2 call(s) of Run are unbound"}, Codeowners: []string{"@core"}, NextCursor: "c1",
@@ -113,6 +118,7 @@ func TestBatchKeepsItemExtras(t *testing.T) {
 
 // Rows are said to come from one index state only when they do.
 func TestBatchSummaryFollowsTheRevisions(t *testing.T) {
+	parallelTest(t)
 	out := mergeBatch([]batchResult{
 		{action: "callers", resp: &Response{IndexRevision: 3, indexVersion: "3/1", Summary: "a."}},
 		{action: "callees", resp: &Response{IndexRevision: 3, indexVersion: "3/2", Summary: "b."}},
@@ -125,6 +131,7 @@ func TestBatchSummaryFollowsTheRevisions(t *testing.T) {
 // A batch item takes the same argument spellings a direct call does, and a
 // cursor an item returned continues that item.
 func TestBatchItemArgsAndCursor(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "batch",
 		"items": batchItems([2]any{"callers", map[string]any{"symbol": "leaf"}})})

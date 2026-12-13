@@ -65,6 +65,7 @@ func noteLine(text string) string {
 }
 
 func TestChangedSinceSentNote(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sess := f.connect(t)
@@ -82,6 +83,7 @@ func TestChangedSinceSentNote(t *testing.T) {
 }
 
 func TestNoNoteWhenUnchanged(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sess := f.connect(t)
@@ -99,6 +101,7 @@ func TestNoNoteWhenUnchanged(t *testing.T) {
 }
 
 func TestChangedNoteOncePerChange(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sess := f.connect(t)
@@ -123,6 +126,7 @@ func TestChangedNoteOncePerChange(t *testing.T) {
 }
 
 func TestChangedNoteBounded(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	const files = 8
 	bodies := make([]string, files)
@@ -156,6 +160,7 @@ func TestChangedNoteBounded(t *testing.T) {
 }
 
 func TestChangedNoteIsPerSession(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sent := f.connect(t)

@@ -27,6 +27,7 @@ func completePrompt(t *testing.T, fs fullServer, prompt, arg, value string) []st
 // A prompt argument that names symbols completes from the index by name
 // prefix, at most 20 values, and an argument that is not a symbol gets none.
 func TestPromptArgCompletion(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	if got := completePrompt(t, fs, "plan_refactor", "symbol", "en"); !slices.Equal(got, []string{"entry"}) {
 		t.Errorf("symbol prefix en = %v, want [entry]", got)

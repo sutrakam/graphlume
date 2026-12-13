@@ -33,6 +33,7 @@ var testSalt = bytes.Repeat([]byte{7}, 32)
 // protected nothing. Each call path (a protocol client, an in-process front
 // end, a name no tool has) must leave only the hash and the argument shape.
 func TestAuditNeverPersistsRawArguments(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)))
 	ctx := context.Background()
@@ -85,6 +86,7 @@ func TestAuditNeverPersistsRawArguments(t *testing.T) {
 // differently for different arguments. That is what makes loop detection work
 // across a restart without the hash naming what was asked.
 func TestAuditArgHashIsStableAndSalted(t *testing.T) {
+	parallelTest(t)
 	a := bytes.Repeat([]byte{1}, 32)
 	b := bytes.Repeat([]byte{2}, 32)
 	h1 := ComputeArgHash(a, "search", json.RawMessage(`{"query":"Login","limit":5}`))
@@ -107,6 +109,7 @@ func TestAuditArgHashIsStableAndSalted(t *testing.T) {
 // size, and replaces a key that is not an identifier, since a client can put
 // anything in a key.
 func TestAuditArgShapeKeepsNoValues(t *testing.T) {
+	parallelTest(t)
 	declared := map[string]struct{}{"task": {}, "limit": {}, "opts": {}, "ids": {}, "z": {}}
 	shape, unknown := argShape(json.RawMessage(`{"task":"secret plan","limit":3,"x y=sk_live_1":true,"opts":{"a":1},"ids":[1,2],"z":null}`), declared)
 	want := map[string]string{"task": "string", "limit": "number", "opts": "object", "ids": "array", "z": "null"}
@@ -146,6 +149,7 @@ func TestAuditArgShapeKeepsNoValues(t *testing.T) {
 // TestAuditRecordClearsLegacyArguments: no caller can persist arguments by
 // setting the field old logs are read into.
 func TestAuditRecordClearsLegacyArguments(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	NewAuditLog(&buf).Record(AuditEvent{
 		Time: "2026-11-12T09:00:00Z", Tool: "search", Outcome: "ok",
@@ -160,6 +164,7 @@ func TestAuditRecordClearsLegacyArguments(t *testing.T) {
 // owner-only permissions, and the same one for every process that asks, even
 // when they ask at the same moment.
 func TestAuditSaltPersistsPerUser(t *testing.T) {
+	parallelTest(t)
 	dir := filepath.Join(t.TempDir(), "graphlume")
 	const n = 8
 	salts := make([][]byte, n)
@@ -211,6 +216,7 @@ func TestAuditSaltPersistsPerUser(t *testing.T) {
 // every field but the arguments, gains their shape, and a summary of it no
 // longer reports legacy events.
 func TestPurgeAuditArgumentsRewritesOldLogs(t *testing.T) {
+	parallelTest(t)
 	old := `{"time":"2026-11-12T09:00:00Z","transport":"mcp","tool":"context","arguments":{"task":"rotate-the-billing-key"},"duration_ms":4,"outcome":"ok","result_bytes":10,"future_field":7}
 {"time":"2026-11-12T09:01:00Z","transport":"mcp","tool":"context","arguments":"{\"task\":\"sk_live_51HcanaryCANARY0000000000","arguments_truncated":true,"duration_ms":4,"outcome":"ok","result_bytes":10}
 {"time":"2026-11-12T09:02:00Z","transport":"mcp","tool":"search","arg_shape":[{"name":"query","type":"string","bytes":9}],"arg_hash":"0a0b0c0d","duration_ms":4,"outcome":"ok","result_bytes":10}
@@ -276,6 +282,7 @@ func auditLines(t *testing.T, text string) []map[string]any {
 // not declare is counted under unknown_args and hashed into unknown_arg_hash,
 // never written; a declared key is kept.
 func TestAuditRecordsOnlyDeclaredArgumentNames(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)))
 	ctx := context.Background()
@@ -319,6 +326,7 @@ func TestAuditRecordsOnlyDeclaredArgumentNames(t *testing.T) {
 // hash, over the protocol and through an in-process front end alike; a
 // declared name is kept.
 func TestAuditReplacesUndeclaredToolNames(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)))
 	ctx := context.Background()
@@ -365,6 +373,7 @@ func TestAuditReplacesUndeclaredToolNames(t *testing.T) {
 // the fix the loser of the creation race gave up after three immediate
 // retries and the full-package run failed now and then.
 func TestAuditSaltWaitsForAWriterStillWriting(t *testing.T) {
+	parallelTest(t)
 	dir := filepath.Join(t.TempDir(), "graphlume")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -414,6 +423,7 @@ func TestAuditSaltWithoutHardLinks(t *testing.T) {
 // for an HTTP call the peer address and a printable User-Agent; subject stays
 // absent until single sign-on exists.
 func TestAuditLineHasRepoAndAddr(t *testing.T) {
+	parallelTest(t)
 	root := filepath.Join(t.TempDir(), "payments")
 	fs := newFullServer(t, seedPaymentGraph, withRepoRoot(root))
 	call := &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "search"}, Extra: &sdk.RequestExtra{
@@ -440,6 +450,7 @@ func TestAuditLineHasRepoAndAddr(t *testing.T) {
 // both the audit line and the metrics, so two repositories with the same
 // folder name do not merge and the ids match /r/<id> and `project`.
 func TestAuditAndMetricsNameTheServedRepoID(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedPaymentGraph, withRepoRoot(filepath.Join(t.TempDir(), "payments")), func(d *Deps) {
 		d.RepoID = "team-payments"
@@ -460,6 +471,7 @@ func TestAuditAndMetricsNameTheServedRepoID(t *testing.T) {
 // repository with `project` is answered there, but the session it arrived on
 // records it too, with its own transport and the repository that answered.
 func TestRoutedCallIsRecordedWhereItArrived(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedPaymentGraph, func(d *Deps) {
 		d.RepoID = "alpha"

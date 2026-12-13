@@ -14,6 +14,7 @@ import (
 // A direct call goes through the usage middleware: it writes an audit line
 // naming the tool, and the per-call deadline applies to it.
 func TestCallDirectRunsMiddleware(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&buf)))
 	ctx := context.Background()
@@ -54,6 +55,7 @@ func TestCallDirectRunsMiddleware(t *testing.T) {
 
 // The answer a direct call returns is the answer the transport carries.
 func TestCallDirectEqualsTransport(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 	for _, c := range []struct {

@@ -9,6 +9,7 @@ import (
 // A symbol tool takes the symbol as name or as symbol, whichever the caller
 // reaches for; both give the same answer.
 func TestNameSymbolAliases(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedWideService)
 	for _, tool := range []string{"callers", "impact"} {
 		want := map[string]string{"callers": "name", "impact": "symbol"}[tool]
@@ -32,6 +33,7 @@ func TestNameSymbolAliases(t *testing.T) {
 // The SDK's schema complaint is rewritten as an invalid_argument that names
 // the arguments the tool expects.
 func TestSchemaErrorRewritten(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedWideService)
 	res := callTool(t, fs.sess, "callers", map[string]any{"name": 5})
 	text := resultText(res)
@@ -51,6 +53,7 @@ func TestSchemaErrorRewritten(t *testing.T) {
 // skeleton is the old name of outline: it answers the same for one release,
 // through the tool and through the front door, and its description says so.
 func TestSkeletonAliasesOutline(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root))
 	a := callTool(t, fs.sess, "outline", map[string]any{"path": "pkg/ok.go"})

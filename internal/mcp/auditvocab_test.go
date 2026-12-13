@@ -16,6 +16,7 @@ import (
 // has. Without it the vocabulary could drift from the SDK's derivation and the
 // log would start dropping real argument names, or keeping invented ones.
 func TestAuditVocabularyMatchesAdvertisedSchemas(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	v := declaredVocabulary()
 	for _, name := range append([]string{"graph", "graphlume"}, ConditionalTools()...) {

@@ -34,6 +34,7 @@ func lexicalIndex(b *indexBuilder) {
 }
 
 func TestCallersLexicalCandidates(t *testing.T) {
+	parallelTest(t)
 	root := lexicalRepo(t, "package p\n\nfunc Other(f func()) {\n\tf = Render\n\tx := Render ()\n\t// Render() in a comment\n\trenderer()\n\tRender()\n}\n")
 	fs := serverFor(t, lexicalIndex, withRepoRoot(root))
 	_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render"})
@@ -51,6 +52,7 @@ func TestCallersLexicalCandidates(t *testing.T) {
 }
 
 func TestCallersLexicalScanBounded(t *testing.T) {
+	parallelTest(t)
 	body := "package p\n\nfunc Other() {\n" + strings.Repeat("\tRender()\n", 20) + "}\n"
 	root := lexicalRepo(t, body)
 
@@ -72,6 +74,7 @@ func TestCallersLexicalScanBounded(t *testing.T) {
 }
 
 func TestCallersLexicalAgrees(t *testing.T) {
+	parallelTest(t)
 	root := lexicalRepo(t, "package p\n\nfunc Other() {\n\trenderer()\n}\n")
 	fs := serverFor(t, lexicalIndex, withRepoRoot(root))
 	_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render"})
@@ -85,6 +88,7 @@ func TestCallersLexicalAgrees(t *testing.T) {
 }
 
 func TestCallersLexicalHonoursWithinAndFirstPage(t *testing.T) {
+	parallelTest(t)
 	root := lexicalRepo(t, "package p\n\nfunc Other() {\n\tRender()\n}\n")
 	fs := serverFor(t, lexicalIndex, withRepoRoot(root))
 	_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render", "within": "lib.go"})
@@ -100,6 +104,7 @@ func TestCallersLexicalHonoursWithinAndFirstPage(t *testing.T) {
 // The lexical candidates come from the working tree, not the index: an etag
 // for callers must move when they do.
 func TestCallersEtagFollowsLexicalCandidates(t *testing.T) {
+	parallelTest(t)
 	root := lexicalRepo(t, "package p\n\nfunc Other() {\n}\n")
 	fs := serverFor(t, lexicalIndex, withRepoRoot(root), withProfile("compact"))
 	args := map[string]any{"action": "callers", "name": "Render"}

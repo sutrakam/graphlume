@@ -430,6 +430,7 @@ func sortedKeys[V any](m map[string]V) []string {
 // TestContractCoversEveryTool fails when a registered tool or a routed action
 // has no case, or a case names one that no longer exists.
 func TestContractCoversEveryTool(t *testing.T) {
+	parallelTest(t)
 	tools := listedTools(t, contractServer(t, indexSeeded, config.MCPFull))
 	for name := range listedTools(t, contractServer(t, indexSeeded, config.MCPFrontdoor)) {
 		tools[name] = nil
@@ -510,6 +511,7 @@ func newContractSessions(t *testing.T, profile config.MCPProfile) contractSessio
 }
 
 func TestContractEveryTool(t *testing.T) {
+	parallelTest(t)
 	cs := newContractSessions(t, config.MCPFull)
 	cases := contractToolCases()
 	for _, name := range sortedKeys(cs.listed) {
@@ -522,6 +524,7 @@ func TestContractEveryTool(t *testing.T) {
 }
 
 func TestContractEveryFrontdoorAction(t *testing.T) {
+	parallelTest(t)
 	cs := newContractSessions(t, config.MCPFrontdoor)
 	cases := contractActionCases()
 	for _, action := range frontdoorActions {
