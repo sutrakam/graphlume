@@ -47,6 +47,10 @@
 //	Helm              Chart.yaml identity, values*.yaml key names; templates are
 //	                  reported as unrendered rather than guessed at
 //	Terraform         resource, data, module and provider blocks; variable names
+//	CloudFormation    resources by logical ID and type, Ref/GetAtt/Sub/DependsOn
+//	                  edges between them; parameter NAMES
+//	GitHub workflows  jobs, needs, triggering events; build/apply commands
+//	GitLab CI         jobs, needs or stage order, includes; build/apply commands
 //
 // # What is not read, and why
 //
@@ -63,8 +67,13 @@
 // the useful side effect that a `password = "…"` in a .tf file has no path into
 // the output at all.
 //
-// Kubernetes manifests written as JSON, .tfvars, CloudFormation, systemd units
-// and CI definitions are not read.
+// CloudFormation is read as keys and references only: a resource's Properties
+// are walked for intrinsic functions, and what survives is a name that is
+// already a logical ID of the same template (see cloudformation.go).
+//
+// Kubernetes manifests written as JSON, .tfvars, systemd units, CI systems
+// other than GitHub Actions and GitLab CI, and infrastructure written as a
+// program (Pulumi, CDK) are not read.
 package infra
 
 import (

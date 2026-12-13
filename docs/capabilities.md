@@ -61,7 +61,7 @@ Follow a change past the function boundary into routes, data, events and deploym
 | `db` | Which code reads and writes each database table, through raw SQL (including MyBatis XML mappers and sqlc query files) and through ORM models and query builders (SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose, Ent, Knex, Kysely, Doctrine, Diesel, SeaORM, Ecto and Exposed; SQLAlchemy models are resolved across files) |
 | `events` | Which topics the code publishes to or consumes from: Kafka, RabbitMQ, SQS, SNS, Pub/Sub, ActiveMQ, MQTT, Redis, NATS, Socket.IO, Celery, BullMQ, Temporal |
 | `config` | Where each configuration key is declared and what reads it |
-| `infra` | The services, ports and settings in Dockerfiles, Compose, Kubernetes, Helm and Terraform |
+| `infra` | The services, ports and settings in Dockerfiles, Compose, Kubernetes, Helm, Terraform and CloudFormation, and the jobs of GitHub and GitLab CI pipelines |
 | `system`, `workspace` | Callers, impact and broken HTTP contracts across several repositories and services |
 | `trace` | Which indexed code an exported OpenTelemetry or Jaeger trace actually reached |
 

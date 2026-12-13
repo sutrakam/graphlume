@@ -6602,7 +6602,7 @@ manifests, Helm charts and Terraform.
 | `--for PATH` | which deployment unit does this repo-relative file run in |
 | `--key NAME` | what does changing this configuration key name restart |
 | `--keys` | list every configuration key name each unit sets |
-| `--format F` | restrict to `dockerfile`, `compose`, `kubernetes`, `helm` or `terraform` |
+| `--format F` | restrict to `dockerfile`, `compose`, `kubernetes`, `helm`, `terraform`, `cloudformation`, `workflow` or `gitlab-ci` |
 | `--disk` | scan the working tree instead of the index; works before `graphlume index` |
 
 **Values are never printed.** These files hold credentials, and the guarantee is
@@ -6619,7 +6619,10 @@ because they can disagree.
 What could not be read is reported: a manifest that fails to parse is listed
 with the reason, and Helm templates are reported as unrendered rather than
 guessed at. Terraform is read as block headers only, never attribute values.
-**Not read:** CloudFormation, systemd units, CI definitions.
+CloudFormation is read as resources and the references between them; property
+values are never read into the output. GitHub workflows and GitLab CI pipelines
+are read as jobs, their order and the build and apply commands they run.
+**Not read:** systemd units, other CI systems, Pulumi and CDK programs.
 
 ```
 $ graphlume infra
@@ -6627,8 +6630,9 @@ The index holds no deployment manifests. If you expected some, re-run 'graphlume
 to check the working tree directly, run 'graphlume infra --disk'.
 
 Read: Dockerfile, docker-compose.yml, Kubernetes manifests, Chart.yaml and values.yaml,
-and .tf files. CloudFormation, systemd units and CI definitions are not read — that is a
-coverage limit, not a finding about your deployment.
+.tf files, CloudFormation templates, GitHub workflows and .gitlab-ci.yml. systemd units,
+other CI systems and Pulumi or CDK programs are not read — that is a coverage limit, not
+a finding about your deployment.
 ```
 
 ## Change-safety and context tools

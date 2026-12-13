@@ -1654,8 +1654,8 @@ graphlume infra --keys              # every key name each unit sets
 graphlume infra --disk              # scan the tree instead of the index
 ```
 
-Read: Dockerfiles, Compose files, Kubernetes manifests, Helm charts and
-Terraform. **Values are never printed**, and the guarantee is structural rather
+Read: Dockerfiles, Compose files, Kubernetes manifests, Helm charts, Terraform,
+CloudFormation, GitHub workflows and GitLab CI. **Values are never printed**, and the guarantee is structural rather
 than a filter: the extractor has no field a value fits in, and a Kubernetes
 `Secret` is read as the key names it declares. What you get is "`DB_PASSWORD`,
 from Secret `db-creds`", which is the half you can act on.
@@ -1668,8 +1668,9 @@ reading, because they can disagree.
 
 What could not be read is reported: a manifest that fails to parse is listed
 with the reason, and Helm templates are reported as unrendered rather than
-guessed at. Terraform is read as block headers only, never attribute values.
-**Not read:** CloudFormation, systemd units, CI definitions.
+guessed at. Terraform is read as block headers only, never attribute values,
+and CloudFormation as resources and the references between them.
+**Not read:** systemd units, other CI systems, Pulumi and CDK programs.
 
 ```
 $ graphlume infra
