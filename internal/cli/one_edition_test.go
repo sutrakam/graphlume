@@ -97,10 +97,7 @@ func TestUpdateManifestsRewritesThePackages(t *testing.T) {
 			t.Skipf("no %s", tool)
 		}
 	}
-	root := t.TempDir()
-	if out, err := exec.Command("cp", "-R", filepath.Join("..", "..", "packaging"), filepath.Join("..", "..", "server.json"), root).CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
+	root := manifestTree(t)
 	script, _ := filepath.Abs(filepath.Join("..", "..", "scripts", "release", "update-manifests.sh"))
 	cmd := exec.Command("bash", script, "v9.9.9", releaseSums(t, "v9.9.9")) //nolint:gosec // the repository's own script
 	cmd.Env = append(os.Environ(), "REPO_ROOT="+root, "RELEASE_DATE=2026-12-07")

@@ -17,6 +17,8 @@
 #                                             render-homebrew-formula.sh
 #   server.json                               version, image tag, npm and PyPI package versions, bundle URLs
 #                                             and fileSha256
+#   editors/vscode/package.json               version (and package-lock.json)
+#   CITATION.cff                              version, date-released
 #
 # Usage:
 #   scripts/release/update-manifests.sh <version> [checksum-file ...]
@@ -27,7 +29,9 @@
 #                    GitHub release for <version>.
 #
 # Environment:
-#   RELEASE_DATE     the winget ReleaseDate, YYYY-MM-DD (default: today, UTC)
+#   RELEASE_DATE     the winget ReleaseDate and CITATION.cff date-released,
+#                    YYYY-MM-DD (default: today, UTC). Give the date of the
+#                    CHANGELOG's release heading: PublicFacts holds the two equal.
 #   REPO_ROOT        the tree to edit (default: this repository)
 #
 # The Windows archive must be in the checksums; the script stops if it is not.
@@ -190,6 +194,21 @@ echo "updated ${mcpb#"$root"/}"
 plugin="$root/packaging/claude-plugin/.claude-plugin/plugin.json"
 rewrite "$plugin" '.version = $v' --arg v "$ver"
 echo "updated ${plugin#"$root"/}"
+
+# --- VS Code extension ---------------------------------------------------------
+# The vscode release job stamps the packaged copy with `npm version`; this keeps
+# the committed manifest and its lock file at the same version.
+vscode="$root/editors/vscode"
+rewrite "$vscode/package.json" '.version = $v' --arg v "$ver"
+rewrite "$vscode/package-lock.json" '.version = $v | .packages[""].version = $v' --arg v "$ver"
+echo "updated ${vscode#"$root"/}/package.json and package-lock.json"
+
+# --- Citation ------------------------------------------------------------------
+# CITATION.cff names the release and its date (TestPublicFactsCitationMatchesTheChangelog).
+citation="$root/CITATION.cff"
+set_yaml "$citation" version "\"$ver\""
+set_yaml "$citation" date-released "\"$date\""
+echo "updated ${citation#"$root"/}"
 
 # --- MCP registry entry ------------------------------------------------------
 # Each bundle entry is found by the platform suffix of its file name, so the

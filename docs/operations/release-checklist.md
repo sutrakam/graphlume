@@ -154,5 +154,5 @@ Before tagging, the npm packages can be checked on a laptop against a local buil
 
 ## After a release is published
 
-- Run `scripts/release/update-manifests.sh <tag>` so the package manifests carry the new checksums.
+- Run `RELEASE_DATE=<the date in CHANGELOG's release heading> scripts/release/update-manifests.sh <tag>` so the package manifests carry the new checksums, and CITATION.cff and the VS Code manifest the new version and date. `TestPublicFactsCitationMatchesTheChangelog` holds CITATION.cff to the CHANGELOG.
 - In `docs/getting-started/installation.md`, change the archive names (`.tar.xz` from v1.1.0) and the `--version` examples to the new tag. `TestInstallationPageMatchesTheToolchainAndRelease` holds that page to the version the manifests point at, so the two move together.

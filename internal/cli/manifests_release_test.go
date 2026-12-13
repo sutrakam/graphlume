@@ -26,10 +26,7 @@ func TestManifestsCoverWindowsArm64(t *testing.T) {
 		armHash = "7777777777777777777777777777777777777777777777777777777777777777" // releaseSums' windows_arm64 line
 		mcpbArm = "8888888888888888888888888888888888888888888888888888888888888888"
 	)
-	root := t.TempDir()
-	if out, err := exec.Command("cp", "-R", filepath.Join("..", "..", "packaging"), filepath.Join("..", "..", "server.json"), root).CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
+	root := manifestTree(t)
 
 	sums := releaseSums(t, tag)
 	mcpbSums := filepath.Join(t.TempDir(), "MCPB_SHA256SUMS")
@@ -115,5 +112,85 @@ func TestManifestsCoverWindowsArm64(t *testing.T) {
 	// The bundle builder produces the windows_arm64 .mcpb from the archive.
 	if !strings.Contains(repoFile(t, "scripts/release/build-mcpb.sh"), `"graphlume_${tag}_windows_arm64.zip"`) {
 		t.Error("build-mcpb.sh does not build a windows_arm64 bundle")
+	}
+}
+
+// manifestTree copies every file update-manifests.sh rewrites (packaging/,
+// server.json, CITATION.cff and the VS Code manifests) into a temporary
+// directory, so the script can run against it with REPO_ROOT.
+func manifestTree(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if out, err := exec.Command("cp", "-R", filepath.Join("..", "..", "packaging"), filepath.Join("..", "..", "server.json"),
+		filepath.Join("..", "..", "CITATION.cff"), root).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	vs := filepath.Join(root, "editors", "vscode")
+	if err := os.MkdirAll(vs, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"package.json", "package-lock.json"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "editors", "vscode", f)) //nolint:gosec // the repository's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(vs, f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// update-manifests.sh stamps the release's version into the VS Code manifest
+// and its lock file, and the version and RELEASE_DATE into CITATION.cff,
+// leaving the rest of each file as it was.
+func TestUpdateManifestsStampsCitationAndVSCode(t *testing.T) {
+	parallelTest(t)
+	for _, tool := range []string{"bash", "jq"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("no %s", tool)
+		}
+	}
+	root := manifestTree(t)
+	script, _ := filepath.Abs(filepath.Join("..", "..", "scripts", "release", "update-manifests.sh"))
+	cmd := exec.Command("bash", script, "v9.9.9", releaseSums(t, "v9.9.9")) //nolint:gosec // the repository's own script
+	cmd.Env = append(os.Environ(), "REPO_ROOT="+root, "RELEASE_DATE=2026-12-31")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	cff, _ := os.ReadFile(filepath.Join(root, "CITATION.cff")) //nolint:gosec // the test's own directory
+	if !strings.HasPrefix(string(cff), "cff-version: 1.2.0\n") {
+		t.Errorf("cff-version was rewritten:\n%s", cff)
+	}
+	for _, want := range []string{"\nversion: \"9.9.9\"\n", "\ndate-released: \"2026-12-31\"\n", "\nabstract: \"A local-first code knowledge graph"} {
+		if !strings.Contains(string(cff), want) {
+			t.Errorf("CITATION.cff lacks %q:\n%s", want, cff)
+		}
+	}
+
+	var pkg struct {
+		Version     string `json:"version"`
+		Description string `json:"description"`
+	}
+	pkgText, _ := os.ReadFile(filepath.Join(root, "editors", "vscode", "package.json")) //nolint:gosec // the test's own directory
+	if err := json.Unmarshal(pkgText, &pkg); err != nil {
+		t.Fatal(err)
+	}
+	if pkg.Version != "9.9.9" || pkg.Description == "" {
+		t.Errorf("editors/vscode/package.json version %q, description %q", pkg.Version, pkg.Description)
+	}
+	var lock struct {
+		Version  string `json:"version"`
+		Packages map[string]struct {
+			Version string `json:"version"`
+		} `json:"packages"`
+	}
+	lockText, _ := os.ReadFile(filepath.Join(root, "editors", "vscode", "package-lock.json")) //nolint:gosec // the test's own directory
+	if err := json.Unmarshal(lockText, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if lock.Version != "9.9.9" || lock.Packages[""].Version != "9.9.9" {
+		t.Errorf("editors/vscode/package-lock.json version %q, packages[\"\"] version %q", lock.Version, lock.Packages[""].Version)
 	}
 }
