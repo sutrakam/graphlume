@@ -131,6 +131,9 @@ func composePorts(w *walk, n *yaml.Node, containerOnly bool) []Port {
 		}
 		if s := text(item); s != "" {
 			p := parsePortSpec(s, containerOnly)
+			if p.Container == 0 && p.Published == 0 && p.Raw == "" {
+				continue // a blank or all-separator entry names no port
+			}
 			p.Line = item.Line
 			out = append(out, p)
 		}

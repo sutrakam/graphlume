@@ -18,8 +18,9 @@ Available on every command.
 | `--json` | emit machine-readable JSON on stdout |
 | `--project <dir>` | project root (default: current directory) |
 | `--at <rev>` | answer `search`, `symbol`, `references`, `callers`, `callees`, `implementations`, `path` and `query` at another commit, branch or tag. The shared store's kept index of that commit is used when there is one; otherwise the commit is checked out into a temporary detached worktree, indexed, and both are removed when the command ends. The answer is labelled on stderr with the commit, and with the files that index could not parse. Every other command refuses it |
-| `-q`, `--quiet` | suppress all logging |
-| `-v`, `--verbose` | verbose logging |
+| `--log-level <level>` | write log records at this level and above to stderr: `debug`, `info`, `warn` (the default) or `error`. `-v` means `debug` and `-q` means `error`; `-v` with `-q`, or a `--log-level` that contradicts either, is refused (exit 2) |
+| `-q`, `--quiet` | print no progress, and log errors only (`--log-level error`) |
+| `-v`, `--verbose` | verbose output and debug logging (`--log-level debug`) |
 | `--exit-codes legacy` | restore the exit codes used before the convention in [Exit codes](#exit-codes), for one release |
 | `--color <mode>` | colour the output: `auto` (default: on for a terminal), `always` or `never`. In `auto`, `FORCE_COLOR` or `CLICOLOR_FORCE` (any value but `0` or `false`) turns colour on for a pipe or file, and `NO_COLOR` or `TERM=dumb` turns it off. The flag wins over all of them, and `always` still needs a terminal that accepts escape sequences |
 | `--allow-root` | run as root; without it every command but `version`, `help`, `completion` and bare `statusline` refuses, because it would make `~/.graphlume` and the index root-owned. Only the bare `statusline` is exempt, because it writes nothing; `statusline install` and `statusline remove` write Claude Code's settings file and refuse like any other command. The `hook` commands never fail a tool call, so as root they do not refuse: they record nothing and keep no log, and `hook wrap` still runs the command |
@@ -196,6 +197,7 @@ An error that is not otherwise classified is 3. The gates:
 | [`rename`](#rename-old-new) | 0 would apply, or applied with `verify` passing or advisory; 1 error, `verify` `fail`, or an incomplete rollback; 4 refused (nothing written); 3 applied but not verified complete |
 | [`move`](#move-symbol-from-file-to-file) | 0 would apply, or applied and the package built; 1 error or an incomplete rollback; 4 refused (nothing written, or everything restored); 3 applied but no build checked it |
 | `system` reports | 3 when a member could not be read |
+| [`index --timeout`](#index) | 3 when the time ran out (1 under `--exit-codes legacy`) |
 | [`handoff`](#handoff), [`scope`](#scope) | 2 when the tool refuses an argument (`invalid_argument` under `--json`), 1 for any other refusal |
 
 Before this convention a failed gate such as `policy check`, `ci check` and
@@ -430,6 +432,7 @@ that found nothing to change.
 | `--rehash` | incremental, but read and hash every file instead of trusting an unchanged size and modification time |
 | `--plan` | walk only and report what indexing would cover and cost: files per language with proof tier, compiler indexers found or missing, the largest excluded trees, and time, memory and index-size estimates from per-file rates (this project's earlier index when there is one, built-in rates otherwise); writes nothing; `--json` prints one document |
 | `--pdg` | after indexing, build the program dependence graph (control dependence and reaching definitions) of every Go, TypeScript, JavaScript, Python and Java function from the index's copy of its text, and leave `.graphlume/pdg.json`, which turns on the `gates` and `flows_to` actions and adds guarding conditions to `taint` paths. Off by default. A function past the per-function budget is skipped whole and listed as `pdg_skipped`, never half built. The graphs are not stored; an answer rebuilds the one function it asks about |
+| `--timeout DURATION` | stop the run after this long (such as `30m`) and exit 3. An incremental update keeps the steps it committed; a full rebuild publishes nothing and leaves the previous index in place. `0`, the default, sets no limit. `index.atomic_pass_budget` is a different bound: it sizes one incremental pass |
 | `--accuracy fast\|auto\|exact` | override the accuracy mode (full path only) |
 | `--workers N` | parse concurrency. The default is half the CPUs, from 4 to 8 (every CPU on a machine with fewer than 4), and fewer when the soft memory limit cannot hold that many: `(limit − 256 MiB) / 64 MiB`. Peak memory scales with this, not with repository size |
 | `--memory-limit SIZE` | soft heap limit for this run, such as `1GiB`, or `off` (default 768 MiB for a run that finds up to 64 MiB of source: 18% less peak memory for no measured time on 561 C files; a larger run keeps none, since the limit cost 11% there). `GOMEMLIMIT` takes precedence; `GRAPHLUME_MEMORY_LIMIT` also sets it |
@@ -1593,7 +1596,12 @@ graphlume v1.1.0 → v1.2.0 at /usr/local/bin/graphlume
 ### `languages`
 
 **Answers:** which languages does this binary actually resolve, and to what
-depth? No flags beyond `--verbose`, which lists the parsed-tier grammars too.
+depth? `--verbose` lists the parsed-tier and text-only grammars too.
+`--format markdown` prints the full capability matrix: every language with its
+tier, the compiler indexer that proves it, and the route frameworks and ORMs
+recognised in its files. That output is the
+[languages reference](reference/languages.md), so the counts are never typed by
+hand; `--json` prints the tiers as a document.
 
 The tiers are computed from what the parser can do at run time, not read from a
 list, so this output cannot disagree with what the binary does. A language is
@@ -1610,28 +1618,21 @@ actually yields was checked by hand; see
 ```
 $ graphlume languages
 TIER              COUNT  WHAT YOU GET
-typed             13     definitions, imports, receiver discrimination by arity or class — references can reach 'high'
-resolved          37     definitions and imports — references bind across files
-parsed            66     definitions and search only — no cross-file references claimed
-with definitions  116    
-text only         90     no definition query: full-text search only, no symbols
-total             206    
-
-typed:    [c_sharp cpp go java javascript kotlin php python ruby rust scala tsx typescript]
-resolved: [apex astro bash c clojure cmake crystal cuda d dart elixir erlang fortran fsharp gdscript glsl graphql groovy haskell hcl hlsl julia lua matlab nim objc ocaml perl powershell proto r rescript solidity svelte swift vue zig]
-heuristic only (no compiler-backed indexer): [dart php swift]
-
-(66 parsed-tier and 90 text-only languages not listed; pass --verbose)
+typed             …      definitions, imports, receiver discrimination by arity or class — references can reach 'high'
+…
 ```
+
+The counts, and every language in each tier, are in the
+[languages reference](reference/languages.md).
 
 Read the tiers as a coverage statement before trusting an empty relationship
 result: a `parsed`-tier language will never produce a caller, and the absence is
 a property of the tier, not of the code.
 
-A file in a `text only` language (Perl, Haskell, Pascal, COBOL, Nix, Assembly and
-the rest) is found by `search` and never by `symbol`; the index records it as
-skipped with reason `text_only`. `--verbose` and `--json` (`text_only`) list
-those languages.
+A file in a `text only` language is found by `search` and never by `symbol`;
+the index records it as skipped with reason `text_only`. `--verbose`, `--json`
+(`text_only`) and the languages reference list those languages.
+
 
 ### `hooks install`, `hooks status`, `hooks uninstall`
 
@@ -2377,9 +2378,15 @@ names the next page's offset.
 
 Routes are discovered from the framework's own spelling — a Spring annotation, a
 Go router registration, a FastAPI or Flask decorator, a Django `path()` in a
-urlconf, an Express member call, a NestJS controller decorator — never from
-strings that merely look like paths. Django routes are reported at `medium`
-confidence, since the `include()` mount prefix is not visible from the file.
+urlconf, an Express member call, a NestJS controller decorator, a Sinatra or
+Grape verb block, a line of Play's `conf/routes`, a Koa router call, a hapi
+`server.route` object, a Vapor `app.get` — never from strings that merely look
+like paths, and only in a file that imports the framework (or, for Play, is
+its routes file). Django routes are reported at `medium` confidence, since the
+`include()` mount prefix is not visible from the file; so are a modular
+Sinatra app's, every Grape API's, a Play sub-router file's, a Koa router's
+with no `new Koa()` in its file, a hapi plugin's and a Vapor route
+collection's, for the same reason.
 A `.proto` service's methods, GraphQL resolvers (NestJS, Spring, gqlgen,
 Strawberry, Graphene, Ariadne, Apollo-style maps), WebSocket endpoints and MCP
 tools are read the same way and bound to the function that runs them. Outbound
@@ -2409,7 +2416,7 @@ $ graphlume api
 METHOD & PATH           HANDLER         DECLARED AT
 POST /payment/callback  handleCallback  …/controller/CallbackController.java:21
 
-1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs, sveltekit, nuxt, remix, trpc, csharp-minimal, rust-actix, rust-rocket, rust-axum, aspnet-mvc, rails, laravel, symfony, phoenix, grpc, graphql, websocket, mcp.
+1 endpoint(s). Discovery covers spring, go-http, go-router, fastapi, flask, django, express, nest, nextjs, sveltekit, nuxt, remix, trpc, csharp-minimal, rust-actix, rust-rocket, rust-axum, aspnet-mvc, rails, laravel, symfony, phoenix, jax-rs, micronaut, ktor, fastify, node-http, hono, expo, sinatra, play, koa, vapor, hapi, grape, grpc, graphql, websocket, mcp.
 5 further route(s) are declared in test files and are not counted above — they
 are fixtures, not this service's API.
 ```
@@ -2423,7 +2430,8 @@ it" is the one asked before changing a column. `db` pages its list with
 `--limit` and `--offset`, as [`api`](#api) does.
 
 Reads and writes are found in SQL text (including SQL held in a constant or
-written in pieces) and through ORM models: SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and Ent.
+written in pieces), in MyBatis XML mappers and sqlc query files, and through ORM models and query builders: SQLAlchemy, GORM, JPA, Prisma, Django, EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose, Ent, Knex, Kysely, Doctrine, Diesel, SeaORM, Ecto and Exposed.
+A query builder's table is read only when it is a string literal; a table passed in a variable is not guessed.
 A SQLAlchemy model imported from another file reaches its table through its
 import path, and a model that two files map to different tables is left
 unbound, not guessed.
@@ -2938,7 +2946,7 @@ manifests, Helm charts and Terraform.
 | `--for PATH` | which deployment unit does this repo-relative file run in |
 | `--key NAME` | what does changing this configuration key name restart |
 | `--keys` | list every configuration key name each unit sets |
-| `--format F` | restrict to `dockerfile`, `compose`, `kubernetes`, `helm` or `terraform` |
+| `--format F` | restrict to `dockerfile`, `compose`, `kubernetes`, `helm`, `terraform`, `cloudformation`, `workflow` or `gitlab-ci` |
 | `--disk` | scan the working tree instead of the index; works before `graphlume index` |
 
 **Values are never printed.** These files hold credentials, and the guarantee is
@@ -2955,7 +2963,10 @@ because they can disagree.
 What could not be read is reported: a manifest that fails to parse is listed
 with the reason, and Helm templates are reported as unrendered rather than
 guessed at. Terraform is read as block headers only, never attribute values.
-**Not read:** CloudFormation, systemd units, CI definitions.
+CloudFormation is read as resources and the references between them; property
+values are never read into the output. GitHub workflows and GitLab CI pipelines
+are read as jobs, their order and the build and apply commands they run.
+**Not read:** systemd units, other CI systems, Pulumi and CDK programs.
 
 ```
 $ graphlume infra
@@ -2963,8 +2974,9 @@ The index holds no deployment manifests. If you expected some, re-run 'graphlume
 to check the working tree directly, run 'graphlume infra --disk'.
 
 Read: Dockerfile, docker-compose.yml, Kubernetes manifests, Chart.yaml and values.yaml,
-and .tf files. CloudFormation, systemd units and CI definitions are not read — that is a
-coverage limit, not a finding about your deployment.
+.tf files, CloudFormation templates, GitHub workflows and .gitlab-ci.yml. systemd units,
+other CI systems and Pulumi or CDK programs are not read — that is a coverage limit, not
+a finding about your deployment.
 ```
 
 ## Change-safety and context tools
@@ -5873,7 +5885,9 @@ graphlume guard diff --base HEAD --format sarif
 | `--format FMT` | output format: `text`, `json`, or `sarif` |
 | `--threshold N` | caller in-degree threshold for `AST004_UNCOVERED_BLAST_RADIUS` warnings (default `5`) |
 
-Exits `2` if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
+A changed file in a language with no structural queries (anything but Go, Python, JavaScript, TypeScript and Java) is skipped, never failed: the text output ends with `skipped: unsupported language: <paths>`, and `--json` lists it under `skipped` with `"reason": "unsupported language"`.
+
+Exits `1` (`2` under `--exit-codes legacy`) if any blocking finding (`AST001_ASSERTION_EROSION`, `AST002_TEST_WEAKENING`, `AST003_SILENT_ERROR_SWALLOWING`, or `AST005_BOUNDARY_VIOLATION`) is detected.
 
 ### `invariant`
 

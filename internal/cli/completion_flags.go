@@ -22,7 +22,7 @@ var formatsByCommand = map[string][]string{
 	"graphlume policy check": {"text", "json", "sarif"},
 	"graphlume guard diff":   {"text", "json", "sarif"},
 	"graphlume pack":         {"xml", "markdown", "json"},
-	"graphlume infra":        {"dockerfile", "compose", "kubernetes", "helm", "terraform"},
+	"graphlume infra":        {"dockerfile", "compose", "kubernetes", "helm", "terraform", "cloudformation", "workflow", "gitlab-ci"},
 }
 
 // registerCompletions gives the flags and arguments whose values come from a

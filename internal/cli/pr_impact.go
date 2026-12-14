@@ -245,7 +245,7 @@ func prVerdict(ctx context.Context, g *Global, s *session, repo *acquiregit.Repo
 		in.Policy = pol
 	}
 
-	gf, _, err := collectGuardFindings(ctx, g, base, guardHead(head), 5)
+	gf, _, _, err := collectGuardFindings(ctx, g, base, guardHead(head), 5)
 	if err != nil {
 		return report.Verdict{}, nil, nil, fmt.Errorf("pr-impact: %w", err)
 	}

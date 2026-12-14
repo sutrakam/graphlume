@@ -106,6 +106,8 @@ The archive names carry the release tag (e.g. `v1.1.0`; macOS and Linux archives
 
 Every archive holds the binary, `LICENSE`, `NOTICE` and `README.md` at its top level, with no enclosing directory. Unpack it (`tar -xJf` for a `.tar.xz`) and move `graphlume` (or `graphlume.exe`) to a directory on your `PATH`. A binary downloaded with a browser on macOS is quarantined; `xattr -d com.apple.quarantine graphlume` clears it.
 
+The macOS, Linux and FreeBSD archives also hold `man/`, a manual page per command. `sudo cp man/*.1 /usr/local/share/man/man1/` makes `man graphlume` and `man graphlume-index` work.
+
 Verify integrity using `SHA256SUMS`, downloaded from the same release into the same directory:
 ```bash
 shasum -a 256 -c SHA256SUMS --ignore-missing     # macOS

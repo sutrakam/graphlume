@@ -35,6 +35,8 @@ func newIndexCmd(g *Global) *cobra.Command {
 		memLimit string
 		planOnly bool
 		pdgOn    bool
+		// timeout is --timeout: a deadline on the whole run (0: none).
+		timeout time.Duration
 		// keepNested is this command's --keep-nested; see the flag.
 		keepNested bool
 	)
@@ -66,6 +68,21 @@ A full rebuild publishes atomically — the new revision becomes visible only
 once the entire run is written, so an interrupted rebuild leaves the previous
 revision in place.`,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
+			if timeout < 0 {
+				return exitUsage(fmt.Errorf("--timeout %s: must be zero (no limit) or positive", timeout))
+			}
+			if timeout > 0 {
+				ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+				defer cancel()
+				cmd.SetContext(ctx)
+				// Registered first, so it runs last and also covers --pdg.
+				defer func() {
+					if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+						err = exitOperational(fmt.Errorf("index stopped after --timeout %s: the index keeps its last committed state "+
+							"(a full rebuild publishes nothing), and the next index carries on: %w", timeout, err)).withLegacy(1)
+					}
+				}()
+			}
 			sweepAbandonedTemp()
 			if keepNested {
 				g.keepNested = true
@@ -179,6 +196,8 @@ revision in place.`,
 	cmd.Flags().BoolVar(&planOnly, "plan", false,
 		"walk only and report what an index would cover and cost: files per language with proof tier, indexers found or missing, the largest excluded trees, and time, memory and size estimates; writes nothing (--json for a document)")
 	cmd.Flags().BoolVar(&pdgOn, "pdg", false, pdgFlagHelp)
+	cmd.Flags().DurationVar(&timeout, "timeout", 0,
+		"stop the run after this long, such as 30m, and exit 3; an update keeps the steps it committed and a full rebuild publishes nothing (0: no limit)")
 	addWorkspaceFlag(cmd, g)
 	return cmd
 }

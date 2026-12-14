@@ -43,9 +43,17 @@ var podSpecPath = map[string][]string{
 // could not be read: that is a finding, not a non-event.
 func parseGenericYAML(path string, src []byte) (File, bool) {
 	docs, problems := documents(src)
+	w := newWalk()
+	// A CloudFormation template is plain YAML too, and is told apart by its
+	// own keys before Kubernetes is considered.
+	if len(docs) > 0 && isCloudFormationDoc(w, docs[0]) {
+		return parseCloudFormation(path, docs[0], problems), true
+	}
+	if len(docs) == 0 && len(problems) > 0 && looksCloudFormation(src) {
+		return File{Path: path, Format: FormatCloudFormation, Problems: problems}, true
+	}
 	f := File{Path: path, Format: FormatKubernetes, Problems: problems}
 
-	w := newWalk()
 	any := false
 	for _, doc := range docs {
 		if isKubernetesDoc(w, doc) {

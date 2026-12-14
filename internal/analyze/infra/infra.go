@@ -47,6 +47,10 @@
 //	Helm              Chart.yaml identity, values*.yaml key names; templates are
 //	                  reported as unrendered rather than guessed at
 //	Terraform         resource, data, module and provider blocks; variable names
+//	CloudFormation    resources by logical ID and type, Ref/GetAtt/Sub/DependsOn
+//	                  edges between them; parameter NAMES
+//	GitHub workflows  jobs, needs, triggering events; build/apply commands
+//	GitLab CI         jobs, needs or stage order, includes; build/apply commands
 //
 // # What is not read, and why
 //
@@ -63,8 +67,13 @@
 // the useful side effect that a `password = "…"` in a .tf file has no path into
 // the output at all.
 //
-// Kubernetes manifests written as JSON, .tfvars, CloudFormation, systemd units
-// and CI definitions are not read.
+// CloudFormation is read as keys and references only: a resource's Properties
+// are walked for intrinsic functions, and what survives is a name that is
+// already a logical ID of the same template (see cloudformation.go).
+//
+// Kubernetes manifests written as JSON, .tfvars, systemd units, CI systems
+// other than GitHub Actions and GitLab CI, and infrastructure written as a
+// program (Pulumi, CDK) are not read.
 package infra
 
 import (
@@ -87,6 +96,11 @@ const (
 	FormatHelm       Format = "helm"
 	FormatTerraform  Format = "terraform"
 	FormatWorkflow   Format = "workflow"
+	// FormatCloudFormation is an AWS CloudFormation or SAM template.
+	FormatCloudFormation Format = "cloudformation"
+	// FormatGitLabCI is a .gitlab-ci.yml pipeline or a file it includes
+	// from .gitlab/ci/.
+	FormatGitLabCI Format = "gitlab-ci"
 )
 
 // EnvSource says where an environment variable's value comes from. The value
@@ -327,6 +341,8 @@ const (
 	classHelmValues
 	classHelmTemplate
 	classWorkflow // a CI workflow under .github/workflows
+	classCFNJSON  // a CloudFormation template written as JSON
+	classGitLabCI // .gitlab-ci.yml, or a pipeline file under .gitlab/ci
 	classYAML     // needs content to decide: Kubernetes, or an unrelated YAML file
 )
 
@@ -352,6 +368,15 @@ func classify(path string) class {
 	yamlish := strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml")
 	if yamlish && (strings.HasPrefix(p, ".github/workflows/") || strings.Contains(p, "/.github/workflows/")) {
 		return classWorkflow
+	}
+	if base == ".gitlab-ci.yml" || base == ".gitlab-ci.yaml" ||
+		yamlish && (strings.HasPrefix(p, ".gitlab/ci/") || strings.Contains(p, "/.gitlab/ci/")) {
+		return classGitLabCI
+	}
+	// A JSON template is only a candidate under a template's conventional
+	// names; any other .json is data, and Parse would refuse it anyway.
+	if base == "template.json" || strings.HasSuffix(base, ".template.json") || strings.HasSuffix(base, ".cfn.json") {
+		return classCFNJSON
 	}
 	inTemplates := strings.Contains(p, "/templates/") || strings.HasPrefix(p, "templates/")
 	if !yamlish {
@@ -387,6 +412,10 @@ func formatOf(c class) Format {
 		return FormatTerraform
 	case classWorkflow:
 		return FormatWorkflow
+	case classCFNJSON:
+		return FormatCloudFormation
+	case classGitLabCI:
+		return FormatGitLabCI
 	case classHelmChart, classHelmValues, classHelmTemplate:
 		return FormatHelm
 	case classYAML:
@@ -412,7 +441,8 @@ func Parse(path string, src []byte) (File, bool) {
 		// An oversized generic YAML is only reported if it looks like a
 		// manifest. Reporting every large YAML in a repository as an unreadable
 		// Kubernetes file would bury the ones that are.
-		if c == classYAML && !looksKubernetes(src[:min(len(src), 1<<16)]) {
+		head := src[:min(len(src), 1<<16)]
+		if (c == classYAML || c == classCFNJSON) && !looksKubernetes(head) && !looksCloudFormation(head) {
 			return File{}, false
 		}
 		return File{
@@ -428,6 +458,10 @@ func Parse(path string, src []byte) (File, bool) {
 		return parseTerraform(path, src), true
 	case classWorkflow:
 		return parseWorkflow(path, src), true
+	case classCFNJSON:
+		return parseCloudFormationFile(path, src)
+	case classGitLabCI:
+		return parseGitLabCI(path, src), true
 	case classCompose:
 		return parseCompose(path, src), true
 	case classHelmChart:

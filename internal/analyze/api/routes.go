@@ -79,6 +79,12 @@ const (
 	FrameworkNodeHTTP      Framework = "node-http"
 	FrameworkHono          Framework = "hono"
 	FrameworkExpo          Framework = "expo"
+	FrameworkSinatra       Framework = "sinatra"
+	FrameworkPlay          Framework = "play"
+	FrameworkKoa           Framework = "koa"
+	FrameworkVapor         Framework = "vapor"
+	FrameworkHapi          Framework = "hapi"
+	FrameworkGrape         Framework = "grape"
 )
 
 // Route is one discovered HTTP endpoint.
@@ -150,7 +156,61 @@ func SupportedFrameworks() []Framework {
 		FrameworkASPNetMVC, FrameworkRails, FrameworkLaravel, FrameworkSymfony, FrameworkPhoenix,
 		FrameworkJAXRS, FrameworkMicronaut, FrameworkKtor, FrameworkFastify,
 		FrameworkNodeHTTP, FrameworkHono, FrameworkExpo,
+		FrameworkSinatra, FrameworkPlay, FrameworkKoa, FrameworkVapor, FrameworkHapi, FrameworkGrape,
 		FrameworkGRPC, FrameworkGraphQL, FrameworkWebSocket, FrameworkMCP,
+	}
+}
+
+// FrameworkLanguages names, for every framework SupportedFrameworks lists,
+// the grammars (as `graphlume languages` names them) whose files Extract
+// reads for it. It is the route column of docs/reference/languages.md.
+// Kotlin files are read by the JVM extractors; every JS-family file (.js,
+// .ts, .tsx, .vue, .svelte, .astro) by the JS ones.
+func FrameworkLanguages() map[Framework][]string {
+	js := []string{"javascript", "tsx", "typescript"}
+	jvm := []string{"java", "kotlin"}
+	return map[Framework][]string{
+		FrameworkSpring:    jvm,
+		FrameworkJAXRS:     jvm,
+		FrameworkMicronaut: jvm,
+		FrameworkKtor:      {"kotlin"},
+		FrameworkGoHTTP:    {"go"},
+		FrameworkGoChi:     {"go"},
+		FrameworkFastAPI:   {"python"},
+		FrameworkFlask:     {"python"},
+		FrameworkDjango:    {"python"},
+		FrameworkExpress:   js,
+		FrameworkNest:      js,
+		FrameworkNext:      js,
+		FrameworkRemix:     js,
+		FrameworkTRPC:      js,
+		FrameworkFastify:   js,
+		FrameworkNodeHTTP:  js,
+		FrameworkHono:      js,
+		FrameworkExpo:      js,
+		FrameworkSinatra:   {"ruby"},
+		// Play's conf/routes has no grammar of its own; it is listed under the
+		// languages of the controllers it points at.
+		FrameworkPlay:          {"java", "scala"},
+		FrameworkKoa:           js,
+		FrameworkVapor:         {"swift"},
+		FrameworkHapi:          js,
+		FrameworkGrape:         {"ruby"},
+		FrameworkSvelteKit:     {"javascript", "svelte", "typescript"},
+		FrameworkNuxt:          {"javascript", "typescript"},
+		FrameworkCSharpMinimal: {"c_sharp"},
+		FrameworkASPNetMVC:     {"c_sharp"},
+		FrameworkRustActix:     {"rust"},
+		FrameworkRustRocket:    {"rust"},
+		FrameworkRustAxum:      {"rust"},
+		FrameworkRails:         {"ruby"},
+		FrameworkLaravel:       {"php"},
+		FrameworkSymfony:       {"php"},
+		FrameworkPhoenix:       {"elixir"},
+		FrameworkGRPC:          {"proto"},
+		FrameworkGraphQL:       js,
+		FrameworkWebSocket:     {"java", "javascript", "kotlin", "python", "tsx", "typescript"},
+		FrameworkMCP:           {"go", "javascript", "python", "tsx", "typescript"},
 	}
 }
 
@@ -171,6 +231,14 @@ var httpMethods = map[string]bool{
 // framework's own spelling — an annotation, a router method call — not a bare
 // string that looks like a path.
 func Extract(path string, src []byte) []Route {
+	// Play's routes file has no extension, so no language of its own.
+	if IsPlayRoutesFile(path) {
+		return withPath(extractPlay(path, strings.Split(string(src), "\n")))
+	}
+	// Swift has no other route extractor here, and no languageOf entry.
+	if strings.HasSuffix(path, ".swift") {
+		return withPath(extractVapor(strings.Split(string(src), "\n")))
+	}
 	lang := languageOf(path)
 	if lang == "" {
 		return nil
@@ -212,6 +280,7 @@ func Extract(path string, src []byte) []Route {
 		if isRailsRoutesFile(path) {
 			return withPath(extractRails(lines))
 		}
+		return withPath(append(extractSinatra(lines), extractGrape(lines)...))
 	case "php":
 		var routes []Route
 		if isLaravelRoutesFile(path) {
@@ -228,10 +297,15 @@ func Extract(path string, src []byte) []Route {
 			// A Hono app shares Express's call shapes; its routes are labelled
 			// Hono, not reported twice.
 			routes = append(hono, extractNest(lines)...)
+		} else if koa := extractKoa(lines); koa != nil {
+			// Koa routers share Express's call shapes too; labelled Koa and
+			// prefixed by the router, not reported twice.
+			routes = append(koa, extractNest(lines)...)
 		} else {
 			routes = append(extractExpress(lines), extractNest(lines)...)
 		}
 		routes = append(routes, extractFastify(lines)...)
+		routes = append(routes, extractHapi(lines)...)
 		routes = append(routes, extractNodeHTTP(lines)...)
 		routes = append(routes, extractExpo(path, lines)...)
 		routes = append(routes, extra...)

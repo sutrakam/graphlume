@@ -37,14 +37,14 @@ func TestCollectGuardFindingsReadsTheHeadRevisionNotTheCheckout(t *testing.T) {
 	g := &Global{cfg: config.Config{RepoRoot: root}}
 	g.dbOverride = filepath.Join(t.TempDir(), "none.db")
 	ctx := context.Background()
-	wt, _, err := collectGuardFindings(ctx, g, "base", "", 5)
+	wt, _, _, err := collectGuardFindings(ctx, g, "base", "", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(wt) != 0 {
 		t.Fatalf("working tree at base: %d findings, want 0", len(wt))
 	}
-	at, n, err := collectGuardFindings(ctx, g, "base", "tip", 5)
+	at, n, _, err := collectGuardFindings(ctx, g, "base", "tip", 5)
 	if err != nil {
 		t.Fatal(err)
 	}

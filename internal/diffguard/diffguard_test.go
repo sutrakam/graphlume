@@ -131,3 +131,26 @@ func TestCheckBlastRadiusAndBoundary(t *testing.T) {
 		t.Fatalf("CheckBoundary = %+v, want 1 block AST005", bound)
 	}
 }
+
+// A file in a language with no queries is not checked and is not an error;
+// the caller reports it as skipped.
+func TestCheckFileSkipsUnsupportedLanguages(t *testing.T) {
+	eng := NewEngine()
+	for _, c := range []struct{ lang, path string }{
+		{"", "lib/app.rb"},
+		{"ruby", "lib/app.rb"},
+		{"", "README.md"},
+		{"", "Makefile"},
+	} {
+		got, err := eng.CheckFile(context.Background(), c.lang, c.path, []byte("old\n"), []byte("new\n"))
+		if err != nil || got != nil {
+			t.Errorf("CheckFile(%q, %q) = %v, %v; want nil, nil", c.lang, c.path, got, err)
+		}
+	}
+	if DetectLanguage("lib/app.rb") != "" {
+		t.Error("DetectLanguage claims Ruby; the skip test above no longer covers an unsupported language")
+	}
+	if _, err := eng.getCompiled("ruby"); err == nil {
+		t.Error("getCompiled(ruby) compiled; CheckFile must keep it from being asked")
+	}
+}

@@ -152,7 +152,7 @@ func Links(files []File) []Link {
 					}
 				}
 			}
-		case FormatWorkflow:
+		case FormatWorkflow, FormatGitLabCI:
 			workflowLinks(f, files, add, builds, unit)
 		}
 	}

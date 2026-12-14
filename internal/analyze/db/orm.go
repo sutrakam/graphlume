@@ -27,10 +27,12 @@ import "strings"
 // # Three ecosystems, chosen
 //
 // GORM, JPA/Hibernate and SQLAlchemy were the first three. Prisma, Django,
-// EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose and
-// Ent followed, each in its own orm_<name>.go, each gated on the framework's
-// own import or base class and each reporting a table only for a model the
-// same file declares.
+// EF Core, TypeORM, ActiveRecord, Eloquent, Sequelize, Drizzle, Mongoose,
+// Ent, Knex, Kysely, Doctrine, Diesel, SeaORM, Ecto and Exposed followed,
+// each in its own orm_<name>.go, each gated on the framework's own import or
+// base class and each reporting a table only for a model the same file
+// declares or a table spelled as a literal. MyBatis XML mappers are SQL and go
+// through Parse (mybatis.go); sqlc query files are .sql files and need nothing.
 //
 // # Where the table name comes from
 //
@@ -94,8 +96,10 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	switch {
 	case strings.HasSuffix(lower, ".go"):
 		out = append(gormStatements(text), entStatements(text)...)
-	case strings.HasSuffix(lower, ".java"), strings.HasSuffix(lower, ".kt"), strings.HasSuffix(lower, ".kts"):
+	case strings.HasSuffix(lower, ".java"):
 		out = jpaStatements(text)
+	case strings.HasSuffix(lower, ".kt"), strings.HasSuffix(lower, ".kts"):
+		out = append(jpaStatements(text), exposedStatements(text)...)
 	case strings.HasSuffix(lower, ".py"):
 		out = append(sqlAlchemyStatements(text), djangoStatements(path, text)...)
 	case strings.HasSuffix(lower, ".cs"):
@@ -103,7 +107,11 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	case strings.HasSuffix(lower, ".rb"):
 		out = activeRecordStatements(text)
 	case strings.HasSuffix(lower, ".php"):
-		out = eloquentStatements(text)
+		out = append(eloquentStatements(text), doctrineStatements(text)...)
+	case strings.HasSuffix(lower, ".rs"):
+		out = append(dieselStatements(text), seaORMStatements(text)...)
+	case strings.HasSuffix(lower, ".ex"), strings.HasSuffix(lower, ".exs"):
+		out = ectoStatements(text)
 	case strings.HasSuffix(lower, ".prisma"):
 		out = prismaSchemaStatements(text)
 	case strings.HasSuffix(lower, ".ts"), strings.HasSuffix(lower, ".tsx"),
@@ -114,10 +122,42 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 		out = append(out, sequelizeStatements(text)...)
 		out = append(out, drizzleStatements(text)...)
 		out = append(out, mongooseStatements(text)...)
+		out = append(out, knexStatements(text)...)
+		out = append(out, kyselyStatements(text)...)
 	default:
 		return nil
 	}
 	return normaliseORM(out)
+}
+
+// ORMFrameworks names, for every ORM ORMStatements recognises (the Framework
+// an ORMStatement carries), the grammars (as `graphlume languages` names
+// them) whose files it reads for it. It is the ORM column of
+// docs/reference/languages.md.
+func ORMFrameworks() map[string][]string {
+	js := []string{"javascript", "tsx", "typescript"}
+	return map[string][]string{
+		"gorm":         {"go"},
+		"ent":          {"go"},
+		"jpa":          {"java", "kotlin"},
+		"sqlalchemy":   {"python"},
+		"django":       {"python"},
+		"efcore":       {"c_sharp"},
+		"activerecord": {"ruby"},
+		"eloquent":     {"php"},
+		"prisma":       {"javascript", "prisma", "tsx", "typescript"},
+		"typeorm":      js,
+		"sequelize":    js,
+		"drizzle":      js,
+		"mongoose":     js,
+		"knex":         js,
+		"kysely":       js,
+		"doctrine":     {"php"},
+		"diesel":       {"rust"},
+		"seaorm":       {"rust"},
+		"ecto":         {"elixir"},
+		"exposed":      {"kotlin"},
+	}
 }
 
 // mapping is a resolved entity-to-table decision, and how sure it is.

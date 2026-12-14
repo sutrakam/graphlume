@@ -329,10 +329,14 @@ conflating the two would let a stale document overrule the code.
 
 Routes are discovered from the framework's own spelling — a Spring annotation, a
 Go router registration, a FastAPI or Flask decorator, a Django `path()` in a
-urlconf, an Express member call, a NestJS controller decorator. That is what
-keeps a log message mentioning `GET /users` out of the report. Django routes
-are reported at `medium` confidence, because the `include()` mount prefix is
-not visible from the file.
+urlconf, an Express member call, a NestJS controller decorator, a Sinatra or
+Grape verb block, a Play `conf/routes` line, a Koa router call, a hapi route
+object, a Vapor `app.get`. That is what keeps a log message mentioning
+`GET /users` out of the report. Django routes are reported at `medium`
+confidence, because the `include()` mount prefix is not visible from the file,
+and so is every route whose mount is decided in another file: a modular
+Sinatra app, a Grape API, a Play sub-router, a Koa router exported for
+mounting, a hapi plugin, a Vapor route collection.
 
 The consequence is stated rather than hidden: OpenAPI documents, GraphQL
 schemas, gRPC service definitions and API-gateway configuration are **not

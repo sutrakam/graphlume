@@ -584,7 +584,8 @@ func dedupeSymbols(in []model.Symbol) []model.Symbol {
 // giving up, and reads the file when the answer is yes.
 func Wants(path string) bool {
 	return cfg.IsConfigFile(path) || deps.IsManifest(path) || isRDescription(path) || doclink.IsDocFile(path) ||
-		openapi.IsSpecFile(path) || adr.IsADRPath(path)
+		openapi.IsSpecFile(path) || adr.IsADRPath(path) || db.IsMyBatisMapperPath(path) ||
+		api.IsPlayRoutesFile(path)
 }
 
 // AttributeCalls names the definition containing each outbound call from the
