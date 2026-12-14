@@ -70,7 +70,11 @@ yay -S graphlume-bin                  # Arch Linux (AUR)
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
 ```
 
-From a checkout: `go install ./cmd/graphlume`. Each release also carries `.deb` and `.rpm` packages (x86-64 and ARM64) and a `.mcpb` bundle for Claude Desktop. Release binaries carry the semantic search model; nothing is downloaded by default. `| sh -s -- --full` also installs the offline toolchain pack (every pinned compiler indexer and Node.js for this machine, about 150 MB). Pinned versions, checksum verification and offline installs: [installation guide](docs/getting-started/installation.md).
+- **From a checkout:** `go install ./cmd/graphlume`.
+- **Linux packages and Claude Desktop:** each release also carries `.deb` and `.rpm` packages (x86-64 and ARM64) and a `.mcpb` bundle for Claude Desktop.
+- **Semantic search model:** release binaries carry it, so nothing is downloaded by default.
+- **Toolchain pack:** `| sh -s -- --full` also installs the offline toolchain pack, which holds every pinned compiler indexer and Node.js for this machine (about 150 MB).
+- **Pinned versions, checksum verification and installs with no network:** [installation guide](docs/getting-started/installation.md).
 
 Upgrading from 1.0? Run `graphlume migrate` once in each indexed project: 1.1.0 reads a newer index schema, and read-only commands and the portal say so until you do.
 </details>
