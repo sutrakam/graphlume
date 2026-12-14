@@ -72,7 +72,16 @@ while IFS=$'\t' read -r name url sha lang oracle; do
   done
   (cd "$work/h/$name" && "$bin" init -q >/dev/null && "$bin" index --accuracy fast >/dev/null &&
     "$bin" resolve --accuracy fast --no-scip >/dev/null)
+  # A Gradle build that asks for a JDK 21 toolchain finds the one in the bench
+  # image through a project-level property, in this disposable clone only.
+  if [ -d /opt/jdk21 ] && [ -f "$work/c/$name/gradlew" ]; then
+    printf '\norg.gradle.java.installations.paths=/opt/jdk21\n' >>"$work/c/$name/gradle.properties"
+  fi
+  # resolve installs nothing: without the indexer a language gets no compiler
+  # truth, its resolve still exits 0 and every edge adjudicates as
+  # unadjudicable. Install the pinned, digest-checked indexer first.
   if ! (cd "$work/c/$name" && "$bin" init -q >/dev/null && "$bin" index >/dev/null &&
+    "$bin" indexers install --yes --managed-node ${allow[@]+"${allow[@]}"} >/dev/null &&
     "$bin" resolve --accuracy exact ${allow[@]+"${allow[@]}"} >/dev/null); then
     echo "skip $name: the exact resolve failed" >&2
     skipped+=("$name")

@@ -10,7 +10,7 @@
   "ruby"
  ],
  "verified": "2026-12-03: every sha was checked to exist upstream (git fetch of the sha); bbolt, zustand, spring-petclinic and commons-lang are no longer HEAD but the pinned commits are intact, so the pins were kept for reproducibility.",
- "notes": "Java ran on 2026-12-04 with --allow-repo-build on disposable copies, JDK 17 (JAVA_HOME). scip-java produced compiler truth for spring-petclinic, gson, junit4, jsoup and slf4j (slf4j partial: its integration module fails in an Ant step). javapoet (javac 'bad class file java.io.IOException' under JDK 17, 21 and 25) and commons-lang (scip-java 'No SCIP shards found') were replaced because they never built under scip-java; apache/commons-collections 4.5.0 fails the same way as commons-lang. mybatis-3 was started but stopped once two replacements built. Every other language is unchanged since 2026-12-03. 2026-12-13: added Rust (rust-analyzer scip), Kotlin (scip-java via Gradle), C# (scip-dotnet) and Ruby (scip-ruby) repositories, pinned to their default-branch HEAD on that date; not yet run. PHP and Swift repositories were added the same day for the deterministic track only: GraphLume has no compiler indexer for either (internal/indexer/heuristiconly.go), so they are not in oracle and calibrate skips them.",
+ "notes": "Java ran on 2026-12-04 with --allow-repo-build on disposable copies, JDK 17 (JAVA_HOME). scip-java produced compiler truth for spring-petclinic, gson, junit4, jsoup and slf4j (slf4j partial: its integration module fails in an Ant step). javapoet (javac 'bad class file java.io.IOException' under JDK 17, 21 and 25) and commons-lang (scip-java 'No SCIP shards found') were replaced because they never built under scip-java; apache/commons-collections 4.5.0 fails the same way as commons-lang. mybatis-3 was started but stopped once two replacements built. Every other language is unchanged since 2026-12-03. 2026-12-13: added Rust (rust-analyzer scip), Kotlin (scip-java via Gradle), C# (scip-dotnet) and Ruby (scip-ruby) repositories, pinned to their default-branch HEAD on that date; not yet run. PHP and Swift repositories were added the same day for the deterministic track only: GraphLume has no compiler indexer for either (internal/indexer/heuristiconly.go), so they are not in oracle and calibrate skips them. 2026-12-14: kotlinx-cli was replaced by kotlinpoet because its build needs a JetBrains plugin repository that no longer serves the plugin (kotlinx.team.infra 0.3.0-dev-64).",
  "repos": [
   {
    "name": "cobra",
@@ -167,12 +167,6 @@
    "language": "kotlin"
   },
   {
-   "name": "kotlinx-cli",
-   "url": "https://github.com/Kotlin/kotlinx-cli.git",
-   "sha": "32112b630b3f1e01c2b446173410be895d456e5e",
-   "language": "kotlin"
-  },
-  {
    "name": "serilog",
    "url": "https://github.com/serilog/serilog.git",
    "sha": "09cc8b7a086d53e0bf71dadabdea8c4fddcd3b67",
@@ -237,6 +231,12 @@
    "url": "https://github.com/apple/swift-collections.git",
    "sha": "c33ed4ebffe1a598ab71ea1fe0be6d397d1180d0",
    "language": "swift"
+  },
+  {
+   "name": "kotlinpoet",
+   "url": "https://github.com/square/kotlinpoet.git",
+   "sha": "e6133202a47d4c9f67f4602e92ea7f4a1fb5690e",
+   "language": "kotlin"
   }
  ]
 }

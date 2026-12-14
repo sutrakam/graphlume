@@ -7,6 +7,7 @@
 #     scripts/bench/calibrate/run.sh /usr/local/bin/graphlume /out/calib
 #
 # Java and Kotlin: JDK 17 and Maven (Gradle comes from each repository's wrapper).
+# scip-dotnet runs on the .NET 10 runtime, so that is installed beside the 11 SDK.
 # Rust: rustup (minimal) with rust-analyzer and rust-src. C#: the .NET 11 SDK the
 # pinned C# repositories' global.json files ask for. Ruby: ruby and bundler.
 # The indexers themselves (scip-java, scip-dotnet, scip-ruby) are provisioned
@@ -21,14 +22,24 @@ RUN apt-get update \
  && gem install --no-document bundler \
  && ln -s "$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" /opt/jdk
 
+# JDK 21 for repositories whose Gradle build asks for it (moshi); JDK 17 stays
+# the default. run.sh points a Gradle project at it through a project-level gradle.properties.
+RUN curl -fsSL -o /tmp/jdk21.tgz https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz \
+ && curl -fsSL -o /tmp/jdk21.sha https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz.sha256.txt \
+ && (cd /tmp && sed 's# .*# jdk21.tgz#' jdk21.sha | sha256sum -c -) \
+ && mkdir -p /opt/jdk21 && tar -xzf /tmp/jdk21.tgz -C /opt/jdk21 --strip-components=1 && rm /tmp/jdk21.*
+
 ENV JAVA_HOME=/opt/jdk
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
 ENV DOTNET_ROOT=/opt/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 ENV PATH=/opt/cargo/bin:/opt/dotnet:$PATH
+# MSBuildLocator (scip-dotnet) looks for the SDK at the distribution's usual place.
+RUN ln -s /opt/dotnet /usr/share/dotnet && ln -s /opt/dotnet/dotnet /usr/bin/dotnet
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --no-modify-path --profile minimal --component rust-analyzer,rust-src \
  && curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
  && bash /tmp/dotnet-install.sh --channel 11.0 --install-dir /opt/dotnet \
+ && bash /tmp/dotnet-install.sh --channel 10.0 --runtime dotnet --install-dir /opt/dotnet \
  && rm /tmp/dotnet-install.sh \
  && java -version && mvn -v && cargo --version && rust-analyzer --version && dotnet --version && ruby -v
