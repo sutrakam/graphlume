@@ -115,7 +115,7 @@ CALLS  TestCleanRefusesHomeAndSharedNames                        internal/cli/cl
 ...
 ```
 
-A blast radius, as an agent receives it over MCP. It leads with the verdict, then states what it could not see:
+A blast radius (the code a change can reach, and the tests that reach it), as an agent receives it over MCP. The answer leads with the verdict, then states what it could not see:
 
 ```text
 INCOMPLETE — rows 1-50 of 192 are shown. CanonicalPath (internal/multirepo/registry.go:101): 41 direct, 151 indirect.
@@ -130,12 +130,12 @@ note: This is a LOWER BOUND. Static analysis cannot see reflection, dynamic disp
 
 | Level | Meaning | What the agent should do |
 |---|---|---|
-| `exact` | A compiler proved the edge (the Go type checker, or a language's SCIP indexer) | Act on it |
+| `exact` | A compiler proved the edge (the Go type checker, or a language's SCIP indexer, which writes compiler facts in the SCIP index format) | Act on it |
 | `high` | A strong resolver rule: a stated type, an import | Act on it |
 | `medium` | Scope and package boundaries | Verify it |
 | `low` | A name exists that might match | Treat it as a lead |
 
-`exact` is reserved for compiler facts, and nothing else may claim it: this is enforced in the code, in the database schema and before a run is published. When a name could mean too many things, GraphLume refuses to guess and says so. More: [what the confidence levels mean](docs/confidence.md).
+`exact` is reserved for compiler facts, and nothing else may claim it: this is enforced in the code, in the database schema and before a run is published. When a name could mean too many things, GraphLume refuses to guess and says so. More: [what the confidence levels mean](docs/confidence.md) and the [glossary](docs/glossary.md).
 
 ## Measured accuracy, and its limits
 
@@ -203,11 +203,11 @@ Methods, raw results and what is weak: [BENCHMARKS.md](BENCHMARKS.md) and [docs/
 |---|---|---|
 | Claude Code | `claude-code` | pre-tool, post-tool and session (`graphlume init --claude`) |
 | Codex CLI | `codex-cli` | none |
-| Cursor | `cursor` | not yet (the client has hooks GraphLume does not read yet) |
+| Cursor | `cursor` | none yet (client hooks are not read) |
 | VS Code (Copilot) | `vs-code-copilot` | none |
-| Windsurf | `windsurf` | not yet (the client has hooks GraphLume does not read yet) |
+| Windsurf | `windsurf` | none yet (client hooks are not read) |
 | Antigravity | `antigravity` | none |
-| Gemini CLI | `gemini-cli` | not yet (the client has hooks GraphLume does not read yet) |
+| Gemini CLI | `gemini-cli` | none yet (client hooks are not read) |
 | Zed | `zed` | none |
 
 <details>

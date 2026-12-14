@@ -25,11 +25,11 @@ cannot use it yet.
 |---|---|---|
 | Claude Code | `claude-code` | pre-tool, post-tool and session (`graphlume init --claude`) |
 | Codex CLI | `codex-cli` | none |
-| Cursor | `cursor` | not yet (the client has hooks GraphLume does not read yet) |
+| Cursor | `cursor` | none yet (client hooks are not read) |
 | VS Code (Copilot) | `vs-code-copilot` | none |
-| Windsurf | `windsurf` | not yet (the client has hooks GraphLume does not read yet) |
+| Windsurf | `windsurf` | none yet (client hooks are not read) |
 | Antigravity | `antigravity` | none |
-| Gemini CLI | `gemini-cli` | not yet (the client has hooks GraphLume does not read yet) |
+| Gemini CLI | `gemini-cli` | none yet (client hooks are not read) |
 | Zed | `zed` | none |
 
 `graphlume install --client <name>` configures one of them; the full list is
