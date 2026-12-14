@@ -128,14 +128,12 @@ note: This is a LOWER BOUND. Static analysis cannot see reflection, dynamic disp
 
 ## Measured accuracy, and its limits
 
-**405 of 420 `high`-confidence edges were correct (96%), and 450 of 529 calls in the sampled files were found (85%)**, checked by hand on 14 open-source projects the work was not tuned on, on 13 Nov 2026 (judge: human, n=420 and n=529).
+**405 of 420 `high`-confidence edges were correct (96%), and 450 of 529 calls in the sampled files were found (85%)**, checked by hand on 14 open-source projects the work was not tuned on, on 13 Nov 2026 with build `8748b29` (judge: human, n=420 and n=529).
 
 | What was checked | Result |
 |---|---|
-| Edges marked `high` that are correct | **405 / 420 (96%)** (judge: human, n=420) |
-| Calls in the sampled files that were found | **450 / 529 (85%)** (judge: human, n=529) |
 | Definitions found in 14 languages | **3,081 / 3,106**, with 12 spurious (judge: human, n=3,106) |
-| Kubernetes (16,486 files, 274,838 symbols), an earlier build | Indexed in 260 s; references resolved in 57 s |
+| Kubernetes (16,486 files, 274,838 symbols), build `bdc86c9`, 13 Nov 2026 | Indexed in 260 s; references resolved in 57 s |
 
 <details>
 <summary><b>Limitations</b></summary>
@@ -143,7 +141,7 @@ note: This is a LOWER BOUND. Static analysis cannot see reflection, dynamic disp
 - **A compiler index is not ground truth.** `exact` is as good as the indexer that produced it, and SCIP indexers have bugs of their own.
 - **Some languages have no compiler indexer.** PHP, Swift and Dart stay heuristic (PHP reaches `high` at most). Kotlin reaches `exact` only under a Gradle build.
 - **Static edges miss runtime wiring.** Dependency injection, reflection, decorators and dynamic dispatch are not seen; answers say so in a LOWER BOUND note.
-- **The figures above are from an earlier build.** Re-run them with `graphlume accuracy` and the method in [docs/accuracy.md](docs/accuracy.md).
+- **The figures above come from earlier builds.** The hand checks ran on build `8748b29` and the Kubernetes index on build `bdc86c9`, both recorded on 13 Nov 2026. Re-run them on your build with `graphlume accuracy` and the method in [docs/accuracy.md](docs/accuracy.md).
 </details>
 
 Methods, raw results and what is weak: [BENCHMARKS.md](BENCHMARKS.md) and [docs/accuracy.md](docs/accuracy.md).
