@@ -121,7 +121,7 @@ headings and first sentences where they are true; they are not claims.
 tables and events in one local graph.
 
 - Primary: codebase knowledge graph MCP server; MCP server for Claude Code code graph; what breaks if I change this function; blast radius for pull requests; SCIP code intelligence.
-- Secondary: call graph MCP; accurate code graph for coding agents; tree-sitter call graph CLI; impact analysis for AI refactoring; local-first code indexing for agents.
+- Secondary: call graph MCP; code graph MCP server; codebase index; accurate code graph for coding agents; tree-sitter call graph CLI; impact analysis for AI refactoring; local-first code indexing for agents.
 
 ## Never say
 
