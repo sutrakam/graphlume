@@ -252,6 +252,10 @@ body.is-map main { padding: 0; max-width: none; height: calc(100vh - 56px - var(
    cluster would push the page sideways): it shows its dot, as the index chip
    does below 1440, and its title says the rest. */
 @media (min-width: 1440px) and (max-width: 1599px) {
+  /* The buttons' words would leave the search placeholder cut off, as below
+     1440: they keep them for a screen reader and the title, as there. */
+  #reindex-btn, #doctor-btn, #theme, #dock-btn { width: 32px; padding: 0; }
+  .top-right .b-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .proof-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
   /* The index chip's words ("rev 12 · 57a9560 · HEAD moved") would take the search's room. */
   .index-chip { font-size: 0; gap: 0; width: 32px; padding: 0; justify-content: center; }
