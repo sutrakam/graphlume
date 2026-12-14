@@ -30,6 +30,7 @@ key. This page lists every page once, in five groups.
 | [Jenkins](guides/ci/jenkins.md) | A pull-request gate recipe |
 | [Moving snapshots](how-to/moving-snapshots.md) | Carry an index between machines with S3, ORAS or GitLab artifacts |
 | [Comparing tools](how-to/compare-tools.md) | A fair, repeatable comparison with another code-intelligence tool |
+| [Alternatives by class of tool](alternatives.md) | Where grep, language servers, vector search, name-matching code graphs, whole-file context and hosted code graphs win, and where GraphLume differs |
 | [FAQ](FAQ.md) | Common questions |
 | [Troubleshooting](troubleshooting.md) | Error messages, keyed to their exact text, with the fix |
 
