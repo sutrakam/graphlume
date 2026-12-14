@@ -174,9 +174,24 @@ func (r *Resolver) deferInherited(
 		col:      ref.Col,
 	}
 	d.srcID, d.hasSrc = callerOf(fr, ref.Line)
-	r.deferred = append(r.deferred, d)
+	r.park(d)
 	stats.Deferred++
 }
+
+// park queues a reference for ResolveDeferred.
+func (r *Resolver) park(d deferredRef) {
+	if r.parked == nil {
+		r.parked = map[int64]bool{}
+	}
+	r.parked[d.refID] = true
+	r.deferred = append(r.deferred, d)
+}
+
+// Parked reports whether the reference waits for ResolveDeferred. The caller
+// holds such a reference's pass-one outcome until that pass has run: written
+// before it, a crash in between leaves the reference looking decided, and no
+// later `resolve` looks at it again.
+func (r *Resolver) Parked(refID int64) bool { return r.parked[refID] }
 
 // deferStatic parks a reference whose receiver's class is known and does not
 // declare the method, and reports whether it did.
@@ -224,7 +239,7 @@ func (r *Resolver) deferStatic(
 		hasFallback: hasFallback,
 	}
 	d.srcID, d.hasSrc = callerOf(fr, ref.Line)
-	r.deferred = append(r.deferred, d)
+	r.park(d)
 	stats.Deferred++
 	return true
 }
@@ -273,7 +288,7 @@ func (r *Resolver) Deferred() int { return len(r.deferred) }
 // index in, same edges out, in the same order.
 func (r *Resolver) ResolveDeferred(ctx context.Context, stats *Stats) ([]model.Edge, []registry.RefOutcome, error) {
 	queued := r.deferred
-	r.deferred = nil
+	r.deferred, r.parked = nil, nil
 	// What an earlier drain learned about the hierarchy is not carried into
 	// this one: edges may have been written in between.
 	r.supertypes = nil

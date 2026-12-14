@@ -221,6 +221,8 @@ type Resolver struct {
 	// deferred holds references awaiting ancestry, in reference order. See
 	// inherited.go for why they cannot be settled during the main loop.
 	deferred []deferredRef
+	// parked is the reference ids in deferred.
+	parked map[int64]bool
 
 	// candScratch and memberScratch are reused from one reference to the
 	// next, so filtering a reference's candidates allocates nothing once they

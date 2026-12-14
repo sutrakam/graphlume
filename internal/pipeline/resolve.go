@@ -228,6 +228,10 @@ func Resolve(
 		// find, and two commands disagreeing about one number is worse than
 		// either number being slightly off.
 		written int
+		// held is pass one's outcomes for the references parked for the
+		// inherited-member pass: they stay pending in the index until that
+		// pass has decided them, so a crash leaves them for the next run.
+		held []registry.RefOutcome
 	)
 
 	flush := func() error {
@@ -271,7 +275,7 @@ func Resolve(
 			}
 		}
 		for _, fr := range page {
-			if err := resolveOne(ctx, resolver, fr, &stats, &pending, &outcomes, flush, opts, &files); err != nil {
+			if err := resolveOne(ctx, resolver, fr, &stats, &pending, &outcomes, &held, flush, opts, &files); err != nil {
 				return err
 			}
 		}
@@ -312,16 +316,35 @@ func Resolve(
 	if err != nil {
 		return stats, fmt.Errorf("resolve inherited dispatch: %w", err)
 	}
+	// A parked reference the pass decided takes that answer; the rest take
+	// pass one's.
+	decided := make(map[int64]bool, len(deferredOutcomes))
+	for _, o := range deferredOutcomes {
+		decided[o.RefID] = true
+	}
+	for _, o := range held {
+		if !decided[o.RefID] {
+			deferredOutcomes = append(deferredOutcomes, o)
+		}
+	}
 	// Written in the same bounded batches the main loop uses. The parked queue
 	// is capped (infer.MaxDeferred) but that cap is 200,000, so appending its
 	// whole yield to one buffer would be the unbounded accumulation the
-	// buffers exist to prevent.
-	for len(deferredEdges) > 0 || len(deferredOutcomes) > 0 {
-		ne := min(len(deferredEdges), batch)
-		no := min(len(deferredOutcomes), batch*outcomeBatchFactor)
-		pending = append(pending, deferredEdges[:ne]...)
-		outcomes = append(outcomes, deferredOutcomes[:no]...)
-		deferredEdges, deferredOutcomes = deferredEdges[ne:], deferredOutcomes[no:]
+	// buffers exist to prevent. Every edge goes before any outcome: an outcome
+	// written ahead of its edge would leave, after a crash, a reference that no
+	// longer looks pending and has no edge.
+	for len(deferredEdges) > 0 {
+		n := min(len(deferredEdges), batch)
+		pending = append(pending, deferredEdges[:n]...)
+		deferredEdges = deferredEdges[n:]
+		if err := flush(); err != nil {
+			return stats, err
+		}
+	}
+	for len(deferredOutcomes) > 0 {
+		n := min(len(deferredOutcomes), batch*outcomeBatchFactor)
+		outcomes = append(outcomes, deferredOutcomes[:n]...)
+		deferredOutcomes = deferredOutcomes[n:]
 		if err := flush(); err != nil {
 			return stats, err
 		}
@@ -524,6 +547,7 @@ func resolveOne(
 	stats *infer.Stats,
 	pending *[]model.Edge,
 	outcomes *[]registry.RefOutcome,
+	held *[]registry.RefOutcome,
 	flush func() error,
 	opts ResolveOptions,
 	files *int64,
@@ -535,7 +559,13 @@ func resolveOne(
 		}
 
 		*pending = append(*pending, edges...)
-		*outcomes = append(*outcomes, outs...)
+		for _, o := range outs {
+			if resolver.Parked(o.RefID) {
+				*held = append(*held, o)
+			} else {
+				*outcomes = append(*outcomes, o)
+			}
+		}
 
 		*files++
 		if opts.OnProgress != nil {
