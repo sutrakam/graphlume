@@ -95,7 +95,6 @@ exclude_docs: |
   /growth/
   /brand/README.md
   /brand/strings.md
-  /alternatives.md
   /brand/colors.json
   /development.md
   /development/

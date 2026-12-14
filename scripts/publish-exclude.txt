@@ -35,7 +35,6 @@ docs/assets/hero-light.svg
 
 # Internal analysis, competitor comparison, marketing guidance and
 # experiment plans: kept private. The public strings are docs/brand/strings.md.
-docs/alternatives.md
 docs/growth/
 bench/
 benchmarks/

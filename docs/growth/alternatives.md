@@ -7,7 +7,7 @@ A coding agent can also use grep, a language server, vector search over code, a
 name-matching code graph, whole files read into context, or a hosted code
 graph. This page compares GraphLume with each class, not with named products.
 Each section says where the class wins and where GraphLume differs. To measure
-a particular tool on your own code, follow [Comparing tools](how-to/compare-tools.md).
+a particular tool on your own code, follow [Comparing tools](../how-to/compare-tools.md).
 
 | Class | Where it wins | Where GraphLume differs |
 |---|---|---|
@@ -26,7 +26,7 @@ one-file edit. There is no index to build or keep fresh.
 **Where GraphLume differs.** Grep finds text. GraphLume finds the callers of a
 symbol through interfaces and methods, and marks each edge `exact`, `high`,
 `medium` or `low`. A blast radius from `graphlume impact` adds the tests that
-reach the change. See [When not to use GraphLume](../README.md#when-not-to-use-graphlume).
+reach the change. See [When not to use GraphLume](../../README.md#when-not-to-use-graphlume).
 
 ## Language servers
 
@@ -48,20 +48,20 @@ example "where do we calculate sales tax?".
 GraphLume returns relationships that exist. GraphLume's own full-text search
 (`graphlume search`) only finds candidate entry points; the graph decides which
 candidates are connected to the task. GraphLume is not a code-search engine by
-design: see [Non-goals](NON-GOALS.md#it-is-not-a-code-search-engine-competing-on-retrieval)
-and [Why a code graph instead of embeddings](WHY_NOT_VECTOR_RAG.md).
+design: see [Non-goals](../NON-GOALS.md#it-is-not-a-code-search-engine-competing-on-retrieval)
+and [Why a code graph instead of embeddings](../WHY_NOT_VECTOR_RAG.md).
 
 ## Name-matching code graphs
 
 **Where a name-matching graph wins.** Fast to build across many languages.
 GraphLume's first index is 2 to 6 times slower than the fastest tool in the
 published comparison, because GraphLume resolves references across files
-before it answers. Figures, versions and hardware: [BENCHMARKS.md](../BENCHMARKS.md).
+before it answers. Figures, versions and hardware: [BENCHMARKS.md](../../BENCHMARKS.md).
 
 **Where GraphLume differs.** When a name could mean several definitions,
 GraphLume refuses to guess and says so. `exact` is reserved for edges a
 compiler proved. Every answer is a lower bound and states what it could not
-see: see [Non-goals](NON-GOALS.md#it-does-not-treat-a-bounded-answer-as-a-complete-one).
+see: see [Non-goals](../NON-GOALS.md#it-does-not-treat-a-bounded-answer-as-a-complete-one).
 
 ## Whole-file context
 
@@ -78,4 +78,4 @@ benchmark exists.
 
 **Where GraphLume differs.** GraphLume runs on your machine and makes no
 network requests while indexing or answering. A team can still share one
-index: see the [team server guide](guides/team-server.md).
+index: see the [team server guide](../guides/team-server.md).

@@ -92,6 +92,7 @@ key. This page lists every page once, in six groups.
 | [Git workflow](git-workflow.md) | Branches, commits, releases and migrations |
 | [Contributing](../.github/CONTRIBUTING.md) | How to propose a change |
 | [Brand kit](brand/README.md) | The logo and card artwork |
+| [Public strings](brand/strings.md) | The names, descriptions and counts every manifest and listing copies |
 
 ## Concepts
 
