@@ -496,8 +496,8 @@ func TestPublicFactsRepositoryLinksReadOnlyVisibleFiles(t *testing.T) {
 }
 
 // TestPublicFactsLLMSFullIsGenerated: the full-text llms file is the output of
-// scripts/gen-llms-full.sh and is never edited by hand. Both are left out of
-// the public export, so the test skips there.
+// scripts/gen-llms-full.sh and is never edited by hand. The public export
+// leaves the file out (the docs site generates it), so the test skips there.
 func TestPublicFactsLLMSFullIsGenerated(t *testing.T) {
 	parallelTest(t)
 	script, ok := optionalRepoFile(t, "scripts/gen-llms-full.sh")
