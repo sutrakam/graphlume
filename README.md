@@ -21,7 +21,7 @@ Compiler-proven code intelligence for AI coding agents: the change-safety layer 
 [![Signed releases](https://img.shields.io/badge/releases-signed_(Sigstore)-111315?style=flat-square)](docs/operations/verifying-a-release.md)
 [![High-confidence edges](https://img.shields.io/badge/high--confidence_edges-405_of_420_correct-111315?style=flat-square)](BENCHMARKS.md#accuracy)
 
-[Docs](docs/USER_GUIDE.md) · [Quickstart](#quickstart) · [Benchmarks](BENCHMARKS.md) · [Agents](#coding-agents-graphlume-supports) · [Languages](#languages-graphlume-supports) · [Discussions](https://github.com/sutrakam/graphlume/discussions)
+[Quickstart](#quickstart) · [Accuracy](#measured-accuracy-and-its-limits) · [Agents](#coding-agents-graphlume-supports) · [Languages](#languages-graphlume-supports) · [Compare](#how-graphlume-compares-with-other-approaches) · [Troubleshooting](#troubleshooting-and-uninstall) · [FAQ](#faq) · [Docs](docs/USER_GUIDE.md) · [Benchmarks](BENCHMARKS.md) · [Discussions](https://github.com/sutrakam/graphlume/discussions)
 
 <sub>Local · no network requests while indexing or answering · one Go binary · Apache-2.0 · by <a href="https://github.com/sutrakam">Sutrakam</a></sub>
 
@@ -347,6 +347,14 @@ Report a vulnerability privately as described in [SECURITY.md](.github/SECURITY.
 - [`llms.txt`](llms.txt): what GraphLume is and where each document lives, for an agent to read first.
 - [`llms-install.md`](llms-install.md): step-by-step setup an agent can follow.
 - The [user guide](docs/USER_GUIDE.md), [CLI reference](docs/CLI.md) and [MCP tools](docs/reference/mcp-tools.md), all plain Markdown.
+
+## Troubleshooting and uninstall
+
+- **Check the setup.** `graphlume doctor` checks GraphLume's prerequisites and the index. `graphlume agent --check` checks that your agent reaches GraphLume. Error messages and their fixes: [troubleshooting](docs/troubleshooting.md).
+- **Remove one project's index.** `graphlume clean --dry-run` lists what `graphlume clean` would remove from the current project. Run it without `--dry-run` to remove it.
+- **Remove GraphLume from this machine.** `graphlume uninstall` stops GraphLume's processes, unregisters the MCP server from every agent, and removes Git hooks, guidance blocks, each project's `.graphlume/` and `~/.graphlume`. Preview it with `graphlume uninstall --dry-run`. The binary stays unless you add `--self`.
+- **Known issues and planned work:** [roadmap](docs/ROADMAP.md).
+
 
 ## FAQ
 
