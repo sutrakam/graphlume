@@ -365,37 +365,48 @@ Report a vulnerability privately as described in [SECURITY.md](.github/SECURITY.
 
 ## FAQ
 
-**When is GraphLume not worth it?**
+### When is GraphLume not worth using?
+
 On a small single-language project, for one-file edits, or when a string search answers the question. See [when not to use GraphLume](#when-not-to-use-graphlume).
 
-**What does `exact` mean?**
+### What does `exact` mean?
+
 A compiler proved the edge: the Go type checker built into GraphLume, or a language's SCIP indexer. Nothing else may claim it. Everything else is graded `high`, `medium` or `low`. See [confidence levels](docs/confidence.md).
 
-**Does GraphLume send my code anywhere?**
+### Does GraphLume send my code anywhere?
+
 No. GraphLume runs on your machine, stores its index in `.graphlume/` inside the project, and makes no network requests while indexing or answering.
 
-**Which AI coding agents does GraphLume work with?**
+### Which AI coding agents does GraphLume work with?
+
 Any agent that supports MCP. GraphLume registers itself with 30 agents and editors, including Claude Code, Codex CLI, Cursor, VS Code with Copilot, Windsurf, Antigravity, Gemini CLI and Zed, and prints the steps for 16 more. Agents without MCP can call the CLI with `--json` or the REST API.
 
-**How is GraphLume different from vector search or RAG over code?**
+### How is GraphLume different from vector search or RAG over code?
+
 Vector search returns text that looks similar. GraphLume returns relationships that exist, resolved by syntax and, where available, a compiler, with a confidence level on each one.
 
-**Is GraphLume a knowledge graph?**
+### Is GraphLume a knowledge graph?
+
 Yes. GraphLume stores definitions, calls, routes, database tables and events in one local graph, with a confidence level on every edge.
 
-**How do I install GraphLume?**
+### How do I install GraphLume?
+
 Run the install script from the [Quickstart](#quickstart), then `graphlume init --all` in your project. Homebrew, npm, pipx, Go, Docker and Nix also work.
 
-**Which languages does GraphLume support?**
+### Which languages does GraphLume support?
+
 206 languages in four tiers: 13 typed, 37 resolved, 66 parsed and 90 text only. Compiler-proven `exact` edges cover Go, TypeScript, JavaScript, Python, Java, Scala, Kotlin, C, C++, C#, Rust and Ruby. See [languages](#languages-graphlume-supports).
 
-**How does GraphLume connect to my agent over MCP?**
+### How does GraphLume connect to my agent over MCP?
+
 `graphlume init --all` registers GraphLume's MCP server with your agents. The default profile exposes 8 tools; the `compact` profile exposes one front-door tool of about 1,330 tokens. See [MCP tools](docs/reference/mcp-tools.md).
 
-**Does GraphLume reduce the context my agent reads?**
+### Does GraphLume reduce the context my agent reads?
+
 GraphLume returns bounded, paged answers and budgeted context packs instead of whole files. GraphLume publishes no savings figure until a paired, billed benchmark exists.
 
-**Is GraphLume free?**
+### Is GraphLume free?
+
 Yes. GraphLume is open source under the Apache License 2.0.
 
 More questions: [docs/FAQ.md](docs/FAQ.md).

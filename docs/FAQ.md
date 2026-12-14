@@ -17,7 +17,7 @@ agents: it stores definitions, calls, routes, database tables and events in one
 graph under `.graphlume/`, and puts a confidence level on every edge. See
 [What does `exact` mean?](#what-does-exact-mean).
 
-## When is it not worth it?
+## When is GraphLume not worth using?
 
 On a small single-language project, for a one-file edit, or when a string
 search answers the question: `rg` is simpler and has no index to keep. The
@@ -34,7 +34,7 @@ language's SCIP indexer. Nothing else may claim `exact`; the rule is enforced
 in Go, in the database schema and before a run is published. Everything else
 is graded `high`, `medium` or `low`. See [confidence levels](confidence.md).
 
-## Which agents does it work with?
+## Which coding agents does GraphLume work with?
 
 Any agent that speaks MCP. `graphlume install --list` prints the table:
 `graphlume install` registers itself with 30 agents and editors (Claude Code,
@@ -43,7 +43,7 @@ Zed and more) and prints the steps for 16 that are set up by hand. Agents
 without MCP can call the CLI with `--json` or the REST API. Details:
 [coding agents](guides/coding-agents.md).
 
-## What happens if I never give it a SCIP index?
+## What happens if GraphLume never gets a SCIP index?
 
 You get a working system in which **nothing is ever labelled `exact`**, and that
 is by construction rather than by omission.
@@ -69,7 +69,7 @@ references; the rest are calls into dependencies that live outside the tree, or
 names too ambiguous to bind. Adding `scip-go` took the same tree from 11,720
 heuristic edges to 25,736 additional compiler facts.
 
-## Why is `medium` only 5.7–37.5%, and what am I supposed to do with it?
+## Why is `medium` only 5.7–37.5%, and what should I do with a `medium` edge?
 
 Show it. Do not act on it. That is the whole recommendation.
 
@@ -147,7 +147,7 @@ the file never parsed, or the reference was seen and could not be bound — and
 they have different remedies. `internal/cli/query.go` diagnoses which one you
 are looking at rather than rendering all three identically.
 
-## Why doesn't it use an LLM?
+## Why doesn't GraphLume use an LLM?
 
 Because every part of GraphLume that a model could plausibly do is a part whose
 value depends on it being reproducible.
@@ -181,7 +181,7 @@ reproducible. Neither works on top of a non-deterministic pass.
 
 See [NON-GOALS.md](NON-GOALS.md#it-does-not-use-a-model-as-a-resolver).
 
-## What does it cost to index a large repository?
+## How long does GraphLume take to index a large repository?
 
 From [performance.md](performance.md), three real repositories cloned at
 `--depth 1`, indexed and resolved on `darwin/arm64` native:
@@ -218,7 +218,7 @@ The published figures in performance.md were taken on an amd64 toolchain running
 under Rosetta, so they are a **ceiling** — roughly 1.4–3x above what a native
 build delivers. See [BENCHMARKING.md](BENCHMARKING.md#pitfall-1-check-your-goarch-before-you-benchmark-anything).
 
-## Is Java supported?
+## Does GraphLume support Java?
 
 Indexed and measured, yes. Measured against `scip-java` on
 spring-petclinic/spring-petclinic-rest: `high` is 100.0% precision on 82 of 82
@@ -383,9 +383,9 @@ limit, recorded in performance.md: `SplitIdentifier` yields
 `DataSourceHealthIndicator` while `data source` finds it — and `datasource` is
 the phrasing Spring itself uses.
 
-## Do I have to run `resolve` separately? Why isn't it part of `index`?
+## Do I have to run `resolve` separately from `index`, and why?
 
-Yes, and because it cannot be.
+Yes. `resolve` cannot be part of `index`.
 
 Indexing extracts references but cannot bind them: binding needs the complete
 symbol table, which does not exist until every file has been parsed. A file
@@ -408,7 +408,7 @@ No callers found.
 to search.
 ```
 
-## Is it deterministic? How would I know?
+## Is GraphLume deterministic, and how would I know?
 
 Yes, and the way you know is that the project publishes a digest and gates on
 it. `graphlume index --full --digest` prints a sha256 over the run's content.
@@ -481,7 +481,7 @@ on. [CLI.md](CLI.md#status) has the table. `status --json` carries the same
 breakdown under `parse`, beside `parse_failures` (files whose parse failed or
 was stopped early) and `partial_parses` (files with `parse_status = 'partial'`).
 
-## What does it deliberately not do?
+## What does GraphLume deliberately not do?
 
 Enough that it has its own page: [NON-GOALS.md](NON-GOALS.md). The short list —
 GraphLume is not a code-search engine competing on retrieval, does not use a model
