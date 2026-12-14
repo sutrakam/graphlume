@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -43,16 +45,25 @@ func (r *Runner) readSource(facts *FileFacts, rel string, limit int64) (src []by
 	}
 }
 
+// ContentHash (the same as fs.HashBytes). It is taken once per read: the
+// parse cache's key reuses the sum (withContentSum).
+func contentSum(src []byte) ([32]byte, string) {
+	sum := sha256.Sum256(src)
+	return sum, hex.EncodeToString(sum[:])
+}
+
 // adoptReadHash makes the row's hash the hash of the bytes that were parsed.
 // The walk hashed the file earlier; if it changed in between, the row would
 // otherwise pair new symbols with an old hash and the next incremental pass
 // would trust it as unchanged. The change is counted so the run can say so.
-func (r *Runner) adoptReadHash(facts *FileFacts, src []byte) {
-	sum := fs.HashBytes(src)
-	if facts.File.ContentHash != "" && facts.File.ContentHash != sum {
+// It returns the sum, for the parse cache's key.
+func (r *Runner) adoptReadHash(facts *FileFacts, src []byte) [32]byte {
+	sum, hexSum := contentSum(src)
+	if facts.File.ContentHash != "" && facts.File.ContentHash != hexSum {
 		r.changedDuringIndex.Add(1)
 	}
-	facts.File.ContentHash = sum
+	facts.File.ContentHash = hexSum
+	return sum
 }
 
 // decodeText is src as the parser should see it. A UTF-16 file (byte order

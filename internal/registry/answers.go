@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -470,30 +471,10 @@ func (r *Registry) computeBindingFiguresOn(ctx context.Context, q queryer, paral
 // under the filter: the number of callers, where EdgePage's total is the
 // number of call sites. One function that calls three times is one caller.
 func (r *Registry) IncomingSourceCount(ctx context.Context, runID, symbolID int64, filter EdgeFilter) (int, error) {
-	where := "e.index_run_id = ? AND e.dst_id = ?"
-	args := []any{runID, symbolID}
-	if len(filter.Kinds) > 0 {
-		placeholders := make([]string, len(filter.Kinds))
-		for i, k := range filter.Kinds {
-			placeholders[i] = "?"
-			args = append(args, k)
-		}
-		where += ` AND e.kind IN (` + strings.Join(placeholders, ",") + `)`
-	}
-	if rank := filter.MinConfidence.Rank(); rank > 0 {
-		where += ` AND ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` >= ?`
-		args = append(args, rank)
-	}
-	if w, wargs := withinSQL(filter.Within); w != "" {
-		where += w
-		args = append(args, wargs...)
-	}
-	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
-		where += x
-		args = append(args, xargs...)
-	}
+	tail, targs := edgeFilterSQL(filter, nil)
+	args := append([]any{runID, symbolID}, targs...)
 	var n int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT e.src_id) FROM edges_v e WHERE `+where, args...).Scan(&n); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT e.src_id) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ?`+tail, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count sources for symbol %d: %w", symbolID, err)
 	}
 	return n, nil
@@ -519,30 +500,12 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 	if !incoming {
 		where = "e.index_run_id = ? AND e.src_id = ?"
 	}
-	args := []any{runID, symbolID}
-	if len(filter.Kinds) > 0 {
-		placeholders := make([]string, len(filter.Kinds))
-		for i, k := range filter.Kinds {
-			placeholders[i] = "?"
-			args = append(args, k)
-		}
-		where += ` AND e.kind IN (` + strings.Join(placeholders, ",") + `)`
-	}
-	if rank := filter.MinConfidence.Rank(); rank > 0 {
-		where += ` AND ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` >= ?`
-		args = append(args, rank)
-	}
-	if w, wargs := withinSQL(filter.Within); w != "" {
-		where += w
-		args = append(args, wargs...)
-	}
-	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
-		where += x
-		args = append(args, xargs...)
-	}
+	tail, targs := edgeFilterSQL(filter, nil)
+	where += tail
+	args := append([]any{runID, symbolID}, targs...)
 
 	var total int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges_v e WHERE `+where, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges e WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("registry: count edges for symbol %d: %w", symbolID, err)
 	}
 	if total == 0 || offset >= total {
@@ -551,10 +514,10 @@ func (r *Registry) EdgePage(ctx context.Context, runID, symbolID int64, incoming
 
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name,
-		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
-		       e.evidence_file, e.evidence_line, e.evidence_col,
+		       `+store.EdgeKindName("e")+`, e.confidence, `+store.EdgeSourceName("e")+`, COALESCE(e.detail,''),
+		       `+store.EdgeEvidenceFile("e")+`, e.evidence_line, e.evidence_col,
 		       COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
-		  FROM edges_v e
+		  FROM edges e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id

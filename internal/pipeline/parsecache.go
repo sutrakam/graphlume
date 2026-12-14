@@ -37,7 +37,12 @@ const parseCacheKeyDomain = "graphlume parse stage v1\x00"
 // different entry; a branch switch back, the case the cache is for, restores
 // the same bytes at the same path.
 func parseCacheKey(language, path string, src []byte) [32]byte {
-	content := sha256.Sum256(src)
+	return parseCacheKeyOf(language, path, sha256.Sum256(src))
+}
+
+// parseCacheKeyOf is parseCacheKey for content whose SHA-256 is known. The
+// bytes hashed are exactly parseCacheKey's, so a key does not change.
+func parseCacheKeyOf(language, path string, content [32]byte) [32]byte {
 	h := sha256.New()
 	h.Write([]byte(parseCacheKeyDomain))
 	h.Write([]byte(language))
@@ -48,6 +53,38 @@ func parseCacheKey(language, path string, src []byte) [32]byte {
 	var key [32]byte
 	copy(key[:], h.Sum(nil))
 	return key
+}
+
+// contentSumKey carries the SHA-256 the read took (adoptReadHash) to the
+// parse cache, so the cache's key does not hash the same bytes again.
+type contentSumKey struct{}
+
+// knownSum is a sum and the slice it was taken of, named by its first byte
+// and length: a sum is reused for exactly those bytes.
+type knownSum struct {
+	sum   [32]byte
+	first *byte
+	n     int
+}
+
+// withContentSum returns ctx carrying sum as the SHA-256 of src. An empty
+// src carries nothing: there is no first byte to name it by.
+func withContentSum(ctx context.Context, src []byte, sum [32]byte) context.Context {
+	if len(src) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, contentSumKey{}, knownSum{sum: sum, first: &src[0], n: len(src)})
+}
+
+// contentSumFor is the SHA-256 of src: the one ctx carries when it was taken
+// of this very slice, otherwise computed. A UTF-16 file's transcoded text is
+// a new slice, so it is hashed on its own, as the key has always hashed the
+// text the parser is given.
+func contentSumFor(ctx context.Context, src []byte) [32]byte {
+	if k, ok := ctx.Value(contentSumKey{}).(knownSum); ok && len(src) > 0 && len(src) == k.n && &src[0] == k.first {
+		return k.sum
+	}
+	return sha256.Sum256(src)
 }
 
 // cacheableResult reports whether r is what the same bytes always yield.
@@ -130,7 +167,7 @@ type cachedParser struct {
 }
 
 func (p cachedParser) Parse(ctx context.Context, path string, src []byte) (*parse.Result, error) {
-	key := parseCacheKey(p.Language(), path, src)
+	key := parseCacheKeyOf(p.Language(), path, contentSumFor(ctx, src))
 	if r, ok := p.owner.cache.Get(key); ok {
 		p.owner.hits.Add(1)
 		return r, nil

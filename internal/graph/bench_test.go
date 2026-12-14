@@ -424,3 +424,25 @@ func BenchmarkHubPercentileResolveCold(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkLoadCSR is the full adjacency load a server pays at start and
+// after every in-place mutation: one scan of the fixture's 500,000 edges.
+func BenchmarkLoadCSR(b *testing.B) {
+	g := benchmarkGraph(b)
+	ctx := context.Background()
+	var runID int64
+	if err := g.db.QueryRowContext(ctx, `SELECT id FROM index_runs WHERE committed = 1`).Scan(&runID); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		c, err := g.LoadCSR(ctx, runID)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if c.EdgeCount() == 0 {
+			b.Fatal("no edges loaded")
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // ResponseFields returns the top-level field names a handler body writes to
@@ -245,6 +246,37 @@ var ignored = map[string]bool{
 	"push": true, "slice": true, "join": true, "includes": true, "find": true, "reduce": true,
 }
 
+// readReCap bounds readRes: past it a new name's pattern is compiled and
+// used but not kept, so a repository of unusual names cannot grow the cache
+// without limit.
+const readReCap = 1024
+
+var (
+	readReMu sync.Mutex
+	readRes  = map[string]*regexp.Regexp{}
+)
+
+// readRe is the pattern that finds the properties read off variable v:
+// `v.name`, `v?.name` and `v["name"]`. Variable names repeat from file to
+// file (res, data, response), so each is compiled once per process, not once
+// per call of Reads. A *regexp.Regexp is safe for concurrent use.
+func readRe(v string) *regexp.Regexp {
+	readReMu.Lock()
+	re, ok := readRes[v]
+	readReMu.Unlock()
+	if ok {
+		return re
+	}
+	q := regexp.QuoteMeta(v)
+	re = regexp.MustCompile(`\b` + q + `(?:\?)?\.(\w+)|\b` + q + `\[["'](\w+)["']\]`)
+	readReMu.Lock()
+	if len(readRes) < readReCap {
+		readRes[v] = re
+	}
+	readReMu.Unlock()
+	return re
+}
+
 // Reads returns the properties read off the value produced by the request
 // call on line callLine (1-based) of text, within the code that follows it.
 // The value is the variable the call is assigned to, a destructuring of it, a
@@ -295,7 +327,7 @@ func Reads(text string, callLine int) []Read {
 		}
 	}
 	for v := range vars {
-		re := regexp.MustCompile(`\b` + regexp.QuoteMeta(v) + `(?:\?)?\.(\w+)|\b` + regexp.QuoteMeta(v) + `\[["'](\w+)["']\]`)
+		re := readRe(v)
 		for i, ln := range window {
 			for _, m := range re.FindAllStringSubmatch(ln, -1) {
 				name := m[1]

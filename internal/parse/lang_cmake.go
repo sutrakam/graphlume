@@ -3,7 +3,6 @@ package parse
 import (
 	"github.com/sutrakam/graphlume/internal/relazy"
 	"path"
-	"regexp"
 	"strings"
 )
 
@@ -54,6 +53,8 @@ var (
 		"CMAKE_CURRENT_FUNCTION_LIST_DIR": true,
 	}
 	cmakeVarPrefix = relazy.New(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+	// cmakePackageName is a find_package name that can name a FindFoo.cmake.
+	cmakePackageName = relazy.New(`^[A-Za-z0-9_+-]+$`)
 )
 
 func cmakeImport(filePath string, imp Import) []Import {
@@ -75,7 +76,7 @@ func cmakeImport(filePath string, imp Import) []Import {
 		// The module-mode search: FindFoo.cmake on the module path. A package found
 		// in config mode (FooConfig.cmake, an installed one) is not a file of the
 		// repository.
-		if !regexp.MustCompile(`^[A-Za-z0-9_+-]+$`).MatchString(arg) {
+		if !cmakePackageName.MatchString(arg) {
 			return nil
 		}
 		return []Import{row("Find"+arg, CMakeModule)}

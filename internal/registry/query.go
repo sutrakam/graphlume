@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/store"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -171,13 +172,13 @@ func excludeFilesSQL(files []string) (string, []any) {
 	if err != nil {
 		return "", nil
 	}
-	return ` AND e.evidence_file NOT IN (SELECT value FROM json_each(?))`, []any{string(b)}
+	return ` AND ` + store.EdgeEvidenceFile("e") + ` NOT IN (SELECT value FROM json_each(?))`, []any{string(b)}
 }
 
 // withinSQL is the predicate for EdgeFilter.Within on the edges alias e, and
 // its arguments; empty when no path was given.
 func withinSQL(within string) (string, []any) {
-	return withinColumnSQL("e.evidence_file", within)
+	return withinColumnSQL(store.EdgeEvidenceFile("e"), within)
 }
 
 // withinColumnSQL is the EdgeFilter.Within predicate on any path column.
@@ -242,41 +243,20 @@ func (r *Registry) edgesFor(ctx context.Context, runID, symbolID int64, limit in
 		where = "e.src_id = ?"
 	}
 
-	args := []any{runID, symbolID}
+	tail, targs := edgeFilterSQL(filter, nil)
+	args := append([]any{runID, symbolID}, targs...)
 
 	q := `
 		SELECT e.src_id, src.name, COALESCE(src.fqn,''), srcf.path, e.dst_id, dst.name,
-		       e.kind, e.confidence, e.source, COALESCE(e.detail,''),
-		       e.evidence_file, e.evidence_line, e.evidence_col,
+		       ` + store.EdgeKindName("e") + `, e.confidence, ` + store.EdgeSourceName("e") + `, COALESCE(e.detail,''),
+		       ` + store.EdgeEvidenceFile("e") + `, e.evidence_line, e.evidence_col,
 		       COALESCE(dst.fqn,''), COALESCE(dstf.path,'')
-		  FROM edges_v e
+		  FROM edges e
 		  JOIN symbols src  ON src.id = e.src_id
 		  JOIN files   srcf ON srcf.id = src.file_id
 		  JOIN symbols dst  ON dst.id = e.dst_id
 		  LEFT JOIN files dstf ON dstf.id = dst.file_id
-		 WHERE e.index_run_id = ? AND ` + where
-
-	if len(filter.Kinds) > 0 {
-		placeholders := make([]string, len(filter.Kinds))
-		for i, k := range filter.Kinds {
-			placeholders[i] = "?"
-			args = append(args, k)
-		}
-		q += ` AND e.kind IN (` + strings.Join(placeholders, ",") + `)`
-	}
-
-	if rank := filter.MinConfidence.Rank(); rank > 0 {
-		q += ` AND ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` >= ?`
-		args = append(args, rank)
-	}
-	if w, wargs := withinSQL(filter.Within); w != "" {
-		q += w
-		args = append(args, wargs...)
-	}
-	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
-		q += x
-		args = append(args, xargs...)
-	}
+		 WHERE e.index_run_id = ? AND ` + where + tail
 
 	q += ` ORDER BY ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` DESC,
 		          srcf.path, e.evidence_line
@@ -316,40 +296,10 @@ func (r *Registry) edgesFor(ctx context.Context, runID, symbolID int64, limit in
 // understates an arbitrarily large true total as if it were exact. A
 // COUNT(*) has no such cap — it is exact regardless of how many rows match.
 func (r *Registry) IncomingEdgeCount(ctx context.Context, runID, symbolID int64, filter EdgeFilter, excludeKinds []string) (int, error) {
-	where := `e.index_run_id = ? AND e.dst_id = ?`
-	args := []any{runID, symbolID}
-
-	if len(filter.Kinds) > 0 {
-		placeholders := make([]string, len(filter.Kinds))
-		for i, k := range filter.Kinds {
-			placeholders[i] = "?"
-			args = append(args, k)
-		}
-		where += ` AND e.kind IN (` + strings.Join(placeholders, ",") + `)`
-	}
-	if len(excludeKinds) > 0 {
-		placeholders := make([]string, len(excludeKinds))
-		for i, k := range excludeKinds {
-			placeholders[i] = "?"
-			args = append(args, k)
-		}
-		where += ` AND e.kind NOT IN (` + strings.Join(placeholders, ",") + `)`
-	}
-	if rank := filter.MinConfidence.Rank(); rank > 0 {
-		where += ` AND ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` >= ?`
-		args = append(args, rank)
-	}
-	if w, wargs := withinSQL(filter.Within); w != "" {
-		where += w
-		args = append(args, wargs...)
-	}
-	if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
-		where += x
-		args = append(args, xargs...)
-	}
-
+	tail, targs := edgeFilterSQL(filter, excludeKinds)
+	args := append([]any{runID, symbolID}, targs...)
 	var n int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges_v e WHERE `+where, args...).Scan(&n); err != nil {
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM edges e WHERE e.index_run_id = ? AND e.dst_id = ?`+tail, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("registry: count incoming edges for symbol %d: %w", symbolID, err)
 	}
 	return n, nil
@@ -362,37 +312,20 @@ func (r *Registry) IncomingEdgeCount(ctx context.Context, runID, symbolID int64,
 // OutgoingEdges could return for that symbol.
 func (r *Registry) OutgoingEdgeCounts(ctx context.Context, runID int64, ids []int64, filter EdgeFilter) (map[int64]int, error) {
 	out := make(map[int64]int, len(ids))
+	tail, targs := edgeFilterSQL(filter, nil)
 	const chunk = 500
 	for lo := 0; lo < len(ids); lo += chunk {
 		part := ids[lo:min(lo+chunk, len(ids))]
-		args := []any{runID}
+		args := make([]any, 0, 1+len(part)+len(targs))
+		args = append(args, runID)
 		marks := make([]string, len(part))
 		for i, id := range part {
 			marks[i] = "?"
 			args = append(args, id)
 		}
-		where := `e.index_run_id = ? AND e.src_id IN (` + strings.Join(marks, ",") + `)`
-		if len(filter.Kinds) > 0 {
-			placeholders := make([]string, len(filter.Kinds))
-			for i, k := range filter.Kinds {
-				placeholders[i] = "?"
-				args = append(args, k)
-			}
-			where += ` AND e.kind IN (` + strings.Join(placeholders, ",") + `)`
-		}
-		if rank := filter.MinConfidence.Rank(); rank > 0 {
-			where += ` AND ` + fmt.Sprintf(confidenceRankCase, "e.confidence") + ` >= ?`
-			args = append(args, rank)
-		}
-		if w, wargs := withinSQL(filter.Within); w != "" {
-			where += w
-			args = append(args, wargs...)
-		}
-		if x, xargs := excludeFilesSQL(filter.ExcludeFiles); x != "" {
-			where += x
-			args = append(args, xargs...)
-		}
-		rows, err := r.db.QueryContext(ctx, `SELECT e.src_id, COUNT(*) FROM edges_v e WHERE `+where+` GROUP BY e.src_id`, args...)
+		args = append(args, targs...)
+		where := `e.index_run_id = ? AND e.src_id IN (` + strings.Join(marks, ",") + `)` + tail
+		rows, err := r.db.QueryContext(ctx, `SELECT e.src_id, COUNT(*) FROM edges e WHERE `+where+` GROUP BY e.src_id`, args...)
 		if err != nil {
 			return nil, fmt.Errorf("registry: count outgoing edges: %w", err)
 		}

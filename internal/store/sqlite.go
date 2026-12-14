@@ -261,7 +261,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		}
 		maxConns := maxOpenConns(opts)
 		db.SetMaxOpenConns(maxConns)
-		db.SetMaxIdleConns(min(4, maxConns))
+		db.SetMaxIdleConns(maxConns)
 		// A reader connection is replaced after 15 minutes so that it picks
 		// up statistics written by a later ANALYZE (see RecycleIdle). The
 		// writer pool keeps its one connection for good.
@@ -278,7 +278,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 			}
 		}
 		makePrivate(path)
-		d := &DB{DB: db, writer: w, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs, hub: hub}
+		d := &DB{DB: db, writer: w, path: path, maxIdle: maxConns, busyMillis: busyMillis(opts), obs: obs, hub: hub}
 		if maxConns > 1 {
 			d.snapSlots = make(chan struct{}, maxConns-1)
 		}
@@ -302,7 +302,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	// writer with many concurrent readers, which WAL handles well.
 	maxConns := maxOpenConns(opts)
 	db.SetMaxOpenConns(maxConns)
-	db.SetMaxIdleConns(min(4, maxConns))
+	db.SetMaxIdleConns(maxConns)
 	db.SetConnMaxLifetime(0)
 
 	if !opts.FastReadOnly {
@@ -333,7 +333,7 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	if path != "" && !opts.ReadOnly {
 		makePrivate(path)
 	}
-	return &DB{DB: db, path: path, maxIdle: min(4, maxConns), busyMillis: busyMillis(opts), obs: obs}, nil
+	return &DB{DB: db, path: path, maxIdle: maxConns, busyMillis: busyMillis(opts), obs: obs}, nil
 }
 
 func maxOpenConns(opts Options) int {

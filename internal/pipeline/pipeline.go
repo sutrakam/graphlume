@@ -15,7 +15,9 @@ import (
 	"math"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -459,7 +461,7 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	// Deterministic ordering. The registry digest that backs the determinism
 	// gate must not depend on scheduling, so work is dispatched in a stable
 	// order even though completion order varies.
-	sort.Slice(discovered, func(i, j int) bool { return discovered[i].Path < discovered[j].Path })
+	sortByPath(discovered)
 
 	var (
 		symbols, refs, imports   atomic.Int64
@@ -659,13 +661,23 @@ func (r *Runner) Run(ctx context.Context, sink Sink) (Stats, error) {
 	var seq, chunkBytes int64
 	// endChunk waits until every file dispatched so far is written, then
 	// closes the trees the chunk left in the parsers' pools.
+	//
+	// The writer nudges wroteOne after each file; the poll is a safety net,
+	// so one timer serves the whole wait (Reset discards a stale tick, Go
+	// 1.23+), where a time.After per turn made a timer for every file written.
 	endChunk := func() bool {
-		for done.Load() < seq {
-			select {
-			case <-wroteOne:
-			case <-time.After(20 * time.Millisecond):
-			case <-ctx.Done():
-				return false
+		if done.Load() < seq {
+			const poll = 20 * time.Millisecond
+			tick := time.NewTimer(poll)
+			defer tick.Stop()
+			for done.Load() < seq {
+				select {
+				case <-wroteOne:
+				case <-tick.C:
+				case <-ctx.Done():
+					return false
+				}
+				tick.Reset(poll)
 			}
 		}
 		r.drainPools()
@@ -993,7 +1005,8 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	if !ok {
 		return facts, outcomeSkipped
 	}
-	r.adoptReadHash(&facts, src)
+	sum := r.adoptReadHash(&facts, src)
+	raw := src
 	src, offsets := decodeText(src)
 	facts.Content = src
 	if d.Oversized {
@@ -1003,7 +1016,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 		return facts, outcomeSkipped
 	}
 
-	res, err := p.Parse(ctx, d.Path, src)
+	res, err := p.Parse(withContentSum(ctx, raw, sum), d.Path, src)
 	if err != nil {
 		// Only cancellation reaches here; parse problems come back in res.
 		facts.File.ParseStatus = string(parse.StatusFailed)
@@ -1112,5 +1125,16 @@ func applyCapture(w *fs.Walker, facts *FileFacts) {
 		facts.Analysis.Accesses = nil
 		facts.Analysis.EventBindings = nil
 		facts.Calls = nil
+	}
+}
+
+// sortByPath puts ds in path order, the order work is dispatched in. The
+// walker already returns that order (Walker.Walk sorts by the same byte
+// comparison), so a sorted list is only checked; a list from anywhere else
+// is still sorted.
+func sortByPath(ds []fs.Discovered) {
+	byPath := func(a, b fs.Discovered) int { return strings.Compare(a.Path, b.Path) }
+	if !slices.IsSortedFunc(ds, byPath) {
+		slices.SortFunc(ds, byPath)
 	}
 }
