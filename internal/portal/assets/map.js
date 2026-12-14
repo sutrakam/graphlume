@@ -359,7 +359,9 @@ function centerOn(n) {
   const to = { k, x: S.vw / 2 - n.tx * k, y: S.vh / 2 - n.ty * k };
   if (!reduced.matches && S.camera) anim = { from: { ...S.camera }, to, t0: performance.now() }; else S.camera = to;
   S.scene.dirty = true; saveCam();
-  S.ui.canvas.dataset.tourCamera = `${n.label}|${Math.round(to.x)}|${Math.round(to.y)}|${k}`;
+  // The file is part of it: two stops can be same-named nodes in files that
+  // lay out alike, where the camera's numbers alone would not change.
+  S.ui.canvas.dataset.tourCamera = `${n.label}|${(n.sym && n.sym.path) || ''}|${Math.round(to.x)}|${Math.round(to.y)}|${k}`;
 }
 
 function drawBar() {
