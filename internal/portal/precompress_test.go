@@ -78,8 +78,8 @@ func servedPaths(t *testing.T, ts *httptest.Server) []string {
 func TestPageScriptAndStylesAreSentGzipped(t *testing.T) {
 	ts := serve(t)
 	for _, p := range servedPaths(t, ts) {
-		plainResp, plain := fetchEncoded(t, ts, http.MethodGet, p, "identity", nil)
-		zipResp, zipped := fetchEncoded(t, ts, http.MethodGet, p, "gzip", nil)
+		plainResp, plain := fetchEncoded(t, ts, http.MethodGet, p, "identity", nil) //nolint:bodyclose // fetchEncoded reads and closes the body
+		zipResp, zipped := fetchEncoded(t, ts, http.MethodGet, p, "gzip", nil)      //nolint:bodyclose // fetchEncoded reads and closes the body
 		if got := zipResp.Header.Get("Content-Encoding"); got != "gzip" {
 			t.Errorf("GET %s accepting gzip: Content-Encoding %q, want gzip", p, got)
 			continue
@@ -119,8 +119,8 @@ func TestPageScriptAndStylesAreSentGzipped(t *testing.T) {
 func TestHeadNamesTheGzippedLength(t *testing.T) {
 	ts := serve(t)
 	p := servedPaths(t, ts)[1]
-	_, zipped := fetchEncoded(t, ts, http.MethodGet, p, "gzip", nil)
-	head, body := fetchEncoded(t, ts, http.MethodHead, p, "gzip", nil)
+	_, zipped := fetchEncoded(t, ts, http.MethodGet, p, "gzip", nil)   //nolint:bodyclose // fetchEncoded reads and closes the body
+	head, body := fetchEncoded(t, ts, http.MethodHead, p, "gzip", nil) //nolint:bodyclose // fetchEncoded reads and closes the body
 	if head.Header.Get("Content-Encoding") != "gzip" || head.ContentLength != int64(len(zipped)) || len(body) != 0 {
 		t.Errorf("HEAD %s: Content-Encoding %q, Content-Length %d (GET sent %d), body %d bytes",
 			p, head.Header.Get("Content-Encoding"), head.ContentLength, len(zipped), len(body))
@@ -130,7 +130,7 @@ func TestHeadNamesTheGzippedLength(t *testing.T) {
 func TestARangeIsAnsweredFromThePlainBytes(t *testing.T) {
 	ts := serve(t)
 	p := servedPaths(t, ts)[1]
-	resp, body := fetchEncoded(t, ts, http.MethodGet, p, "gzip", map[string]string{"Range": "bytes=0-9"})
+	resp, body := fetchEncoded(t, ts, http.MethodGet, p, "gzip", map[string]string{"Range": "bytes=0-9"}) //nolint:bodyclose // fetchEncoded reads and closes the body
 	if resp.StatusCode != http.StatusPartialContent || resp.Header.Get("Content-Encoding") != "" || len(body) != 10 {
 		t.Errorf("ranged GET %s: status %d, Content-Encoding %q, %d bytes; want 206, none, 10",
 			p, resp.StatusCode, resp.Header.Get("Content-Encoding"), len(body))
@@ -140,11 +140,11 @@ func TestARangeIsAnsweredFromThePlainBytes(t *testing.T) {
 func TestGzipRefusedOrSmallStaysPlain(t *testing.T) {
 	ts := serve(t)
 	p := servedPaths(t, ts)[1]
-	if resp, _ := fetchEncoded(t, ts, http.MethodGet, p, "gzip;q=0", nil); resp.Header.Get("Content-Encoding") != "" {
+	if resp, _ := fetchEncoded(t, ts, http.MethodGet, p, "gzip;q=0", nil); resp.Header.Get("Content-Encoding") != "" { //nolint:bodyclose // fetchEncoded reads and closes the body
 		t.Errorf("GET %s with gzip;q=0: Content-Encoding %q, want none", p, resp.Header.Get("Content-Encoding"))
 	}
 	// favicon.svg is 823 bytes: not worth compressing.
-	if resp, _ := fetchEncoded(t, ts, http.MethodGet, "/favicon.svg", "gzip", nil); resp.Header.Get("Content-Encoding") != "" {
+	if resp, _ := fetchEncoded(t, ts, http.MethodGet, "/favicon.svg", "gzip", nil); resp.Header.Get("Content-Encoding") != "" { //nolint:bodyclose // fetchEncoded reads and closes the body
 		t.Errorf("GET /favicon.svg: Content-Encoding %q, want none", resp.Header.Get("Content-Encoding"))
 	}
 }
@@ -156,7 +156,7 @@ func TestAssetsAloneServeGzipAsTheHubMountsThem(t *testing.T) {
 	ts := httptest.NewServer(Guard(httpx.Gzip(Assets())))
 	t.Cleanup(ts.Close)
 	p := servedPaths(t, ts)[1]
-	resp, zipped := fetchEncoded(t, ts, http.MethodGet, p, "gzip", nil)
+	resp, zipped := fetchEncoded(t, ts, http.MethodGet, p, "gzip", nil) //nolint:bodyclose // fetchEncoded reads and closes the body
 	if resp.Header.Get("Content-Encoding") != "gzip" || resp.ContentLength != int64(len(zipped)) {
 		t.Errorf("GET %s through the hub's stack: Content-Encoding %q, Content-Length %d, body %d",
 			p, resp.Header.Get("Content-Encoding"), resp.ContentLength, len(zipped))

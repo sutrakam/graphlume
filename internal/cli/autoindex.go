@@ -337,10 +337,10 @@ const maxAutoIndexLogSize = 5 << 20 // 5 MiB
 // rotateLogIfNeeded moves an oversized log aside. Lstat, not Stat: the size
 // of whatever a committed symbolic link points at is no reason to touch it.
 func rotateLogIfNeeded(logPath string) {
-	if fi, err := os.Lstat(logPath); err == nil && fi.Mode().IsRegular() && fi.Size() > maxAutoIndexLogSize {
+	if fi, err := os.Lstat(logPath); err == nil && fi.Mode().IsRegular() && fi.Size() > maxAutoIndexLogSize { //nolint:gosec // G703: logPath is a log file under the project's .graphlume directory
 		backup := logPath + ".1"
-		_ = os.Remove(backup)
-		_ = os.Rename(logPath, backup)
+		_ = os.Remove(backup)          //nolint:gosec // G703: logPath is a log file under the project's .graphlume directory
+		_ = os.Rename(logPath, backup) //nolint:gosec // G703: logPath is a log file under the project's .graphlume directory
 	}
 }
 

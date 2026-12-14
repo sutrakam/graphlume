@@ -182,7 +182,7 @@ func (r *editRefresher) followerCheck(ctx stdctx.Context) devmcp.RefreshOutcome 
 	meta := filepath.Dir(r.lockPath)
 	hint := time.Now()
 	_ = safefile.WriteNoFollow(filepath.Join(meta, "reindex.pending"), []byte(hint.Format(time.RFC3339Nano)+"\n"), 0o600)
-	if fi, err := os.Stat(filepath.Join(meta, "reindex.pending")); err == nil {
+	if fi, err := os.Stat(filepath.Join(meta, "reindex.pending")); err == nil { //nolint:gosec // G703: built from the project's own .graphlume directory or index path
 		hint = fi.ModTime() // the file system's clock, which the leader compares
 	}
 	deadline := time.Now().Add(asyncEditWait)

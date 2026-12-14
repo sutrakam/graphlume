@@ -15,7 +15,7 @@ func TestKeyOfIsTheFirst16HexDigitsOfSHA256(t *testing.T) {
 			t.Errorf("KeyOf(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if KeyOf("/repo") != KeyOf("/repo") {
+	if first, again := KeyOf("/repo"), KeyOf("/repo"); first != again {
 		t.Error("KeyOf is not stable")
 	}
 	if KeyOf("/repo") == KeyOf("/repo/") {

@@ -281,7 +281,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 	}
 	pendingPath := filepath.Join(filepath.Dir(r.lockPath), "reindex.pending")
 	hasPending := false
-	if _, err := os.Stat(pendingPath); err == nil {
+	if _, err := os.Stat(pendingPath); err == nil { //nolint:gosec // G703: built from the project's own .graphlume directory or index path
 		hasPending = true
 	}
 	throttle := r.interval
@@ -308,7 +308,7 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 		return devmcp.RefreshOutcome{LastCheck: r.last, Err: err}
 	}
 	var pendingSeen time.Time
-	if fi, err := os.Stat(pendingPath); err == nil {
+	if fi, err := os.Stat(pendingPath); err == nil { //nolint:gosec // G703: built from the project's own .graphlume directory or index path
 		pendingSeen = fi.ModTime()
 	}
 	handedOver := false
@@ -416,8 +416,8 @@ func (r *editRefresher) checkNow(ctx stdctx.Context) devmcp.RefreshOutcome {
 // pending trigger removed if no newer one arrived while the check ran.
 func (r *editRefresher) settled(pendingPath string, seen, began time.Time) {
 	if !seen.IsZero() {
-		if fi, err := os.Stat(pendingPath); err == nil && !fi.ModTime().After(seen) {
-			_ = os.Remove(pendingPath)
+		if fi, err := os.Stat(pendingPath); err == nil && !fi.ModTime().After(seen) { //nolint:gosec // G703: built from the project's own .graphlume directory or index path
+			_ = os.Remove(pendingPath) //nolint:gosec // G703: built from the project's own .graphlume directory or index path
 		}
 	}
 	_ = writeRefreshStamp(filepath.Dir(r.lockPath), began)

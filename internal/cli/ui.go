@@ -783,11 +783,11 @@ func openInBrowser(url string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", url)
+		cmd = exec.Command("open", url) //nolint:gosec // G702: one argument, no shell; url is the loopback address this process serves
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url) //nolint:gosec // G702: one argument, no shell; url is the loopback address this process serves
 	default:
-		cmd = exec.Command("xdg-open", url)
+		cmd = exec.Command("xdg-open", url) //nolint:gosec // G702: one argument, no shell; url is the loopback address this process serves
 	}
 	_ = startBrowser(cmd)
 }

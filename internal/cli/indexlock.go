@@ -130,7 +130,7 @@ func (h *heldLock) Unlock() error {
 	if h == nil {
 		return nil
 	}
-	_ = os.Remove(h.pidPath)
+	_ = os.Remove(h.pidPath) //nolint:gosec // G703: built from the project's own .graphlume directory or index path
 	return h.FileLock.Unlock()
 }
 

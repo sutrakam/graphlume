@@ -159,7 +159,7 @@ func newEmbedJobGuard(path string, enabled func() (bool, error)) func(stdctx.Con
 }
 
 // removeEmbedJob removes the embedding job's progress file, if any.
-func removeEmbedJob(path string) { _ = os.Remove(path) }
+func removeEmbedJob(path string) { _ = os.Remove(path) } //nolint:gosec // G703: built from the project's own .graphlume directory or index path
 
 // backgroundEmbedding decides whether init leaves the embedding job to a
 // detached process: at a person's terminal, as the compiler enrichment.

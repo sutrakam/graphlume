@@ -118,9 +118,9 @@ func carryIntoCandidate(ctx stdctx.Context, dbPath, candidate string) (int, erro
 // index turned out wrong.
 func dropRecoveryCopies(dbPath string) {
 	for _, p := range []string{dbPath + ".bak", dbPath + preForceSuffix} {
-		_ = os.Remove(p)
-		_ = os.Remove(p + "-wal")
-		_ = os.Remove(p + "-shm")
+		_ = os.Remove(p)          //nolint:gosec // G703: built from the project's own .graphlume directory or index path
+		_ = os.Remove(p + "-wal") //nolint:gosec // G703: built from the project's own .graphlume directory or index path
+		_ = os.Remove(p + "-shm") //nolint:gosec // G703: built from the project's own .graphlume directory or index path
 	}
 }
 
