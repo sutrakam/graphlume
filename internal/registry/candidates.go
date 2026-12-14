@@ -267,6 +267,10 @@ func CandidateBefore(a, b SymbolIndexEntry) bool {
 	return a.ID < b.ID
 }
 
+// genericColumn reads whether a definition's signature declares type
+// parameters on its own name; every query scanCandidates reads selects it.
+const genericColumn = `COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0)`
+
 // scanCandidates appends each row (the column list fetch selects) to out by
 // name, interning as fetch does, and closes rows.
 func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolIndexEntry) error {
@@ -328,7 +332,7 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		               s.param_count AS param_count, f.language AS language,
 		               s.return_type AS return_type, s.flags AS flags,
 		               s.start_line AS line, s.start_col AS col,
-		               COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0) AS generic,
+		               ` + genericColumn + ` AS generic,
 		               ROW_NUMBER() OVER (PARTITION BY s.name
 		                                  ORDER BY f.path, s.start_line, s.start_col, s.id) AS rn
 		          FROM symbols s

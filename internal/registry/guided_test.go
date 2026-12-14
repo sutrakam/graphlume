@@ -87,3 +87,28 @@ func TestInFilesUsesTheFileNameIndex(t *testing.T) {
 		t.Errorf("plan does not use idx_symbols_file_name:\n%s", strings.Join(plan, "\n"))
 	}
 }
+
+// TestGuidedCandidatesReadTheGenericColumn: both guided lookups return rows of
+// the same shape as fetch, including whether the definition is generic.
+func TestGuidedCandidatesReadTheGenericColumn(t *testing.T) {
+	ctx := context.Background()
+	r, run := seedDefinitions(t, "Box", 2)
+	if _, err := r.db.ExecContext(ctx, `UPDATE symbols SET signature = 'class Box<T>' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	c := NewCandidateCache(r, run, 0, 10)
+	inFiles, err := c.InFiles(ctx, []string{"Box"}, []int64{1, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	under, err := c.InPathPrefix(ctx, []string{"Box"}, "pkg1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := inFiles["Box"]; len(got) != 2 || !got[0].Generic || got[1].Generic {
+		t.Errorf("InFiles = %+v, want the first generic and the second not", got)
+	}
+	if got := under["Box"]; len(got) != 1 || !got[0].Generic {
+		t.Errorf("InPathPrefix(pkg1) = %+v, want the one generic definition", got)
+	}
+}

@@ -112,7 +112,7 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 		args = append(args, id)
 	}
 	q := `SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags,
-	             s.start_line, s.start_col
+	             s.start_line, s.start_col, ` + genericColumn + `
 	        FROM symbols s INDEXED BY idx_symbols_file_name
 	        JOIN files f ON f.id = s.file_id
 	       WHERE s.index_run_id = ?
@@ -127,7 +127,7 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 		var e SymbolIndexEntry
 		var exported, paramCount, flags int
 		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col); err != nil {
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col, &e.Generic); err != nil {
 			return err
 		}
 		e.Exported = exported == 1
@@ -159,7 +159,7 @@ func (c *CandidateCache) InPathPrefix(ctx context.Context, names []string, prefi
 		}
 		rows, err := c.reg.db.QueryContext(ctx, `
 			SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count,
-			       f.language, s.return_type, s.flags, s.start_line, s.start_col
+			       f.language, s.return_type, s.flags, s.start_line, s.start_col, `+genericColumn+`
 			  FROM files f JOIN symbols s ON s.file_id = f.id
 			 WHERE f.index_run_id = ? AND f.path >= ? AND f.path < ?
 			   AND s.name IN (`+placeholders(len(chunk))+`)
