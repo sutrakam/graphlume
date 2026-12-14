@@ -162,6 +162,7 @@ nav:
   - Reference:
       - CLI reference: CLI.md
       - MCP tools: reference/mcp-tools.md
+      - Supported languages: reference/languages.md
       - Query language: reference/query-language.md
       - Naming conventions: reference/naming-conventions.md
       - Confidence: confidence.md
