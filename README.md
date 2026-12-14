@@ -415,7 +415,7 @@ More questions: [docs/FAQ.md](docs/FAQ.md).
 
 Questions go to [Discussions](https://github.com/sutrakam/graphlume/discussions), and bug reports and feature requests to [GitHub Issues](https://github.com/sutrakam/graphlume/issues). Read the [contributing guide](.github/CONTRIBUTING.md) and the [code of conduct](.github/CODE_OF_CONDUCT.md) before opening a pull request. GraphLume follows [Semantic Versioning](https://semver.org), with changes recorded in the [changelog](CHANGELOG.md).
 
-Licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE); third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md). The project's authors are listed in [AUTHORS](AUTHORS); the GraphLume name and marks are covered in [TRADEMARKS.md](TRADEMARKS.md).
+Licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE); third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md). GraphLume is maintained by Satyendra Singh for Sutrakam, and the project's authors are listed in [AUTHORS](AUTHORS); the GraphLume name and marks are covered in [TRADEMARKS.md](TRADEMARKS.md).
 
 ---
 
