@@ -16,7 +16,7 @@ func runInitIn(t *testing.T, dir string, args ...string) string {
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
-	cmd.SetArgs(args)
+	cmd.SetArgs(append([]string{}, args...)) // never nil: cobra reads os.Args for nil
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("init %v: %v\nstderr: %s", args, err, errOut.String())
 	}

@@ -82,7 +82,7 @@ func newGCFixture(t *testing.T) gcFixture {
 
 func runStorageCmd(t *testing.T, cmd *cobra.Command, args ...string) string {
 	t.Helper()
-	cmd.SetArgs(args)
+	cmd.SetArgs(append([]string{}, args...)) // never nil: cobra reads os.Args for nil
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)

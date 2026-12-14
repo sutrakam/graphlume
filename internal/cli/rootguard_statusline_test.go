@@ -20,7 +20,7 @@ func runStatuslineAsRoot(t *testing.T, home string, args ...string) (string, err
 	root.SetIn(strings.NewReader("{}"))
 	root.SetOut(&out)
 	root.SetErr(&out)
-	root.SetArgs(args)
+	root.SetArgs(append([]string{}, args...)) // never nil: cobra reads os.Args for nil
 	err := root.ExecuteContext(context.Background())
 	return out.String(), err
 }

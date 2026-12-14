@@ -16,7 +16,7 @@ func runRoot(t *testing.T, args ...string) (string, error) {
 	var buf bytes.Buffer
 	root.SetOut(&buf)
 	root.SetErr(&buf)
-	root.SetArgs(args)
+	root.SetArgs(append([]string{}, args...)) // never nil: cobra reads os.Args for nil
 	err := root.Execute()
 	return buf.String(), err
 }

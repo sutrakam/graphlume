@@ -23,7 +23,7 @@ func TestTraceAndProfileWriteFailureExitsNonZero(t *testing.T) {
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
-		cmd.SetArgs(args)
+		cmd.SetArgs(append([]string{}, args...)) // never nil: cobra reads os.Args for nil
 		if code := executeRoot(context.Background(), cmd, &out, &out); code == 0 {
 			t.Errorf("%s: a failed write exited 0\n%s", name, out.String())
 		}

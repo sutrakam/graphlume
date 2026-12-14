@@ -33,7 +33,7 @@ func execWho(t *testing.T, root string, jsonOut bool, args ...string) (string, e
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs(args)
+	cmd.SetArgs(append([]string{}, args...)) // never nil: cobra reads os.Args for nil
 	err := cmd.ExecuteContext(context.Background())
 	return out.String(), err
 }
