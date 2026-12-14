@@ -25,7 +25,7 @@
 #   - the size of .graphlume/index.db afterwards
 #
 # It prints a table and writes <out>/bench-<YYYY-MM-DD>.json (default <out>:
-# bench/results). The JSON names each repository by its directory name only
+# multirepo-results). The JSON names each repository by its directory name only
 # (a repeated name gets -2, -3, ...).
 #
 # --bin defaults to `graphlume` on PATH. It must be built for this machine's
@@ -43,7 +43,7 @@ usage() {
 
 bin=graphlume
 edits=20
-out=bench/results
+out=multirepo-results
 list=
 while [ "$#" -gt 0 ]; do
   case "$1" in

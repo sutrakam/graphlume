@@ -7,7 +7,7 @@ Run after `mkdocs build --strict`. It fails, listing every problem, when:
 - a JSON-LD block is not valid JSON or lacks a required key;
 - any page carries aggregateRating;
 - the home page's title or description differs from
-  docs/growth/messaging.md or goes over its limit;
+  docs/brand/strings.md or goes over its limit;
 - a page description is longer than 160 characters;
 - the FAQ has no FAQPage;
 - robots.txt, llms.txt, llms-full.txt or the 1200x630 social card is
@@ -99,7 +99,7 @@ def check(site_dir, require_site_url=False):
     if not os.path.isfile(home_path):
         return ["%s: no index.html; build the site first" % site_dir], 0
     seo = {k: hooks.plain(v) for k, v in hooks.messaging_strings(
-        read(os.path.join(hooks.REPO_ROOT, "docs", "growth", "messaging.md")) or "").items()}
+        read(os.path.join(hooks.REPO_ROOT, "docs", "brand", "strings.md")) or "").items()}
     problems = []
     home = parse(home_path)
     site_url = home.links.get("canonical", "")
@@ -132,9 +132,9 @@ def check(site_dir, require_site_url=False):
                             problems.append("%s: %s JSON-LD has no %s" % (rel, t, key))
 
     if home.title != seo.get("site-title") or len(home.title or "") > hooks.TITLE_LIMIT:
-        problems.append("index.html: home page title %r is not messaging.md's site-title" % home.title)
+        problems.append("index.html: home page title %r is not strings.md's site-title" % home.title)
     if home.meta.get("description") != seo.get("site-description"):
-        problems.append("index.html: meta description is not messaging.md's site-description")
+        problems.append("index.html: meta description is not strings.md's site-description")
     home_kinds = found.get("index.html", {})
     for t in ("SoftwareApplication", "Organization", "WebSite"):
         if t not in home_kinds:
@@ -142,7 +142,7 @@ def check(site_dir, require_site_url=False):
     app = home_kinds.get("SoftwareApplication")
     if app:
         if app.get("description") != seo.get("short"):
-            problems.append("index.html: SoftwareApplication description is not messaging.md's short string")
+            problems.append("index.html: SoftwareApplication description is not strings.md's short string")
         if (app.get("offers") or {}).get("price") != "0":
             problems.append("index.html: SoftwareApplication offers.price is not \"0\"")
         if app.get("codeRepository") != hooks.REPO_URL:

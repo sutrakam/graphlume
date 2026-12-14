@@ -110,14 +110,14 @@ func TestCompactSchemaFigureInDocs(t *testing.T) {
 var profileCountDocs = []string{
 	"../../README.md", "../../BENCHMARKS.md", "../../docs/USER_GUIDE.md",
 	"../../docs/guides/protocols.md", "../../llms-install.md", "../../llms.txt",
-	"../../docs/CLI.md", "../../docs/reference/cli.md", "../../docs/growth/messaging.md", // publish: private path
+	"../../docs/CLI.md", "../../docs/reference/cli.md", "../../docs/brand/strings.md", // publish: private path
 	"../../llms-full.txt", // publish: private path
 }
 
 // profileCountRes find a profile's tool count the ways the documents state
 // it: a table row "| `full` | 55 |" (minimal's carries "(default ...)"),
 // llms-install.md's "(`--profile full` (55 tools)", the CLI reference's
-// "`full` (55 tools", messaging.md's "55 (`full`" and "8 tools by default
+// "`full` (55 tools", strings.md's "55 (`full`" and "8 tools by default
 // (`minimal`)", and a bare "full (55)". Each pattern names its profile and
 // count groups, since the prose forms put the number first.
 var profileCountRes = []*regexp.Regexp{

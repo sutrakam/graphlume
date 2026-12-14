@@ -14,7 +14,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/doccheck"
 )
 
-// The public text (README, llms.txt, docs/growth/messaging.md and the package
+// The public text (README, llms.txt, docs/brand/strings.md and the package
 // manifests) states facts the code decides: how many languages sit in each
 // tier, how many agents `install` configures, the version, and the product's
 // descriptions. These tests derive each fact from the code or a command and
@@ -23,7 +23,7 @@ import (
 // llms.txt said 49 tools after the full profile reached 55.
 
 // publicFactDocs are the pages that restate the counts.
-var publicFactDocs = []string{"README.md", "llms.txt", "docs/growth/messaging.md"}
+var publicFactDocs = []string{"README.md", "llms.txt", "docs/brand/strings.md"}
 
 // optionalRepoFile reads a file the public export may leave out
 // (the publish exclude list); ok is false when it is absent.
@@ -43,32 +43,32 @@ func optionalRepoFile(t *testing.T, rel string) (string, bool) {
 // matches.
 func flatText(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// messagingStrings parses the Strings table of docs/growth/messaging.md:
+// messagingStrings parses the Strings table of docs/brand/strings.md:
 // rows "| `key` | where it goes | text |".
 func messagingStrings(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	row := regexp.MustCompile("^\\| `([a-z0-9-]+)` \\| [^|]* \\| (.+) \\|$")
-	for _, l := range strings.Split(repoFile(t, "docs/growth/messaging.md"), "\n") {
+	for _, l := range strings.Split(repoFile(t, "docs/brand/strings.md"), "\n") {
 		if m := row.FindStringSubmatch(l); m != nil {
 			out[m[1]] = m[2]
 		}
 	}
 	for _, k := range []string{"name", "tagline", "category", "one-line", "short", "long", "action", "claude-plugin", "vscode", "jetbrains", "citation", "site-title", "site-description"} {
 		if out[k] == "" {
-			t.Fatalf("docs/growth/messaging.md has no %q string", k)
+			t.Fatalf("docs/brand/strings.md has no %q string", k)
 		}
 	}
 	return out
 }
 
-// messagingKeywords is the comma-separated list in messaging.md's Keywords
+// messagingKeywords is the comma-separated list in strings.md's Keywords
 // section.
 func messagingKeywords(t *testing.T) []string {
 	t.Helper()
-	m := regexp.MustCompile("(?s)### Keywords.*?```text\n(.+?)\n```").FindStringSubmatch(repoFile(t, "docs/growth/messaging.md"))
+	m := regexp.MustCompile("(?s)### Keywords.*?```text\n(.+?)\n```").FindStringSubmatch(repoFile(t, "docs/brand/strings.md"))
 	if m == nil {
-		t.Fatal("docs/growth/messaging.md has no keyword list")
+		t.Fatal("docs/brand/strings.md has no keyword list")
 	}
 	var kw []string
 	for _, k := range strings.Split(m[1], ",") {
@@ -100,7 +100,7 @@ func TestPublicFactsLanguageTiers(t *testing.T) {
 	tiers := map[string]int{"typed": len(rep.Typed), "resolved": len(rep.Resolved), "parsed": len(rep.Parsed), "text only": len(rep.TextOnly)}
 	sentence := fmt.Sprintf("%d languages in four tiers: %d typed, %d resolved, %d parsed and %d text only",
 		rep.Total, tiers["typed"], tiers["resolved"], tiers["parsed"], tiers["text only"])
-	for _, rel := range []string{"llms.txt", "docs/growth/messaging.md"} {
+	for _, rel := range []string{"llms.txt", "docs/brand/strings.md"} {
 		if !strings.Contains(flatText(repoFile(t, rel)), sentence) {
 			t.Errorf("%s does not say %q, which `graphlume languages` prints", rel, sentence)
 		}
@@ -290,21 +290,21 @@ func TestPublicFactsDescriptions(t *testing.T) {
 	msg := messagingStrings(t)
 	kw := messagingKeywords(t)
 	if len(kw) != 20 {
-		t.Errorf("messaging.md lists %d keywords; GitHub takes 20 topics", len(kw))
+		t.Errorf("strings.md lists %d keywords; GitHub takes 20 topics", len(kw))
 	}
 	for _, k := range kw {
 		if k == "code-search" {
-			t.Error("messaging.md lists code-search; the first design non-goal is that GraphLume is not a code-search engine")
+			t.Error("strings.md lists code-search; the first design non-goal is that GraphLume is not a code-search engine")
 		}
 	}
 	limits := map[string]int{"one-line": 100, "category": 80, "action": 125, "long": 350, "site-title": 60, "site-description": 160}
 	for k, n := range limits {
 		if len(msg[k]) > n {
-			t.Errorf("messaging.md %s is %d characters; its limit is %d", k, len(msg[k]), n)
+			t.Errorf("strings.md %s is %d characters; its limit is %d", k, len(msg[k]), n)
 		}
 	}
 	if strings.HasSuffix(msg["category"], ".") {
-		t.Error("messaging.md category ends with a full stop; Homebrew refuses one")
+		t.Error("strings.md category ends with a full stop; Homebrew refuses one")
 	}
 	jsonField := func(rel, field string) string {
 		var m map[string]any
@@ -361,24 +361,24 @@ func TestPublicFactsDescriptions(t *testing.T) {
 	}
 	for _, c := range checks {
 		if c.got != msg[c.key] {
-			t.Errorf("%s is %q; it must copy messaging.md's %s string %q", c.where, c.got, c.key, msg[c.key])
+			t.Errorf("%s is %q; it must copy strings.md's %s string %q", c.where, c.got, c.key, msg[c.key])
 		}
 	}
 	mcpb := jsonField("packaging/mcpb/manifest.json", "long_description")
 	if !strings.HasPrefix(mcpb, msg["long"]+"\n\n") {
-		t.Errorf("the .mcpb long_description does not open with messaging.md's long string")
+		t.Errorf("the .mcpb long_description does not open with strings.md's long string")
 	}
 	if !strings.Contains(repoFile(t, "llms.txt"), "> "+msg["long"]) {
-		t.Error("llms.txt's summary line is not messaging.md's long string")
+		t.Error("llms.txt's summary line is not strings.md's long string")
 	}
 	readme := repoFile(t, "README.md")
 	for _, k := range []string{"tagline"} {
 		if !strings.Contains(readme, msg[k]) {
-			t.Errorf("README.md lacks messaging.md's %s %q", k, msg[k])
+			t.Errorf("README.md lacks strings.md's %s %q", k, msg[k])
 		}
 	}
 	if !strings.Contains(flatText(readme), msg["category"]) {
-		t.Errorf("README.md lacks messaging.md's category %q", msg["category"])
+		t.Errorf("README.md lacks strings.md's category %q", msg["category"])
 	}
 	for _, rel := range []string{"packaging/npm/graphlume/package.json", "packaging/mcpb/manifest.json", "editors/vscode/package.json"} {
 		var m struct {
@@ -386,7 +386,7 @@ func TestPublicFactsDescriptions(t *testing.T) {
 		}
 		_ = json.Unmarshal([]byte(repoFile(t, rel)), &m)
 		if strings.Join(m.Keywords, ",") != strings.Join(kw, ",") {
-			t.Errorf("%s keywords %v; messaging.md lists %v", rel, m.Keywords, kw)
+			t.Errorf("%s keywords %v; strings.md lists %v", rel, m.Keywords, kw)
 		}
 	}
 	if strings.Contains(repoFile(t, "editors/jetbrains/src/main/resources/META-INF/plugin.xml"), "<vendor>Satyendra Singh</vendor>") {

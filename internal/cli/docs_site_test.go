@@ -116,7 +116,7 @@ func TestPublicFactsDocsSiteNav(t *testing.T) {
 	}
 }
 
-// TestPublicFactsDocsSiteHome: the landing page copies messaging.md's
+// TestPublicFactsDocsSiteHome: the landing page copies strings.md's
 // definition, tagline and second proof point verbatim.
 func TestPublicFactsDocsSiteHome(t *testing.T) {
 	parallelTest(t)
@@ -124,12 +124,12 @@ func TestPublicFactsDocsSiteHome(t *testing.T) {
 	home := flatText(repoFile(t, "docs/index.md"))
 	for _, k := range []string{"definition", "tagline", "short"} {
 		if !strings.Contains(home, flatText(msg[k])) {
-			t.Errorf("docs/index.md lacks messaging.md's %s %q", k, msg[k])
+			t.Errorf("docs/index.md lacks strings.md's %s %q", k, msg[k])
 		}
 	}
-	m := regexp.MustCompile(`(?m)^\| 2 \| (.+?) \| `).FindStringSubmatch(repoFile(t, "docs/growth/messaging.md"))
+	m := regexp.MustCompile(`(?m)^\| 2 \| (.+?) \| `).FindStringSubmatch(repoFile(t, "docs/brand/strings.md"))
 	if m == nil {
-		t.Fatal("messaging.md has no proof point 2")
+		t.Fatal("strings.md has no proof point 2")
 	}
 	if !strings.Contains(home, m[1]) {
 		t.Errorf("docs/index.md lacks proof point 2 %q", m[1])

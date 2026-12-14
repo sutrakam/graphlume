@@ -73,7 +73,7 @@ func TestLanguagesRefusesAnUnknownFormat(t *testing.T) {
 // TestTierCountsAreGeneratedNotTyped: docs/ROADMAP.md said 12/35/68/91 and
 // docs/USER_GUIDE.md pasted the same sample long after the binary moved to
 // 13/37/66/90. These pages point at docs/reference/languages.md instead;
-// README.md, llms.txt and messaging.md keep counts that
+// README.md, llms.txt and strings.md keep counts that
 // TestPublicFactsLanguageTiers checks.
 func TestTierCountsAreGeneratedNotTyped(t *testing.T) {
 	parallelTest(t)

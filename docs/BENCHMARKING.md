@@ -324,7 +324,7 @@ list of local repositories:
 
 ```bash
 go build -o /tmp/gl ./cmd/graphlume
-scripts/bench/multirepo.sh --bin /tmp/gl repos.txt    # [--edits 20] [--out bench/results]
+scripts/bench/multirepo.sh --bin /tmp/gl repos.txt    # [--edits 20] [--out multirepo-results]
 ```
 
 The binary must be built for the machine's own CPU. `go build` targets the Go
@@ -360,11 +360,10 @@ A comment-only edit changes no definition, so work that skips unchanged
 definitions makes it cheaper than a `definition` edit; compare runs of the same
 `edit_kind`.
 
-It prints a table and writes `bench/results/bench-<date>.json`, which names each
+It prints a table and writes `multirepo-results/bench-<date>.json`, which names each
 repository by its directory name only (a repeated name gets `-2`, `-3`, ...)
-and keeps every update's time. A storage
-change commits the run before and after it; the first baseline is in
-`bench/results/`.
+and keeps every update's time. Compare a run before and after a storage
+change.
 
 ### Cost of `index --pdg`
 
@@ -969,7 +968,7 @@ or states its `n` (the docs test enforces it). Three kinds of figure are
 allowed, each with its own label:
 
 1. **Paired agent result**: the mean paired difference in total tokens
-   between an arm and control, from `benchmarks/agent/analyze.py`, with its
+   between an arm and control, from a paired agent evaluation, with its
    95% interval from a bootstrap over tasks and `n` = tasks. Only this kind
    may be called "saves tokens in agent sessions".
 2. **Net read savings**: `graphlume gain`'s figure net of the reads that
@@ -1101,7 +1100,7 @@ worse than no diff at all.
 ### Pitfall 5: a filter that removes candidates is not automatically safe
 
 Recorded here because it will recur, and because it was learned by measurement
-rather than review. Two resolver changes adopted from a competitor both looked
+rather than review. Two resolver changes both looked
 plainly safe and neither survived measurement:
 
 - "A bare call cannot name a method in Go or Rust" — true of the languages,

@@ -98,6 +98,8 @@ dangling=$(cd "$out" && grep -rnI -e 'docs/verification/' -e 'docs/design/' -e '
   -e "'internal', 'studio'" -e 'docs/superpowers' -e 'docs/rfc-review' -e 'architecture-and-implementation.md' \
   -e 'scaling-challenges-for-architect-review' -e 'scripts/publish' -e 'scripts/pre-push.sh' -e 'scripts/importpr' \
   -e '](llms-full.txt' -e '](\.\./llms-full.txt' -e 'blob/main/llms-full.txt' -e 'sutrakam/graphlume/main/llms-full.txt' -e 'docs/reference/cli.md' \
+  -e 'docs/alternatives.md' -e 'growth/messaging' -e 'benchmarks/agent' -e 'run_agent_eval' -e 'evals/agentic' \
+  -e 'rc6-measure' -e 'rc6verdict' -e 'gopls-callers-compare' \
   --include='*.md' --include='*.go' --include='*.yml' --include='*.yaml' --include='*.txt' --include='*.sh' --include='*.py' \
   --include='*.ts' --include='*.js' . 2>/dev/null | grep -v 'publish: private path' || true)
 if [ -n "$dangling" ]; then

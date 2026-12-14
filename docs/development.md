@@ -460,8 +460,8 @@ Measurement switches (all off by default, all read once per process):
 | `GRAPHLUME_ENRICH_LOCK_RETRIES=<n>` | how many times enrichment waits for the index lock |
 
 `graphlume doctor --baseline` writes a baseline from these and `--trace-file`;
-`--compare-to` fails a CI job on a regression. `scripts/bench/baseline.sh` and
-`scripts/bench/rc6-measure.sh` drive them on a throwaway clone.
+`--compare-to` fails a CI job on a regression. `scripts/bench/baseline.sh` drives them
+on a throwaway clone.
 
 ### Prove your check can fail
 

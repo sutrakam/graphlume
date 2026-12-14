@@ -25,7 +25,7 @@ def files_in(*paths):
 
 class MessagingStrings(unittest.TestCase):
     def test_the_site_strings_exist_and_fit(self):
-        with open(os.path.join(hooks.REPO_ROOT, "docs", "growth", "messaging.md"), encoding="utf-8") as f:
+        with open(os.path.join(hooks.REPO_ROOT, "docs", "brand", "strings.md"), encoding="utf-8") as f:
             strings = hooks.messaging_strings(f.read())
         seo = {k: hooks.plain(strings.get(k, "")) for k in hooks.SEO_KEYS}
         self.assertEqual(hooks.check_seo(seo), [])

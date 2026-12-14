@@ -336,7 +336,7 @@ Grep finds text. A language server answers in one editor and one repository. Nam
 | Runs with no network requests | ✓ | ✓ | Varies | Varies | ✓ | ✗ | ✓ |
 | **Where it wins** | A one-off string search; nothing to index | Zero setup in one editor | Finding code by meaning when no name says so | Fast to build across many languages | No setup; fine for one small file | A shared index with no local install | A change's reach, graded and with evidence |
 
-Each class in more detail: [docs/alternatives.md](docs/alternatives.md). Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VECTOR_RAG.md).
+Why a graph instead of embeddings: [docs/WHY_NOT_VECTOR_RAG.md](docs/WHY_NOT_VECTOR_RAG.md).
 
 ## Security, privacy and verified releases
 

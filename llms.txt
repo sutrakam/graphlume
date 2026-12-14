@@ -33,7 +33,6 @@ Key facts:
 - [FAQ](https://github.com/sutrakam/graphlume/blob/main/docs/FAQ.md): the questions an evaluator asks
 - [Glossary](https://github.com/sutrakam/graphlume/blob/main/docs/glossary.md): SCIP, call graph, blast radius, confidence-graded edge
 - [Comparing tools](https://github.com/sutrakam/graphlume/blob/main/docs/how-to/compare-tools.md): a fair, repeatable comparison against compiler-adjudicated ground truth
-- [Alternatives by class of tool](https://github.com/sutrakam/graphlume/blob/main/docs/alternatives.md): where grep, language servers, vector search and name-matching code graphs win, and where GraphLume differs
 - [Troubleshooting](https://github.com/sutrakam/graphlume/blob/main/docs/troubleshooting.md): error messages, keyed to their exact text, with the fix
 
 ## Trust

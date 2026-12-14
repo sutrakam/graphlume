@@ -138,9 +138,8 @@ const (
 // agent's configuration. One constant, so the commands cannot drift apart
 // again; TestDefaultProfileAgreement (internal/cli) fails if one does.
 //
-// minimal, pending maintainer decision D-W8-1 (whether to move to compact).
-// Which of minimal or compact serves agents better is for the paired agent
-// eval (benchmarks/agent) to decide, not schema size.
+// minimal. Which of minimal or compact serves agents better is for a paired
+// agent evaluation to decide, not schema size.
 const DefaultProfile = MCPMinimal
 
 func (p MCPProfile) Valid() bool {

@@ -94,6 +94,8 @@ exclude_docs: |
   /README.md
   /growth/
   /brand/README.md
+  /brand/strings.md
+  /alternatives.md
   /brand/colors.json
   /development.md
   /development/
@@ -156,7 +158,6 @@ nav:
           - Jenkins: guides/ci/jenkins.md
       - Moving snapshots: how-to/moving-snapshots.md
       - Comparing tools: how-to/compare-tools.md
-      - Alternatives by class of tool: alternatives.md
       - FAQ: FAQ.md
       - Troubleshooting: troubleshooting.md
   - Reference:

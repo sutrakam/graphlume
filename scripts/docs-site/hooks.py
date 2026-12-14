@@ -1,7 +1,7 @@
 """MkDocs hooks for the GraphLume docs site (mkdocs.yml `hooks:`).
 
 on_config        reads the site title and description from
-                 docs/growth/messaging.md, the one source for public strings.
+                 docs/brand/strings.md, the one source for public strings.
 on_page_markdown rewrites relative links that leave the site (README.md,
                  BENCHMARKS.md, source files, pages the site excludes) to the
                  file on GitHub, so the same Markdown works in both places.
@@ -43,7 +43,7 @@ _seo = {}
 
 
 def messaging_strings(text):
-    """The Strings table of messaging.md: rows "| `key` | where | text |"."""
+    """The Strings table of strings.md: rows "| `key` | where | text |"."""
     out = {}
     for line in text.splitlines():
         m = _ROW.match(line)
@@ -58,7 +58,7 @@ def plain(text):
 
 
 def check_seo(seo):
-    problems = ["docs/growth/messaging.md has no %r string" % k for k in SEO_KEYS if not seo.get(k)]
+    problems = ["docs/brand/strings.md has no %r string" % k for k in SEO_KEYS if not seo.get(k)]
     if len(seo.get("site-title", "")) > TITLE_LIMIT:
         problems.append("site-title is longer than %d characters" % TITLE_LIMIT)
     if len(seo.get("site-description", "")) > DESCRIPTION_LIMIT:
@@ -186,7 +186,7 @@ def github_slug(text, sep="-"):
 def on_config(config):
     from mkdocs.exceptions import PluginError
     config["mdx_configs"].setdefault("toc", {})["slugify"] = github_slug
-    with open(os.path.join(REPO_ROOT, "docs", "growth", "messaging.md"), encoding="utf-8") as f:
+    with open(os.path.join(REPO_ROOT, "docs", "brand", "strings.md"), encoding="utf-8") as f:
         strings = messaging_strings(f.read())
     seo = {k: plain(strings.get(k, "")) for k in SEO_KEYS}
     problems = check_seo(seo)

@@ -538,8 +538,8 @@ claim": a reader checking a plausible target accepts more than a compiler
 binding one does, and the two disagree by an order of magnitude (66% by hand,
 0–2.8% by compiler).
 
-**Agent results** follow `benchmarks/agent/PREREG.md`, fixed before the first
-run: paired by task, a bootstrap over tasks, every task reported.
+**Agent results**, when published, are paired by task, with a bootstrap over
+tasks, and every task reported, under rules fixed before the first run.
 
 ### Reproducing the compiler adjudication
 
@@ -1285,7 +1285,7 @@ A synthetic Java corpus was deliberately not used — uniform generated code
 makes resolution easy and would report an inflated precision, which is worse
 than no number.
 
-Two GraphLume defects fell out of the earlier attempts, both fixed before this
+Two GraphLume defects were found in earlier attempts and fixed before this
 measurement:
 
 - `indexers list` printed **`ready`** for a step the planner had blocked,
@@ -1468,7 +1468,7 @@ now pins both halves, so closing that gap is deliberate and widening it fails.
 
 ### Two changes that measured badly and were reverted
 
-Both were adopted from a competitor's resolver, both looked plainly safe, and
+Both looked plainly safe, and
 neither survived measurement. They are recorded because the reasoning that produced
 them will recur.
 

@@ -122,8 +122,8 @@ func frontdoorNeeds(action, msg, hint string) (*sdk.CallToolResult, *Response, e
 // frontDoorMeta is the front door's _meta. Empty unless
 // GRAPHLUME_MCP_ALWAYS_LOAD=1: then Claude Code (v2.1.285 or later) loads
 // the tool's schema at session start instead of deferring it behind tool
-// search. It exists for the profile arm of the agent eval
-// (benchmarks/agent); the default is chosen from that eval's result.
+// search. It exists to compare profiles in a paired agent evaluation; the
+// default is chosen from that result.
 func frontDoorMeta() sdk.Meta {
 	if os.Getenv("GRAPHLUME_MCP_ALWAYS_LOAD") != "1" {
 		return nil

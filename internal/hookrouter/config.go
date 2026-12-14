@@ -39,8 +39,7 @@ const (
 	RewriteOff = "off"
 	// RewriteTargeted: when the session's last GraphLume answer named a
 	// definition in the file, the Read is narrowed to it instead. Experimental:
-	// promoted to default only on the agent eval's decision rule
-	// (benchmarks/agent/PREREG.md).
+	// promoted to default only on a paired agent evaluation's result.
 	RewriteTargeted = "targeted"
 )
 

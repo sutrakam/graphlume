@@ -242,8 +242,6 @@ These come from the same records as the wins above.
 
 ## Reproduce them
 
-The method for measuring whether an agent finishes real code tasks with GraphLume, with its pre-registration and what is not yet built: [benchmarks/agent/METHOD.md](benchmarks/agent/METHOD.md).
-
 ```bash
 # Accuracy against a compiler index you imported, per tier and language
 graphlume accuracy
