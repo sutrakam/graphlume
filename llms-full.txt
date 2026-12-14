@@ -10363,16 +10363,17 @@ unflattering, it is here in full — a tool whose limits you have to discover by
 being burned by them is one you stop using.
 
 Numbers cited are from [accuracy.md](accuracy.md) and
-[performance.md](performance.md); where this page reproduces one itself, it says
-so and names the corpus.
+[performance.md](performance.md); where this page reproduces one itself, the
+page says so and names the corpus. Last updated: 13 December 2026.
 
 ---
 
 ## Is GraphLume a code knowledge graph?
 
 Yes. GraphLume is a local code knowledge graph and MCP server for AI coding
-agents: it stores definitions, calls, routes, database tables and events in one
-graph under `.graphlume/`, and puts a confidence level on every edge. See
+agents. GraphLume indexes a repository into one code graph of definitions,
+calls, routes, database tables and events, keeps that codebase index under
+`.graphlume/`, and puts a confidence level on every edge. See
 [What does `exact` mean?](#what-does-exact-mean).
 
 ## When is GraphLume not worth using?
@@ -10400,6 +10401,44 @@ Codex CLI, Cursor, VS Code with Copilot, Windsurf, Antigravity, Gemini CLI,
 Zed and more) and prints the steps for 16 that are set up by hand. Agents
 without MCP can call the CLI with `--json` or the REST API. Details:
 [coding agents](guides/coding-agents.md).
+
+## How do I add GraphLume to Claude Code?
+
+Run `graphlume install --client claude-code` in the project, then restart
+Claude Code. To also register GraphLume's PreToolUse hook in the project's
+`.claude/settings.json`, run `graphlume init --claude`. Add `--dry-run` to the
+install command first to see the files it would write, and check the result
+with `graphlume agent --check`.
+
+## How do I add GraphLume to Cursor?
+
+Run `graphlume install --client cursor`, then restart Cursor. Add `--local` to
+register GraphLume for this project only. `graphlume install --links` prints a
+one-click install link for Cursor instead.
+
+## How do I add GraphLume to Codex CLI?
+
+Run `graphlume install --client codex-cli`, then start a new Codex CLI session.
+GraphLume adds its MCP server to Codex CLI's `config.toml` and keeps the
+servers already there.
+
+## How do I add GraphLume to VS Code with Copilot?
+
+Run `graphlume install --client vs-code-copilot`, then reload VS Code. Add
+`--local` to write the project's `.vscode/mcp.json` instead of your user
+settings. `graphlume install --links` prints a one-click install link.
+
+## How do I add GraphLume to Windsurf?
+
+Run `graphlume install --client windsurf`, then restart Windsurf. The same name
+also matches Windsurf Next when it is installed; add `--dry-run` to see which
+files would change.
+
+## How do I add GraphLume to Gemini CLI?
+
+Run `graphlume install --client gemini-cli`, then start a new Gemini CLI
+session. `graphlume install --list` shows every other agent name `--client`
+accepts and the manual steps for agents that are set up by hand.
 
 ## What happens if GraphLume never gets a SCIP index?
 
