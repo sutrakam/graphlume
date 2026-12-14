@@ -72,6 +72,10 @@ while IFS=$'\t' read -r name url sha lang oracle; do
   done
   (cd "$work/h/$name" && "$bin" init -q >/dev/null && "$bin" index --accuracy fast >/dev/null &&
     "$bin" resolve --accuracy fast --no-scip >/dev/null)
+  # The image has the .NET 10 SDK; a repository's global.json may pin a newer one.
+  if [ "$lang" = csharp ] && [ -f "$work/c/$name/global.json" ]; then
+    rm -f "$work/c/$name/global.json"
+  fi
   # A Gradle build that asks for a JDK 21 toolchain finds the one in the bench
   # image through a project-level property, in this disposable clone only.
   if [ -d /opt/jdk21 ] && [ -f "$work/c/$name/gradlew" ]; then

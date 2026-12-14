@@ -7,16 +7,16 @@
 #     scripts/bench/calibrate/run.sh /usr/local/bin/graphlume /out/calib
 #
 # Java and Kotlin: JDK 17 and Maven (Gradle comes from each repository's wrapper).
-# scip-dotnet runs on the .NET 10 runtime, so that is installed beside the 11 SDK.
-# Rust: rustup (minimal) with rust-analyzer and rust-src. C#: the .NET 11 SDK the
-# pinned C# repositories' global.json files ask for. Ruby: ruby and bundler.
+# C#: the .NET 10 SDK. scip-dotnet's MSBuild locator finds no instance beside an 11 SDK, so
+# run.sh drops the clone's global.json (it pins 11) for C# repositories.
+# Rust: rustup (minimal) with rust-analyzer and rust-src. Ruby: ruby and bundler.
 # The indexers themselves (scip-java, scip-dotnet, scip-ruby) are provisioned
 # by graphlume (accuracy.indexers.provision: auto in run.sh).
 # Repository builds run only inside this disposable container.
 FROM graphlume-bench
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openjdk-17-jdk-headless maven ruby-full curl \
+ && apt-get install -y --no-install-recommends openjdk-17-jdk-headless ruby-full curl \
       libicu72 \
  && rm -rf /var/lib/apt/lists/* \
  && gem install --no-document bundler \
@@ -29,6 +29,13 @@ RUN curl -fsSL -o /tmp/jdk21.tgz https://github.com/adoptium/temurin21-binaries/
  && (cd /tmp && sed 's# .*# jdk21.tgz#' jdk21.sha | sha256sum -c -) \
  && mkdir -p /opt/jdk21 && tar -xzf /tmp/jdk21.tgz -C /opt/jdk21 --strip-components=1 && rm /tmp/jdk21.*
 
+# Maven 3.9.9: Debian's is too old for gson's protobuf plugin (needs 3.9.6).
+RUN curl -fsSL -o /tmp/mvn.tgz https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz \
+ && curl -fsSL -o /tmp/mvn.sha https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.tar.gz.sha512 \
+ && (cd /tmp && echo "$(cut -d' ' -f1 mvn.sha)  mvn.tgz" | sha512sum -c -) \
+ && mkdir -p /opt/maven && tar -xzf /tmp/mvn.tgz -C /opt/maven --strip-components=1 && rm /tmp/mvn.* \
+ && ln -s /opt/maven/bin/mvn /usr/local/bin/mvn
+
 ENV JAVA_HOME=/opt/jdk
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
 ENV DOTNET_ROOT=/opt/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
@@ -39,7 +46,6 @@ RUN ln -s /opt/dotnet /usr/share/dotnet && ln -s /opt/dotnet/dotnet /usr/bin/dot
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --no-modify-path --profile minimal --component rust-analyzer,rust-src \
  && curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
- && bash /tmp/dotnet-install.sh --channel 11.0 --install-dir /opt/dotnet \
- && bash /tmp/dotnet-install.sh --channel 10.0 --runtime dotnet --install-dir /opt/dotnet \
+ && bash /tmp/dotnet-install.sh --channel 10.0 --install-dir /opt/dotnet \
  && rm /tmp/dotnet-install.sh \
  && java -version && mvn -v && cargo --version && rust-analyzer --version && dotnet --version && ruby -v
