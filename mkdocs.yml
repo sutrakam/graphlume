@@ -88,8 +88,8 @@ validation:
   unrecognized_links: warn
   anchors: warn
 
-# Site-only exclusions first, then every docs/ path scripts/publish-exclude.txt
-# leaves out of the public tree (TestPublicFactsDocsSiteExcludes).
+# Site-only exclusions first, then every docs/ path the public tree leaves
+# out (TestPublicFactsDocsSiteExcludes).
 exclude_docs: |
   /README.md
   /growth/
@@ -104,7 +104,7 @@ exclude_docs: |
   /rfc-review/
   /architecture-gtm-audit-2026-11-25.md
   /competitive-cto-strategy-2026-11-25.md
-  /scaling-challenges-for-architect-review.md
+  /scaling-challenges-for-*.md
   /corpus.md
   /reference/cli.md
   /assets/architecture-*
