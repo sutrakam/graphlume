@@ -174,8 +174,18 @@ def robots_txt(site_url):
 
 # MkDocs events.
 
+def github_slug(text, sep="-"):
+    """GitHub's heading anchor: lower case, punctuation dropped, each space a
+    hyphen (runs are not collapsed, so "A -- B" gives "a----b" as on GitHub).
+    pymdownx's slugify would strip a <tag>-looking word from a heading such as
+    `rename <old> <new>`, which GitHub keeps."""
+    text = re.sub(r"[^\w\- ]", "", text.strip().lower())
+    return text.replace(" ", sep)
+
+
 def on_config(config):
     from mkdocs.exceptions import PluginError
+    config["mdx_configs"].setdefault("toc", {})["slugify"] = github_slug
     with open(os.path.join(REPO_ROOT, "docs", "growth", "messaging.md"), encoding="utf-8") as f:
         strings = messaging_strings(f.read())
     seo = {k: plain(strings.get(k, "")) for k in SEO_KEYS}

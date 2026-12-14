@@ -72,6 +72,13 @@ class RewriteLinks(unittest.TestCase):
         self.assertEqual(hooks.rewrite_links(md, "FAQ.md", lambda r: False, files_in(), REPO), md)
 
 
+class Slug(unittest.TestCase):
+    def test_a_slug_follows_github(self):
+        self.assertEqual(hooks.github_slug("rename <old> <new>"), "rename-old-new")
+        self.assertEqual(hooks.github_slug("Path A -- wire it in"), "path-a----wire-it-in")
+        self.assertEqual(hooks.github_slug("What does `exact` mean?"), "what-does-exact-mean")
+
+
 class FAQ(unittest.TestCase):
     def test_questions_and_answers_are_extracted(self):
         page = ('<h1 id="faq">FAQ</h1><p>Intro.</p><hr>'

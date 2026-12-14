@@ -519,6 +519,7 @@ independent. A Wilson bound is printed beside it as a cross-check only.
 is `internal/calibration/table_gen.go`, measured by
 `scripts/bench/calibrate/run.sh` on a pinned corpus of 20 public
 repositories). For each language and resolution rule:
+
 - `high` when the lower bound is at least 0.90, `medium` at least 0.50,
   otherwise `low`;
 - a tier moves up only when the bound clears the new floor by 0.02, and down

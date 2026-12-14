@@ -69,8 +69,8 @@ markdown_extensions:
   - tables
   - toc:
       permalink: true
-      slugify: !!python/object/apply:pymdownx.slugs.slugify
-        kwds: { case: lower }
+      # slugify is set in scripts/docs-site/hooks.py (on_config): GitHub's rule,
+      # so an anchor that works on GitHub works on the site.
   - pymdownx.details
   - pymdownx.highlight
   - pymdownx.inlinehilite
