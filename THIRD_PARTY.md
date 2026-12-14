@@ -34,9 +34,9 @@ which fails on an unknown licence or one outside the allowlist.
 | `github.com/jbenet/go-context` | v0.0.0-20150711004518-d14ea06fba99 | no | MIT | all |
 | `github.com/kevinburke/ssh_config` | v1.6.0 | no | MIT | all |
 | `github.com/klauspost/compress` | v1.20.5 | yes | BSD-3-Clause | all |
-| `github.com/mattn/go-isatty` | v0.0.24 | no | MIT | darwin/amd64, darwin/arm64, freebsd/amd64, windows/386, windows/amd64, windows/arm64 |
+| `github.com/mattn/go-isatty` | v0.0.24 | no | MIT | darwin/amd64, darwin/arm64, freebsd/amd64, freebsd/arm64, windows/386, windows/amd64, windows/arm64 |
 | `github.com/modelcontextprotocol/go-sdk` | v1.9.1 | yes | MIT | all |
-| `github.com/ncruces/go-strftime` | v1.2.1 | no | MIT | darwin/amd64, darwin/arm64, freebsd/amd64, windows/386, windows/amd64, windows/arm64 |
+| `github.com/ncruces/go-strftime` | v1.2.1 | no | MIT | darwin/amd64, darwin/arm64, freebsd/amd64, freebsd/arm64, windows/386, windows/amd64, windows/arm64 |
 | `github.com/odvcencio/gotreesitter` | v0.58.0 | yes | MIT | all |
 | `github.com/pjbgf/sha1cd` | v0.8.0 | no | Apache-2.0 | all |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | no | BSD-3-Clause | all |
