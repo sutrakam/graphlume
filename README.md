@@ -15,6 +15,11 @@
 
 Compiler-proven code intelligence for AI coding agents: the change-safety layer for your agent's edits.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
+  <img alt="GraphLume showing the callers of UpdateStatus marked exact, high and medium, and the route, table and test it reaches, each edge with file:line evidence" src="docs/assets/hero-light.png" width="100%">
+</picture>
+
 [![CI](https://img.shields.io/github/actions/workflow/status/sutrakam/graphlume/ci.yml?label=CI&style=flat-square&color=111315)](https://github.com/sutrakam/graphlume/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sutrakam/graphlume?label=release&style=flat-square&color=0a7468)](https://github.com/sutrakam/graphlume/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-111315?style=flat-square)](LICENSE)
