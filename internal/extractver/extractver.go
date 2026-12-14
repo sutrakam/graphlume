@@ -58,7 +58,11 @@ import (
 // Rust unions are definitions, and a C# call to a System type named like a
 // project type is no longer bound high. Stored rows change in many
 // languages, so every file is re-read once.
-const Shared = "10"
+//
+// 11: more routes (Sinatra, Grape, Play, Koa, hapi, Vapor), more ORMs
+// (Diesel, SeaORM, Doctrine, Ecto, Exposed, Knex, Kysely, MyBatis mappers),
+// CloudFormation and GitLab CI files, so every file is re-read once.
+const Shared = "11"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
