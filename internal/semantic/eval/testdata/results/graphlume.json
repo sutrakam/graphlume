@@ -1,0 +1,6666 @@
+{
+  "corpus": "graphlume",
+  "model": "blink-code-16m-int8",
+  "model_sha256": "80c31de83d69bb246dbe03d0af4cab38a87e30173530b6011ba2cfce76c7f136",
+  "embed_stats": {
+    "Eligible": 31160,
+    "Kept": 31160,
+    "Embedded": 0,
+    "Unchanged": 31160,
+    "Read": 0,
+    "Reused": 0,
+    "Removed": 0,
+    "Capped": 0,
+    "Cap": 300000,
+    "Invalidated": 0
+  },
+  "embed_ms": 1188,
+  "queries": [
+    {
+      "id": "gl-nl-01",
+      "kind": "nl",
+      "query": "strip passwords and tokens out of text before anyone sees it",
+      "expect": [
+        {
+          "path": "internal/security/redact.go",
+          "symbol": "Redact"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-02",
+      "kind": "nl",
+      "query": "how random does a string look, measured in bits per byte",
+      "expect": [
+        {
+          "path": "internal/security/redact.go",
+          "symbol": "shannonEntropy"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-03",
+      "kind": "nl",
+      "query": "stop a read from escaping the repository through a symbolic link",
+      "expect": [
+        {
+          "path": "internal/security/containment.go",
+          "symbol": "OpenContained"
+        },
+        {
+          "path": "internal/security/containment.go",
+          "symbol": "ContainedPath"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-04",
+      "kind": "nl",
+      "query": "remove the bodies of functions but keep their signatures",
+      "expect": [
+        {
+          "path": "internal/prune/prune.go",
+          "symbol": "PruneFile"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-05",
+      "kind": "nl",
+      "query": "find the closing curly bracket that pairs with an opening one",
+      "expect": [
+        {
+          "path": "internal/prune/prune.go",
+          "symbol": "findMatchingBrace"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-06",
+      "kind": "nl",
+      "query": "turn the code cells of a jupyter notebook into a python file",
+      "expect": [
+        {
+          "path": "internal/notebook/notebook.go",
+          "symbol": "ToPython"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-07",
+      "kind": "nl",
+      "query": "stop calling a failing dependency for a while after repeated errors",
+      "expect": [
+        {
+          "path": "internal/observe/resilience.go",
+          "symbol": "Admission.Failure"
+        },
+        {
+          "path": "internal/observe/resilience.go",
+          "symbol": "CircuitBreaker.Allow"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-08",
+      "kind": "nl",
+      "query": "only let the local web page be reached from this machine",
+      "expect": [
+        {
+          "path": "internal/portal/portal.go",
+          "symbol": "loopbackHost"
+        },
+        {
+          "path": "internal/portal/portal.go",
+          "symbol": "Guard"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-09",
+      "kind": "nl",
+      "query": "fetch a file over the internet and make sure its fingerprint matches",
+      "expect": [
+        {
+          "path": "internal/download/download.go",
+          "symbol": "Verified"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-10",
+      "kind": "nl",
+      "query": "hide the username and password inside a web address in error messages",
+      "expect": [
+        {
+          "path": "internal/download/download.go",
+          "symbol": "redact"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-11",
+      "kind": "nl",
+      "query": "continue a partially finished file transfer from where it stopped",
+      "expect": [
+        {
+          "path": "internal/download/download.go",
+          "symbol": "fetchPart"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-12",
+      "kind": "nl",
+      "query": "convert findings into the static analysis interchange format for code scanning",
+      "expect": [
+        {
+          "path": "internal/report/sarif.go",
+          "symbol": "BuildSARIF"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-13",
+      "kind": "nl",
+      "query": "write the body of the comment posted on a pull request",
+      "expect": [
+        {
+          "path": "internal/report/prcomment.go",
+          "symbol": "RenderPR"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-14",
+      "kind": "nl",
+      "query": "make untrusted text harmless inside markdown",
+      "expect": [
+        {
+          "path": "internal/report/prcomment.go",
+          "symbol": "inline"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-15",
+      "kind": "nl",
+      "query": "describe each tool as an HTTP operation in an API specification document",
+      "expect": [
+        {
+          "path": "internal/restapi/openapi.go",
+          "symbol": "OpenAPI"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-16",
+      "kind": "nl",
+      "query": "compare two snapshots of the code graph and report what changed",
+      "expect": [
+        {
+          "path": "internal/diffgraph/diff.go",
+          "symbol": "Differ.Compare"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-17",
+      "kind": "nl",
+      "query": "find every route between two functions through the call graph",
+      "expect": [
+        {
+          "path": "internal/graph/paths.go",
+          "symbol": "Graph.Paths"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-18",
+      "kind": "nl",
+      "query": "who invokes this function",
+      "expect": [
+        {
+          "path": "internal/graph/neighbours.go",
+          "symbol": "Graph.Callers"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-19",
+      "kind": "nl",
+      "query": "load all edges into a compact in-memory adjacency structure",
+      "expect": [
+        {
+          "path": "internal/graph/csr.go",
+          "symbol": "Graph.LoadCSR"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-20",
+      "kind": "nl",
+      "query": "draw the class hierarchy as a diagram",
+      "expect": [
+        {
+          "path": "internal/docs/diagrams.go",
+          "symbol": "View.InheritanceDiagram"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-21",
+      "kind": "nl",
+      "query": "harmonic mean of precision and recall",
+      "expect": [
+        {
+          "path": "internal/bench/accuracy.go",
+          "symbol": "harmonic"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-22",
+      "kind": "nl",
+      "query": "read benchmark cases from a yaml file",
+      "expect": [
+        {
+          "path": "internal/bench/bench.go",
+          "symbol": "LoadCases"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-23",
+      "kind": "nl",
+      "query": "save enrichment progress so a reader never sees half of it",
+      "expect": [
+        {
+          "path": "internal/enrich/state.go",
+          "symbol": "Save"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-24",
+      "kind": "nl",
+      "query": "a background enrichment whose process has died",
+      "expect": [
+        {
+          "path": "internal/enrich/state.go",
+          "symbol": "State.Interrupted"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-25",
+      "kind": "nl",
+      "query": "check proposed edits against the recorded file contents before writing them",
+      "expect": [
+        {
+          "path": "internal/edit/editor.go",
+          "symbol": "Editor.Prepare"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-26",
+      "kind": "nl",
+      "query": "decide whether a file's first bytes must be read to tell its language",
+      "expect": [
+        {
+          "path": "internal/langdetect/detect.go",
+          "symbol": "Detector.NeedsContent"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-27",
+      "kind": "nl",
+      "query": "send a request to a language server and wait for its reply",
+      "expect": [
+        {
+          "path": "internal/lsp/client.go",
+          "symbol": "Client.Call"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-28",
+      "kind": "nl",
+      "query": "which required programs are not installed on this machine",
+      "expect": [
+        {
+          "path": "internal/indexer/toolchain.go",
+          "symbol": "Toolchain.Missing"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-29",
+      "kind": "nl",
+      "query": "tell whether a search looks like code or like prose",
+      "expect": [
+        {
+          "path": "internal/search/rrf.go",
+          "symbol": "QueryShape"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-30",
+      "kind": "nl",
+      "query": "merge several ranked lists into one ordering",
+      "expect": [
+        {
+          "path": "internal/search/rrf.go",
+          "symbol": "Fuse"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-31",
+      "kind": "nl",
+      "query": "break camel case names into separate words",
+      "expect": [
+        {
+          "path": "internal/search/tokenize.go",
+          "symbol": "SplitIdentifier"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-32",
+      "kind": "nl",
+      "query": "average the token rows and normalise them into one vector",
+      "expect": [
+        {
+          "path": "internal/semantic/embed.go",
+          "symbol": "Model.Embed"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-33",
+      "kind": "nl",
+      "query": "round an integer accumulator into eight-bit values",
+      "expect": [
+        {
+          "path": "internal/semantic/embed.go",
+          "symbol": "quantize"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-34",
+      "kind": "nl",
+      "query": "copy a model file the user placed on disk into the cache",
+      "expect": [
+        {
+          "path": "internal/semantic/fetch/fetch.go",
+          "symbol": "installFrom"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-35",
+      "kind": "nl",
+      "query": "turn by-meaning search off and optionally delete the downloaded weights",
+      "expect": [
+        {
+          "path": "internal/semantic/fetch/fetch.go",
+          "symbol": "Disable"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-36",
+      "kind": "nl",
+      "query": "does the recorded agreement cover exactly this model file",
+      "expect": [
+        {
+          "path": "internal/config/semantic.go",
+          "symbol": "SemanticConsent.Covers"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-37",
+      "kind": "nl",
+      "query": "where the trusted per-user settings file lives",
+      "expect": [
+        {
+          "path": "internal/config/config.go",
+          "symbol": "UserConfigPath"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-38",
+      "kind": "nl",
+      "query": "rewrite yaml type errors so they do not mention Go struct types",
+      "expect": [
+        {
+          "path": "internal/config/config.go",
+          "symbol": "friendlyYAMLError"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-39",
+      "kind": "nl",
+      "query": "say how many discovered files never made it into the index",
+      "expect": [
+        {
+          "path": "internal/pipeline/reconcile.go",
+          "symbol": "Reconciliation.Warning"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-40",
+      "kind": "nl",
+      "query": "approximate token cost of a context pack",
+      "expect": [
+        {
+          "path": "internal/context/pack.go",
+          "symbol": "Pack.EstimateTokens"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-41",
+      "kind": "nl",
+      "query": "refuse a database written by a newer version of the tool",
+      "expect": [
+        {
+          "path": "internal/store/migrate.go",
+          "symbol": "CheckVersion"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-42",
+      "kind": "nl",
+      "query": "is the database file damaged",
+      "expect": [
+        {
+          "path": "internal/store/migrate.go",
+          "symbol": "IsCorrupt"
+        },
+        {
+          "path": "internal/store/migrate.go",
+          "symbol": "ExplainCorrupt"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-43",
+      "kind": "nl",
+      "query": "warn when the index sits on a network share",
+      "expect": [
+        {
+          "path": "internal/store/netfs.go",
+          "symbol": "NetworkFileSystem"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-44",
+      "kind": "nl",
+      "query": "give unused pages back to the disk",
+      "expect": [
+        {
+          "path": "internal/store/compact.go",
+          "symbol": "Compact"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-45",
+      "kind": "nl",
+      "query": "merge a burst of file system events into one change",
+      "expect": [
+        {
+          "path": "internal/watch/coalesce.go",
+          "symbol": "coalescer.add"
+        },
+        {
+          "path": "internal/watch/coalesce.go",
+          "symbol": "coalescer.due"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-46",
+      "kind": "nl",
+      "query": "notice that a delete followed by a create was really a move",
+      "expect": [
+        {
+          "path": "internal/watch/coalesce.go",
+          "symbol": "pairRenames"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-47",
+      "kind": "nl",
+      "query": "a fake clock that tests move forward by hand",
+      "expect": [
+        {
+          "path": "internal/watch/clock.go",
+          "symbol": "ManualClock.Advance"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-48",
+      "kind": "nl",
+      "query": "take the exclusive writer lock before changing the index",
+      "expect": [
+        {
+          "path": "internal/cli/indexlock.go",
+          "symbol": "lockIndex"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-49",
+      "kind": "nl",
+      "query": "warn when the index was built by a different release of the program",
+      "expect": [
+        {
+          "path": "internal/cli/query.go",
+          "symbol": "staleAgainst"
+        }
+      ]
+    },
+    {
+      "id": "gl-nl-50",
+      "kind": "nl",
+      "query": "record when the last automatic refresh ran and whether it failed",
+      "expect": [
+        {
+          "path": "internal/autorun/autorun.go",
+          "symbol": "Write"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-01",
+      "kind": "ident",
+      "query": "ValidatePath should reject Windows drive letters",
+      "expect": [
+        {
+          "path": "internal/security/paths.go",
+          "symbol": "ValidatePath"
+        },
+        {
+          "path": "internal/security/paths.go",
+          "symbol": "hasDriveLetter"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-02",
+      "kind": "ident",
+      "query": "ReadFileContained with WithMaxBytes refuses large files",
+      "expect": [
+        {
+          "path": "internal/security/readroot.go",
+          "symbol": "ReadFileContained"
+        },
+        {
+          "path": "internal/security/readroot.go",
+          "symbol": "WithMaxBytes"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-03",
+      "kind": "ident",
+      "query": "SHA256File of the model asset",
+      "expect": [
+        {
+          "path": "internal/download/download.go",
+          "symbol": "SHA256File"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-04",
+      "kind": "ident",
+      "query": "AllowedURL plain http to localhost",
+      "expect": [
+        {
+          "path": "internal/download/download.go",
+          "symbol": "AllowedURL"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-05",
+      "kind": "ident",
+      "query": "make StructuralMultiplier penalise vendored paths more",
+      "expect": [
+        {
+          "path": "internal/search/rrf.go",
+          "symbol": "StructuralMultiplier"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-06",
+      "kind": "ident",
+      "query": "tune WeightsFor the nl shape",
+      "expect": [
+        {
+          "path": "internal/search/rrf.go",
+          "symbol": "WeightsFor"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-07",
+      "kind": "ident",
+      "query": "ExpandIdentifiers before full-text indexing",
+      "expect": [
+        {
+          "path": "internal/search/tokenize.go",
+          "symbol": "ExpandIdentifiers"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-08",
+      "kind": "ident",
+      "query": "SemanticSearch shortlist and int8 re-rank",
+      "expect": [
+        {
+          "path": "internal/context/semantic.go",
+          "symbol": "SemanticIndex.SemanticSearch"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-09",
+      "kind": "ident",
+      "query": "addSemanticSeeds corroboration rule",
+      "expect": [
+        {
+          "path": "internal/context/semantic.go",
+          "symbol": "addSemanticSeeds"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-10",
+      "kind": "ident",
+      "query": "Assembler.Warm the catalogue before the first request",
+      "expect": [
+        {
+          "path": "internal/context/assemble.go",
+          "symbol": "Assembler.Warm"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-11",
+      "kind": "ident",
+      "query": "PromptSpec.HookPayload for UserPromptSubmit hooks",
+      "expect": [
+        {
+          "path": "internal/context/prompt.go",
+          "symbol": "PromptSpec.HookPayload"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-12",
+      "kind": "ident",
+      "query": "fetch.Locate returns ErrNotCached",
+      "expect": [
+        {
+          "path": "internal/semantic/fetch/fetch.go",
+          "symbol": "Locate"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-13",
+      "kind": "ident",
+      "query": "glsm Decode refuses huge declared sizes",
+      "expect": [
+        {
+          "path": "internal/semantic/format.go",
+          "symbol": "Decode"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-14",
+      "kind": "ident",
+      "query": "LookupPin for blink-8m-int8",
+      "expect": [
+        {
+          "path": "internal/semantic/registry.go",
+          "symbol": "LookupPin"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-15",
+      "kind": "ident",
+      "query": "BuildSARIF WithPathPrefix for a subdirectory",
+      "expect": [
+        {
+          "path": "internal/report/sarif.go",
+          "symbol": "BuildSARIF"
+        },
+        {
+          "path": "internal/report/sarif.go",
+          "symbol": "WithPathPrefix"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-16",
+      "kind": "ident",
+      "query": "Graph.Traverse path-minimum confidence",
+      "expect": [
+        {
+          "path": "internal/graph/traverse.go",
+          "symbol": "Graph.Traverse"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-17",
+      "kind": "ident",
+      "query": "CircuitBreaker half-open probe in Allow",
+      "expect": [
+        {
+          "path": "internal/observe/resilience.go",
+          "symbol": "CircuitBreaker.Allow"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-18",
+      "kind": "ident",
+      "query": "Span.RecordError keeps only the error type",
+      "expect": [
+        {
+          "path": "internal/observe/span.go",
+          "symbol": "Span.RecordError"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-19",
+      "kind": "ident",
+      "query": "Plan.Installs with skipGo",
+      "expect": [
+        {
+          "path": "internal/indexer/install.go",
+          "symbol": "Plan.Installs"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-20",
+      "kind": "ident",
+      "query": "Runner.Run failure policy for unparseable files",
+      "expect": [
+        {
+          "path": "internal/pipeline/pipeline.go",
+          "symbol": "Runner.Run"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-21",
+      "kind": "ident",
+      "query": "RegistrySink.WriteFile persists file facts",
+      "expect": [
+        {
+          "path": "internal/pipeline/sink.go",
+          "symbol": "RegistrySink.WriteFile"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-22",
+      "kind": "ident",
+      "query": "Editor.LoadDir symlinked component",
+      "expect": [
+        {
+          "path": "internal/edit/rewrite.go",
+          "symbol": "Editor.LoadDir"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-23",
+      "kind": "ident",
+      "query": "Invoker.Call runs one tool in process",
+      "expect": [
+        {
+          "path": "internal/mcp/invoke.go",
+          "symbol": "Invoker.Call"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-24",
+      "kind": "ident",
+      "query": "ftsQuery turns errors.New into a phrase",
+      "expect": [
+        {
+          "path": "internal/mcp/search.go",
+          "symbol": "ftsQuery"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-25",
+      "kind": "ident",
+      "query": "pathSuffix boundary in bench matches",
+      "expect": [
+        {
+          "path": "internal/bench/bench.go",
+          "symbol": "pathSuffix"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-26",
+      "kind": "ident",
+      "query": "Toolchain.HasAny maven or gradle",
+      "expect": [
+        {
+          "path": "internal/indexer/toolchain.go",
+          "symbol": "Toolchain.HasAny"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-27",
+      "kind": "ident",
+      "query": "store.Migrate checks applied migration checksums",
+      "expect": [
+        {
+          "path": "internal/store/migrate.go",
+          "symbol": "Migrate"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-28",
+      "kind": "ident",
+      "query": "VerifyFTS5 on modernc sqlite",
+      "expect": [
+        {
+          "path": "internal/store/sqlite.go",
+          "symbol": "VerifyFTS5"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-29",
+      "kind": "ident",
+      "query": "drainBackend overflowError when events are dropped",
+      "expect": [
+        {
+          "path": "internal/watch/drain.go",
+          "symbol": "drainBackend"
+        },
+        {
+          "path": "internal/watch/drain.go",
+          "symbol": "overflowError"
+        }
+      ]
+    },
+    {
+      "id": "gl-ident-30",
+      "kind": "ident",
+      "query": "lockedRefresh holds the index write lock around refreshIndex",
+      "expect": [
+        {
+          "path": "internal/cli/watch.go",
+          "symbol": "lockedRefresh"
+        }
+      ]
+    }
+  ],
+  "arms": [
+    {
+      "surface": "context",
+      "arm": "semantic",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-17": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-ident-23": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-02": {
+          "recall": 0,
+          "rr": 0.047619047619047616,
+          "first_rank": 21
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0.04,
+          "first_rank": 25
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0.05263157894736842,
+          "first_rank": 19
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.038461538461538464,
+          "first_rank": 26
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0.024390243902439025,
+          "first_rank": 41
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-13": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-16": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-17": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-nl-20": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.06666666666666667,
+          "first_rank": 15
+        },
+        "gl-nl-32": {
+          "recall": 0,
+          "rr": 0.0625,
+          "first_rank": 16
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.03125,
+          "first_rank": 32
+        },
+        "gl-nl-36": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-42": {
+          "recall": 0.5,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "hybrid+tests",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0,
+          "rr": 0.05,
+          "first_rank": 20
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0.02040816326530612,
+          "first_rank": 49
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 0,
+          "rr": 0.034482758620689655,
+          "first_rank": 29
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0.030303030303030304,
+          "first_rank": 33
+        },
+        "gl-nl-02": {
+          "recall": 0,
+          "rr": 0.07692307692307693,
+          "first_rank": 13
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.04,
+          "first_rank": 25
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0.029411764705882353,
+          "first_rank": 34
+        },
+        "gl-nl-13": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-16": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-20": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-23": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.03225806451612903,
+          "first_rank": 31
+        },
+        "gl-nl-25": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0.037037037037037035,
+          "first_rank": 27
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0.015625,
+          "first_rank": 64
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0.016129032258064516,
+          "first_rank": 62
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-32": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.018518518518518517,
+          "first_rank": 54
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-36": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.020833333333333332,
+          "first_rank": 48
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0.012048192771084338,
+          "first_rank": 83
+        },
+        "gl-nl-42": {
+          "recall": 0,
+          "rr": 0.02127659574468085,
+          "first_rank": 47
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.019230769230769232,
+          "first_rank": 52
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "semantic+tests",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-ident-17": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-ident-23": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-02": {
+          "recall": 0,
+          "rr": 0.023255813953488372,
+          "first_rank": 43
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0.034482758620689655,
+          "first_rank": 29
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0.047619047619047616,
+          "first_rank": 21
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.02631578947368421,
+          "first_rank": 38
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-13": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-16": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-17": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-nl-20": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-25": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-27": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.0625,
+          "first_rank": 16
+        },
+        "gl-nl-32": {
+          "recall": 0,
+          "rr": 0.05555555555555555,
+          "first_rank": 18
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.029411764705882353,
+          "first_rank": 34
+        },
+        "gl-nl-36": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.09090909090909091,
+          "first_rank": 11
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-42": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "lexical",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0,
+          "rr": 0.05,
+          "first_rank": 20
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-16": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 0,
+          "rr": 0.010309278350515464,
+          "first_rank": 97
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0.016129032258064516,
+          "first_rank": 62
+        },
+        "gl-nl-02": {
+          "recall": 0,
+          "rr": 0.05555555555555555,
+          "first_rank": 18
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.015384615384615385,
+          "first_rank": 65
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0.03225806451612903,
+          "first_rank": 31
+        },
+        "gl-nl-13": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-14": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-15": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "gl-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 0,
+          "rr": 0.058823529411764705,
+          "first_rank": 17
+        },
+        "gl-nl-20": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-22": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-nl-23": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.015384615384615385,
+          "first_rank": 65
+        },
+        "gl-nl-25": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0.037037037037037035,
+          "first_rank": 27
+        },
+        "gl-nl-27": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0.02564102564102564,
+          "first_rank": 39
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0.016129032258064516,
+          "first_rank": 62
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-32": {
+          "recall": 0,
+          "rr": 0.07692307692307693,
+          "first_rank": 13
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.024390243902439025,
+          "first_rank": 41
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-36": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.02631578947368421,
+          "first_rank": 38
+        },
+        "gl-nl-38": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0.0136986301369863,
+          "first_rank": 73
+        },
+        "gl-nl-42": {
+          "recall": 0,
+          "rr": 0.021739130434782608,
+          "first_rank": 46
+        },
+        "gl-nl-43": {
+          "recall": 0,
+          "rr": 0.07692307692307693,
+          "first_rank": 13
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.023809523809523808,
+          "first_rank": 42
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "hybrid",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0,
+          "rr": 0.05,
+          "first_rank": 20
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0.02040816326530612,
+          "first_rank": 49
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 0,
+          "rr": 0.034482758620689655,
+          "first_rank": 29
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0.030303030303030304,
+          "first_rank": 33
+        },
+        "gl-nl-02": {
+          "recall": 0,
+          "rr": 0.07692307692307693,
+          "first_rank": 13
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.04,
+          "first_rank": 25
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0.029411764705882353,
+          "first_rank": 34
+        },
+        "gl-nl-13": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-16": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-20": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-23": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.03225806451612903,
+          "first_rank": 31
+        },
+        "gl-nl-25": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0.037037037037037035,
+          "first_rank": 27
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0.015625,
+          "first_rank": 64
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0.016129032258064516,
+          "first_rank": 62
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-32": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.018518518518518517,
+          "first_rank": 54
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-36": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.020833333333333332,
+          "first_rank": 48
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0.012048192771084338,
+          "first_rank": 83
+        },
+        "gl-nl-42": {
+          "recall": 0,
+          "rr": 0.02127659574468085,
+          "first_rank": 47
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.019230769230769232,
+          "first_rank": 52
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:lexical+semantic:shape",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0.00980392156862745,
+          "first_rank": 102
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 0,
+          "rr": 0.038461538461538464,
+          "first_rank": 26
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0.009259259259259259,
+          "first_rank": 108
+        },
+        "gl-nl-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0.03571428571428571,
+          "first_rank": 28
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0.043478260869565216,
+          "first_rank": 23
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0.025,
+          "first_rank": 40
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0.0125,
+          "first_rank": 80
+        },
+        "gl-nl-13": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-17": {
+          "recall": 0,
+          "rr": 0.0196078431372549,
+          "first_rank": 51
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-20": {
+          "recall": 0,
+          "rr": 0.09090909090909091,
+          "first_rank": 11
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0.02,
+          "first_rank": 50
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "gl-nl-25": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0.013513513513513514,
+          "first_rank": 74
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0.011904761904761904,
+          "first_rank": 84
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0.009708737864077669,
+          "first_rank": 103
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.0625,
+          "first_rank": 16
+        },
+        "gl-nl-32": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.029411764705882353,
+          "first_rank": 34
+        },
+        "gl-nl-36": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-37": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0.008264462809917356,
+          "first_rank": 121
+        },
+        "gl-nl-42": {
+          "recall": 0.5,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.017543859649122806,
+          "first_rank": 57
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.012195121951219513,
+          "first_rank": 82
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:lexical+semantic:equal",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0.5,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0.09090909090909091,
+          "first_rank": 11
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0.009259259259259259,
+          "first_rank": 108
+        },
+        "gl-nl-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0.02040816326530612,
+          "first_rank": 49
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0.02702702702702703,
+          "first_rank": 37
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0.012345679012345678,
+          "first_rank": 81
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0.016129032258064516,
+          "first_rank": 62
+        },
+        "gl-nl-13": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-17": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-20": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.07142857142857142,
+          "first_rank": 14
+        },
+        "gl-nl-25": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0.0196078431372549,
+          "first_rank": 51
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0.013157894736842105,
+          "first_rank": 76
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0.009708737864077669,
+          "first_rank": 103
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.034482758620689655,
+          "first_rank": 29
+        },
+        "gl-nl-32": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.015873015873015872,
+          "first_rank": 63
+        },
+        "gl-nl-36": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-37": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0.008264462809917356,
+          "first_rank": 121
+        },
+        "gl-nl-42": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.05555555555555555,
+          "first_rank": 18
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.013513513513513514,
+          "first_rank": 74
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:lexical+semantic:lex2x",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0.015384615384615385,
+          "first_rank": 65
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 0,
+          "rr": 0.09090909090909091,
+          "first_rank": 11
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0.015625,
+          "first_rank": 64
+        },
+        "gl-nl-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0.00819672131147541,
+          "first_rank": 122
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0.008695652173913044,
+          "first_rank": 115
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.05555555555555555,
+          "first_rank": 18
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0.007142857142857143,
+          "first_rank": 140
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0.029411764705882353,
+          "first_rank": 34
+        },
+        "gl-nl-13": {
+          "recall": 0,
+          "rr": 0.015625,
+          "first_rank": 64
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-17": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-20": {
+          "recall": 0,
+          "rr": 0.014925373134328358,
+          "first_rank": 67
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.058823529411764705,
+          "first_rank": 17
+        },
+        "gl-nl-25": {
+          "recall": 0,
+          "rr": 0.015873015873015872,
+          "first_rank": 63
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0.037037037037037035,
+          "first_rank": 27
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0.024390243902439025,
+          "first_rank": 41
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0.01639344262295082,
+          "first_rank": 61
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.009708737864077669,
+          "first_rank": 103
+        },
+        "gl-nl-32": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.0078125,
+          "first_rank": 128
+        },
+        "gl-nl-36": {
+          "recall": 0,
+          "rr": 0.015384615384615385,
+          "first_rank": 65
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0.01282051282051282,
+          "first_rank": 78
+        },
+        "gl-nl-42": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.023809523809523808,
+          "first_rank": 42
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:lexical+semantic:lex4x",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0.00980392156862745,
+          "first_rank": 102
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 0,
+          "rr": 0.02631578947368421,
+          "first_rank": 38
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0.015625,
+          "first_rank": 64
+        },
+        "gl-nl-02": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0.00819672131147541,
+          "first_rank": 122
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0.008547008547008548,
+          "first_rank": 117
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.029411764705882353,
+          "first_rank": 34
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0.007142857142857143,
+          "first_rank": 140
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0.029411764705882353,
+          "first_rank": 34
+        },
+        "gl-nl-13": {
+          "recall": 0,
+          "rr": 0.009900990099009901,
+          "first_rank": 101
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-20": {
+          "recall": 0,
+          "rr": 0.01,
+          "first_rank": 100
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.02564102564102564,
+          "first_rank": 39
+        },
+        "gl-nl-25": {
+          "recall": 0,
+          "rr": 0.009900990099009901,
+          "first_rank": 101
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0.037037037037037035,
+          "first_rank": 27
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0.02564102564102564,
+          "first_rank": 39
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0.01639344262295082,
+          "first_rank": 61
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.008849557522123894,
+          "first_rank": 113
+        },
+        "gl-nl-32": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.06666666666666667,
+          "first_rank": 15
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.0078125,
+          "first_rank": 128
+        },
+        "gl-nl-36": {
+          "recall": 0,
+          "rr": 0.00980392156862745,
+          "first_rank": 102
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.07142857142857142,
+          "first_rank": 14
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0.0136986301369863,
+          "first_rank": 73
+        },
+        "gl-nl-42": {
+          "recall": 0,
+          "rr": 0.05,
+          "first_rank": 20
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.023809523809523808,
+          "first_rank": 42
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:hybrid+semantic:lex2x",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0.029411764705882353,
+          "first_rank": 34
+        },
+        "gl-nl-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0.00819672131147541,
+          "first_rank": 122
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0.008695652173913044,
+          "first_rank": 115
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.09090909090909091,
+          "first_rank": 11
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0.007246376811594203,
+          "first_rank": 138
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0.02702702702702703,
+          "first_rank": 37
+        },
+        "gl-nl-13": {
+          "recall": 0,
+          "rr": 0.015384615384615385,
+          "first_rank": 65
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-17": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-20": {
+          "recall": 0,
+          "rr": 0.014925373134328358,
+          "first_rank": 67
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0.07142857142857142,
+          "first_rank": 14
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "gl-nl-25": {
+          "recall": 0,
+          "rr": 0.016129032258064516,
+          "first_rank": 62
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0.034482758620689655,
+          "first_rank": 29
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0.014492753623188406,
+          "first_rank": 69
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0.01639344262295082,
+          "first_rank": 61
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.009708737864077669,
+          "first_rank": 103
+        },
+        "gl-nl-32": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.007936507936507936,
+          "first_rank": 126
+        },
+        "gl-nl-36": {
+          "recall": 0,
+          "rr": 0.015384615384615385,
+          "first_rank": 65
+        },
+        "gl-nl-37": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0.011363636363636364,
+          "first_rank": 88
+        },
+        "gl-nl-42": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.018518518518518517,
+          "first_rank": 54
+        }
+      }
+    },
+    {
+      "surface": "search",
+      "arm": "lexical",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-07": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-09": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-13": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-14": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-01": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-02": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-06": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-13": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-14": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-15": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-16": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-17": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-20": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-25": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-32": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-33": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-34": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-36": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-38": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-42": {
+          "recall": 0,
+          "rr": 0.09090909090909091,
+          "first_rank": 11
+        },
+        "gl-nl-43": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-48": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        }
+      }
+    },
+    {
+      "surface": "search",
+      "arm": "hybrid",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-02": {
+          "recall": 0,
+          "rr": 0.05555555555555555,
+          "first_rank": 18
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0.05555555555555555,
+          "first_rank": 18
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0.058823529411764705,
+          "first_rank": 17
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-13": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-16": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-17": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-20": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.0625,
+          "first_rank": 16
+        },
+        "gl-nl-32": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-34": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-36": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-42": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0.07692307692307693,
+          "first_rank": 13
+        },
+        "gl-nl-45": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        }
+      }
+    },
+    {
+      "surface": "search",
+      "arm": "semantic",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-23": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-02": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0.06666666666666667,
+          "first_rank": 15
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-13": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-16": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-17": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-20": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-25": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-27": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.0625,
+          "first_rank": 16
+        },
+        "gl-nl-32": {
+          "recall": 0,
+          "rr": 0.07142857142857142,
+          "first_rank": 14
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-34": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.09090909090909091,
+          "first_rank": 11
+        },
+        "gl-nl-36": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-42": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0.0625,
+          "first_rank": 16
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        }
+      }
+    },
+    {
+      "surface": "search",
+      "arm": "hybrid+tests",
+      "scores": {
+        "gl-ident-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-04": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-07": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-12": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-ident-13": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-14": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-ident-15": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-16": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-ident-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-19": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-20": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-23": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-24": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-25": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-26": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-27": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-28": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-ident-29": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-ident-30": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-01": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-02": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-04": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-07": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-09": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "gl-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-11": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-12": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-13": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-14": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-15": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-16": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "gl-nl-17": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-19": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "gl-nl-20": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-21": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-22": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-23": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "gl-nl-24": {
+          "recall": 0,
+          "rr": 0.1111111111111111,
+          "first_rank": 9
+        },
+        "gl-nl-25": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-26": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-27": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-28": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-29": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-30": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-31": {
+          "recall": 0,
+          "rr": 0.058823529411764705,
+          "first_rank": 17
+        },
+        "gl-nl-32": {
+          "recall": 0,
+          "rr": 0.07142857142857142,
+          "first_rank": 14
+        },
+        "gl-nl-33": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-34": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-35": {
+          "recall": 0,
+          "rr": 0.09090909090909091,
+          "first_rank": 11
+        },
+        "gl-nl-36": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-37": {
+          "recall": 0,
+          "rr": 0.09090909090909091,
+          "first_rank": 11
+        },
+        "gl-nl-38": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "gl-nl-39": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-40": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "gl-nl-41": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "gl-nl-42": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-43": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-44": {
+          "recall": 0,
+          "rr": 0.05555555555555555,
+          "first_rank": 18
+        },
+        "gl-nl-45": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "gl-nl-46": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-47": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-48": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "gl-nl-49": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "gl-nl-50": {
+          "recall": 0,
+          "rr": 0.07142857142857142,
+          "first_rank": 14
+        }
+      }
+    }
+  ],
+  "latency": [
+    {
+      "name": "context/hybrid",
+      "n": 80,
+      "p50_us": 970058,
+      "p95_us": 1434424,
+      "max_us": 2032952
+    },
+    {
+      "name": "context/lexical",
+      "n": 80,
+      "p50_us": 971878,
+      "p95_us": 1419541,
+      "max_us": 2786846
+    },
+    {
+      "name": "search/hybrid",
+      "n": 80,
+      "p50_us": 15818,
+      "p95_us": 43675,
+      "max_us": 738235
+    },
+    {
+      "name": "search/lexical",
+      "n": 80,
+      "p50_us": 9625,
+      "p95_us": 119123,
+      "max_us": 403633
+    },
+    {
+      "name": "search/semantic",
+      "n": 80,
+      "p50_us": 4893,
+      "p95_us": 14700,
+      "max_us": 79379
+    },
+    {
+      "name": "semantic/top50",
+      "n": 80,
+      "p50_us": 4168,
+      "p95_us": 6317,
+      "max_us": 185410
+    }
+  ]
+}

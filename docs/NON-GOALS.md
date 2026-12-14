@@ -378,9 +378,11 @@ questions these decisions raise.
 > **Update.** An opt-in form now exists: `graphlume semantic enable` (see the
 > [user guide](USER_GUIDE.md#semantic-search-opt-in)). It is off by default, it
 > needs no CGO (a static embedding model in pure Go, not an ONNX runtime), and a
-> hit is only a discovery mode, never a confidence. Its recall has not been
-> measured against the criteria on this page, so nothing below is withdrawn and
-> no claim is made that it improves answers.
+> hit is only a discovery mode, never a confidence. Its recall@5 and MRR, per
+> query class and on a held-out half, are published in
+> [BENCHMARKS.md](../BENCHMARKS.md) ("Semantic search recall"). Nothing below is
+> withdrawn: those figures measure retrieval on two corpora, not the criteria on
+> this page.
 
 **What it is.** Convert code into vectors and retrieve by meaning rather than by
 keyword, so "where do we handle refunds?" finds code about chargebacks. Three of

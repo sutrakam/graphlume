@@ -1,0 +1,2762 @@
+{
+  "corpus": "payment-platform",
+  "model": "blink-code-16m-int8",
+  "model_sha256": "80c31de83d69bb246dbe03d0af4cab38a87e30173530b6011ba2cfce76c7f136",
+  "embed_stats": {
+    "Eligible": 58,
+    "Kept": 58,
+    "Embedded": 0,
+    "Unchanged": 58,
+    "Read": 0,
+    "Reused": 0,
+    "Removed": 0,
+    "Capped": 0,
+    "Cap": 300000,
+    "Invalidated": 0
+  },
+  "embed_ms": 8,
+  "queries": [
+    {
+      "id": "pp-nl-01",
+      "kind": "nl",
+      "query": "where does the upstream provider tell us a charge went through",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/controller/CallbackController.java",
+          "symbol": "CallbackController.handleCallback"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-02",
+      "kind": "nl",
+      "query": "the web endpoint that receives payment confirmations",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/controller/CallbackController.java",
+          "symbol": "CallbackController.handleCallback"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-03",
+      "kind": "nl",
+      "query": "stop processing the same confirmation twice when it arrives concurrently",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/controller/CallbackController.java",
+          "symbol": "CallbackController.handleCallback"
+        },
+        {
+          "path": "src/main/java/com/pay/service/TransactionService.java",
+          "symbol": "TransactionService.updateStatus"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-04",
+      "kind": "nl",
+      "query": "mark a payment as completed or failed",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/service/TransactionService.java",
+          "symbol": "TransactionService.updateStatus"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-05",
+      "kind": "nl",
+      "query": "change the state of a purchase and tell the outside world",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/service/TransactionService.java",
+          "symbol": "TransactionService.updateStatus"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-06",
+      "kind": "nl",
+      "query": "look up a single purchase by its identifier",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/service/TransactionService.java",
+          "symbol": "TransactionService.findTransaction"
+        },
+        {
+          "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+          "symbol": "TransactionRepository.findById"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-07",
+      "kind": "nl",
+      "query": "run the select query that loads one payment row",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+          "symbol": "TransactionRepository.findById"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-08",
+      "kind": "nl",
+      "query": "persist a payment and write an audit row",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+          "symbol": "TransactionRepository.save"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-09",
+      "kind": "nl",
+      "query": "append to the history of state changes",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+          "symbol": "TransactionRepository.save"
+        },
+        {
+          "path": "src/main/resources/db/migration/V1__create_transactions.sql",
+          "symbol": "transaction_events"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-10",
+      "kind": "nl",
+      "query": "alert an external system that a payment changed",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/notification/NotificationService.java",
+          "symbol": "NotificationService.send"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-11",
+      "kind": "nl",
+      "query": "push a message to the downstream webhook client",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/notification/NotificationService.java",
+          "symbol": "NotificationService.send"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-12",
+      "kind": "nl",
+      "query": "the record holding amount, merchant and state of a payment",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/model/Transaction.java",
+          "symbol": "Transaction"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-13",
+      "kind": "nl",
+      "query": "which shop a payment belongs to",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/model/Transaction.java",
+          "symbol": "Transaction.getMerchantId"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-14",
+      "kind": "nl",
+      "query": "the database table storing every payment",
+      "expect": [
+        {
+          "path": "src/main/resources/db/migration/V1__create_transactions.sql",
+          "symbol": "transactions"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-15",
+      "kind": "nl",
+      "query": "the audit table of payment events",
+      "expect": [
+        {
+          "path": "src/main/resources/db/migration/V1__create_transactions.sql",
+          "symbol": "transaction_events"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-16",
+      "kind": "nl",
+      "query": "summarise how an advertising campaign performed",
+      "expect": [
+        {
+          "path": "unrelated/marketing/MarketingReport.java",
+          "symbol": "MarketingReport.renderCampaignSummary"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-17",
+      "kind": "nl",
+      "query": "write a report out as comma separated values",
+      "expect": [
+        {
+          "path": "unrelated/marketing/MarketingReport.java",
+          "symbol": "MarketingReport.exportToCsv"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-18",
+      "kind": "nl",
+      "query": "regression test that the provider's confirmation is accepted",
+      "expect": [
+        {
+          "path": "src/test/java/com/pay/controller/CallbackControllerTest.java",
+          "symbol": "CallbackControllerTest.handlesCallbackSuccessfully"
+        },
+        {
+          "path": "src/test/java/com/pay/controller/CallbackControllerTest.java",
+          "symbol": "CallbackControllerTest.returnsOkOnValidPayload"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-19",
+      "kind": "nl",
+      "query": "test that changing a payment's state also notifies",
+      "expect": [
+        {
+          "path": "src/test/java/com/pay/service/TransactionServiceTest.java",
+          "symbol": "TransactionServiceTest.updatesStatusAndNotifies"
+        }
+      ]
+    },
+    {
+      "id": "pp-nl-20",
+      "kind": "nl",
+      "query": "the business logic layer for payments",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/service/TransactionService.java",
+          "symbol": "TransactionService"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-01",
+      "kind": "ident",
+      "query": "handleCallback idempotency",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/controller/CallbackController.java",
+          "symbol": "CallbackController.handleCallback"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-02",
+      "kind": "ident",
+      "query": "TransactionService.updateStatus calls repository.save",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/service/TransactionService.java",
+          "symbol": "TransactionService.updateStatus"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-03",
+      "kind": "ident",
+      "query": "findById query on transactions",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+          "symbol": "TransactionRepository.findById"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-04",
+      "kind": "ident",
+      "query": "TransactionRepository save inserts into transaction_events",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+          "symbol": "TransactionRepository.save"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-05",
+      "kind": "ident",
+      "query": "NotificationService.send to ExternalNotificationClient",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/notification/NotificationService.java",
+          "symbol": "NotificationService.send"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-06",
+      "kind": "ident",
+      "query": "Transaction setStatus",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/model/Transaction.java",
+          "symbol": "Transaction.setStatus"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-07",
+      "kind": "ident",
+      "query": "findTransaction by transactionId",
+      "expect": [
+        {
+          "path": "src/main/java/com/pay/service/TransactionService.java",
+          "symbol": "TransactionService.findTransaction"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-08",
+      "kind": "ident",
+      "query": "renderCampaignSummary aggregates campaign_clicks",
+      "expect": [
+        {
+          "path": "unrelated/marketing/MarketingReport.java",
+          "symbol": "MarketingReport.renderCampaignSummary"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-09",
+      "kind": "ident",
+      "query": "exportToCsv writer",
+      "expect": [
+        {
+          "path": "unrelated/marketing/MarketingReport.java",
+          "symbol": "MarketingReport.exportToCsv"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-10",
+      "kind": "ident",
+      "query": "CallbackControllerTest returnsOkOnValidPayload",
+      "expect": [
+        {
+          "path": "src/test/java/com/pay/controller/CallbackControllerTest.java",
+          "symbol": "CallbackControllerTest.returnsOkOnValidPayload"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-11",
+      "kind": "ident",
+      "query": "TransactionServiceTest findsTransactionById",
+      "expect": [
+        {
+          "path": "src/test/java/com/pay/service/TransactionServiceTest.java",
+          "symbol": "TransactionServiceTest.findsTransactionById"
+        }
+      ]
+    },
+    {
+      "id": "pp-ident-12",
+      "kind": "ident",
+      "query": "transaction_events event_type STATUS_CHANGED",
+      "expect": [
+        {
+          "path": "src/main/resources/db/migration/V1__create_transactions.sql",
+          "symbol": "transaction_events"
+        },
+        {
+          "path": "src/main/java/com/pay/repository/TransactionRepository.java",
+          "symbol": "TransactionRepository.save"
+        }
+      ]
+    }
+  ],
+  "arms": [
+    {
+      "surface": "context",
+      "arm": "hybrid",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-11": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "pp-ident-12": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-04": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "pp-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-06": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-10": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-13": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0.058823529411764705,
+          "first_rank": 17
+        },
+        "pp-nl-15": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-19": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "pp-nl-20": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "semantic",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-12": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-13": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-20": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "hybrid+tests",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-11": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "pp-ident-12": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-04": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "pp-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-06": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-10": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-13": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0.058823529411764705,
+          "first_rank": 17
+        },
+        "pp-nl-15": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-19": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "pp-nl-20": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "semantic+tests",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-12": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-06": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-13": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-20": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "lexical",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-11": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "pp-ident-12": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-04": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-06": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-09": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-13": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0.05,
+          "first_rank": 20
+        },
+        "pp-nl-15": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-16": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-19": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-20": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:lexical+semantic:shape",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-12": {
+          "recall": 0.5,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-10": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-13": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0.022222222222222223,
+          "first_rank": 45
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0.03571428571428571,
+          "first_rank": 28
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-20": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:lexical+semantic:equal",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-12": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-10": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-13": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0.04,
+          "first_rank": 25
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-18": {
+          "recall": 0.5,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-20": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:lexical+semantic:lex2x",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-12": {
+          "recall": 0.5,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-10": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-13": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0.05263157894736842,
+          "first_rank": 19
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0.1,
+          "first_rank": 10
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-18": {
+          "recall": 0.5,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-20": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:lexical+semantic:lex4x",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-ident-12": {
+          "recall": 0.5,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-10": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-13": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0.05263157894736842,
+          "first_rank": 19
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0.125,
+          "first_rank": 8
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-18": {
+          "recall": 0.5,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-20": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        }
+      }
+    },
+    {
+      "surface": "context",
+      "arm": "fuse:hybrid+semantic:lex2x",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-12": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-10": {
+          "recall": 0,
+          "rr": 0.16666666666666666,
+          "first_rank": 6
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-13": {
+          "recall": 0,
+          "rr": 0.04,
+          "first_rank": 25
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0.05555555555555555,
+          "first_rank": 18
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0.08333333333333333,
+          "first_rank": 12
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-18": {
+          "recall": 0.5,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-20": {
+          "recall": 0,
+          "rr": 0.0625,
+          "first_rank": 16
+        }
+      }
+    },
+    {
+      "surface": "search",
+      "arm": "lexical",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-ident-02": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-ident-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-ident-04": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-ident-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-12": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-01": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-02": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-03": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-04": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-05": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-06": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-07": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-08": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-09": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-10": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-11": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-12": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-13": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-16": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-17": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-18": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-19": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-20": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        }
+      }
+    },
+    {
+      "surface": "search",
+      "arm": "hybrid",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-12": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-13": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-20": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        }
+      }
+    },
+    {
+      "surface": "search",
+      "arm": "semantic",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-12": {
+          "recall": 0,
+          "rr": 0.14285714285714285,
+          "first_rank": 7
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-06": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-13": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-20": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        }
+      }
+    },
+    {
+      "surface": "search",
+      "arm": "hybrid+tests",
+      "scores": {
+        "pp-ident-01": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-ident-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-03": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-ident-04": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-05": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-06": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-07": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-09": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-ident-12": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-01": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-02": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-03": {
+          "recall": 0.5,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-04": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-05": {
+          "recall": 1,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-06": {
+          "recall": 0.5,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-07": {
+          "recall": 1,
+          "rr": 0.2,
+          "first_rank": 5
+        },
+        "pp-nl-08": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-09": {
+          "recall": 0.5,
+          "rr": 0.25,
+          "first_rank": 4
+        },
+        "pp-nl-10": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-11": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-12": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-13": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        },
+        "pp-nl-14": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-15": {
+          "recall": 0,
+          "rr": 0,
+          "first_rank": 0
+        },
+        "pp-nl-16": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-17": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-18": {
+          "recall": 1,
+          "rr": 1,
+          "first_rank": 1
+        },
+        "pp-nl-19": {
+          "recall": 1,
+          "rr": 0.5,
+          "first_rank": 2
+        },
+        "pp-nl-20": {
+          "recall": 1,
+          "rr": 0.3333333333333333,
+          "first_rank": 3
+        }
+      }
+    }
+  ],
+  "latency": [
+    {
+      "name": "context/hybrid",
+      "n": 32,
+      "p50_us": 12027,
+      "p95_us": 22042,
+      "max_us": 23128
+    },
+    {
+      "name": "context/lexical",
+      "n": 32,
+      "p50_us": 6033,
+      "p95_us": 14880,
+      "max_us": 49483
+    },
+    {
+      "name": "search/hybrid",
+      "n": 32,
+      "p50_us": 4287,
+      "p95_us": 14026,
+      "max_us": 22860
+    },
+    {
+      "name": "search/lexical",
+      "n": 32,
+      "p50_us": 3794,
+      "p95_us": 15000,
+      "max_us": 36006
+    },
+    {
+      "name": "search/semantic",
+      "n": 32,
+      "p50_us": 3256,
+      "p95_us": 30959,
+      "max_us": 48368
+    },
+    {
+      "name": "semantic/top50",
+      "n": 32,
+      "p50_us": 638,
+      "p95_us": 1759,
+      "max_us": 3848
+    }
+  ]
+}

@@ -56,7 +56,7 @@ On your own code, with a compiler index imported, `graphlume accuracy` measures 
 
 ## Symbol lookup
 
-Does the name an agent types find the definition it meant? Each case is a query typed the way people type names, part of it, the wrong case, snake_case for a camelCase name (or the reverse for SQL), a typo, `Owner.member`, `package.Name`, and the definitions it means. This measures entity lookup only. Free-text and semantic search over code are a design non-goal and are not scored.
+Does the name an agent types find the definition it meant? Each case is a query typed the way people type names, part of it, the wrong case, snake_case for a camelCase name (or the reverse for SQL), a typo, `Owner.member`, `package.Name`, and the definitions it means. This measures entity lookup only. Opt-in semantic search is measured separately below.
 
 **Method.** `graphlume bench` runs each query down the ladder the `symbol` action offers, with the same registry calls in the same order: exact name (case-sensitive), then `Owner.member` against qualified names, then `match=fuzzy` (prefix, substring, letters in order, a typo or two, case ignored). The first rung that returns anything answers. Over the definitions it returns:
 
@@ -92,6 +92,38 @@ A lookup that returns nothing scores 0. Rates are means over cases. Five cases p
 **Where it misses.** `find_symbols_by_name` ranks `Registry.FindSymbolsByName` 8th, behind seven production interfaces and adapters with the same method name, and `Registry.FindSymbolsByName` ranks it second behind the `capability.Registry` interface. precision@5 is lowest for partial and wrong-case queries (0.27 and 0.61 on this repository) because fuzzy lists every definition of each similar name.
 
 **Speed.** A fuzzy lookup on this repository's index (58,000 definitions) took 0.8 to 1.6 s in the store, 2.7 s for a whole `graphlume` call: each of up to eight trigrams read every symbol row of the run. It now reads the run's names once, from a covering index (migration 0048), in 55 to 130 ms; the whole call takes 0.45 s, and the 25-case self lookup bench runs in 1.7 s instead of 35 s.
+
+---
+
+## Semantic search recall (opt-in)
+
+Semantic search is off by default (`graphlume semantic enable` turns it on). A semantic hit is a discovery mode, never a confidence: it ranks candidates and never makes an edge `high` or `exact`.
+
+**Method.** `internal/semantic/eval` answers each query of a set written by reading the code, never by running the tool, on two surfaces: the context pack (`context`) and the MCP `search` tool (`search`), each in three arms: lexical only, hybrid (lexical plus semantic), and semantic alone. A query is `nl` (phrased in words the code does not use) or `ident` (phrased with the code's identifier words). **R@5** is the share of expected symbols (or files, for `search`) in the first five results; **MRR** is the mean reciprocal rank of the first expected one; both in points. Half of each set is held out from any tuning (`Split`, by id) and reported apart. Corpora: this repository (`testdata/graphlume.json`) and the payment fixture (`testdata/payment-platform.json`), the same two corpora as the symbol lookup sets above. Model: the pinned built-in model. The table is computed from the committed results in `internal/semantic/eval/testdata/results/` (`TestBenchmarksSemanticTableMatchesTheCommittedRuns`).
+
+**Measured 14 Dec 2026:**
+
+<!-- semantic-eval:begin -->
+| Corpus | Model | Surface | Arm | Queries | R@5 | MRR | nl R@5 | ident R@5 | held-out R@5 |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|
+| graphlume | blink-code-16m-int8 | context | lexical | 80 | 43.8 | 36.9 | 18.0 | 86.7 | 40.0 |
+| graphlume | blink-code-16m-int8 | context | hybrid | 80 | 53.8 | 47.3 | 32.0 | 90.0 | 52.5 |
+| graphlume | blink-code-16m-int8 | context | semantic | 80 | 57.5 | 44.3 | 35.0 | 95.0 | 60.0 |
+| graphlume | blink-code-16m-int8 | search | lexical | 80 | 28.8 | 26.2 | 8.0 | 63.3 | 30.0 |
+| graphlume | blink-code-16m-int8 | search | hybrid | 80 | 66.2 | 51.9 | 48.0 | 96.7 | 67.5 |
+| graphlume | blink-code-16m-int8 | search | semantic | 80 | 61.2 | 45.9 | 40.0 | 96.7 | 60.0 |
+| payment-platform | blink-code-16m-int8 | context | lexical | 32 | 59.4 | 27.7 | 40.0 | 91.7 | 56.2 |
+| payment-platform | blink-code-16m-int8 | context | hybrid | 32 | 65.6 | 32.7 | 50.0 | 91.7 | 62.5 |
+| payment-platform | blink-code-16m-int8 | context | semantic | 32 | 87.5 | 72.2 | 85.0 | 91.7 | 87.5 |
+| payment-platform | blink-code-16m-int8 | search | lexical | 32 | 17.2 | 18.8 | 0.0 | 45.8 | 15.6 |
+| payment-platform | blink-code-16m-int8 | search | hybrid | 32 | 89.1 | 77.1 | 85.0 | 95.8 | 90.6 |
+| payment-platform | blink-code-16m-int8 | search | semantic | 32 | 85.9 | 70.6 | 82.5 | 91.7 | 84.4 |
+<!-- semantic-eval:end -->
+
+**Reproduce.** `graphlume semantic enable`, build an index of each corpus, then run `TestRecallHarness` with `GRAPHLUME_EVAL_DB`, `GRAPHLUME_EVAL_MODEL`, `GRAPHLUME_EVAL_QUERIES` and `GRAPHLUME_EVAL_OUT` set, and `TestRecallReport` over the results.
+
+**Verdict.** The gate is 5 points of R@5 gained on `nl` queries without losing more than 1 point on `ident` queries, on the held-out half and on both corpora. On the `search` surface the hybrid arm met it. On the `context` surface the arm chosen on the tuning half did not: it lost 8.3 points on `ident` queries on the payment fixture. Semantic search stays an opt-in discovery aid.
+
 
 ---
 
