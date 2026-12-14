@@ -878,7 +878,7 @@ func TestCommandNamesFollowTheConvention(t *testing.T) {
 	walk(NewRoot(), "")
 }
 
-var flagUsageName = regexp.MustCompile(`(?m)^\s+(?:-\w, )?--([^\s=]+)`)
+var flagUsageName = regexp.MustCompile(`(?m)^\s+(?:-\w, )?--([^\s=\[]+)`)
 
 // localFlagNames reads a command's flag names from its usage text, which keeps
 // this test off a direct dependency on the flag library.
