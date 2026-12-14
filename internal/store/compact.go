@@ -137,10 +137,11 @@ type CompactResult struct {
 // connection under WAL, and the checkpoint waits at most
 // checkpointTruncateWait for a reader (see checkpointWAL).
 func Compact(ctx context.Context, db *DB) (CompactResult, error) {
-	return compact(ctx, db, CompactMinFreeBytes, CompactMinFreeFraction)
+	return compact(ctx, db, CompactMinFreeBytes, CompactMinFreeFraction, compactBudget)
 }
 
-func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64) (CompactResult, error) {
+// budget bounds the time spent freeing pages (compactBudget outside tests).
+func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64, budget time.Duration) (CompactResult, error) {
 	var res CompactResult
 	if db == nil || db.path == "" {
 		return res, nil
@@ -154,7 +155,7 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64) (
 	}
 
 	w := db.Writer()
-	deadline := time.Now().Add(compactBudget)
+	deadline := time.Now().Add(budget)
 	remaining := before.FreePages
 	for remaining > 0 && time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {

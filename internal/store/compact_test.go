@@ -73,7 +73,9 @@ func TestCompactReclaimsAndShrinksFile(t *testing.T) {
 		t.Fatalf("free space %d, want about 8 MiB", before.FreeBytes())
 	}
 
-	res, err := compact(ctx, db, 1<<20, 0.2)
+	// A minute, not compactBudget: this checks that every free page goes, and
+	// under the race detector on a loaded machine 3 s can end after one chunk.
+	res, err := compact(ctx, db, 1<<20, 0.2, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +114,7 @@ func TestCompactBelowThresholdDoesNothing(t *testing.T) {
 		t.Fatalf("Compact = %+v, want nothing below the threshold", res)
 	}
 	// And the fraction alone holds it back too.
-	res, err = compact(ctx, db, 1, 0.99)
+	res, err = compact(ctx, db, 1, 0.99, compactBudget)
 	if err != nil || res.ReclaimedBytes != 0 {
 		t.Fatalf("compact at 99%% = %+v, %v; want nothing", res, err)
 	}
@@ -160,7 +162,7 @@ func TestCompactSkipsDatabaseWithoutAutoVacuum(t *testing.T) {
 	if fs.AutoVacuum != AutoVacuumNone {
 		t.Fatalf("auto_vacuum = %q, want none: Open must not change an existing database", fs.AutoVacuum)
 	}
-	res, err := compact(ctx, db, 1, 0.01)
+	res, err := compact(ctx, db, 1, 0.01, compactBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +195,7 @@ func TestCompactWithOpenReader(t *testing.T) {
 	}
 
 	start := time.Now()
-	res, err := compact(ctx, db, 1<<20, 0.2)
+	res, err := compact(ctx, db, 1<<20, 0.2, compactBudget)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -71,7 +71,7 @@ func TestCompactCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := compact(context.Background(), db, 0, 0); err != nil {
+	if _, err := compact(context.Background(), db, 0, 0, compactBudget); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -143,7 +143,7 @@ func TestCompactCrashRecovery(t *testing.T) {
 				if got := keepSum(t, db); got != sum {
 					t.Fatalf("rows after the crash = %s, want %s", got, sum)
 				}
-				if _, err := compact(ctx, db, 0, 0); err != nil {
+				if _, err := compact(ctx, db, 0, 0, compactBudget); err != nil {
 					t.Fatal(err)
 				}
 				after, err := ReadFreeSpace(ctx, db)
