@@ -67,3 +67,22 @@ func TestCellsGroupByRepositoryAndObservedTier(t *testing.T) {
 		t.Fatalf("repos = %+v", c.Repos)
 	}
 }
+
+func TestSameTypeAcceptsEitherConstructorSide(t *testing.T) {
+	cases := []struct {
+		name, edge, callee string
+		want               bool
+	}{
+		{"equal", "a/X.cs:X", "a/X.cs:X", true},
+		{"edge names the constructor", "a/X.cs:X.X", "a/X.cs:X", true},
+		{"compiler names the constructor", "a/X.cs:X", "a/X.cs:X.X", true},
+		{"same name in another directory", "a/X.cs:X", "b/X.cs:X", false},
+		{"another file of a partial or generic twin", "a/X.TResult.cs:X", "a/X.cs:X", false},
+		{"different type", "a/X.cs:X", "a/X.cs:Y", false},
+	}
+	for _, c := range cases {
+		if got := sameType(c.edge, c.callee, "X"); got != c.want {
+			t.Errorf("%s: sameType(%q, %q) = %v, want %v", c.name, c.edge, c.callee, got, c.want)
+		}
+	}
+}

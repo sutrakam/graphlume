@@ -52,7 +52,7 @@ func Adjudicate(edges []registry.HeuristicEdge, truth []registry.TruthCallSite) 
 				if t.CalleeName != e.DstName {
 					continue
 				}
-				if t.CalleeFQN == e.DstFQN || t.CalleeFQN == e.DstFQN+"."+t.CalleeName {
+				if sameType(e.DstFQN, t.CalleeFQN, t.CalleeName) {
 					out[i] = Correct
 					break
 				}
@@ -73,6 +73,16 @@ func Adjudicate(edges []registry.HeuristicEdge, truth []registry.TruthCallSite) 
 		}
 	}
 	return out
+}
+
+// sameType says whether an INSTANTIATES edge and a compiler callee name the
+// same class: equal FQNs, or the constructor symbol on either side (the
+// compiler may record the class and the resolver the constructor, or the
+// reverse). Another part of a partial class, or a generic twin declared in
+// another file, has a different FQN (it carries its file) and stays Wrong:
+// an FQN does not carry type arity, so the two cannot be told apart here.
+func sameType(edgeFQN, calleeFQN, name string) bool {
+	return edgeFQN == calleeFQN || calleeFQN == edgeFQN+"."+name || edgeFQN == calleeFQN+"."+name
 }
 
 // RepoEvidence is one repository's adjudicated edges.

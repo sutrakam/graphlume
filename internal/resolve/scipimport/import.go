@@ -705,6 +705,11 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	// Pass 1: join compiler definitions to indexed symbols. It reads lines, not
 	// columns, so it asks for no text to convert them (runMode.ingest).
 	fqnToID := make(map[string]int64, tb.symbols)
+	// A compiler symbol string that two files of the repository both define
+	// (see sharedSymbols). The importer used to keep whichever came last, so a
+	// reference to the type in one project became an exact edge to the
+	// same-named type in a sibling project.
+	shared := sharedSymbols{}
 	// The definitions joined by name alone (symbolTable.lookup): an edge with
 	// one of them as an endpoint is the index's guess at what the compiler
 	// meant, and is stored as such (provenOnlyIfDirect).
@@ -783,6 +788,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 				continue
 			}
 			res.SymbolsMatched++
+			shared.note(s.FQN, id, f.Path, fqnToID)
 			fqnToID[s.FQN] = id
 			if !how.Direct() {
 				byName[s.FQN] = struct{}{}
@@ -850,7 +856,7 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	}
 
 	// Pass 2: resolve relations against the completed table and write edges.
-	lookup := func(fqn string) (int64, bool) { id, ok := fqnToID[fqn]; return id, ok }
+	shared.settle(fqnToID)
 	var pending []model.Edge
 
 	var written map[registry.EdgeKey]struct{}
@@ -876,6 +882,9 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 				continue
 			}
 			id, ok := fqnToID[s.FQN]
+			if own, dup := shared.own(s.FQN, f.Path); dup {
+				id, ok = own, true
+			}
 			if !ok {
 				continue
 			}
@@ -883,10 +892,21 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			kept = append(kept, s)
 		}
 		f.Symbols = kept
+		lookup := func(fqn string) (int64, bool) {
+			if id, ok := shared.nearest(fqn, f.Path); ok {
+				return id, true
+			}
+			if shared.has(fqn) {
+				return 0, false
+			}
+			id, ok := fqnToID[fqn]
+			return id, ok
+		}
 
 		if mode.proof != nil {
 			for _, site := range f.Sites {
 				_, matched := fqnToID[site.DstFQN]
+				matched = matched || shared.has(site.DstFQN)
 				d, defined := definedAll[site.DstFQN]
 				mode.proof.site(f.Path, site, siteTarget{matched: matched, defined: defined, defPath: d.path, kind: d.kind})
 			}
@@ -1261,4 +1281,107 @@ func (imp *Importer) recordExternalSites(ctx context.Context, mode runMode, tb *
 		}
 	}
 	return imp.reg.ReplaceExternalSites(ctx, cleared, byFile)
+}
+
+// sharedSymbols tracks a compiler symbol string defined by more than one file.
+//
+// Some indexers do not make a symbol string unique across a repository:
+// scip-dotnet drops the namespace, so `Output/LevelTokenRenderer#` names the
+// class in Serilog.Sinks.Console and the unrelated class of the same name in
+// Serilog.Sinks.BrowserConsole. One fqn -> id map cannot hold both. For such a
+// string a reference is attributed to the definition nearest the referencing
+// file (the longest shared directory prefix), and to none when two are equally
+// near, since an exact edge to a guess is worse than no edge.
+type sharedSymbols struct {
+	byFQN map[string][]sharedDef
+}
+
+type sharedDef struct {
+	id   int64
+	path string
+}
+
+// note records a definition of fqn about to be written to fqnToID. It
+// remembers both definitions when fqnToID already holds another symbol of the
+// same fqn from a different file.
+func (s *sharedSymbols) note(fqn string, id int64, path string, fqnToID map[string]int64) {
+	if s.byFQN == nil {
+		s.byFQN = map[string][]sharedDef{}
+	}
+	defs, seen := s.byFQN[fqn]
+	if !seen {
+		if _, had := fqnToID[fqn]; !had {
+			s.byFQN[fqn] = []sharedDef{{id, path}}
+			return
+		}
+	}
+	s.byFQN[fqn] = append(defs, sharedDef{id, path})
+}
+
+// settle drops the single-definition entries and, for a string with several
+// definitions in different files, takes it out of fqnToID so that nothing
+// resolves it by accident.
+func (s *sharedSymbols) settle(fqnToID map[string]int64) {
+	for fqn, defs := range s.byFQN {
+		if !distinctFiles(defs) {
+			delete(s.byFQN, fqn)
+			continue
+		}
+		delete(fqnToID, fqn)
+	}
+}
+
+func distinctFiles(defs []sharedDef) bool {
+	for _, d := range defs[1:] {
+		if d.path != defs[0].path {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *sharedSymbols) has(fqn string) bool { _, ok := s.byFQN[fqn]; return ok }
+
+// own is the definition of fqn that lives in path, for a shared fqn.
+func (s *sharedSymbols) own(fqn, path string) (int64, bool) {
+	var id int64
+	for _, d := range s.byFQN[fqn] {
+		if d.path == path {
+			id = d.id
+		}
+	}
+	return id, id != 0
+}
+
+// nearest picks the definition of a shared fqn closest to the referencing
+// file, or reports false when none is strictly closest.
+func (s *sharedSymbols) nearest(fqn, from string) (int64, bool) {
+	defs := s.byFQN[fqn]
+	if len(defs) == 0 {
+		return 0, false
+	}
+	best, bestScore, tie := int64(0), -1, false
+	for _, d := range defs {
+		sc := sharedDirDepth(d.path, from)
+		switch {
+		case sc > bestScore:
+			best, bestScore, tie = d.id, sc, false
+		case sc == bestScore && d.id != best:
+			tie = true
+		}
+	}
+	if tie || bestScore < 0 {
+		return 0, false
+	}
+	return best, true
+}
+
+// sharedDirDepth counts the leading directories two paths have in common.
+func sharedDirDepth(a, b string) int {
+	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+	n := 0
+	for n < len(as)-1 && n < len(bs)-1 && as[n] == bs[n] {
+		n++
+	}
+	return n
 }
