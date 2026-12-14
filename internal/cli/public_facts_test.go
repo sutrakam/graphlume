@@ -54,7 +54,7 @@ func messagingStrings(t *testing.T) map[string]string {
 			out[m[1]] = m[2]
 		}
 	}
-	for _, k := range []string{"name", "tagline", "category", "one-line", "short", "long", "action", "claude-plugin", "vscode", "jetbrains", "citation"} {
+	for _, k := range []string{"name", "tagline", "category", "one-line", "short", "long", "action", "claude-plugin", "vscode", "jetbrains", "citation", "site-title", "site-description"} {
 		if out[k] == "" {
 			t.Fatalf("docs/growth/messaging.md has no %q string", k)
 		}
@@ -297,7 +297,7 @@ func TestPublicFactsDescriptions(t *testing.T) {
 			t.Error("messaging.md lists code-search; the first design non-goal is that GraphLume is not a code-search engine")
 		}
 	}
-	limits := map[string]int{"one-line": 100, "category": 80, "action": 125, "long": 350}
+	limits := map[string]int{"one-line": 100, "category": 80, "action": 125, "long": 350, "site-title": 60, "site-description": 160}
 	for k, n := range limits {
 		if len(msg[k]) > n {
 			t.Errorf("messaging.md %s is %d characters; its limit is %d", k, len(msg[k]), n)

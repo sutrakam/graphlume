@@ -5,7 +5,7 @@ keywords, proof points and comparison wording. Every README line, manifest
 description and listing text copies a string from this page verbatim, and
 `go test ./internal/cli/ -run PublicFacts` fails when a copy drifts.
 
-Updated: 2026-12-12, for v1.1.0.
+Updated: 2026-12-14, for v1.1.0.
 
 ## Voice
 
@@ -40,6 +40,8 @@ Copy these exactly. The limit column is the tightest place each one goes.
 | `short` | About 170 characters: npm, PyPI summary, `.mcpb` description, Scoop, winget short description, AUR, nfpm, Docker MCP catalog, GitHub description fallback | Compiler-proven code intelligence for AI coding agents: callers, blast radius and tests over MCP, each with file:line evidence and a confidence level. Local, one Go binary. |
 | `long` | 350 characters: GitHub description, winget description, `.mcpb` long description (first paragraph), directory forms | Compiler-proven code intelligence for AI coding agents. A local MCP server and CLI: callers, blast radius, tests, routes and tables, each with file:line evidence and a confidence level. Exact edges from SCIP and the Go type checker; graded tree-sitter edges elsewhere. One Go binary, no network requests while indexing or answering. |
 | `definition` | README hero definition line, llms.txt first paragraph; not a manifest string | GraphLume is a local code knowledge graph and MCP server for AI coding agents. GraphLume answers who calls this, what breaks and which tests cover it, with `file:line` evidence and a confidence level on every edge. |
+| `site-title` | 60 characters: the docs site home page `<title>` | GraphLume: local code knowledge graph and MCP server |
+| `site-description` | 160 characters: the docs site meta description and WebSite JSON-LD; not a manifest string | GraphLume is a local code knowledge graph and MCP server for AI coding agents: who calls this, what breaks and which tests cover it, with file:line evidence. |
 | `action` | 125 characters: GitHub Action `description` | Blast radius for pull requests from a local code graph: callers by confidence, tests to run, policy checks and SARIF. |
 | `claude-plugin` | Claude Code plugin and marketplace entry | Compiler-proven code intelligence in Claude Code: the GraphLume MCP server, five skills (explore, impact, refactor, debug, pr-review) and a read-only explorer subagent. |
 | `vscode` | VS Code extension: it describes the extension, not the product | Callers, impact, tests and implementations for the symbol under the cursor, read from the local GraphLume index. Every row carries its confidence tier. |
