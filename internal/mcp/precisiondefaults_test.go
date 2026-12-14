@@ -13,6 +13,7 @@ import (
 // TestContextServesLineRangesByDefault: context names each item's lines and
 // leaves the source out unless view=bodies asks for it.
 func TestContextServesLineRangesByDefault(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedTaskContextWithTiers)
 	task := map[string]any{"task": "update the Service", "min_confidence": "low", "fresh": true}
 
@@ -53,6 +54,7 @@ func TestContextServesLineRangesByDefault(t *testing.T) {
 // TestContextDefaultBudget: with no size given, context is assembled for the
 // precision default; a caller's max_tokens or item cap is kept as given.
 func TestContextDefaultBudget(t *testing.T) {
+	parallelTest(t)
 	b, _ := contextBudget(taskContextArgs{}, 200)
 	if b.MaxTokensEstimate != contextDefaultTokens {
 		t.Errorf("default budget is %d tokens, want %d", b.MaxTokensEstimate, contextDefaultTokens)
@@ -72,6 +74,7 @@ func TestContextDefaultBudget(t *testing.T) {
 // TestContextAndPackFloorDefault: context and pack leave out low
 // relationships unless the caller names a floor.
 func TestContextAndPackFloorDefault(t *testing.T) {
+	parallelTest(t)
 	if got, _ := parseContextMinConfidence(""); got != precisionFloor || precisionFloor != model.ConfidenceMedium {
 		t.Errorf("default floor is %q, want medium", got)
 	}
@@ -89,6 +92,7 @@ func TestContextAndPackFloorDefault(t *testing.T) {
 // line range rather than its body, and lists only medium and stronger
 // relationships unless asked; explicit values are kept.
 func TestPackPrecisionDefaults(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
 

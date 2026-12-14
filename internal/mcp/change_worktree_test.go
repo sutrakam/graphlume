@@ -40,6 +40,7 @@ func gitIn(t *testing.T, root string, args ...string) {
 // TestChangesWorktreeMode: head=WORKTREE reads what is edited and not yet
 // committed, head=STAGED only what is staged, and HEAD neither.
 func TestChangesWorktreeMode(t *testing.T) {
+	parallelTest(t)
 	root := changesRepo(t)
 	if err := os.WriteFile(filepath.Join(root, "svc/flow.go"), []byte("package svc\n// edited\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -78,6 +79,7 @@ func TestChangesWorktreeMode(t *testing.T) {
 // TestStandardProfileHasChanges: changes and implementations are on the
 // standard profile and reachable through the front door.
 func TestStandardProfileHasChanges(t *testing.T) {
+	parallelTest(t)
 	_, standard := ProfileTools()
 	have := map[string]bool{}
 	for _, n := range standard {
@@ -110,6 +112,7 @@ func TestStandardProfileHasChanges(t *testing.T) {
 // TestDiffAliasStillWorks: diff is the old name of compress_diff and answers
 // the same for one release.
 func TestDiffAliasStillWorks(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	diff := "diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -1,1 +1,2 @@\n package x\n+var y = 1\n"
 	a := callTool(t, fs.sess, "compress_diff", map[string]any{"diff": diff})

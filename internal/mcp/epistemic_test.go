@@ -49,6 +49,7 @@ func seedChargeWithCalls(outcomes ...registry.Resolution) func(context.Context, 
 }
 
 func TestImpactLowerBoundWhenReceiversUnresolved(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedChargeWithCalls(registry.ResolutionResolved, registry.ResolutionUnresolved, registry.ResolutionAmbiguous))
 	_, res := answer(t, sess, "impact", map[string]any{"symbol": "Charge"})
 	if res.IsError {
@@ -66,6 +67,7 @@ func TestImpactLowerBoundWhenReceiversUnresolved(t *testing.T) {
 }
 
 func TestImpactExactWhenFullyResolved(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedChargeWithCalls(registry.ResolutionResolved, registry.ResolutionResolved))
 	_, res := answer(t, sess, "impact", map[string]any{"symbol": "Charge"})
 	r := structured(t, res.StructuredContent)
@@ -80,6 +82,7 @@ func TestImpactExactWhenFullyResolved(t *testing.T) {
 // no calls to miss and would be called "exact" with every one of its users
 // out of sight (, the import fan-out case).
 func TestImpactOnAValueClaimsNoCompleteness(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {
@@ -112,6 +115,7 @@ func TestImpactOnAValueClaimsNoCompleteness(t *testing.T) {
 // the call may be the other overload's (, the Java and C#
 // same-arity overload case).
 func TestImpactOnAnOverloadChosenByGuessIsAmbiguous(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {

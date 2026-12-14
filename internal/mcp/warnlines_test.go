@@ -19,6 +19,7 @@ import (
 // Check 8 of the pre-release audit; tests/answers covers the empty answers.
 
 func TestUnknownRootLeadsUnknown(t *testing.T) {
+	parallelTest(t)
 	self := t.TempDir()
 	pool := multirepo.NewPool(multirepo.RuntimePoolConfig{}, func(_ context.Context, root string) (*multirepo.Runtime, error) {
 		return &multirepo.Runtime{Value: fakeRootCaller{root: root}}, nil
@@ -34,6 +35,7 @@ func TestUnknownRootLeadsUnknown(t *testing.T) {
 }
 
 func TestNoCommittedIndexLeadsUnknown(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -64,6 +66,7 @@ func TestNoCommittedIndexLeadsUnknown(t *testing.T) {
 // An empty relationship answer whose index is part built opens INCOMPLETE and
 // names why; one with rows leaves them to their own evidence.
 func TestUnseenClauseLeadsOnlyAnEmptyAnswer(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Summary: "0 caller(s) of X are recorded.", Reliability: &Reliability{Level: ReliabilityGood},
 		unseenClause: "an update of the index is part way through (1 changed file(s) not applied yet)"}
 	if lead := r.lead(); !strings.HasPrefix(lead, leadIncomplete+" — an update of the index is part way through") {

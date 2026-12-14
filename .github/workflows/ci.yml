@@ -74,8 +74,9 @@ jobs:
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: unit and integration tests (race detector, coverage)
         # internal/cli runs in test-cli, internal/mcp and internal/pipeline in
-        # test-sharded, split across runners: under -race each takes 30
-        # minutes or more on one.
+        # test-sharded, split across runners: internal/mcp runs its tests in
+        # parallel and takes two shards, internal/pipeline runs one at a time and
+        # takes six.
         # The profile credits each package with its own tests only; the weekly
         # workflow measures cross-package. The coverage job checks the floors
         # over this profile and the test-sharded ones together.
@@ -134,9 +135,8 @@ jobs:
         # internal/pipeline runs its tests one at a time, so it needs more
         # shards than internal/mcp to stay well inside the timeout under -race.
         include:
-          - { pkg: mcp, shard: 1, of: 3 }
-          - { pkg: mcp, shard: 2, of: 3 }
-          - { pkg: mcp, shard: 3, of: 3 }
+          - { pkg: mcp, shard: 1, of: 2 }
+          - { pkg: mcp, shard: 2, of: 2 }
           - { pkg: pipeline, shard: 1, of: 6 }
           - { pkg: pipeline, shard: 2, of: 6 }
           - { pkg: pipeline, shard: 3, of: 6 }
@@ -153,7 +153,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tests=$(go test -list . "./internal/$PKG/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
+          tests=$(go test -race -covermode=atomic -list . "./internal/$PKG/" | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
           go test -race -covermode=atomic -coverprofile="coverage-$PKG-$SHARD.out" -timeout 25m \
             -run "^($(echo "$tests" | paste -sd '|' -))\$" "./internal/$PKG/"
@@ -216,11 +216,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
       - name: race-detector tests, one third of them
-        env: { SHARD: "${{ matrix.shard }}" }
+        env: { SHARD: "${{ matrix.shard }}", OF: 3 }
         shell: bash
         run: |
           set -euo pipefail
-          tests=$(go test -tags slow -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
+          tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n="$OF" -v s="$SHARD" 'NR % n == s % n')
           test -n "$tests"
           go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
       - name: stop the run on the first failure

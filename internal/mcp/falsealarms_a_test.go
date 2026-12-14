@@ -34,6 +34,7 @@ func goFuncMentionedInProse(b *indexBuilder) {
 	b.wellBound("go", ".go")
 }
 
+// Sequential: its time bound does not hold beside the parallel tests.
 func TestAMarkdownOrWorkflowLineIsNotAFunctionPassedAsAValue(t *testing.T) {
 	fs := serverFor(t, goFuncMentionedInProse)
 	for _, tc := range []struct {
@@ -65,6 +66,7 @@ func passedByNameBesideProse(b *indexBuilder) {
 }
 
 func TestARealValueUseStillFiresAndProseBesideItIsNotCounted(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, passedByNameBesideProse)
 	callers := mustAnswer(t, fs, "callers", map[string]any{"name": "handleResponse"})
 	first := firstLine(callers)
@@ -80,6 +82,7 @@ func TestARealValueUseStillFiresAndProseBesideItIsNotCounted(t *testing.T) {
 // importListAndPrototype are hono's mergePath (three import-list lines) and
 // jq's jv_parser_free (the extra occurrence is its prototype in a header).
 func TestAnImportListAndAPrototypeAreNotFunctionsPassedAsValues(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		b.fileText("src/utils/url.ts", "typescript", "export const mergePath = (a: string, b: string) => a + b\n", fn("mergePath", 1, 1))
 		b.fileText("src/client.ts", "typescript", strings.Join([]string{

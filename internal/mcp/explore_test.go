@@ -15,6 +15,7 @@ import (
 )
 
 func TestExploreTool(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
 	ctx := context.Background()
 
@@ -64,6 +65,7 @@ func TestExploreTool(t *testing.T) {
 }
 
 func TestExploreReportsSectionErrors(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
 	fs.srv.exploreEdgePageHook = func(ctx context.Context, runID, symID int64, incoming bool, limit, offset int, filter registry.EdgeFilter) ([]registry.EdgeHit, int, error) {
 		if incoming {
@@ -100,6 +102,7 @@ func TestExploreReportsSectionErrors(t *testing.T) {
 }
 
 func TestExploreImpactMatchesImpactTool(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedMixedConfidence, withProfile(config.MCPFull))
 
 	_, impRes := answer(t, fs.sess, "impact", map[string]any{"symbol": "Login", "path": "auth/Login.java"})
@@ -135,6 +138,7 @@ func TestExploreImpactMatchesImpactTool(t *testing.T) {
 }
 
 func TestExploreMarksListTruncation(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {
@@ -196,6 +200,7 @@ func TestExploreMarksListTruncation(t *testing.T) {
 
 // An MCP answer is for an agent: it never points the reader at the portal.
 func TestExploreNoPortalNote(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPFull))
 	res, err := fs.sess.CallTool(context.Background(), &sdk.CallToolParams{
 		Name:      "explore",

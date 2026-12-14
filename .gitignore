@@ -104,3 +104,8 @@ docs/growth/PLAN.md
 /docs/growth/PLAN.md
 /docs/internal/
 /RELEASE_READINESS_REPORT.md
+
+# Docs site (mkdocs.yml): build output and the local toolchain
+/site/
+/.venv-docs/
+__pycache__/

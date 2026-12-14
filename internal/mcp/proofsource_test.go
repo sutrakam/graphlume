@@ -10,6 +10,7 @@ import (
 // An answer from an index whose compiler proof was pulled from CI says so,
 // with the run and whether it was attested; one built here says nothing.
 func TestAnswersSayWhereProofSourceCameFrom(t *testing.T) {
+	parallelTest(t)
 	meta := t.TempDir()
 	fs := newFullServer(t, seedChain, func(d *Deps) { d.MetaDir = meta })
 	before := resultText(callTool(t, fs.sess, "callers", map[string]any{"name": "leaf"}))

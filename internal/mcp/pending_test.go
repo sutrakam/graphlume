@@ -24,6 +24,7 @@ func seedChargeSitesPending(paths ...string) func(context.Context, *registry.Reg
 // TestAnswerOnAPendingFileLeadsIncomplete: the answer's rows sit in a file an
 // update has not applied yet, so its first line must say so and name it.
 func TestAnswerOnAPendingFileLeadsIncomplete(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedChargeSitesPending("billing/billing.go", "other/x.go"))
 	text, res := answer(t, sess, "impact", map[string]any{"symbol": "Charge"})
 	if res.IsError {
@@ -45,6 +46,7 @@ func TestAnswerOnAPendingFileLeadsIncomplete(t *testing.T) {
 // TestPendingElsewhereIsANoteNotALead: a pending file the answer does not
 // draw on is worth a note, not a lead.
 func TestPendingElsewhereIsANoteNotALead(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedChargeSitesPending("other/x.go"))
 	text, _ := answer(t, sess, "impact", map[string]any{"symbol": "Charge"})
 	if strings.Contains(firstLine(text), "part of an update not yet applied") {
@@ -57,6 +59,7 @@ func TestPendingElsewhereIsANoteNotALead(t *testing.T) {
 
 // TestNoPendingNoNote guards the common case from noise.
 func TestNoPendingNoNote(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedChargeSites)
 	if text, _ := answer(t, sess, "impact", map[string]any{"symbol": "Charge"}); strings.Contains(text, "not applied yet") {
 		t.Errorf("pending note shown with nothing pending:\n%s", text)
@@ -67,6 +70,7 @@ func TestNoPendingNoNote(t *testing.T) {
 // update has not applied yet, lead INCOMPLETE, and the verdict graded beside
 // that lead may not tell the agent to act on them.
 func TestPendingLeadAndVerdictAgree(t *testing.T) {
+	parallelTest(t)
 	clause := "billing/billing.go is part of an update not yet applied, so what is shown for it may describe its earlier text"
 	r := &Response{
 		Items: []Item{
@@ -95,6 +99,7 @@ func TestPendingLeadAndVerdictAgree(t *testing.T) {
 // header says how far, "index updating: N of M files", and says nothing once
 // the pass has ended.
 func TestAnswerCarriesIndexUpdating(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		seedChargeSitesPending("a.go", "b.go", "c.go", "other/x.go")(ctx, reg, runID)
 		if err := reg.DropPendingChanges(ctx, runID, []string{"a.go"}); err != nil {

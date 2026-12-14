@@ -25,6 +25,7 @@ func renderContent(res *sdk.CallToolResult) string {
 }
 
 func TestHintForKindCoversEveryKindItClaims(t *testing.T) {
+	parallelTest(t)
 	for _, k := range []errs.Kind{
 		errs.KindInvalid, errs.KindNotFound, errs.KindConflict, errs.KindCorrupt,
 	} {
@@ -41,6 +42,7 @@ func TestHintForKindCoversEveryKindItClaims(t *testing.T) {
 // Corruption must never suggest retrying. Telling a user to retry a corrupt
 // index is actively harmful — errs documents exactly this at errs.go.
 func TestCorruptHintSaysReindexNotRetry(t *testing.T) {
+	parallelTest(t)
 	_, hint := hintForKind(errs.KindCorrupt)
 	lower := strings.ToLower(hint)
 	if !strings.Contains(lower, "reindex") && !strings.Contains(lower, "graphlume index") {
@@ -52,6 +54,7 @@ func TestCorruptHintSaysReindexNotRetry(t *testing.T) {
 }
 
 func TestNotFoundHintNamesAConcreteNextCall(t *testing.T) {
+	parallelTest(t)
 	_, hint := hintForKind(errs.KindNotFound)
 	if !strings.Contains(hint, "search") && !strings.Contains(hint, "symbol") {
 		t.Errorf("a not_found hint must name a tool to call next, got %q", hint)
@@ -64,6 +67,7 @@ func TestNotFoundHintNamesAConcreteNextCall(t *testing.T) {
 // KindTransient is the retryable kind, and KindCancelled is explicitly
 // "not a failure and must not be reported as one".
 func TestTransientCancelledUnsupportedGetHonestHints(t *testing.T) {
+	parallelTest(t)
 	for _, tc := range []struct {
 		kind errs.Kind
 		want string
@@ -89,6 +93,7 @@ func TestTransientCancelledUnsupportedGetHonestHints(t *testing.T) {
 // the review flagged: KindTransient should tell the agent to retry, while
 // KindCorrupt must never suggest that (see TestCorruptHintSaysReindexNotRetry).
 func TestTransientHintMentionsRetryCorruptDoesNot(t *testing.T) {
+	parallelTest(t)
 	_, transientHint := hintForKind(errs.KindTransient)
 	if !strings.Contains(strings.ToLower(transientHint), "retry") {
 		t.Errorf("transient hint must mention retrying, got %q", transientHint)
@@ -100,6 +105,7 @@ func TestTransientHintMentionsRetryCorruptDoesNot(t *testing.T) {
 }
 
 func TestFailWithRendersCodeAndHint(t *testing.T) {
+	parallelTest(t)
 	res, _, err := failWith("bad_argument", "Pass a non-empty name.", "name must not be empty")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

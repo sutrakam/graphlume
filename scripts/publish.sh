@@ -92,10 +92,12 @@ leaks=$(cd "$out" && grep -rnI -i -e 'github.com/satyendrakumarsingh' -e 'satyen
 # A line that names a private path on purpose (a test's list of directories
 # to skip when they exist) carries the marker "publish: private path" and is
 # not counted; it reads nothing and links nowhere.
+# llms-full.txt is generated into the docs site, not the tree, so only a link
+# to it as a repository file dangles; naming it (the generator) does not.
 dangling=$(cd "$out" && grep -rnI -e 'docs/verification/' -e 'docs/design/' -e 'docs/plans/' -e 'internal/studio' -e 'tests/studio' \
   -e "'internal', 'studio'" -e 'docs/superpowers' -e 'docs/rfc-review' -e 'architecture-and-implementation.md' \
   -e 'scaling-challenges-for-architect-review' -e 'scripts/publish' -e 'scripts/pre-push.sh' -e 'scripts/importpr' \
-  -e 'llms-full.txt' -e 'docs/reference/cli.md' \
+  -e '](llms-full.txt' -e '](\.\./llms-full.txt' -e 'blob/main/llms-full.txt' -e 'sutrakam/graphlume/main/llms-full.txt' -e 'docs/reference/cli.md' \
   --include='*.md' --include='*.go' --include='*.yml' --include='*.yaml' --include='*.txt' --include='*.sh' --include='*.py' \
   --include='*.ts' --include='*.js' . 2>/dev/null | grep -v 'publish: private path' || true)
 if [ -n "$dangling" ]; then

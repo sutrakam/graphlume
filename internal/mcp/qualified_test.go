@@ -30,6 +30,7 @@ func twoGuards(b *indexBuilder) {
 // TestAQualifiedNameSelectsTheMemberOfThatOwner: `Guard.AgainstNull` was
 // answered "No symbol named", while the bare AgainstNull worked.
 func TestAQualifiedNameSelectsTheMemberOfThatOwner(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, twoGuards)
 
 	bare, _ := answer(t, fs.sess, "impact", map[string]any{"symbol": "AgainstNull"})
@@ -65,6 +66,7 @@ func TestAQualifiedNameSelectsTheMemberOfThatOwner(t *testing.T) {
 // TestAQualifiedNameWithTheWrongOwnerIsNotFound: an owner that does not hold
 // the member must not be answered for another owner's.
 func TestAQualifiedNameWithTheWrongOwnerIsNotFound(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, twoGuards)
 	text, _ := answer(t, fs.sess, "impact", map[string]any{"symbol": "Mailer.AgainstNull"})
 	if !strings.Contains(firstLine(text), "No symbol named") {

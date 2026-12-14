@@ -158,6 +158,7 @@ func seedDispatchGraph(ctx context.Context, reg *registry.Registry, runID int64)
 // CLI must not be dropped at the MCP boundary, or an agent asking for a blast
 // radius is silently shown a smaller one than GraphLume computed.
 func TestImpactAnalysisSurfacesDispatchOverMCP(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedDispatchGraph)
 	text := resultText(callTool(t, sess, "impact", map[string]any{"symbol": "store.Store#persist"}))
 
@@ -227,6 +228,7 @@ func renderReport(rep impact.Report) *Response {
 // is the one failure mode the whole Direct/Indirect/Dispatch split exists to
 // prevent.
 func TestDispatchIsRenderedAndSaysHowItWasReached(t *testing.T) {
+	parallelTest(t)
 	rep := impact.Report{
 		Direct: []impact.Impacted{impacted(1, "CallsTarget", "a.go", 1)},
 		Dispatch: []impact.Dispatched{
@@ -288,6 +290,7 @@ func TestDispatchIsRenderedAndSaysHowItWasReached(t *testing.T) {
 // different claims in the output: being an implementation of the target, and
 // merely being reachable from one, are not the same finding.
 func TestDispatchReasonsRenderDistinctly(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name   string
 		row    impact.Dispatched
@@ -336,6 +339,7 @@ func TestDispatchReasonsRenderDistinctly(t *testing.T) {
 // profile with the graph wired in, which is what Tools() requires to report
 // the full registered surface.
 func TestNewCapabilityToolsAreRegistered(t *testing.T) {
+	parallelTest(t)
 	s := newDescriptionsTestServer(t)
 
 	registered := make(map[string]bool)
@@ -357,6 +361,7 @@ func TestNewCapabilityToolsAreRegistered(t *testing.T) {
 // symbol listed twice is a blast radius counted twice, and the count is what a
 // developer decides on.
 func TestSymbolInBothDispatchAndDirectRendersOnce(t *testing.T) {
+	parallelTest(t)
 	both := capability.Symbol{ID: 7, Name: "Overlap", FQN: "pkg.Overlap", FilePath: "both.go"}
 
 	direct := impacted(7, "Overlap", "both.go", 1)
@@ -406,6 +411,7 @@ func TestSymbolInBothDispatchAndDirectRendersOnce(t *testing.T) {
 // The cap is not a preference: past it the host spills the tool result to a
 // file the agent must Read back, which costs more than not calling GraphLume.
 func TestDispatchRespectsTheByteBudget(t *testing.T) {
+	parallelTest(t)
 	rep := impact.Report{Direct: []impact.Impacted{impacted(1, "Caller", "a.go", 1)}}
 	for i := int64(2); i < 400; i++ {
 		rep.Dispatch = append(rep.Dispatch, dispatched(i,
@@ -453,6 +459,7 @@ func TestDispatchRespectsTheByteBudget(t *testing.T) {
 // spend tokens to say nothing, and "0 dispatch" is a stronger claim than the
 // index can support.
 func TestNoDispatchSectionStaysSilent(t *testing.T) {
+	parallelTest(t)
 	rep := impact.Report{
 		Direct:   []impact.Impacted{impacted(1, "A", "a.go", 1)},
 		Indirect: []impact.Impacted{impacted(2, "B", "b.go", 2)},

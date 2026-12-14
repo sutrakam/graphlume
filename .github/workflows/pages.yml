@@ -1,0 +1,85 @@
+name: Docs site
+
+# Builds the documentation site with `mkdocs build --strict` on every pull
+# request that touches it, then checks the built pages (JSON-LD, robots.txt,
+# llms files, titles and descriptions). The strict build is the link check: a
+# link to a missing page or anchor, or a page left out of the nav, fails it.
+# It runs with a read-only token and no secrets, so it is safe on pull
+# requests from forks.
+#
+# Deploying stays off until the owner turns it on. The deploy job runs only
+# when the owner starts this workflow by hand on main with the GRAPHLUME_PAGES
+# repository variable set to "on". Enable Pages first, with "GitHub Actions"
+# as the source. GRAPHLUME_SITE_URL, a repository variable, is the site's
+# address until mkdocs.yml names it; unset, the site builds with relative
+# links only.
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "overrides/**"
+      - "requirements-docs.txt"
+      - "scripts/docs-site/**"
+      - "scripts/gen-llms-full.sh"
+      - "llms.txt"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  build:
+    name: build the docs site (strict)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GRAPHLUME_SITE_URL: ${{ vars.GRAPHLUME_SITE_URL }}
+      DEPLOY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.GRAPHLUME_PAGES == 'on' && github.triggering_actor == 'satyendrakumarsingh' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false, fetch-depth: 0 } # full history: each page's date comes from git log
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "${{ env.PYTHON_VERSION }}"
+          cache: pip
+          cache-dependency-path: requirements-docs.txt
+      - name: install the hash-pinned docs toolchain
+        run: python -m pip install --require-hashes --no-deps -r requirements-docs.txt
+      - name: hook and checker unit tests
+        run: python -m unittest discover -s scripts/docs-site -p 'test_*.py'
+      - name: mkdocs build --strict (the link check)
+        run: python -m mkdocs build --strict
+      - name: check the built site
+        run: python -I scripts/docs-site/check_site.py site
+      - name: a deploy needs the site's address
+        if: env.DEPLOY == 'true'
+        run: python -I scripts/docs-site/check_site.py site --require-site-url
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        if: env.DEPLOY == 'true'
+        with: { path: site }
+
+  deploy:
+    name: deploy to GitHub Pages
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.GRAPHLUME_PAGES == 'on' && github.triggering_actor == 'satyendrakumarsingh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write # publish the uploaded site
+      id-token: write # the OIDC token deploy-pages exchanges
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

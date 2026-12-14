@@ -2,7 +2,7 @@
   "name": "graphlume-vscode",
   "displayName": "GraphLume",
   "description": "Callers, impact, tests and implementations for the symbol under the cursor, read from the local GraphLume index. Every row carries its confidence tier.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "graphlume",
   "license": "Apache-2.0",
   "private": true,

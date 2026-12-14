@@ -19,6 +19,7 @@ func unresolvedElsewhere(b *indexBuilder) {
 }
 
 func TestCallersFlagsMissingWhenNameUnresolved(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		unresolvedElsewhere(b)
 		b.ref("pay/pay.go", "settle", "svc", 47, registry.ResolutionUnresolved, "")
@@ -31,6 +32,7 @@ func TestCallersFlagsMissingWhenNameUnresolved(t *testing.T) {
 }
 
 func TestCallersNoFlagWhenNameAbsent(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, unresolvedElsewhere)
 	text := mustAnswer(t, fs, "callers", map[string]any{"name": "settle"})
 	if strings.Contains(text, "callers may be missing") {
@@ -39,6 +41,7 @@ func TestCallersNoFlagWhenNameAbsent(t *testing.T) {
 }
 
 func TestCallersFlagsMissingForUnresolvedConstructorCall(t *testing.T) {
+	parallelTest(t)
 	fs := serverFor(t, func(b *indexBuilder) {
 		unresolvedElsewhere(b)
 		b.superRef("pay/pay.go", "settle", 47, "reference.call.new", registry.ResolutionUnresolved, "")

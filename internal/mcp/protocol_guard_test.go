@@ -21,6 +21,7 @@ import (
 // client to sample, or elicits. The one roots request left is the no-index
 // server's, for clients before 2026-07-28 (serve_noindex.go).
 func TestNoLoggingOrSamplingCapabilityUsed(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedPaymentGraph, withSessionMode(SessionModeStateless))
 	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return full.srv.SDK() },
 		&sdk.StreamableHTTPOptions{Stateless: true})

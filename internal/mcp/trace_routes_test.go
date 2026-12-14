@@ -52,6 +52,7 @@ func seedDiamond(stubX bool) func(context.Context, *registry.Registry, int64) {
 }
 
 func TestTraceWeakestHopConfidence(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	resp := structured(t, callTool(t, fs.sess, "trace", map[string]any{"from": "entry", "to": "leaf"}).StructuredContent)
 	if resp.Route == nil || resp.Route.Confidence != "medium" {
@@ -69,6 +70,7 @@ func TestTraceWeakestHopConfidence(t *testing.T) {
 }
 
 func TestTraceReportsTiedRoutes(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedDiamond(false))
 	res := callTool(t, fs.sess, "trace", map[string]any{"from": "a", "to": "d"})
 	resp := structured(t, res.StructuredContent)
@@ -81,6 +83,7 @@ func TestTraceReportsTiedRoutes(t *testing.T) {
 }
 
 func TestTraceAvoidsStubHubs(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedDiamond(true))
 	res := callTool(t, fs.sess, "trace", map[string]any{"from": "a", "to": "d"})
 	resp := structured(t, res.StructuredContent)

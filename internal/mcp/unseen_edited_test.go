@@ -9,6 +9,7 @@ import (
 // that ran out of its budget, or changed files left unhashed, must not let an
 // empty answer read as complete.
 func TestEditedClauseSaysWhenTheCheckDidNotFinish(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name     string
 		timedOut bool

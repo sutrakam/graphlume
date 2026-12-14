@@ -10,6 +10,7 @@ import (
 )
 
 func TestOwnersIncludesCodeowners(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".github"), 0o755); err != nil {
 		t.Fatal(err)

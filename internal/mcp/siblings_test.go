@@ -18,6 +18,7 @@ import (
 // say when the check was incomplete, and say nothing when there is nothing
 // to say.
 func TestSiblingWorktreeAdvisoryOnContextHandoffAndPrompt(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	side := acquiregit.SiblingWorktree{Path: "/work/side", Branch: "side"}
 	editsFlow := acquiregit.SiblingEdits{Checked: 1, Files: map[string][]acquiregit.SiblingWorktree{

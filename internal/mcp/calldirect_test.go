@@ -14,6 +14,7 @@ import (
 // A direct call goes through the usage middleware: it writes an audit line
 // naming the tool, and the per-call deadline applies to it.
 func TestCallDirectRunsMiddleware(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&buf)))
 	ctx := context.Background()
@@ -38,9 +39,7 @@ func TestCallDirectRunsMiddleware(t *testing.T) {
 	}
 
 	// The deadline the server sets applies: an expired one is a timeout.
-	old := defaultToolTimeout
-	defaultToolTimeout = time.Nanosecond
-	t.Cleanup(func() { defaultToolTimeout = old })
+	fs.srv.toolTimeout = time.Nanosecond
 	_, _, err = fs.srv.CallDirect(ctx, "callees", map[string]any{"name": "entry"})
 	var te *ToolError
 	if !errors.As(err, &te) || !strings.Contains(te.Text, "error_code: timeout") {
@@ -48,7 +47,7 @@ func TestCallDirectRunsMiddleware(t *testing.T) {
 	}
 
 	// An unknown tool is refused and recorded, as over the protocol.
-	defaultToolTimeout = old
+	fs.srv.toolTimeout = defaultToolTimeout
 	if _, _, err := fs.srv.CallDirect(ctx, "no_such_tool", nil); !errors.Is(err, ErrUnknownTool) {
 		t.Errorf("unknown tool: %v", err)
 	}
@@ -56,6 +55,7 @@ func TestCallDirectRunsMiddleware(t *testing.T) {
 
 // The answer a direct call returns is the answer the transport carries.
 func TestCallDirectEqualsTransport(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 	for _, c := range []struct {

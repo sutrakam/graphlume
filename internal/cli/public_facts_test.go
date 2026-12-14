@@ -54,7 +54,7 @@ func messagingStrings(t *testing.T) map[string]string {
 			out[m[1]] = m[2]
 		}
 	}
-	for _, k := range []string{"name", "tagline", "category", "one-line", "short", "long", "action", "claude-plugin", "vscode", "jetbrains"} {
+	for _, k := range []string{"name", "tagline", "category", "one-line", "short", "long", "action", "claude-plugin", "vscode", "jetbrains", "citation", "site-title", "site-description"} {
 		if out[k] == "" {
 			t.Fatalf("docs/growth/messaging.md has no %q string", k)
 		}
@@ -249,7 +249,7 @@ func TestPublicFactsVersions(t *testing.T) {
 	}
 	want := top[1]
 	for _, rel := range []string{"server.json", "packaging/mcpb/manifest.json", "packaging/claude-plugin/.claude-plugin/plugin.json",
-		"gemini-extension.json", ".cursor-plugin/plugin.json"} {
+		"gemini-extension.json", ".cursor-plugin/plugin.json", "editors/vscode/package.json"} {
 		var m struct{ Version string }
 		if err := json.Unmarshal([]byte(repoFile(t, rel)), &m); err != nil {
 			t.Fatalf("%s: %v", rel, err)
@@ -260,6 +260,28 @@ func TestPublicFactsVersions(t *testing.T) {
 	}
 	if !regexp.MustCompile(`(?m)^  version:\n(?:    .*\n)*?    default: 'v` + regexp.QuoteMeta(want) + `'`).MatchString(repoFile(t, "action.yml")) {
 		t.Errorf("action.yml's version input does not default to v%s", want)
+	}
+}
+
+// CITATION.cff names the release the CHANGELOG's top section records, and
+// that section's date. update-manifests.sh stamps both from the tag and
+// RELEASE_DATE; the CHANGELOG heading is dated by hand, so the two meet here.
+func TestPublicFactsCitationMatchesTheChangelog(t *testing.T) {
+	parallelTest(t)
+	top := regexp.MustCompile(`(?m)^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$`).FindStringSubmatch(repoFile(t, "CHANGELOG.md"))
+	if top == nil {
+		t.Fatal("CHANGELOG.md has no dated release section")
+	}
+	cff := repoFile(t, "CITATION.cff")
+	for _, f := range []struct{ key, want string }{{"version", top[1]}, {"date-released", top[2]}} {
+		m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(f.key) + `: "?([^"\n]*)"?$`).FindStringSubmatch(cff)
+		if m == nil {
+			t.Errorf("CITATION.cff has no %s line", f.key)
+			continue
+		}
+		if m[1] != f.want {
+			t.Errorf("CITATION.cff %s is %q; CHANGELOG's latest release says %s", f.key, m[1], f.want)
+		}
 	}
 }
 
@@ -275,7 +297,7 @@ func TestPublicFactsDescriptions(t *testing.T) {
 			t.Error("messaging.md lists code-search; the first design non-goal is that GraphLume is not a code-search engine")
 		}
 	}
-	limits := map[string]int{"one-line": 100, "category": 80, "action": 125, "long": 350}
+	limits := map[string]int{"one-line": 100, "category": 80, "action": 125, "long": 350, "site-title": 60, "site-description": 160}
 	for k, n := range limits {
 		if len(msg[k]) > n {
 			t.Errorf("messaging.md %s is %d characters; its limit is %d", k, len(msg[k]), n)
@@ -335,6 +357,7 @@ func TestPublicFactsDescriptions(t *testing.T) {
 		{"build-pypi.py SUMMARY", "short", lineValue("scripts/release/build-pypi.py", `(?m)^SUMMARY = (".*")$`)},
 		{"action.yml description", "action", lineValue("action.yml", `(?m)^description: (.*)$`)},
 		{"JetBrains plugin description", "jetbrains", lineValue("editors/jetbrains/src/main/resources/META-INF/plugin.xml", `<description>(.*)</description>`)},
+		{"CITATION.cff abstract", "citation", lineValue("CITATION.cff", `(?m)^abstract: (".*")$`)},
 	}
 	for _, c := range checks {
 		if c.got != msg[c.key] {
@@ -473,8 +496,8 @@ func TestPublicFactsRepositoryLinksReadOnlyVisibleFiles(t *testing.T) {
 }
 
 // TestPublicFactsLLMSFullIsGenerated: the full-text llms file is the output of
-// scripts/gen-llms-full.sh and is never edited by hand. Both are left out of
-// the public export, so the test skips there.
+// scripts/gen-llms-full.sh and is never edited by hand. The public export
+// leaves the file out (the docs site generates it), so the test skips there.
 func TestPublicFactsLLMSFullIsGenerated(t *testing.T) {
 	parallelTest(t)
 	script, ok := optionalRepoFile(t, "scripts/gen-llms-full.sh")

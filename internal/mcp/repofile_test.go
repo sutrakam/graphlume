@@ -19,6 +19,7 @@ import (
 // path outside the root, a "..", a Windows drive path and a symlink that leads
 // out are all refused, and nothing outside the repository comes back.
 func TestPathTakingToolsStayInsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	root, outside := skeletonFixture(t)
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink(filepath.Join(outside, "credentials"), filepath.Join(root, "pkg", "notes.go")); err != nil {
@@ -59,6 +60,7 @@ func TestPathTakingToolsStayInsideTheRepository(t *testing.T) {
 // TestPathTakingToolsCapContent: content a caller sends for in-memory
 // checking is held to index.max_file_bytes, like a file read from disk.
 func TestPathTakingToolsCapContent(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root), func(d *Deps) { d.Config.MaxFileBytes = 1024 })
 	huge := "package p\n" + strings.Repeat("// x\n", 1000)
@@ -78,6 +80,7 @@ func TestPathTakingToolsCapContent(t *testing.T) {
 // to somewhere outside the repository, the read must refuse, or a dry run's
 // diff preview would serve the outside file.
 func TestEditToolsDoNotFollowASwappedSymlink(t *testing.T) {
+	parallelTest(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need privileges on Windows")
 	}

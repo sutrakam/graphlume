@@ -657,6 +657,7 @@ type ResolveOptions struct {
 
 ### Compressed Sparse Row (CSR) In-Memory Graph Index
 Graph traversals over millions of edges in SQLite suffer from repeated SQL serialization overhead. GraphLume loads graph snapshots into a compact **Compressed Sparse Row (CSR)** structure:
+
 - Two 32-bit offset arrays (`outOffsets`, `inOffsets`).
 - Two contiguous edge slices (`outEdges`, `inEdges`), where each edge occupies 8 bytes (target node `int32`, kind enum `int8`, confidence enum `int8`).
 - **Two-Pass Streaming Construction**: Pass 1 assigns contiguous node IDs and calculates degree bounds; Pass 2 streams raw SQLite rows directly into pre-sized slices. Zero intermediate heap allocations.
@@ -664,6 +665,7 @@ Graph traversals over millions of edges in SQLite suffer from repeated SQL seria
 
 ### Keyset Pagination over Offset Pagination
 In `internal/registry/references.go`, batch processing avoids `LIMIT ... OFFSET ...` because:
+
 1. `OFFSET N` requires scanning and discarding $N$ B-tree entries on every page ($O(N^2)$ aggregate time).
 2. As resolution updates rows (`resolution = 'resolved'`), the logical offset shifts underneath the cursor.
 GraphLume uses **Keyset Pagination** (`WHERE f.path > ? ORDER BY f.path LIMIT ?`), guaranteeing $O(\log N)$ page access that remains strictly stable under concurrent row updates.
@@ -693,6 +695,7 @@ GraphLume uses **Keyset Pagination** (`WHERE f.path > ? ORDER BY f.path LIMIT ?`
 ## Verification gates
 
 Every change passes these checks:
+
 1. **Compilation & Architecture Testing**: `go test ./tests/architecture/...` enforces package import boundaries.
 2. **Equivalence & Determinism Gates**: `resolve_equivalence_test.go` asserts that streaming candidate-capped resolution produces byte-for-byte identical output to a full in-memory baseline.
 3. **Race Detection**: `go test -race ./...` on core concurrency paths.

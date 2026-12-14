@@ -132,6 +132,7 @@ func seedChain(ctx context.Context, reg *registry.Registry, runID int64) {
 }
 
 func TestFullProfileExposesTheStructureTools(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	have := map[string]bool{}
 	for _, name := range fs.srv.Tools() {
@@ -147,6 +148,7 @@ func TestFullProfileExposesTheStructureTools(t *testing.T) {
 // The standard profile is a size its users chose. Adding tools must not grow
 // it behind their backs.
 func TestStandardProfileDoesNotGainTheStructureTools(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPStandard))
 	for _, name := range fs.srv.Tools() {
 		for _, fullOnly := range FullOnlyTools() {
@@ -162,6 +164,7 @@ func TestStandardProfileDoesNotGainTheStructureTools(t *testing.T) {
 }
 
 func TestFindCalleesListsWhatASymbolCalls(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	res := callTool(t, fs.sess, "callees", map[string]any{"name": "entry"})
 	text := resultText(res)
@@ -181,6 +184,7 @@ func TestFindCalleesListsWhatASymbolCalls(t *testing.T) {
 }
 
 func TestFindCalleesHonoursTheConfidenceFloor(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	text := resultText(callTool(t, fs.sess, "callees", map[string]any{"name": "middle", "min_confidence": "high"}))
 	if strings.Contains(text, "- calls leaf") {
@@ -189,6 +193,7 @@ func TestFindCalleesHonoursTheConfidenceFloor(t *testing.T) {
 }
 
 func TestFindImplementationsReportsBothDirections(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedDispatchGraph)
 
 	down := resultText(callTool(t, fs.sess, "implementations", map[string]any{"name": "persist"}))
@@ -206,6 +211,7 @@ func TestFindImplementationsReportsBothDirections(t *testing.T) {
 }
 
 func TestTraceCallPathReturnsEveryHopWithEvidence(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	res := callTool(t, fs.sess, "trace", map[string]any{"from": "entry", "to": "leaf"})
 	text := resultText(res)
@@ -225,6 +231,7 @@ func TestTraceCallPathReturnsEveryHopWithEvidence(t *testing.T) {
 }
 
 func TestTraceCallPathExcludeRemovesARoute(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	// The only route from entry to leaf runs through middle.
 	res := callTool(t, fs.sess, "trace", map[string]any{
@@ -250,6 +257,7 @@ func TestTraceCallPathExcludeRemovesARoute(t *testing.T) {
 }
 
 func TestTraceCallPathWaypoints(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	// entry -> middle -> leaf: middle is on the only route.
 	res := callTool(t, fs.sess, "trace", map[string]any{"from": "entry", "to": "leaf", "via": "middle"})
@@ -269,6 +277,7 @@ func TestTraceCallPathWaypoints(t *testing.T) {
 }
 
 func TestTraceCallPathNoRouteIsNotProof(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	// The graph is directed: leaf does not reach entry.
 	res := callTool(t, fs.sess, "trace", map[string]any{"from": "leaf", "to": "entry"})
@@ -283,6 +292,7 @@ func TestTraceCallPathNoRouteIsNotProof(t *testing.T) {
 }
 
 func TestTraceCallPathRejectsBadArguments(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	if res := callTool(t, fs.sess, "trace", map[string]any{"from": "entry", "to": " "}); !res.IsError {
 		t.Error("an empty 'to' must be rejected")
@@ -298,6 +308,7 @@ func TestTraceCallPathRejectsBadArguments(t *testing.T) {
 }
 
 func TestFindDeadCodeGradesAndWarns(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	res := callTool(t, fs.sess, "deadcode", map[string]any{})
 	text := resultText(res)
@@ -324,6 +335,7 @@ func TestFindDeadCodeGradesAndWarns(t *testing.T) {
 }
 
 func TestFindDeadCodeIncludesExportedWhenAsked(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	text := resultText(callTool(t, fs.sess, "deadcode", map[string]any{"include_exported": true}))
 	if !strings.Contains(text, "PublicUnused") || !strings.Contains(text, "possibly unused") {
@@ -382,6 +394,7 @@ func seedTestOnly(ctx context.Context, reg *registry.Registry, runID int64) {
 // The second finding is opt-in, is never called likely or unused, and leaves
 // the first finding's answer as it was.
 func TestFindDeadCodeListsTestOnlyCodeOnlyWhenAsked(t *testing.T) {
+	parallelTest(t)
 	seed := func(ctx context.Context, reg *registry.Registry, runID int64) {
 		seedChain(ctx, reg, runID)
 		seedTestOnly(ctx, reg, runID)
@@ -425,6 +438,7 @@ func TestFindDeadCodeListsTestOnlyCodeOnlyWhenAsked(t *testing.T) {
 }
 
 func TestFindDeadCodeSkipsUnjudgedLanguages(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withJudgeable(func(string) bool { return false }))
 	text := resultText(callTool(t, fs.sess, "deadcode", map[string]any{}))
 	if strings.Contains(text, "- function orphanHelper") {
@@ -445,6 +459,7 @@ func (f fixedHistory) Commits(_ context.Context, limit int) ([]hotspots.Commit, 
 }
 
 func TestFindHotspotsRanksAndReportsCoupling(t *testing.T) {
+	parallelTest(t)
 	hist := fixedHistory{
 		{SHA: "a", When: 1_700_000_000, Paths: []string{"svc/flow.go", "svc/store.go"}},
 		{SHA: "b", When: 1_700_100_000, Paths: []string{"svc/flow.go", "svc/store.go"}},
@@ -473,6 +488,7 @@ func TestFindHotspotsRanksAndReportsCoupling(t *testing.T) {
 // A coupled file must survive long paths: it is a row of its own, so the
 // per-item byte bound cannot cut it off the end of the hotspot's reason.
 func TestFindHotspotsCouplingSurvivesLongPaths(t *testing.T) {
+	parallelTest(t)
 	long := strings.Repeat("deeply/nested/", 12)
 	a, b := long+"alpha_service.go", long+"beta_repository.go"
 	seed := func(ctx context.Context, reg *registry.Registry, runID int64) {
@@ -500,6 +516,7 @@ func TestFindHotspotsCouplingSurvivesLongPaths(t *testing.T) {
 }
 
 func TestFindHotspotsWithoutHistoryIsGuidance(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	res := callTool(t, fs.sess, "hotspots", map[string]any{})
 	if res.IsError {
@@ -513,6 +530,7 @@ func TestFindHotspotsWithoutHistoryIsGuidance(t *testing.T) {
 // ---------------------------------------------------------------- naming
 
 func TestEveryToolNameFollowsTheConvention(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	for _, name := range fs.srv.Tools() {
 		if !ValidToolName(name) {
@@ -527,6 +545,7 @@ func TestEveryToolNameFollowsTheConvention(t *testing.T) {
 }
 
 func TestValidToolName(t *testing.T) {
+	parallelTest(t)
 	for name, want := range map[string]bool{
 		"callers": true, "context": true, "impact": true, "trace": true,
 		"hotspots": true, "endpoints": true, "overview": true, "symbol": true,
@@ -544,6 +563,7 @@ func TestValidToolName(t *testing.T) {
 // ---------------------------------------------------------------- guidance
 
 func TestInstructionsAreShortAndNameOnlyAvailableTools(t *testing.T) {
+	parallelTest(t)
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
 		text := serverInstructions(p)
 		if len(text) > maxInstructionBytes {
@@ -564,6 +584,7 @@ func TestInstructionsAreShortAndNameOnlyAvailableTools(t *testing.T) {
 }
 
 func TestInstructionsReachTheClient(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	init := fs.sess.InitializeResult()
 	if init == nil || !strings.Contains(init.Instructions, "context") {
@@ -572,6 +593,7 @@ func TestInstructionsReachTheClient(t *testing.T) {
 }
 
 func TestPromptsBuildWorkflowsFromAvailableTools(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 
 	full := newFullServer(t, seedChain)
@@ -609,6 +631,7 @@ func TestPromptsBuildWorkflowsFromAvailableTools(t *testing.T) {
 // The REST endpoint and the CLI go through the invoker, so its answer must be
 // the protocol's answer.
 func TestInvokerAnswersExactlyAsTheProtocolDoes(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 
@@ -660,6 +683,7 @@ func stripVolatile(s string) string {
 // A front-end session is not a conversation: asking the same question twice
 // must return the same full answer, never a pointer back at the first.
 func TestInvokerIsStateless(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedPaymentGraph)
 	ctx := context.Background()
 	inv, err := fs.srv.NewInvoker(ctx, "cli")
@@ -683,6 +707,7 @@ func TestInvokerIsStateless(t *testing.T) {
 }
 
 func TestInvokerToolsReportTheirCost(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 	inv, err := fs.srv.NewInvoker(ctx, "cli")
@@ -712,6 +737,7 @@ func TestInvokerToolsReportTheirCost(t *testing.T) {
 }
 
 func TestInvokerRejectsUnknownToolsAndBadArguments(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	ctx := context.Background()
 	inv, err := fs.srv.NewInvoker(ctx, "rest")
@@ -735,6 +761,7 @@ func TestInvokerRejectsUnknownToolsAndBadArguments(t *testing.T) {
 // ---------------------------------------------------------------- audit
 
 func TestAuditLogRecordsEveryCallWithoutTheAnswer(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)))
 	ctx := context.Background()
@@ -789,6 +816,7 @@ func TestAuditLogRecordsEveryCallWithoutTheAnswer(t *testing.T) {
 }
 
 func TestAuditLogRecordsTheSizeOfLargeArguments(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&buf)))
 	task := strings.Repeat("payment callback ", 400)
@@ -820,6 +848,7 @@ func hasAuditArg(shape []AuditArg, name, typ string) bool {
 }
 
 func TestNilAuditLogIsSafe(t *testing.T) {
+	parallelTest(t)
 	var a *AuditLog
 	a.Record(AuditEvent{Tool: "x"}) // must not panic
 }
@@ -858,6 +887,7 @@ func seedTestCaller(ctx context.Context, reg *registry.Registry, runID int64) {
 // TestCallersExcludeTests: exclude_tests drops call sites in test files from
 // callers, references and impact, and the answer's count follows.
 func TestCallersExcludeTests(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedTestCaller)
 	for _, tc := range []struct {
 		tool string

@@ -664,8 +664,8 @@ func scratchFrom(ctx context.Context) *callScratch {
 }
 
 // defaultToolTimeout bounds how long a single tool call may run when the client
-// did not supply its own deadline. A variable only so a test can shorten it.
-var defaultToolTimeout = 60 * time.Second
+// did not supply its own deadline. A server starts with it (Server.toolTimeout).
+const defaultToolTimeout = 60 * time.Second
 
 const serverTimeoutHint = "The call ran out of time on the server; the caller did not cancel it. This is a " +
 	"failure: retry once with a narrower request, and report it if it happens again."
@@ -727,7 +727,7 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 		serverDeadline := false
 		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, defaultToolTimeout)
+			ctx, cancel = context.WithTimeout(ctx, s.toolTimeout)
 			defer cancel()
 			serverDeadline = true
 		}
@@ -763,7 +763,7 @@ func (s *Server) usageMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 			case serverDeadline && errors.Is(ctx.Err(), context.DeadlineExceeded):
 				res, _, _ = failWith("timeout", serverTimeoutHint,
 					"%s did not finish within the server's %s limit for one call (%s)",
-					call.Params.Name, defaultToolTimeout, firstErrorLine(tr))
+					call.Params.Name, s.toolTimeout, firstErrorLine(tr))
 			case errorCode(tr) == "cancelled":
 				res, _, _ = failWith("timeout", serverTimeoutHint,
 					"%s ran out of time on the server: one of its own time limits expired (%s)",

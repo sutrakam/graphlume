@@ -7,6 +7,7 @@ import (
 )
 
 func TestParseMinConfidenceAcceptsEveryTier(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]model.Confidence{
 		"exact":  model.ConfidenceExact,
 		"high":   model.ConfidenceHigh,
@@ -28,6 +29,7 @@ func TestParseMinConfidenceAcceptsEveryTier(t *testing.T) {
 // An empty value means "the caller did not ask for a threshold", which is not
 // an error. It must map to low, which admits everything.
 func TestParseMinConfidenceTreatsEmptyAsLow(t *testing.T) {
+	parallelTest(t)
 	got, err := parseMinConfidence("")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -40,12 +42,14 @@ func TestParseMinConfidenceTreatsEmptyAsLow(t *testing.T) {
 // A misspelling must be refused, not silently downgraded. An agent that asks
 // for "hgih" and receives every low-confidence edge has been lied to.
 func TestParseMinConfidenceRejectsAnUnknownTier(t *testing.T) {
+	parallelTest(t)
 	if _, err := parseMinConfidence("probable"); err == nil {
 		t.Fatal("expected an error for an unknown tier, got nil")
 	}
 }
 
 func TestParseMinConfidenceIsCaseInsensitiveAndTrims(t *testing.T) {
+	parallelTest(t)
 	got, err := parseMinConfidence("  HIGH ")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

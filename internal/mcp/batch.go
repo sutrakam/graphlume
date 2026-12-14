@@ -67,7 +67,7 @@ func (s *Server) runBatch(ctx context.Context, req *sdk.CallToolRequest, args fr
 	}
 
 	// Every callers item of this batch shares one lexical scan budget.
-	ctx = withLexicalBudget(ctx)
+	ctx = s.withLexicalBudget(ctx)
 	share := max(1, s.limits.MaxItems/n)
 	subs := make([]batchResult, n)
 	for i, it := range args.Items {

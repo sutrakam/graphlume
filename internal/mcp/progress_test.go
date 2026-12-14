@@ -11,6 +11,7 @@ import (
 // A client that sends a progressToken receives notifications/progress while
 // impact walks, tagged with that token.
 func TestImpactSendsProgress(t *testing.T) {
+	parallelTest(t)
 	var mu sync.Mutex
 	var got []*sdk.ProgressNotificationParams
 	sess := newGraphTestServerClient(t, "", seedChargeSites, &sdk.ClientOptions{
@@ -38,6 +39,7 @@ func TestImpactSendsProgress(t *testing.T) {
 
 // Without a progressToken the server sends nothing.
 func TestImpactNoProgressWithoutToken(t *testing.T) {
+	parallelTest(t)
 	var mu sync.Mutex
 	n := 0
 	sess := newGraphTestServerClient(t, "", seedChargeSites, &sdk.ClientOptions{
@@ -58,6 +60,7 @@ func TestImpactNoProgressWithoutToken(t *testing.T) {
 // taint walks the call graph level by level and reports each one to a client
 // that sent a progressToken; the progress value only ever rises.
 func TestTaintSendsProgress(t *testing.T) {
+	parallelTest(t)
 	var mu sync.Mutex
 	var got []*sdk.ProgressNotificationParams
 	sess := newFullServerClient(t, seedTaint, &sdk.ClientOptions{
@@ -90,6 +93,7 @@ func TestTaintSendsProgress(t *testing.T) {
 // hotspots reports each stage of its ranking to a client that sent a
 // progressToken.
 func TestHotspotsSendsProgress(t *testing.T) {
+	parallelTest(t)
 	var mu sync.Mutex
 	n := 0
 	hist := fixedHistory{

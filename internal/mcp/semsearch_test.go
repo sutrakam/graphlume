@@ -83,6 +83,7 @@ func (n namedSemantic) SemanticSearch(_ context.Context, _ int64, _ string, k in
 func withSemantic(s devctx.SemanticSearcher) fullOption { return func(d *Deps) { d.Semantic = s } }
 
 func TestSearchModeWithoutSemanticIsLexical(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seeded.seed)
 	for _, mode := range []string{"", "lexical", "hybrid", "semantic"} {
@@ -105,6 +106,7 @@ func TestSearchModeWithoutSemanticIsLexical(t *testing.T) {
 }
 
 func TestSearchSemanticModeIsDiscoveryNotConfidence(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seeded.seed, withSemantic(namedSemantic{seeded: seeded, names: []string{"RenderBanner", "CapturePayment"}}))
 	text, res := answer(t, fs.sess, "search", map[string]any{"query": "draw the campaign art", "mode": "semantic"})
@@ -134,6 +136,7 @@ func TestSearchSemanticModeIsDiscoveryNotConfidence(t *testing.T) {
 }
 
 func TestSearchHybridFusesTextAndMeaning(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seeded.seed, withSemantic(namedSemantic{seeded: seeded, names: []string{"RenderBanner", "CapturePayment"}}))
 	// Hybrid is the default with semantic search on.
@@ -165,6 +168,7 @@ func TestSearchHybridFusesTextAndMeaning(t *testing.T) {
 }
 
 func TestSearchFallsBackToLexicalWhenSemanticCannotAnswer(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	failing := namedSemantic{seeded: seeded, err: fmt.Errorf("%w: the vectors were made by another model", devctx.ErrSemanticUnavailable)}
 	fs := newFullServer(t, seeded.seed, withSemantic(failing))
@@ -183,6 +187,7 @@ func TestSearchFallsBackToLexicalWhenSemanticCannotAnswer(t *testing.T) {
 }
 
 func TestSearchHybridDeterministicUnderRepeats(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seeded.seed, withSemantic(namedSemantic{seeded: seeded, names: []string{"CapturePayment", "RenderBanner"}}))
 	first, _ := answer(t, fs.sess, "search", map[string]any{"query": "card artwork"})
@@ -198,6 +203,7 @@ func TestSearchHybridDeterministicUnderRepeats(t *testing.T) {
 // profile: none is named for enabling, consenting or downloading, and none
 // takes an argument that could.
 func TestNoMCPToolCanEnableSemantic(t *testing.T) {
+	parallelTest(t)
 	forbidden := regexp.MustCompile(`(?i)enable|consent|download|fetch|install|model|semantic`)
 	fs := newFullServer(t, seedChain, withEstate(newFakeEstate()), withReports(&fakeReports{}))
 	res, err := fs.sess.ListTools(context.Background(), nil)
@@ -238,6 +244,7 @@ func TestNoMCPToolCanEnableSemantic(t *testing.T) {
 // engine's cost grew faster than the query: 100 KB took about a second, and
 // 34 s under -race.
 func TestSearchCapsTheQueryInEveryMode(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	fs := newFullServer(t, seeded.seed, withSemantic(namedSemantic{seeded: seeded, names: []string{"CapturePayment"}}))
 	var b strings.Builder
@@ -280,6 +287,7 @@ func withPackSemantic(s devctx.SemanticSearcher) fullOption {
 // semantic.experimental_context). The recall gate (plan §8) failed for the
 // context pack, so that surface stays experimental.
 func TestContextPacksAreLexicalUnlessOptedIn(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	var searchCalls, packCalls int
 	search := namedSemantic{seeded: seeded, names: []string{"RenderBanner"}, calls: &searchCalls}
@@ -318,6 +326,7 @@ func (s scopedSemantic) IncludingTests() devctx.SemanticSearcher { return s.test
 // the semantic list without test files' symbols; mode semantic, which a
 // caller asks for by name, reads the one with them.
 func TestSearchSemanticModeIncludesTestFiles(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	var code, tests int
 	sem := scopedSemantic{
@@ -347,6 +356,7 @@ func TestSearchSemanticModeIncludesTestFiles(t *testing.T) {
 // does not tell the caller to run `graphlume index`; when it is off, or the
 // job file is of another revision, the fallback says nothing of the job.
 func TestSearchSaysDegradedWhileEmbeddingRuns(t *testing.T) {
+	parallelTest(t)
 	seeded := &semanticSeeded{}
 	meta := t.TempDir()
 	job := filepath.Join(meta, semantic.JobFile)

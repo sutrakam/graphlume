@@ -15,6 +15,7 @@ import (
 // TestFirstIndexInProgressIsNotAbsent: an agent told "no index, run graphlume
 // index" while one is running will start a second, competing indexer.
 func TestFirstIndexInProgressIsNotAbsent(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -58,6 +59,7 @@ func TestFirstIndexInProgressIsNotAbsent(t *testing.T) {
 // TestNewerRunInProgressIsNoted: run 1 is committed and answers; run 2 is
 // being built. The answer is valid for run 1 and must say it may be stale.
 func TestNewerRunInProgressIsNoted(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, func(ctx context.Context, reg *registry.Registry, _ int64) {
 		if _, err := reg.BeginRun(ctx, "fast", ""); err != nil {
 			t.Fatal(err)
@@ -78,6 +80,7 @@ func TestNewerRunInProgressIsNoted(t *testing.T) {
 // TestStaleLowerIDStagingRunIsIgnored: an abandoned 'indexing' row with an id
 // below the committed run is debris, not a newer build, and must not warn.
 func TestStaleLowerIDStagingRunIsIgnored(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -112,6 +115,7 @@ func TestStaleLowerIDStagingRunIsIgnored(t *testing.T) {
 
 // TestNoStagingRunNoNote guards the common case from noise.
 func TestNoStagingRunNoNote(t *testing.T) {
+	parallelTest(t)
 	sess := newTestServer(t, nil)
 	text := resultText(callTool(t, sess, "overview", map[string]any{}))
 	if strings.Contains(text, "newer index") {

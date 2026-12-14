@@ -9,6 +9,7 @@ import (
 )
 
 func TestAuditSummaryLoopSpikePercentilesAndSessionFilter(t *testing.T) {
+	parallelTest(t)
 	salt := []byte("0123456789abcdef0123456789abcdef")
 	h1 := ComputeArgHash(salt, "search", json.RawMessage(`{"query":"Login"}`))
 	h2 := ComputeArgHash(salt, "explore", json.RawMessage(`{"name":"Foo"}`))
@@ -78,6 +79,7 @@ func auditLog(t *testing.T, evs []AuditEvent) string {
 // The loop detector forgets the least recently seen call when it is full,
 // so a loop that starts after hundreds of distinct calls is still found.
 func TestAuditLoopWindowEvictsTheLeastRecentCall(t *testing.T) {
+	parallelTest(t)
 	base := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	var evs []AuditEvent
 	for i := 0; i < maxLoopKeys+50; i++ {
@@ -113,6 +115,7 @@ func TestAuditLoopWindowEvictsTheLeastRecentCall(t *testing.T) {
 // was never evicted: some other key went instead, picked by map order, and
 // the streak and loop counts varied from run to run.
 func TestLRUEvictsTheEmptyKey(t *testing.T) {
+	parallelTest(t)
 	for run := 0; run < 50; run++ {
 		l := newLRU[int](3)
 		for _, k := range []string{"", "b", "c", "d"} {
@@ -132,6 +135,7 @@ func TestLRUEvictsTheEmptyKey(t *testing.T) {
 // A failure streak is per session: another session's success between two
 // failures does not break it, and another session's failures do not add to it.
 func TestAuditFailureStreaksAreKeyedBySession(t *testing.T) {
+	parallelTest(t)
 	base := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	var evs []AuditEvent
 	for i := 0; i < 3; i++ {
@@ -150,6 +154,7 @@ func TestAuditFailureStreaksAreKeyedBySession(t *testing.T) {
 
 // Percentiles reach 60 s, and above that say so instead of reading 5000.
 func TestAuditPercentilesReachSixtySecondsAndOverflow(t *testing.T) {
+	parallelTest(t)
 	base := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	var evs []AuditEvent
 	for i, ms := range []int64{20000, 20000, 20000, 20000, 90000} {

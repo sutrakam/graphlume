@@ -9,6 +9,7 @@ import (
 )
 
 func TestHookInputDropsUnsubstitutedValues(t *testing.T) {
+	parallelTest(t)
 	in := hookInputFrom(map[string]any{
 		"tool_name": "Read", "cwd": "/r", "session_id": "s",
 		"file_path": "a.go", "pattern": "${tool_input.pattern}", "offset": "10", "limit": "",
@@ -31,6 +32,7 @@ func TestHookInputDropsUnsubstitutedValues(t *testing.T) {
 }
 
 func TestHookToolAnswersWithTheDecision(t *testing.T) {
+	parallelTest(t)
 	h := hookToolHandler(func(_ context.Context, in HookInput) []byte {
 		if in.ToolName == "Read" {
 			return []byte(`{"hookSpecificOutput":{"hookEventName":"PreToolUse"}}`)
@@ -47,6 +49,7 @@ func TestHookToolAnswersWithTheDecision(t *testing.T) {
 }
 
 func TestHookToolSkipsTheEditCheck(t *testing.T) {
+	parallelTest(t)
 	if !answersBeforeRefresh(hookToolName) {
 		t.Error("hook_pre_tool would wait for the edit check")
 	}
@@ -56,6 +59,7 @@ func TestHookToolSkipsTheEditCheck(t *testing.T) {
 // local Claude Code's hook; a scope, or an allow-list, that does not name
 // hook_pre_tool must not offer it.
 func TestHookToolFollowsTheScope(t *testing.T) {
+	parallelTest(t)
 	withHook := func(d *Deps) { d.HookPreTool = func(context.Context, HookInput) []byte { return nil } }
 	base := newFullServer(t, seedChain, withHook).srv
 	if !slices.Contains(base.Tools(), hookToolName) {

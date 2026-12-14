@@ -88,6 +88,7 @@ func parallelCalls() []struct {
 // during the call, must all return within the deadline, and the server must
 // keep answering afterwards. Run under -race -count=20.
 func TestEdgeParallelToolCallsWithCancellationNeverHang(t *testing.T) {
+	parallelTest(t)
 	root := edgeRepo(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root))
 	calls := parallelCalls()
@@ -146,6 +147,7 @@ func shortArgs(a map[string]any) string {
 // never served and never a protocol failure. The state-directory, Windows and
 // NUL forms are the ones not covered by the existing containment tests.
 func TestEdgeSkeletonRefusesHostilePaths(t *testing.T) {
+	parallelTest(t)
 	root := edgeRepo(t)
 	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o750); err != nil {
 		t.Fatal(err)
@@ -201,6 +203,7 @@ func shortPath(p string) string {
 // Malformed arguments to every new tool are tool errors with a message, not
 // protocol failures or panics that take the session down.
 func TestEdgeNewToolsRefuseMalformedArguments(t *testing.T) {
+	parallelTest(t)
 	root := edgeRepo(t)
 	gitInit(t, root)
 	fs := newFullServer(t, seedChain, withRepoRoot(root))
@@ -273,6 +276,7 @@ func firstLines(s string, n int) string {
 // rotated by copy-and-truncate, the only rotation an O_APPEND writer survives:
 // every line in the rotated copy and the live file is one whole JSON event.
 func TestEdgeAuditWritersDuringRotationKeepWholeLines(t *testing.T) {
+	parallelTest(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "audit.jsonl")
 	open := func() *os.File {

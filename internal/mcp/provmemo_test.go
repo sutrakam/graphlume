@@ -45,6 +45,7 @@ func newFileServer(t *testing.T) (*Server, *registry.Registry, int64) {
 }
 
 func TestProvenanceMemoisedPerRevision(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv, _, _ := newFileServer(t)
 	for i := 0; i < 5; i++ {
@@ -62,6 +63,7 @@ func TestProvenanceMemoisedPerRevision(t *testing.T) {
 }
 
 func TestProvenanceRefreshesAfterUpdate(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv, reg, runID := newFileServer(t)
 	id, _, _ := srv.currentRun(ctx)

@@ -27,6 +27,7 @@ func rowLines(text string) []string {
 }
 
 func TestAnswerReportsTokenEstimate(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	for _, args := range []map[string]any{
 		{"action": "search", "query": "entry"},
@@ -57,6 +58,7 @@ func TestAnswerReportsTokenEstimate(t *testing.T) {
 }
 
 func TestBudgetCutsByRankNotMidItem(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFan, withProfile(config.MCPCompact))
 	base := map[string]any{"action": "impact", "name": "target"}
 	full := resultText(callTool(t, fs.sess, "graphlume", base))
@@ -95,6 +97,7 @@ func TestBudgetCutsByRankNotMidItem(t *testing.T) {
 }
 
 func TestBudgetNeverDropsHeader(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	for _, action := range []string{"search", "callers", "callees", "impact"} {
 		args := map[string]any{"action": action, "name": "middle", "query": "middle", "budget": 1}
@@ -120,6 +123,7 @@ func nextCursorOf(text string) string {
 // A paged answer cut by budget continues after the last row kept, so the cut
 // rows can still be fetched, and the paging sentence names what was returned.
 func TestBudgetCutRealignsPageCursor(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedFan, withProfile(config.MCPCompact))
 	call := func(args map[string]any) string {
 		args["action"], args["name"] = "callers", "target"
@@ -160,6 +164,7 @@ func TestBudgetCutRealignsPageCursor(t *testing.T) {
 }
 
 func TestBudgetCutsContext(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	args := map[string]any{"action": "context", "name": "middle"}
 	full := resultText(callTool(t, fs.sess, "graphlume", args))

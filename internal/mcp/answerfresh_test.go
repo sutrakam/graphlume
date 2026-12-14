@@ -19,6 +19,7 @@ func writeAnswerFile(t *testing.T, root, rel, body string) answerFile {
 }
 
 func TestAnswerFreshnessNamesStaleFiles(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	a := writeAnswerFile(t, root, "a.go", "package a")
 	b := writeAnswerFile(t, root, "b.go", "package b")
@@ -40,6 +41,7 @@ func TestAnswerFreshnessNamesStaleFiles(t *testing.T) {
 }
 
 func TestAnswerFreshnessBounded(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	var files []answerFile
 	for _, n := range []string{"1.go", "2.go", "3.go", "4.go"} {

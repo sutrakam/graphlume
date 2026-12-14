@@ -32,6 +32,7 @@ func etagCall(t *testing.T, fs fullServer, args map[string]any) *sdk.CallToolRes
 }
 
 func TestEtagNotModified(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile("compact"))
 	args := map[string]any{"action": "search", "query": "entry"}
 	tag := etagOf(t, etagCall(t, fs, args))
@@ -51,6 +52,7 @@ func TestEtagNotModified(t *testing.T) {
 }
 
 func TestEtagChangesAfterUpdate(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile("compact"))
 	args := map[string]any{"action": "search", "query": "entry"}
 	before := etagOf(t, etagCall(t, fs, args))

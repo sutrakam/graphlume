@@ -30,6 +30,7 @@ func nearNames(t *testing.T, srv *Server, runID int64, near workingDiff) []strin
 // resolved CALLS edge either way, and a file holding any of it outranks a
 // better bm25 match.
 func TestWorkingDiffBoostUsesHandoffMapping(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	ctx := context.Background()
 	runID, _, err := srv.currentRun(ctx)

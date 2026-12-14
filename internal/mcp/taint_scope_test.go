@@ -122,6 +122,7 @@ func findingKeys(r Response) []string {
 // the findings a whole-index walk reports for it; the other entry points'
 // findings are left out.
 func TestTaintDiffScopedMatchesFullOnChangedEntries(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedTaintEstate)
 	full, text := taintCall(t, fs, map[string]any{"scope": "full"})
 	if len(full.Items) != 4 {
@@ -163,6 +164,7 @@ func TestTaintDiffScopedMatchesFullOnChangedEntries(t *testing.T) {
 // A changed file the index holds nothing for walks nothing, and says so: it
 // is unresolved, not clean.
 func TestTaintDiffScopedNamesUnindexedFiles(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedTaintEstate)
 	r, text := taintCall(t, fs, map[string]any{"files": []string{"docs/readme.md"}})
 	notes := strings.Join(r.Notes, "\n")
@@ -176,6 +178,7 @@ func TestTaintDiffScopedNamesUnindexedFiles(t *testing.T) {
 // tree, or one whose changes cannot be read, walks every entry point, and
 // scope 'full' always does.
 func TestTaintScopesToTheWorkingTreesChanges(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedTaintEstate)
 	var changes []string
 	var readErr error
@@ -210,6 +213,7 @@ func TestTaintScopesToTheWorkingTreesChanges(t *testing.T) {
 }
 
 func TestTaintRefusesBadScopes(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedTaintEstate)
 	for _, args := range []map[string]any{
 		{"scope": "diff-only"},

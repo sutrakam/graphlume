@@ -8,6 +8,7 @@ import (
 )
 
 func TestEditRefusesParseError(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv, codeFile := editFixture(t, &countingRefresher{})
 
@@ -34,6 +35,7 @@ func TestEditRefusesParseError(t *testing.T) {
 }
 
 func TestBatchEditAllOrNothing(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv, codeFile := editFixture(t, &countingRefresher{})
 

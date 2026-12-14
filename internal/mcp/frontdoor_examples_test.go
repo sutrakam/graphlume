@@ -11,6 +11,7 @@ import (
 // TestFrontdoorExamplesCoverEveryAction: one example per routed action, in
 // the order the refusals list them, each shown in the tool description.
 func TestFrontdoorExamplesCoverEveryAction(t *testing.T) {
+	parallelTest(t)
 	got := make([]string, len(frontdoorExamples))
 	for i, e := range frontdoorExamples {
 		got[i] = e.Action
@@ -33,6 +34,7 @@ func TestFrontdoorExamplesCoverEveryAction(t *testing.T) {
 // the fixture's index does not hold is such a miss, refused with its own
 // message.
 func TestFrontdoorExamplesAreValidCalls(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	for _, e := range frontdoorExamples {
 		text := resultText(callTool(t, fs.sess, "graphlume", e.arguments()))
@@ -46,6 +48,7 @@ func TestFrontdoorExamplesAreValidCalls(t *testing.T) {
 // TestFrontdoorDescriptionCarriesSearchWords: a client that defers tools
 // behind a search finds the front door by the words an agent asks with.
 func TestFrontdoorDescriptionCarriesSearchWords(t *testing.T) {
+	parallelTest(t)
 	desc := strings.ToLower(toolDescriptions()["graphlume"])
 	for _, w := range []string{"callers", "callees", "impact", "tests", "definition", "blast radius", "who calls", "what breaks"} {
 		if !strings.Contains(desc, w) {

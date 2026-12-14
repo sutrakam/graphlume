@@ -133,7 +133,7 @@ Time to answer, from a **new process** each time (a running MCP server keeps its
 | Dead code, first five | 2.99 s | 7.73 s | 4.63 s |
 | Task context | 7.50 s | 13.96 s | 31.28 s |
 
-An earlier build indexed **Kubernetes** (16,486 files, 274,838 symbols) in 260 s at 2.39 GB peak and resolved it in 57 s at 0.27 GB.
+Build `bdc86c9` indexed **Kubernetes** (16,486 files, 274,838 symbols) in 260 s at 2.39 GB peak and resolved it in 57 s at 0.27 GB, recorded on 13 November 2026.
 
 ---
 

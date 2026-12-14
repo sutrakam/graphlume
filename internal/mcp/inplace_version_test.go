@@ -17,6 +17,7 @@ import (
 // must both see that as a new index state.
 
 func TestEtagChangesAfterInPlaceUpdate(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile("compact"))
 	args := map[string]any{"action": "search", "query": "entry"}
 	before := etagOf(t, etagCall(t, fs, args))
@@ -38,6 +39,7 @@ func TestEtagChangesAfterInPlaceUpdate(t *testing.T) {
 }
 
 func TestChangedSinceSentAfterInPlaceUpdate(t *testing.T) {
+	parallelTest(t)
 	f := newDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sess := f.connect(t)

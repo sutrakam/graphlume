@@ -93,6 +93,7 @@ func findItem(items []Item, kind, name string) (Item, bool) {
 }
 
 func TestSymbolAndContextShowTheDocumentsThatNameIt(t *testing.T) {
+	parallelTest(t)
 	reg, g, _, cfg := sweepIndex(t, writeSpecLinksRepo(t))
 	_, door := sweepConnect(t, reg, g, cfg)
 
@@ -142,6 +143,7 @@ func TestSymbolAndContextShowTheDocumentsThatNameIt(t *testing.T) {
 }
 
 func TestEndpointsReportsSpecDrift(t *testing.T) {
+	parallelTest(t)
 	reg, g, _, cfg := sweepIndex(t, writeSpecLinksRepo(t))
 	_, door := sweepConnect(t, reg, g, cfg)
 

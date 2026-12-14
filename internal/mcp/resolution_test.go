@@ -57,6 +57,7 @@ func seedOutcomes(resolved, ambiguous, unresolved int) func(context.Context, *re
 // excluded population is printed beside it. A summary carrying the percentage
 // alone would be the overclaim the exclusion was permitted to avoid.
 func TestResolutionCoverageStatesTheRateAndWhatItExcluded(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name       string
 		resolved   int
@@ -108,6 +109,7 @@ func TestResolutionCoverageStatesTheRateAndWhatItExcluded(t *testing.T) {
 // 0%: "we looked and found little" and "we never looked" are different facts,
 // and only the second is fixed by running 'graphlume resolve'.
 func TestResolutionCoverageDistinguishesUnresolvedFromNeverResolved(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, _ := reg.NewWriter(ctx, runID)
 		f := model.File{Path: "x/Refs.java", Language: "java", ContentHash: "hp", ParseStatus: "ok"}
@@ -138,6 +140,7 @@ func TestResolutionCoverageDistinguishesUnresolvedFromNeverResolved(t *testing.T
 // binding-rate check must fire. If resolutionNotes were switched back to
 // comparing against coverageFloor, this test fails.
 func TestResolutionCoverageUsesItsOwnFloorNotCoverageFloor(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedOutcomes(55, 45, 1000))
 	text := resultText(callTool(t, sess, "coverage", map[string]any{}))
 	if !strings.Contains(text, "COVERAGE TOO LOW") {
@@ -149,6 +152,7 @@ func TestResolutionCoverageUsesItsOwnFloorNotCoverageFloor(t *testing.T) {
 // The tool must be registered under a description, like every other one: a tool
 // with no entry in toolDescriptions ships with an empty prompt.
 func TestResolutionCoverageIsDescribed(t *testing.T) {
+	parallelTest(t)
 	desc := toolDescriptions()["coverage"]
 	if desc == "" {
 		t.Fatal("coverage has no description")

@@ -43,6 +43,7 @@ var sweepCorpora = []sweepCorpus{
 // with GRAPHLUME_CONTEXT_SWEEP=1. Nothing is downloaded and no index outside
 // the test is opened.
 func TestContextDefaultsSweep(t *testing.T) {
+	parallelTest(t)
 	if os.Getenv("GRAPHLUME_CONTEXT_SWEEP") != "1" {
 		t.Skip("set GRAPHLUME_CONTEXT_SWEEP=1 to run the context defaults sweep")
 	}

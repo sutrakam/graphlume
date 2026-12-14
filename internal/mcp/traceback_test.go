@@ -39,6 +39,7 @@ const (
 )
 
 func TestTracebackMapsFrames(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedPolyglotFrames, withProfile(config.MCPCompact))
 	for _, c := range []struct{ lang, trace, path, symbol string }{
 		{"go", tbGo, "svc/flow.go", "middle"},
@@ -66,6 +67,7 @@ func TestTracebackMapsFrames(t *testing.T) {
 }
 
 func TestFlowVerdictUnknownNamesGaps(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedDispatchBoundary, withProfile(config.MCPCompact))
 	res := callTool(t, fs.sess, "graphlume", map[string]any{"action": "flow_verdict", "name": "entry", "query": "target"})
 	if res.IsError {
@@ -81,6 +83,7 @@ func TestFlowVerdictUnknownNamesGaps(t *testing.T) {
 }
 
 func TestFlowVerdictFoundAndNoFlow(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	found := structured(t, callTool(t, fs.sess, "graphlume", map[string]any{"action": "flow_verdict", "name": "entry", "query": "leaf"}).StructuredContent)
 	if found.Flow == nil || found.Flow.Verdict != "FOUND" || !strings.HasPrefix(found.Summary, "FOUND") {

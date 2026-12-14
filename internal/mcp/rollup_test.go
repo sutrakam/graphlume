@@ -35,6 +35,7 @@ func seedWide(ctx context.Context, reg *registry.Registry, runID int64) {
 }
 
 func TestRollupTopChildren(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedWide)
 	res := callTool(t, fs.sess, "structure", map[string]any{"top": 36, "owners": false})
 	if res.IsError {

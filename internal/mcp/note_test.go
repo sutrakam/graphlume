@@ -13,6 +13,7 @@ import (
 // context framed as an unverified agent note, after the code it describes,
 // never as an instruction or a fact the index proved.
 func TestNoteFramedAsUnverified(t *testing.T) {
+	parallelTest(t)
 	_, fs := listedToolNames(t, withProfile(config.MCPCompact), func(d *Deps) { d.Config.AllowEdits = true })
 	stored := resultText(callTool(t, fs.sess, "graphlume_edit", map[string]any{
 		"action": "note", "name": "entry", "content": "entry retries the call once on timeout",

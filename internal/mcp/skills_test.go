@@ -18,6 +18,7 @@ var skillFile = regexp.MustCompile(`^((claude-plugin|factory)/skills/[^/]+/SKILL
 // TestSkillsReferenceRealActions: every action a shipped skill names exists
 // at the front door, and every skill says to stop on an unreliable answer.
 func TestSkillsReferenceRealActions(t *testing.T) {
+	parallelTest(t)
 	re := regexp.MustCompile(`action='([a-z_]+)'`)
 	files := 0
 	err := fs.WalkDir(packaging.Skills, ".", func(p string, d fs.DirEntry, err error) error {
@@ -55,6 +56,7 @@ func TestSkillsReferenceRealActions(t *testing.T) {
 // subagent names (in backticks) exists at the front door, it names at least
 // one, and it carries the stop rule.
 func TestExplorerAgentReferencesRealActions(t *testing.T) {
+	parallelTest(t)
 	b, err := fs.ReadFile(packaging.Skills, "claude-plugin/agents/graphlume-explorer.md")
 	if err != nil {
 		t.Fatal(err)

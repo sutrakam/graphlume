@@ -13,6 +13,7 @@ import (
 // it is told, is an answer with guidance, not an error: an early isError
 // teaches an agent to stop calling the tool.
 func TestRecoverableConditionsNotIsError(t *testing.T) {
+	parallelTest(t)
 	// A cursor whose anchor row is gone: read from the first page.
 	fs := newFullServer(t, seedWideService)
 	first := callersOfService(t, fs.sess, nil)

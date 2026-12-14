@@ -70,6 +70,7 @@ func hasItem(resp *Response, name string) bool {
 // TestContextExplicitSeeds: a task whose words name nothing still yields the
 // pack around the seeds the caller gave, by qualified name or by symbol id.
 func TestContextExplicitSeeds(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv := newSeedServer(t)
 	const task = "tidy up the quarterly report"
@@ -113,6 +114,7 @@ func TestContextExplicitSeeds(t *testing.T) {
 // TestAmbiguousSeedRefused: a seed that names two definitions is refused with
 // its candidates, and no pack is built from a guess.
 func TestAmbiguousSeedRefused(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv := newSeedServer(t)
 	res, resp, err := srv.getTaskContext(ctx, nil, taskContextArgs{Task: "tidy up the quarterly report", Seeds: []string{"Process"}})

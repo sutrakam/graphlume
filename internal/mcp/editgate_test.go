@@ -5,6 +5,7 @@ import "testing"
 // TestEditGateFollowsTheVerdict: safe only for a proven answer, blocked when
 // the build breaks or coverage cannot support the rows, review otherwise.
 func TestEditGateFollowsTheVerdict(t *testing.T) {
+	parallelTest(t)
 	for status, want := range map[VerdictStatus]EditGate{
 		VerdictProven:      EditSafe,
 		VerdictStrong:      EditReview,

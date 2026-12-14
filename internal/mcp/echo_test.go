@@ -6,6 +6,7 @@ import (
 )
 
 func TestGetSymbolWrongPathIsNotAmbiguousWhenOneDefinitionExists(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	text := resultText(callTool(t, fs.sess, "definition", map[string]any{"name": "entry", "path": "nowhere/other.go"}))
 	if strings.Contains(text, "AMBIGUOUS") {
@@ -17,6 +18,7 @@ func TestGetSymbolWrongPathIsNotAmbiguousWhenOneDefinitionExists(t *testing.T) {
 }
 
 func TestClipEchoedKeepsWordsAndCutsHugeTokens(t *testing.T) {
+	parallelTest(t)
 	if got := clipEchoed("no symbol named \"abc\" in the index"); got != "no symbol named \"abc\" in the index" {
 		t.Errorf("ordinary text changed: %q", got)
 	}
@@ -27,6 +29,7 @@ func TestClipEchoedKeepsWordsAndCutsHugeTokens(t *testing.T) {
 }
 
 func TestHugeNameIsNotEchoedInFull(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	huge := strings.Repeat("n", 2<<20)
 	for _, tool := range []string{"definition", "symbol", "callers", "search"} {

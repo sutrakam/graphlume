@@ -12,6 +12,7 @@ import (
 // by the observed profile, as the CLI's context does, so one question gets
 // one pack over either.
 func TestContextPackReadsTheObservedProfile(t *testing.T) {
+	parallelTest(t)
 	var asked atomic.Int32
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact), func(d *Deps) {
 		d.Observed = func(context.Context, int64) map[int64]float64 {

@@ -46,6 +46,7 @@ func seedTestedSave(ctx context.Context, reg *registry.Registry, runID int64) {
 // tests ends with the command that runs what it found, labelled with the
 // signal and confidence of the tests it runs.
 func TestTestsToolNamesTheRunCommand(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/shop\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -100,6 +101,7 @@ func seedManyTestedSave(n int) func(context.Context, *registry.Registry, int64) 
 // TestTestsKeepsItsRowsWhenTheRunCommandIsLong: audit C-1 (require_roles on
 // the private corpus: 535 tests, 0 rows).
 func TestTestsKeepsItsRowsWhenTheRunCommandIsLong(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/shop\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -160,6 +162,7 @@ func seedTwoTestedFiles(ctx context.Context, reg *registry.Registry, runID int64
 // TestTestsForChangedFiles: tests takes files=[...] or changed=WORKTREE and
 // lists the tests that reach any symbol in them, once each.
 func TestTestsForChangedFiles(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/shop\n"), 0o600); err != nil {
 		t.Fatal(err)

@@ -68,6 +68,7 @@ func commitNewRun(t *testing.T, reg *registry.Registry, seed func(context.Contex
 // re-index that left the rows as they were: a cursor is keyed on the row it
 // continues after, not on the index's state, so neither refuses it.
 func TestCursorSurvivesUnrelatedEdit(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedWideService)
 	ctx := context.Background()
 
@@ -108,6 +109,7 @@ func TestCursorSurvivesUnrelatedEdit(t *testing.T) {
 // re-index, so there is nowhere to read on from and the cursor is refused as
 // anchor_gone, with the way out. A different row renamed leaves it alone.
 func TestCursorAnchorRenamed(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedWideService)
 	first := callersOfService(t, fs.sess, nil)
 	cursor := first.wire.NextCursor
@@ -139,6 +141,7 @@ func TestCursorAnchorRenamed(t *testing.T) {
 // TestCursorRelocatesItsAnchor: where the whole answer is held in memory, rows
 // added ahead of the anchor move it, and the next page still starts after it.
 func TestCursorRelocatesItsAnchor(t *testing.T) {
+	parallelTest(t)
 	mk := func(names ...string) []Item {
 		items := make([]Item, len(names))
 		for i, n := range names {
@@ -178,6 +181,7 @@ func TestCursorRelocatesItsAnchor(t *testing.T) {
 // TestCursorTamperRejected: a cursor is accepted only as this server minted
 // it, for the question it was minted for.
 func TestCursorTamperRejected(t *testing.T) {
+	parallelTest(t)
 	k, err := newCursorKey()
 	if err != nil {
 		t.Fatal(err)
@@ -238,6 +242,7 @@ func TestCursorTamperRejected(t *testing.T) {
 // TestCursorAnchorSurvivesLineShift: an edit above the anchor row moves its
 // line; the row is still there, so the cursor continues from it.
 func TestCursorAnchorSurvivesLineShift(t *testing.T) {
+	parallelTest(t)
 	items := []Item{
 		{Kind: "caller", Name: "a", Path: "svc/a.go", Line: 10},
 		{Kind: "caller", Name: "b", Path: "svc/b.go", Line: 20},

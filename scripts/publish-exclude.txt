@@ -42,7 +42,6 @@ docs/assets/hero-light.svg
 .guide-preview.html
 .env.example
 script/
-scripts/gen-llms-full.sh
 scripts/playwright/
 scripts/pre-push.sh
 scripts/sync-cli-reference.sh

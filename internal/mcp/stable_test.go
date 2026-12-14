@@ -66,6 +66,7 @@ func structured(t *testing.T, raw any) Response {
 // scope reads the task as context does, asks the tests capability for the
 // tests, and carries a stable block naming the files not to read.
 func TestScopeBriefUsesContextAndTheTestsCapability(t *testing.T) {
+	parallelTest(t)
 	hist := fixedHistory{
 		{SHA: "a", When: 1_700_000_000, Paths: []string{"svc/flow.go", "svc/store.go"}},
 		{SHA: "b", When: 1_700_100_000, Paths: []string{"svc/flow.go", "svc/store.go"}},
@@ -124,6 +125,7 @@ func TestScopeBriefUsesContextAndTheTestsCapability(t *testing.T) {
 }
 
 func TestScopeRefusesBadArguments(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedScope)
 	for _, args := range []map[string]any{{"task": "  "}, {"task": "x", "max_files": 51}, {"task": "x", "max_files": -1}} {
 		if res := callTool(t, fs.sess, "scope", args); !res.IsError {
@@ -135,6 +137,7 @@ func TestScopeRefusesBadArguments(t *testing.T) {
 // context names the files not to read, the generated file a pack item sits
 // in among them, read by its header.
 func TestContextCarriesDoNotRead(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedScope)
 	root := fs.srv.deps.Config.RepoRoot
 	if err := os.MkdirAll(filepath.Join(root, "svc"), 0o755); err != nil {
@@ -161,6 +164,7 @@ func TestContextCarriesDoNotRead(t *testing.T) {
 // The handoff capsule starts with the stable block, before the goal and the
 // caveats, so its first bytes do not change while the session's diff does.
 func TestHandoffLeadsWithTheStableBlock(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	c, text := runHandoff(t, srv, handoffArgs{Goal: "move the flow"}, fakeGit(map[string]string{"HEAD": builtSHA, builtSHA: builtSHA}, editMiddle, nil))
 	if c.Stable != nil {
@@ -184,6 +188,7 @@ func TestHandoffLeadsWithTheStableBlock(t *testing.T) {
 // The do_not_read cache holds at most stableCacheSize index states and
 // evicts the oldest.
 func TestStableCacheEvictsTheOldest(t *testing.T) {
+	parallelTest(t)
 	var c stableCache
 	builds := 0
 	get := func(k string) {
@@ -212,6 +217,7 @@ func TestStableCacheEvictsTheOldest(t *testing.T) {
 // a proven, direct call outranks a file-name match whichever definition it
 // was found for; ties keep the order the definitions were asked in.
 func TestRankTestsOrdersByEvidence(t *testing.T) {
+	parallelTest(t)
 	hit := func(path string, conf model.Confidence, depth int) scopeTest {
 		var h tests.TestHit
 		h.FilePath, h.Confidence, h.Depth = path, conf, depth
@@ -238,6 +244,7 @@ func TestRankTestsOrdersByEvidence(t *testing.T) {
 // Under a path scope the stable block names, counts and ranks only the files
 // the caller may read.
 func TestStableBlockUnderPathScope(t *testing.T) {
+	parallelTest(t)
 	hist := fixedHistory{
 		{SHA: "a", When: 1_700_000_000, Paths: []string{"svc/flow.go", "lib/store.go"}},
 		{SHA: "b", When: 1_700_100_000, Paths: []string{"svc/flow.go", "lib/store.go"}},

@@ -202,6 +202,7 @@ func advertisedParam(t *testing.T, sess *sdk.ClientSession, param string) map[st
 // and that changes nothing is worse than an absent parameter, because the agent
 // believes it bounded a walk that was never bounded.
 func TestHubDegreeLimitIsAdvertisedExactlyWhereItCanAct(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedHubGraph)
 	advertised := advertisedParam(t, sess, "hub_degree_limit")
 
@@ -225,6 +226,7 @@ func TestHubDegreeLimitIsAdvertisedExactlyWhereItCanAct(t *testing.T) {
 // declined to explore somewhere must say so, name the limit, and name the way
 // out.
 func TestPruningIsReportedInTheResponse(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedHubGraph)
 	text := resultText(callTool(t, sess, "impact", map[string]any{
 		"symbol": "Target", "hub_degree_limit": 3,
@@ -249,6 +251,7 @@ func TestPruningIsReportedInTheResponse(t *testing.T) {
 // against an explicit zero, and both are compared against the pruned form to
 // show the fixture is not vacuous.
 func TestOmittingHubDegreeLimitChangesNothing(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedHubGraph)
 
 	for _, tc := range []struct {
@@ -292,6 +295,7 @@ func TestOmittingHubDegreeLimitChangesNothing(t *testing.T) {
 // TestItemsFollowTraversalCostOrder checks that the cheapest-first ordering
 // internal/graph establishes survives the journey into Response.Items.
 func TestItemsFollowTraversalCostOrder(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedCostOrderGraph)
 	text := resultText(callTool(t, sess, "impact", map[string]any{"symbol": "Subject"}))
 
@@ -310,6 +314,7 @@ func TestItemsFollowTraversalCostOrder(t *testing.T) {
 // and silently treating it as "off" would hide a caller's bug behind a wider
 // answer than it asked for.
 func TestNegativeHubDegreeLimitIsRejected(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedHubGraph)
 	for _, tool := range []string{"impact", "tests", "context"} {
 		t.Run(tool, func(t *testing.T) {

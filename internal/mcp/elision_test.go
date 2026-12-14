@@ -57,6 +57,7 @@ func itemsWithTailConfidence(n, tail int, conf string) []Item {
 }
 
 func TestOmissionSummarisesWhatWasDroppedByKind(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Items: manyItems(100, map[string]int{"function": 60, "method": 40})}
 	r.Bound(Limits{MaxItems: 10})
 
@@ -92,6 +93,7 @@ func TestOmissionSummarisesWhatWasDroppedByKind(t *testing.T) {
 }
 
 func TestOmissionFlagsWhenStrongResultsWereDropped(t *testing.T) {
+	parallelTest(t)
 	// The dropped tail contains the only exact-confidence hits. An agent that
 	// stops here would miss the best evidence in the index.
 	r := &Response{Items: itemsWithTailConfidence(100, 10, "exact")}
@@ -122,6 +124,7 @@ func TestOmissionFlagsWhenStrongResultsWereDropped(t *testing.T) {
 }
 
 func TestNoOmissionWhenNothingWasCut(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Items: manyItems(5, map[string]int{"function": 5})}
 	r.Bound(Limits{MaxItems: 10})
 	if r.Omitted != nil {
@@ -140,6 +143,7 @@ func TestNoOmissionWhenNothingWasCut(t *testing.T) {
 // because a note that fires on every truncation is a note an agent learns to
 // ignore.
 func TestOmissionNoteOnlyWhenTheTailWasStronger(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name      string
 		items     []Item
@@ -213,6 +217,7 @@ func reversedConfidence(n, head int, conf string) []Item {
 // fallback. Omitted.ByKind/ByConfidence must therefore show up in the
 // rendered text, not just the struct.
 func TestRenderTextIncludesOmissionComposition(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Items: manyItems(100, map[string]int{"function": 60, "method": 40})}
 	r.Bound(Limits{MaxItems: 10})
 
@@ -230,6 +235,7 @@ func TestRenderTextIncludesOmissionComposition(t *testing.T) {
 // what survived, that warning must be legible to the model, not only present
 // in r.Notes.
 func TestRenderTextIncludesStrongerEvidenceNote(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Items: itemsWithTailConfidence(100, 10, "exact")}
 	r.Bound(Limits{MaxItems: 10})
 
@@ -245,6 +251,7 @@ func TestRenderTextIncludesStrongerEvidenceNote(t *testing.T) {
 // TestRenderTextOmitsCompositionWhenNothingWasCut guards the other direction:
 // a complete response must not carry an empty or spurious omission line.
 func TestRenderTextOmitsCompositionWhenNothingWasCut(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Items: manyItems(5, map[string]int{"function": 5})}
 	r.Bound(Limits{MaxItems: 10})
 
@@ -261,6 +268,7 @@ func TestRenderTextOmitsCompositionWhenNothingWasCut(t *testing.T) {
 // item Bound removed, not only the ones the item cap took. The byte bound drops
 // from the same tail and is just as invisible to the caller.
 func TestOmissionCountsBytesDroppedItemsToo(t *testing.T) {
+	parallelTest(t)
 	l := DefaultLimits()
 	r := &Response{Summary: "big"}
 	for i := 0; i < l.MaxItems; i++ {
@@ -299,6 +307,7 @@ func TestOmissionCountsBytesDroppedItemsToo(t *testing.T) {
 // Bound more than once on the same response. A second pass must not forget what
 // the first one dropped.
 func TestOmissionAccumulatesAcrossRepeatedBounds(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Items: manyItems(100, map[string]int{"function": 100})}
 	r.Bound(Limits{MaxItems: 40})
 	if r.Omitted == nil || r.Omitted.Count != 60 {

@@ -17,6 +17,7 @@ func metadataOf(text string) string {
 // went to the agent whole. It now returns through reply, so the server's
 // size limit holds.
 func TestGraphAnswerIsBounded(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	q := "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 200) " +
 		"SELECT x, printf('%.*c', 10000, 'a') AS wide FROM c"
@@ -35,6 +36,7 @@ func TestGraphAnswerIsBounded(t *testing.T) {
 // graph answers carry what every other answer carries: provenance in the text
 // and the structured envelope.
 func TestGraphAnswerCarriesProvenanceAndStructure(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	text, res := answer(t, fs.sess, "graph", map[string]any{"query": "SELECT name FROM symbols ORDER BY name"})
 	if !strings.Contains(metadataOf(text), "provenance: ") {
@@ -52,6 +54,7 @@ func TestGraphAnswerCarriesProvenanceAndStructure(t *testing.T) {
 }
 
 func TestGraphAnswerNotesAPendingUpdate(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChargeSitesPending("other/x.go"))
 	text, _ := answer(t, fs.sess, "graph", map[string]any{"query": "SELECT count(*) AS n FROM symbols"})
 	if !strings.Contains(text, "1 changed file(s) are not applied yet") {
@@ -62,6 +65,7 @@ func TestGraphAnswerNotesAPendingUpdate(t *testing.T) {
 // structure counts every file, so a part-applied update makes the whole
 // answer one that mixes old and new text: its first line says INCOMPLETE.
 func TestStructureLeadsIncompleteWhilePending(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChargeSitesPending("other/x.go"))
 	text, res := answer(t, fs.sess, "structure", map[string]any{"owners": false})
 	if res.IsError {
@@ -82,6 +86,7 @@ func TestStructureLeadsIncompleteWhilePending(t *testing.T) {
 }
 
 func TestStructureHasNoLeadWhenNothingIsPending(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChargeSites)
 	text, _ := answer(t, fs.sess, "structure", map[string]any{"owners": false})
 	if strings.HasPrefix(firstLine(text), leadIncomplete) || strings.Contains(text, "not applied yet") {
@@ -92,6 +97,7 @@ func TestStructureHasNoLeadWhenNothingIsPending(t *testing.T) {
 // A report reads the same index; it says where that index stands, and that an
 // update is part way, as every other answer does.
 func TestReportCarriesProvenanceAndPendingNote(t *testing.T) {
+	parallelTest(t)
 	fake := &fakeReports{out: map[string]ReportOutput{}}
 	fs := newFullServer(t, seedChargeSitesPending("other/x.go"), withReports(fake))
 	text, res := answer(t, fs.sess, "deps", map[string]any{})

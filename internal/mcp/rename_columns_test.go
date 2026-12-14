@@ -13,6 +13,7 @@ import (
 // holding it twice names no column, because guessing one is how a rename
 // corrupts code.
 func TestRenameSitesHaveColumns(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	src := "package a\n\nfunc Old() {}\n\nfunc use() { Old() }\n\nfunc two() { Old(); Old() }\n\nfunc other() { OldName() }\n"
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte(src), 0o644); err != nil {

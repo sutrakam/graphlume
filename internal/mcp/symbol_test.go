@@ -11,6 +11,7 @@ import (
 )
 
 func TestSymbolMarksTruncation(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {

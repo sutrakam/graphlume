@@ -41,11 +41,15 @@ Key facts:
 - [FAQ](https://github.com/sutrakam/graphlume/blob/main/docs/FAQ.md): the questions an evaluator asks
 - [Glossary](https://github.com/sutrakam/graphlume/blob/main/docs/glossary.md): SCIP, call graph, blast radius, confidence-graded edge
 - [Comparing tools](https://github.com/sutrakam/graphlume/blob/main/docs/how-to/compare-tools.md): a fair, repeatable comparison against compiler-adjudicated ground truth
+- [Alternatives by class of tool](https://github.com/sutrakam/graphlume/blob/main/docs/alternatives.md): where grep, language servers, vector search and name-matching code graphs win, and where GraphLume differs
+- [Troubleshooting](https://github.com/sutrakam/graphlume/blob/main/docs/troubleshooting.md): error messages, keyed to their exact text, with the fix
 
 ## Trust
 
 - [Benchmarks](https://github.com/sutrakam/graphlume/blob/main/BENCHMARKS.md): measured accuracy, speed and scale, with methods
 - [Accuracy](https://github.com/sutrakam/graphlume/blob/main/docs/accuracy.md): how each confidence level is defined and measured
+- [Performance](https://github.com/sutrakam/graphlume/blob/main/docs/performance.md): indexing speed, memory, and the settings that change them
+- [Compatibility](https://github.com/sutrakam/graphlume/blob/main/docs/compatibility.md): binary version and index schema version
 - [Security model](https://github.com/sutrakam/graphlume/blob/main/docs/security.md): redaction, path containment and the trust boundary for untrusted repositories
 - [Egress inventory](https://github.com/sutrakam/graphlume/blob/main/docs/operations/egress.md): every command that can reach the network, and what forbids it
 - [Threat model](https://github.com/sutrakam/graphlume/blob/main/docs/security/threat-model.md): trust boundaries, the control and test for each threat, and the open risks
@@ -55,9 +59,9 @@ Key facts:
 
 ## Optional
 
-
 - [Why not vector RAG](https://github.com/sutrakam/graphlume/blob/main/docs/WHY_NOT_VECTOR_RAG.md): why a code graph instead of embeddings
 - [Non-goals](https://github.com/sutrakam/graphlume/blob/main/docs/NON-GOALS.md): what GraphLume deliberately does not do
+- [Roadmap](https://github.com/sutrakam/graphlume/blob/main/docs/ROADMAP.md): what is planned and what is known to be open
 - [Architecture](https://github.com/sutrakam/graphlume/blob/main/docs/architecture.md): indexing, resolution and the graph store
 - [Changelog](https://github.com/sutrakam/graphlume/blob/main/CHANGELOG.md): release history
 
@@ -3629,7 +3633,7 @@ GraphLume: 2 callers of ChargeCard may now be broken (parameter count changed fr
 ```
 
 Nothing is added when nothing may be broken, and the hook never blocks or
-changes the edit. See [`hook post-tool`](reference/cli.md#hook-post-tool).
+changes the edit. See [`hook post-tool`](CLI.md#hook-post-tool).
 
 ---
 
@@ -10234,6 +10238,7 @@ type ResolveOptions struct {
 
 ### Compressed Sparse Row (CSR) In-Memory Graph Index
 Graph traversals over millions of edges in SQLite suffer from repeated SQL serialization overhead. GraphLume loads graph snapshots into a compact **Compressed Sparse Row (CSR)** structure:
+
 - Two 32-bit offset arrays (`outOffsets`, `inOffsets`).
 - Two contiguous edge slices (`outEdges`, `inEdges`), where each edge occupies 8 bytes (target node `int32`, kind enum `int8`, confidence enum `int8`).
 - **Two-Pass Streaming Construction**: Pass 1 assigns contiguous node IDs and calculates degree bounds; Pass 2 streams raw SQLite rows directly into pre-sized slices. Zero intermediate heap allocations.
@@ -10241,6 +10246,7 @@ Graph traversals over millions of edges in SQLite suffer from repeated SQL seria
 
 ### Keyset Pagination over Offset Pagination
 In `internal/registry/references.go`, batch processing avoids `LIMIT ... OFFSET ...` because:
+
 1. `OFFSET N` requires scanning and discarding $N$ B-tree entries on every page ($O(N^2)$ aggregate time).
 2. As resolution updates rows (`resolution = 'resolved'`), the logical offset shifts underneath the cursor.
 GraphLume uses **Keyset Pagination** (`WHERE f.path > ? ORDER BY f.path LIMIT ?`), guaranteeing $O(\log N)$ page access that remains strictly stable under concurrent row updates.
@@ -10270,6 +10276,7 @@ GraphLume uses **Keyset Pagination** (`WHERE f.path > ? ORDER BY f.path LIMIT ?`
 ## Verification gates
 
 Every change passes these checks:
+
 1. **Compilation & Architecture Testing**: `go test ./tests/architecture/...` enforces package import boundaries.
 2. **Equivalence & Determinism Gates**: `resolve_equivalence_test.go` asserts that streaming candidate-capped resolution produces byte-for-byte identical output to a full in-memory baseline.
 3. **Race Detection**: `go test -race ./...` on core concurrency paths.
@@ -10363,19 +10370,20 @@ unflattering, it is here in full — a tool whose limits you have to discover by
 being burned by them is one you stop using.
 
 Numbers cited are from [accuracy.md](accuracy.md) and
-[performance.md](performance.md); where this page reproduces one itself, it says
-so and names the corpus.
+[performance.md](performance.md); where this page reproduces one itself, the
+page says so and names the corpus. Last updated: 13 December 2026.
 
 ---
 
 ## Is GraphLume a code knowledge graph?
 
 Yes. GraphLume is a local code knowledge graph and MCP server for AI coding
-agents: it stores definitions, calls, routes, database tables and events in one
-graph under `.graphlume/`, and puts a confidence level on every edge. See
+agents. GraphLume indexes a repository into one code graph of definitions,
+calls, routes, database tables and events, keeps that codebase index under
+`.graphlume/`, and puts a confidence level on every edge. See
 [What does `exact` mean?](#what-does-exact-mean).
 
-## When is it not worth it?
+## When is GraphLume not worth using?
 
 On a small single-language project, for a one-file edit, or when a string
 search answers the question: `rg` is simpler and has no index to keep. The
@@ -10392,7 +10400,7 @@ language's SCIP indexer. Nothing else may claim `exact`; the rule is enforced
 in Go, in the database schema and before a run is published. Everything else
 is graded `high`, `medium` or `low`. See [confidence levels](confidence.md).
 
-## Which agents does it work with?
+## Which coding agents does GraphLume work with?
 
 Any agent that speaks MCP. `graphlume install --list` prints the table:
 `graphlume install` registers itself with 30 agents and editors (Claude Code,
@@ -10401,7 +10409,45 @@ Zed and more) and prints the steps for 16 that are set up by hand. Agents
 without MCP can call the CLI with `--json` or the REST API. Details:
 [coding agents](guides/coding-agents.md).
 
-## What happens if I never give it a SCIP index?
+## How do I add GraphLume to Claude Code?
+
+Run `graphlume install --client claude-code` in the project, then restart
+Claude Code. To also register GraphLume's PreToolUse hook in the project's
+`.claude/settings.json`, run `graphlume init --claude`. Add `--dry-run` to the
+install command first to see the files it would write, and check the result
+with `graphlume agent --check`.
+
+## How do I add GraphLume to Cursor?
+
+Run `graphlume install --client cursor`, then restart Cursor. Add `--local` to
+register GraphLume for this project only. `graphlume install --links` prints a
+one-click install link for Cursor instead.
+
+## How do I add GraphLume to Codex CLI?
+
+Run `graphlume install --client codex-cli`, then start a new Codex CLI session.
+GraphLume adds its MCP server to Codex CLI's `config.toml` and keeps the
+servers already there.
+
+## How do I add GraphLume to VS Code with Copilot?
+
+Run `graphlume install --client vs-code-copilot`, then reload VS Code. Add
+`--local` to write the project's `.vscode/mcp.json` instead of your user
+settings. `graphlume install --links` prints a one-click install link.
+
+## How do I add GraphLume to Windsurf?
+
+Run `graphlume install --client windsurf`, then restart Windsurf. The same name
+also matches Windsurf Next when it is installed; add `--dry-run` to see which
+files would change.
+
+## How do I add GraphLume to Gemini CLI?
+
+Run `graphlume install --client gemini-cli`, then start a new Gemini CLI
+session. `graphlume install --list` shows every other agent name `--client`
+accepts and the manual steps for agents that are set up by hand.
+
+## What happens if GraphLume never gets a SCIP index?
 
 You get a working system in which **nothing is ever labelled `exact`**, and that
 is by construction rather than by omission.
@@ -10427,7 +10473,7 @@ references; the rest are calls into dependencies that live outside the tree, or
 names too ambiguous to bind. Adding `scip-go` took the same tree from 11,720
 heuristic edges to 25,736 additional compiler facts.
 
-## Why is `medium` only 5.7–37.5%, and what am I supposed to do with it?
+## Why is `medium` only 5.7–37.5%, and what should I do with a `medium` edge?
 
 Show it. Do not act on it. That is the whole recommendation.
 
@@ -10505,7 +10551,7 @@ the file never parsed, or the reference was seen and could not be bound — and
 they have different remedies. `internal/cli/query.go` diagnoses which one you
 are looking at rather than rendering all three identically.
 
-## Why doesn't it use an LLM?
+## Why doesn't GraphLume use an LLM?
 
 Because every part of GraphLume that a model could plausibly do is a part whose
 value depends on it being reproducible.
@@ -10539,7 +10585,7 @@ reproducible. Neither works on top of a non-deterministic pass.
 
 See [NON-GOALS.md](NON-GOALS.md#it-does-not-use-a-model-as-a-resolver).
 
-## What does it cost to index a large repository?
+## How long does GraphLume take to index a large repository?
 
 From [performance.md](performance.md), three real repositories cloned at
 `--depth 1`, indexed and resolved on `darwin/arm64` native:
@@ -10576,7 +10622,7 @@ The published figures in performance.md were taken on an amd64 toolchain running
 under Rosetta, so they are a **ceiling** — roughly 1.4–3x above what a native
 build delivers. See [BENCHMARKING.md](BENCHMARKING.md#pitfall-1-check-your-goarch-before-you-benchmark-anything).
 
-## Is Java supported?
+## Does GraphLume support Java?
 
 Indexed and measured, yes. Measured against `scip-java` on
 spring-petclinic/spring-petclinic-rest: `high` is 100.0% precision on 82 of 82
@@ -10741,9 +10787,9 @@ limit, recorded in performance.md: `SplitIdentifier` yields
 `DataSourceHealthIndicator` while `data source` finds it — and `datasource` is
 the phrasing Spring itself uses.
 
-## Do I have to run `resolve` separately? Why isn't it part of `index`?
+## Do I have to run `resolve` separately from `index`, and why?
 
-Yes, and because it cannot be.
+Yes. `resolve` cannot be part of `index`.
 
 Indexing extracts references but cannot bind them: binding needs the complete
 symbol table, which does not exist until every file has been parsed. A file
@@ -10766,7 +10812,7 @@ No callers found.
 to search.
 ```
 
-## Is it deterministic? How would I know?
+## Is GraphLume deterministic, and how would I know?
 
 Yes, and the way you know is that the project publishes a digest and gates on
 it. `graphlume index --full --digest` prints a sha256 over the run's content.
@@ -10839,7 +10885,7 @@ on. [CLI.md](CLI.md#status) has the table. `status --json` carries the same
 breakdown under `parse`, beside `parse_failures` (files whose parse failed or
 was stopped early) and `partial_parses` (files with `parse_status = 'partial'`).
 
-## What does it deliberately not do?
+## What does GraphLume deliberately not do?
 
 Enough that it has its own page: [NON-GOALS.md](NON-GOALS.md). The short list —
 GraphLume is not a code-search engine competing on retrieval, does not use a model
@@ -11383,6 +11429,7 @@ independent. A Wilson bound is printed beside it as a cross-check only.
 is `internal/calibration/table_gen.go`, measured by
 `scripts/bench/calibrate/run.sh` on a pinned corpus of 20 public
 repositories). For each language and resolution rule:
+
 - `high` when the lower bound is at least 0.90, `medium` at least 0.50,
   otherwise `low`;
 - a tier moves up only when the bound clears the new floor by 0.02, and down
@@ -13897,6 +13944,7 @@ On GraphLume's own source it takes nineteen seconds and produces 7 MB.
 ## 1. The Siren Song of Vector Similarity
 
 Every engineer who has plugged an LLM into a codebase starts with the same architecture:
+
 1. Chunk source files into 500-token windows.
 2. Run them through an embedding model (`text-embedding-3-small`, Ada, etc.).
 3. Store the vectors in a vector database.
@@ -13907,6 +13955,7 @@ On paper, this sounds elegant. It requires almost zero language-specific parsing
 In practice—on real production repositories with 500,000 lines of code, overloaded methods, microservice boundaries, and subtle interface contracts—**it fails continuously, silently, and expensively.**
 
 Why? Because natural language and computer software operate on completely different mathematical foundations:
+
 - **Prose is continuous and fuzzy.** If a user manual mentions *"resetting your credentials"* and another paragraph mentions *"updating your password"*, they are semantically similar. Cosine similarity correctly bridges that vocabulary gap.
 - **Code is discrete and causal.** If a function is named `processPayment()`, it does not matter how semantically similar it is to `verifyPayment()`, `logPayment()`, or `mockPayment()`. If the runtime executes `BillingGateway.settle()`, then **only** `settle()` matters. 
 
@@ -13925,6 +13974,7 @@ A user asks an AI agent:
 > *"Add idempotency token verification to our payment callback processing."*
 
 A vector RAG system embeds this prompt and queries the vector index.
+
 - In `internal/billing/CallbackController.java`, the code defines `handleWebhook(Request req)`: concise, dense, few comments.
 - In `unrelated/marketing/MarketingReport.java`, a developer wrote a lengthy class comment explaining:
   > *"This report aggregates marketing attribution. Unrelated to payment processing callbacks, which are handled in billing."*
@@ -13943,6 +13993,7 @@ When an engineer or an agent modifies a function signature—say, renaming `Upda
 > *"Who across the entire repository breaks if I make this change?"*
 
 Vector search cannot answer this question. Period.
+
 - If function `A()` calls `B()`, they may share zero vocabulary. `A()` might be a generic task scheduler `RunBatchJob()`, and `B()` might be `RotateKey()`. No embedding model on earth will score them as close neighbors.
 - What an agent actually needs is a **reverse transitive reachability walk** along proven call edges.
 - If an agent relies on vector search or grep to find callers, it misses callers whose function names or surrounding comments don't resemble the target. The agent submits a PR, tests pass locally because tests only ran on modified files, and staging breaks with a runtime panic.
@@ -13952,6 +14003,7 @@ Vector search cannot answer this question. Period.
 ### Trap 3: Symbol Collision and the "Close()" Illusion
 
 In any production codebase with more than 50 packages, common identifier names collide constantly:
+
 - `Close()` appears on database connections, HTTP response bodies, file handles, channel wrappers, and metrics flushers.
 - `Init()` or `Start()` appears in dozens of subsystems.
 - `Process()` or `Execute()` exists on command handlers, workers, pipelines, and CLI commands.
@@ -13960,6 +14012,7 @@ To a vector model, all instances of `db.Close()` and `file.Close()` live in the 
 When an agent asks *"find references to Close"*, vector retrieval retrieves a noisy salad of unrelated clean-up methods.
 
 To resolve a reference correctly, you need:
+
 1. **Lexical scoping** (what package is imported?)
 2. **Type attribution** (what is the receiver type of `db`?)
 3. **AST arity checking** (how many arguments does the call pass?)
@@ -13974,10 +14027,12 @@ None of these four operations are vectors. They are discrete relational algebra 
 A typical vector RAG pipeline retrieves the top 10–20 chunks (often 500–1,000 tokens each) to maximize recall. That dumps **10,000 to 20,000 tokens of raw file text** into the agent's prompt on every turn.
 
 This introduces two severe penalties:
+
 1. **Cost and latency**: every token of retrieved text is paid for and read on every turn, so a long agent session multiplies the waste.
 2. **Diluted attention ("lost in the middle")**: models reason less reliably when the facts that matter are buried among irrelevant text, and an agent working from noisy context is more likely to miss a caller or misread a dependency.
 
 GraphLume flips this equation. Instead of returning whole files or raw text chunks:
+
 - It returns **compact symbol signatures and 2-hop subgraphs**.
 - A task context (the target symbols, their callers, related tables and the tests that reach them) is assembled under a size budget you set, so the agent receives the relevant structure instead of whole files.
 - Every edge in it is marked with how it was found, so the agent can tell a proven call from a guess. `graphlume bench` measures retrieval quality on your own repository.
@@ -13990,6 +14045,7 @@ When a vector search engine returns a list of results, each result carries a flo
 `[Score: 0.8421, File: payment.go]`
 
 What does `0.8421` mean to an autonomous agent?
+
 - Does it mean the compiler proved that `payment.go` executes this code?
 - Does it mean an import statement matches?
 - Does it mean someone mentioned "payment" in a TODO comment three years ago?
@@ -14054,6 +14110,7 @@ If an edge is heuristic (`medium`), GraphLume attaches an advisory notice:
 Honest engineering requires acknowledging trade-offs. Is vector search completely useless in software engineering?
 
 No. Vector search and BM25 lexical search excel at **unstructured natural language discovery**:
+
 - *"Where in this codebase do we calculate state sales tax?"*
 - *"Find the configuration that controls retry backoff for Redis."*
 
@@ -14061,6 +14118,7 @@ In GraphLume, we use full-text search (SQLite FTS5 BM25) for exactly that: **fin
 
 **Crucially, however, search is only the candidate finder. It is never the resolver.**
 Once candidates are found, GraphLume immediately projects them onto the deterministic graph:
+
 1. Candidate nodes are validated against AST symbol definitions.
 2. Unconnected noise (like marketing comments or logs) is pruned because it has zero graph degree to the rest of the system.
 3. The true execution cluster is traversed along proven edges.

@@ -14,6 +14,7 @@ import (
 // A description is a prompt. These assert the properties that make it one,
 // not its exact wording.
 func TestEveryToolDescriptionIsSubstantial(t *testing.T) {
+	parallelTest(t)
 	for name, desc := range toolDescriptions() {
 		if len(desc) < 120 {
 			t.Errorf("%s: description is %d chars; too short to steer a model", name, len(desc))
@@ -24,6 +25,7 @@ func TestEveryToolDescriptionIsSubstantial(t *testing.T) {
 // The tools that return confidence must say what to do about it, not merely
 // that it exists.
 func TestConfidenceToolsExplainTheTiers(t *testing.T) {
+	parallelTest(t)
 	for _, name := range []string{"references", "callers", "rename"} {
 		desc, ok := toolDescriptions()[name]
 		if !ok {
@@ -39,6 +41,7 @@ func TestConfidenceToolsExplainTheTiers(t *testing.T) {
 // The empty-result ambiguity is the single most dangerous thing this server can
 // return. Every relationship tool must name it.
 func TestRelationshipToolsWarnAboutEmptyResults(t *testing.T) {
+	parallelTest(t)
 	for _, name := range []string{"references", "callers"} {
 		desc := toolDescriptions()[name]
 		lower := strings.ToLower(desc)
@@ -52,6 +55,7 @@ func TestRelationshipToolsWarnAboutEmptyResults(t *testing.T) {
 // TestOverviewToolIsMarkedForOrientation: overview is not the first call of a
 // task (context is); it orients an agent in a repository it does not know.
 func TestOverviewToolIsMarkedForOrientation(t *testing.T) {
+	parallelTest(t)
 	desc := toolDescriptions()["overview"]
 	if !strings.Contains(desc, "ORIENT") {
 		t.Errorf("overview must say it is for orientation, got %q", desc)
@@ -103,6 +107,7 @@ func newDescriptionsTestServer(t *testing.T) *Server {
 // A tool registered without an entry in the table would ship with an empty
 // description, which is worse than a bad one: the model gets no steer at all.
 func TestEveryRegisteredToolHasADescription(t *testing.T) {
+	parallelTest(t)
 	s := newDescriptionsTestServer(t)
 	descs := toolDescriptions()
 	for _, name := range s.Tools() {
@@ -116,6 +121,7 @@ func TestEveryRegisteredToolHasADescription(t *testing.T) {
 // instructions give one rule. Start a task with context; overview is for
 // orientation. No tool claims to be first.
 func TestCallFirstWordingConsistent(t *testing.T) {
+	parallelTest(t)
 	first := regexp.MustCompile(`(?i)call this first`)
 	for name, desc := range toolDescriptions() {
 		if first.MatchString(desc) {

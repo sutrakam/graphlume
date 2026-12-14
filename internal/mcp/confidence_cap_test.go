@@ -87,6 +87,7 @@ func seedManyLowConfidenceCallersOneHigh(lowCount int) func(context.Context, *re
 // high-confidence edge), callers with min_confidence="high" returns
 // nothing — while a real high-confidence caller exists.
 func TestMinConfidenceSurvivesTheItemCap(t *testing.T) {
+	parallelTest(t)
 	const maxItems = 3
 	const lowCount = 20
 
@@ -211,6 +212,7 @@ func seedCrowdedCaller(c crowd) func(context.Context, *registry.Registry, int64)
 // min_confidence="high" must still see a real high-confidence caller in that
 // situation.
 func TestFindCallersSurvivesKindCrowding(t *testing.T) {
+	parallelTest(t)
 	const maxItems = 3
 	const refCount = 20
 
@@ -231,6 +233,7 @@ func TestFindCallersSurvivesKindCrowding(t *testing.T) {
 // tests above stand on: with no cap in the way, callers sees every crowding
 // CALLS edge plus the one high-confidence caller.
 func TestSeedCrowdedCallerBuildsTheCrowdAndOneCaller(t *testing.T) {
+	parallelTest(t)
 	sess := newCappedTestServer(t, 50, seedManyLowConfidenceCallersOneHigh(4))
 	text := resultText(callTool(t, sess, "callers", map[string]any{"name": "process"}))
 	if !strings.Contains(text, "5 caller(s)") || !strings.Contains(text, "highCaller") || !strings.Contains(text, "lowCaller3") {

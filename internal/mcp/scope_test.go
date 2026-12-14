@@ -51,6 +51,7 @@ func sorted(names []string) []string {
 // A scope is the profile, or the profile narrowed to an allow-list, and the
 // wide server it was cut from does not show through.
 func TestScopedServerExposesExactlyItsScope(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedChain).srv
 
 	minimal, err := full.Scoped(config.MCPMinimal, nil)
@@ -84,6 +85,7 @@ func TestScopedServerExposesExactlyItsScope(t *testing.T) {
 // exactly like a tool that was never written. If the two answers differed in
 // any byte, calling names would enumerate the tools a token is being denied.
 func TestOutOfScopeToolIsIndistinguishableFromAnUnknownOne(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedChain).srv
 	scoped, err := full.Scoped(config.MCPMinimal, nil)
 	if err != nil {
@@ -129,6 +131,7 @@ func TestOutOfScopeToolIsIndistinguishableFromAnUnknownOne(t *testing.T) {
 
 // An allow-list removes tools from a profile. It must never add one.
 func TestAllowListCannotReachPastTheProfile(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedChain).srv
 
 	if _, err := full.Scoped(config.MCPMinimal, []string{"callers", "hotspots"}); err == nil {
@@ -148,6 +151,7 @@ func TestAllowListCannotReachPastTheProfile(t *testing.T) {
 // ToolsOf is what `serve create-token` checks a tool name against before any
 // server exists, so it has to agree with what a server registers.
 func TestToolsOfMatchesWhatAServerRegisters(t *testing.T) {
+	parallelTest(t)
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull} {
 		// With an estate and a report runner, so the tools that register only
 		// when their dependency is configured are registered too.
@@ -161,6 +165,7 @@ func TestToolsOfMatchesWhatAServerRegisters(t *testing.T) {
 // Instructions and prompts are derived from the tool list, so they are two
 // more places a scope could show a tool it withholds.
 func TestScopedGuidanceNamesOnlyToolsInScope(t *testing.T) {
+	parallelTest(t)
 	full := newFullServer(t, seedChain).srv
 	allow := []string{"search", "definition"}
 	scoped, err := full.Scoped(config.MCPStandard, allow)
@@ -208,6 +213,7 @@ func TestScopedGuidanceNamesOnlyToolsInScope(t *testing.T) {
 // The audit log names the token behind a call, and nothing a client sends can
 // name a different one.
 func TestAuditRecordsTheTokenNameAndNothingAClientClaims(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	full := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)))
 	scoped, err := full.srv.Scoped(config.MCPMinimal, nil)
@@ -279,6 +285,7 @@ func TestAuditRecordsTheTokenNameAndNothingAClientClaims(t *testing.T) {
 
 // Without named tokens the record is what it always was: no token_name key.
 func TestAuditOmitsTheTokenNameWithoutNamedTokens(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	fs := newFullServer(t, seedChain, withAudit(NewAuditLog(&buf)))
 	callTool(t, fs.sess, "search", map[string]any{"query": "entry"})

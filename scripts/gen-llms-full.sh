@@ -1,9 +1,13 @@
 #!/bin/sh
-# Rebuilds llms-full.txt from the files it concatenates, so the consolidated
-# reference for answer engines never drifts from the sources it copies.
+# Rebuilds the consolidated reference for answer engines from the files it
+# concatenates, so it never drifts from the sources it copies. Writes
+# llms-full.txt in the repository root, or the path given as the first
+# argument: the docs site build (scripts/docs-site/hooks.py) writes it into
+# the site, since the public tree does not carry it.
 # Run from the repository root after editing any of the files below.
 set -eu
 
+out="${1:-llms-full.txt}"
 files="llms.txt docs/guides/cli-output-guide.md docs/guides/portal-guide.md docs/agent-integration.md docs/CLI.md docs/architecture.md docs/FAQ.md docs/accuracy.md docs/WHY_NOT_VECTOR_RAG.md"
 
 {
@@ -15,4 +19,4 @@ files="llms.txt docs/guides/cli-output-guide.md docs/guides/portal-guide.md docs
     cat "$f"
     printf '\n# --- END FILE: %s ---\n\n' "$f"
   done
-} > llms-full.txt
+} > "$out"

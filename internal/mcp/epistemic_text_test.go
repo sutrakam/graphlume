@@ -9,6 +9,7 @@ import (
 // A lower-bound answer says so on its first line and in the text, so a client
 // that reads only the text is not handed an incomplete caller list as whole.
 func TestLowerBoundReachesTheText(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Summary: "3 callers.", Epistemic: epistemicLowerBound,
 		Causes: []string{"2 call(s) of Run are on a receiver the index could not bind, so their callers are not listed"}}
 	if lead := r.lead(); !strings.HasPrefix(lead, leadIncomplete) {
@@ -21,6 +22,7 @@ func TestLowerBoundReachesTheText(t *testing.T) {
 }
 
 func TestCodeownersReachTheText(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Summary: "impact.", Codeowners: []string{"@core"}, RequiredReviewers: []string{"@core"}}
 	text := r.RenderText()
 	if !strings.Contains(text, "codeowners: @core") || !strings.Contains(text, "required_reviewers: @core") {
@@ -31,6 +33,7 @@ func TestCodeownersReachTheText(t *testing.T) {
 // "exact" says every call was attributed; an answer the coverage grades
 // unreliable cannot carry it.
 func TestExactYieldsToPoorCoverage(t *testing.T) {
+	parallelTest(t)
 	r := &Response{Epistemic: epistemicExact, Reliability: &Reliability{Level: ReliabilityLow, Lead: "most calls are unbound"}}
 	r.reconcileEpistemic()
 	if r.Epistemic == epistemicExact {
@@ -44,6 +47,7 @@ func TestExactYieldsToPoorCoverage(t *testing.T) {
 }
 
 func TestTrustNamesRepositoryStrings(t *testing.T) {
+	parallelTest(t)
 	raw, err := json.Marshal(Response{Summary: "x"})
 	if err != nil {
 		t.Fatal(err)

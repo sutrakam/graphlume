@@ -12,6 +12,7 @@ import (
 )
 
 func TestFrontdoorCompactProfile(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	tools := fs.srv.Tools()
 	if len(tools) != 1 || tools[0] != "graphlume" {
@@ -170,6 +171,7 @@ func TestFrontdoorCompactProfile(t *testing.T) {
 // the budget handoff holds are the same through the front door. Neither
 // becomes a second top-level tool.
 func TestFrontdoorRoutesSkeletonAndHandoff(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
 	if tools := fs.srv.Tools(); len(tools) != 1 || tools[0] != "graphlume" {
@@ -222,6 +224,7 @@ func TestFrontdoorRoutesSkeletonAndHandoff(t *testing.T) {
 // every action, and the two refusals name the actions from one list. An
 // action routed but left out of that list is one an agent never learns of.
 func TestFrontdoorNamesEveryActionItRoutes(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	listed, err := fs.sess.ListTools(context.Background(), nil)
 	if err != nil {
@@ -248,6 +251,7 @@ func TestFrontdoorNamesEveryActionItRoutes(t *testing.T) {
 // are refused like the tools they delegate to. They were turned into silent
 // previews that answered "Replaced"/"Deleted" with no error.
 func TestFrontdoorEditActionsRefusedWhenEditsOff(t *testing.T) {
+	parallelTest(t)
 	srv, codeFile := editFixture(t, &countingRefresher{})
 	srv.deps.Config.AllowEdits = false
 	ctx := context.Background()
@@ -277,6 +281,7 @@ func TestFrontdoorEditActionsRefusedWhenEditsOff(t *testing.T) {
 // impact is not registered, so the hint names the profile that has it; on
 // compact it is the front door's action.
 func TestOverviewHintsNameOnlyReachableTools(t *testing.T) {
+	parallelTest(t)
 	min := newFullServer(t, seedChain, withProfile(config.MCPMinimal))
 	text := resultText(callTool(t, min.sess, "overview", map[string]any{}))
 	if strings.Contains(text, "Call 'impact'") || !strings.Contains(text, "The standard profile has 'impact'") {
@@ -296,6 +301,7 @@ func TestOverviewHintsNameOnlyReachableTools(t *testing.T) {
 // leaves out is told which profile has that tool; a name no profile has is
 // still an unknown action.
 func TestFrontdoorNamesTheProfileOfAToolItDoesNotRoute(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	for action, profile := range map[string]string{"hotspots": "full", "coverage": "standard", "policy": "full"} {
 		res := callTool(t, fs.sess, "graphlume", map[string]any{"action": action})
@@ -310,6 +316,7 @@ func TestFrontdoorNamesTheProfileOfAToolItDoesNotRoute(t *testing.T) {
 }
 
 func TestFrontDoorDescriptionIsAccurate(t *testing.T) {
+	parallelTest(t)
 	desc := toolDescriptions()["graphlume"]
 	if !strings.Contains(desc, "full-text") {
 		t.Errorf("graphlume description should say 'full-text', got: %s", desc)
@@ -323,6 +330,7 @@ func TestFrontDoorDescriptionIsAccurate(t *testing.T) {
 }
 
 func TestFrontDoorImpactUsesDiff(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withProfile(config.MCPCompact))
 	diffText := "diff --git a/svc/pay.go b/svc/pay.go\n--- a/svc/pay.go\n+++ b/svc/pay.go\n@@ -1,2 +1,2 @@\n-old\n+new\n"
 	res := callTool(t, fs.sess, "graphlume", map[string]any{
@@ -355,6 +363,7 @@ func listedToolNames(t *testing.T, opts ...fullOption) (map[string]*sdk.Tool, fu
 // Every listed tool carries a title and the three hints, and only a tool that
 // writes drops readOnlyHint.
 func TestEveryToolAnnotated(t *testing.T) {
+	parallelTest(t)
 	for _, p := range []config.MCPProfile{config.MCPMinimal, config.MCPStandard, config.MCPFull, config.MCPCompact} {
 		tools, _ := listedToolNames(t, withProfile(p), func(d *Deps) { d.Config.AllowEdits = true })
 		if len(tools) == 0 {
@@ -380,6 +389,7 @@ func TestEveryToolAnnotated(t *testing.T) {
 // With edits off the edit tool is not listed and the front door refuses its
 // actions, dry run included; with edits on the tool is listed.
 func TestEditActionsNotInReadOnlyFrontDoor(t *testing.T) {
+	parallelTest(t)
 	tools, fs := listedToolNames(t, withProfile(config.MCPCompact))
 	if _, ok := tools["graphlume_edit"]; ok {
 		t.Fatal("graphlume_edit is listed without --allow-edits")

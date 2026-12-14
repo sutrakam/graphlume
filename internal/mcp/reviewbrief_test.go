@@ -95,6 +95,7 @@ func (h briefHistory) Commits(_ context.Context, limit int) ([]hotspots.Commit, 
 // range's changed symbols with their four factors as measured, proven
 // callers first, then walks the review down that order.
 func TestReviewBriefPromptOrdersByRawFactors(t *testing.T) {
+	parallelTest(t)
 	root := briefRepo(t)
 	hist := briefHistory{
 		{SHA: "5", Paths: []string{"leaf.go"}}, {SHA: "4", Paths: []string{"leaf.go"}},
@@ -134,6 +135,7 @@ func TestReviewBriefPromptOrdersByRawFactors(t *testing.T) {
 // TestReviewBriefPromptSaysWhatItCannotRead: outside a git repository the
 // prompt answers with why there is no brief, not an empty one.
 func TestReviewBriefPromptSaysWhatItCannotRead(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedBriefRepo)
 	_, err := fs.sess.GetPrompt(context.Background(), &sdk.GetPromptParams{
 		Name: "review_brief", Arguments: map[string]string{"base": "main"},

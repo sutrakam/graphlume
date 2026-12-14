@@ -73,6 +73,7 @@ func pdgServer(t *testing.T, metaDir string) *Server {
 // names the guarding if and flows_to the definitions reaching a line; without
 // it both say the graph is off.
 func TestGatesAndFlowsToActions(t *testing.T) {
+	parallelTest(t)
 	meta := t.TempDir()
 	sess := connectTo(t, pdgServer(t, meta))
 
@@ -97,6 +98,7 @@ func TestGatesAndFlowsToActions(t *testing.T) {
 // TestTaintSinkNamesItsGates: with the graph on, a taint path's sink line is
 // explained by the conditions guarding it.
 func TestTaintSinkNamesItsGates(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv := pdgServer(t, t.TempDir())
 	runID, _, err := srv.currentRun(ctx)

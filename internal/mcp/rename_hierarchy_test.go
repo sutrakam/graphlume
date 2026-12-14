@@ -124,6 +124,7 @@ func hasSite(p *RenamePlan, path string, line int) bool {
 }
 
 func TestRenameInterfaceMethodIncludesImplementations(t *testing.T) {
+	parallelTest(t)
 	t.Run("go", func(t *testing.T) {
 		root := t.TempDir()
 		files := []hierFile{

@@ -12,6 +12,7 @@ import (
 )
 
 func TestSymbolMatchPrefixPages(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {
@@ -68,6 +69,7 @@ func TestSymbolMatchPrefixPages(t *testing.T) {
 // within before paging (so a page is never empty while matches lie further
 // on) and apply min_confidence the way the exact lookup does.
 func TestSymbolMatchHonoursWithinAndFloor(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, func(ctx context.Context, reg *registry.Registry, runID int64) {
 		w, err := reg.NewWriter(ctx, runID)
 		if err != nil {

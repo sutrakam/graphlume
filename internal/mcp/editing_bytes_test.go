@@ -17,6 +17,7 @@ import (
 // inserted text the file's own line ending, BOM and final newline state, and
 // refuse a file that is not UTF-8 rather than mix encodings.
 func TestSymbolEditorsKeepTheFilesOwnForm(t *testing.T) {
+	parallelTest(t)
 	const lf = "package calc\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc Multiply(a, b int) int {\n\treturn a * b\n}\n"
 	type form struct {
 		name     string
@@ -120,6 +121,7 @@ func TestSymbolEditorsKeepTheFilesOwnForm(t *testing.T) {
 // A file the index does not hold, or holds with other bytes, is refused by
 // every symbol editor and left untouched: no empty-hash bypass.
 func TestSymbolEditorsRefuseAFileTheIndexDidNotRead(t *testing.T) {
+	parallelTest(t)
 	cases := []struct {
 		name, path, hash string
 	}{

@@ -29,6 +29,7 @@ func newFullDedupFixture(t *testing.T) *dedupFixture {
 // TestUsageCountsDedupWithheldBytes: the figure for pointers is the rendered
 // delta between serving the lines in full and serving the pointer.
 func TestUsageCountsDedupWithheldBytes(t *testing.T) {
+	parallelTest(t)
 	f := newFullDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sess := f.connect(t)
@@ -52,6 +53,7 @@ func TestUsageCountsDedupWithheldBytes(t *testing.T) {
 }
 
 func TestUsageCountsSkeletonBytes(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, nil, withRepoRoot(root))
 	callTool(t, fs.sess, "skeleton", map[string]any{"path": "pkg/ok.go"})
@@ -65,6 +67,7 @@ func TestUsageCountsSkeletonBytes(t *testing.T) {
 }
 
 func TestUsageNeverSaysSaved(t *testing.T) {
+	parallelTest(t)
 	f := newFullDedupFixture(t)
 	f.index(t, dedupPath, ledgerBody("original", 14), 1, 14, dedupSymbol)
 	sess := f.connect(t)
@@ -90,6 +93,7 @@ func TestUsageNeverSaysSaved(t *testing.T) {
 // TestUsageNotPersisted: the counts live in memory for the session; the audit
 // log, which is what persists, carries no replaced figure.
 func TestUsageNotPersisted(t *testing.T) {
+	parallelTest(t)
 	var buf bytes.Buffer
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, nil, withRepoRoot(root), withAudit(NewAuditLog(&buf)))

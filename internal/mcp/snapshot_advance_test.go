@@ -16,6 +16,7 @@ import (
 // pass, not a later reader, pays for it. A check that wrote nothing leaves
 // the published generation alone.
 func TestRefreshAdvancesCSRSnapshot(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.OpenMemory(ctx)
 	if err != nil {

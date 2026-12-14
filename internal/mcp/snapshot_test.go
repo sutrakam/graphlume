@@ -22,6 +22,7 @@ type probeOut struct {
 // TestAnswerReadsOneSnapshot: a writer committing in the middle of a call is
 // not visible to that call.
 func TestAnswerReadsOneSnapshot(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "i.db")})
 	if err != nil {

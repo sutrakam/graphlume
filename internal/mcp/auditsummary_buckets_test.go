@@ -9,6 +9,7 @@ import (
 // The first bucket was ≤5 ms, so a 1 ms answer and a 5 ms one read the same.
 // Warm answers are in that range; the histogram must resolve them.
 func TestAuditPercentilesResolveOneAndTwoMilliseconds(t *testing.T) {
+	parallelTest(t)
 	base := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	var evs []AuditEvent
 	for i, ms := range []int64{0, 1, 1, 1, 1, 1, 1, 1, 2, 4} {
@@ -29,6 +30,7 @@ func TestAuditPercentilesResolveOneAndTwoMilliseconds(t *testing.T) {
 }
 
 func TestLatencyBucketBoundsAscend(t *testing.T) {
+	parallelTest(t)
 	prev := int64(0)
 	for i, b := range latencyBucketBounds[:latencyBuckets-1] {
 		if b <= prev {

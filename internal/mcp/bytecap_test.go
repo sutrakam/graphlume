@@ -112,6 +112,7 @@ func rowsLen(items []Item) int {
 // directions, and an answer without one keeps the default limit on its whole
 // rendered text.
 func TestByteCapDerivesFromMaxTokens(t *testing.T) {
+	parallelTest(t)
 	for _, c := range []struct{ tokens, want int }{
 		{1000, 4000},
 		{8000, 32000},
@@ -157,6 +158,7 @@ func TestByteCapDerivesFromMaxTokens(t *testing.T) {
 // max_tokens, to the budget the caller gave it over the wire, and never lets
 // GraphLume's own notes take the rows' share of a tight budget.
 func TestResponseCapDerivedFromMaxTokens(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedWideService)
 	ask := func(args map[string]any) (int, Response) {
 		res := callTool(t, sess, "context", args)
@@ -193,6 +195,7 @@ func TestResponseCapDerivedFromMaxTokens(t *testing.T) {
 // tail and never cuts into one, and the answer says it is short, where the
 // next page starts, and carries the cursor that reads it.
 func TestTruncationAtItemBoundary(t *testing.T) {
+	parallelTest(t)
 	items := excerptItems(30)
 	r := &Response{
 		Summary: "s", IndexRevision: 1, IndexStatus: "ready",

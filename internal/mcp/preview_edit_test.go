@@ -34,6 +34,7 @@ func previewFixture(t *testing.T) (fullServer, string, string) {
 }
 
 func TestPreviewEditReportsBrokenCaller(t *testing.T) {
+	parallelTest(t)
 	fs, _, _ := previewFixture(t)
 	res := callTool(t, fs.sess, "preview_edit", map[string]any{
 		"path":    "pkg/svc.go",
@@ -49,6 +50,7 @@ func TestPreviewEditReportsBrokenCaller(t *testing.T) {
 }
 
 func TestPreviewEditWritesNothing(t *testing.T) {
+	parallelTest(t)
 	fs, root, svc := previewFixture(t)
 	callTool(t, fs.sess, "preview_edit", map[string]any{
 		"path":    "pkg/svc.go",

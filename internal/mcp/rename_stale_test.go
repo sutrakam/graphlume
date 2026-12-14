@@ -12,6 +12,7 @@ import (
 // hold some other Old — so the preview gives no plan_token for it, and an
 // apply can never edit by the index's stale lines.
 func TestRenamePreviewOfAFileChangedSinceIndexingGivesNoToken(t *testing.T) {
+	parallelTest(t)
 	indexed := "package a\n\nfunc Old() {}\n"
 	cases := []struct {
 		name      string

@@ -109,6 +109,7 @@ func withStructuredCap(n int) fullOption { return func(d *Deps) { d.MaxStructure
 // TestReportsUseEnvelope: every report answers in the common envelope, the
 // command's own JSON under "report.evidence".
 func TestReportsUseEnvelope(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"policy check|json": {Stdout: []byte(`{"errors":0,"passed":true}`)},
 	}}
@@ -134,6 +135,7 @@ func TestReportsUseEnvelope(t *testing.T) {
 // TestReportStructuredCapped: a report whose JSON is over the structured cap
 // is not carried whole; the answer says so and the text still reads.
 func TestReportStructuredCapped(t *testing.T) {
+	parallelTest(t)
 	big := `{"violations":["` + strings.Repeat("x", 300<<10) + `"]}`
 	f := &fakeReports{out: map[string]ReportOutput{"policy check|json": {Stdout: []byte(big)}}}
 	fs := newFullServer(t, seedChain, withReports(f))
@@ -157,6 +159,7 @@ func TestReportStructuredCapped(t *testing.T) {
 }
 
 func TestReportToolsAreAbsentWithoutARunner(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	have := map[string]bool{}
 	for _, n := range fs.srv.Tools() {
@@ -173,6 +176,7 @@ func TestReportToolsAreAbsentWithoutARunner(t *testing.T) {
 }
 
 func TestReportToolsAreInTheFullProfileAndOnlyThere(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withReports(&fakeReports{}))
 	for _, name := range reportTools() {
 		if !containsStr(fs.srv.Tools(), name) {
@@ -194,6 +198,7 @@ func TestReportToolsAreInTheFullProfileAndOnlyThere(t *testing.T) {
 }
 
 func TestPolicyReturnsTheCommandsJSONAndAcceptsAVerdictExit(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"policy check|json": {Stdout: []byte(`{"evaluated":["a","b"],"errors":2,"warnings":1,"passed":false,"violations":[]}`), ExitCode: 1},
 		"policy check":      {Stdout: []byte("Policy check, main..HEAD\n\nERROR rule\n"), ExitCode: 1},
@@ -219,6 +224,7 @@ func TestPolicyReturnsTheCommandsJSONAndAcceptsAVerdictExit(t *testing.T) {
 }
 
 func TestAReportCommandThatFailsIsAToolFailureWithItsMessage(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{err: map[string]error{"policy check": errors.New("policy check: /x is not a git repository")}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	_, text, isErr := reportResult(t, fs, "policy", map[string]any{})
@@ -228,6 +234,7 @@ func TestAReportCommandThatFailsIsAToolFailureWithItsMessage(t *testing.T) {
 }
 
 func TestAnExitWithoutAReportIsAFailure(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{"deps|json": {Stdout: []byte("boom"), ExitCode: 1}}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	if _, _, isErr := reportResult(t, fs, "deps", map[string]any{}); !isErr {
@@ -241,6 +248,7 @@ func TestAnExitWithoutAReportIsAFailure(t *testing.T) {
 }
 
 func TestReportArgumentsAreValidated(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withReports(&fakeReports{}))
 	for name, c := range map[string]struct {
 		tool string
@@ -259,6 +267,7 @@ func TestReportArgumentsAreValidated(t *testing.T) {
 }
 
 func TestVulnsOnlyReadsAdvisoriesInsideTheRepository(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "sec"), 0o755); err != nil {
 		t.Fatal(err)
@@ -328,6 +337,7 @@ func pathsEqual(a, b string) bool {
 }
 
 func TestADRQueryAfterDoubleDashAndNoMatchIsAnAnswer(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{err: map[string]error{"arch adr": errors.New(`no ADR matches "zzz"; 3 record(s) indexed`)}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	out, text, isErr := reportResult(t, fs, "adr", map[string]any{"query": "-zzz"})
@@ -344,6 +354,7 @@ func TestADRQueryAfterDoubleDashAndNoMatchIsAnAnswer(t *testing.T) {
 }
 
 func TestLicensesRunsTheReadOnlyCommandAndPassesItsJSONThrough(t *testing.T) {
+	parallelTest(t)
 	report := `{"index_revision":1,"total":2,"by_ecosystem":{"go":1,"npm":1},"licenses_read":true,
 	  "summary":{"by_category":{"permissive":1,"weak_copyleft":0,"strong_copyleft":0,"other":0,"unknown":1},
 	             "by_source":{"declared-metadata":0,"license-file":1,"unknown":1},"by_confidence":{"exact":1}},
@@ -382,6 +393,7 @@ func TestLicensesRunsTheReadOnlyCommandAndPassesItsJSONThrough(t *testing.T) {
 }
 
 func TestSBOMResultIsTheWholeDocument(t *testing.T) {
+	parallelTest(t)
 	doc := `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"name":"a","version":"1","purl":"pkg:x/a@1"},{"name":"b","purl":"pkg:x/b"}]}`
 	f := &fakeReports{out: map[string]ReportOutput{"sbom": {Stdout: []byte(doc)}}}
 	fs := newFullServer(t, seedChain, withReports(f))
@@ -398,6 +410,7 @@ func TestSBOMResultIsTheWholeDocument(t *testing.T) {
 }
 
 func TestAReportOverTheSizeBoundIsRefusedWithGuidance(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{"sbom": {Stdout: []byte(`{"x":1}`), Truncated: true}}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	_, text, isErr := reportResult(t, fs, "sbom", map[string]any{})
@@ -407,6 +420,7 @@ func TestAReportOverTheSizeBoundIsRefusedWithGuidance(t *testing.T) {
 }
 
 func TestReportTextIsBounded(t *testing.T) {
+	parallelTest(t)
 	big := strings.Repeat("x", 3*reportTextBytes)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"tour|json": {Stdout: []byte(`{"stops":[{"entry":"` + big + `","where":"a.go:1","steps":[]}]}`)},
@@ -428,6 +442,7 @@ func TestReportTextIsBounded(t *testing.T) {
 // The tour's text is drawn from its JSON: one walk of the index per answer,
 // not two, laid out as the command lays it out.
 func TestTourRunsTheCommandOnceAndRendersItsText(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"tour|json": {Stdout: []byte(`{"index_revision":1,"stops":[{"entry":"Serve","where":"cmd/main.go:10",` +
 			`"routes":["GET /a"],"steps":[{"name":"Load","depth":1,"confidence":"high","called_at":"cmd/main.go:12"},` +
@@ -448,6 +463,7 @@ func TestTourRunsTheCommandOnceAndRendersItsText(t *testing.T) {
 }
 
 func TestEventsWrapsTheCommandsArrayAndFilters(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"events|json": {Stdout: []byte(`[
   {"symbol_id":1,"broker":"kafka","topic":"orders.created","fqn":"event:kafka:orders.created",
@@ -490,6 +506,7 @@ func TestEventsWrapsTheCommandsArrayAndFilters(t *testing.T) {
 }
 
 func TestEventsWithNoTopicsSaysSo(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{"events|json": {Stdout: []byte("null\n")}}}
 	fs := newFullServer(t, seedChain, withReports(f))
 	out, text, isErr := reportResult(t, fs, "events", map[string]any{})
@@ -502,6 +519,7 @@ func TestEventsWithNoTopicsSaysSo(t *testing.T) {
 // document when the advisory data is missing or stale. The tool must show
 // that report, not "exited without a report".
 func TestVulnsReportsUnusableAdvisoryData(t *testing.T) {
+	parallelTest(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "sec"), 0o755); err != nil {
 		t.Fatal(err)

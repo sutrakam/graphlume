@@ -19,6 +19,7 @@ import (
 // up, an answer resting on a file whose text on disk is not what was indexed
 // opens UNRELIABLE and names it; when the check caught up, it is not checked.
 func TestFileStateNamesFilesChangedOnDisk(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	root := t.TempDir()
 	db, err := store.OpenMemory(ctx)

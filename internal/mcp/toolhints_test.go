@@ -46,6 +46,7 @@ func hintServer(t *testing.T, tweak func(*config.Config), allow []string) *sdk.C
 }
 
 func TestEveryToolAnnotatedFullAndFrontdoor(t *testing.T) {
+	parallelTest(t)
 	for _, profile := range []config.MCPProfile{config.MCPFull, config.MCPFrontdoor} {
 		sess := hintServer(t, func(c *config.Config) { c.MCPProfile = profile; c.AllowEdits = true }, nil)
 		tools := listedTools(t, sess)
@@ -69,6 +70,7 @@ func TestEveryToolAnnotatedFullAndFrontdoor(t *testing.T) {
 }
 
 func TestReadOnlyServeHasNoWriteTools(t *testing.T) {
+	parallelTest(t)
 	sess := hintServer(t, func(c *config.Config) {
 		c.MCPProfile = config.MCPFrontdoor
 		c.AllowEdits, c.ReadOnly = true, true
@@ -117,6 +119,7 @@ func TestReadOnlyServeHasNoWriteTools(t *testing.T) {
 }
 
 func TestToolProfileScout(t *testing.T) {
+	parallelTest(t)
 	for name, want := range map[string]int{"scout": 8, "analysis": 13} {
 		names, ok := ToolProfileNames(name)
 		if !ok || len(names) != want {
@@ -139,6 +142,7 @@ func TestToolProfileScout(t *testing.T) {
 }
 
 func TestAlwaysLoadMeta(t *testing.T) {
+	parallelTest(t)
 	tools := listedTools(t, hintServer(t, func(*config.Config) {}, nil))
 	for _, name := range []string{"context", "symbol", "search"} {
 		tl := tools[name]

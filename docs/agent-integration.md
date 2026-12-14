@@ -325,7 +325,7 @@ GraphLume: 2 callers of ChargeCard may now be broken (parameter count changed fr
 ```
 
 Nothing is added when nothing may be broken, and the hook never blocks or
-changes the edit. See [`hook post-tool`](reference/cli.md#hook-post-tool).
+changes the edit. See [`hook post-tool`](CLI.md#hook-post-tool).
 
 ---
 

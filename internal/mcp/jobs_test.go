@@ -23,6 +23,7 @@ func jobIDFrom(t *testing.T, text string) string {
 }
 
 func TestAsyncIndexJob(t *testing.T) {
+	parallelTest(t)
 	release := make(chan struct{})
 	started := make(chan struct{})
 	fs := newFullServer(t, seedChain, withProfile("frontdoor"), withIndexer(func(ctx context.Context, progress func(int, int)) error {
@@ -54,6 +55,7 @@ func TestAsyncIndexJob(t *testing.T) {
 }
 
 func TestJobSurvivesDisconnect(t *testing.T) {
+	parallelTest(t)
 	release := make(chan struct{})
 	ctxErr := make(chan error, 1)
 	fs := newFullServer(t, seedChain, withProfile("frontdoor"), withIndexer(func(ctx context.Context, progress func(int, int)) error {

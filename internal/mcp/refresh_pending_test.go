@@ -9,6 +9,7 @@ import (
 // While a background pass is finishing a large edit, the answer says the index
 // is busy and how many files remain; once it is done the notice goes away.
 func TestAnAnswerDuringABackgroundRefreshSaysHowMuchRemains(t *testing.T) {
+	parallelTest(t)
 	at := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 
 	p := &Provenance{}

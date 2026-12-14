@@ -13,6 +13,7 @@ import (
 // runs, an answer's lower-confidence edges may become exact or be withdrawn;
 // the agent is told, with the projects not proven yet.
 func TestAnswersSayWhileCompilerProofIsBeingAdded(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	idx := filepath.Join(fs.srv.deps.Config.RepoRoot, ".graphlume")
 	if err := enrich.Save(idx, enrich.State{PID: os.Getpid(), Phase: enrich.PhaseRunning, Steps: []enrich.Step{

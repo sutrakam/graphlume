@@ -99,6 +99,7 @@ func httpClient(t *testing.T, url, name, version string, headers map[string]stri
 // TestAuditIdentityStdioHeaderStatefulStateless walks the four rows of the
 // identity scheme in identity.go.
 func TestAuditIdentityStdioHeaderStatefulStateless(t *testing.T) {
+	parallelTest(t)
 	t.Run("stdio is one process", func(t *testing.T) {
 		var buf lockedBuffer
 		fs := newFullServer(t, seedPaymentGraph, withAudit(NewAuditLog(&buf)), withSessionMode(SessionModeStdio))
@@ -160,6 +161,7 @@ func TestAuditIdentityStdioHeaderStatefulStateless(t *testing.T) {
 // apart by X-GraphLume-Session when they send it, and grouped per client,
 // labelled as such, when they do not.
 func TestAuditStatelessSessionSeparation(t *testing.T) {
+	parallelTest(t)
 	_, url, log := auditedHTTP(t, SessionModeStateless)
 
 	clients := []*sdk.ClientSession{
@@ -215,6 +217,7 @@ func TestAuditStatelessSessionSeparation(t *testing.T) {
 // call's trace only, an Mcp-Session-Id the client sends is ignored, and a
 // client that names itself nowhere is recorded with no client.
 func TestStatelessNeverFabricatesSession(t *testing.T) {
+	parallelTest(t)
 	_, url, log := auditedHTTP(t, SessionModeStateless)
 	const trace = "4bf92f3577b34da6a3ce929d0e0e4736"
 
@@ -269,6 +272,7 @@ func TestStatelessNeverFabricatesSession(t *testing.T) {
 }
 
 func TestTraceIDAcceptsOnlyW3CTraceparent(t *testing.T) {
+	parallelTest(t)
 	cases := map[string]string{
 		"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01": "4bf92f3577b34da6a3ce929d0e0e4736",
 		"00-00000000000000000000000000000000-00f067aa0ba902b7-01": "",
@@ -288,6 +292,7 @@ func TestTraceIDAcceptsOnlyW3CTraceparent(t *testing.T) {
 // sessions, so stats counts per client (or per X-GraphLume-Session) and
 // says so, rather than presenting a client's calls as one conversation.
 func TestUsageStatsLabelledPerClientInStateless(t *testing.T) {
+	parallelTest(t)
 	_, url, _ := auditedHTTP(t, SessionModeStateless)
 
 	agentA := httpClient(t, url, "agent", "1", nil)

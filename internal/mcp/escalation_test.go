@@ -56,6 +56,7 @@ func assertNoEscalation(t *testing.T, res *sdk.CallToolResult, when string) {
 // loop: hard, with escalate_to_human recommended, on the answer of the third
 // call itself. The first two say nothing.
 func TestEscalationTriggersOn3LoopCalls(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	args := map[string]any{"task": "change how entry calls middle"}
 
@@ -110,6 +111,7 @@ func TestEscalationTriggersOn3LoopCalls(t *testing.T) {
 // An edit between calls moves the index's mutation sequence, so asking again
 // afterwards is a new question, not a loop. Three asks at the new state are.
 func TestEscalationLoopIgnoresReRunAfterIndexChange(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	args := map[string]any{"task": "change how entry calls middle"}
 	ctx := context.Background()
@@ -134,6 +136,7 @@ func TestEscalationLoopIgnoresReRunAfterIndexChange(t *testing.T) {
 // are no failure streak. Three errors are. The same empty answer three times
 // over is still a loop.
 func TestEscalationEmptyResultIsNotFailure(t *testing.T) {
+	parallelTest(t)
 	t.Run("empties_are_no_streak", func(t *testing.T) {
 		fs := newFullServer(t, seedChain)
 		for _, name := range []string{"NoSuchA", "NoSuchB", "NoSuchC"} {
@@ -180,6 +183,7 @@ func TestEscalationEmptyResultIsNotFailure(t *testing.T) {
 // Hard needs three within five minutes. Three spread over more than five
 // minutes, within the horizon, are advisory, and older ones are forgotten.
 func TestEscalationSeverityFollowsTheWindow(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	clock := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 	srv.now = func() time.Time { return clock }
@@ -235,6 +239,7 @@ func TestEscalationSeverityFollowsTheWindow(t *testing.T) {
 // client and the advisory says so; a client that sends X-GraphLume-Session is
 // grouped by it. A call whose index position is unknown never proves a loop.
 func TestEscalationPerClientInStatelessMode(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	srv.deps.SessionMode = SessionModeStateless
 	call := func(header string, client *sdk.Implementation) *sdk.CallToolRequest {
@@ -291,6 +296,7 @@ func TestEscalationPerClientInStatelessMode(t *testing.T) {
 // under that deadline, and a read that does not finish leaves the current call
 // out of the count instead of holding the answer.
 func TestEscalationStaysWithinBudget(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	var deadline time.Time
 	start := time.Now()
@@ -325,6 +331,7 @@ func TestEscalationStaysWithinBudget(t *testing.T) {
 // Changed files that rank among the change hotspots are an advisory trigger
 // on handoff, never hard: the server has no verify result proving a break.
 func TestEscalationHotspotIsAdvisory(t *testing.T) {
+	parallelTest(t)
 	srv := newHandoffServer(t)
 	srv.deps.History = fixedHistory{
 		{SHA: "a", When: 1_700_000_000, Paths: []string{"svc/flow.go"}},
@@ -349,6 +356,7 @@ func TestEscalationHotspotIsAdvisory(t *testing.T) {
 // is recorded however long the read takes, so a slow read (here four times
 // the advisory's budget) does not drop the call from the count.
 func TestEscalationLoopWithASlowPositionRead(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	read := fs.srv.indexPosition
 	fs.srv.indexPosition = func(ctx context.Context) (int64, int64, error) {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestPackResolvesCitedLines(t *testing.T) {
+	parallelTest(t)
 	root, _ := skeletonFixture(t)
 	fs := newFullServer(t, seedChain, withRepoRoot(root), withProfile(config.MCPCompact))
 

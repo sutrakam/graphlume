@@ -1298,6 +1298,7 @@ The structured result carries every frame under `stack_trace`. A trace over
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `trace` | string | yes | The stack trace as the runtime printed it, at most 256 KB |
+
 ### `estate`
 
 Ask across the repositories of a multi-repository estate, the members named in its estate file. It answers what [`graphlume system`](../CLI.md#system) answers on the command line, for an agent.

@@ -129,6 +129,7 @@ func assertNotFoundLike(t *testing.T, what string, res *sdk.CallToolResult, resp
 }
 
 func TestWriteToolsRespectPathScope(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv, calc, other := scopedEditFixture(t, []string{"calc.go"})
 
@@ -163,6 +164,7 @@ func TestWriteToolsRespectPathScope(t *testing.T) {
 }
 
 func TestBatchEditOutOfScopeRefusedWhole(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv, calc, other := scopedEditFixture(t, []string{"calc.go"})
 
@@ -186,6 +188,7 @@ func TestBatchEditOutOfScopeRefusedWhole(t *testing.T) {
 }
 
 func TestDryRunRespectsPathScope(t *testing.T) {
+	parallelTest(t)
 	ctx := context.Background()
 	srv, _, _ := scopedEditFixture(t, []string{"calc.go"})
 

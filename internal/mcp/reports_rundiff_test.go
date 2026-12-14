@@ -6,6 +6,7 @@ import (
 )
 
 func TestRunDiffComparesTwoRunsOfThisIndex(t *testing.T) {
+	parallelTest(t)
 	f := &fakeReports{out: map[string]ReportOutput{
 		"diff|json": {Stdout: []byte(`{"base":{"run_id":3,"files":10,"symbols":50,"edges":90,"parse_failures":0},` +
 			`"head":{"run_id":4,"files":11,"symbols":52,"edges":95,"parse_failures":0},` +
@@ -31,6 +32,7 @@ func TestRunDiffComparesTwoRunsOfThisIndex(t *testing.T) {
 }
 
 func TestRunDiffNeedsFromAndSaysWhenRunsAreNotComparable(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain, withReports(&fakeReports{}))
 	// from is declared required in the schema, so a client sees it before
 	// calling, and a call without it is refused naming the argument.

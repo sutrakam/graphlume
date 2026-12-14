@@ -10,6 +10,7 @@ import (
 )
 
 func TestTaskContextParseMinConfidenceHelper(t *testing.T) {
+	parallelTest(t)
 	t.Run("empty or whitespace defaults to medium", func(t *testing.T) {
 		for _, raw := range []string{"", "   ", "\t\n"} {
 			got, err := parseContextMinConfidence(raw)
@@ -116,6 +117,7 @@ func seedTaskContextWithTiers(ctx context.Context, reg *registry.Registry, runID
 }
 
 func TestTaskContextDefaultsToMediumConfidence(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedTaskContextWithTiers)
 
 	task := "update the Service"
@@ -166,6 +168,7 @@ func TestTaskContextDefaultsToMediumConfidence(t *testing.T) {
 }
 
 func TestTaskContextInvalidMinConfidence(t *testing.T) {
+	parallelTest(t)
 	sess := newGraphTestServer(t, seedMixedConfidence)
 	res := resultText(callTool(t, sess, "context", map[string]any{
 		"task":           "change the login flow",
@@ -179,6 +182,7 @@ func TestTaskContextInvalidMinConfidence(t *testing.T) {
 // TestContextWithin: within keeps only the pack's items under that path, and
 // says what it left out.
 func TestContextWithin(t *testing.T) {
+	parallelTest(t)
 	fs := newFullServer(t, seedChain)
 	all, _ := answer(t, fs.sess, "context", map[string]any{"task": "change how entry works"})
 	if !strings.Contains(all, "svc/flow.go") || !strings.Contains(all, "svc/store.go") {
