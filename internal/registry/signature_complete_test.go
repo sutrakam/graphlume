@@ -17,6 +17,7 @@ var signatureExempt = map[string]string{
 	"Language": "per file: changedNames counts every definition of both versions when the language changes",
 	"Line":     "orders candidates within one file only (CandidateBefore); the order of a file's definitions is in its summary hash",
 	"Col":      "as Line",
+	"Generic":  "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (a type parameter)",
 }
 
 // TestSymbolSignatureCoversEveryJudgedField fails when SymbolIndexEntry gains a

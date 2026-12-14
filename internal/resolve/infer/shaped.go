@@ -1850,6 +1850,13 @@ func newQualifierFits(segs []string, t typeRef) bool {
 
 // constructs binds `Type.new` to the type itself, as an instantiation.
 func (r *Resolver) constructs(c call, t typeRef) (decision, bool) {
+	if s, ok := genericTwin(c, t); ok {
+		confidence := model.ConfidenceHigh
+		if !t.strong {
+			confidence = model.ConfidenceMedium
+		}
+		return bound(candidate{s, confidence, ruleConstructs + " (" + t.name + ")"}), true
+	}
 	for _, s := range c.symbols[t.name] {
 		if s.FileID == t.fileID && isConstructibleKind(s.Kind) && s.FQN == t.filePath+":"+t.qual {
 			confidence := model.ConfidenceHigh
@@ -2285,4 +2292,45 @@ func weaker(a, b model.Confidence) model.Confidence {
 		return b
 	}
 	return a
+}
+
+// genericTwin picks between a C# class and the generic class of the same name
+// (`RetryStrategyOptions` and `RetryStrategyOptions<TResult>`) that sit in one
+// directory, which the type lookup otherwise takes for one type declared in
+// parts. `new T(...)` with no type arguments written constructs the
+// non-generic one, and `new T<X>(...)` the generic one; a target-typed
+// `new()` names no type and never reaches here. It answers only when the
+// directory holds both kinds and exactly one matches the call, so a partial
+// class (all parts alike) is left to the ordinary pick.
+func genericTwin(c call, t typeRef) (registry.SymbolIndexEntry, bool) {
+	if c.spec.Name != "c_sharp" {
+		return registry.SymbolIndexEntry{}, false
+	}
+	wantGeneric := c.ref.TypeArgs != ""
+	dir := path.Dir(t.filePath)
+	var match []registry.SymbolIndexEntry
+	generic, plain := false, false
+	for _, s := range c.symbols[t.name] {
+		if !isConstructibleKind(s.Kind) || path.Dir(s.FilePath) != dir {
+			continue
+		}
+		if s.Generic {
+			generic = true
+		} else {
+			plain = true
+		}
+		if s.Generic == wantGeneric {
+			match = append(match, s)
+		}
+	}
+	if !generic || !plain || len(match) == 0 {
+		return registry.SymbolIndexEntry{}, false
+	}
+	first := match[0]
+	for _, s := range match[1:] {
+		if declaredBefore(s, first) {
+			first = s
+		}
+	}
+	return first, true
 }

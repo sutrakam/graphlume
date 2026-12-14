@@ -275,7 +275,7 @@ func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolI
 		var e SymbolIndexEntry
 		var exported, paramCount, flags int
 		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col); err != nil {
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col, &e.Generic); err != nil {
 			return err
 		}
 		e.Exported = exported == 1
@@ -322,12 +322,13 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		// every name, and out of the cap, where an index of the same tree from
 		// scratch kept them in front.
 		q := `SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, return_type, flags,
-		             line, col FROM (
+		             line, col, generic FROM (
 		        SELECT s.id AS id, s.name AS name, s.fqn AS fqn, s.kind AS kind,
 		               s.file_id AS file_id, f.path AS path, s.exported AS exported,
 		               s.param_count AS param_count, f.language AS language,
 		               s.return_type AS return_type, s.flags AS flags,
 		               s.start_line AS line, s.start_col AS col,
+		               COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0) AS generic,
 		               ROW_NUMBER() OVER (PARTITION BY s.name
 		                                  ORDER BY f.path, s.start_line, s.start_col, s.id) AS rn
 		          FROM symbols s

@@ -1152,6 +1152,13 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				r.ArgCount = argCounts[site]
 				r.Block = callBlocks[tag.NameRange.StartByte]
 			}
+			if p.entry.Name == "c_sharp" && strings.HasSuffix(tag.Kind, ".call.new") && r.TypeArgs == "" {
+				// `new Options<int>()`: the arguments follow the name. A `new`
+				// with none written names a non-generic type (the language
+				// never infers a class's arguments), which the resolver reads
+				// from this field staying empty on a creation.
+				r.TypeArgs = typeArgumentsAfter(src, int(tag.NameRange.StartByte)+len(tag.Name))
+			}
 			if isSupertypeRef(tag.Kind) && typeArgLanguages[p.entry.Name] {
 				// `implements Repo<Order>`: the arguments follow the name.
 				r.TypeArgs = typeArgumentsAfter(src, int(tag.NameRange.StartByte)+len(tag.Name))

@@ -540,6 +540,12 @@ type SymbolIndexEntry struct {
 	// depend on ids. Filled by the CandidateCache; zero where a caller built
 	// the entry without them.
 	Line, Col int
+
+	// Generic is true where the declaration carries type parameters of its own
+	// (`class Options<TResult>`): the part of its signature before any `:` holds
+	// the name followed by `<`, so a base list (`Options : Options<object>`) does not count.
+	// It tells a generic type from a non-generic one of the same name.
+	Generic bool
 }
 
 // setFlags reads the symbols.flags bit set into the entry.
@@ -567,7 +573,7 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 func (r *Registry) LoadSymbolIndex(ctx context.Context, runID int64) (map[string][]SymbolIndexEntry, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count,
-		       f.language, s.return_type, s.flags
+		       f.language, s.return_type, s.flags, COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0)
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ?`, runID)
@@ -590,7 +596,7 @@ func (r *Registry) LoadSymbolIndex(ctx context.Context, runID int64) (map[string
 		var e SymbolIndexEntry
 		var exported, paramCount, flags int
 		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-			&exported, &paramCount, &e.Language, &e.ReturnType, &flags); err != nil {
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Generic); err != nil {
 			return nil, err
 		}
 		e.Exported = exported == 1
