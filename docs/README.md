@@ -2,16 +2,35 @@
 
 Start with the user guide: it covers installation, setting up a
 project, connecting an agent, every command by task and every configuration
-key. This page lists every page once, in five groups.
+key. This page lists every page once, in six groups.
 
 ## Getting started
 
 | Page | What it covers |
 |---|---|
+| [Site home](index.md) | The docs site's front page: what GraphLume is, the quickstart and where to go next |
 | [User guide](USER_GUIDE.md) | Install, set up, connect agents and use every command by task, with real output; the configuration reference and four worked paths |
 | [Installation](getting-started/installation.md) | Install script, Go toolchain, release archives, container image, offline installs and Windows package managers |
 | [Agent integration](agent-integration.md) | The MCP registration and the guidance block an agent needs, and how to check both |
 | [Coding agents](guides/coding-agents.md) | Every supported agent: which are configured automatically, which by hand, and which over HTTP |
+
+## Agents and languages
+
+| Page | What it covers |
+|---|---|
+| [Claude Code](agents/claude-code.md) | Setting up GraphLume in Claude Code, its hooks, and checking it is used |
+| [Cursor](agents/cursor.md) | Setting up GraphLume in Cursor and checking it is used |
+| [Codex CLI](agents/codex-cli.md) | Setting up GraphLume in Codex CLI and checking it is used |
+| [Gemini CLI](agents/gemini-cli.md) | Setting up GraphLume in Gemini CLI and checking it is used |
+| [VS Code (Copilot)](agents/vscode-copilot.md) | Setting up GraphLume for Copilot agent mode in VS Code |
+| [Windsurf](agents/windsurf.md) | Setting up GraphLume in Windsurf and Windsurf Next |
+| [Zed](agents/zed.md) | Setting up GraphLume in Zed |
+| [Cline](agents/cline.md) | Setting up GraphLume in Cline CLI and the Cline VS Code extension |
+| [Go](languages/go.md) | Go: the built-in type checker and what reaches `exact` |
+| [TypeScript and JavaScript](languages/typescript.md) | `scip-typescript` and what reaches `exact` |
+| [Python](languages/python.md) | `scip-python` and what reaches `exact` |
+| [Java, Scala and Kotlin](languages/java.md) | `scip-java`, the build it runs and what reaches `exact` |
+| [Rust](languages/rust.md) | `rust-analyzer` and what reaches `exact` |
 
 ## Guides
 
@@ -83,3 +102,4 @@ key. This page lists every page once, in five groups.
 | [Why not vector RAG](WHY_NOT_VECTOR_RAG.md) | Why a graph of proven relationships rather than similarity search |
 | [Non-goals](NON-GOALS.md) | What GraphLume deliberately does not do, and why |
 | [Roadmap](ROADMAP.md) | What is planned and what is known to be open |
+| [About](about.md) | Maintainer, licence, support, security reports and citation |
