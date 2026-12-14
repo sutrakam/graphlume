@@ -287,7 +287,11 @@ func main() { fmt.Println(uuid.New()) }
 EOF
 (cd "$work/gomod" && GOMODCACHE="$work/modcache" GOFLAGS=-mod=mod go mod download github.com/google/uuid && GOMODCACHE="$work/modcache" go mod tidy) >/dev/null
 
-docker run --rm --network none --platform "linux/$arch" ${docker_args[@]+"${docker_args[@]}"} \
+# Not as root: graphlume refuses root without --allow-root, and the proof is of
+# the binary as a user runs it. The same unprivileged user as the full image;
+# /out is opened to it.
+chmod 0777 "$work/out"
+docker run --rm --network none --platform "linux/$arch" --user 65532:65532 ${docker_args[@]+"${docker_args[@]}"} \
   -e ZERO_EGRESS_INSIDE=1 \
   -v "$root/scripts/verify-zero-egress.sh:/verify.sh:ro" \
   -v "$root/fixtures:/fixtures:ro" \
