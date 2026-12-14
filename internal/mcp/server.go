@@ -1098,7 +1098,10 @@ func (s *Server) unparsedNaming(ctx context.Context, runID int64, name string) (
 
 // nearNameBudget bounds the look for near names: the answer is already a miss,
 // and a slow guess must not make it slower.
-const nearNameBudget = 100 * time.Millisecond
+//
+// A var only so TestMain can raise it before any test runs: under the race
+// detector on a loaded machine 100 ms is not enough for a two-name lookup.
+var nearNameBudget = 100 * time.Millisecond
 
 // nearNameNote lists up to five indexed names spelled like name, ready to pass
 // back as name, and says they are spelling matches. Silence is also said: no

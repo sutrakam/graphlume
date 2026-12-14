@@ -3,6 +3,7 @@ package mcp
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/security"
@@ -12,6 +13,9 @@ import (
 // that in production, so the tests here do it too.
 func TestMain(m *testing.M) {
 	registry.SetSymbolTextRedactor(security.RedactSymbolText)
+	// Set before m.Run, so no test reads it while it changes. The tests check
+	// what the suggestions say, not the 100 ms bound itself.
+	nearNameBudget = 10 * time.Second
 	os.Exit(m.Run())
 }
 
