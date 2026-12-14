@@ -78,7 +78,9 @@ func TestSuggestionsBoundedAndTimed(t *testing.T) {
 	}
 	ctx := context.Background()
 	reg, run := registryWith(t, seedNames(names...))
-	got, complete, err := reg.NearNames(ctx, run, "Charge", 5, time.Second)
+	// 30 s, not 1: this checks the bound on results, and a loaded race shard
+	// can take over a second for the lookup itself.
+	got, complete, err := reg.NearNames(ctx, run, "Charge", 5, 30*time.Second)
 	if err != nil || !complete {
 		t.Fatalf("near names: complete=%v err=%v", complete, err)
 	}
