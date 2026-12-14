@@ -48,6 +48,8 @@ Then check the wiring with `graphlume agent --check`, and ask your agent:
 
 > *What breaks if I change `<your function>`?*
 
+**One agent only:** `graphlume install --client claude-code` registers GraphLume with that agent alone. `graphlume install --list` prints every name `--client` accepts (`cursor`, `codex-cli`, `vs-code-copilot`, `gemini-cli` and more) and which agents are detected. Per-agent notes: [coding agents](docs/guides/coding-agents.md).
+
 **Requirements:** macOS (Intel or Apple silicon), Linux (x86-64 or ARM64) or Windows (x86-64 or ARM64). Git for history-based answers. Go 1.26+ only to build from source.
 
 <details>
