@@ -267,10 +267,12 @@ Programs the maintainers run; not part of the binary.
 
 | Package | What it owns |
 | --- | --- |
+| `internal/manpages` | Package manpages writes a roff manual page for every command a user can see. |
 | `scripts/bench/agent-tokens` | agent-tokens compares what an agent reads to start a task with grep and whole-file reads against what one GraphLume answer is: `pack` for the exploration tasks, `changes view=review` for the review tasks. |
 | `scripts/bench/calibrate` | Command calibrate measures each resolution rule's precision against compiler truth and writes the release's tier table. |
 | `scripts/bench/gotypestrace` | Command gotypestrace measures where gotypes.Check spends its time on a repository: the whole check, and the part spent loading dependencies and the standard library from source, which an export-data cache would save. |
 | `scripts/bench/mcp-latency` | mcp-latency measures what an agent waits for: the warm MCP round trip per tool (request written to response read, over stdio, to one long-lived `graphlume serve`), and next to it the cold CLI (a new process per answer). |
+| `scripts/gen-man` | Command gen-man writes the roff manual page of every visible graphlume command to a directory. |
 | `scripts/importpr` | Command importpr ports one commit, applied to a public export of this repository, back into a private worktree. |
 | `scripts/indexers/npm-manifest` | Command npm-manifest prints the Go literal for one npm-distributed indexer's closure, from the public registry: the top package at the pinned version, and every transitive dependency resolved to the highest plain release its range allows that was published on or before -before (default today minus 14 days, UTC), each with its SHA-512 integrity and licence. |
 | `scripts/release/semanticmodel` | Command semanticmodel converts an upstream Model2Vec model directory (model.safetensors, tokenizer.json, config.json at a pinned commit) into a GraphLume glsm/1 asset. |

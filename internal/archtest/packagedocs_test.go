@@ -180,7 +180,7 @@ var packageLayers = []layer{
 	{"Measurement and quality gates", "Benchmarks, baselines and the checks that hold the code to its rules.",
 		[]string{"internal/archtest", "internal/doccheck", "internal/bench", "internal/baseline"}},
 	{"Maintainer tools", "Programs the maintainers run; not part of the binary.",
-		[]string{"scripts"}},
+		[]string{"scripts", "internal/manpages"}},
 }
 
 func pathUnder(rel, prefix string) bool {
