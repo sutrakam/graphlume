@@ -133,7 +133,7 @@ case "$arch" in
 esac
 # The release builds these combinations only.
 case "${os}_${arch}" in
-  darwin_amd64|darwin_arm64|linux_amd64|linux_arm64|linux_armv7|linux_386|freebsd_amd64) ;;
+  darwin_amd64|darwin_arm64|linux_amd64|linux_arm64|linux_armv7|linux_386|freebsd_amd64|freebsd_arm64) ;;
   *) echo "error: unsupported platform: ${os} ${arch} (the release has no build for it; build from source)" >&2; exit 1 ;;
 esac
 # A shell running under Rosetta on Apple silicon reports x86_64; the native
@@ -174,7 +174,7 @@ is_musl() {
 pack_os="$os"
 if [ "$FULL" = 1 ]; then
   case "${os}_${arch}" in
-    linux_armv7|linux_386|freebsd_amd64)
+    linux_armv7|linux_386|freebsd_amd64|freebsd_arm64)
       echo "error: there is no toolchain pack for ${os} ${arch}." >&2
       echo "  Run this installer without --full; graphlume init then sets up the indexers this machine can run." >&2
       exit 1 ;;

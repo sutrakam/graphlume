@@ -151,8 +151,8 @@ func TestBuildReleaseEmbedsTheModelAndShipsXz(t *testing.T) {
 			t.Errorf("a release build lacks -tags embedmodel: %s", strings.TrimSpace(line))
 		}
 	}
-	if builds != 12 {
-		t.Errorf("found %d release go build lines after the model step, want 12", builds)
+	if builds != 13 {
+		t.Errorf("found %d release go build lines after the model step, want 13", builds)
 	}
 	for _, want := range []string{"dist/*.tar.xz\n            dist/*.tar.gz\n            dist/*.zip"} {
 		if strings.Count(b, want) != 2 {
@@ -217,6 +217,10 @@ func TestBuildReleaseBuildsExtraTargets(t *testing.T) {
 		"CGO_ENABLED=0 GOOS=linux GOARCH=386 go build",
 		"CGO_ENABLED=0 GOOS=windows GOARCH=386 go build",
 		"CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build",
+		"CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build",
+		`"dist/graphlume_${VERSION}_freebsd_arm64.tar.xz"`,
+		"--binary dist/freebsd_arm64/graphlume",
+		"go version -m dist/freebsd_arm64/graphlume",
 		`"dist/graphlume_${VERSION}_linux_armv7.tar.xz"`,
 		`"dist/graphlume_${VERSION}_linux_386.tar.xz"`,
 		`"../graphlume_${VERSION}_windows_386.zip"`,

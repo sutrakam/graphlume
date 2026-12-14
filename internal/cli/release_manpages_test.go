@@ -22,8 +22,8 @@ func TestUnixArchivesShipManPages(t *testing.T) {
 	if !strings.Contains(wf, "go run ./scripts/gen-man -out dist/man") {
 		t.Error("build-release.yml does not generate the man pages")
 	}
-	if n := strings.Count(wf, "cp -R dist/man "); n != 10 {
-		t.Errorf("build-release.yml copies man/ into %d archive directories, want the 10 macOS, Linux and FreeBSD ones", n)
+	if n := strings.Count(wf, "cp -R dist/man "); n != 11 {
+		t.Errorf("build-release.yml copies man/ into %d archive directories, want the 11 macOS, Linux and FreeBSD ones", n)
 	}
 	if !strings.Contains(wf, `zip -qr "../graphlume-mac.zip" graphlume LICENSE NOTICE README.md THIRD_PARTY.md man)`) {
 		t.Error("graphlume-mac.zip does not pack man")

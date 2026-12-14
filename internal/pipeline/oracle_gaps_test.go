@@ -13,6 +13,13 @@ import (
 var knownGaps = map[string]string{
 	"histories/go-types/1/typed": "W5: adding p/w2.go with W.Run does not re-typecheck p/call.go (w.Run() stays bound to Deeper.Run)",
 
+	"crash/re-resolve/registry.(*Registry).SetImportTargets|pre-commit|1":  "F16b: a crash during resolve --re-resolve leaves inherited-member calls (defined on a supertype, N levels up) unbound, and the plain resolve that follows does not rebuild them",
+	"crash/re-resolve/registry.(*Registry).SetImportTargets|post-commit|1": "F16b: a crash during resolve --re-resolve leaves inherited-member calls (defined on a supertype, N levels up) unbound, and the plain resolve that follows does not rebuild them",
+	"crash/re-resolve/registry.(*Registry).MarkResolutions|post-commit|5":  "F16b: a crash during resolve --re-resolve leaves inherited-member calls (defined on a supertype, N levels up) unbound, and the plain resolve that follows does not rebuild them",
+	"crash/re-resolve/registry.(*Registry).MarkResolutions|post-commit|1":  "F16b: a crash during resolve --re-resolve leaves inherited-member calls (defined on a supertype, N levels up) unbound, and the plain resolve that follows does not rebuild them",
+	"crash/re-resolve/registry.(*Registry).MarkResolutions|pre-commit|5":   "F16b: a crash during resolve --re-resolve leaves inherited-member calls (defined on a supertype, N levels up) unbound, and the plain resolve that follows does not rebuild them",
+	"crash/re-resolve/registry.(*Registry).AddResolvedEdges|pre-commit|6":  "F16b: a crash during resolve --re-resolve leaves inherited-member calls (defined on a supertype, N levels up) unbound, and the plain resolve that follows does not rebuild them",
+
 	// A check of crashInvariants failing after any crash of one scenario
 	// ("crash/<scenario>/*/<check>", see crashCheckGap).
 }

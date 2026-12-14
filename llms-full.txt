@@ -13012,6 +13012,13 @@ nothing at `high` that was wrong.
 
 ### Module-level calls
 
+*Current state, 13 December 2026.* The synthetic caller described as "not
+implemented" below exists: `registry.EnsureFileCallers` gives a file that has
+calls outside every definition a symbol of kind `file` named
+`(top level of <path>)`, and `infer.callerOf` attributes such calls to it. The
+corpus `tests/accuracy/corpora/typescript-chains` pins it. The text below is the
+record of how the gap was sized.
+
 A call made outside any function resolves and then produces no edge because an
 edge needs a caller symbol: `bind` in `internal/resolve/infer/resolver.go`
 records the resolution and returns when `enclosing(fr.Symbols, ref.Line)` finds

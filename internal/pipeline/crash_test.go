@@ -183,6 +183,49 @@ func fullIndexWith(t testing.TB, dbPath, root string, flip bool) *harness {
 	return h
 }
 
+// resolveAt is `graphlume resolve --no-scip` at accuracy fast on the committed
+// run (cli/resolve.go), with --re-resolve when reset is true: the steps that
+// write, in the command's order. BatchSize 1 writes each edge on its own, so a
+// crash can land between any two writes of the bind.
+func resolveAt(t testing.TB, dbPath, root string, reset bool) *harness {
+	t.Helper()
+	ctx := context.Background()
+	h := openAt(t, dbPath, root)
+	run, err := h.reg.CurrentRun(ctx)
+	if err != nil || run == nil {
+		t.Fatalf("resolve needs a committed run: %v", err)
+	}
+	h.runID = run.ID
+	defer h.reg.MarkMutated(ctx, run.ID)
+	if err := h.reg.MarkFileRollupStale(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if reset {
+		if _, _, err := h.reg.ResetHeuristicResolutions(ctx, run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Resolve(ctx, h.reg, run.ID, ResolveOptions{BatchSize: 1, RepoRoot: root}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.reg.BindTableAccesses(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.reg.BindConfigUsages(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BindDeclared(ctx, h.reg, run.ID, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.RefreshRunStats(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.RefreshFileRollup(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
 // refreshAt is `graphlume index` over an existing index (cli.refreshIndex).
 func refreshAt(t testing.TB, dbPath, root string) *harness {
 	t.Helper()
@@ -315,6 +358,10 @@ func TestCrashChild(t *testing.T) {
 		refreshAt(t, dbPath, root)
 	case "refresh-sliced":
 		refreshWith(t, dbPath, root, slicedRefresh(dbPath))
+	case "resolve":
+		resolveAt(t, dbPath, root, false)
+	case "re-resolve":
+		resolveAt(t, dbPath, root, true)
 	case "recover":
 		recoverAt(t, dbPath, root)
 	case "migrate":
@@ -445,6 +492,16 @@ var crashScenarios = []crashScenario{
 	// The sliced refresh: the pending set and the resolve queue carry the
 	// work between passes, so a crash lands between slices too.
 	{name: "refresh-sliced", final: crashAfter, every: true, prepare: edited},
+	// `graphlume resolve` over a committed index: nothing is pending, so only
+	// the run-wide passes and the figures write. What a user runs after a
+	// crash is the same command again.
+	{name: "resolve", recovery: "resolve", final: crashTree,
+		prepare: func(t *testing.T) crashCase { return indexed(t, crashTree) }},
+	// `graphlume resolve --re-resolve`: every heuristic resolution reset, then
+	// bound again one edge per write. After a crash the user runs plain
+	// `graphlume resolve`, which must finish what the reset left pending.
+	{name: "re-resolve", recovery: "resolve", final: crashTree,
+		prepare: func(t *testing.T) crashCase { return indexed(t, crashTree) }},
 	// A new index file: every migration is one transaction.
 	{name: "migrate", final: crashTree, every: true, prepare: func(t *testing.T) crashCase {
 		root := t.TempDir()
@@ -866,6 +923,10 @@ func TestCrashRecoveryKeyBoundaries(t *testing.T) {
 		// The files a re-resolution step resets are queued in the same
 		// commit; before, a crash here left their references pending.
 		{"refresh", "registry.(*Registry).ResetAndQueue|post-commit", 1},
+		// `resolve --re-resolve`: after the reset committed, and after the
+		// first batch of rebound edges; plain `resolve` finishes both.
+		{"re-resolve", "registry.(*Registry).ResetHeuristicResolutions|post-commit", 1},
+		{"re-resolve", "registry.(*Registry).AddResolvedEdges|post-commit", 1},
 		{"refresh", "registry.(*Registry).AddResolvedEdges|pre-commit", 1},
 		// A first index with its secondary indexes set aside.
 		{"full-index", "registry.(*Registry).deferObjects|post-commit", 1},
