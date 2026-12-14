@@ -37,6 +37,8 @@ below.
 
 ## Check your agent is using GraphLume
 
+<!-- --8<-- [start:check-agent] -->
+
 ```bash
 graphlume agent --check
 ```
@@ -55,6 +57,8 @@ graphlume stats .graphlume/audit.jsonl
 An agent that has the tools but no guidance keeps grepping; add the guidance
 with `graphlume agent --guidance >> AGENTS.md` (or your agent's own
 instruction file).
+
+<!-- --8<-- [end:check-agent] -->
 
 ## Configured automatically
 
@@ -183,6 +187,8 @@ client supports it.
 
 ## Guidance files
 
+<!-- --8<-- [start:guidance-files] -->
+
 An MCP server alone does not make an agent use it; the agent also needs to know
 *when* to ask. `graphlume install --rules` adds a short, marked block:
 
@@ -194,6 +200,8 @@ An MCP server alone does not make an agent use it; the agent also needs to know
 | `CONVENTIONS.md` | For Aider: created when `aider` is installed, otherwise updated if it exists. Holds CLI commands, not MCP tools. |
 
 Running it again replaces the block in place; nothing else in the file changes.
+
+<!-- --8<-- [end:guidance-files] -->
 
 ## Grounding prompts with a hook (Claude Code)
 
