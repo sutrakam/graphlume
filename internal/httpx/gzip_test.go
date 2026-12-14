@@ -114,3 +114,23 @@ func TestGzipStreamFlushedBeforeWriting(t *testing.T) {
 		t.Errorf("body %q, want %q", got, sse)
 	}
 }
+
+func TestAcceptsGzip(t *testing.T) {
+	for header, want := range map[string]bool{
+		"":            false,
+		"gzip":        true,
+		"br, gzip":    true,
+		"GZIP;q=0.5":  true,
+		"gzip;q=0":    false,
+		"identity":    false,
+		"deflate, br": false,
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		if header != "" {
+			r.Header.Set("Accept-Encoding", header)
+		}
+		if got := AcceptsGzip(r); got != want {
+			t.Errorf("Accept-Encoding %q: AcceptsGzip = %v, want %v", header, got, want)
+		}
+	}
+}

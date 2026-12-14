@@ -46,6 +46,10 @@ func acceptsGzip(r *http.Request) bool {
 	return false
 }
 
+// AcceptsGzip reports whether r accepts a gzip-encoded response: the same
+// test Gzip makes, for a handler that keeps its own precompressed copy.
+func AcceptsGzip(r *http.Request) bool { return acceptsGzip(r) }
+
 type gzipWriter struct {
 	http.ResponseWriter
 	status  int

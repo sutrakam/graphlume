@@ -291,6 +291,11 @@ type Server struct {
 	// whole index can be reused while it holds (see taint.go).
 	runStamp atomic.Value // string
 
+	// onRunRead, when set, runs each time currentRun reads the committed run
+	// from the store. A test seam: it counts the reads one tool call makes.
+	// Set before the server runs and never changed after.
+	onRunRead func()
+
 	// facts memoises the store reads of the provenance and notes block per
 	// (run stamp, data_version); see provmemo.go.
 	facts factsMemo
@@ -849,7 +854,7 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 				ctx = sctx
 			}
 		}
-		return read(ctx, req, in)
+		return read(withRunMemo(ctx), req, in)
 	}
 	// Every tool answers from an index that has caught up with the agent's
 	// edits, when the server is set up to check them. Done here so no tool
@@ -925,13 +930,28 @@ var errNotIndexed = errors.New("no committed index for this project")
 // something is on its way. Distinct from errNotIndexed so the guidance differs.
 var errIndexing = errors.New("the first index for this project is still being built")
 
-// currentRun resolves the committed index revision.
+// currentRun resolves the committed index revision: once per tool call when
+// the call's context carries a memo (every tool call's does, see addTool),
+// otherwise from the store each time (background work such as PrewarmIndex).
+func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
+	m, ok := ctx.Value(runMemoKey{}).(*runMemo)
+	if !ok {
+		return s.readCurrentRun(ctx)
+	}
+	m.once.Do(func() { m.id, m.status, m.err = s.readCurrentRun(ctx) })
+	return m.id, m.status, m.err
+}
+
+// readCurrentRun resolves the committed index revision from the store.
 //
 // The two failure modes are kept DISTINCT on purpose. "Nothing is indexed" is
 // recoverable and gets guidance; a read that failed for any other reason is a
 // malfunction and must not be dressed up as "you have not indexed yet" —
 // that advice would send the user to re-run an index against a broken store.
-func (s *Server) currentRun(ctx context.Context) (int64, string, error) {
+func (s *Server) readCurrentRun(ctx context.Context) (int64, string, error) {
+	if s.onRunRead != nil {
+		s.onRunRead()
+	}
 	run, err := s.deps.Registry.CurrentRun(ctx)
 	if err != nil {
 		if errors.Is(err, registry.ErrNoCommittedRun) {
