@@ -847,11 +847,13 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	if !ok {
 		return ambiguousCall, true
 	}
-	if c.ref.ReceiverKind == model.ReceiverBare && c.spec.Name == "c_sharp" && c.spec.isObjectMemberName(c.ref.Name) &&
+	if c.spec.Name == "c_sharp" && c.spec.isObjectMemberName(c.ref.Name) &&
 		c.ref.ArgCount.Known() && len(narrowByArity(c.ref, group)) == 0 {
 		// `Equals(left, right)` in a type whose own Equals takes one
 		// argument: no declaration here takes the count, and System.Object's
-		// static Equals(object, object), which every type inherits, does.
+		// static Equals(object, object), which every type inherits, does. On
+		// a value, `name.Equals(x, StringComparison.Ordinal)` is likewise a
+		// library type's own overload, whatever type the value was taken for.
 		return externalCall, true
 	}
 	first := o.first

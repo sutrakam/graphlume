@@ -248,3 +248,22 @@ func TestCSharpObjectEqualsWithTwoArguments(t *testing.T) {
 		t.Errorf("Equals(a) bound as %+v, want Dto.Equals (2)", got[6])
 	}
 }
+
+// TestCSharpObjectMemberOverloadOfALibraryType: `p.Name.Equals(x,
+// StringComparison.Ordinal)` with the receiver taken for the repository's
+// type Name, whose Equals takes one argument, is a string's Equals.
+func TestCSharpObjectMemberOverloadOfALibraryType(t *testing.T) {
+	eq := def(2, "method", "t/Token.cs", "Name.Equals", 10)
+	eq.ParamCount = model.Arity(2)
+	r := New(index(def(1, "class", "t/Token.cs", "Name", 10), eq), Options{})
+	ref := callRef(1, "Equals", model.ReceiverType, "Name", 5)
+	ref.ArgCount = model.Arity(3)
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 11, Path: "t/T.cs", Language: "c_sharp",
+		Symbols: within(99, "t/T.cs", "Tests.Run"),
+		Refs:    []registry.Reference{ref},
+	})
+	if b, ok := edgesByLine(edges)[5]; ok {
+		t.Errorf("name.Equals(x, comparison) bound as %+v, want unbound", b)
+	}
+}
