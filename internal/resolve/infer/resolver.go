@@ -646,7 +646,12 @@ func (r *Resolver) ResolveFile(
 			// kind, so "what calls this function" is answered from edges that
 			// point at callables.
 			kind = model.EdgeInstantiates
-			stats.Instantiations++
+			if spec.Calls.CallConverts {
+				// Or converts a value to it, which uses the type and calls nothing.
+				kind = model.EdgeReferences
+			} else {
+				stats.Instantiations++
+			}
 		}
 		edges = append(edges, model.Edge{
 			SrcID:      src,

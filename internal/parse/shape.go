@@ -581,6 +581,12 @@ func classifyReceiver(language, text, op string) callShape {
 	if typ := constructedReceiver(language, text); typ != "" {
 		return callShape{kind: model.ReceiverType, receiver: typ}
 	}
+	// `v.(*T).m()`: the assertion states the type, as a construction does.
+	if language == "go" {
+		if typ := goAssertedType(strings.TrimSpace(text)); typ != "" {
+			return callShape{kind: model.ReceiverType, receiver: typ}
+		}
+	}
 
 	// Type arguments first: they may hold spaces and commas that are not part
 	// of the path (`HashMap::<K, V>`).
@@ -1290,6 +1296,10 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 			typ, args = bound, ""
 		}
 	}
+	if w.language == "go" && typeNode == nil && len(names) > 1 {
+		w.declareGoValues(n, names, scope, isField)
+		return
+	}
 	value := w.valueOf(n)
 	if typ == "" && value != nil {
 		if w.flagsOf(value)&shMaybeFunc != 0 && value.NamedChildCount() > 0 {
@@ -1547,6 +1557,11 @@ func (w *shWalker) constructedType(value *ts.Node) string {
 	// Go's expression_list wraps a single value.
 	text = strings.TrimPrefix(text, "&")
 	text = strings.TrimSpace(text)
+	if w.language == "go" {
+		if typ := goAssertedType(text); typ != "" {
+			return typ
+		}
+	}
 	switch {
 	case w.language == "ruby":
 		// `Queue.new`, `Rack::Mutex.new(arg)`: the same reading a receiver gets.
@@ -1584,6 +1599,95 @@ func (w *shWalker) constructedType(value *ts.Node) string {
 		return normalizeType(name)
 	}
 	return ""
+}
+
+// declareGoValues binds the names of a Go declaration of several names with
+// no stated type: `a, b := x, y` and `res, err := f()`. With one value per
+// name, each name holds its own value, read as a single declaration's is
+// (`a, b := X{}, Y{}` makes b a Y, not an X). With one value for several
+// names, the value is a call, a type assertion, a map index or a channel
+// receive, and only the first name holds what the expression states: a call's
+// first result (returns.go reads a function's first result as its return
+// type) or an assertion's type (`r, ok := v.(*T)`). The other names hold an
+// error, a bool or a later result, which nothing here reads.
+//
+// A Go variable keeps the type it was declared with, so an assignment later in
+// the function (`res, err = g()`) cannot make it another type, and no later
+// assignment withdraws what is bound here.
+func (w *shWalker) declareGoValues(n *ts.Node, names []shName, scope int, isField bool) {
+	var values []*ts.Node
+	if value := w.valueOf(n); value != nil {
+		if value.Type(w.lang) == "expression_list" {
+			for i := 0; i < value.NamedChildCount(); i++ {
+				if c := value.NamedChild(i); c != nil {
+					values = append(values, c)
+				}
+			}
+		} else {
+			values = append(values, value)
+		}
+	}
+	target := w.bindingScope(scope, isField)
+	for i, name := range names {
+		if _, done := w.declared[name.at]; done {
+			continue
+		}
+		w.declared[name.at] = struct{}{}
+		typ, from := "", uint32(0)
+		switch {
+		case len(values) == len(names):
+			v := values[i]
+			if w.flagsOf(v)&shMaybeFunc != 0 && v.NamedChildCount() > 0 {
+				// A function literal is a value of a func type, no named type.
+				break
+			}
+			typ = w.constructedType(v)
+			if typ == "" && w.scopes[target].kind == shFunc {
+				from = w.producerOf(v)
+			}
+		case len(values) == 1 && i == 0:
+			typ = goAssertedType(strings.TrimSpace(w.text(values[0])))
+			if typ == "" && w.scopes[target].kind == shFunc {
+				from = w.producerOf(values[0])
+			}
+		}
+		w.bindFrom(target, name.text, typ, from)
+	}
+}
+
+// goAssertedType returns T for a Go type assertion `v.(T)` or `v.(*T)`, and ""
+// for anything else. The language panics (or, in the comma-ok form, yields a
+// zero T) when the value is not a T, so a call on the result is a call on T.
+// A qualified type (`v.(*http.Request)`) names a type of another package that
+// one of the repository's may share a name with, and is refused, as a
+// qualified result type is (plainGoReturnType); so is a generic instantiation,
+// a predeclared type and `v.(type)`.
+func goAssertedType(text string) string {
+	if !strings.HasSuffix(text, ")") {
+		return ""
+	}
+	depth := 0
+	open := -1
+	for i := len(text) - 1; i >= 0 && open < 0; i-- {
+		switch text[i] {
+		case ')':
+			depth++
+		case '(':
+			depth--
+			if depth == 0 {
+				open = i
+			}
+		}
+	}
+	if open < 2 || text[open-1] != '.' {
+		return ""
+	}
+	inner := strings.TrimSpace(text[open+1 : len(text)-1])
+	inner = strings.TrimSpace(strings.TrimPrefix(inner, "*"))
+	if !isIdentifier(inner) || inner == "type" || goPredeclared[inner] {
+		return ""
+	}
+	return inner
 }
 
 // rustConstructorCall returns the type of a value that is exactly one call of

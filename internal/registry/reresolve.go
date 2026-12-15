@@ -52,7 +52,7 @@ type SymbolSignature struct {
 	ParamCount int
 	ReturnType string
 
-	Private, Trait, Singleton, Conditional, RefImpl, Fixture bool
+	Private, Trait, Singleton, Conditional, RefImpl, Fixture, Callable bool
 
 	// SigHash is model.Symbol.SigHash: the declaration as written, which
 	// moves with a parameter's type, a receiver, a type parameter or a
@@ -70,7 +70,7 @@ func (s SymbolSignature) Key() string {
 	}
 	return strings.Join([]string{
 		s.Name, s.Kind, s.FQN, b(s.Exported), fmt.Sprint(s.ParamCount), s.ReturnType,
-		b(s.Private), b(s.Trait), b(s.Singleton), b(s.Conditional), b(s.RefImpl), b(s.Fixture),
+		b(s.Private), b(s.Trait), b(s.Singleton), b(s.Conditional), b(s.RefImpl), b(s.Fixture), b(s.Callable),
 		strconv.FormatInt(s.SigHash, 16),
 	}, "\x00")
 }
@@ -81,7 +81,7 @@ func SignatureOf(s model.Symbol) SymbolSignature {
 		Name: s.Name, Kind: string(s.Kind), FQN: s.FQN, Exported: s.Exported,
 		ParamCount: int(s.ParamCount), ReturnType: s.ReturnType,
 		Private: s.Private, Trait: s.Trait, Singleton: s.Singleton,
-		Conditional: s.Conditional, RefImpl: s.RefImpl, Fixture: s.Fixture, SigHash: s.SigHash,
+		Conditional: s.Conditional, RefImpl: s.RefImpl, Fixture: s.Fixture, Callable: s.Callable, SigHash: s.SigHash,
 	}
 }
 
@@ -92,6 +92,7 @@ func (s *SymbolSignature) setFlags(flags int) {
 	s.Singleton, s.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
 	s.RefImpl = flags&model.SymbolFlagRefImpl != 0
 	s.Fixture = flags&model.SymbolFlagFixture != 0
+	s.Callable = flags&model.SymbolFlagCallable != 0
 }
 
 // FileSnapshot is a file as the committed run holds it, read before an

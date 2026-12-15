@@ -543,6 +543,10 @@ type SymbolIndexEntry struct {
 	// model.Symbol.Fixture.
 	Fixture bool
 
+	// Callable is true for a Go field a call may be made through. See
+	// model.Symbol.Callable.
+	Callable bool
+
 	// Line and Col are where the definition starts. With FilePath they order
 	// a name's candidates (CandidateBefore), so that the order does not
 	// depend on ids. Filled by the CandidateCache; zero where a caller built
@@ -562,6 +566,7 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 	e.Singleton, e.Conditional = flags&model.SymbolFlagSingleton != 0, flags&model.SymbolFlagConditional != 0
 	e.RefImpl = flags&model.SymbolFlagRefImpl != 0
 	e.Fixture = flags&model.SymbolFlagFixture != 0
+	e.Callable = flags&model.SymbolFlagCallable != 0
 }
 
 // LoadSymbolIndex returns every symbol in a run, keyed by name.

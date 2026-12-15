@@ -140,6 +140,13 @@ type CallTraits struct {
 	// function's name.
 	CallConstructs bool
 
+	// CallConverts reports that a call of a type by its name converts a value
+	// to the type and constructs nothing: Go's `RetryConditionFunc(f)` and
+	// `time.Duration(n)`. Such a call is recorded as a REFERENCE to the type,
+	// neither a CALL nor an INSTANTIATION of it (a Go value is constructed by
+	// a composite literal, `T{}`, which is not written as a call).
+	CallConverts bool
+
 	// NewConstructs reports that the language constructs with a keyword and
 	// the parser records each construction as a reference of kind
 	// reference.call.new whose name is the TYPE: Java's and PHP's
@@ -530,7 +537,7 @@ var (
 // defaultCallTraits, which claims the least: nothing implicit, nothing
 // capitalised, no import knowledge.
 var callTraitsByLanguage = map[string]CallTraits{
-	"go":         {Measured: ruleTiers{UnknownReceiver: model.ConfidenceHigh, NamedAfterType: model.ConfidenceHigh}, CallConstructs: true, OpenTypes: true, Imports: ImportsNameDirectories, Builtins: goBuiltins},
+	"go":         {Measured: ruleTiers{UnknownReceiver: model.ConfidenceHigh, NamedAfterType: model.ConfidenceHigh}, CallConstructs: true, CallConverts: true, OpenTypes: true, Imports: ImportsNameDirectories, Builtins: goBuiltins},
 	"java":       {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax"}, Builtins: javaBuiltins},
 	"apex":       {TypesAreGlobal: true, NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Builtins: apexBuiltins},
 	"proto":      {TypesAreCapitalised: true, Imports: ImportsNameModules},
