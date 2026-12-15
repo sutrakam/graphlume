@@ -92,7 +92,7 @@ func TestRubyResolution(t *testing.T) {
 	// Edges the resolver may produce, each no higher than the confidence given.
 	ceilings := []want{
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/money.rb:Shop.Money.save", model.ConfidenceMedium},
-		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/money.rb:Shop.Money.format_short", model.ConfidenceLow},
+		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/money.rb:Shop.Money.format_short", model.ConfidenceMedium}, // unknown receiver: medium in Ruby (calltraits.go)
 		{"lib/shop/report.rb:Shop.Report.other", "lib/shop/money.rb:Shop.Money.format", model.ConfidenceMedium},
 		{"lib/shop/report.rb:Shop.Report.other", "lib/shop/order.rb:Shop.Order.save", model.ConfidenceLow},
 	}

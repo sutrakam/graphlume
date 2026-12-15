@@ -2086,6 +2086,23 @@ interface that was already extracted.
 No rule measured below its floor, so none was demoted. The sample above found
 nothing at `high` that was wrong.
 
+### Ruby and PHP unknown receivers
+
+A call on a value whose type the source does not state, bound to the only
+member of that name in the repository, was `low` in Ruby (4 / 8 when the tier
+was set) and had no measurement in PHP. A blind sample of call edges, each read
+at its call site by two model reviewers working from the source alone, found:
+
+| Row | Field | Value | Evidence |
+|---|---|---|---|
+| ruby | `UnknownReceiver` | medium | 30 / 34 on rake (88%); the four wrong are `e.message` on exceptions and a test's `run_code`, names the standard library also defines |
+| php | `UnknownReceiver` | medium | 17 / 18 on psr7 (94%) |
+
+Both pass the 60% floor of `medium` with room, and neither the sample size nor
+the call shapes are enough for `high`. Overloaded members on a known type stay
+`low`: the sample counts the call's name, and the first of several overloads is
+the one called less than half the time.
+
 ### Module-level calls
 
 *Current state, 13 December 2026.* The synthetic caller described as "not
