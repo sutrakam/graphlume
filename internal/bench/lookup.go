@@ -79,6 +79,9 @@ type LookupCase struct {
 	// FQN tail at a path-segment boundary (`fuzzy.go:FuzzySymbols`); an entry
 	// with a dot is Owner.member; anything else is an exact definition name.
 	Expect []string `json:"expect" yaml:"expect"`
+	// ExpectNone marks a negative-control / abstention case where 0 hits
+	// (no spurious fuzzy/prefix match) is the expected answer.
+	ExpectNone bool `json:"expect_none,omitempty" yaml:"expect_none,omitempty"`
 	// HeldOut marks a case kept out of any tuning of the lookup, reported
 	// apart so a change that fits the tuning cases cannot hide behind them.
 	HeldOut bool `json:"held_out,omitempty" yaml:"held_out,omitempty"`
@@ -238,6 +241,10 @@ func ScoreLookup(c LookupCase, hits []registry.SymbolHit, rung string) LookupRes
 	}
 	sort.Strings(r.Found)
 	sort.Strings(r.Missing)
+	if c.ExpectNone {
+		r.Passed = len(hits) == 0
+		return r
+	}
 	r.Passed = len(c.Expect) > 0 && len(r.Missing) == 0
 	return r
 }
@@ -437,7 +444,7 @@ func ValidateLookup(cases []LookupCase) error {
 		if strings.TrimSpace(c.Class) == "" {
 			problems = append(problems, fmt.Errorf("case %d (%q): empty class", i, c.ID))
 		}
-		if len(c.Expect) == 0 {
+		if len(c.Expect) == 0 && !c.ExpectNone {
 			problems = append(problems, fmt.Errorf("case %d (%q): empty expect list, the case would measure nothing", i, c.ID))
 		}
 		for j, e := range c.Expect {

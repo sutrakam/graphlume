@@ -257,8 +257,9 @@ func (c *CSRGraph) filter(kinds map[model.EdgeKind]bool, minConf model.Confidenc
 	for i, k := range c.kinds {
 		f.kindOK[i] = len(kinds) == 0 || kinds[k]
 	}
+	allowed := allowedConfidences(minConf)
 	for i, cf := range c.confs {
-		f.confOK[i] = minConf == "" || cf.Rank() >= minConf.Rank()
+		f.confOK[i] = allowed == nil || slices.Contains(allowed, cf)
 	}
 	return f
 }

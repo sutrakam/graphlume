@@ -1,6 +1,7 @@
 package safefile
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 )
@@ -16,9 +17,12 @@ func MkdirPrivate(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
-	fi, err := os.Stat(dir)
+	fi, err := os.Lstat(dir)
 	if err != nil {
 		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("safefile: %s is a symlink", dir)
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
 		return os.Chmod(dir, 0o700) //nolint:gosec // G302: a directory, which needs its search bit; 0700 is private

@@ -239,6 +239,11 @@ func (s *Server) applyRenameToken(ctx context.Context, token string, allowHeuris
 	if gr.heuristic && !allowHeuristic {
 		return nil, errRenameHeuristic
 	}
+	for _, fe := range gr.edits {
+		if !inPathScope(s.deps.PathScope, fe.Path) {
+			return nil, fmt.Errorf("rename: %s is outside path scope", fe.Path)
+		}
+	}
 	ed := edit.New(s.deps.Config.RepoRoot)
 	prepared, problems, err := ed.Prepare(ctx, gr.edits)
 	if err != nil {

@@ -339,6 +339,13 @@ func (w *pyWalker) visit(n *ts.Node, scope *pyScope, depth int) {
 		w.bindParameters(w.field(n, "parameters"), inner)
 		w.visit(w.field(n, "body"), inner, depth+1)
 		return
+	case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+		inner := &pyScope{kind: pyFunction, parent: scope, prefix: scope.prefix,
+			bindings: map[string]*pyBinding{}}
+		for i := 0; i < n.ChildCount(); i++ {
+			w.visit(n.Child(i), inner, depth+1)
+		}
+		return
 	case "call":
 		w.recordCall(n, scope)
 	case "import_from_statement":

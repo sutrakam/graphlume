@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -41,7 +42,12 @@ func inPathScope(globs []string, p string) bool {
 	if len(globs) == 0 || p == "" {
 		return true
 	}
-	p = strings.TrimPrefix(p, "./")
+	p = strings.ReplaceAll(p, "\\", "/")
+	cleaned := path.Clean(p)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+		return false
+	}
+	p = strings.TrimPrefix(cleaned, "./")
 	for _, g := range globs {
 		if globmatch.Path(g, p) {
 			return true
@@ -140,6 +146,7 @@ func (r *Response) narrowRenamePlan(globs []string) int {
 	}
 	before := len(rp.Apply) + len(rp.Review) + len(rp.Skipped)
 	apply := len(rp.Apply)
+	review := len(rp.Review)
 	rp.Apply = keepIn(globs, rp.Apply, renameEditPath)
 	rp.Review = keepIn(globs, rp.Review, renameEditPath)
 	rp.Skipped = keepIn(globs, rp.Skipped, renameEditPath)
@@ -149,8 +156,18 @@ func (r *Response) narrowRenamePlan(globs []string) int {
 		dropped++
 		rp.PlanToken = ""
 	}
-	if len(rp.Apply) != apply {
+	if len(rp.Apply) != apply || len(rp.Review) != review {
 		rp.PlanToken = ""
+	}
+	if rp.PlanToken == "" && len(r.Notes) > 0 {
+		notes := r.Notes[:0]
+		for _, n := range r.Notes {
+			if !strings.Contains(n, "plan_token=") {
+				notes = append(notes, n)
+			}
+		}
+		clear(r.Notes[len(notes):])
+		r.Notes = notes
 	}
 	return dropped
 }

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/notebook"
+	"github.com/sutrakam/graphlume/internal/langdetect"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -57,10 +58,11 @@ func withBackendFallback(ctx context.Context, res *Result, path string, src []by
 	defer cancel()
 	var facts *Facts
 	var err error
+	cleanSrc := langdetect.BlankBOM(normalizeLoneCR(src))
 	if sb, ok := b.(sizedFactsBackend); ok {
-		facts, err = sb.factsWithin(fctx, res.Language, normalizeLoneCR(src), maxBytes)
+		facts, err = sb.factsWithin(fctx, res.Language, cleanSrc, maxBytes)
 	} else {
-		facts, err = b.Facts(fctx, res.Language, normalizeLoneCR(src))
+		facts, err = b.Facts(fctx, res.Language, cleanSrc)
 	}
 	if cerr := ctx.Err(); cerr != nil {
 		// Only the caller's own cancellation; limit running out is the C

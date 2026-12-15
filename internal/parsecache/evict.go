@@ -78,9 +78,13 @@ func (c *Cache) Evict(maxBytes int64) (int, error) {
 		total += fi.Size()
 	}
 	sort.Slice(packs, func(i, j int) bool { return packs[i].n < packs[j].n })
+	keepPack := current
+	if len(packs) > 0 && packs[len(packs)-1].n > keepPack {
+		keepPack = packs[len(packs)-1].n
+	}
 	drop := map[int]bool{}
 	for _, p := range packs {
-		if total <= maxBytes || p.n >= current {
+		if total <= maxBytes || p.n >= keepPack {
 			break
 		}
 		drop[p.n] = true
@@ -107,7 +111,7 @@ func (c *Cache) Evict(maxBytes int64) (int, error) {
 		if drop[e.Pack] {
 			continue
 		}
-		if err := enc.Encode(logLine{Key: k, Pack: e.Pack, Off: e.Off, Len: e.Len, SHA256: e.SHA256}); err != nil {
+		if err := enc.Encode(logLine{Key: k, Pack: e.Pack, Off: e.Off, Len: e.Len, SHA256: hex.EncodeToString(e.SHA256[:])}); err != nil {
 			return 0, fmt.Errorf("parse cache: %w", err)
 		}
 	}

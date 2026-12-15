@@ -1280,7 +1280,7 @@ func (l *loader) loadExt(dir, p string, std bool, from *importer) *types.Package
 	}
 	var e *extEntry
 	defer func() {
-		if e == nil {
+		if e == nil || l.ctx.Err() != nil {
 			l.cc.fl.abandon(dir, f) // not remembered: a later import tries again
 			return
 		}

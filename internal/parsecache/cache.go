@@ -39,7 +39,7 @@ type entry struct {
 	Pack   int
 	Off    int64
 	Len    int64
-	SHA256 string
+	SHA256 [32]byte
 }
 
 // header is index.log's first line. Gen changes whenever the log is
@@ -86,7 +86,7 @@ type Cache struct {
 
 	// mu guards idx. It is never held across a pack append or an fsync, so
 	// a Get is not held up by another worker's flush.
-	mu  sync.Mutex
+	mu  sync.RWMutex
 	idx indexState
 
 	// smu guards the sections Stage holds until they are written.
@@ -119,26 +119,25 @@ func emptyState() indexState { return indexState{entries: map[string]entry{}} }
 // Anything short of an intact section written for this identity is a miss.
 func (c *Cache) Get(blob [32]byte) (*parse.Result, bool) {
 	key := hex.EncodeToString(blob[:])
-	c.mu.Lock()
+	c.mu.RLock()
 	e, ok := c.idx.entries[key]
-	if !ok && c.reloadLocked() {
+	c.mu.RUnlock()
+	if !ok {
+		c.mu.Lock()
 		e, ok = c.idx.entries[key]
+		if !ok && c.reloadLocked() {
+			e, ok = c.idx.entries[key]
+		}
+		c.mu.Unlock()
 	}
-	c.mu.Unlock()
 	if !ok {
 		return nil, false
-	}
-	var sum [32]byte
-	if b, err := hex.DecodeString(e.SHA256); err != nil || len(b) != len(sum) {
-		return nil, false
-	} else {
-		copy(sum[:], b)
 	}
 	z, err := readSection(c.dir, e)
 	if err != nil {
 		return nil, false
 	}
-	r, err := decodeSection(z, sum)
+	r, err := decodeSection(z, e.SHA256)
 	if err != nil {
 		return nil, false
 	}
@@ -397,15 +396,24 @@ func (c *Cache) reloadLocked() bool {
 	if last < 0 {
 		return true
 	}
-	for _, line := range bytes.Split(data[:last], []byte{'\n'}) {
+	rem := data[:last]
+	for len(rem) > 0 {
+		var line []byte
+		line, rem, _ = bytes.Cut(rem, []byte{'\n'})
 		var l logLine
 		if json.Unmarshal(line, &l) != nil || len(l.Key) != 64 || l.Pack < 0 || l.Len <= 0 || l.Off < 0 {
 			continue
 		}
+		var sum [32]byte
+		if b, err := hex.DecodeString(l.SHA256); err != nil || len(b) != len(sum) {
+			continue
+		} else {
+			copy(sum[:], b)
+		}
 		if _, ok := c.idx.entries[l.Key]; ok {
 			continue
 		}
-		c.idx.entries[l.Key] = entry{Pack: l.Pack, Off: l.Off, Len: l.Len, SHA256: l.SHA256}
+		c.idx.entries[l.Key] = entry{Pack: l.Pack, Off: l.Off, Len: l.Len, SHA256: sum}
 		if l.Pack > c.idx.pack {
 			c.idx.pack = l.Pack
 		}

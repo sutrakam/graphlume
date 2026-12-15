@@ -1072,7 +1072,7 @@ func (s *Server) fillSiteText(p *RenamePlan, name string) {
 		}
 		var lines []string
 		if path != "" && !security.IsSecretBearingPath(path) {
-			if src, _, err := security.ReadFileContained(root, path); err == nil {
+			if src, resolved, err := security.ReadFileContained(root, path, security.WithMaxBytes(s.maxServedFileBytes())); err == nil && !security.IsSecretBearingPath(resolved) {
 				lines = strings.Split(string(src), "\n")
 				sources[path] = src
 			}

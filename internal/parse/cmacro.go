@@ -974,7 +974,7 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 	// stopped, is looked at.
 	var spans []maskSpan
 	if sm.find != nil && root != nil && (stop.early || root.HasError() || sm.silent) {
-		spans = sm.find(src)
+		spans = safeFindMaskSpans(sm.find, src)
 		if len(spans) == 0 || !stop.early && !sm.silent && !troubleFrom(root, spans[0].start) {
 			spans = nil
 		}
@@ -1563,4 +1563,9 @@ func branchPronoun(n int) string {
 		return "it"
 	}
 	return "them"
+}
+
+func safeFindMaskSpans(find func([]byte) []maskSpan, src []byte) (spans []maskSpan) {
+	defer recoverPanic()
+	return find(src)
 }

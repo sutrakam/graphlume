@@ -516,13 +516,13 @@ func walk(ctx context.Context, sg subgraph, rules []Rule, opts Options, rep *Rep
 						continue
 					}
 					visited[dst.ID] = true
-					if sanitizerNamed(dst.Name, ri.rule.Sanitizers) {
-						continue
-					}
 					conf := weaker(cur.conf, e.Confidence)
 					if sink, ok := ri.sinkSyms[dst.ID]; ok {
 						last := stepFor(dst, "sink")
 						addFinding(pathTo(cur.at, &last), conf, sink)
+						continue
+					}
+					if sanitizerNamed(dst.Name, ri.rule.Sanitizers) {
 						continue
 					}
 					steps = append(steps, pathStep{step: stepFor(dst, "propagate"), parent: cur.at})

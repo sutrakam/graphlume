@@ -17,12 +17,15 @@
 // edited during the run's life.
 package symarena
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
 
 // Arena interns strings for one run. A nil Arena interns nothing: Intern
 // returns its argument, so a view built without an arena still works.
 type Arena struct {
-	mu   sync.Mutex
+	mu   sync.RWMutex
 	strs map[string]string
 }
 
@@ -31,13 +34,20 @@ func (a *Arena) Intern(s string) string {
 	if a == nil || s == "" {
 		return s
 	}
+	a.mu.RLock()
+	if got, ok := a.strs[s]; ok {
+		a.mu.RUnlock()
+		return got
+	}
+	a.mu.RUnlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if got, ok := a.strs[s]; ok {
 		return got
 	}
-	a.strs[s] = s
-	return s
+	cloned := strings.Clone(s)
+	a.strs[cloned] = cloned
+	return cloned
 }
 
 // Len reports how many distinct strings the arena holds.
@@ -45,8 +55,8 @@ func (a *Arena) Len() int {
 	if a == nil {
 		return 0
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	return len(a.strs)
 }
 
@@ -72,6 +82,11 @@ func ForRun(runID int64) *Arena {
 	defer pool.mu.Unlock()
 	for i, a := range pool.arenas {
 		if a != nil && pool.runs[i] == runID {
+			if i > 0 {
+				copy(pool.runs[1:i+1], pool.runs[:i])
+				copy(pool.arenas[1:i+1], pool.arenas[:i])
+				pool.runs[0], pool.arenas[0] = runID, a
+			}
 			return a
 		}
 	}

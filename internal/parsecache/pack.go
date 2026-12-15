@@ -173,7 +173,7 @@ func (a *packAppender) add(z []byte) (pack int, off int64, err error) {
 		if err := a.open(); err != nil {
 			return 0, 0, err
 		}
-		if a.size > 0 && a.size+int64(len(z)) > a.max {
+		for a.size > 0 && a.size+int64(len(z)) > a.max {
 			if err := a.close(); err != nil {
 				return 0, 0, err
 			}

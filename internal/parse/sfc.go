@@ -236,8 +236,24 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 			}
 		}
 	}
+	topVars := map[string]*ts.Node{}
+	for i := 0; i < root.ChildCount(); i++ {
+		top := root.Child(i)
+		if tp := top.Type(lang); tp == "lexical_declaration" || tp == "variable_declaration" {
+			for j := 0; j < top.ChildCount(); j++ {
+				decl := top.Child(j)
+				if decl.Type(lang) != "variable_declarator" {
+					continue
+				}
+				if nm, val := decl.ChildByFieldName("name", lang), decl.ChildByFieldName("value", lang); nm != nil && val != nil && nm.Type(lang) == "identifier" {
+					topVars[nm.Text(body)] = val
+				}
+			}
+		}
+	}
 	// the object itself, or the object a call such as defineComponent({}) is given
-	optionsOf := func(v *ts.Node) {
+	var optionsOf func(v *ts.Node)
+	optionsOf = func(v *ts.Node) {
 		if v == nil {
 			return
 		}
@@ -249,6 +265,11 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 				for i := 0; i < args.ChildCount(); i++ {
 					ownObject(args.Child(i))
 				}
+			}
+		case "identifier":
+			if init := topVars[v.Text(body)]; init != nil {
+				delete(topVars, v.Text(body))
+				optionsOf(init)
 			}
 		}
 	}

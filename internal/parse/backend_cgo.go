@@ -424,13 +424,17 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte, max
 		return nil, nil, nil, cerr
 	}
 
-	p, _ := b.pool.Get().(*cts.Parser)
-	if p == nil {
-		p = cts.NewParser()
+	pp, _ := b.pool.Get().(*cgoPooledParser)
+	if pp == nil {
+		pp = &cgoPooledParser{p: cts.NewParser()}
 	}
-	if serr := p.SetLanguage(cl.lang); serr != nil {
-		p.Close()
-		return nil, nil, nil, fmt.Errorf("cgo backend: %w", serr)
+	p := pp.p
+	if pp.lang != cl.lang {
+		if serr := p.SetLanguage(cl.lang); serr != nil {
+			p.Close()
+			return nil, nil, nil, fmt.Errorf("cgo backend: %w", serr)
+		}
+		pp.lang = cl.lang
 	}
 	// Returned to the pool unconditionally: unlike gotreesitter's Tagger, a
 	// tree-sitter Parser does not retain the node arena of the largest input it
@@ -457,7 +461,7 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte, max
 		// A halted parse keeps its state for a resumed one; this parser's
 		// next file must start from scratch.
 		p.Reset()
-		b.pool.Put(p)
+		b.pool.Put(pp)
 		if err := queryDone(ctx); err != nil {
 			return nil, nil, nil, fmt.Errorf("cgo backend parse of %s: %w", lang, err)
 		}
@@ -465,10 +469,15 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte, max
 	}
 	if tree.RootNode() == nil {
 		tree.Close()
-		b.pool.Put(p)
+		b.pool.Put(pp)
 		return nil, nil, nil, fmt.Errorf("cgo backend produced no root node for %s", lang)
 	}
-	return tree, cl, func() { tree.Close(); b.pool.Put(p) }, nil
+	return tree, cl, func() { tree.Close(); b.pool.Put(pp) }, nil
+}
+
+type cgoPooledParser struct {
+	p    *cts.Parser
+	lang *cts.Language
 }
 
 // boundCursor ties a query cursor to ctx's deadline: the parser's timeout bounds only the
@@ -503,9 +512,16 @@ func queryDone(ctx context.Context) error {
 // carries both a @name and a capture starting with prefix ("definition." or
 // "reference."). The span is that kind capture's whole node, matching
 // gotreesitter's Tag.Range for definitions and references alike.
+var cgoCursorPool = sync.Pool{
+	New: func() any { return cts.NewQueryCursor() },
+}
+
 func runTags(ctx context.Context, q *cts.Query, root *cts.Node, src []byte, prefix string) ([]TaggedSymbol, error) {
-	cursor := cts.NewQueryCursor()
-	defer cursor.Close()
+	cursor := cgoCursorPool.Get().(*cts.QueryCursor)
+	defer func() {
+		cursor.SetTimeout(0)
+		cgoCursorPool.Put(cursor)
+	}()
 	if err := boundCursor(ctx, cursor); err != nil {
 		return nil, err
 	}
@@ -562,8 +578,11 @@ func runTags(ctx context.Context, q *cts.Query, root *cts.Node, src []byte, pref
 // span, @alias names it, and a row without a path is dropped. Sorting and
 // deduplication are left to filterFacts.
 func runImports(ctx context.Context, q *cts.Query, root *cts.Node, src []byte) ([]Import, error) {
-	cursor := cts.NewQueryCursor()
-	defer cursor.Close()
+	cursor := cgoCursorPool.Get().(*cts.QueryCursor)
+	defer func() {
+		cursor.SetTimeout(0)
+		cgoCursorPool.Put(cursor)
+	}()
 	if err := boundCursor(ctx, cursor); err != nil {
 		return nil, err
 	}

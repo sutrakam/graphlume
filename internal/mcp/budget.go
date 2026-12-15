@@ -93,9 +93,9 @@ func tokenEstimateLine(bodyBytes int) string {
 // cutToBudget drops rows from the tail until the rendered answer fits tokens.
 // Rows keep the order the action ranked them in; a row is kept whole or not at
 // all. With nothing left that fits, the header still stands.
-func (r *Response) cutToBudget(tokens int) {
+func (r *Response) cutToBudget(tokens int) bool {
 	if tokens <= 0 || len(r.Items) == 0 {
-		return
+		return false
 	}
 	limit := tokens*bytesPerTokenEstimate - etagLineReserve
 	all := r.Items
@@ -108,10 +108,21 @@ func (r *Response) cutToBudget(tokens int) {
 			probe.Page = &pg
 			probe.syncPage()
 		}
+		if n < len(all) {
+			cut := len(all) - n
+			note := fmt.Sprintf(
+				"INCOMPLETE: %d of %d rows were cut to fit budget=%d tokens, from the end of the ranking; raise budget or narrow the query to see them.",
+				cut, len(all), tokens)
+			probe.Notes = append(append([]string(nil), probe.Notes...), note)
+			if !strings.HasPrefix(probe.Summary, leadIncomplete) && !strings.HasPrefix(probe.Summary, leadUnknown) &&
+				!strings.HasPrefix(probe.Summary, leadUnreliable) && !strings.HasPrefix(probe.Summary, leadUnverified) {
+				probe.Summary = leadIncomplete + " — " + fmt.Sprintf("%d rows cut to fit budget=%d tokens. ", cut, tokens) + probe.Summary
+			}
+		}
 		return len(probe.RenderText()) <= limit
 	}
 	if fits(len(all)) {
-		return
+		return false
 	}
 	keep := sort.Search(len(all), func(n int) bool { return !fits(n + 1) })
 	r.Items = all[:keep]
@@ -127,4 +138,5 @@ func (r *Response) cutToBudget(tokens int) {
 		!strings.HasPrefix(r.Summary, leadUnreliable) && !strings.HasPrefix(r.Summary, leadUnverified) {
 		r.Summary = leadIncomplete + " — " + fmt.Sprintf("%d rows cut to fit budget=%d tokens. ", cut, tokens) + r.Summary
 	}
+	return true
 }

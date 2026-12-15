@@ -49,6 +49,9 @@ func (c *Cache) Len() int { c.mu.Lock(); defer c.mu.Unlock(); return len(c.m) }
 func (c *Cache) Hash(path string, read func() ([]byte, error), hash func([]byte) string) (string, error) {
 	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() {
+		c.mu.Lock()
+		delete(c.m, path)
+		c.mu.Unlock()
 		b, rerr := read()
 		if rerr != nil {
 			return "", rerr
@@ -67,7 +70,9 @@ func (c *Cache) Hash(path string, read func() ([]byte, error), hash func([]byte)
 		return "", err
 	}
 	h := hash(b)
-	c.put(path, entry{k: k, hash: h, taken: c.now()})
+	if fiAfter, err := os.Lstat(path); err == nil && fiAfter.Mode().IsRegular() && keyOf(fiAfter) == k {
+		c.put(path, entry{k: k, hash: h, taken: c.now()})
+	}
 	return h, nil
 }
 

@@ -361,7 +361,24 @@ func (c *passConn) forward(ctx context.Context, q string) *passConn {
 // (a PRAGMA among them, which sets this connection's own state) stays on the
 // connection it was sent to.
 func isReadQuery(q string) bool {
-	q = strings.TrimLeft(q, " \t\r\n(")
+	for {
+		q = strings.TrimLeft(q, " \t\r\n(")
+		switch {
+		case strings.HasPrefix(q, "--"):
+			if nl := strings.IndexByte(q, '\n'); nl >= 0 {
+				q = q[nl+1:]
+				continue
+			}
+			return false
+		case strings.HasPrefix(q, "/*"):
+			if end := strings.Index(q[2:], "*/"); end >= 0 {
+				q = q[2+end+2:]
+				continue
+			}
+			return false
+		}
+		break
+	}
 	if len(q) < 6 {
 		return false
 	}

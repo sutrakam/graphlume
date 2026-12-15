@@ -518,13 +518,22 @@ func (idx *symbolIndex) lookupTargetMatch(path string, targetLine int, name stri
 			return nameMatches[0].id, attrib.ByName
 		}
 	}
-	// 3. Enclosing line match
+	// 3. Enclosing line match (smallest span wins)
+	var bestID int64
+	bestSpan := int(^uint(0) >> 1)
 	for _, s := range syms {
 		if s.rng.Start.Line <= targetLine && targetLine <= s.rng.End.Line {
 			if name == "" || s.name == name {
-				return s.id, attrib.ByEnclosing
+				span := (s.rng.End.Line-s.rng.Start.Line)*10000 + (s.rng.End.Col - s.rng.Start.Col)
+				if bestID == 0 || span < bestSpan {
+					bestID = s.id
+					bestSpan = span
+				}
 			}
 		}
+	}
+	if bestID != 0 {
+		return bestID, attrib.ByEnclosing
 	}
 	return 0, attrib.NoMatch
 }
@@ -654,7 +663,7 @@ func runLanguageSession(
 	// endpoint was found by m.
 	grade := func(srcPath, dstPath string, n int, m attrib.Match) (model.Confidence, model.SourceType) {
 		conf, source := answerTrust(spec, js(srcPath) || js(dstPath))
-		if n > 1 && conf == model.ConfidenceExact {
+		if n > 1 && (conf == model.ConfidenceExact || conf == model.ConfidenceHigh) {
 			conf = model.ConfidenceMedium
 		}
 		if c := provenOnlyIfDirect(conf, m); c != conf {

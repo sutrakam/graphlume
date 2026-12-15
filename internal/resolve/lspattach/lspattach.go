@@ -188,14 +188,32 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 			return nil, err
 		}
 		var resp struct {
-			ID     *int            `json:"id"`
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
 			Result json.RawMessage `json:"result"`
 			Error  *struct {
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		if json.Unmarshal(body, &resp) != nil || resp.ID == nil || *resp.ID != id {
-			continue // a notification or a server request: not our answer
+		if json.Unmarshal(body, &resp) != nil {
+			continue
+		}
+		if resp.Method != "" && len(resp.ID) > 0 && string(resp.ID) != "null" {
+			var result json.RawMessage = []byte("null")
+			if resp.Method == "workspace/configuration" {
+				result = []byte("[]")
+			}
+			reply := map[string]any{
+				"jsonrpc": "2.0",
+				"id":      resp.ID,
+				"result":  result,
+			}
+			go func() { _ = c.send(reply) }()
+			continue
+		}
+		var respID int
+		if len(resp.ID) == 0 || json.Unmarshal(resp.ID, &respID) != nil || respID != id {
+			continue
 		}
 		if resp.Error != nil {
 			return nil, fmt.Errorf("lsp %s: %s", method, resp.Error.Message)

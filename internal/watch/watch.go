@@ -468,6 +468,7 @@ func (w *Watcher) run() {
 				case <-w.ctxDone:
 					return
 				}
+				reportDrops()
 			}
 			rearm()
 		}

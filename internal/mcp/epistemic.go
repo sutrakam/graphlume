@@ -99,10 +99,20 @@ func callableKind(kind string) bool {
 // answer the index grades UNVERIFIED, UNRELIABLE or UNKNOWN cannot promise:
 // it becomes a lower bound, with the grade as its cause. Idempotent.
 func (r *Response) reconcileEpistemic() {
-	if r.Epistemic != epistemicExact || r.Reliability == nil {
+	if r.Epistemic != epistemicExact {
 		return
 	}
-	if r.Reliability.Level.rank() > ReliabilityUnverified.rank() {
+	if r.Truncated {
+		r.Epistemic = epistemicLowerBound
+		r.Causes = append(r.Causes, "the response was truncated, so completeness cannot be claimed")
+		return
+	}
+	if r.staleClause != "" || r.pendingClause != "" || r.captureClause != "" || (r.Provenance != nil && !r.Provenance.HeadMatchesBuild) {
+		r.Epistemic = epistemicLowerBound
+		r.Causes = append(r.Causes, "the index state is stale or unverified against the working tree")
+		return
+	}
+	if r.Reliability == nil || r.Reliability.Level == ReliabilityGood {
 		return
 	}
 	r.Epistemic = epistemicLowerBound
