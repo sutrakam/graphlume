@@ -28,3 +28,23 @@ func TestKotlinExtensionReadsTheReceiverType(t *testing.T) {
 		}
 	}
 }
+
+func TestCSharpStatic(t *testing.T) {
+	for _, tc := range []struct {
+		sig, name         string
+		static, extension bool
+	}{
+		{"public static LambdaExpression Lambda(this MemberInfo member) => new[]", "Lambda", true, true},
+		{"public static Type GetElementType(Type type) => type.IsArray", "GetElementType", true, false},
+		{"internal static T Get<T>(this IServiceProvider p)", "Get", true, true},
+		{"public Type GetElementType(Type type)", "GetElementType", false, false},
+		{"private static void Thisway(thisValue x)", "Thisway", true, false},
+		{"public static void Run()", "Run", true, false},
+		{"", "Run", false, false},
+	} {
+		s, e := CSharpStatic(tc.sig, tc.name)
+		if s != tc.static || e != tc.extension {
+			t.Errorf("CSharpStatic(%q) = %v, %v; want %v, %v", tc.sig, s, e, tc.static, tc.extension)
+		}
+	}
+}

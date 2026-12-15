@@ -285,8 +285,12 @@ func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolI
 			return err
 		}
 		if sig != "" {
-			e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
-			e.Extends = c.internKind(e.Extends)
+			if e.Language == "c_sharp" {
+				e.Static, e.Extension = CSharpStatic(sig, e.Name)
+			} else {
+				e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
+				e.Extends = c.internKind(e.Extends)
+			}
 		}
 		e.Exported = exported == 1
 		e.setFlags(flags)

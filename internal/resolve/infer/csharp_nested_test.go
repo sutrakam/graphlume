@@ -126,3 +126,50 @@ func TestCSharpBareCallReachesOnlyTypesInScope(t *testing.T) {
 		t.Errorf("Partial() bound as %+v, want A.Partial (7) of the partial class", got[8])
 	}
 }
+
+// TestCSharpUnknownReceiverReachesNoStaticOrForeignPrivateMember: with the
+// receiver's type unknown, `destinationType.GetElementType()` is not the static
+// helper ReflectionHelper.GetElementType(Type), which is called through its
+// class; `t.GetFields(...)` is not a private method of another class; and a
+// bare `Lambda(...)` under `using static` of the class declaring an extension
+// method Lambda is not that extension. An extension method itself is still
+// what a call on a value reaches.
+func TestCSharpUnknownReceiverReachesNoStaticOrForeignPrivateMember(t *testing.T) {
+	static := def(2, "method", "t/R.cs", "ReflectionHelper.GetElementType", 11)
+	static.Static = true
+	private := def(4, "method", "t/D.cs", "TypeDetails.GetFields", 12)
+	private.Private = true
+	ext := def(6, "method", "t/E.cs", "ExpressionBuilder.Lambda", 13)
+	ext.Static, ext.Extension = true, true
+	ext2 := def(7, "method", "t/E.cs", "ExpressionBuilder.ShouldBe", 13)
+	ext2.Static, ext2.Extension = true, true
+	idx := index(
+		def(1, "class", "t/R.cs", "ReflectionHelper", 11),
+		static,
+		def(3, "class", "t/D.cs", "TypeDetails", 12),
+		private,
+		def(5, "class", "t/E.cs", "ExpressionBuilder", 13),
+		ext, ext2,
+	)
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/M.cs", Language: "c_sharp",
+		Symbols: within(99, "t/M.cs", "Mapper.Map"),
+		Imports: []registry.Import{{Path: "N.ExpressionBuilder"}},
+		Refs: []registry.Reference{
+			callRef(1, "GetElementType", model.ReceiverValue, "destinationType", 5),
+			callRef(2, "GetFields", model.ReceiverValue, "destinationType", 6),
+			callRef(3, "Lambda", model.ReceiverBare, "", 7),
+			callRef(4, "ShouldBe", model.ReceiverValue, "result", 8),
+		},
+	})
+	got := edgesByLine(edges)
+	for _, line := range []int{5, 6, 7} {
+		if b, ok := got[line]; ok {
+			t.Errorf("line %d bound as %+v, want unbound", line, b)
+		}
+	}
+	if got[8].dst != 7 {
+		t.Errorf("result.ShouldBe() bound as %+v, want the extension method (7)", got[8])
+	}
+}

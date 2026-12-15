@@ -1237,11 +1237,65 @@ func (c call) staticallyInScope() []registry.SymbolIndexEntry {
 	}
 	var kept []registry.SymbolIndexEntry
 	for _, s := range c.cands {
-		if o, ok := memberOwner(s); !ok || owners[o] {
+		o, ok := memberOwner(s)
+		if !ok {
 			kept = append(kept, s)
+			continue
 		}
+		if !owners[o] {
+			continue
+		}
+		if s.Extension && !c.inEnclosingChain(o) {
+			// `using static` does not bring a class's extension methods
+			// into scope by their simple name.
+			continue
+		}
+		kept = append(kept, s)
 	}
 	return kept
+}
+
+// inEnclosingChain reports whether a type of this name is the one the call is
+// written in or one enclosing it.
+func (c call) inEnclosingChain(owner string) bool {
+	for qual := c.class; qual != ""; qual = outerQual(qual) {
+		if lastQualSegment(qual) == owner {
+			return true
+		}
+	}
+	return false
+}
+
+// csharpCanReach reports whether a C# member could be what a call reaches
+// when the receiver's type is not known, by what its declaration says:
+//
+//   - a private member is reachable only from inside the top-level type that
+//     declares it (all its partial parts, and the types nested in it);
+//   - a static method that is not an extension method is called through
+//     its type's name, so a call on a value, `this` or an expression is not
+//     a call of it.
+func (c call) csharpCanReach(s registry.SymbolIndexEntry) bool {
+	if s.Private {
+		qual, ok := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if ok && topQual(qual) != topQual(c.class) {
+			return false
+		}
+	}
+	if s.Static && !s.Extension {
+		switch c.ref.ReceiverKind {
+		case model.ReceiverValue, model.ReceiverExpr, model.ReceiverType, model.ReceiverSelf:
+			return false
+		}
+	}
+	return true
+}
+
+// topQual is the outermost segment of a qualified name.
+func topQual(qual string) string {
+	if i := strings.IndexByte(qual, '.'); i >= 0 {
+		return qual[:i]
+	}
+	return qual
 }
 
 // bareOnOtherType weighs a bare name against methods of types the call is not
@@ -2341,6 +2395,9 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 		}
 		if s.ID == c.within {
 			delegating = true
+			continue
+		}
+		if c.spec.Name == "c_sharp" && !c.csharpCanReach(s) {
 			continue
 		}
 		// A method written in an object literal is a member of some object, and
