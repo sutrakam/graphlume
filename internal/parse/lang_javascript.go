@@ -552,6 +552,11 @@ func (r *scriptRefiner) callable(value *ts.Node, name string) bool {
 			}
 			fallthrough
 		case "call_expression":
+			if fn := r.field(value, "function"); r.typ(fn) == "import" || (r.typ(fn) == "identifier" && r.text(fn) == "require") {
+				// `const f = require('./f')` is an import: a call of f reaches
+				// what the module exports, not this constant.
+				return false
+			}
 			if r.called == nil {
 				r.collectCalled()
 			}

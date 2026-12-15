@@ -240,7 +240,7 @@ func scoreAgainstGrep(t *testing.T, db *sql.DB, root string, defs map[string]tru
 // high would raise recall by guessing, which is the failure the audit is
 // about. Raising a pin needs a reason in the commit;
 // GRAPHLUME_AUDIT_GREP_GATE=1 applies the audit's gate as written.
-var grepGateMisses = map[string]int{"receivers": 6, "pycalls": 2}
+var grepGateMisses = map[string]int{"receivers": 5, "pycalls": 1}
 
 // TestCallerRecallAtHighAgainstGrep measures, on the fixtures with
 // hand-written truth, the share of true call sites GraphLume finds at high or

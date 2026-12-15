@@ -35,6 +35,10 @@ func TestPHPResolution(t *testing.T) {
 		{"src/Cart.php:Cart.cloneOrder", "src/Order.php:Order.addLine", high},
 		{"src/Cart.php:Cart.cloneOrder", "src/Order.php:Order.checkout", high},
 		{"src/Cart.php:Cart.freshTotal", "src/Money.php:Money.zero", high},
+		// Money::zero()->add(...) and $this->total()->short(): zero and total
+		// declare they return Money.
+		{"src/Cart.php:Cart.freshTotal", "src/Money.php:Money.add", high},
+		{"src/Order.php:Order.save", "src/Money.php:Money.short", high},
 		{"src/Cart.php:Cart.label", "src/Base.php:Base.describe", high},
 		{"src/Cart.php:Cart.label", "src/Util.php:Util.title", high},
 		{"src/Cart.php:Cart.peek", "src/Order.php:Order", high},
@@ -99,7 +103,6 @@ func TestPHPResolution(t *testing.T) {
 		{"src/Convert.php:Converter.run", "src/Money.php:Money.short", model.ConfidenceMedium},
 		{"src/Convert.php:Converter.run", "src/Order.php:Order.save", model.ConfidenceLow},
 		{"src/Order.php:Order", "src/Base.php:Base", model.ConfidenceMedium},
-		{"src/Order.php:Order.save", "src/Money.php:Money.short", model.ConfidenceLow},
 	}
 	scoreEdges(t, got, wants, forbid, ceilings)
 	capped(t, got, ceilings)

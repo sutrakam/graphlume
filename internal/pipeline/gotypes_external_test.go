@@ -40,8 +40,10 @@ func TestCompilerExternalCallGetsNoHeuristicEdge(t *testing.T) {
 	if out.Check.Goroot == "" {
 		t.Skip("no GOROOT can be found without running anything")
 	}
-	if n := externalSiteCount(t, h, "p/call.go", 6); n != 1 {
-		t.Fatalf("external_sites holds %d rows for the standard-library call chain, want 1", n)
+	// The chain's start, and each call's own name (a chained call's reference
+	// sits at its name, internal/parse/chain.go): NewReplacer and WriteString.
+	if n := externalSiteCount(t, h, "p/call.go", 6); n != 3 {
+		t.Fatalf("external_sites holds %d rows for the standard-library call chain, want 3", n)
 	}
 
 	if _, err := Resolve(ctx, h.reg, h.runID, ResolveOptions{}); err != nil {
@@ -54,7 +56,8 @@ func TestCompilerExternalCallGetsNoHeuristicEdge(t *testing.T) {
 
 // TestCompilerExternalSiteKeptOpenByRepoCall: a chain with one repository call
 // in it starts at the same position as its external calls, so no site is
-// recorded and the repository call keeps its edge.
+// recorded there and the repository call keeps its edge; the external call is
+// recorded at its own name only.
 func TestCompilerExternalSiteKeptOpenByRepoCall(t *testing.T) {
 	h := newHarness(t, map[string]string{
 		"go.mod":    "module example.com/ext\n\ngo 1.22\n",
@@ -69,7 +72,16 @@ func TestCompilerExternalSiteKeptOpenByRepoCall(t *testing.T) {
 	if out.Check.Goroot == "" {
 		t.Skip("no GOROOT can be found without running anything")
 	}
-	if n := externalSiteCount(t, h, "p/call.go", 6); n != 0 {
-		t.Fatalf("external_sites holds %d rows for a chain that calls repository code, want 0", n)
+	if n := externalSiteCount(t, h, "p/call.go", 6); n != 1 {
+		t.Fatalf("external_sites holds %d rows for a chain that calls repository code, want 1 (WriteString's name)", n)
+	}
+	if _, err := Resolve(ctx, h.reg, h.runID, ResolveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if rows := h.edgesInto("Next"); len(rows) == 0 {
+		t.Fatal("the repository call in the chain lost its edge")
+	}
+	if rows := h.edgesInto("WriteString"); len(rows) != 0 {
+		t.Fatalf("the standard-library call was bound to a repository method: %+v", rows)
 	}
 }
