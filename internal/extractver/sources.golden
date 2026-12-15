@@ -1,4 +1,4 @@
-8f675a8130731f8b7de1140ae5e1518382c8f3d6af5dc084c64f8c900ea5c92a
+dc6f90e65bf579d4080839b4dc3785edd4e996d95160e001446b6b18619ce1f1
 shared 12
 apex 2
 c 1
@@ -7,7 +7,8 @@ cpp 3
 crystal 1
 cuda 1
 d 1
-go 4
+go 5
+gomod 1
 hlsl 1
 java 3
 javascript 2

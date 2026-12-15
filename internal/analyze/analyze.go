@@ -325,6 +325,11 @@ func File(path string, src []byte, symbols []model.Symbol) Result {
 	// be a cache with nothing to gain.
 	if m, ok := deps.Parse(path, src); ok {
 		for _, d := range m.Dependencies {
+			if d.Local {
+				// Read from a directory on disk, usually the repository's own
+				// module: not code from outside.
+				continue
+			}
 			res.Symbols = append(res.Symbols, model.Symbol{
 				ID:   placeholderID(len(res.Symbols)),
 				Kind: model.KindDependency,

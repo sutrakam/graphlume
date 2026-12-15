@@ -1808,6 +1808,10 @@ type renamedImport struct {
 // it; see memberAliasPrefix there.
 const memberAliasPrefix = "."
 
+// goDotImport is the alias a Go `import . "pkg"` is recorded with: the
+// package's exported names enter the file's scope unqualified.
+const goDotImport = "."
+
 // opaqueReceiver is the receiver internal/parse records for a call on an
 // expression it cannot name. See parse.OpaqueReceiver.
 const opaqueReceiver = "?"
@@ -1860,6 +1864,10 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 	var byPath map[string]int
 	for _, imp := range imports {
 		member, isMember := strings.CutPrefix(imp.Alias, memberAliasPrefix)
+		if spec.Calls.Imports == ImportsNameDirectories && imp.Alias == goDotImport {
+			// Go's `import . "pkg"` is the whole package, not a member.
+			isMember = false
+		}
 		exported := ""
 		if isMember {
 			// ".local=exported": the member was imported under another name.

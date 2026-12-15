@@ -1366,6 +1366,15 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 			return bound(candidate{pkg[0], model.ConfidenceMedium, ruleSamePackage + " (several)"})
 		}
 	}
+	if c.spec.Calls.Imports == ImportsNameDirectories {
+		// Go: past its own package a bare identifier reaches only the exported
+		// names of a dot import (`import . "pkg"`). A function of that name in
+		// any other package, imported by name or not, is not in scope.
+		reach = r.goDotImported(c.imports, reach)
+		if len(reach) == 0 {
+			return unresolvedCall
+		}
+	}
 
 	if c.spec.Calls.NoFreeFunctions {
 		// Every function here belongs to a type. A candidate that seems to

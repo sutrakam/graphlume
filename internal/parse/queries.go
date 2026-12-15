@@ -778,6 +778,7 @@ var importQueries = map[string]string{
 	"go": `
 (import_spec path: (interpreted_string_literal) @path)
 (import_spec name: (package_identifier) @alias path: (interpreted_string_literal) @path)
+(import_spec name: (dot) @alias path: (interpreted_string_literal) @path)
 `,
 
 	"java": `
