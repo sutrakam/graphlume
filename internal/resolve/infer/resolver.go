@@ -90,6 +90,13 @@ type Options struct {
 	// medium-confidence CALLS edge from the function making the call. Nil adds
 	// none.
 	CallableFlow func(fr registry.FileRefs) []CallableSite
+
+	// ReturnedFunction, when set, is asked which nested function the
+	// definition def, starting on defLine of the file at path, returns
+	// (resolve/callableflow.ReturnedFunctions): its name and the line its own
+	// definition starts on. A call made through a local the call of def
+	// initialised is bound to it (returnedfunc.go). Nil binds none.
+	ReturnedFunction func(language, path, def string, defLine int) (name string, line int, ok bool)
 }
 
 // CallableSite is one call made through a parameter, variable or field: the
@@ -175,6 +182,10 @@ type Stats struct {
 	// ReturnTyped counts calls bound through the type the call that assigned
 	// their receiver declares it returns. See returned.go.
 	ReturnTyped int64
+
+	// ReturnedFunction counts calls made through a local that holds the
+	// nested function the call that initialised it returns (returnedfunc.go).
+	ReturnedFunction int64
 
 	ByConfidence map[model.Confidence]int64
 }
@@ -863,6 +874,11 @@ func (r *Resolver) ResolveFile(
 		// definition, and the parser said so. It is a call site, and it is
 		// bound to nothing.
 		if strings.HasSuffix(ref.Kind, indirectCallSuffix) {
+			if best, ok := r.callOfReturnedFunction(ref, produced, typesNamed); ok && best.confidence.AtLeast(r.opts.MinConfidence) {
+				stats.ReturnedFunction++
+				bind(ref, best)
+				return
+			}
 			unresolved(ref, false)
 			return
 		}

@@ -195,3 +195,49 @@ func TestTypeScriptOptionalAndNonNullCallsAreCalls(t *testing.T) {
 `)
 	wantList(t, "calls", refNames(res, "reference.call"), []string{"_plain/this", "_prepare/this", "_prepare/this"})
 }
+
+// TestScriptCallOfLocalRecordsItsProducer: `const use = make(); use()` calls
+// whatever make returned. The call is indirect (it names a local, not a
+// definition) and carries the position of the call that initialised the
+// local, so the resolver can follow make to the function it returns. A
+// local initialised by anything but one plain call carries none.
+func TestScriptCallOfLocalRecordsItsProducer(t *testing.T) {
+	for _, file := range []string{"a.ts", "a.js", "a.tsx"} {
+		res := parse(t, file, `function t(cb) {
+  const use = make('id', { a: 1 })
+  use()
+  cb()
+  const other = cond ? make() : null
+  other()
+  it('x', () => { use() })
+}
+`)
+		var makeAt model.Position
+		for _, r := range res.References {
+			if r.Name == "make" && r.Range.Start.Line == 2 {
+				makeAt = r.Range.Start
+			}
+		}
+		if makeAt.Line == 0 {
+			t.Fatalf("%s: no call of make on line 2", file)
+		}
+		got := map[int]model.Position{}
+		for _, r := range res.References {
+			if !strings.HasSuffix(r.Kind, IndirectCallSuffix) {
+				continue
+			}
+			got[r.Range.Start.Line] = r.Value
+		}
+		want := map[int]model.Position{3: makeAt, 6: {}, 7: makeAt}
+		for line, v := range want {
+			g, ok := got[line]
+			if !ok {
+				t.Errorf("%s: line %d: call is not indirect", file, line)
+				continue
+			}
+			if g != v {
+				t.Errorf("%s: line %d: value %+v, want %+v", file, line, g, v)
+			}
+		}
+	}
+}

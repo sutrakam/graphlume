@@ -204,10 +204,11 @@ func Resolve(
 	// computed them; written once the loop ends (registry.FileImportTargets).
 	var targetRows []registry.FileImportTargets
 	resolver := infer.NewStreaming(cands, infer.Options{
-		MinConfidence: opts.MinConfidence,
-		Layout:        layout,
-		NativeBridge:  nativeBridge(opts.RepoRoot, paths),
-		CallableFlow:  callableFlow(opts.RepoRoot),
+		MinConfidence:    opts.MinConfidence,
+		Layout:           layout,
+		NativeBridge:     nativeBridge(opts.RepoRoot, paths),
+		CallableFlow:     callableFlow(opts.RepoRoot),
+		ReturnedFunction: returnedFunction(opts.RepoRoot),
 		OnImportTargets: func(fileID int64, targets []int64, wide bool) {
 			targetRows = append(targetRows, registry.FileImportTargets{FileID: fileID, Targets: targets, Wide: wide})
 		},
