@@ -2299,8 +2299,10 @@ func (r *Resolver) extensionFunction(c call) decision {
 			return unresolvedCall
 		}
 	}
-	return bound(candidate{free[0], weaker(c.spec.Calls.Measured.extension(), model.ConfidenceMedium),
-		ruleExtension + fmt.Sprintf(", written %d times in one file for different receiver types; the first (%s) is its definition", len(free), free[0].FQN)})
+	first := candidate{free[0], model.ConfidenceMedium,
+		ruleExtension + fmt.Sprintf(", written %d times in one file for different receiver types; the first (%s) is its definition", len(free), free[0].FQN)}
+	first.confidence = weaker(first.confidence, c.spec.Calls.Measured.extension())
+	return bound(first)
 }
 
 // namingHint is the receiver as a type's name might be spelled: the last
