@@ -113,6 +113,8 @@ const Shared = "12"
 // whose stated type is a type parameter is a value of its bound; a chained call
 // made on a construction is recorded at its own name (parse/returns.go,
 // parse/lang_kotlin.go, parse/shape.go).
+// kotlin 3: `val b = Type.make(x)`, a call whose last name is not capitalised,
+// does not state that b is a `Type.make` (parse/shape.go).
 // c 1: a call in the body of a function-like macro is a reference made by the
 // macro, and a use of a macro defined in the same file stands for the calls its
 // body makes (parse/lang_c_macrobody.go).
@@ -125,7 +127,7 @@ const Shared = "12"
 // (`var r = Build<T>(a, b)`) is a call (parse/lang_c_sharp.go).
 var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 4, "c_sharp": 3, "tsx": 3,
 	"javascript": 2, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
-	"kotlin": 2, "c": 1}
+	"kotlin": 3, "c": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

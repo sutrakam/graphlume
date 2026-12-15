@@ -580,6 +580,7 @@ func (r *Resolver) ResolveFile(
 	// typesNamed finds the types a return type names, which the file itself
 	// may never mention. See returned.go.
 	produced := producedBy{}
+	producedOwner := map[[2]int]model.Confidence{}
 	typesNamed := func(name string) []registry.SymbolIndexEntry {
 		if got, ok := symbols[name]; ok {
 			return got
@@ -775,7 +776,8 @@ func (r *Resolver) ResolveFile(
 			// table's own slice for the name.
 			kept := r.candScratch[:0]
 			for _, c := range cands {
-				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr.Path) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) {
+				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr.Path) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) &&
+					!(spec.Name == "kotlin" && kotlinSetUnreachable(fr.Path, c)) {
 					kept = append(kept, c)
 				}
 			}
@@ -878,7 +880,7 @@ func (r *Resolver) ResolveFile(
 		if edgeKind == model.EdgeCalls && spec.QualifiedMembers && ref.ReceiverKind == model.ReceiverValue && ref.ValueLine != 0 {
 			cl := call{
 				spec: spec, fr: fr, imports: imports, ref: ref, cands: cands, symbols: symbols,
-				produced: produced, typesNamed: typesNamed, facts: facts,
+				produced: produced, producedOwner: producedOwner, typesNamed: typesNamed, facts: facts,
 			}
 			if d, ok := r.callReturned(cl, stats); ok && d.verdict == verdictBound && d.best.confidence.AtLeast(r.opts.MinConfidence) {
 				bind(ref, d.best)
@@ -889,12 +891,15 @@ func (r *Resolver) ResolveFile(
 		if edgeKind == model.EdgeCalls && ref.ReceiverKind != "" && !spec.QualifiedMembers {
 			cl := call{
 				spec: spec, fr: fr, imports: imports, ref: ref, cands: cands, symbols: symbols,
-				produced: produced, typesNamed: typesNamed, facts: facts,
+				produced: produced, producedOwner: producedOwner, typesNamed: typesNamed, facts: facts,
 			}
 			d := capConditionalTwins(cl, r.resolveCall(cl, stats))
 			switch {
 			case d.verdict == verdictBound && d.best.confidence.AtLeast(r.opts.MinConfidence):
 				bind(ref, d.best)
+				if d.typeConf != "" && isOverloadedReason(d.best.reason) && edgeKind == model.EdgeCalls {
+					producedOwner[[2]int{ref.Line, ref.Col}] = d.typeConf
+				}
 			case d.verdict == verdictExternal:
 				unresolved(ref, true)
 			case d.verdict == verdictUnresolved:

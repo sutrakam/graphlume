@@ -74,13 +74,17 @@ func (c call) bindExtension(t typeRef, rule string) (decision, bool) {
 			reason = rule + "; " + reason
 		}
 		confidence := model.ConfidenceHigh
-		switch {
-		case o.overloaded():
-			confidence = model.ConfidenceLow
-			reason = overloadedReason(reason, name, o)
-		case !t.strong:
+		base := reason
+		if !t.strong {
 			confidence = c.spec.Calls.Measured.uniqueTypeName()
 			reason += ", the only type of that name"
+		}
+		if o.overloaded() {
+			// Which overload is a choice; the type they extend is what the
+			// rule found, and stays with the decision (typeConf).
+			d := bound(candidate{o.first, model.ConfidenceLow, overloadedReason(base, name, o)})
+			d.typeConf = confidence
+			return d, true
 		}
 		return bound(candidate{o.first, confidence, reason}), true
 	}
@@ -504,4 +508,30 @@ func (r *Resolver) callOnKotlinObject(c call, name string) (decision, bool) {
 		return decision{}, false
 	}
 	return d, true
+}
+
+// memberArityRulesOut reports whether a bare Kotlin call cannot be to any
+// member of the given type of its name, because each declares a parameter
+// count the parser read and none is the number of arguments the call passes.
+// A count is not read where a parameter has a default or is a vararg, so a
+// member that could take the call is never ruled out.
+//
+// `withIndent { ... }` in a test method itself named `withIndent()` passes a
+// lambda to the library's `CodeBlock.Builder.withIndent(block)`; it does not
+// recurse into the test, which takes nothing. A held-out project bound it to
+// the test method at high.
+func (c call) memberArityRulesOut(t typeRef) bool {
+	if c.spec.Name != "kotlin" || !c.ref.ArgCount.Known() {
+		return false
+	}
+	group, _ := membersOf(c.spec, t, c.cands)
+	if len(group) == 0 {
+		return false
+	}
+	for _, s := range group {
+		if !isCallableKind(s.Kind) || !s.ParamCount.Known() || s.ParamCount.Count() == c.ref.ArgCount.Count() {
+			return false
+		}
+	}
+	return true
 }

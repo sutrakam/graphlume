@@ -71,6 +71,24 @@ const (
 type decision struct {
 	verdict verdict
 	best    candidate
+
+	// typeConf is how sure the binding is of the TYPE that declares the callee,
+	// where that is surer than the binding itself: a call to one of several
+	// overloads that the call does not choose between is low, and the type all
+	// of them are declared on is still what the rule found. Empty where the
+	// two are the same. A call on the value that call returns reads it
+	// (returned.go): when every overload returns one type, which overload was
+	// taken does not change the receiver's type.
+	typeConf model.Confidence
+}
+
+// ownerConfidence is how sure a bound decision is of the type its callee is
+// declared on.
+func (d decision) ownerConfidence() model.Confidence {
+	if d.typeConf != "" {
+		return d.typeConf
+	}
+	return d.best.confidence
 }
 
 func bound(c candidate) decision { return decision{verdict: verdictBound, best: c} }
@@ -139,6 +157,11 @@ type call struct {
 	// caller has neither, which leaves that rule out.
 	produced   producedBy
 	typesNamed func(name string) []registry.SymbolIndexEntry
+
+	// producedOwner is, for a call in produced bound to one of several
+	// overloads by choice, how sure that binding is of the type the overloads
+	// are declared on (decision.typeConf). nil where produced is.
+	producedOwner map[[2]int]model.Confidence
 
 	// facts are the file's own directives and blocks, built once per file
 	// (filefacts.go); nil outside ResolveFile, where factsOf builds them.
@@ -431,7 +454,7 @@ func (c call) enclosingType() (typeRef, bool) {
 func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool) {
 	var types []registry.SymbolIndexEntry
 	for _, s := range c.symbols[name] {
-		if isTypeKind(s.Kind) && c.spec.canBind(s, model.EdgeReferences) {
+		if isTypeKind(s.Kind) && c.spec.canBind(s, model.EdgeReferences) && !(c.spec.Name == "kotlin" && kotlinSetUnreachable(c.fr.Path, s)) {
 			types = append(types, s)
 		}
 	}
@@ -848,13 +871,6 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	confidence := model.ConfidenceHigh
 	reason := rule + " (" + t.name + ")"
 	switch {
-	case o.overloaded():
-		// The type is right. Which of its methods of this name is a choice the
-		// argument count did not make, and the first declaration is the one
-		// called less than half the time: 49 right of 92 across Java, C# and
-		// C++.
-		confidence = model.ConfidenceLow
-		reason = overloadedReason(rule, t.name, o)
 	case !t.strong:
 		confidence = c.spec.Calls.Measured.uniqueTypeName()
 		reason = rule + ", the only type of that name (" + t.name + ")"
@@ -897,6 +913,15 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		// on the library's type, whatever this repository declares of the name.
 		confidence = model.ConfidenceMedium
 		reason = rule + ", but the file imports " + t.name + " from the crate " + crate + ", which has one too (" + t.name + ")"
+	}
+	if o.overloaded() {
+		// The type is right. Which of its methods of this name is a choice the
+		// argument count did not make, and the first declaration is the one
+		// called less than half the time: 49 right of 92 across Java, C# and
+		// C++. How sure the type is stays with the decision (typeConf).
+		d := bound(candidate{first, model.ConfidenceLow, overloadedReason(rule, t.name, o)})
+		d.typeConf = confidence
+		return d, true
 	}
 	return bound(candidate{first, confidence, reason}), true
 }
@@ -1111,6 +1136,11 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 				return d
 			}
 			t := typeRef{name: lastQualSegment(qual), fileID: c.fr.FileID, filePath: c.fr.Path, qual: qual, strong: true}
+			if c.memberArityRulesOut(t) {
+				// Kotlin: no member of this name here takes the call's argument
+				// count, so the call is not to one of them (kotlinext.go).
+				continue
+			}
 			if d, ok := c.bindMember(t, ruleEnclosingType); ok {
 				return d
 			}
@@ -2310,6 +2340,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			}
 			tier = rustValueNameTier(c, tier)
 			reason := ruleNamedAfterType
+			typeTier := tier
 			if o.overloaded() {
 				tier, reason = weaker(tier, model.ConfidenceLow), overloadedReason(ruleNamedAfterType, hint, o)
 			}
@@ -2317,7 +2348,11 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			if r.deferOverride(c, best, members) {
 				return deferredCall
 			}
-			return bound(best)
+			d := bound(best)
+			if typeTier != tier {
+				d.typeConf = typeTier
+			}
+			return d
 		}
 		if len(named) == 0 && r.deferNamedAncestor(c, hint, stats) {
 			return deferredCall
