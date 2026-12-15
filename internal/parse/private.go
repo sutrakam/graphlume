@@ -26,7 +26,11 @@ import (
 //   - Nim: a name written without the export marker (`proc f()`, not `proc f*()`),
 //     which is the module's own;
 //   - C: `static` on a function definition, which gives it internal linkage.
-//     The same keyword on a C++ member is a different thing and is not read.
+//     The same keyword on a C++ member is a different thing and is not read;
+//   - C++: `static` on a function that is not a member of a class, and any
+//     definition written inside an unnamed namespace, both of which have
+//     internal linkage: no other translation unit can name them. A class
+//     defined in an unnamed namespace has internal linkage with its members;
 //
 // Left unread: everything else. Absent is "not read as private", never
 // "public".
@@ -51,6 +55,9 @@ var privateDefNodes = map[string]map[string]bool{
 		"trait_declaration": true,
 	},
 	"c": {"function_definition": true},
+	"cpp": {
+		"function_definition": true, "class_specifier": true, "struct_specifier": true, "enum_specifier": true,
+	},
 	"nim": {
 		"proc_declaration": true, "func_declaration": true, "method_declaration": true, "iterator_declaration": true,
 		"template_declaration": true, "macro_declaration": true, "converter_declaration": true,
@@ -198,6 +205,8 @@ func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
 			}
 		}
 		return false
+	case "cpp":
+		return cppInternalLinkage(def, p.lang, src)
 	case "clojure":
 		return clojurePrivate(def, name, p.lang, src)
 	case "crystal":
@@ -424,6 +433,30 @@ func clojurePrivate(def, name *ts.Node, lang *ts.Language, src []byte) bool {
 			}
 		}
 		break
+	}
+	return false
+}
+
+// cppInternalLinkage reports whether a C++ definition has internal linkage: it
+// is written inside an unnamed namespace, or it is a `static` function that is
+// not a member of a class (`static` on a member means no `this`, and the
+// member is reachable wherever its class is).
+func cppInternalLinkage(def *ts.Node, lang *ts.Language, src []byte) bool {
+	for n := def.Parent(); n != nil; n = n.Parent() {
+		if n.Type(lang) == "namespace_definition" && n.ChildByFieldName("name", lang) == nil {
+			return true
+		}
+	}
+	if def.Type(lang) != "function_definition" {
+		return false
+	}
+	if p := def.Parent(); p == nil || p.Type(lang) == "field_declaration_list" {
+		return false
+	}
+	for i := 0; i < def.ChildCount(); i++ {
+		if s := def.Child(i); s != nil && s.Type(lang) == "storage_class_specifier" && strings.TrimSpace(s.Text(src)) == "static" {
+			return true
+		}
 	}
 	return false
 }

@@ -270,7 +270,7 @@ int main() {
 		"M":        "2",
 	}, map[string]string{
 		"FormatKV": "2,2",
-		"none":     "0",
+		"none":     "0,0", // `none();` and the qualified `ns::none();`
 		"voidp":    "0",
 		"M":        "2,2",
 		"va":       "3",

@@ -87,6 +87,7 @@ var (
 const (
 	ruleEnclosingScope    = "defined in the enclosing scope"
 	ruleSameFile          = "defined in the same file"
+	ruleNamespace         = "defined in a file that declares the namespace the call names"
 	ruleSameFileSeveral   = "several definitions in the same file"
 	ruleSameFileOtherType = "the only method of this name in the file; which object receives the call is decided at run time"
 	ruleRequiredOtherType = "a method of this name in a required file; which object receives the call is decided at run time"
@@ -853,7 +854,7 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		// `low`, as the same name defined twice in one file is.
 		confidence = model.ConfidenceLow
 		reason = rule + ", one of several definitions (" + t.name + ")"
-	case rank == 2:
+	case rank == 2 && !c.membersSplitFromType(t):
 		// Declared on a type of this name somewhere else. One such type is
 		// evidence; it is not a statement — and in a language whose types are
 		// reopened anywhere and whose class and instance methods share a
@@ -871,6 +872,24 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		reason = rule + ", but the file imports " + t.name + " from the crate " + crate + ", which has one too (" + t.name + ")"
 	}
 	return bound(candidate{first, confidence, reason}), true
+}
+
+// membersSplitFromType reports that a C++ type's members are defined in another
+// directory than the type is declared in because that is how the language is
+// laid out: the class in include/ and its out-of-line members in src/. It is
+// the ordinary case, not a sign that the members belong to another type of the
+// same name, whenever the repository declares one type of that name.
+func (c call) membersSplitFromType(t typeRef) bool {
+	if c.spec.Name != "cpp" && c.spec.Name != "cuda" {
+		return false
+	}
+	n := 0
+	for _, s := range c.symbols[t.name] {
+		if isTypeKind(s.Kind) && s.Kind != string(model.KindPackage) {
+			n++
+		}
+	}
+	return n == 1
 }
 
 // libraryTypeInScope reports the namespace through which the file imports a
@@ -1903,6 +1922,10 @@ func (r *Resolver) callScoped(c call, stats *Stats) decision {
 		return externalCall
 	}
 	last := segs[len(segs)-1]
+
+	if d, ok := r.cppNamespaceCall(c, segs); ok {
+		return d
+	}
 
 	// `ledger::deposit()` in a package named ledger: a call into the
 	// repository's own package, whose functions are the files of its R/.

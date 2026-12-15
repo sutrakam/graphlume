@@ -2512,13 +2512,14 @@ func headerOwner(symbols []registry.EnclosingSymbol, line, col int) (int64, bool
 
 // fileLocalPrivate are the languages in which a definition the parser read as
 // private is private to its FILE: a C `static` function has internal linkage
-// (its own translation unit), and a Clojure `defn-` is reachable from its own
+// (its own translation unit), as does a C++ one, and anything in an unnamed namespace;
+// and a Clojure `defn-` is reachable from its own
 // namespace, which is a file. A name another file's `extern` declaration or
 // `:refer` writes is a different definition, or none; no call reaches it. A Nim
 // name without the export marker and a D name marked `private` belong to their
 // module, which is the file, and a Crystal `private` method or type is the file's
 // (or the type's) own.
-var fileLocalPrivate = map[string]bool{"c": true, "clojure": true, "nim": true, "d": true, "crystal": true}
+var fileLocalPrivate = map[string]bool{"c": true, "cpp": true, "clojure": true, "nim": true, "d": true, "crystal": true}
 
 // unreachablePrivate reports whether a call in file `from` cannot reach the
 // candidate because it is private to another file. A definition in a header
