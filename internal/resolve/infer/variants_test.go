@@ -243,3 +243,39 @@ func TestMultipleMatchesAmongImportsIsLowInTheCFamily(t *testing.T) {
 		t.Errorf("ruby: %s, want it left alone", got.best.confidence)
 	}
 }
+
+// `before do ... end` with no arguments in a spec is RSpec's hook, run against
+// the example group: the one class of the repository that declares a `before`
+// (a factory DSL's callback registrar here) is not what it calls. With
+// arguments (`before(:create) { ... }`) the call is left to the rules it took
+// before.
+func TestRubyArgumentlessHookWithABlockIsNotTheOnlyMember(t *testing.T) {
+	idx := index(rubyMethod(1, "lib/definition.rb", "Definition.before", 11, false))
+	r := New(idx, Options{})
+	hook := rubyRef(1, "before", 2, true)
+	callback := rubyRef(2, "before", 9, true)
+	callback.ArgCount = model.KnownArity(1)
+	fr := rubyFile("spec/child_spec.rb", enclose(99, "(top level of spec/child_spec.rb)"), nil, hook, callback)
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	by := edgesByLine(edges)
+	if got, ok := by[2]; ok {
+		t.Errorf("an argumentless hook was bound: %+v", got)
+	}
+	if got, ok := by[9]; !ok || got.dst != 1 {
+		t.Errorf("before(:create) was not bound to the callback registrar: %+v (%v)", got, ok)
+	}
+}
+
+// The same hook in a spec that writes `Class.new(Base) do def before ... end`
+// beside it: the file's `before` is that anonymous class's, not the hook.
+func TestRubyArgumentlessHookIsNotTheFilesMethod(t *testing.T) {
+	idx := index(def(1, "function", "spec/api_spec.rb", "before", 10))
+	r := New(idx, Options{})
+	fr := rubyFile("spec/api_spec.rb", enclose(99, "(top level of spec/api_spec.rb)"), nil, rubyRef(1, "before", 30, true))
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	if got, ok := edgesByLine(edges)[30]; ok {
+		t.Errorf("an argumentless hook was bound to the file's method: %+v", got)
+	}
+}

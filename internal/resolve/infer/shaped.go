@@ -1042,6 +1042,13 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 	if d, ok := r.importedBare(c, reach); ok {
 		return d
 	}
+	if c.rubyArgumentlessHook() {
+		// `before do ... end`: the test framework's hook, run against the
+		// example group. A `def before` of the file belongs to some class
+		// written in a block there (`Class.new(Middleware) do def before`), and
+		// the one `before` some other class declares is not it either.
+		return unresolvedCall
+	}
 
 	// The enclosing scope, innermost first, then the file.
 	if near := innermost(local); len(near) > 0 {
@@ -1212,6 +1219,22 @@ func (r *Resolver) bareBeyondType(c call, reach []registry.SymbolIndexEntry, sta
 		return viaName
 	}
 	return rest
+}
+
+// rubyHooks are the hooks RSpec and Minitest::Spec register by passing a
+// block, with no argument or with a scope (`before(:each)`).
+var rubyHooks = map[string]bool{"before": true, "after": true, "around": true,
+	"prepend_before": true, "append_before": true, "prepend_after": true, "append_after": true}
+
+// rubyArgumentlessHook reports whether a bare Ruby call is a test hook written
+// with a block and no argument list: `before do ... end`, `after { ... }`. A
+// DSL of the repository that registers callbacks by the same name takes the
+// event as an argument (`before(:create) { ... }`), which this leaves alone.
+func (c call) rubyArgumentlessHook() bool {
+	if c.spec.Name != "ruby" || !c.ref.Block || !rubyHooks[c.ref.Name] || c.ref.ReceiverKind != model.ReceiverBare {
+		return false
+	}
+	return !c.ref.ArgCount.Known() || c.ref.ArgCount.Count() == 0
 }
 
 // bareOnOtherType weighs a bare name against methods of types the call is not

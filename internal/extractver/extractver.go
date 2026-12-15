@@ -127,10 +127,14 @@ const Shared = "12"
 // c_sharp 3: a generic method call the grammar reads as two comparisons
 // (`var r = Build<T>(a, b)`) is a call (parse/lang_c_sharp.go).
 //
+// ruby 3: the name of a method defined inside another is not a bare call,
+// and an attribute declared in a block no class or module encloses is not a
+// method of the file (parse/lang_ruby_bare.go).
+//
 // gomod 1: a requirement a replace directive points at a directory on disk is
 // not a dependency node (analyze/deps/manifest.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 4, "c_sharp": 3, "tsx": 3,
-	"javascript": 2, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
+	"javascript": 2, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 2, "c": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

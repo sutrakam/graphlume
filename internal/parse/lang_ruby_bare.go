@@ -44,6 +44,7 @@ type rubyBare struct {
 }
 
 func rubyBareCalls(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
+	tags = dropRubyAnonymousAttributes(root, lang, src, tags)
 	w := &rubyBare{lang: lang, src: src, seen: map[uint32]bool{}}
 	for _, t := range tags {
 		if isCallTag(t.Kind) {
@@ -148,8 +149,62 @@ func (w *rubyBare) uses(n *ts.Node, locals map[string]bool) {
 		}
 	case "method_parameters", "block_parameters", "lambda_parameters":
 		return
+	case "method", "singleton_method":
+		// A definition nested in the body (`obj.instance_eval do def x`):
+		// its name is not a use, and its body has locals of its own.
+		w.find(n)
+		return
 	}
 	for i := 0; i < int(n.NamedChildCount()); i++ {
 		w.uses(n.NamedChild(i), locals)
 	}
+}
+
+// rubyAttributeCalls are the calls that declare an attribute (lang_ruby.go).
+var rubyAttributeCalls = map[string]bool{"attr_reader": true, "attr_writer": true, "attr_accessor": true}
+
+// dropRubyAnonymousAttributes removes the attribute definitions written in a
+// block that no class or module encloses: `define_class("User") do
+// attr_accessor :foo end` or `Class.new do attr_reader :x end` at the top of a
+// spec. The attribute belongs to a class made at run time, which has no name
+// here, and recorded as a method of the file it was what a DSL call of the
+// same name written beside it (`foo { 123 }`) bound to.
+func dropRubyAnonymousAttributes(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
+	var kept []ts.Tag
+	for i, t := range tags {
+		if t.Kind != "definition.method" || !rubyAnonymousAttribute(root, lang, src, t) {
+			if kept != nil {
+				kept = append(kept, t)
+			}
+			continue
+		}
+		if kept == nil {
+			kept = append(make([]ts.Tag, 0, len(tags)), tags[:i]...)
+		}
+	}
+	if kept == nil {
+		return tags
+	}
+	return kept
+}
+
+func rubyAnonymousAttribute(root *ts.Node, lang *ts.Language, src []byte, t ts.Tag) bool {
+	n := root.NamedDescendantForByteRange(t.Range.StartByte, t.Range.EndByte)
+	if n == nil || n.Type(lang) != "call" {
+		return false
+	}
+	m := n.ChildByFieldName("method", lang)
+	if m == nil || !rubyAttributeCalls[m.Text(src)] {
+		return false
+	}
+	inBlock := false
+	for a := n.Parent(); a != nil; a = a.Parent() {
+		switch a.Type(lang) {
+		case "class", "module", "singleton_class", "method", "singleton_method":
+			return false
+		case "block", "do_block":
+			inBlock = true
+		}
+	}
+	return inBlock
 }
