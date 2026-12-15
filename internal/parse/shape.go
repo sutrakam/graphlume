@@ -461,8 +461,17 @@ func (w *shWalker) textualShape(tag ts.Tag) callShape {
 		return callShape{notCall: true}
 	}
 
-	// A Lisp writes the call's own parenthesis before the callee.
-	pre = strings.TrimLeft(pre, "( \t\r\n")
+	// A Lisp writes the call's own parenthesis before the callee. A parenthesis
+	// that closes before the callee is not one: `(new Request('GET'))->send()`
+	// is a call on the parenthesised construction.
+	for strings.HasPrefix(pre, "(") && balancedEndQuoted(w.language, pre, 0) < 0 {
+		pre = strings.TrimLeft(pre[1:], " \t\r\n")
+	}
+	if w.language == "php" {
+		if shape, ok := phpQualifiedShape(pre, tag.Kind, string(w.src[nameStart:nameEnd])); ok {
+			return shape
+		}
+	}
 	if w.language == "clojure" {
 		// `#(f %)` opens with a reader dispatch character as well.
 		pre = strings.TrimLeft(pre, "#( \t\r\n")
@@ -646,7 +655,7 @@ var literalConstructs = map[string]bool{"go": true, "rust": true, "cpp": true}
 // construction qualifies.
 func constructedReceiver(language, text string) string {
 	t := strings.TrimSpace(text)
-	for strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") && balancedEnd(t, 0) == len(t) {
+	for strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") && balancedEndQuoted(language, t, 0) == len(t) {
 		t = strings.TrimSpace(t[1 : len(t)-1])
 	}
 	t = strings.TrimSpace(strings.TrimPrefix(t, "&"))
@@ -654,6 +663,9 @@ func constructedReceiver(language, text string) string {
 	case strings.HasPrefix(t, "new ") && language != "ruby":
 		rest := strings.TrimSpace(t[len("new "):])
 		name := leadingTypeName(rest)
+		if language == "php" {
+			name = phpLeadingClassName(rest)
+		}
 		if name == "" {
 			return ""
 		}
@@ -666,7 +678,8 @@ func constructedReceiver(language, text string) string {
 			tail = strings.TrimSpace(tail[end:])
 		}
 		if strings.HasPrefix(tail, "(") {
-			end := balancedEnd(tail, 0)
+			// The arguments may hold strings, and a string may hold a bracket.
+			end := balancedEndQuoted(language, tail, 0)
 			if end < 0 {
 				return ""
 			}
@@ -682,6 +695,9 @@ func constructedReceiver(language, text string) string {
 		}
 		if tail != "" {
 			return ""
+		}
+		if language == "php" && strings.Contains(name, `\`) {
+			return name
 		}
 		return normalizeType(name)
 	case literalConstructs[language]:
@@ -1253,6 +1269,29 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 			}
 		}
 	}
+	if w.language == "php" && n.Type(w.lang) == "property_element" {
+		// Declared by its property_declaration, below, which holds the type.
+		// Read again here with none, the property would be two declarations
+		// that disagree, which is no type at all.
+		return
+	}
+	if w.language == "php" && n.Type(w.lang) == "property_declaration" {
+		// `private CachingStream $body;`: the names are the variables of the
+		// property_element children, without the sigil a `$this->body` path
+		// drops.
+		for i := 0; i < n.ChildCount(); i++ {
+			el := n.Child(i)
+			if el == nil || el.Type(w.lang) != "property_element" {
+				continue
+			}
+			for j := 0; j < el.ChildCount(); j++ {
+				if v := el.Child(j); v != nil && v.Type(w.lang) == "variable_name" {
+					names = append(names, shName{text: strings.TrimPrefix(w.text(v), "$"), at: v.StartByte()})
+					break
+				}
+			}
+		}
+	}
 	for i := 0; i < n.ChildCount(); i++ {
 		c := n.Child(i)
 		if c == nil || !c.IsNamed() {
@@ -1569,6 +1608,13 @@ func (w *shWalker) constructedType(value *ts.Node) string {
 	case w.language == "rust" && rustConstructorCall(text) != "":
 		// `let x = Cart::new(...)` is a Cart by the language's own convention.
 		return rustConstructorCall(text)
+	case w.language == "php" && strings.HasPrefix(text, "new "):
+		// `new Http\Request()`: the class with the namespace it is written with.
+		name := phpLeadingClassName(strings.TrimSpace(text[len("new "):]))
+		if strings.Contains(name, `\`) {
+			return name
+		}
+		return normalizeType(name)
 	case strings.HasPrefix(text, "new "):
 		return normalizeType(leadingTypeName(strings.TrimSpace(text[len("new "):])))
 	case strings.HasPrefix(text, "new("):

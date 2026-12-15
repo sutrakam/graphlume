@@ -24,10 +24,13 @@ import (
 //	new A(...)           a reference of kind reference.call.new whose name is the
 //	                     TYPE; the resolver binds it to a class, as INSTANTIATES
 //
+// A class written with its namespace (`new Http\Request()`, `\App\A::m()`)
+// keeps the name as written, backslashes and all, as the receiver: see
+// phpQualifiedShape.
+//
 // Not extracted: a call through a variable (`$f()`, `$obj->$name()`), `new` of
-// a variable or of `static`/`self`/`parent`, a class named by a string, and
-// the receiver of a name written with a namespace separator
-// (`\App\A::m()` keeps the call, loses what it was made on).
+// a variable or of `parent`, a class named by a string, and the receiver of a
+// namespaced function (`Http\helper()` keeps the call, loses its namespace).
 func init() {
 	registerDefinitions("php", `
 (function_call_expression function: (name) @name) @reference.call

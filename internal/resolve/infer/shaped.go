@@ -291,6 +291,13 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		// filemodules.go. Their constructions, which are asked before the rest, are too.
 		return r.callFileModule(c, stats)
 	}
+	if d, ok := r.phpSelfConstruction(c, stats); ok {
+		return d
+	}
+	if isPHPQualified(c, c.ref.Receiver) && (c.ref.ReceiverKind == model.ReceiverScope || c.ref.ReceiverKind == model.ReceiverType) {
+		// `new Http\Request()`, `Http\Utils::modify()`: phpqualified.go.
+		return r.callPHPQualified(c, stats)
+	}
 	if isConstruction(c.ref.Kind) {
 		return r.callNew(c, stats)
 	}
@@ -2220,6 +2227,9 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 				return deferredCall
 			}
 			return bound(best)
+		}
+		if len(named) == 0 && r.deferNamedAncestor(c, hint, stats) {
+			return deferredCall
 		}
 	}
 
