@@ -62,7 +62,13 @@ import (
 // 11: more routes (Sinatra, Grape, Play, Koa, hapi, Vapor), more ORMs
 // (Diesel, SeaORM, Doctrine, Ecto, Exposed, Knex, Kysely, MyBatis mappers),
 // CloudFormation and GitLab CI files, so every file is re-read once.
-const Shared = "11"
+//
+// 12: a call on the value of another call (`newReq().set(1).done()`) is
+// linked to that call and recorded at its own name, in Go, Java, C#,
+// TypeScript, PHP, Kotlin, Rust, Scala, Swift and Dart; Go functions declare
+// return types; C# calls on expressions and generic calls are tagged. Stored
+// rows change in many languages, so every file is re-read once.
+const Shared = "12"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).

@@ -211,7 +211,7 @@ func TestCSharpArity(t *testing.T) {
 		"None":   "0",
 	}, map[string]string{
 		"None":  "0",
-		"Write": "2,4,4,2",
+		"Write": "2,4,3,4,2",
 		"Ref":   "3",
 		"Expr":  "1",
 		"foo":   "2",

@@ -94,6 +94,11 @@ type callShape struct {
 	// keeps that producer only if f returns the type the producer's result has.
 	reassigns bool
 
+	// chain is true for a call on the value of another call (from names that
+	// call): such a call is recorded at its own name, not at the start of the
+	// expression, which every call of the chain shares. See chain.go.
+	chain bool
+
 	// typeArgs is, for a model.ReceiverType call on a variable, the generic
 	// arguments of the type the source states for it. See Reference.TypeArgs.
 	typeArgs string
@@ -191,6 +196,10 @@ type shWalker struct {
 	// callStarts holds callEnds' keys in order.
 	callStarts []uint32
 
+	// callByRange maps the byte range of a call expression to the start of the
+	// name it calls, in the languages whose chains are linked. See chain.go.
+	callByRange map[[2]uint32]uint32
+
 	// selfCalls holds the name start of each call that is the whole right side
 	// of an assignment back to the variable it is called on: `x = x.f(a)`.
 	// See reassigned.
@@ -283,12 +292,19 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 	}
 
 	w.visit(tree.RootNode(), 0, 0, "", 0, false)
+	w.indexCallRanges(tags, facts)
 
 	for _, tag := range tags {
 		at := tag.NameRange.StartByte
 		switch {
 		case isCallTag(tag.Kind):
 			facts.calls[at] = w.typedShape(facts.calls[at], w.scopeOf(at), tag.Name)
+			if sh := facts.calls[at]; sh.kind == model.ReceiverExpr && sh.from == 0 {
+				if inner := w.chainOf(tag); inner != 0 {
+					sh.from, sh.chain = inner, true
+					facts.calls[at] = sh
+				}
+			}
 			if facts.calls[at].from != 0 {
 				facts.producers = true
 				if _, self := w.selfCalls[at]; self {
