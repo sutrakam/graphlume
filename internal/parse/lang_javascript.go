@@ -116,7 +116,14 @@ const scriptDefinitions = `
 // scriptNewReferences make `new Foo(...)` a call on Foo. The tagged node is
 // the callee, so the shape of the call is read from it and not from the `new`
 // keyword in front.
+// tsNonNullCalls are the calls `this.f!(x)` and `f!(x)`; JavaScript has no
+// non-null assertion.
+const tsNonNullCalls = `(call_expression function: (non_null_expression (member_expression property: (property_identifier) @name))) @reference.call
+(call_expression function: (non_null_expression (identifier) @name)) @reference.call
+`
+
 const scriptNewReferences = `
+
 (new_expression constructor: (identifier) @name @reference.call)
 (new_expression constructor: (member_expression property: (property_identifier) @name) @reference.call)
 `
@@ -282,6 +289,9 @@ type scriptRefiner struct {
 	// names an `export { a, b as c }` clause exports.
 	top    map[string]bool
 	listed map[string]bool
+	// called holds the names the file invokes as a bare `name(...)`, read on
+	// first use.
+	called map[string]bool
 }
 
 func (r *scriptRefiner) typ(n *ts.Node) string {
@@ -517,6 +527,64 @@ func (r *scriptRefiner) isStyled(call *ts.Node) bool {
 	return rest == "" || rest[0] == '.' || rest[0] == '(' || rest[0] == '<'
 }
 
+// callable reports whether a constant's value is something a call produced
+// (`create(x)`, `f(x) as T`, `await f()`) and the file invokes the constant
+// by its name, or hands it to other files as its default export: `const got =
+// create(); got('/')`. Such a constant is called like a function, so a call to
+// it has a definition to reach. A call-valued constant the file never invokes
+// stays no definition.
+func (r *scriptRefiner) callable(value *ts.Node, name string) bool {
+	cast := false
+	for value != nil {
+		switch r.typ(value) {
+		case "as_expression", "satisfies_expression", "non_null_expression", "parenthesized_expression", "await_expression":
+			if value.NamedChildCount() == 0 {
+				return false
+			}
+			cast = true
+			value = value.NamedChild(0)
+			continue
+		case "identifier":
+			// `got as unknown as (u: string) => string` retypes another
+			// callable; a bare `const a = b` is only an alias.
+			if !cast {
+				return false
+			}
+			fallthrough
+		case "call_expression":
+			if r.called == nil {
+				r.collectCalled()
+			}
+			return r.called[name]
+		}
+		return false
+	}
+	return false
+}
+
+// collectCalled records every name the file invokes as `name(...)`, and the
+// name of a top-level `export default name`.
+func (r *scriptRefiner) collectCalled() {
+	r.called = make(map[string]bool, 16)
+	var walk func(n *ts.Node)
+	walk = func(n *ts.Node) {
+		switch r.typ(n) {
+		case "call_expression":
+			if fn := r.field(n, "function"); r.typ(fn) == "identifier" {
+				r.called[r.text(fn)] = true
+			}
+		case "export_statement":
+			if v := r.field(n, "value"); r.typ(v) == "identifier" {
+				r.called[r.text(v)] = true
+			}
+		}
+		for i := 0; i < n.NamedChildCount(); i++ {
+			walk(n.NamedChild(i))
+		}
+	}
+	walk(r.root)
+}
+
 // ensureTop collects the top-level names once.
 func (r *scriptRefiner) ensureTop() {
 	if r.top == nil {
@@ -564,6 +632,9 @@ func (r *scriptRefiner) refineDeclaration(sn scriptNode, tag ts.Tag, protoOwners
 		case callee == "createContext":
 			return definitionFix{kind: "definition.constant"}, true
 		}
+	}
+	if !exported && r.callable(value, name) {
+		return definitionFix{kind: "definition.constant"}, true
 	}
 	if !exported {
 		// A pattern for call-valued constants matched a plain value.
