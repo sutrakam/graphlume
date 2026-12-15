@@ -243,7 +243,8 @@ type CallTraits struct {
 
 	// WildcardImports reports that `import a.b.*` brings every type of package
 	// a.b into scope, and the import row is the package path. Where unset a
-	// package import names no type, as it never has for Java, Kotlin and Scala.
+	// package import names no type, as it never has for Java and Scala. Groovy
+	// and Kotlin set it.
 	WildcardImports bool
 
 	// ExternalRoots are the first segments of a qualified path that always
@@ -543,7 +544,7 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"proto":      {TypesAreCapitalised: true, Imports: ImportsNameModules},
 	"graphql":    {TypesAreGlobal: true, TypesAreCapitalised: true, Imports: ImportsNameModules},
 	"solidity":   {NewConstructs: true, ImplicitSelf: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: solidityBuiltins},
-	"kotlin":     {Measured: ruleTiers{Extension: model.ConfidenceHigh}, ClassBodyCode: true, ExtensionCalls: true, CallConstructs: true, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax", "kotlin"}, Builtins: javaBuiltins},
+	"kotlin":     {Measured: ruleTiers{Extension: model.ConfidenceHigh}, WildcardImports: true, ClassBodyCode: true, ExtensionCalls: true, CallConstructs: true, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax", "kotlin"}, Builtins: javaBuiltins},
 	"scala":      {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh}, ObjectsAreCallable: true, ClassBodyCode: true, CallConstructs: true, ImplicitSelf: true, Overloads: true, TypesAreCapitalised: true, Imports: ImportsNameClasses, ExternalRoots: []string{"java", "javax", "scala"}, Builtins: javaBuiltins},
 	"python":     {CallConstructs: true, TypesAreCapitalised: true, Imports: ImportsNameModules},
 	"javascript": {Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh}, CallConstructs: true, ValuesAreCallable: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},

@@ -150,6 +150,10 @@ type call struct {
 	// then says what the variable is and the variable's name does not outrank it.
 	// See rustReturnWins.
 	producerStatesType bool
+
+	// aliasHops counts the Kotlin type aliases bindMember has followed to the
+	// type they stand for (kotlinext.go), which bounds a cycle of them.
+	aliasHops int
 }
 
 // isConstructorDelegation reports whether the call is `this(...)` written in a
@@ -809,7 +813,23 @@ func oneDeclaration(spec LanguageSpec, ref registry.Reference, group []registry.
 func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	group, rank := membersOf(c.spec, t, c.cands)
 	if len(group) == 0 {
-		return decision{}, false
+		// Kotlin: a member of the type an alias stands for, or an extension
+		// function declared on the type (kotlinext.go).
+		// Members first, along the whole chain of aliases, as the language
+		// prefers a member to an extension; then the extension declared on
+		// the nearest type of the chain.
+		if target, ok := c.aliasTarget(t); ok && c.aliasHops < maxAliasHops {
+			through := c
+			through.aliasHops++
+			if d, ok := through.bindMember(target, rule); ok && d.verdict == verdictBound {
+				d.best.reason += ", through the alias " + t.name
+				return d, true
+			}
+		}
+		if c.aliasHops > 0 {
+			return decision{}, false
+		}
+		return c.bindExtension(t, rule)
 	}
 	// A Ruby class has `def self.start` and `def start` under one qualified
 	// name. A bare call, or a call on self, written in an instance method
@@ -970,6 +990,7 @@ func (r *Resolver) inherit(c call, t typeRef, super bool, fallback decision, sta
 	}
 	has := fallback.verdict == verdictBound && fallback.best.confidence.AtLeast(r.opts.MinConfidence)
 	if r.deferStatic(c.spec, c.fr, c.ref, sr, fallback.best, has, stats) {
+		c.provisionalProducer(fallback, has)
 		if fallback.verdict == verdictUnresolved {
 			// If the ancestors do not answer, the call is bound to nothing —
 			// which is unresolved, not a choice nobody could make.
@@ -1006,6 +1027,15 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 		reach = append(reach, s)
 		if s.FileID == c.fr.FileID && !c.spec.isObjectMember(s) {
 			local = append(local, s)
+		}
+	}
+
+	if !anyLocalScope(local) {
+		// Kotlin: in the body of an extension function its receiver is `this`
+		// (kotlinext.go). A function declared in an enclosing function is
+		// nearer still.
+		if d, ok := r.bareOnExtensionReceiver(c); ok {
+			return d
 		}
 	}
 
@@ -1778,6 +1808,9 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 	}
 	if known {
 		return ambiguousCall
+	}
+	if d, ok := r.callOnKotlinObject(c, name); ok {
+		return d
 	}
 	if d, ok := c.builtinImplMember(name); ok {
 		return d

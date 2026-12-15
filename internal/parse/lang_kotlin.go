@@ -149,3 +149,82 @@ func (w *shWalker) kotlinField(n *ts.Node, name string) *ts.Node {
 	}
 	return nil
 }
+
+// genericsOf is the type parameters a scope declares, each to what bounds it:
+// Rust's traits (shape_rust_bounds.go) and Kotlin's upper bounds.
+func (w *shWalker) genericsOf(n *ts.Node) map[string]string {
+	if w.language == "kotlin" {
+		return w.kotlinGenericsOf(n)
+	}
+	return w.rustGenericsOf(n)
+}
+
+// kotlinGenericsOf maps the type parameters a Kotlin function or class
+// declares to the type that bounds each: `fun <T : BaseCliktCommand<T>>
+// parseArgv(root: T)` makes root a BaseCliktCommand, which is the type every
+// call on it reaches a member of. A parameter bounded by another parameter is
+// bounded by what bounds that one; one with no bound (`<T>`), or bounded by
+// a function type, is left out.
+func (w *shWalker) kotlinGenericsOf(n *ts.Node) map[string]string {
+	switch n.Type(w.lang) {
+	case "function_declaration", "class_declaration":
+	default:
+		return nil
+	}
+	var params *ts.Node
+	for i := 0; i < n.NamedChildCount(); i++ {
+		if c := n.NamedChild(i); c != nil && c.Type(w.lang) == "type_parameters" {
+			params = c
+			break
+		}
+	}
+	if params == nil {
+		return nil
+	}
+	var out map[string]string
+	for i := 0; i < params.NamedChildCount(); i++ {
+		p := params.NamedChild(i)
+		if p == nil || p.Type(w.lang) != "type_parameter" {
+			continue
+		}
+		var name, bound string
+		for j := 0; j < p.NamedChildCount(); j++ {
+			c := p.NamedChild(j)
+			if c == nil {
+				continue
+			}
+			switch c.Type(w.lang) {
+			case "type_identifier":
+				if name == "" {
+					name = w.text(c)
+				}
+			case "user_type", "nullable_type":
+				if bound == "" {
+					bound = lastTypeSegment(normalizeType(w.text(c)))
+				}
+			}
+		}
+		if name == "" || bound == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, 2)
+		}
+		out[name] = bound
+	}
+	for name, b := range out {
+		for hops := 0; hops < 4; hops++ {
+			next, ok := out[b]
+			if !ok {
+				break
+			}
+			b = next
+		}
+		if _, still := out[b]; still {
+			delete(out, name)
+			continue
+		}
+		out[name] = b
+	}
+	return out
+}

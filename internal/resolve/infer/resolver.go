@@ -213,6 +213,11 @@ type Resolver struct {
 	layout     *Layout
 	opts       Options
 
+	// drained is what the ancestry pass bound each Kotlin reference to, by id,
+	// for the length of one drain: a chained call parked after the call it is
+	// made on reads it (deferredRef.pending).
+	drained map[int64]candidate
+
 	// specs answers every question resolution has about a language. Held per
 	// Resolver rather than reached through a package-level table, so nothing
 	// here depends on global state or on package init order. See language.go.

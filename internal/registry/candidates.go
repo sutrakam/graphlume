@@ -268,7 +268,8 @@ func CandidateBefore(a, b SymbolIndexEntry) bool {
 }
 
 // genericColumn reads whether a definition's signature declares type
-// parameters on its own name; every query scanCandidates reads selects it.
+// parameters on its own name; every query scanCandidates reads selects it,
+// followed by extendsColumn.
 const genericColumn = `COALESCE(instr(CASE WHEN instr(s.signature, ':') > 0 THEN substr(s.signature, 1, instr(s.signature, ':') - 1) ELSE s.signature END, s.name || '<') > 0, 0)`
 
 // scanCandidates appends each row (the column list fetch selects) to out by
@@ -278,9 +279,14 @@ func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolI
 	for rows.Next() {
 		var e SymbolIndexEntry
 		var exported, paramCount, flags int
+		var sig string
 		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col, &e.Generic); err != nil {
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col, &e.Generic, &sig); err != nil {
 			return err
+		}
+		if sig != "" {
+			e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
+			e.Extends = c.internKind(e.Extends)
 		}
 		e.Exported = exported == 1
 		e.setFlags(flags)
@@ -326,13 +332,14 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		// every name, and out of the cap, where an index of the same tree from
 		// scratch kept them in front.
 		q := `SELECT id, name, fqn, kind, file_id, path, exported, param_count, language, return_type, flags,
-		             line, col, generic FROM (
+		             line, col, generic, sig FROM (
 		        SELECT s.id AS id, s.name AS name, s.fqn AS fqn, s.kind AS kind,
 		               s.file_id AS file_id, f.path AS path, s.exported AS exported,
 		               s.param_count AS param_count, f.language AS language,
 		               s.return_type AS return_type, s.flags AS flags,
 		               s.start_line AS line, s.start_col AS col,
 		               ` + genericColumn + ` AS generic,
+		               ` + extendsColumn + ` AS sig,
 		               ROW_NUMBER() OVER (PARTITION BY s.name
 		                                  ORDER BY f.path, s.start_line, s.start_col, s.id) AS rn
 		          FROM symbols s

@@ -84,6 +84,15 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 	}()
 	root := tree.RootNode()
 	for _, tag := range tags {
+		if p.entry.Name == "kotlin" && strings.HasPrefix(tag.Kind, "definition") {
+			if typ := kotlinAliasTarget(root, tag, p.lang, src); typ != "" {
+				if out == nil {
+					out = make(map[uint32]string, 16)
+				}
+				out[tag.NameRange.StartByte] = typ
+				continue
+			}
+		}
 		if !strings.HasPrefix(tag.Kind, "definition.method") && !strings.HasPrefix(tag.Kind, "definition.function") &&
 			(p.entry.Name != "c_sharp" || tag.Kind != "definition.field") {
 			// A C# property is a field (lang_c_sharp.go) that states its type
@@ -218,6 +227,31 @@ func dartReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 		}
 	}
 	return nil
+}
+
+// kotlinAliasTarget is the type a Kotlin type alias stands for, stored as the
+// alias's return type: `typealias RawOption = NullableOption<String, String>`
+// is NullableOption. A value of the alias is a value of that type, so a call
+// on what `option()` returns (a RawOption) reaches what NullableOption
+// declares, and what is declared on its own alias in turn
+// (internal/resolve/infer/kotlinext.go). A function type
+// (`typealias Echo = (String) -> Unit`) names no type and is "".
+func kotlinAliasTarget(root *ts.Node, tag ts.Tag, lang *ts.Language, src []byte) string {
+	name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+	if name == nil {
+		return ""
+	}
+	def := name.Parent()
+	if def == nil || def.Type(lang) != "type_alias" {
+		return ""
+	}
+	for i := 0; i < def.ChildCount(); i++ {
+		c := def.Child(i)
+		if c != nil && c.IsNamed() && c.Type(lang) == "user_type" {
+			return plainReturnType(c.Text(src), typeParameters(def, lang, src))
+		}
+	}
+	return ""
 }
 
 // kotlinReturnType is the type a Kotlin function declares after its parameter

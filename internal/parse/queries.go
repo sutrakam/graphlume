@@ -704,11 +704,16 @@ var inheritanceQueries = map[string]string{
 	// Kotlin: the first supertype of `class A : B(), C` is written with a
 	// constructor call and is the superclass; the others are interfaces. A
 	// supertype may be qualified (`a.B`, last segment) or generic (`B<T>`).
+	// A type alias extends the type it stands for (`typealias RawOption =
+	// NullableOption<String, String>`): what is declared on the type is
+	// reached through the alias, as through a superclass.
 	"kotlin": `
 (class_declaration (delegation_specifier (constructor_invocation (user_type (type_identifier) @name @reference.extends .))))
 (class_declaration (delegation_specifier (constructor_invocation (user_type (type_identifier) @name @reference.extends . (type_arguments)))))
 (class_declaration (delegation_specifier (user_type (type_identifier) @name @reference.implementation .)))
 (class_declaration (delegation_specifier (user_type (type_identifier) @name @reference.implementation . (type_arguments))))
+(type_alias (user_type (type_identifier) @name @reference.extends .))
+(type_alias (user_type (type_identifier) @name @reference.extends . (type_arguments)))
 `,
 
 	// Scala: `extends A with B with C`. The first is the superclass or a trait

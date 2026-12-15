@@ -172,7 +172,7 @@ func (w *shWalker) rustGenericsOf(n *ts.Node) map[string]string {
 // genericBound returns the trait that bounds the type parameter named name in
 // the scope the walk is in, or "" when name is not a bounded parameter there.
 func (w *shWalker) genericBound(scope int, name string) string {
-	if w.language != "rust" || name == "" {
+	if (w.language != "rust" && w.language != "kotlin") || name == "" {
 		return ""
 	}
 	for i := scope; i >= 0 && i < len(w.scopes); i = w.scopes[i].parent {

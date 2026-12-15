@@ -53,6 +53,10 @@ func (r *Resolver) callReturned(c call, stats *Stats) (decision, bool) {
 	if c.ref.ValueLine == 0 || c.produced == nil || c.typesNamed == nil {
 		return decision{}, false
 	}
+	if c.spec.Calls.ExtensionCalls && c.returnsItsReceiver() {
+		// Kotlin's `fun <T : X> T.withEnv(): T` returns what it was called on.
+		return r.callOnReturnedReceiver(c, stats)
+	}
 	producer, ok := c.produced[[2]int{c.ref.ValueLine, c.ref.ValueCol}]
 	if !ok || producer.entry.ReturnType == "" {
 		return decision{}, false
