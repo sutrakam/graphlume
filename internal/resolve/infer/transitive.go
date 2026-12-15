@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/registry"
 )
 
@@ -173,4 +174,71 @@ func (r *Resolver) headerUnits(lang string, g *reexportGraph, header string) []s
 // source without it follows nothing past a file's own imports, as before.
 type ImportGraph interface {
 	ImportGraph(ctx context.Context, language string) (map[string][]string, error)
+}
+
+// MarkedImports is the optional port a Candidates source offers for the import
+// rows that carry one alias, keyed by the file's path.
+type MarkedImports interface {
+	MarkedImports(ctx context.Context, language, alias string) (map[string][]string, error)
+}
+
+// pastedSources are the C source files, by path without extension, that a
+// file's translation unit holds because an include pastes them in: `#include
+// "dict.c"` in the file itself, or in a header the file's includes reach (a
+// test's common.h that includes ../lib.c). Only a header passes on what it
+// pastes: the include graph pairs a header with the source file of its stem, and
+// what lib.c pastes into itself is no includer's of lib.h. An include is
+// recorded twice, as written and beside the includer (includeFileImport); the
+// rooted row is the one compared with a repository path. Nil for any other
+// language.
+func (r *Resolver) pastedSources(ctx context.Context, fr registry.FileRefs, reached map[string]int) map[string]bool {
+	if fr.Language != "c" {
+		return nil
+	}
+	var out map[string]bool
+	mark := func(p string) {
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[p] = true
+	}
+	for _, imp := range fr.Imports {
+		if imp.Alias == parse.CSourceInclude {
+			mark(imp.Path)
+		}
+	}
+	if len(fr.Imports) == 0 {
+		return out
+	}
+	if !r.sourceLoaded {
+		r.sourceLoaded = true
+		if src, ok := r.candidates.(MarkedImports); ok {
+			rows, _ := src.MarkedImports(ctx, "c", parse.CSourceInclude)
+			for file, paths := range rows {
+				if strings.EqualFold(path.Ext(file), ".h") {
+					if r.sourceIncludes == nil {
+						r.sourceIncludes = map[string][]string{}
+					}
+					k := strings.TrimSuffix(file, path.Ext(file))
+					r.sourceIncludes[k] = append(r.sourceIncludes[k], paths...)
+				}
+			}
+		}
+	}
+	if len(r.sourceIncludes) == 0 {
+		return out
+	}
+	// The headers the file includes itself (by the stem each row names), then
+	// the files those reach.
+	for _, imp := range fr.Imports {
+		for _, p := range r.sourceIncludes[imp.Path] {
+			mark(p)
+		}
+	}
+	for k := range reached {
+		for _, p := range r.sourceIncludes[k] {
+			mark(p)
+		}
+	}
+	return out
 }

@@ -161,3 +161,29 @@ func TestCStaticFunctionOfAnIncludedSourceFile(t *testing.T) {
 	forbidEdge(t, got, "other.c:other", "dict.c:dictRelease")
 	forbidEdge(t, got, "other.c:other", "sub/inner.c:helper")
 }
+
+// TestCStaticFunctionOfASourceFileAHeaderIncludes checks the same through a
+// header: a test's common.h that includes ../lib.c puts lib.c into every test
+// that includes common.h. A file that includes a header which does not is not
+// given lib.c's static functions.
+func TestCStaticFunctionOfASourceFileAHeaderIncludes(t *testing.T) {
+	atLeastMedium := model.ConfidenceMedium
+	got := langEdges(t, map[string]string{
+		"lib.h":          "int pub(void);\n",
+		"lib.c":          "#include \"lib.h\"\nstatic int parse_value(int x){ return x; }\nint pub(void){ return parse_value(1); }\n",
+		"tests/common.h": "#include \"../lib.c\"\n",
+		"tests/t1.c":     "#include \"common.h\"\nvoid t1(void){ parse_value(2); }\n",
+		"tests/plain.h":  "#include \"../lib.h\"\n",
+		"tests/t2.c":     "#include \"plain.h\"\nvoid t2(void){ parse_value(3); pub(); }\n",
+		"app.h":          "int run(void);\n",
+		"app.c":          "#include \"lib.c\"\nint run(void){ return parse_value(4); }\n",
+		"t3.c":           "#include \"app.h\"\nvoid t3(void){ parse_value(5); run(); }\n",
+	})
+	requireEdge(t, got, "tests/t1.c:t1", "lib.c:parse_value", atLeastMedium)
+	requireEdge(t, got, "tests/t2.c:t2", "lib.c:pub", model.ConfidenceLow)
+	forbidEdge(t, got, "tests/t2.c:t2", "lib.c:parse_value")
+	// app.c pastes lib.c into itself, not into an includer of app.h.
+	requireEdge(t, got, "app.c:run", "lib.c:parse_value", atLeastMedium)
+	requireEdge(t, got, "t3.c:t3", "app.c:run", model.ConfidenceLow)
+	forbidEdge(t, got, "t3.c:t3", "lib.c:parse_value")
+}
