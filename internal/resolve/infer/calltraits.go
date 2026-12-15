@@ -283,7 +283,9 @@ type ruleTiers struct {
 	//	typescript  7/12, then 24/30 on zod (docs/accuracy.md,
 	//	            "JavaScript, TypeScript and TSX")         medium
 	//	javascript  1/5 on express                            low
-	//	ruby        4/8                                       low
+	//	ruby        4/8, then 30/34 on rake (blind, two
+	//	            AI judges, 2026-12-15)                    medium
+	//	php         17/18 on psr7 (blind, AI judges)          medium
 	//	cpp         3/12                                      low
 	//
 	// Go is alone at the top for a reason the rule itself explains: a Go
@@ -544,7 +546,7 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"svelte":     {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium}, CallConstructs: true, ValuesAreCallable: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"astro":      {TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: scriptBuiltins},
 	"rust":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, CallConstructs: true, OpenTypes: true, TypesAreCapitalised: true, ScopeNamesModule: true, ExternalRoots: []string{"std", "core", "alloc"}, Builtins: rustBuiltins},
-	"ruby":       {Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, DynamicSelf: true, OpenTypes: true, TypesAreCapitalised: true, Builtins: rubyBuiltins},
+	"ruby":       {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh}, ImplicitSelf: true, DynamicSelf: true, OpenTypes: true, TypesAreCapitalised: true, Builtins: rubyBuiltins},
 	"c_sharp":    {NewConstructs: true, NoFreeFunctions: true, Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceLow, UniqueTypeName: model.ConfidenceHigh}, ImplicitSelf: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, ExternalRoots: []string{"System", "Microsoft"}, Builtins: csharpBuiltins, LibraryTypes: csharpLibraryTypes},
 	"cpp":        {PreprocessedVariants: true, Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, Neighbour: model.ConfidenceLow}, CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, ScopeNamesModule: true, ExternalRoots: []string{"std"}},
 	// C reads a neighbour the include did not name at low, as C++ does: a `static`
@@ -560,7 +562,7 @@ var callTraitsByLanguage = map[string]CallTraits{
 	"cmake":      {},
 	"matlab":     {CallConstructs: true, ExternalRoots: []string{"matlab", "containers", "java", "javax", "py", "System"}},
 	"fortran":    {CallConstructs: true, ExternalRoots: []string{"iso_fortran_env", "iso_c_binding", "omp_lib", "mpi", "ieee_arithmetic", "ieee_exceptions", "ieee_features"}},
-	"php":        {Measured: ruleTiers{NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, NewConstructs: true, TypesAreCapitalised: true, Imports: ImportsNameClasses},
+	"php":        {Measured: ruleTiers{UnknownReceiver: model.ConfidenceMedium, NamedAfterType: model.ConfidenceHigh, UniqueTypeName: model.ConfidenceHigh}, NewConstructs: true, TypesAreCapitalised: true, Imports: ImportsNameClasses},
 	"swift":      {CallConstructs: true, ImplicitSelf: true, Overloads: true, OpenTypes: true, TypesAreCapitalised: true, Builtins: swiftBuiltins},
 	"dart":       {CallConstructs: true, ImplicitSelf: true, TypesAreCapitalised: true, Imports: ImportsNameModules, Builtins: dartBuiltins},
 	"objc":       {OpenTypes: true, TypesAreCapitalised: true, Builtins: objcBuiltins},
