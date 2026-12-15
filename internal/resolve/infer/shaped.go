@@ -1065,7 +1065,7 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 	}
 
 	if d, ok := r.importedBare(c, reach); ok {
-		return d
+		return r.bareExtensionByName(c, d, stats)
 	}
 
 	// The enclosing scope, innermost first, then the file.
@@ -1153,8 +1153,14 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 		// Not declared on it: inherited, statically imported, or a free
 		// function. Its ancestors are asked first, and what the name alone
 		// answers is what stands if they say nothing.
+		fallback := r.bareBeyondType(c, reach, stats)
+		if capped := c.capBareExtension(fallback); capped.best.reason != fallback.best.reason {
+			// An extension found by name, on a type `this` is not shown to be:
+			// the ancestors of the innermost type are asked (kotlinext.go).
+			return r.bareExtensionByName(c, fallback, stats)
+		}
 		t, _ := c.enclosingType()
-		return r.inherit(c, t, false, r.bareBeyondType(c, reach, stats), stats)
+		return r.inherit(c, t, false, fallback, stats)
 	}
 	if d, ok := r.callBareObject(c); ok {
 		return d
@@ -1162,7 +1168,7 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 	if c.spec.Calls.DynamicSelf {
 		return r.bareBeyondType(c, reach, stats)
 	}
-	return r.bareByName(c, reach, stats)
+	return c.capBareExtension(r.bareByName(c, reach, stats))
 }
 
 // shadowsLibraryMethod reports whether a name defined as a function in the

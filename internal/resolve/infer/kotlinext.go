@@ -2,6 +2,7 @@ package infer
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -534,4 +535,113 @@ func (c call) memberArityRulesOut(t typeRef) bool {
 		}
 	}
 	return true
+}
+
+// # A bare call to an extension, found by its name
+//
+// `fun KoinTest.get()` is called as `get()` only where `this` is a KoinTest:
+// in a class that is one, or in a lambda whose receiver is one. A bare call
+// bound to an extension by its name alone (an import from its package, the
+// same package) says nothing about which: `single { Service(get()) }` in a
+// test class that is no KoinTest calls the `get` of the lambda's receiver,
+// and a held-out project had five such calls bound at high to the extension.
+//
+// So the binding by name is a guess about `this` when some type in the
+// repository declares a member of the name (the lambda's receiver may be that
+// type, and its member is chosen over any extension), unless the type the
+// call is written in, or one it is nested in, is the extended type. Where the call is
+// in a class, its ancestors are asked first (inherit): an ancestor that is
+// the extended type binds it as an inherited receiver, at that rule's tier.
+// Otherwise the name's answer stands at medium.
+
+// ruleExtensionUnknownThis is appended to a by-name binding to an extension
+// whose receiver the call's enclosing type does not show.
+const ruleExtensionUnknownThis = "; an extension function called with no receiver, and nothing shows that `this` there is a "
+
+// capBareExtension caps a by-name binding of a bare Kotlin call to an
+// extension function at medium, unless a type the call is written in is the
+// extended type.
+func (c call) capBareExtension(d decision) decision {
+	if c.spec.Name != "kotlin" || d.verdict != verdictBound {
+		return d
+	}
+	ext := d.best.entry.Extends
+	if ext == "" || !d.best.confidence.AtLeast(model.ConfidenceHigh) {
+		return d
+	}
+	for qual := c.thisType(); qual != ""; qual = outerQual(qual) {
+		if lastQualSegment(qual) == ext {
+			return d
+		}
+	}
+	if !c.memberNamesake() {
+		// No type here declares a member of the name, so whatever `this` is,
+		// a member of it does not take the call from the extension.
+		return d
+	}
+	d.best.confidence = model.ConfidenceMedium
+	d.best.reason += ruleExtensionUnknownThis + ext
+	return d
+}
+
+// bareExtensionByName is capBareExtension for a binding made before the
+// enclosing type was looked at (importedBare): in a class, the ancestors are
+// asked first.
+func (r *Resolver) bareExtensionByName(c call, d decision, stats *Stats) decision {
+	capped := c.capBareExtension(d)
+	if capped.best.confidence == d.best.confidence && capped.best.reason == d.best.reason {
+		return d
+	}
+	if qual := c.thisType(); qual != "" && c.spec.Calls.ImplicitSelf {
+		// The ancestors are asked with the name's answer as it was, which is
+		// what a call on this one's result reads meanwhile; if none of them is
+		// the extended type, the capped answer is what is recorded.
+		t := typeRef{name: lastQualSegment(qual), fileID: c.fr.FileID, filePath: c.fr.Path, qual: qual, strong: true}
+		n := len(r.deferred)
+		got := r.inherit(c, t, false, d, stats)
+		if got.verdict == verdictDeferred && len(r.deferred) == n+1 {
+			settled := capped.best
+			r.deferred[n].settledFallback = &settled
+			return got
+		}
+		if got.verdict == verdictBound && got.best.entry.ID == d.best.entry.ID && got.best.reason == d.best.reason {
+			return capped
+		}
+		return got
+	}
+	return capped
+}
+
+// thisType is the qualified name of the type `this` is in the call's scope:
+// the innermost type whose body holds the call, which may be a class declared
+// inside a function (`fun check() { class G : Cmd() { val x by option() } }`)
+// or a class whose body declares nothing but properties; failing a span, the
+// enclosing class.
+func (c call) thisType() string {
+	innermost, start := "", -1
+	prefix := c.fr.Path + ":"
+	for _, s := range c.fr.Symbols {
+		if !isTypeKind(s.Kind) || s.StartLine > c.ref.Line || s.EndLine < c.ref.Line || s.StartLine < start {
+			continue
+		}
+		if qual, ok := strings.CutPrefix(s.FQN, prefix); ok {
+			innermost, start = qual, s.StartLine
+		}
+	}
+	if innermost != "" {
+		return innermost
+	}
+	return c.class
+}
+
+// memberNamesake reports whether some type among the candidates declares a
+// member of the call's name: the receiver of a lambda the call may be written
+// in could be that type, and a member is chosen over an extension.
+func (c call) memberNamesake() bool {
+	for _, s := range c.cands {
+		if _, isMember := memberOwner(s); isMember && isCallableKind(s.Kind) && s.Extends == "" {
+			return true
+		}
+	}
+	return false
 }
