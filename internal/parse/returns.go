@@ -122,7 +122,11 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 		if p.entry.Name == "go" {
 			plain = plainGoReturnType
 		}
-		if typ := plain(typeNode.Text(src), typeParameters(def, p.lang, src)); typ != "" {
+		typ := plain(typeNode.Text(src), typeParameters(def, p.lang, src))
+		if typ == "" && p.entry.Name == "rust" && normalizeType(typeNode.Text(src)) == "Self" {
+			typ = rustImplType(def, p.lang, src)
+		}
+		if typ != "" {
 			if out == nil {
 				out = make(map[uint32]string, 16)
 			}
@@ -389,6 +393,10 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 	if rest != "" && !strings.HasPrefix(rest, "<") && !strings.HasPrefix(rest, "::<") {
 		return 0
 	}
+	if w.producerKeys == nil {
+		w.producerKeys = make(map[uint32]string, 8)
+	}
+	w.producerKeys[best] = strings.TrimSpace(string(callee))
 	return best
 }
 
@@ -449,4 +457,25 @@ func (p *genericParser) scriptInstanceTypes(tree *ts.Tree, src []byte, tags []ts
 		}
 		(*out)[tag.NameRange.StartByte] = typ
 	}
+}
+
+// rustImplType is the type an `impl` block is for, as seen from a function in
+// it: `-> Self` in `impl ByteClassSet { fn empty() -> Self }` returns a
+// ByteClassSet, and in `impl Default for Config` a Config. "" outside an impl
+// (a trait's own `-> Self` names no type) and for a type that is not a plain
+// name.
+func rustImplType(def *ts.Node, lang *ts.Language, src []byte) string {
+	for n, depth := def.Parent(), 0; n != nil && depth < 8; n, depth = n.Parent(), depth+1 {
+		switch n.Type(lang) {
+		case "impl_item":
+			t := n.ChildByFieldName("type", lang)
+			if t == nil {
+				return ""
+			}
+			return plainReturnType(t.Text(src), typeParameters(n, lang, src))
+		case "trait_item", "source_file":
+			return ""
+		}
+	}
+	return ""
 }

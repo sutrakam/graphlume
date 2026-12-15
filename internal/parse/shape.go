@@ -162,6 +162,10 @@ type shScope struct {
 	owner string
 
 	decls map[string]shBinding
+
+	// generics maps the type parameters a Rust function, impl or trait declares
+	// to the trait that bounds each (shape_rust_bounds.go); nil elsewhere.
+	generics map[string]string
 }
 
 type shWalker struct {
@@ -204,6 +208,12 @@ type shWalker struct {
 	// of an assignment back to the variable it is called on: `x = x.f(a)`.
 	// See reassigned.
 	selfCalls map[uint32]struct{}
+
+	// producerKeys holds, for each producing call producerOf accepted, the text
+	// of its callee. Two declarations of one name whose producers are the same
+	// callee (`let mut set = Set::empty();` written twice in a test) state the
+	// same thing, and are not a disagreement.
+	producerKeys map[uint32]string
 }
 
 type shFlags uint8
@@ -324,6 +334,9 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 				facts.quals[at] = q
 			}
 		}
+	}
+	if w.language == "rust" {
+		w.linkRustChains(tree.RootNode(), tags, facts)
 	}
 	w.adoptOrphans(tags, facts)
 	return facts
@@ -533,7 +546,10 @@ func followedByMember(post []byte) bool {
 	rest := post[i:]
 	switch {
 	case len(rest) >= 2 && rest[0] == ':' && rest[1] == ':':
-		return true
+		// Rust's `f::<T>(x)` names its type arguments after the callee: the name
+		// is the callee, not a qualifier, when the arguments are followed by the
+		// call's own parenthesis.
+		return !turbofishCall(rest[2:])
 	case len(rest) >= 2 && rest[0] == '-' && rest[1] == '>':
 		return true
 	case len(rest) >= 2 && (rest[0] == '?' || rest[0] == '&' || rest[0] == '!') && rest[1] == '.':
@@ -1008,7 +1024,12 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 	switch {
 	case flags&shMaybeClass != 0:
 		if name, at, ok := w.classNameOf(n); ok {
-			scope = w.push(shScope{parent: scope, kind: shClass, name: name, nameStart: at, hasName: true})
+			for _, outer := range w.rubyPathPrefix(n) {
+				// `class Rake::NameSpace` is the NameSpace of Rake, as if written
+				// inside `module Rake`: its members are Rake.NameSpace.x.
+				scope = w.push(shScope{parent: scope, kind: shClass, name: outer, hasName: true})
+			}
+			scope = w.push(shScope{parent: scope, kind: shClass, name: name, nameStart: at, hasName: true, generics: w.rustGenericsOf(n)})
 		}
 	case flags&shMaybeFunc != 0:
 		if w.field(n, "body") != nil {
@@ -1021,6 +1042,7 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 			if recv := w.field(n, "receiver"); recv != nil {
 				s.owner = w.receiverType(recv)
 			}
+			s.generics = w.rustGenericsOf(n)
 			scope = w.push(s)
 		}
 	case flags&shMaybeDecl != 0:
@@ -1127,6 +1149,13 @@ func (w *shWalker) classNameOf(n *ts.Node) (string, uint32, bool) {
 	}
 	if nameNode == nil {
 		return "", 0, false
+	}
+	if w.language == "ruby" && nameNode.Type(w.lang) == "scope_resolution" {
+		// `class Rake::NameSpace`: the class is NameSpace, and the name the
+		// definition's tag points at is the last constant, not the path.
+		if last := w.field(nameNode, "name"); last != nil {
+			nameNode = last
+		}
 	}
 	var name string
 	if raw := w.text(nameNode); w.language == "kotlin" && strings.HasPrefix(raw, "`") {
@@ -1257,6 +1286,9 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 	if typeNode != nil {
 		typ = normalizeType(w.text(typeNode))
 		args = w.statedTypeArgs(w.text(typeNode), typ)
+		if bound := w.rustBoundOf(n, typ); bound != "" {
+			typ, args = bound, ""
+		}
 	}
 	value := w.valueOf(n)
 	if typ == "" && value != nil {
@@ -1689,6 +1721,12 @@ func (w *shWalker) bindFrom(scope int, name, typ string, from uint32) {
 	if s.decls == nil {
 		s.decls = make(map[string]shBinding, 8)
 	}
+	if prev, seen := s.decls[name]; seen && prev.typ == typ && prev.from != from && prev.from != 0 && from != 0 &&
+		w.producerKeys[from] != "" && w.producerKeys[from] == w.producerKeys[prev.from] {
+		// The same callee, called again: the variable is shadowed by a value the
+		// same function makes. The first producer stands for both.
+		return
+	}
 	if prev, seen := s.decls[name]; seen && (prev.typ != typ || prev.from != from) {
 		s.decls[name] = shBinding{typ: prev.typ}
 		if prev.typ != typ {
@@ -1797,6 +1835,12 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 			}
 			return sh
 		}
+	case model.ReceiverScope:
+		// `V::splat(x)` where V is a type parameter bounded by a trait: a call
+		// of the trait's function, as `Vector::splat(x)` is.
+		if bound := w.genericBound(scope, shape.receiver); bound != "" {
+			return callShape{kind: model.ReceiverType, receiver: bound}
+		}
 	case model.ReceiverPath:
 		segments := strings.Split(shape.receiver, ".")
 		if strings.Contains(shape.receiver, "::") || len(segments) < 2 {
@@ -1819,6 +1863,10 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 				return shape
 			}
 			typ = w.fields[lastTypeSegment(typ)][strings.TrimLeft(field, "$@")].typ
+		}
+		if bound := w.genericBound(scope, typ); bound != "" {
+			// `self.aut.f()` where the field's type is a parameter the impl bounds.
+			typ = bound
 		}
 		if typ != "" {
 			return callShape{kind: model.ReceiverType, receiver: typ}
@@ -1985,7 +2033,7 @@ func normalizeType(text string) string {
 	}
 	if i := strings.IndexByte(t, '<'); i > 0 && strings.HasSuffix(t, ">") {
 		outer, inner := t[:i], t[i+1:len(t)-1]
-		if transparentWrappers[outer] && !strings.ContainsAny(inner, ",") {
+		if (transparentWrappers[outer] || transparentWrappers[pathWrapperName(outer)]) && !strings.ContainsAny(inner, ",") {
 			return normalizeType(inner)
 		}
 		t = outer
@@ -2204,4 +2252,72 @@ func dartIsLocal(n *ts.Node, lang *ts.Language) bool {
 		}
 	}
 	return false
+}
+
+// rubyPathPrefix returns the namespaces a Ruby `class A::B::C` or
+// `module A::B` names in front of the type it declares ([A B]), and nil for a
+// plain name or another language.
+func (w *shWalker) rubyPathPrefix(n *ts.Node) []string {
+	if w.language != "ruby" {
+		return nil
+	}
+	name := w.field(n, "name")
+	if name == nil || name.Type(w.lang) != "scope_resolution" {
+		return nil
+	}
+	parts := strings.Split(strings.TrimPrefix(w.text(name), "::"), "::")
+	if len(parts) < 2 {
+		return nil
+	}
+	out := make([]string, 0, len(parts)-1)
+	for _, p := range parts[:len(parts)-1] {
+		if p = strings.TrimSpace(p); p == "" || !isIdentifier(p) {
+			return nil
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// turbofishCall reports whether text, which follows a `::`, is a type argument
+// list and then the opening parenthesis of a call: `<Foo<u8>>(x)`.
+func turbofishCall(text []byte) bool {
+	if len(text) == 0 || text[0] != '<' {
+		return false
+	}
+	depth := 0
+	for i, c := range text {
+		switch c {
+		case '<':
+			depth++
+		case '>':
+			depth--
+			if depth == 0 {
+				rest := text[i+1:]
+				j := 0
+				for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t' || rest[j] == '\r' || rest[j] == '\n') {
+					j++
+				}
+				return j < len(rest) && rest[j] == '('
+			}
+		case ';', '{', '}':
+			return false
+		}
+	}
+	return false
+}
+
+// pathWrapperName returns the wrapper a written path names when it is a path to
+// one of Rust's smart pointers (`std::sync::Arc`, `alloc::boxed::Box`), "" for
+// anything else. A bare `Arc` is looked up as it is.
+func pathWrapperName(outer string) string {
+	i := strings.LastIndex(outer, "::")
+	if i < 0 {
+		return ""
+	}
+	switch last := outer[i+2:]; last {
+	case "Box", "Rc", "Arc":
+		return last
+	}
+	return ""
 }

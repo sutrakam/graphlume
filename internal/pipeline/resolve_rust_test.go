@@ -52,6 +52,9 @@ func TestRustResolution(t *testing.T) {
 		{"src/cart.rs:Cart.save", "src/order.rs:Order.save", high},
 		{"src/cart.rs:Cart.save", "src/order.rs:Order.validate", high},
 		{"src/cart.rs:Money.describe", "src/money.rs:Money.short", high},
+		// `self.total().short()`: total declares that it returns a Money, and the
+		// call is made on that result.
+		{"src/order.rs:Order.save", "src/money.rs:Money.short", high},
 		{"src/money.rs:Money", "src/cart.rs:Describe", high},
 		{"src/money.rs:Money.add", "src/money.rs:Money.new", high},
 		{"src/money.rs:Money.from_float", "src/money.rs:Money.new", high},
