@@ -75,10 +75,21 @@ func (r *Resolver) callReturned(c call, stats *Stats) (decision, bool) {
 	if !ok || d.verdict != verdictBound {
 		return decision{}, false
 	}
-	d.best.confidence = weaker(d.best.confidence, producer.confidence)
+	// What the receiver holds is as sure as the producer's binding, or, where
+	// that binding took one of several overloads which all return this type,
+	// as sure as the type those overloads are declared on.
+	held := producer.confidence
+	if tc, ok := c.producedOwner[[2]int{c.ref.ValueLine, c.ref.ValueCol}]; ok && isOverloadedReason(producer.reason) {
+		held = tc
+	}
+	d.typeConf = weaker(d.ownerConfidence(), held)
+	d.best.confidence = weaker(d.best.confidence, held)
 	if d.best.confidence == model.ConfidenceExact {
 		// Unreachable while both halves are heuristic; stated so that it stays so.
 		d.best.confidence = model.ConfidenceHigh
+	}
+	if d.typeConf == model.ConfidenceExact {
+		d.typeConf = model.ConfidenceHigh
 	}
 	d.best.reason += ", from " + producer.entry.Name
 	stats.ReturnTyped++

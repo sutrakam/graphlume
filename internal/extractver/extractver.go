@@ -123,6 +123,8 @@ const Shared = "12"
 // whose stated type is a type parameter is a value of its bound; a chained call
 // made on a construction is recorded at its own name (parse/returns.go,
 // parse/lang_kotlin.go, parse/shape.go).
+// kotlin 3: `val b = Type.make(x)`, a call whose last name is not capitalised,
+// does not state that b is a `Type.make` (parse/shape.go).
 // c 1: a call in the body of a function-like macro is a reference made by the
 // macro, and a use of a macro defined in the same file stands for the calls its
 // body makes (parse/lang_c_macrobody.go).
@@ -149,7 +151,7 @@ const Shared = "12"
 // C one is (parse/private.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 5, "c_sharp": 5, "tsx": 4,
 	"javascript": 3, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 2, "c": 1}
+	"kotlin": 3, "c": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

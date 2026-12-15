@@ -1663,7 +1663,9 @@ func (w *shWalker) constructedType(value *ts.Node) string {
 		// in a capitalised name (`Money(...)`, `Outer.Inner(...)`) states the type.
 		// Otherwise it would type `sum` in `var sum = Money.zero()` as a type that does not
 		// exist, so `sum.adding(x)` would name a type nothing declares and be dropped.
-		if (w.language == "swift" || w.language == "dart") && !isCapitalised(name[strings.LastIndexByte(name, '.')+1:]) {
+		// Kotlin's `FunSpec.builder("x")` is a companion's function in the same way,
+		// and `val b = FunSpec.builder("x")` is what it returns, not a `FunSpec.builder`.
+		if (w.language == "swift" || w.language == "dart" || w.language == "kotlin") && !isCapitalised(name[strings.LastIndexByte(name, '.')+1:]) {
 			return ""
 		}
 		return normalizeType(name)

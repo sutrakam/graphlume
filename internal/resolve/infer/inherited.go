@@ -153,6 +153,13 @@ type deferredRef struct {
 	// reference keeps the ambiguous outcome it was parked with.
 	orUnresolved bool
 
+	// settledFallback, where set, replaces fallback when the hierarchy has
+	// nothing to say. fallback is still what a call on this one's result reads
+	// in pass one. Kotlin: a bare call bound by name to an extension on a type
+	// `this` is not shown to be (kotlinext.go) is high if an ancestor is that
+	// type, and medium if none is.
+	settledFallback *candidate
+
 	// named and overriders are set for a binding made by a receiver's name
 	// (override.go): named is the type the name pointed at, and overriders the
 	// other types that declare the same member. The drain asks whether any of
@@ -802,6 +809,8 @@ func settleStatic(d deferredRef, inherited candidate, found, split bool) (candid
 	switch {
 	case found:
 		return inherited, true, false
+	case d.hasFallback && d.settledFallback != nil:
+		return *d.settledFallback, true, false
 	case d.hasFallback:
 		return d.fallback, true, false
 	default:
