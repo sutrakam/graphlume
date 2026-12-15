@@ -576,6 +576,11 @@ type SymbolIndexEntry struct {
 	// ThisType is the plain name of the type a C# extension method extends
 	// (Action for `this Action action`), or "". See CSharpStatic.
 	ThisType string
+
+	// ThisClosed is true for a C# extension method declared on a generic type
+	// for particular type arguments (`this List<Foo> items`). See
+	// CSharpThisClosed.
+	ThisClosed bool
 }
 
 // setFlags reads the symbols.flags bit set into the entry.

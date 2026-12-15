@@ -53,3 +53,26 @@ func TestCSharpStatic(t *testing.T) {
 		}
 	}
 }
+
+func TestCSharpThisClosed(t *testing.T) {
+	for _, tc := range []struct {
+		sig, name string
+		closed    bool
+	}{
+		{"public static void Add<TValue>(this List<ValueTransformerConfiguration> valueTransformers, Expression<Func<TValue, TValue>> transformer) =>", "Add", true},
+		{"public static void Fill<T>(this Dictionary<string, T> d)", "Fill", true},
+		{"public static IEnumerable<T> Each<T>(this IEnumerable<T> items)", "Each", false},
+		{"public static void Put<TKey, TValue>(this IDictionary<TKey, TValue> d)", "Put", false},
+		{"public static void Nest<T>(this IEnumerable<IList<T>> items)", "Nest", false},
+		{"public static MemberInfo GetMember<T, TProperty>(this Expression<Func<T, TProperty>> expression) {", "GetMember", false},
+		{"public static void Names(this IEnumerable<KeyValuePair<string, int>> items)", "Names", true},
+		{"public static void ShouldThrowException<T>(this Action action, Action<T> a)", "ShouldThrowException", false},
+		{"public static int? Len(this string? s)", "Len", false},
+		{"public static Type GetElementType(Type type)", "GetElementType", false},
+		{"", "Run", false},
+	} {
+		if got := CSharpThisClosed(tc.sig, tc.name); got != tc.closed {
+			t.Errorf("CSharpThisClosed(%q) = %v, want %v", tc.sig, got, tc.closed)
+		}
+	}
+}

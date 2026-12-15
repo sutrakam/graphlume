@@ -267,3 +267,35 @@ func TestCSharpObjectMemberOverloadOfALibraryType(t *testing.T) {
 		t.Errorf("name.Equals(x, comparison) bound as %+v, want unbound", b)
 	}
 }
+
+// TestCSharpExtensionOnClosedGenericLibraryType: `types.Add(type)` on a
+// `List<Type>` is the library's own List.Add; the repository's extension
+// `Add(this List<ValueTransformerConfiguration> ...)` is declared for one
+// particular type argument, which the binding by the plain name List does not
+// check, and the library type's own member of the name wins where the type
+// arguments match nothing. Not claimed at high.
+func TestCSharpExtensionOnClosedGenericLibraryType(t *testing.T) {
+	ext := def(2, "method", "t/MemberMap.cs", "MemberMapExtensions.Add", 11)
+	ext.Static, ext.Extension, ext.ThisType, ext.ThisClosed = true, true, "List", true
+	open := def(3, "method", "t/Seq.cs", "SeqExtensions.Each", 12)
+	open.Static, open.Extension, open.ThisType = true, true, "IEnumerable"
+	r := New(index(
+		def(1, "class", "t/MemberMap.cs", "MemberMapExtensions", 11), ext,
+		def(4, "class", "t/Seq.cs", "SeqExtensions", 12), open,
+	), Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/C.cs", Language: "c_sharp",
+		Symbols: within(99, "t/C.cs", "Config.GetTypeInheritance"),
+		Refs: []registry.Reference{
+			callRef(1, "Add", model.ReceiverType, "List", 5),
+			callRef(2, "Each", model.ReceiverType, "IEnumerable", 6),
+		},
+	})
+	got := edgesByLine(edges)
+	if b, ok := got[5]; ok && b.confidence.AtLeast(model.ConfidenceHigh) {
+		t.Errorf("List.Add() bound as %+v, want below high", b)
+	}
+	if got[6].dst != 3 || got[6].confidence != model.ConfidenceHigh {
+		t.Errorf("IEnumerable.Each() bound as %+v, want the open-generic extension (3) at high", got[6])
+	}
+}

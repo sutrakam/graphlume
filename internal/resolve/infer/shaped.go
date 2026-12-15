@@ -1410,8 +1410,19 @@ func (c call) csharpExtensionOn(typeName string) (decision, bool) {
 	if o.overloaded() {
 		return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleExtensionOnType, typeName, o)}), true
 	}
+	if o.first.ThisClosed {
+		// `Add(this List<ValueTransformerConfiguration> v, ...)` extends one
+		// List, and `types.Add(t)` on a List<Type> is List's own Add: the
+		// plain name the receiver's type was matched by says nothing of the
+		// type arguments.
+		return bound(candidate{o.first, model.ConfidenceMedium, reason + ruleClosedGenericThis}), true
+	}
 	return bound(candidate{o.first, model.ConfidenceHigh, reason}), true
 }
+
+// ruleClosedGenericThis is appended to a binding to a C# extension declared
+// on a generic type for particular type arguments.
+const ruleClosedGenericThis = ", declared for particular type arguments the call's are not checked against"
 
 // topQual is the outermost segment of a qualified name.
 func topQual(qual string) string {

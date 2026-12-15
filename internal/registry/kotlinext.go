@@ -290,3 +290,70 @@ func generic(head, typ string) bool {
 	}
 	return false
 }
+
+// CSharpThisClosed reports whether a C# extension method extends a generic
+// type for particular type arguments: some type argument of its `this`
+// parameter names none of the method's own type parameters
+// (`Add<TValue>(this List<ValueTransformerConfiguration> v, ...)`,
+// `Fill<T>(this Dictionary<string, T> d)`). Such an extension is no member of
+// every List, and a call on a List of another element type reaches the
+// library type's own member; the plain name ThisType keeps (List) cannot tell
+// the two apart. False for anything else: `this IEnumerable<T>`, and
+// `this Expression<Func<T, TProperty>>`, which every expression of a
+// delegate type is.
+func CSharpThisClosed(sig, name string) bool {
+	if _, ext, _ := CSharpStatic(sig, name); !ext {
+		return false
+	}
+	i := -1
+	for from := 0; ; {
+		j := strings.Index(sig[from:], name)
+		if j < 0 {
+			return false
+		}
+		j += from
+		end := j + len(name)
+		if (j == 0 || sig[j-1] == ' ') && end < len(sig) && (sig[end] == '(' || sig[end] == '<') {
+			i = j
+			break
+		}
+		from = end
+	}
+	open := strings.IndexByte(sig[i:], '(')
+	head := sig[i : i+open]
+	params := map[string]bool{}
+	if lt := strings.IndexByte(head, '<'); lt >= 0 {
+		for _, p := range strings.Split(strings.Trim(head[lt:], "<>"), ",") {
+			params[strings.TrimSpace(p)] = true
+		}
+	}
+	rest, _ := strings.CutPrefix(strings.TrimSpace(sig[i+open+1:]), "this ")
+	rest = strings.TrimSpace(rest)
+	lt := strings.IndexByte(rest, '<')
+	if lt < 0 || strings.IndexAny(rest[:lt], " ,)") >= 0 {
+		return false
+	}
+	end := matchAngle(rest[lt:])
+	if end < 0 {
+		return false
+	}
+	for _, a := range splitTopLevel(rest[lt+1 : lt+end]) {
+		if !mentionsAny(a, params) {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionsAny reports whether a type's text names any of the given type
+// parameters, at any depth (`Func<T, TProperty>` names T).
+func mentionsAny(typ string, params map[string]bool) bool {
+	for _, w := range strings.FieldsFunc(typ, func(r rune) bool {
+		return !(r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	}) {
+		if params[w] {
+			return true
+		}
+	}
+	return false
+}

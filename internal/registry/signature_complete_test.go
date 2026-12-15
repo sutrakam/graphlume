@@ -22,9 +22,10 @@ var signatureExempt = map[string]string{
 	// The receiver type parameter and the declared return type, both in the signature.
 	"ReturnsReceiver": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries",
 	// C# `static` and an extension method's `this`, both in the signature.
-	"Static":    "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the static modifier)",
-	"Extension": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter)",
-	"ThisType":  "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter's type)",
+	"Static":     "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the static modifier)",
+	"Extension":  "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter)",
+	"ThisType":   "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter's type)",
+	"ThisClosed": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter's type arguments)",
 }
 
 // TestSymbolSignatureCoversEveryJudgedField fails when SymbolIndexEntry gains a
