@@ -92,6 +92,9 @@ func (p *genericParser) definitionFlags(tree *ts.Tree, src, orig []byte, tags []
 	if p.entry.Name == "c" || p.entry.Name == "cpp" {
 		out = conditionalDefinitions(orig, tags)
 	}
+	if p.entry.Name == "go" {
+		out = goCallableFields(tree, p.lang, src, tags)
+	}
 	nodes := privateDefNodes[p.entry.Name]
 	if nodes == nil || tree == nil {
 		return out

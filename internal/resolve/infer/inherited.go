@@ -416,7 +416,11 @@ func (r *Resolver) drainChunk(
 			// constructor is indexed under its class's name), and without this
 			// it came out as a CALL of the class.
 			kind = model.EdgeInstantiates
-			stats.Instantiations++
+			if d.spec.Calls.CallConverts {
+				kind = model.EdgeReferences
+			} else {
+				stats.Instantiations++
+			}
 		}
 		*edges = append(*edges, model.Edge{
 			SrcID:      d.srcID,

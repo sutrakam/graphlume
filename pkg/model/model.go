@@ -335,6 +335,14 @@ type Symbol struct {
 	// parameter of the same name is bound to. Bit 32 of symbols.flags.
 	Fixture bool `json:"fixture,omitempty"`
 
+	// Callable is true for a Go struct field a call may be made through: one
+	// whose declared type is a function type (`Strategy func() int`) or a
+	// named type of the same package that may be one (`Strategy StrategyFunc`).
+	// `x.Strategy()` may then call the field, so a method named Strategy is
+	// not the only thing of that name a call could reach. Bit 128 of
+	// symbols.flags.
+	Callable bool `json:"callable,omitempty"`
+
 	// Deprecated is true for a definition its author marked deprecated: a Go
 	// `Deprecated:` doc paragraph, `@Deprecated`, JSDoc/TSDoc `@deprecated`,
 	// C# `[Obsolete]`, Rust `#[deprecated]`, Python `warnings.deprecated`.
@@ -570,6 +578,9 @@ const (
 	// SymbolFlagDeprecated: the definition carries its language's deprecation
 	// marker (see Symbol.Deprecated).
 	SymbolFlagDeprecated = 64
+	// SymbolFlagCallable: a Go field a call may be made through (see
+	// Symbol.Callable).
+	SymbolFlagCallable = 128
 )
 
 // RefKindFixture is the reference kind of a pytest fixture use: a parameter
@@ -601,6 +612,9 @@ func (s Symbol) Flags() int {
 	}
 	if s.Deprecated {
 		f |= SymbolFlagDeprecated
+	}
+	if s.Callable {
+		f |= SymbolFlagCallable
 	}
 	return f
 }

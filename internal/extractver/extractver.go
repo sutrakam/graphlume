@@ -76,6 +76,11 @@ const Shared = "12"
 // go 3, java 1, python 1, typescript 1: a file the pure-Go runtime fails on is
 // read by the C runtime in a cgo_parser build, lone-CR-normalised.
 //
+// go 4: `res, err := f()` links res to f, each name of `a, b := x, y` is
+// typed by its own value, a type assertion `v.(*T)` states T, and a struct
+// field of a func type (or of a plain named type) is flagged callable
+// (parse/shape.go, parse/lang_go_fields.go).
+//
 // java 2, c_sharp 1, typescript 2, tsx 1: references keep the generic
 // arguments of supertype clauses and stated receiver types, with the file's
 // own type parameters recorded as "?" (parse/typeargs.go).
@@ -111,7 +116,7 @@ const Shared = "12"
 // scala 2, apex 2, d 1: Scala vals and vars with a value in a class, object or
 // trait body are fields; Apex fields, constants and properties are fields; a D
 // template (and a mixin template's) is a package that owns its members.
-var perLanguage = map[string]int{"go": 3, "java": 3, "python": 3, "typescript": 4, "c_sharp": 2, "tsx": 3,
+var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 4, "c_sharp": 2, "tsx": 3,
 	"javascript": 2, "rust": 3, "cpp": 2, "cuda": 1, "hlsl": 1, "php": 1, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
 	"kotlin": 1, "c": 1}
 

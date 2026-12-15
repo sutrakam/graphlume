@@ -2221,6 +2221,12 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 
 	if o, ok := oneDeclaration(c.spec, c.ref, members); ok {
 		first := o.first
+		if c.callableFieldNamed() {
+			// A field of this name may hold a function (a Go field of a func
+			// type, model.Symbol.Callable), and the call may be made through it:
+			// the method is not the only thing of the name a call reaches.
+			return ambiguousCall
+		}
 		if r.specs.IsGenericName(c.ref.Name) || c.spec.isCoreMember(c.ref.Name) {
 			// One `get` in a repository says nothing about what a `get(...)`
 			// meant; the others are in libraries that were never indexed. The
@@ -2251,6 +2257,22 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 		stats.CapDropped++
 	}
 	return ambiguousCall
+}
+
+// callableFieldNamed reports whether the repository declares, in the calling
+// file's language, a field of the call's name that a call may be made through
+// (model.Symbol.Callable). The candidates a call is bound among hold no field,
+// so the field is looked up by name.
+func (c call) callableFieldNamed() bool {
+	if c.typesNamed == nil {
+		return false
+	}
+	for _, s := range c.typesNamed(c.ref.Name) {
+		if s.Callable && s.Kind == string(model.KindField) && s.Language == c.spec.Name {
+			return true
+		}
+	}
+	return false
 }
 
 // extensionFunction binds `x.f()` to a function that is not a member of any
