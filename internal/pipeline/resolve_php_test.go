@@ -42,6 +42,8 @@ func TestPHPResolution(t *testing.T) {
 		{"src/Cart.php:Cart.label", "src/Base.php:Base.describe", high},
 		{"src/Cart.php:Cart.label", "src/Util.php:Util.title", high},
 		{"src/Cart.php:Cart.peek", "src/Order.php:Order", high},
+		// `(new Order())->total()`: a call on the Order just built.
+		{"src/Cart.php:Cart.peek", "src/Order.php:Order.total", high},
 		{"src/Cart.php:Cart.save", "src/Order.php:Order.save", high},
 		{"src/Cart.php:Cart.save", "src/Util.php:Auditable.auditLog", high},
 		{"src/Cart.php:Cart.save", "src/Util.php:Util.pad", high},
@@ -84,6 +86,8 @@ func TestPHPResolution(t *testing.T) {
 		{"src/Store.php:Store.save", "src/Logger.php:Logger.debug", high},
 		{"src/Util.php:Auditable.auditLog", "src/Logger.php:Logger.write", high},
 		{"src/Util.php:Util.title", "src/Util.php:Util.slug", high},
+		// `new static()` builds the class it is written in, or a subclass.
+		{"src/Util.php:Util.make", "src/Util.php:Util", high},
 	}
 	forbid := []want{
 		{Src: "src/Store.php:Store.save", Dst: "Logger.save"},
@@ -99,7 +103,6 @@ func TestPHPResolution(t *testing.T) {
 		{"src/Cart.php:Cart", "src/Util.php:Auditable", model.ConfidenceMedium},
 		{"src/Cart.php:Cart", "src/Util.php:Describable", model.ConfidenceMedium},
 		{"src/Ticket.php:Ticket", "src/Util.php:Describable", model.ConfidenceMedium},
-		{"src/Cart.php:Cart.peek", "src/Order.php:Order.total", model.ConfidenceLow},
 		{"src/Convert.php:Converter.run", "src/Money.php:Money.short", model.ConfidenceMedium},
 		{"src/Convert.php:Converter.run", "src/Order.php:Order.save", model.ConfidenceLow},
 		{"src/Order.php:Order", "src/Base.php:Base", model.ConfidenceMedium},
