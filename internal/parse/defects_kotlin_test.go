@@ -93,3 +93,30 @@ func TestKotlinSecondaryConstructor(t *testing.T) {
 		"method constructor",
 	})
 }
+
+// A call on a value built where it is used is a call on that class:
+// `Cmd().parse(x)` is made on Cmd. A call of a lower-case function, or of one
+// whose result is used further, is a call on an expression.
+func TestKotlinCallOnAConstructedValueIsMadeOnThatClass(t *testing.T) {
+	src := `fun run() {
+    Cmd().parse("a")
+    app.Cmd<String>(1).go()
+    make().skip()
+    Cmd().first().other()
+}
+`
+	res := parse(t, "a.kt", src)
+	got := map[string]string{}
+	for _, r := range res.References {
+		if r.Kind == "reference.call" {
+			got[r.Name] = r.Receiver + "/" + string(r.ReceiverKind)
+		}
+	}
+	for name, want := range map[string]string{
+		"parse": "Cmd/type", "go": "app.Cmd/type", "skip": "?/expr", "other": "?/expr",
+	} {
+		if got[name] != want {
+			t.Errorf("%s: receiver %q, want %q (all: %v)", name, got[name], want, got)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package infer
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -349,6 +350,9 @@ func (r *Resolver) drainChunk(
 			best, ok = settleOverride(d, known), true
 		} else {
 			best, ok, ambiguous = inheritedBinding(d, cands, known, r.ancestorKind(ctx))
+			if !ok && !ambiguous && d.static && d.spec.Calls.ExtensionCalls {
+				best, ok = extensionBinding(d, cands, known)
+			}
 			fromAncestry = ok
 		}
 		if d.static {
@@ -880,4 +884,79 @@ func (r *Resolver) ancestorKind(ctx context.Context) func(string) (iface, trait 
 		r.interfaces[name], r.traits[name] = iface, trait
 		return iface && !trait, trait
 	}
+}
+
+// extensionBinding finds, for a call on a value of a known class, the
+// extension function of that name written beside the nearest class of its
+// ancestry that has one. Kotlin writes `fun TestCommand.parse(...)` in the file
+// that declares TestCommand, and a call on a subclass reaches the extension of
+// the most specific receiver type, which is the nearest ancestor.
+//
+// The index does not record what an extension extends, so the file named after
+// a class stands for it: the receiver itself first, then each level up. A level
+// with the name in two files says nothing, and the walk stops there; a name
+// written several times in one file (one per receiver type) is that file's.
+// It never claims more than medium: that the extension is the one written
+// beside the type is a convention of the language's code, not a statement it
+// makes.
+func extensionBinding(d deferredRef, cands []registry.SymbolIndexEntry, known map[string][]string) (candidate, bool) {
+	var free []registry.SymbolIndexEntry
+	for _, c := range cands {
+		if !isCallableKind(c.Kind) {
+			continue
+		}
+		if _, local := localScope(c); local {
+			continue
+		}
+		if _, member := memberOwner(c); member {
+			continue
+		}
+		free = append(free, c)
+	}
+	if len(free) == 0 {
+		return candidate{}, false
+	}
+	seen := map[string]struct{}{d.receiver: {}}
+	level := []string{d.receiver}
+	for depth := 0; depth <= MaxAncestryDepth && len(level) > 0; depth++ {
+		var owner registry.SymbolIndexEntry
+		var found bool
+		for _, c := range free {
+			stem := strings.TrimSuffix(path.Base(c.FilePath), path.Ext(c.FilePath))
+			for _, name := range level {
+				if stem != name {
+					continue
+				}
+				if found && owner.FileID != c.FileID {
+					return candidate{}, false
+				}
+				if !found {
+					owner, found = c, true
+				}
+			}
+		}
+		if found {
+			return candidate{
+				entry:      owner,
+				confidence: model.ConfidenceMedium,
+				reason: fmt.Sprintf("%s, written beside %s, %d level(s) up the inheritance chain of %s",
+					ruleExtension, strings.TrimSuffix(path.Base(owner.FilePath), path.Ext(owner.FilePath)), depth, d.receiver),
+			}, true
+		}
+		var next []string
+		for _, t := range level {
+			for _, p := range known[t] {
+				if p == "" {
+					continue
+				}
+				if _, dup := seen[p]; dup {
+					continue
+				}
+				seen[p] = struct{}{}
+				next = append(next, p)
+			}
+		}
+		level = next
+	}
+	return candidate{}, false
 }

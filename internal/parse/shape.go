@@ -672,6 +672,29 @@ func constructedReceiver(language, text string) string {
 			return ""
 		}
 		return normalizeType(name)
+	case language == "kotlin":
+		// `Cmd().parse(x)`, `app.Cmd<T>(1).run()`: Kotlin writes a construction as
+		// a call of the class, and a call of a capitalised name is one by the
+		// language's own naming convention.
+		name := leadingTypeName(t)
+		if name == "" || len(name) == len(t) {
+			return ""
+		}
+		if last := name[strings.LastIndexAny(name, ".:")+1:]; last == "" || last[0] < 'A' || last[0] > 'Z' {
+			return ""
+		}
+		tail := strings.TrimSpace(t[len(name):])
+		if strings.HasPrefix(tail, "<") {
+			end := balancedEnd(tail, 0)
+			if end < 0 {
+				return ""
+			}
+			tail = strings.TrimSpace(tail[end:])
+		}
+		if !strings.HasPrefix(tail, "(") || balancedEnd(tail, 0) != len(tail) {
+			return ""
+		}
+		return normalizeType(name)
 	case language == "ruby":
 		// `Queue.new`, `Rack::Mutex.new(arg)`.
 		name := leadingTypeName(t)

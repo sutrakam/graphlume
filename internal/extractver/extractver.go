@@ -103,11 +103,14 @@ const Shared = "12"
 // rust 1: calls inside the arguments of an expression macro (`assert_eq!`,
 // `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).
 //
+// kotlin 1: a call on `Cmd()` or `Cmd<T>(x)` is made on the class Cmd.
+//
 // scala 2, apex 2, d 1: Scala vals and vars with a value in a class, object or
 // trait body are fields; Apex fields, constants and properties are fields; a D
 // template (and a mixin template's) is a package that owns its members.
 var perLanguage = map[string]int{"go": 3, "java": 3, "python": 3, "typescript": 4, "c_sharp": 2, "tsx": 3,
-	"javascript": 2, "rust": 2, "cpp": 1, "cuda": 1, "hlsl": 1, "php": 1, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 1}
+	"javascript": 2, "rust": 3, "cpp": 2, "cuda": 1, "hlsl": 1, "php": 1, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
+	"kotlin": 1, "c": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

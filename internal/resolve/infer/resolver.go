@@ -2544,6 +2544,9 @@ func unreachablePrivate(c registry.SymbolIndexEntry, from string) bool {
 // keeps using enclosing, because a file is neither.
 func callerOf(fr registry.FileRefs, line int) (int64, bool) {
 	if id, ok := enclosing(fr.Symbols, line); ok {
+		if outer, local := localClassFunction(fr, id); local {
+			return outer, true
+		}
 		return id, true
 	}
 	if fr.FileCaller != 0 {
@@ -2635,4 +2638,45 @@ func (r *Resolver) foldCandidates(ctx context.Context, spec LanguageSpec, fr reg
 		symbols[ref.Name] = merged
 	}
 	return nil
+}
+
+// localClassFunction answers, for a Kotlin class declared inside a function,
+// the function. Code written directly in such a class's body (a property
+// initialiser, a delegate, an `init` block) runs when the function builds the
+// class, and the function is the caller every reader and every other call
+// graph names: `fun check() { class G : Cmd() { val x by option() } }` calls
+// option from check. A method of the local class is its own caller and never
+// comes here, because the innermost symbol of its line is the method.
+//
+// Only Kotlin, where a test or a builder declares such a class to hold the
+// one thing it checks. The class is not also given the edge: the function is
+// the only caller recorded for that line.
+func localClassFunction(fr registry.FileRefs, id int64) (int64, bool) {
+	if !strings.HasSuffix(fr.Path, ".kt") && !strings.HasSuffix(fr.Path, ".kts") {
+		return 0, false
+	}
+	var cls registry.EnclosingSymbol
+	for _, s := range fr.Symbols {
+		if s.ID == id {
+			cls = s
+			break
+		}
+	}
+	if cls.ID == 0 || cls.Kind != string(model.KindClass) || cls.EndLine == 0 {
+		return 0, false
+	}
+	var outer int64
+	for _, s := range fr.Symbols {
+		if s.StartLine > cls.StartLine {
+			break
+		}
+		if s.ID == cls.ID || !isCallableKind(s.Kind) || s.EndLine < cls.EndLine {
+			continue
+		}
+		if s.StartLine == cls.StartLine && s.EndLine == cls.EndLine && s.StartCol >= cls.StartCol {
+			continue
+		}
+		outer = s.ID
+	}
+	return outer, outer != 0
 }
