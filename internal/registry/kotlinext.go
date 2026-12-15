@@ -214,9 +214,13 @@ func splitTopLevel(s string) []string {
 // first parameter marked `this`. A static method that is not an extension is
 // called through its type's name, never on a value; an extension method is
 // called on a value, never by its simple name outside the class declaring it.
-func CSharpStatic(sig, name string) (static, extension bool) {
+//
+// thisType is the plain name of the type an extension method extends, without
+// namespace or type arguments: Action for `this Action action`, IEnumerable for
+// `this IEnumerable<T> items`; "" for a type parameter it cannot name.
+func CSharpStatic(sig, name string) (static, extension bool, thisType string) {
 	if sig == "" || name == "" {
-		return false, false
+		return false, false, ""
 	}
 	// The modifiers are the words before the name, which is followed by its
 	// type parameters or its parameter list.
@@ -235,7 +239,7 @@ func CSharpStatic(sig, name string) (static, extension bool) {
 		from = end
 	}
 	if i < 0 {
-		return false, false
+		return false, false, ""
 	}
 	for _, w := range strings.Fields(sig[:i]) {
 		if w == "static" {
@@ -243,12 +247,46 @@ func CSharpStatic(sig, name string) (static, extension bool) {
 		}
 	}
 	if !static {
-		return false, false
+		return false, false, ""
 	}
 	open := strings.IndexByte(sig[i:], '(')
 	if open < 0 {
-		return true, false
+		return true, false, ""
 	}
 	params := strings.TrimSpace(sig[i+open+1:])
-	return true, strings.HasPrefix(params, "this ")
+	rest, ok := strings.CutPrefix(params, "this ")
+	if !ok {
+		return true, false, ""
+	}
+	// The parameter's type runs to the first character a plain type name
+	// does not hold: `<` of its type arguments, `?`, `[`, or the space before
+	// the parameter's name.
+	rest = strings.TrimSpace(rest)
+	end := strings.IndexAny(rest, "<?[ ,)")
+	if end < 0 {
+		end = len(rest)
+	}
+	typ := rest[:end]
+	if j := strings.LastIndexByte(typ, '.'); j >= 0 {
+		typ = typ[j+1:]
+	}
+	if typ == "" || generic(sig[i:i+open], typ) {
+		return true, true, ""
+	}
+	return true, true, typ
+}
+
+// generic reports whether a method's head (`Get<T>`) declares a type parameter
+// of this name.
+func generic(head, typ string) bool {
+	lt := strings.IndexByte(head, '<')
+	if lt < 0 {
+		return false
+	}
+	for _, p := range strings.Split(strings.Trim(head[lt:], "<>"), ",") {
+		if strings.TrimSpace(p) == typ {
+			return true
+		}
+	}
+	return false
 }

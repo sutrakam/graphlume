@@ -24,6 +24,7 @@ var signatureExempt = map[string]string{
 	// C# `static` and an extension method's `this`, both in the signature.
 	"Static":    "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the static modifier)",
 	"Extension": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter)",
+	"ThisType":  "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter's type)",
 }
 
 // TestSymbolSignatureCoversEveryJudgedField fails when SymbolIndexEntry gains a

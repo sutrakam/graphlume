@@ -286,7 +286,8 @@ func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolI
 		}
 		if sig != "" {
 			if e.Language == "c_sharp" {
-				e.Static, e.Extension = CSharpStatic(sig, e.Name)
+				e.Static, e.Extension, e.ThisType = CSharpStatic(sig, e.Name)
+				e.ThisType = c.internKind(e.ThisType)
 			} else {
 				e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
 				e.Extends = c.internKind(e.Extends)

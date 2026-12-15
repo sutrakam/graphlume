@@ -173,3 +173,53 @@ func TestCSharpUnknownReceiverReachesNoStaticOrForeignPrivateMember(t *testing.T
 		t.Errorf("result.ShouldBe() bound as %+v, want the extension method (7)", got[8])
 	}
 }
+
+// TestCSharpExtensionOnALibraryType: `new Action(...).ShouldThrowException<E>()`
+// is a call on an Action, a type the repository does not declare; the
+// repository's extension method on Action is what it reaches. An extension on
+// another type, and a same-named instance method of a repository class, are not.
+func TestCSharpExtensionOnALibraryType(t *testing.T) {
+	ext := def(2, "method", "t/Assert.cs", "AssertionExtensions.ShouldThrowException", 11)
+	ext.Static, ext.Extension, ext.ThisType = true, true, "Action"
+	other := def(3, "method", "t/Assert.cs", "AssertionExtensions.ShouldBeEmpty", 11)
+	other.Static, other.Extension, other.ThisType = true, true, "IEnumerable"
+	idx := index(
+		def(1, "class", "t/Assert.cs", "AssertionExtensions", 11),
+		ext, other,
+		def(4, "class", "t/Box.cs", "Box", 12),
+		def(5, "method", "t/Box.cs", "Box.ShouldBeEmpty", 12),
+	)
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/T.cs", Language: "c_sharp",
+		Symbols: within(99, "t/T.cs", "Tests.Run"),
+		Refs: []registry.Reference{
+			callRef(1, "ShouldThrowException", model.ReceiverType, "Action", 5),
+			callRef(2, "ShouldBeEmpty", model.ReceiverType, "Action", 6),
+		},
+	})
+	got := edgesByLine(edges)
+	if got[5].dst != 2 || got[5].confidence != model.ConfidenceHigh {
+		t.Errorf("Action.ShouldThrowException() bound as %+v, want the extension (2) at high", got[5])
+	}
+	if b, ok := got[6]; ok {
+		t.Errorf("Action.ShouldBeEmpty() bound as %+v, want unbound", b)
+	}
+}
+
+// TestCSharpConditionalExtensionIsAPolyfill: an extension declared under `#if`
+// on a library type fills in a method some target frameworks lack; the call
+// is the library's on every other target, so it is not bound.
+func TestCSharpConditionalExtensionIsAPolyfill(t *testing.T) {
+	ext := def(2, "method", "t/Intro.cs", "IntrospectionExtensions.GetTypeInfo", 11)
+	ext.Static, ext.Extension, ext.ThisType, ext.Conditional = true, true, "Type", true
+	r := New(index(def(1, "class", "t/Intro.cs", "IntrospectionExtensions", 11), ext), Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/B.cs", Language: "c_sharp",
+		Symbols: within(99, "t/B.cs", "Builder.Build"),
+		Refs:    []registry.Reference{callRef(1, "GetTypeInfo", model.ReceiverType, "Type", 5)},
+	})
+	if b, ok := edgesByLine(edges)[5]; ok {
+		t.Errorf("Type.GetTypeInfo() bound as %+v, want unbound", b)
+	}
+}

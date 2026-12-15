@@ -1290,6 +1290,35 @@ func (c call) csharpCanReach(s registry.SymbolIndexEntry) bool {
 	return true
 }
 
+// csharpExtensionOn binds a call on a value of a type the repository does not
+// declare (`new Action(...).ShouldThrowException<E>(...)`, a value of a
+// library type) to the repository's extension method declared on that type by
+// name: the library type has no member the repository could declare, so an
+// extension is the only thing of the repository's such a call can reach. One
+// type's declarations of the name are overloads, as anywhere; extensions of
+// one name on that type in two classes are not chosen between.
+//
+// An extension written under `#if` is left out: that is how a library method
+// some target frameworks lack is filled in (`#if NET40 ... GetTypeInfo(this
+// Type type)`), and on every other target the call is the library's own.
+func (c call) csharpExtensionOn(typeName string) (decision, bool) {
+	var group []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.Extension && s.ThisType == typeName && isCallableKind(s.Kind) && !s.Conditional {
+			group = append(group, s)
+		}
+	}
+	o, ok := oneDeclaration(c.spec, c.ref, group)
+	if !ok {
+		return decision{}, false
+	}
+	reason := ruleExtensionOnType + " (" + typeName + ")"
+	if o.overloaded() {
+		return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleExtensionOnType, typeName, o)}), true
+	}
+	return bound(candidate{o.first, model.ConfidenceHigh, reason}), true
+}
+
 // topQual is the outermost segment of a qualified name.
 func topQual(qual string) string {
 	if i := strings.IndexByte(qual, '.'); i >= 0 {
@@ -1687,6 +1716,11 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 	if !found {
 		if d, ok := c.builtinImplMember(name); ok {
 			return d
+		}
+		if !known && c.spec.Name == "c_sharp" {
+			if d, ok := c.csharpExtensionOn(name); ok {
+				return d
+			}
 		}
 		if r.importedFromOutside(c, name) || c.spec.isBuiltinType(name) {
 			return externalCall
