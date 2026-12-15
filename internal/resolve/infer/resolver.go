@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -272,6 +273,11 @@ type Resolver struct {
 	// See transitive.go.
 	importGraphs map[string]*reexportGraph
 	importStems  map[string]map[string][]string
+
+	// sourceIncludes is each C header's includes of a source file, keyed by the
+	// header's path without extension, read on first use (pastedSources).
+	sourceIncludes map[string][]string
+	sourceLoaded   bool
 
 	// hclModules are the module blocks of each Terraform directory, by name, built
 	// from the rows of its files on first use. See hcl.go.
@@ -554,6 +560,7 @@ func (r *Resolver) ResolveFile(
 	if spec.TransitiveImports {
 		imports.reached = r.reachedFiles(ctx, spec, fr, fileImports)
 	}
+	pasted := r.pastedSources(ctx, fr, imports.reached)
 	imports.layout = r.layout
 	if spec.QualifiedMembers {
 		imports.base = pathSegments(path.Dir(fr.Path))
@@ -787,7 +794,7 @@ func (r *Resolver) ResolveFile(
 			// table's own slice for the name.
 			kept := r.candScratch[:0]
 			for _, c := range cands {
-				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr.Path) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) &&
+				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr.Path, pasted) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) &&
 					!(spec.Name == "kotlin" && kotlinSetUnreachable(fr.Path, c)) {
 					kept = append(kept, c)
 				}
@@ -1885,6 +1892,10 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 	// rather than its set of modules.
 	var byPath map[string]int
 	for _, imp := range imports {
+		if imp.Alias == parse.CSourceInclude && spec.Name == "c" {
+			// A mark on the row, not a local name: the include is a file's.
+			imp.Alias = ""
+		}
 		member, isMember := strings.CutPrefix(imp.Alias, memberAliasPrefix)
 		if spec.Calls.Imports == ImportsNameDirectories && imp.Alias == goDotImport {
 			// Go's `import . "pkg"` is the whole package, not a member.
@@ -2590,8 +2601,10 @@ var fileLocalPrivate = map[string]bool{"c": true, "cpp": true, "clojure": true, 
 // unreachablePrivate reports whether a call in file `from` cannot reach the
 // candidate because it is private to another file. A definition in a header
 // is the exception: `static inline` in a header is each includer's own copy,
-// and the include tiers decide which header a call sees.
-func unreachablePrivate(c registry.SymbolIndexEntry, from string) bool {
+// and the include tiers decide which header a call sees. So is a C source file
+// pasted into the caller's translation unit (pastedSources), `#include
+// "dict.c"`: its static functions come with it.
+func unreachablePrivate(c registry.SymbolIndexEntry, from string, pasted map[string]bool) bool {
 	if !c.Private || c.FilePath == from || !fileLocalPrivate[c.Language] {
 		return false
 	}
@@ -2599,7 +2612,8 @@ func unreachablePrivate(c registry.SymbolIndexEntry, from string) bool {
 	case ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl":
 		return false
 	}
-	return true
+	return !(c.Language == "c" && strings.EqualFold(path.Ext(c.FilePath), ".c") &&
+		pasted[strings.TrimSuffix(c.FilePath, path.Ext(c.FilePath))])
 }
 
 // callerOf is the symbol an edge written at line starts from: the innermost

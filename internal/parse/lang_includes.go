@@ -24,7 +24,7 @@ import (
 // shader preprocessor read it the same way, so it is the form real shader trees
 // use. HLSL's preprocessor reads it natively.
 func init() {
-	registerImportFix("c", includeFileImport)
+	registerImportFix("c", cIncludeImport)
 	registerImportFix("cpp", includeFileImport)
 	registerImportFix("cuda", includeFileImport)
 	registerImportFix("glsl", includeFileImport)
@@ -64,6 +64,27 @@ func includeFileImport(filePath string, imp Import) []Import {
 		}
 	} else if strings.HasPrefix(p, "..") {
 		return nil
+	}
+	return out
+}
+
+// CSourceInclude is the alias of a C include of a source file, `#include
+// "dict.c"`. The include is recorded by its stem like any other, which a header
+// of that stem shares; the alias keeps what the path said. A source file pasted
+// into the includer is part of the includer's translation unit, so its `static`
+// functions are the includer's own (resolve/infer unreachablePrivate), which an
+// include of the header does not make them.
+const CSourceInclude = "source"
+
+// cIncludeImport is includeFileImport for C, marking an include of a `.c` file.
+func cIncludeImport(filePath string, imp Import) []Import {
+	out := includeFileImport(filePath, imp)
+	p := strings.TrimSpace(imp.Path)
+	if strings.HasPrefix(p, "<") || !strings.EqualFold(path.Ext(strings.Trim(p, "\"")), ".c") {
+		return out
+	}
+	for i := range out {
+		out[i].Alias = CSourceInclude
 	}
 	return out
 }

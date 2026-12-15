@@ -103,6 +103,10 @@ type CandidateCache struct {
 	// first use. See ImportGraph.
 	importGraphs map[string]map[string][]string
 
+	// markedImports holds, per language and alias, the import rows carrying
+	// that alias. Read once on first use. See MarkedImports.
+	markedImports map[string]map[string][]string
+
 	hits, misses, evictions, truncated int
 }
 

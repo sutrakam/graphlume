@@ -79,3 +79,26 @@ void f(struct s *p)
 		"reference.call g recv=/bare args=?",
 	})
 }
+
+// A test written behind a registration macro, `TEST(name) { ... }`, is a
+// function to the grammar with the macro as its type and `(name)` as its
+// declarator, and no parameter list. A definition with no parameter list is
+// no C function, so the parenthesised name is the function the macro defines,
+// and the calls in the body are its calls rather than the file's top level.
+func TestCMacroDefinedFunctionIsNamedByItsArgument(t *testing.T) {
+	res := parse(t, "t.c", `#include "unittest.h"
+static int helper(int x) { return x; }
+TEST(first_case)
+{
+    helper(3);
+}
+int (paren)(void) { return 0; }
+static int value = (limit);
+`)
+	wantList(t, "symbols", symbolNames(res), []string{"helper", "first_case", "paren"})
+	for _, s := range res.Symbols {
+		if s.Name == "first_case" && (s.Range.Start.Line != 3 || s.Range.End.Line != 6) {
+			t.Errorf("first_case spans %+v, want lines 3-6", s.Range)
+		}
+	}
+}
