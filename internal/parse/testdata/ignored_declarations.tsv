@@ -36,7 +36,6 @@ cpp	static_assert_declaration	a compile-time assertion, declares nothing
 cpp	template_declaration	a wrapper: the templated function or class inside it is extracted
 cpp	template_template_parameter_declaration	a generic type parameter: local to its declaration, not a definition
 cpp	type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
-cpp	using_declaration	brings a name declared elsewhere into scope, like an import
 cpp	variadic_parameter_declaration	a parameter: local to its function, not a definition
 cpp	variadic_type_parameter_declaration	a generic type parameter: local to its declaration, not a definition
 cuda	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration

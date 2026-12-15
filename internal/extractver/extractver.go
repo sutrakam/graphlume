@@ -123,9 +123,18 @@ const Shared = "12"
 //
 // c_sharp 3: a generic method call the grammar reads as two comparisons
 // (`var r = Build<T>(a, b)`) is a call (parse/lang_c_sharp.go).
+//
+// cpp 4: a nested namespace definition (`namespace gfx::priv`) is named by its
+// innermost segment, and a bare call after a block's `using a::b::f;` is
+// recorded as `a::b::f()`; a call made on a named cast (`static_cast<T&>(x)`)
+// is made on a T; a call of a local that holds a lambda is a call of that
+// value (parse/lang_cpp_macros.go, parse/lang_cpp_using.go, parse/shape.go).
+//
+// c 2 (and cpp 4): the line scan of an oversized file reads a function
+// defined at the margin as a function (parse/linescan.go).
 var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 4, "c_sharp": 3, "tsx": 3,
-	"javascript": 2, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
-	"kotlin": 2, "c": 1}
+	"javascript": 2, "rust": 3, "cpp": 4, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
+	"kotlin": 2, "c": 2}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

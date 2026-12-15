@@ -346,6 +346,9 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 	if w.language == "rust" {
 		w.linkRustChains(tree.RootNode(), tags, facts)
 	}
+	if w.language == "cpp" {
+		w.qualifyUsingDeclared(tree.RootNode(), tags, facts)
+	}
 	w.adoptOrphans(tags, facts)
 	return facts
 }
@@ -598,6 +601,12 @@ func classifyReceiver(language, text, op string) callShape {
 	if typ := constructedReceiver(language, text); typ != "" {
 		return callShape{kind: model.ReceiverType, receiver: typ}
 	}
+	// `static_cast<T&>(x).m()`: a named cast states it too.
+	if language == "cpp" {
+		if typ := cppCastType(text); typ != "" {
+			return callShape{kind: model.ReceiverType, receiver: typ}
+		}
+	}
 	// `v.(*T).m()`: the assertion states the type, as a construction does.
 	if language == "go" {
 		if typ := goAssertedType(strings.TrimSpace(text)); typ != "" {
@@ -652,6 +661,41 @@ func classifyReceiver(language, text, op string) callShape {
 		return callShape{kind: model.ReceiverScope, receiver: text}
 	}
 	return callShape{kind: model.ReceiverPath, receiver: text}
+}
+
+// cppCasts are the C++ casts that name the type of their result.
+var cppCasts = []string{"static_cast", "dynamic_cast", "reinterpret_cast", "const_cast"}
+
+// cppCastType returns the type a receiver written as a named cast states,
+// `static_cast<const Foo&>(x)` → Foo, or "" when the text is not one whole
+// cast expression.
+func cppCastType(text string) string {
+	t := strings.TrimSpace(text)
+	for strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") && balancedEndQuoted("cpp", t, 0) == len(t) {
+		t = strings.TrimSpace(t[1 : len(t)-1])
+	}
+	for _, kw := range cppCasts {
+		rest, ok := strings.CutPrefix(t, kw)
+		if !ok {
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		if !strings.HasPrefix(rest, "<") {
+			return ""
+		}
+		end := balancedEnd(rest, 0)
+		if end < 0 {
+			return ""
+		}
+		typ, tail := rest[1:end-1], strings.TrimSpace(rest[end:])
+		if !strings.HasPrefix(tail, "(") || balancedEndQuoted("cpp", tail, 0) != len(tail) {
+			return ""
+		}
+		// Template arguments are cut here: normalizeType reads some outer
+		// names (Box, Rc) as another language's transparent wrappers.
+		return normalizeType(stripTypeArguments(typ))
+	}
+	return ""
 }
 
 // literalConstructs are the languages in which `T{...}` is a value of type T.
@@ -1358,9 +1402,11 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 	}
 	value := w.valueOf(n)
 	if typ == "" && value != nil {
-		if w.flagsOf(value)&shMaybeFunc != 0 && value.NamedChildCount() > 0 {
+		if w.flagsOf(value)&shMaybeFunc != 0 && value.NamedChildCount() > 0 && w.language != "cpp" {
 			// `const run = () => {...}` declares a function, which the tags
-			// query reports as a definition. It is not a local value.
+			// query reports as a definition. It is not a local value. A C++
+			// lambda is no definition (`auto f = [](int e) {...};`): the
+			// variable holds it, and a call of f is a call of that value.
 			return
 		}
 		typ = w.constructedType(value)

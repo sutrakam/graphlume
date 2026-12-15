@@ -154,6 +154,19 @@ func ScanDefinitions(path, language string, src []byte) []model.Symbol {
 		}
 		m := rule.re.FindStringSubmatch(string(text))
 		if m == nil {
+			if language == "c" || language == "cpp" {
+				if name := cFunctionDefinitionLine(trimmed, text, src); name != "" {
+					out = append(out, model.Symbol{
+						Kind:       model.KindFunction,
+						Name:       name,
+						FQN:        model.DefaultFQN(path, name),
+						Range:      model.Range{Start: model.Position{Line: line, Col: 0}, End: model.Position{Line: line, Col: len(text)}},
+						Confidence: model.ConfidenceMedium,
+						Source:     model.SourceSourceCode,
+						Exported:   isExported(name),
+					})
+				}
+			}
 			continue
 		}
 		// The regexp may carry two alternatives (Go): the first non-empty
@@ -184,6 +197,51 @@ func ScanDefinitions(path, language string, src []byte) []model.Symbol {
 		})
 	}
 	return out
+}
+
+// cFuncHead is a C or C++ function head written at the margin: at least one
+// word of return type (with pointers or references), the name, and a
+// parameter list that closes on the line, optionally followed by `const`,
+// `noexcept` and an opening brace.
+var cFuncHead = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^((?:[A-Za-z_][A-Za-z0-9_:<>,]*[\s\*&]+)+)([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(\{)?\s*$`)
+})
+
+// cStatementWords never start a function head.
+var cHeadStopWords = map[string]bool{
+	"return": true, "if": true, "else": true, "while": true, "for": true, "switch": true,
+	"case": true, "do": true, "goto": true, "typedef": true, "using": true, "static": true,
+	"new": true, "delete": true, "throw": true, "sizeof": true,
+}
+
+// cFunctionDefinitionLine returns the name a line defines when it is the head
+// of a C or C++ function definition at the margin: `MA_API ma_result
+// ma_init(ma_log* p)` followed by a line that opens the body, or a head that
+// opens it itself. A prototype ends in `;` and is not one; nor is a static
+// function, which no other file can call, nor a line indented into a body.
+// rest is the source after the line.
+func cFunctionDefinitionLine(trimmed string, text, rest []byte) string {
+	if len(text) == 0 || text[0] == ' ' || text[0] == '\t' || text[0] == '#' {
+		return ""
+	}
+	m := cFuncHead().FindStringSubmatch(trimmed)
+	if m == nil {
+		return ""
+	}
+	head := strings.Fields(strings.NewReplacer("*", " ", "&", " ").Replace(m[1]))
+	if len(head) == 0 || cHeadStopWords[head[0]] {
+		return ""
+	}
+	if m[3] == "" {
+		next := rest
+		if i := bytes.IndexByte(next, '\n'); i >= 0 {
+			next = next[:i]
+		}
+		if !bytes.HasPrefix(bytes.TrimSpace(next), []byte("{")) {
+			return ""
+		}
+	}
+	return m[2]
 }
 
 func commentLine(trimmed string, markers []string) bool {
