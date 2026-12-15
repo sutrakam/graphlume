@@ -108,7 +108,8 @@ const Shared = "12"
 // typescript 5, tsx 4, javascript 3: `export * from './x'` and `export { a }
 // from './x'` add an `export` row beside the plain one, so a name imported
 // from a barrel file is followed to the file that defines it
-// (parse/import_bindings.go).
+// (parse/import_bindings.go); a function-valued entry of a top-level
+// `const x = { ... }` is a method of x (parse/lang_javascript.go).
 //
 // rust 1: calls inside the arguments of an expression macro (`assert_eq!`,
 // `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).

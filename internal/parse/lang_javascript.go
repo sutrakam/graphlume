@@ -97,6 +97,9 @@ const scriptDefinitions = `
   left: (member_expression)
   right: (object (pair key: (property_identifier) @name value: [(function_expression) (arrow_function)]) @definition.function))
 
+(variable_declarator
+  value: (object (pair key: (property_identifier) @name value: [(function_expression) (arrow_function)]) @definition.function))
+
 (program
   (export_statement
     (lexical_declaration
@@ -767,13 +770,17 @@ func (r *scriptRefiner) refineAssignment(sn scriptNode, tag ts.Tag) definitionFi
 }
 
 // refinePair decides whether a function-valued entry of an object literal
-// defines something: only the entries of `module.exports = { ... }`.
+// defines something: the entries of `module.exports = { ... }`, and those of a
+// top-level `const x = { ... }`, which are methods of x.
 func (r *scriptRefiner) refinePair(sn scriptNode) definitionFix {
 	if len(sn.path) < 3 {
 		return definitionFix{drop: true}
 	}
 	object := sn.path[len(sn.path)-2]
 	assign := sn.path[len(sn.path)-3]
+	if r.typ(object) == "object" && r.typ(assign) == "variable_declarator" {
+		return r.refineConstantPair(sn, object, assign)
+	}
 	if r.typ(object) != "object" || r.typ(assign) != "assignment_expression" {
 		return definitionFix{drop: true}
 	}
@@ -787,6 +794,38 @@ func (r *scriptRefiner) refinePair(sn scriptNode) definitionFix {
 		return definitionFix{drop: true}
 	}
 	return definitionFix{kind: "definition.function"}
+}
+
+// refineConstantPair decides a function-valued entry of an object literal that
+// is the value of a declarator: a method of the declared name when the
+// declaration is at the top level of the file (exported or not), and nothing
+// otherwise. `const c = { bold: (s) => ... }` makes `c.bold(x)` a call of it,
+// as `c.bold = (s) => ...` written as a statement already did; a literal in a
+// function body, or one passed as an argument, is a value and not a namespace
+// the file defines.
+func (r *scriptRefiner) refineConstantPair(sn scriptNode, object, declarator *ts.Node) definitionFix {
+	if r.field(declarator, "value") != object {
+		return definitionFix{drop: true}
+	}
+	name := r.field(declarator, "name")
+	if r.typ(name) != "identifier" {
+		return definitionFix{drop: true}
+	}
+	n := len(sn.path)
+	if n < 5 {
+		return definitionFix{drop: true}
+	}
+	decl := sn.path[n-4]
+	if t := r.typ(decl); t != "lexical_declaration" && t != "variable_declaration" {
+		return definitionFix{drop: true}
+	}
+	parent := sn.path[n-5]
+	top := r.typ(parent) == "program" ||
+		(n >= 6 && r.typ(parent) == "export_statement" && r.typ(sn.path[n-6]) == "program")
+	if !top {
+		return definitionFix{drop: true}
+	}
+	return definitionFix{kind: "definition.method", owner: r.text(name)}
 }
 
 // scriptRequireImports records the path of every `require('p')` in a file,
