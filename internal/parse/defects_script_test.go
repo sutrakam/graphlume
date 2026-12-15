@@ -160,3 +160,38 @@ class K extends CalendarPrimitive {}
 		"reference.extends CalendarPrimitive/",
 	})
 }
+
+// A constant that holds what a call returned is a function when the file
+// calls it by its name: `const got = create(defaults)` then `got('/')`.
+// Without the call a plain `const x = f()` is still no definition.
+func TestTypeScriptConstantCalledByNameIsADefinition(t *testing.T) {
+	res := parse(t, "client.ts", `import {create, promisify} from './lib.js'
+const got = create(1)
+const wrapped = got as unknown as (u: string) => string
+const wait = promisify(setTimeout)
+const config = create(2)
+const answer = create(3)
+export default got
+export function use() {
+  got('a')
+  wrapped('b')
+  const x = config.value
+  void answer
+}
+`)
+	wantList(t, "definitions", defList(res), []string{
+		"2 constant got", "3 constant wrapped", "8 function use",
+	})
+}
+
+func TestTypeScriptOptionalAndNonNullCallsAreCalls(t *testing.T) {
+	res := parse(t, "req.ts", `export class Req {
+  private _prepare?: (d: string) => void
+  private _plain: (d: string) => void = d => {}
+  pipe(d: string) { this._prepare?.(d) }
+  pipe2(d: string) { this._prepare!(d) }
+  pipe3(d: string) { this._plain(d) }
+}
+`)
+	wantList(t, "calls", refNames(res, "reference.call"), []string{"_plain/this", "_prepare/this", "_prepare/this"})
+}

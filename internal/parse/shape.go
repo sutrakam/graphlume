@@ -523,7 +523,9 @@ func followedByMember(post []byte) bool {
 	case len(rest) >= 2 && (rest[0] == '?' || rest[0] == '&' || rest[0] == '!') && rest[1] == '.':
 		// `a?.b()`, `a&.b`, `a!.b()`. Not `a ? .5 : x`, which no call node
 		// contains after its own callee.
-		return len(rest) < 3 || rest[2] < '0' || rest[2] > '9'
+		//
+		// `a?.(x)` calls a itself, if it is there to call.
+		return len(rest) < 3 || (rest[2] != '(' && (rest[2] < '0' || rest[2] > '9'))
 	case len(rest) >= 1 && rest[0] == '.':
 		// A range (`a..b`) and a float (`.5`) are not member access.
 		return len(rest) < 2 || (rest[1] != '.' && (rest[1] < '0' || rest[1] > '9'))

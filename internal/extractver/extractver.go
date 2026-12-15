@@ -89,14 +89,19 @@ const Shared = "11"
 // its return type, and a subclass in the same file has its base's
 // (parse/pyscope_attrs.go).
 //
+// typescript 4, tsx 3, javascript 2: a top-level constant that holds what a
+// call returned is a definition when the file invokes it by name (`const got =
+// create(); got('/')`) or exports it as its default; `a?.(x)` and `a!(x)` are
+// calls (parse/lang_javascript.go, parse/shape.go).
+//
 // rust 1: calls inside the arguments of an expression macro (`assert_eq!`,
 // `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).
 //
 // scala 2, apex 2, d 1: Scala vals and vars with a value in a class, object or
 // trait body are fields; Apex fields, constants and properties are fields; a D
 // template (and a mixin template's) is a package that owns its members.
-var perLanguage = map[string]int{"go": 3, "java": 3, "python": 3, "typescript": 3, "c_sharp": 2, "tsx": 2,
-	"javascript": 1, "rust": 2, "cpp": 1, "cuda": 1, "hlsl": 1, "php": 1, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 1}
+var perLanguage = map[string]int{"go": 3, "java": 3, "python": 3, "typescript": 4, "c_sharp": 2, "tsx": 3,
+	"javascript": 2, "rust": 2, "cpp": 1, "cuda": 1, "hlsl": 1, "php": 1, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {
