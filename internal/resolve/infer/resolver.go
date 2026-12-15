@@ -1325,6 +1325,13 @@ func (r *Resolver) AppendNames(dst []string, seen map[string]struct{}, fr regist
 		switch ref.ReceiverKind {
 		case model.ReceiverName, model.ReceiverType, model.ReceiverScope, model.ReceiverPath:
 			add(lastSegment(ref.Receiver))
+			if ref.ReceiverKind == model.ReceiverType {
+				// `Option.Builder`: the outer type chooses among the nested
+				// types of that name (nestedTypeNamed), so it is looked up too.
+				if segs := receiverSegments(ref.Receiver); len(segs) == 2 && (spec.Name == "java" || spec.Name == "c_sharp") {
+					add(segs[0])
+				}
+			}
 		}
 	}
 	// A class imported under another name (`import a.b.C as D`) is the type a
@@ -2198,11 +2205,30 @@ func (r *Resolver) pickImported(
 		return candidate{imported[0], model.ConfidenceHigh, "single match in an imported package"}, true
 	}
 	sortCandidates(imported)
+	preferNearestDir(imports.from, imported)
 	if c, ok := preferByArity(ref, imported); ok {
 		return candidate{c, model.ConfidenceMedium,
 			"multiple matches among imports; argument count selects one"}, true
 	}
 	return candidate{imported[0], model.ConfidenceMedium, "multiple matches among imports"}, true
+}
+
+// preferNearestDir orders equally imported candidates by how many leading
+// folders they share with the referencing file, nearest first, keeping the
+// deterministic order among equals.
+//
+// Several files that an import matches equally well are usually copies of one
+// module in sibling projects: Unity's examples each have a src/ProductionCode.c
+// and a test that includes "ProductionCode.h" by its bare name. The first by
+// path was example_1's for every example; the build of example_3 compiles its
+// own src, the copy in the caller's tree.
+func preferNearestDir(from string, cands []registry.SymbolIndexEntry) {
+	if from == "" {
+		return
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		return commonDirs(from, cands[i].FilePath) > commonDirs(from, cands[j].FilePath)
+	})
 }
 
 // pickSameDir chooses among candidates beside the referencing file.

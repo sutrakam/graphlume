@@ -1587,6 +1587,14 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 		}
 	}
 
+	if t, ok := r.nestedTypeNamed(c, segs); ok {
+		// `Option.Builder`: the nested type of that outer type, which the bare
+		// name `Builder` does not choose among the several types so named.
+		if d, ok := c.bindMember(t, ruleStatedType); ok {
+			return d
+		}
+		return r.inherit(c, t, false, unresolvedCall, stats)
+	}
 	t, found, known := r.typeNamed(c, name)
 	if found && !qualifierFits(c.spec, segs, t) {
 		// `fs::DirEntry` is not this repository's DirEntry.
@@ -2535,4 +2543,39 @@ func (c call) builtinImplMember(name string) (decision, bool) {
 		}
 	}
 	return decision{}, false
+}
+
+// nestedTypeNamed identifies a nested type written with its outer type,
+// `Option.Builder`, in the languages that declare one type inside another and
+// name it that way. It is the one type whose qualified name ends in what was
+// written; two of them (an outer type of that name in two packages) leave it
+// open.
+func (r *Resolver) nestedTypeNamed(c call, segs []string) (typeRef, bool) {
+	if len(segs) != 2 || (c.spec.Name != "java" && c.spec.Name != "c_sharp") || !capitalised(segs[0]) || !capitalised(segs[1]) {
+		return typeRef{}, false
+	}
+	// The outer type must be one this file can see: an outer type from a
+	// library that has a Builder of its own is not the repository's.
+	outer, ok, _ := r.typeNamed(c, segs[0])
+	if !ok {
+		return typeRef{}, false
+	}
+	want := segs[0] + "." + segs[1]
+	var found typeRef
+	n := 0
+	for _, s := range c.symbols[segs[1]] {
+		if !isTypeKind(s.Kind) || !c.spec.canBind(s, model.EdgeReferences) {
+			continue
+		}
+		qual, _ := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if qual != want && !strings.HasSuffix(qual, "."+want) {
+			continue
+		}
+		if s.FileID != outer.fileID {
+			continue
+		}
+		n++
+		found = typeRef{name: segs[1], fileID: s.FileID, filePath: s.FilePath, qual: qual, strong: true}
+	}
+	return found, n == 1
 }
