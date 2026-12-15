@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -775,7 +776,7 @@ func (r *Resolver) ResolveFile(
 			// table's own slice for the name.
 			kept := r.candScratch[:0]
 			for _, c := range cands {
-				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr.Path) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) {
+				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) {
 					kept = append(kept, c)
 				}
 			}
@@ -1859,6 +1860,10 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 	// rather than its set of modules.
 	var byPath map[string]int
 	for _, imp := range imports {
+		if imp.Alias == parse.CSourceInclude && spec.Name == "c" {
+			// A mark on the row, not a local name: the include is a file's.
+			imp.Alias = ""
+		}
 		member, isMember := strings.CutPrefix(imp.Alias, memberAliasPrefix)
 		exported := ""
 		if isMember {
@@ -2557,19 +2562,38 @@ func headerOwner(symbols []registry.EnclosingSymbol, line, col int) (int64, bool
 // (or the type's) own.
 var fileLocalPrivate = map[string]bool{"c": true, "cpp": true, "clojure": true, "nim": true, "d": true, "crystal": true}
 
-// unreachablePrivate reports whether a call in file `from` cannot reach the
+// unreachablePrivate reports whether a call in file fr cannot reach the
 // candidate because it is private to another file. A definition in a header
 // is the exception: `static inline` in a header is each includer's own copy,
-// and the include tiers decide which header a call sees.
-func unreachablePrivate(c registry.SymbolIndexEntry, from string) bool {
-	if !c.Private || c.FilePath == from || !fileLocalPrivate[c.Language] {
+// and the include tiers decide which header a call sees. So is a C source file
+// the caller includes itself, `#include "dict.c"` (parse.CSourceInclude): the
+// preprocessor pastes it into the caller's translation unit, static functions
+// and all.
+func unreachablePrivate(c registry.SymbolIndexEntry, fr registry.FileRefs) bool {
+	if !c.Private || c.FilePath == fr.Path || !fileLocalPrivate[c.Language] {
 		return false
 	}
 	switch strings.ToLower(path.Ext(c.FilePath)) {
 	case ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl":
 		return false
 	}
-	return true
+	return !includesSource(fr, c.FilePath)
+}
+
+// includesSource reports whether a C file includes the source file target
+// itself: a row marked parse.CSourceInclude whose stem is target's, written from
+// the repository root or beside the includer (includeFileImport records both).
+func includesSource(fr registry.FileRefs, target string) bool {
+	if fr.Language != "c" || !strings.EqualFold(path.Ext(target), ".c") {
+		return false
+	}
+	stem := strings.TrimSuffix(target, path.Ext(target))
+	for _, imp := range fr.Imports {
+		if imp.Alias == parse.CSourceInclude && imp.Path == stem {
+			return true
+		}
+	}
+	return false
 }
 
 // callerOf is the symbol an edge written at line starts from: the innermost

@@ -141,3 +141,23 @@ func TestCStaticFunctionStaysInItsFile(t *testing.T) {
 	forbidEdge(t, got, "h.c:hh", "a.c:util")
 	forbidEdge(t, got, "h.c:hh", "b.c:util")
 }
+
+// TestCStaticFunctionOfAnIncludedSourceFile checks the one way another file
+// reaches a `static` function: `#include "dict.c"` pastes dict.c into the
+// includer's translation unit, so its static functions are the includer's own.
+// A file that does not include it still reaches none of them.
+func TestCStaticFunctionOfAnIncludedSourceFile(t *testing.T) {
+	high := model.ConfidenceHigh
+	got := langEdges(t, map[string]string{
+		"dict.h":      "typedef struct dict dict;\nstatic void dictRelease(dict *d);\n",
+		"dict.c":      "#include \"dict.h\"\nstatic void dictRelease(dict *d){ (void)d; }\n",
+		"async.c":     "#include \"dict.c\"\nvoid freeAll(dict *d){ dictRelease(d); }\n",
+		"sub/inner.c": "static int helper(int x){ return x; }\n",
+		"sub/outer.c": "#include \"inner.c\"\nint outer(void){ return helper(1); }\n",
+		"other.c":     "#include \"dict.h\"\nvoid other(dict *d){ dictRelease(d); helper(2); }\n",
+	})
+	requireEdge(t, got, "async.c:freeAll", "dict.c:dictRelease", high)
+	requireEdge(t, got, "sub/outer.c:outer", "sub/inner.c:helper", high)
+	forbidEdge(t, got, "other.c:other", "dict.c:dictRelease")
+	forbidEdge(t, got, "other.c:other", "sub/inner.c:helper")
+}
