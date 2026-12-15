@@ -66,6 +66,10 @@ type pattern struct {
 	baseDepth int
 
 	raw string // original line, for debugging and test failure messages
+
+	// own is true for a rule read from .graphlumeignore: the repository's own
+	// word to GraphLume, which a tracked file does not override (tracked.go).
+	own bool
 }
 
 // relPath is a candidate path with its components split at most once.
@@ -303,6 +307,10 @@ func matchSeg(s seg, name string) bool {
 // (a deeper .gitignore overrides a shallower one), given rules are appended in
 // root-to-leaf order.
 type ruleSet struct {
+	// tracked, when set, says the walk is inside a directory the ignore rules
+	// exclude and holds the tracked files it was let into for. See tracked.go.
+	tracked *trackedIgnored
+
 	pats []pattern
 	// idx, when set, narrows which rules can match a path; nil (a set built
 	// by hand) means every rule is a candidate. See ruleIndex.
@@ -346,7 +354,7 @@ func (r ruleSet) extend(extra []pattern) ruleSet {
 	out := make([]pattern, 0, len(r.pats)+len(extra))
 	out = append(out, r.pats...)
 	out = append(out, extra...)
-	return ruleSet{pats: out, idx: indexRules(out)}
+	return ruleSet{pats: out, idx: indexRules(out), tracked: r.tracked}
 }
 
 // lastHit returns the last rule, in rule order, for which hit is true, or
@@ -416,6 +424,22 @@ func (r ruleSet) prunesPath(rp *relPath) bool {
 	return false
 }
 
+// ignoredBy is the rule that excludes a file, or nil.
+func (r ruleSet) ignoredBy(rp *relPath) *pattern {
+	if p := r.lastHit(rp, false, false); p != nil && !p.negate {
+		return p
+	}
+	return nil
+}
+
+// prunedBy is the rule that excludes a directory without a walk, or nil.
+func (r ruleSet) prunedBy(rp *relPath) *pattern {
+	if p := r.lastHit(rp, true, true); p != nil && !p.negate {
+		return p
+	}
+	return nil
+}
+
 // parseIgnoreFile compiles every rule in an ignore file that lives in base.
 func parseIgnoreFile(data []byte, base string) []pattern {
 	var out []pattern
@@ -454,7 +478,13 @@ func loadDirRules(root *os.Root, parent ruleSet, rel string, entries []iofs.DirE
 			// user can see and correct; failing the whole run is not.
 			continue
 		}
-		extra = append(extra, parseIgnoreFile(data, rel)...)
+		rules := parseIgnoreFile(data, rel)
+		if name == ".graphlumeignore" {
+			for i := range rules {
+				rules[i].own = true
+			}
+		}
+		extra = append(extra, rules...)
 	}
 	return parent.extend(extra)
 }

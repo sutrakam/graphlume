@@ -104,6 +104,9 @@ const Shared = "12"
 // `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).
 //
 // kotlin 1: a call on `Cmd()` or `Cmd<T>(x)` is made on the class Cmd.
+// c 1: a call in the body of a function-like macro is a reference made by the
+// macro, and a use of a macro defined in the same file stands for the calls its
+// body makes (parse/lang_c_macrobody.go).
 //
 // scala 2, apex 2, d 1: Scala vals and vars with a value in a class, object or
 // trait body are fields; Apex fields, constants and properties are fields; a D

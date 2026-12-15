@@ -919,3 +919,43 @@ func TestWalkReadsOversizedTextUpToTheScanBound(t *testing.T) {
 		t.Errorf("blob.go: %+v, want binary", blob)
 	}
 }
+
+// A tracked file is in the repository whatever .gitignore says; the rule keeps
+// untracked files out. A directory the rules exclude is entered for its tracked
+// files only, and a rule of .graphlumeignore is not overridden.
+func TestTrackedFileIsNotIgnored(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		".gitignore":          "test\n*.gen.c\n",
+		"src/a.c":             "int a(void){return 1;}\n",
+		"src/x.gen.c":         "int x(void){return 1;}\n",
+		"src/y.gen.c":         "int y(void){return 1;}\n",
+		"test/b.c":            "int b(void){return 1;}\n",
+		"test/deep/c.c":       "int c(void){return 1;}\n",
+		"test/untracked.c":    "int u(void){return 1;}\n",
+		"test/deep/skipped.c": "int s(void){return 1;}\n",
+		"other/test/d.c":      "int d(void){return 1;}\n",
+		".graphlumeignore":    "other/test/d.c\n",
+	})
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	git("add", ".gitignore", ".graphlumeignore", "src/a.c")
+	git("add", "-f", "src/x.gen.c", "test/b.c", "test/deep/c.c", "other/test/d.c")
+	git("commit", "-m", "init")
+
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	want := []string{".gitignore", ".graphlumeignore", "src/a.c", "src/x.gen.c", "test/b.c", "test/deep/c.c"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
+}

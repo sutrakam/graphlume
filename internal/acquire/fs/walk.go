@@ -189,6 +189,11 @@ type Walker struct {
 	// build-output excludes do not drop these dirs: build output is untracked.
 	trackedSourceDirs map[string]bool
 
+	// trackedIgnored is what git tracks that the ignore rules exclude, read
+	// once when the first rule excludes anything. See tracked.go.
+	trackedIgnoredOnce sync.Once
+	trackedIgnored     *trackedIgnored
+
 	// detector decides each file's language. It carries the repository's
 	// index.language_overrides, which is why it belongs to the walker rather
 	// than being a package-level function: the same file can be a different
@@ -731,18 +736,38 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 		}
 
 		if isDir {
-			if rules.prunesPath(&rp) {
-				continue
+			childRules := rules
+			if rules.tracked != nil {
+				// Inside an excluded directory: only where a tracked file is.
+				if !rules.tracked.dirs[childRel] || ownRuleExcludes(rules.prunedBy(&rp)) {
+					continue
+				}
+			} else if p := rules.prunedBy(&rp); p != nil {
+				// A directory the rules exclude is entered when git tracks
+				// something in it, and then only for those files.
+				kept := st.w.trackedIgnoredFiles()
+				if p.own || !kept.dirs[childRel] {
+					continue
+				}
+				childRules.tracked = kept
 			}
 			if st.w.linkedCheckout(st.root, childRel) {
 				continue
 			}
-			st.descend(childPath, childRel, rules)
+			st.descend(childPath, childRel, childRules)
 			continue
 		}
 
-		if rules.ignoredPath(&rp, false) {
-			continue
+		if rules.tracked != nil {
+			if !rules.tracked.files[childRel] || ownRuleExcludes(rules.ignoredBy(&rp)) {
+				continue
+			}
+		} else if p := rules.ignoredBy(&rp); p != nil {
+			// A tracked file is not ignored, whatever .gitignore says: that
+			// file only keeps untracked files out (tracked.go).
+			if p.own || !st.w.trackedIgnoredFiles().files[childRel] {
+				continue
+			}
 		}
 		if !st.w.includedPath(&rp) {
 			continue
