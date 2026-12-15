@@ -1117,6 +1117,11 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 			if d, ok := c.nestedType(qual); ok {
 				return d
 			}
+			if c.spec.Calls.DynamicSelf && qual != c.class {
+				// Ruby sends a bare name to self: a class nested in another
+				// does not reach the outer one's methods, only its constants.
+				continue
+			}
 			t := typeRef{name: lastQualSegment(qual), fileID: c.fr.FileID, filePath: c.fr.Path, qual: qual, strong: true}
 			if d, ok := c.bindMember(t, ruleEnclosingType); ok {
 				return d

@@ -1,6 +1,7 @@
 package infer
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -277,5 +278,27 @@ func TestRubyArgumentlessHookIsNotTheFilesMethod(t *testing.T) {
 	edges, _, _ := resolveOne(t, r, fr)
 	if got, ok := edgesByLine(edges)[30]; ok {
 		t.Errorf("an argumentless hook was bound to the file's method: %+v", got)
+	}
+}
+
+// Ruby resolves a bare method name on self, never lexically: inside
+// `class Router; class BaseRoute; def default; default_response` the
+// `default_response` of Router is not BaseRoute's. Java's inner class reaches
+// its outer one's members; Ruby's nested class does not.
+func TestRubyBareCallDoesNotReachTheLexicallyEnclosingClass(t *testing.T) {
+	idx := index(rubyMethod(1, "lib/router.rb", "Router.default_response", 11, false))
+	r := New(idx, Options{})
+	syms := []registry.EnclosingSymbol{
+		{ID: 50, Name: "Router", StartLine: 1, EndLine: 100, FQN: "lib/router/base_route.rb:Router", Kind: "class"},
+		{ID: 51, Name: "BaseRoute", StartLine: 2, EndLine: 90, FQN: "lib/router/base_route.rb:Router.BaseRoute", Kind: "class"},
+		{ID: 52, Name: "default", StartLine: 10, EndLine: 13, FQN: "lib/router/base_route.rb:Router.BaseRoute.default", Kind: "method"},
+	}
+	fr := rubyFile("lib/router/base_route.rb", syms, nil, rubyRef(1, "default_response", 12, false))
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	for _, e := range edges {
+		if strings.Contains(e.Evidence.Detail, "enclosing type") {
+			t.Errorf("bare call bound as a member of the outer class: %+v", e)
+		}
 	}
 }
