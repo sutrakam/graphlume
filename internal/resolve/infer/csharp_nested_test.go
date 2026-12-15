@@ -1,0 +1,128 @@
+package infer
+
+import (
+	"testing"
+
+	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
+)
+
+func newRef(id int64, name string, line int) registry.Reference {
+	return registry.Reference{ID: id, Name: name, Kind: "reference.call.new", ReceiverKind: model.ReceiverBare, Line: line}
+}
+
+// TestCSharpSimpleNameSeesTheTypeNestedInTheEnclosingClass: test files declare
+// a `Source` nested in each fixture class. `new Source()` written in fixture B
+// constructs B.Source, not the A.Source declared earlier in the same file, and
+// not a Source nested in some class of another file.
+func TestCSharpSimpleNameSeesTheTypeNestedInTheEnclosingClass(t *testing.T) {
+	idx := index(
+		def(1, "class", "t/Mix.cs", "A", 10),
+		def(2, "class", "t/Mix.cs", "A.Source", 10),
+		def(3, "class", "t/Mix.cs", "B", 10),
+		def(4, "class", "t/Mix.cs", "B.Source", 10),
+		def(5, "class", "t/Other.cs", "Other", 11),
+		def(6, "class", "t/Other.cs", "Other.Source", 11),
+	)
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/Mix.cs", Language: "c_sharp",
+		Symbols: within(99, "t/Mix.cs", "B.Run"),
+		Refs:    []registry.Reference{newRef(1, "Source", 5)},
+	})
+	got := edgesByLine(edges)
+	if got[5].dst != 4 {
+		t.Errorf("new Source() in B bound as %+v, want B.Source (4)", got[5])
+	}
+}
+
+// TestCSharpNestedTypeOfAnotherClassIsNotTheSimpleName: a private class nested
+// in another test class is not what `new TestValidator()` names from outside
+// it; the top-level TestValidator of the namespace is.
+func TestCSharpNestedTypeOfAnotherClassIsNotTheSimpleName(t *testing.T) {
+	idx := index(
+		def(1, "class", "t/RulesetTests.cs", "RulesetTests", 11),
+		def(2, "class", "t/RulesetTests.cs", "RulesetTests.TestValidator", 11),
+		def(3, "class", "t/TestValidator.cs", "TestValidator", 12),
+	)
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/EnumTests.cs", Language: "c_sharp",
+		Symbols: within(99, "t/EnumTests.cs", "EnumTests.Run"),
+		Refs:    []registry.Reference{newRef(1, "TestValidator", 5)},
+	})
+	got := edgesByLine(edges)
+	if got[5].dst != 3 {
+		t.Errorf("new TestValidator() bound as %+v, want the top-level TestValidator (3)", got[5])
+	}
+}
+
+// TestCSharpGenericTwinKeepsTheNestingOfTheTypeFound: a directory holding a
+// generic Source<T> somewhere and many non-generic nested Source classes does
+// not make `new Source()` the first non-generic one in the directory: the twin
+// has to be the same type, by qualified name.
+func TestCSharpGenericTwinKeepsTheNestingOfTheTypeFound(t *testing.T) {
+	gen := def(5, "class", "t/G.cs", "G.Source", 13)
+	gen.Generic = true
+	idx := index(
+		def(1, "class", "t/A.cs", "A", 11),
+		def(2, "class", "t/A.cs", "A.Source", 11),
+		def(3, "class", "t/B.cs", "B", 10),
+		def(4, "class", "t/B.cs", "B.Source", 10),
+		def(6, "class", "t/G.cs", "G", 13),
+		gen,
+	)
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/B.cs", Language: "c_sharp",
+		Symbols: within(99, "t/B.cs", "B.Run"),
+		Refs:    []registry.Reference{newRef(1, "Source", 5)},
+	})
+	got := edgesByLine(edges)
+	if got[5].dst != 4 {
+		t.Errorf("new Source() in B bound as %+v, want B.Source (4)", got[5])
+	}
+}
+
+// TestCSharpBareCallReachesOnlyTypesInScope: a bare call that the enclosing
+// type and its ancestors do not declare is a static member of a type a
+// `using static` names, or nothing in the repository. `Lambda(...)` under
+// `using static System.Linq.Expressions.Expression` is not the extension method
+// some other class declares, and `Other()` with no directive naming its class
+// is not that class's method.
+func TestCSharpBareCallReachesOnlyTypesInScope(t *testing.T) {
+	idx := index(
+		def(1, "class", "t/H.cs", "Helpers", 11),
+		def(2, "method", "t/H.cs", "Helpers.Help", 11),
+		def(3, "class", "t/H.cs", "Ext", 11),
+		def(4, "method", "t/H.cs", "Ext.Lambda", 11),
+		def(5, "method", "t/H.cs", "Ext.Other", 11),
+		def(6, "class", "t/A.cs", "A", 10),
+		def(7, "method", "t/A.Part.cs", "A.Partial", 12),
+	)
+	r := New(idx, Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/A.cs", Language: "c_sharp",
+		Symbols: within(99, "t/A.cs", "A.Run"),
+		Imports: []registry.Import{{Path: "System.Linq.Expressions.Expression"}, {Path: "N.Helpers"}},
+		Refs: []registry.Reference{
+			callRef(1, "Lambda", model.ReceiverBare, "", 5),
+			callRef(2, "Help", model.ReceiverBare, "", 6),
+			callRef(3, "Other", model.ReceiverBare, "", 7),
+			callRef(4, "Partial", model.ReceiverBare, "", 8),
+		},
+	})
+	got := edgesByLine(edges)
+	if b, ok := got[5]; ok {
+		t.Errorf("Lambda() bound as %+v, want unbound", b)
+	}
+	if got[6].dst != 2 {
+		t.Errorf("Help() bound as %+v, want Helpers.Help (2)", got[6])
+	}
+	if b, ok := got[7]; ok {
+		t.Errorf("Other() bound as %+v, want unbound", b)
+	}
+	if got[8].dst != 7 {
+		t.Errorf("Partial() bound as %+v, want A.Partial (7) of the partial class", got[8])
+	}
+}

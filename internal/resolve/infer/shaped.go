@@ -438,6 +438,9 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 	if len(types) == 0 {
 		return typeRef{}, false, false
 	}
+	if c.spec.Name == "c_sharp" {
+		types = c.nestedVisible(types)
+	}
 	pick := func(group []registry.SymbolIndexEntry, strong bool) (typeRef, bool) {
 		if len(group) == 0 {
 			return typeRef{}, false
@@ -1208,10 +1211,37 @@ func (r *Resolver) bareBeyondType(c call, reach []registry.SymbolIndexEntry, sta
 			return d
 		}
 	}
+	if c.spec.Name == "c_sharp" {
+		c.cands = c.staticallyInScope()
+	}
 	if viaName := r.memberByName(c, model.ConfidenceLow, stats); viaName.verdict == verdictBound {
 		return viaName
 	}
 	return rest
+}
+
+// staticallyInScope is the candidates a C# bare call can still reach once the
+// enclosing types and their ancestors have not declared it: the members of a
+// type a `using static` directive names, and of the enclosing types
+// themselves, declared in another file as parts of a partial class. A method
+// of any other class is named through its class or an instance; an extension
+// method is called on a receiver. Neither is what `Lambda(...)` written under
+// `using static System.Linq.Expressions.Expression` calls.
+func (c call) staticallyInScope() []registry.SymbolIndexEntry {
+	owners := map[string]bool{}
+	for qual := c.class; qual != ""; qual = outerQual(qual) {
+		owners[lastQualSegment(qual)] = true
+	}
+	for _, e := range c.imports.imports {
+		owners[lastSegment(e.raw)] = true
+	}
+	var kept []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if o, ok := memberOwner(s); !ok || owners[o] {
+			kept = append(kept, s)
+		}
+	}
+	return kept
 }
 
 // bareOnOtherType weighs a bare name against methods of types the call is not
@@ -1954,6 +1984,55 @@ func (r *Resolver) callNew(c call, stats *Stats) decision {
 	return unresolvedCall
 }
 
+// nestedVisible narrows a C# type name to the types a simple name can denote
+// where the call is written.
+//
+// A type nested in a class is in scope by its simple name inside that class
+// (and its nested classes), where it shadows any type of the namespace; outside
+// it, it is named Outer.Inner. Test suites declare a `Source` and a `Destination`
+// inside every fixture class, hundreds of them, and a top-level helper of a
+// name that some other fixture also nests privately: the first by position is
+// none of them. So:
+//
+//   - a type nested in the type the call is written in, or in one enclosing
+//     it, is the one meant — the innermost such;
+//   - otherwise a type declared at namespace level (or local to a method)
+//     is, and the types nested in unrelated classes are dropped;
+//   - with neither, the list is kept as it was: a derived class sees the
+//     nested types of its base by simple name, which is not followed here.
+func (c call) nestedVisible(types []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	var chain, open []registry.SymbolIndexEntry
+	depth := -1
+	for _, s := range types {
+		qual, ok := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if !ok || strings.Contains(qual, localsInfix) {
+			open = append(open, s)
+			continue
+		}
+		i := strings.LastIndexByte(qual, '.')
+		if i < 0 {
+			open = append(open, s)
+			continue
+		}
+		outer := qual[:i]
+		if c.class == outer || strings.HasPrefix(c.class, outer+".") {
+			switch d := strings.Count(outer, ".") + 1; {
+			case d > depth:
+				chain, depth = append(chain[:0:0], s), d
+			case d == depth:
+				chain = append(chain, s)
+			}
+		}
+	}
+	if len(chain) > 0 {
+		return chain
+	}
+	if len(open) > 0 {
+		return open
+	}
+	return types
+}
+
 // newQualifierFits reports whether the qualifier written before a constructed
 // type is consistent with the type that was found by its last name.
 func newQualifierFits(segs []string, t typeRef) bool {
@@ -2495,7 +2574,7 @@ func genericTwin(c call, t typeRef) (registry.SymbolIndexEntry, bool) {
 	var match []registry.SymbolIndexEntry
 	generic, plain := false, false
 	for _, s := range c.symbols[t.name] {
-		if !isConstructibleKind(s.Kind) || path.Dir(s.FilePath) != dir {
+		if !isConstructibleKind(s.Kind) || path.Dir(s.FilePath) != dir || s.FQN != s.FilePath+":"+t.qual {
 			continue
 		}
 		if s.Generic {
