@@ -961,6 +961,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 		for _, tag := range tags {
 			if isCallTag(tag.Kind) {
 				callStarts[tag.NameRange.StartByte] = toRange(tag.Range).Start
+				if shapes.calls[tag.NameRange.StartByte].chain {
+					callStarts[tag.NameRange.StartByte] = toRange(tag.NameRange).Start
+				}
 			}
 		}
 	}
@@ -1082,6 +1085,12 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				Name:  tag.Name,
 				Kind:  tag.Kind,
 				Range: toRange(tag.Range),
+			}
+			if shapes != nil && isCallTag(tag.Kind) && shapes.calls[tag.NameRange.StartByte].chain {
+				// A call on the result of a call is recorded where its own name
+				// is: the range of the whole expression starts where the chain
+				// does, which every call in the chain shares (chain.go).
+				r.Range.Start = toRange(tag.NameRange).Start
 			}
 			// Matched by position: the receiver query captures @name at the
 			// same identifier the tags query reported, so the two agree on

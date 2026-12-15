@@ -1248,6 +1248,9 @@ func provenOnlyIfDirect(c model.Confidence, m attrib.Match) model.Confidence {
 // call of a chain (a.F().G()) starts at the same place, so a position is
 // recorded only when every call the compiler saw starting there is external and
 // resolved: one repository call in the chain keeps the whole position open.
+// A call the parser linked to the call it is made on is recorded at its own
+// name instead (internal/parse/chain.go), so each external call is recorded at
+// its name too: that position is that call's alone.
 func (imp *Importer) recordExternalSites(ctx context.Context, mode runMode, tb *tables, checked map[string]bool) error {
 	type at struct {
 		path      string
@@ -1264,6 +1267,14 @@ func (imp *Importer) recordExternalSites(ctx context.Context, mode runMode, tb *
 			ext = true
 		}
 		external[k] = ext && s.External && s.Known
+		if s.Line != 0 && (s.Line != s.CallLine || s.Col != s.CallCol) {
+			n := at{s.Path, s.Line, s.Col}
+			ext, seen := external[n]
+			if !seen {
+				ext = true
+			}
+			external[n] = ext && s.External && s.Known
+		}
 	}
 	byFile := map[int64][][2]int{}
 	for k, ext := range external {

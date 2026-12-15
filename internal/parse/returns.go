@@ -18,8 +18,12 @@ import (
 // declaration the shape walk reads with its initialiser (see producerOf), which
 // is the other half: a return type nothing can be assigned from is unused.
 //
-// Left out, and why:
-//   - Go: exact already, through its type checker (internal/resolve/gotypes).
+// Go is read too. With the compiler's type checker (internal/resolve/gotypes)
+// its calls are exact already; without it (no Go toolchain on the machine, a
+// vendored tree, a checkout that does not build) the declared result is the
+// only thing that says what `c := dcnl()` holds. A Go function that returns
+// several values is read as its FIRST result, and only the first name of
+// `resp, err := f()` is linked to it (see declare).
 //
 // WHAT IS READ. The plain type name, through normalizeType: the same reading a
 // stated parameter or local type gets, so `?Order`, `Order?` and `&Order` are
@@ -35,6 +39,7 @@ import (
 // returnTypeNodes are, per language, the node types that define a function or
 // method, and the field that holds what it returns.
 var returnTypeNodes = map[string]map[string]string{
+	"go":         {"function_declaration": "result", "method_declaration": "result"},
 	"java":       {"method_declaration": "type"},
 	"c_sharp":    {"method_declaration": "returns", "local_function_statement": "type"},
 	"typescript": tsReturnNodes,
@@ -105,13 +110,19 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 			typeNode = dartReturnType(def, p.lang)
 		case "swift":
 			typeNode = swiftReturnType(def, p.lang)
+		case "go":
+			typeNode = goFirstResult(def.ChildByFieldName(field, p.lang), p.lang)
 		default:
 			typeNode = def.ChildByFieldName(field, p.lang)
 		}
 		if typeNode == nil {
 			continue
 		}
-		if typ := plainReturnType(typeNode.Text(src), typeParameters(def, p.lang, src)); typ != "" {
+		plain := plainReturnType
+		if p.entry.Name == "go" {
+			plain = plainGoReturnType
+		}
+		if typ := plain(typeNode.Text(src), typeParameters(def, p.lang, src)); typ != "" {
 			if out == nil {
 				out = make(map[uint32]string, 16)
 			}
@@ -119,6 +130,53 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 		}
 	}
 	return out
+}
+
+// goFirstResult is the type of the first value a Go function returns: the
+// result itself when it is one type, the first entry of a parenthesised list.
+func goFirstResult(result *ts.Node, lang *ts.Language) *ts.Node {
+	if result == nil {
+		return nil
+	}
+	if result.Type(lang) != "parameter_list" {
+		return result
+	}
+	// The list's first named entry; its type field is the first result.
+	if result.NamedChildCount() == 0 {
+		return nil
+	}
+	first := result.NamedChild(0)
+	if first == nil {
+		return nil
+	}
+	return first.ChildByFieldName("type", lang)
+}
+
+// goPredeclared are the names Go declares itself: none is a type of the
+// repository, and a repository type of the same name is shadowed in no file
+// that uses these without writing one.
+var goPredeclared = map[string]bool{
+	"bool": true, "byte": true, "complex64": true, "complex128": true, "error": true,
+	"float32": true, "float64": true, "int": true, "int8": true, "int16": true,
+	"int32": true, "int64": true, "rune": true, "string": true, "uint": true,
+	"uint8": true, "uint16": true, "uint32": true, "uint64": true, "uintptr": true,
+	"any": true, "comparable": true,
+}
+
+// plainGoReturnType reduces a Go result type to the one type a call on its
+// value reaches. Unlike plainReturnType it accepts a lowercase name, since an
+// unexported type is a type; and it refuses a package-qualified one
+// (`*http.Response`), whose last word names a type of ANOTHER package that a
+// type of the repository may share a name with.
+func plainGoReturnType(text, typeParams string) string {
+	t := normalizeType(text)
+	if t == "" || strings.ContainsAny(t, ".:\\ {}()") || goPredeclared[t] {
+		return ""
+	}
+	if len(t) == 1 || containsWord(typeParams, t) {
+		return ""
+	}
+	return t
 }
 
 // dartReturnType is the type a Dart function or method declares before its name:
@@ -261,6 +319,9 @@ func containsWord(text, word string) bool {
 var producerWrappers = map[string]bool{
 	"await_expression": true, "try_expression": true, "parenthesized_expression": true,
 	"non_null_expression": true,
+	// Go's right side of `:=` and `=` is a list, of one expression when there
+	// is one value to read.
+	"expression_list": true,
 }
 
 // producerOf returns the start byte of the name of the call a declaration's
@@ -308,7 +369,7 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 		return 0
 	}
 	callee := w.src[n.StartByte():args.StartByte()]
-	if strings.ContainsAny(string(callee), "()") {
+	if strings.ContainsAny(string(callee), "()") && !chainLanguages[w.language] {
 		// A receiver that is itself a call, or a parenthesised expression.
 		return 0
 	}

@@ -367,6 +367,15 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		c.producerStatesType = rustReturnWins(c)
 		return r.memberByName(c, model.ConfidenceHigh, stats)
 	default:
+		// A call on the value of another call (`newReq().set(1)`): typed by what
+		// that call declares it returns, as a variable assigned from it is
+		// (internal/parse/chain.go). The receiver stays an expression with no
+		// name to every rule below, which is what it is when no link binds.
+		if c.ref.ReceiverKind == model.ReceiverExpr && c.ref.ValueLine != 0 {
+			if d, ok := r.callReturned(c, stats); ok {
+				return d
+			}
+		}
 		// An expression with no name, or a shape nothing recorded.
 		return r.memberByName(c, model.ConfidenceLow, stats)
 	}

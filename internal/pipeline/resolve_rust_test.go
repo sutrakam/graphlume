@@ -84,6 +84,8 @@ func TestRustResolution(t *testing.T) {
 		{"src/store.rs:Store.run", "src/store.rs:Store.save", high},
 		{"src/store.rs:Store.save", "src/logger.rs:Logger.debug", high},
 		{"src/util.rs:title", "src/util.rs:slug", high},
+		// self.total().short(): total declares it returns Money.
+		{"src/order.rs:Order.save", "src/money.rs:Money.short", high},
 	}
 	forbid := []want{
 		{Src: "src/store.rs:Store.save", Dst: "Logger.save"},
@@ -96,7 +98,6 @@ func TestRustResolution(t *testing.T) {
 	ceilings := []want{
 		{"src/convert.rs:Converter.run", "src/money.rs:Money.short", model.ConfidenceMedium},
 		{"src/convert.rs:Converter.run", "src/order.rs:Order.save", model.ConfidenceMedium},
-		{"src/order.rs:Order.save", "src/money.rs:Money.short", model.ConfidenceLow},
 	}
 	scoreEdges(t, got, wants, forbid, ceilings)
 	capped(t, got, ceilings)
