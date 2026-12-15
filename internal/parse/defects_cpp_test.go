@@ -168,11 +168,14 @@ Box<T>::operator T() const { return make(); }
 // of a namespace (googletest's `GTEST_DISABLE_MSC_WARNINGS_PUSH_(4251 ...)`, at
 // the top of 32 of its headers) is masked: the grammar read it as the head of a
 // declaration that swallowed the namespace, and the file defined nothing.
+// gtest-message.h has a function declaration between the two.
 func TestCppMacroStatementBeforeNamespace(t *testing.T) {
 	res := parse(t, "gtest-assertion-result.hpp", `#include "gtest/internal/gtest-port.h"
 
 GTEST_DISABLE_MSC_WARNINGS_PUSH_(4251                                   \
 /* class A needs to have dll-interface to be used by clients of class B */)
+
+void operator<<(const testing::internal::Secret&, int);
 
 namespace testing {
 class GTEST_API_ AssertionResult {

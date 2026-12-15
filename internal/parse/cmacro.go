@@ -509,10 +509,14 @@ func (s *candScan) declMacros(i int) []macroCandidate {
 		return found
 	}
 	// A macro call that is a statement of its own, with no semicolon, on lines
-	// of its own in front of a declaration no function head starts with:
+	// of its own in front of the next declaration:
 	//   GTEST_DISABLE_MSC_WARNINGS_PUSH_(4251 /* ... */)
 	//   namespace testing {
-	if s.cpp && len(found) == 1 && hasParen && declKeywords[s.word(j)] && s.onOwnLines(lastFrom, j) {
+	// Only one written at the start of its line, as a namespace-level
+	// statement is: an indented one is in a body, where `ASSERT_EQ(a, b)` on a
+	// line of its own is a statement the grammar reads, and blanking such
+	// calls in gtest_unittest.cc lost two of its functions.
+	if s.cpp && len(found) == 1 && hasParen && s.onOwnLines(lastFrom, j) && s.atLineStart(lastFrom) {
 		return found
 	}
 	if notDeclaration[s.word(j)] {
@@ -694,13 +698,6 @@ func (s *candScan) operatorBefore(open int) (int, bool) {
 	return 0, false
 }
 
-// declKeywords start a C++ declaration that is not a function's head, so a
-// macro call in front of one on a line of its own is no part of it.
-var declKeywords = map[string]bool{
-	"namespace": true, "class": true, "struct": true, "union": true, "enum": true,
-	"template": true, "typedef": true, "using": true,
-}
-
 // onOwnLines reports whether tokens [from, to) begin a line and end one: a
 // newline lies before token from (or it is the first) and before token to.
 func (s *candScan) onOwnLines(from, to int) bool {
@@ -711,6 +708,13 @@ func (s *candScan) onOwnLines(from, to int) bool {
 		return false
 	}
 	return from == 0 || bytes.IndexByte(s.src[s.toks[from-1].end:s.toks[from].start], '\n') >= 0
+}
+
+// atLineStart reports whether token i is the first thing on its line, with no
+// indentation before it.
+func (s *candScan) atLineStart(i int) bool {
+	at := s.toks[i].start
+	return at == 0 || s.src[at-1] == '\n'
 }
 
 // definesBody reports whether the parameter list that opens at token i is
@@ -934,7 +938,7 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 		for _, c := range cands {
 			names[c.name] = true
 		}
-		macroDue = len(cands) > 0 && (stop.early || troubleAtCandidates(root, cands, tags, names))
+		macroDue = len(cands) > 0 && (stop.early || troubleAtCandidates(root, cands, tags, names) || emptyErrorTree(root))
 	}
 
 	// The conditional mask: groups by text, and error nodes on or next to
@@ -1031,7 +1035,8 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 		return nil
 	}
 	var mc *maskContext
-	if condDue || stop.early || len(spans) > 0 || macroDue && lang == "c" {
+	empty := emptyErrorTree(root)
+	if condDue || stop.early || len(spans) > 0 || macroDue && lang == "c" || empty {
 		// C's macro mask is judged with the same extra rules as the
 		// conditional one: a kernel file whose plain parse is one error node
 		// that swallowed most of it is not compared with a masked parse by
@@ -1047,6 +1052,11 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 			if sp.drop {
 				mc.dropped = append(mc.dropped, condSpan{sp.start, sp.start + len(sp.repl)})
 			}
+		}
+		if empty && !stop.early {
+			// A parse that gave up on the whole file read none of it, whatever
+			// it counted: it is judged as one that stopped at the start.
+			mc.plainEarly, mc.plainParsed = true, 0
 		}
 		if len(spans) > 0 && sm.swallows && !stop.early {
 			// The plain parse reached the end of the file, but by reading
@@ -1314,6 +1324,15 @@ func troubleAtCandidates(root *ts.Node, cands []macroCandidate, tags []ts.Tag, n
 		return true
 	})
 	return found
+}
+
+// emptyErrorTree reports a parse that gave up on the whole file: a root marked
+// as having an error with nothing under it, so no error node exists for a
+// candidate to sit in. googletest's gmock-actions.h, 2,360 lines that end in
+// `GTEST_DISABLE_MSC_WARNINGS_POP_()` before the closing `#endif`, came back
+// that way and defined nothing; without the macro it defines 227 names.
+func emptyErrorTree(root *ts.Node) bool {
+	return root != nil && root.HasError() && root.NamedChildCount() == 0
 }
 
 // walkErrors visits every error and missing node, entering only subtrees the
