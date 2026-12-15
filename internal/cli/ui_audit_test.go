@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	stdctx "context"
 	"encoding/json"
@@ -150,16 +151,25 @@ func TestStopGracefullyAsksFirstThenKills(t *testing.T) {
 		t.Skip("no SIGTERM for another process on Windows")
 	}
 	start := func(script string) (*exec.Cmd, chan error) {
+		// The script prints a line once its trap is set: a fixed sleep lost
+		// that race on a loaded machine, and SIGTERM then killed the shell
+		// before it could ignore it.
 		c := exec.Command("sh", "-c", script)
+		out, err := c.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := bufio.NewReader(out).ReadString('\n'); err != nil {
+			t.Fatalf("the shell did not report its trap: %v", err)
+		}
 		done := make(chan error, 1)
 		go func() { done <- c.Wait() }()
-		time.Sleep(200 * time.Millisecond) // let the shell set its trap
 		return c, done
 	}
-	polite, done := start(`trap 'exit 0' TERM; while :; do sleep 0.05; done`)
+	polite, done := start(`trap 'exit 0' TERM; echo ready; while :; do sleep 0.05; done`)
 	if err := stopGracefully(polite.Process.Pid, 5*time.Second, func(int) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +177,7 @@ func TestStopGracefullyAsksFirstThenKills(t *testing.T) {
 		t.Errorf("a process that stops on SIGTERM ended with %v; it was not asked first", err)
 	}
 
-	stubborn, done := start(`trap '' TERM; while :; do sleep 0.05; done`)
+	stubborn, done := start(`trap '' TERM; echo ready; while :; do sleep 0.05; done`)
 	if err := stopGracefully(stubborn.Process.Pid, 300*time.Millisecond, func(int) bool { return true }); err != nil {
 		t.Fatal(err)
 	}

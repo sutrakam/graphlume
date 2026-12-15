@@ -38,7 +38,7 @@ class Widget extends Base // def php.Widget
         $h->save(); // call save -> php.Helper.save
         $w->save(); // call save -> php.Widget.save
         $h?->save(); // call save -> none
-        (new Helper())->save(); // call Helper -> new php.Helper; call save -> none
+        (new Helper())->save(); // call Helper -> new php.Helper; call save -> php.Helper.save high
         $unknown->save(); // call save -> none
         $this->name->trim(); // call trim -> none
     }
