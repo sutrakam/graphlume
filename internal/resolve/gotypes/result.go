@@ -68,14 +68,14 @@ type Use struct {
 	// line table.
 	Call bool
 
-	// Construct is true when the identifier names the type of a conversion or
-	// a composite literal.
+	// Construct is true when the identifier names the type of a composite
+	// literal. A conversion T(x) is not construction.
 	Construct bool
 }
 
 // Rel is the edge kind the fact supports: CALLS for a callee that is a
-// function or method, INSTANTIATES for a conversion or composite construction
-// of a type, REFERENCES for every other use.
+// function or method, INSTANTIATES for a composite literal of a type,
+// REFERENCES for every other use, a conversion included.
 func (u Use) Rel() model.EdgeKind {
 	switch {
 	case u.Construct && u.Obj.Kind == model.KindClass:

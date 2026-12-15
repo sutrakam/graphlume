@@ -319,7 +319,11 @@ func (x *extractor) use(id *ast.Ident, haveEncl bool, encl ObjRef, rel string, f
 	case model.KindFunction, model.KindMethod:
 		u.Call = isCallee
 	case model.KindClass:
-		u.Construct = isCallee || x.construct[id]
+		// A call whose callee is a type is a conversion: it names the type
+		// and builds nothing, so it is a reference, as it is when no
+		// compiler runs (CallTraits.CallConverts). Only a composite literal
+		// constructs.
+		u.Construct = x.construct[id]
 	}
 	ff.Uses = append(ff.Uses, u)
 	x.s.n.Uses++

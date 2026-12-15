@@ -50,6 +50,16 @@ func has(lines []string, want string) bool {
 	return false
 }
 
+func count(lines []string, prefix string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
 func hasPrefix(lines []string, prefix string) bool {
 	for _, l := range lines {
 		if strings.HasPrefix(l, prefix) {
@@ -99,8 +109,16 @@ func TestEveryCallShapeIsRecognisedFromTheSyntaxTree(t *testing.T) {
 			t.Errorf("missing fact %q", want)
 		}
 	}
-	if !hasPrefix(lines, "app/app.go:25 Circle INSTANTIATES") {
-		t.Errorf("a conversion Circle(...) must be INSTANTIATES")
+	// A composite literal constructs the type; a conversion only names it.
+	// Line 25 holds one of each: shapes.Circle(shapes.Circle{R: 1}).
+	if !hasPrefix(lines, "app/app.go:12 Circle INSTANTIATES") {
+		t.Errorf("a composite literal shapes.Circle{...} must be INSTANTIATES")
+	}
+	if n := count(lines, "app/app.go:25 Circle INSTANTIATES"); n != 1 {
+		t.Errorf("line 25 has %d INSTANTIATES facts for Circle, want 1 (the literal, not the conversion)", n)
+	}
+	if !hasPrefix(lines, "app/app.go:25 Circle REFERENCES") {
+		t.Errorf("a conversion Circle(...) must be REFERENCES, as it is without the compiler")
 	}
 	// Two types share the method name Name: each use points at its own.
 	if has(lines, "app/app.go:15 Circle.Name CALLS <- Run") {
