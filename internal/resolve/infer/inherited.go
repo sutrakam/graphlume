@@ -670,7 +670,12 @@ func inheritedBinding(
 		// `$this->m()` reaches T::m, though B declares m too and both are one
 		// level up: a `use` is recorded as an EXTENDS edge, like the parent.
 		// Where an owner at this level is a trait, the traits are the owners.
-		if kindOf != nil && d.spec.Name == "php" && len(owners) > 1 {
+		//
+		// Ruby orders a class's ancestors the same way: the modules it includes
+		// come before its superclass, so `class Error < Base; include
+		// PrecomputedContentTypes` calling `super` in initialize reaches the
+		// module's.
+		if kindOf != nil && (d.spec.Name == "php" || d.spec.Name == "ruby") && len(owners) > 1 {
 			var traits []registry.SymbolIndexEntry
 			var traitNames []string
 			for i, o := range owners {
@@ -915,6 +920,10 @@ func (r *Resolver) ancestorKind(ctx context.Context) func(string) (iface, trait 
 			if c.Kind == string(model.KindInterface) {
 				iface = true
 				trait = trait || c.Trait
+			} else if c.Kind == string(model.KindPackage) && c.Language == "ruby" {
+				// A Ruby module is mixed in, as a PHP trait is used: its
+				// methods come before the superclass's.
+				trait = true
 			} else if isTypeKind(c.Kind) {
 				iface, trait = false, false
 				break
