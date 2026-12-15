@@ -1117,9 +1117,11 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 			if d, ok := c.nestedType(qual); ok {
 				return d
 			}
-			if c.spec.Calls.DynamicSelf && qual != c.class {
+			if c.spec.Calls.DynamicSelf && qual != c.class && !c.classExtends(lastQualSegment(qual)) {
 				// Ruby sends a bare name to self: a class nested in another
-				// does not reach the outer one's methods, only its constants.
+				// does not reach the outer one's methods, only its constants,
+				// unless it also inherits from it (`class Declaration;
+				// class Dynamic < Declaration`).
 				continue
 			}
 			t := typeRef{name: lastQualSegment(qual), fileID: c.fr.FileID, filePath: c.fr.Path, qual: qual, strong: true}
@@ -2301,6 +2303,9 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			delegating = true
 			continue
 		}
+		if c.spec.Calls.DynamicSelf && !rubyReachable(c.fr.Path, s.FilePath) {
+			continue
+		}
 		// A method written in an object literal is a member of some object, and
 		// the index does not say which: it still means the name is declared by
 		// more than one thing, and `ctx.onerror(err)` is not the one class's
@@ -2399,6 +2404,53 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 		stats.CapDropped++
 	}
 	return ambiguousCall
+}
+
+// classExtends reports whether the class the call is written in names name as
+// a supertype where it is declared (`class Dynamic < Declaration`).
+func (c call) classExtends(name string) bool {
+	start := -1
+	for _, s := range c.fr.Symbols {
+		if s.FQN == c.fr.Path+":"+c.class {
+			start = s.StartLine
+			break
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	for _, r := range c.fr.Refs {
+		if r.Line == start && r.Name == name && strings.Contains(r.Kind, "extend") {
+			return true
+		}
+	}
+	return false
+}
+
+// rubyReachable reports whether Ruby code in file from can call a method
+// defined in file to without a require that says so. Ruby loads nothing
+// implicitly: what a file reaches is what is required, the load path (lib/,
+// and app/ where a framework autoloads it) and, for a test, its own tree's
+// helpers. A script in benchmark/ is required by nothing, and library code
+// does not call into spec/.
+func rubyReachable(from, to string) bool {
+	if firstSegment(from) == firstSegment(to) {
+		return true
+	}
+	for _, seg := range strings.Split(path.Dir(to), "/") {
+		if seg == "lib" || seg == "app" {
+			return true
+		}
+	}
+	return false
+}
+
+// firstSegment is a path's top directory, "" for a file at the root.
+func firstSegment(p string) string {
+	if i := strings.IndexByte(p, '/'); i >= 0 {
+		return p[:i]
+	}
+	return ""
 }
 
 // callableFieldNamed reports whether the repository declares, in the calling

@@ -302,3 +302,53 @@ func TestRubyBareCallDoesNotReachTheLexicallyEnclosingClass(t *testing.T) {
 		}
 	}
 }
+
+// Ruby loads nothing implicitly: a method is reachable from a file that
+// requires it, from the load path (lib/, and app/ where a framework autoloads
+// it), or from the caller's own tree. A spec's `subject.post` is not the one
+// `post` a benchmark script in benchmark/ declares, which nothing requires, and
+// library code does not call into spec/. The name alone binds only within that
+// reach.
+func TestRubyNameOnlyBindingStaysWithinReach(t *testing.T) {
+	cases := []struct {
+		caller, callee string
+		bound          bool
+	}{
+		{"spec/api_spec.rb", "benchmark/profile.rb", false},
+		{"lib/grape/router.rb", "spec/support/helper.rb", false},
+		{"spec/api_spec.rb", "lib/grape/endpoint.rb", true},
+		{"benchmark/run.rb", "lib/grape/endpoint.rb", true},
+		{"spec/api_spec.rb", "spec/support/helper.rb", true},
+		{"gems/a/spec/x_spec.rb", "gems/b/lib/b.rb", true},
+	}
+	for _, tc := range cases {
+		idx := index(rubyMethod(1, tc.callee, "Profile.post_route", 11, false))
+		r := New(idx, Options{})
+		ref := callRef(1, "post_route", model.ReceiverName, "subject", 5)
+		fr := rubyFile(tc.caller, enclose(99, "(top level)"), nil, ref)
+		fr.FileID = 10
+		edges, _, _ := resolveOne(t, r, fr)
+		if _, got := edgesByLine(edges)[5]; got != tc.bound {
+			t.Errorf("%s -> %s: bound %v, want %v", tc.caller, tc.callee, got, tc.bound)
+		}
+	}
+}
+
+// The exception: a nested class that inherits from the class it is nested in
+// (`class Declaration; class Dynamic < Declaration`) reaches its methods.
+func TestRubyNestedSubclassReachesItsEnclosingSuperclass(t *testing.T) {
+	idx := index(rubyMethod(1, "lib/declaration.rb", "Declaration.transient", 11, false))
+	r := New(idx, Options{})
+	syms := []registry.EnclosingSymbol{
+		{ID: 50, Name: "Declaration", StartLine: 1, EndLine: 100, FQN: "lib/declaration/dynamic.rb:Declaration", Kind: "class"},
+		{ID: 51, Name: "Dynamic", StartLine: 2, EndLine: 90, FQN: "lib/declaration/dynamic.rb:Declaration.Dynamic", Kind: "class"},
+		{ID: 52, Name: "==", StartLine: 10, EndLine: 13, FQN: "lib/declaration/dynamic.rb:Declaration.Dynamic.==", Kind: "method"},
+	}
+	ext := registry.Reference{ID: 2, Name: "Declaration", Kind: "reference.extends", Line: 2}
+	fr := rubyFile("lib/declaration/dynamic.rb", syms, nil, ext, rubyRef(1, "transient", 12, false))
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	if got, ok := edgesByLine(edges)[12]; !ok || got.dst != 1 {
+		t.Errorf("nested subclass call to its enclosing superclass's method: %+v (%v)", got, ok)
+	}
+}
