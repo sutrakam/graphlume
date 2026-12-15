@@ -1263,6 +1263,29 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 			}
 		}
 	}
+	if w.language == "php" && n.Type(w.lang) == "property_element" {
+		// Declared by its property_declaration, below, which holds the type.
+		// Read again here with none, the property would be two declarations
+		// that disagree, which is no type at all.
+		return
+	}
+	if w.language == "php" && n.Type(w.lang) == "property_declaration" {
+		// `private CachingStream $body;`: the names are the variables of the
+		// property_element children, without the sigil a `$this->body` path
+		// drops.
+		for i := 0; i < n.ChildCount(); i++ {
+			el := n.Child(i)
+			if el == nil || el.Type(w.lang) != "property_element" {
+				continue
+			}
+			for j := 0; j < el.ChildCount(); j++ {
+				if v := el.Child(j); v != nil && v.Type(w.lang) == "variable_name" {
+					names = append(names, shName{text: strings.TrimPrefix(w.text(v), "$"), at: v.StartByte()})
+					break
+				}
+			}
+		}
+	}
 	for i := 0; i < n.ChildCount(); i++ {
 		c := n.Child(i)
 		if c == nil || !c.IsNamed() {

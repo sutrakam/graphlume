@@ -66,3 +66,29 @@ class A {
 		"reference.call.new Bar recv=/bare args=?",
 	})
 }
+
+// A typed property states what `$this->body` holds: `private CachingStream
+// $body;` makes `$this->body->tell()` a call on a CachingStream. A property
+// with no type, or one whose type is a union, states nothing.
+func TestPHPTypedPropertyReceivers(t *testing.T) {
+	res := parse(t, "a.php", `<?php
+class A {
+    private CachingStream $body;
+    protected ?Stream $s = null;
+    private $loose;
+    private Foo|Bar $either;
+    public function run() {
+        $this->body->tell();
+        $this->s->read();
+        $this->loose->go();
+        $this->either->go();
+    }
+}
+`)
+	wantList(t, "receivers", refRows(res), []string{
+		"reference.call go recv=this.either/path args=0",
+		"reference.call go recv=this.loose/path args=0",
+		"reference.call read recv=Stream/type args=0",
+		"reference.call tell recv=CachingStream/type args=0",
+	})
+}
