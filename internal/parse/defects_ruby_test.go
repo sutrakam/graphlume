@@ -69,3 +69,28 @@ end
 	wantList(t, "calls", calls, []string{"extend/thing", "include/host"})
 	wantList(t, "supertypes", supers, []string{"Comparable", "Forwardable", "Hooks"})
 }
+
+// A name written alone in a method body is a call of a method of that name on
+// self unless the method declares a local of it. The grammar reads both as an
+// identifier, so the calls had no reference.
+func TestRubyBareNameInAMethodIsACallUnlessItIsALocal(t *testing.T) {
+	res := parse(t, "a.rb", `class T
+  def run(arg)
+    helper
+    x = 1
+    puts x + arg
+    list.each { |item| item.go }
+    timestamp + 1
+  end
+  value
+end
+`)
+	wantList(t, "references", refRows(res), []string{
+		"reference.call each recv=list/name args=?",
+		"reference.call go recv=item/name args=?",
+		"reference.call helper recv=/bare args=?",
+		"reference.call list recv=/bare args=?",
+		"reference.call puts recv=/bare args=1",
+		"reference.call timestamp recv=/bare args=?",
+	})
+}

@@ -24,6 +24,13 @@ func TestRustResolution(t *testing.T) {
 	got := langEdges(t, rustShopFixture())
 	high := model.ConfidenceHigh
 	wants := []want{
+		// A struct literal builds the struct it names.
+		{"src/cart.rs:Cart.fresh_total", "src/money.rs:Money", high},
+		{"src/cart.rs:Cart.new", "src/cart.rs:Cart", high},
+		{"src/logger.rs:Logger.new", "src/logger.rs:Logger", high},
+		{"src/money.rs:Money.new", "src/money.rs:Money", high},
+		{"src/order.rs:Order.new", "src/order.rs:Order", high},
+		{"src/store.rs:Store.new", "src/store.rs:Store", high},
 		{"src/cart.rs:Cart", "src/cart.rs:Describe", high},
 		{"src/cart.rs:Cart.clone_order", "src/cart.rs:Cart.label", high},
 		{"src/cart.rs:Cart.clone_order", "src/cart.rs:Cart.new", high},

@@ -62,3 +62,23 @@ fn f() {
 		}
 	}
 }
+
+// A struct literal builds a value of the struct it names, as `Slim(b)` does
+// for a tuple struct, so it is recorded the same way; the resolver reads a
+// call that binds to a struct as an instantiation. `Self { .. }` names no
+// struct and is not recorded.
+func TestRustStructLiteralIsAConstruction(t *testing.T) {
+	res := parse(t, "a.rs", `struct Named { a: u8 }
+fn f(b: u8) {
+    let n = Named { a: b };
+    let m = m::Named { a: b };
+}
+impl Named {
+    fn g() -> Self { Self { a: 1 } }
+}
+`)
+	wantList(t, "references", refRows(res), []string{
+		"reference.call Named recv=/bare args=?",
+		"reference.call Named recv=m/scope args=?",
+	})
+}

@@ -352,3 +352,17 @@ def late():
 		}
 	}
 }
+
+// TestPythonCallOnAConstructedValueIsMadeOnThatClass covers `Schema().load(x)`
+// and `fields.Str().serialize(x)`: the receiver is a constructor call written
+// in place, so the method belongs to the class constructed. It was recorded
+// as an unnamed expression, and the call went unbound even where the same
+// call through a variable (`s = Schema(); s.load(x)`) was bound.
+func TestPythonCallOnAConstructedValueIsMadeOnThatClass(t *testing.T) {
+	res := parsePython(t, "def run(x):\n    Schema().load(x)\n    fields.Str().serialize(x)\n    make().other(x)\n    self.Thing().skip(x)\n")
+	for name, want := range map[string]string{"load": "Schema", "serialize": "Str", "other": OpaqueReceiver, "skip": OpaqueReceiver} {
+		if got := receiverOf(t, res, name); got != want {
+			t.Errorf("receiver of %s = %q, want %q", name, got, want)
+		}
+	}
+}

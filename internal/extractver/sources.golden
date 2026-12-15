@@ -1,4 +1,4 @@
-552280fc285649284d78284260ab073cc42a17ecbcfbedf2f77ce5712560390f
+97fe64e128dbe26909f3a63732543f701e9c47bde4b4eaf4c96e67f02571dc3a
 shared 11
 apex 2
 c_sharp 2
@@ -11,8 +11,9 @@ hlsl 1
 java 3
 javascript 1
 php 1
-python 2
-rust 1
+python 3
+ruby 1
+rust 2
 scala 2
 tsx 2
 typescript 3

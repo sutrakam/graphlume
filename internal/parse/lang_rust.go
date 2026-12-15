@@ -68,6 +68,9 @@ func init() {
 (call_expression (identifier) @name) @reference.call
 (call_expression (field_expression (field_identifier) @name)) @reference.call
 (call_expression (scoped_identifier (identifier) @name)) @reference.call
+((struct_expression name: (type_identifier) @name) @reference.call
+  (#not-eq? @name "Self"))
+(struct_expression name: (scoped_type_identifier name: (type_identifier) @name)) @reference.call
 (macro_invocation macro: (identifier) @name) @reference.call.macro
 (macro_invocation macro: (scoped_identifier name: (identifier) @name)) @reference.call.macro
 `, true)

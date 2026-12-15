@@ -1074,6 +1074,10 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				// name: there is no supertype to point an edge at.
 				continue
 			}
+			bareCall := tag.Kind == rubyBareKind
+			if bareCall {
+				tag.Kind = "reference.call"
+			}
 			r := Reference{
 				Name:  tag.Name,
 				Kind:  tag.Kind,
@@ -1175,6 +1179,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				// The qualifier the supertype is written with, if any. See
 				// supertypeQualifier.
 				r.Receiver = supertypeQualifier(p.entry.Name, src, tag.NameRange.StartByte)
+			}
+			if bareCall {
+				r.Receiver, r.ReceiverKind = "", model.ReceiverBare
 			}
 			r.TypeArgs = maskTypeParameters(r.TypeArgs, typeParams)
 			res.References = append(res.References, r)
@@ -1697,6 +1704,9 @@ func (p *genericParser) tagTree(tree *ts.Tree, src []byte) (tags []ts.Tag, imple
 			implementers[tag.NameRange.StartByte] = implementer
 		}
 		tags = append(tags, tag)
+	}
+	if add := treeTagAdders[p.entry.Name]; add != nil {
+		tags = add(tree.RootNode(), p.lang, src, tags)
 	}
 	return tags, implementers, nil
 }

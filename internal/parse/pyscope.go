@@ -706,6 +706,10 @@ func (w *pyWalker) recordCall(call *ts.Node, scope *pyScope) {
 		if callee := w.field(object, "function"); callee != nil &&
 			w.typeOf(callee) == "identifier" && w.text(callee) == pySuper {
 			recv, kind = pySuper, model.ReceiverSuper
+		} else if class := w.constructedClass(object); class != "" {
+			// `Schema().load(x)`: the value is a class constructed where it
+			// is used, as it would be through `s = Schema()`.
+			recv, kind = class, model.ReceiverType
 		}
 	case "attribute":
 		subObj, subAttr := w.field(object, "object"), w.field(object, "attribute")

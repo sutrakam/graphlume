@@ -24,6 +24,14 @@ func TestRubyResolution(t *testing.T) {
 	got := langEdges(t, rubyFixture())
 	high := model.ConfidenceHigh
 	wants := []want{
+		// A method called by its bare name, with no receiver, arguments or
+		// parentheses: an identifier in the grammar, as a local is.
+		{"lib/shop/order.rb:Shop.Order.add_line", "lib/shop/order.rb:Shop.Base.validate", high},
+		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/order.rb:Shop.Base.audit", high},
+		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/order.rb:Shop.Base.validate", high},
+		{"lib/shop/order.rb:Shop.Order.save", "lib/shop/order.rb:Shop.Order.total", high},
+		{"lib/shop/store.rb:Shop.Store.run", "lib/shop/store.rb:Shop.Store.place", high},
+		{"lib/shop/store.rb:Shop.Store.run", "lib/shop/store.rb:Shop.Store.save", high},
 		{"lib/shop/cart.rb:Shop.Cart", "lib/shop/order.rb:Shop.Order", high},
 		{"lib/shop/cart.rb:Shop.Cart", "lib/shop/util.rb:Shop.Auditable", high},
 		{"lib/shop/cart.rb:Shop.Cart.clone_order", "lib/shop/cart.rb:Shop.Cart", high},

@@ -1476,6 +1476,9 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 		return unresolvedCall
 	}
 	if !found {
+		if d, ok := c.builtinImplMember(name); ok {
+			return d
+		}
 		if r.importedFromOutside(c, name) || c.spec.isBuiltinType(name) {
 			return externalCall
 		}
@@ -1738,6 +1741,9 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 	}
 	if known {
 		return ambiguousCall
+	}
+	if d, ok := c.builtinImplMember(name); ok {
+		return d
 	}
 	if r.importedFromOutside(c, name) || c.spec.isBuiltinType(name) {
 		return externalCall
@@ -2333,4 +2339,30 @@ func genericTwin(c call, t typeRef) (registry.SymbolIndexEntry, bool) {
 		}
 	}
 	return first, true
+}
+
+// builtinImplMember binds a call on a value of a builtin type (`u8`, `String`)
+// to a member the repository gives that very type: `impl Trait for u8 { fn
+// m() }` is declared under the owner `u8`, and `b.m()` on a u8 reaches it.
+// The language defines the type, so the repository has no declaration of it;
+// what it has is the impl, and a call counts as the standard library's only
+// when no impl of the repository's gives that type the method.
+func (c call) builtinImplMember(name string) (decision, bool) {
+	// Only Rust lets a repository add a method to a builtin type: an `impl`
+	// of its own trait for it. Elsewhere a repository's declaration of a
+	// platform type's member (a TypeScript `interface Response`) is a
+	// declaration of the platform's, not an addition to it.
+	if languageOfFile(c.fr) != "rust" || !c.spec.isBuiltinType(name) {
+		return decision{}, false
+	}
+	for _, s := range c.cands {
+		if s.Name != c.ref.Name || strings.TrimPrefix(s.FQN, s.FilePath+":") != name+"."+c.ref.Name {
+			continue
+		}
+		t := typeRef{name: name, fileID: s.FileID, filePath: s.FilePath, qual: name, strong: true}
+		if d, ok := c.bindMember(t, ruleStatedType); ok {
+			return d, true
+		}
+	}
+	return decision{}, false
 }
