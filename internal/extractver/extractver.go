@@ -123,7 +123,11 @@ const Shared = "12"
 //
 // c_sharp 3: a generic method call the grammar reads as two comparisons
 // (`var r = Build<T>(a, b)`) is a call (parse/lang_c_sharp.go).
-var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 4, "c_sharp": 3, "tsx": 3,
+//
+// c_sharp 4: local functions are definitions (`A.Run.<locals>.Go`), and a
+// constructor is a function scope rather than a type named after its class
+// (parse/lang_c_sharp.go, parse/shape.go).
+var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 4, "c_sharp": 4, "tsx": 3,
 	"javascript": 2, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
 	"kotlin": 2, "c": 1}
 
