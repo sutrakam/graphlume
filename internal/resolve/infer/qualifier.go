@@ -238,6 +238,16 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 			}
 			return false
 		}
+		m.beneath = func(c registry.SymbolIndexEntry) bool {
+			p := lowerNoExt(c.FilePath)
+			for _, t := range targets {
+				base := strings.TrimSuffix(t, "/index")
+				if strings.HasPrefix(p, base+"/") {
+					return true
+				}
+			}
+			return false
+		}
 		return m
 	}
 
@@ -296,6 +306,13 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 			return false
 		}
 		return strings.HasSuffix(p, suffix) || strings.HasSuffix(p, suffix+"/index")
+	}
+	m.beneath = func(c registry.SymbolIndexEntry) bool {
+		p := "/" + lowerNoExt(c.FilePath)
+		if under != "" && !strings.HasPrefix(p[1:], under) {
+			return false
+		}
+		return strings.Contains(p, suffix+"/")
 	}
 	return m
 }

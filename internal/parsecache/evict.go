@@ -111,7 +111,7 @@ func (c *Cache) Evict(maxBytes int64) (int, error) {
 		if drop[e.Pack] {
 			continue
 		}
-		if err := enc.Encode(logLine{Key: k, Pack: e.Pack, Off: e.Off, Len: e.Len, SHA256: e.SHA256}); err != nil {
+		if err := enc.Encode(logLine{Key: k, Pack: e.Pack, Off: e.Off, Len: e.Len, SHA256: hex.EncodeToString(e.SHA256[:])}); err != nil {
 			return 0, fmt.Errorf("parse cache: %w", err)
 		}
 	}

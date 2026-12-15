@@ -9,7 +9,7 @@ import (
 func TestMakeEmptySubstitutionTruncatedNoPanic(t *testing.T) {
 	// Previously panicked with slice bounds out of range at src[k+1].
 	src := []byte("$(FOO:=")
-	colon, eq, ok := makeEmptySubstitution(src, 0, '(', ')')
+	colon, eq, ok := makeEmptySubstitution(src, 0)
 	if ok || colon != 0 || eq != 0 {
 		t.Fatalf("expected (0, 0, false), got (%d, %d, %v)", colon, eq, ok)
 	}
@@ -17,7 +17,7 @@ func TestMakeEmptySubstitutionTruncatedNoPanic(t *testing.T) {
 
 func TestLangdetectBOMShebang(t *testing.T) {
 	src := []byte("\xEF\xBB\xBF#!/usr/bin/env python3\nprint('hi')\n")
-	res := langdetect.Detect("script_no_ext", src)
+	res := (&langdetect.Detector{}).Detect("script_no_ext", src, nil)
 	if res.Language != "python" {
 		t.Fatalf("expected python for BOM+shebang extensionless file, got %+v", res)
 	}

@@ -512,9 +512,16 @@ func queryDone(ctx context.Context) error {
 // carries both a @name and a capture starting with prefix ("definition." or
 // "reference."). The span is that kind capture's whole node, matching
 // gotreesitter's Tag.Range for definitions and references alike.
+var cgoCursorPool = sync.Pool{
+	New: func() any { return cts.NewQueryCursor() },
+}
+
 func runTags(ctx context.Context, q *cts.Query, root *cts.Node, src []byte, prefix string) ([]TaggedSymbol, error) {
-	cursor := cts.NewQueryCursor()
-	defer cursor.Close()
+	cursor := cgoCursorPool.Get().(*cts.QueryCursor)
+	defer func() {
+		cursor.SetTimeout(0)
+		cgoCursorPool.Put(cursor)
+	}()
 	if err := boundCursor(ctx, cursor); err != nil {
 		return nil, err
 	}
@@ -571,8 +578,11 @@ func runTags(ctx context.Context, q *cts.Query, root *cts.Node, src []byte, pref
 // span, @alias names it, and a row without a path is dropped. Sorting and
 // deduplication are left to filterFacts.
 func runImports(ctx context.Context, q *cts.Query, root *cts.Node, src []byte) ([]Import, error) {
-	cursor := cts.NewQueryCursor()
-	defer cursor.Close()
+	cursor := cgoCursorPool.Get().(*cts.QueryCursor)
+	defer func() {
+		cursor.SetTimeout(0)
+		cgoCursorPool.Put(cursor)
+	}()
 	if err := boundCursor(ctx, cursor); err != nil {
 		return nil, err
 	}
