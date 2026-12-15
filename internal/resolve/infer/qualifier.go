@@ -46,6 +46,11 @@ type module struct {
 	contains func(c registry.SymbolIndexEntry) bool
 	beneath  func(c registry.SymbolIndexEntry) bool
 
+	// reexports returns the files, as lower-case paths without extension, a
+	// name reaches through the module's re-exports when the module is a
+	// barrel file (esbarrel.go). Nil where none are followed.
+	reexports func(name string) map[string]bool
+
 	// what describes the import in the reason attached to an edge.
 	what string
 }
@@ -222,6 +227,7 @@ func (r *Resolver) scriptModule(fromPath, specifier string) module {
 		m.beneath = func(c registry.SymbolIndexEntry) bool {
 			return strings.HasPrefix(lowerNoExt(c.FilePath), dir+"/")
 		}
+		m.reexports = r.barrelReexports(trimScriptExtension(path.Clean(path.Join(path.Dir(fromPath), specifier))))
 		return m
 	}
 

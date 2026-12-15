@@ -105,6 +105,11 @@ const Shared = "12"
 // create(); got('/')`) or exports it as its default; `a?.(x)` and `a!(x)` are
 // calls (parse/lang_javascript.go, parse/shape.go).
 //
+// typescript 5, tsx 4, javascript 3: `export * from './x'` and `export { a }
+// from './x'` add an `export` row beside the plain one, so a name imported
+// from a barrel file is followed to the file that defines it
+// (parse/import_bindings.go).
+//
 // rust 1: calls inside the arguments of an expression macro (`assert_eq!`,
 // `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).
 //
@@ -123,8 +128,8 @@ const Shared = "12"
 //
 // c_sharp 3: a generic method call the grammar reads as two comparisons
 // (`var r = Build<T>(a, b)`) is a call (parse/lang_c_sharp.go).
-var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 4, "c_sharp": 3, "tsx": 3,
-	"javascript": 2, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
+var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 5, "c_sharp": 3, "tsx": 4,
+	"javascript": 3, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
 	"kotlin": 2, "c": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

@@ -1478,6 +1478,11 @@ func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefin
 		}
 		return ambiguousCall, true
 	}
+	if group := reexportedFrom(m, among); len(group) > 0 {
+		if cand, ok := callableFirst(c, group, ruleReExports); ok {
+			return bound(cand), true
+		}
+	}
 	return decision{}, false
 }
 

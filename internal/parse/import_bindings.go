@@ -100,6 +100,10 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 				continue
 			}
 		}
+		if stmt != nil && stmt.IsNamed() && stmt.Type(lang) == "export_statement" {
+			out = append(out, p.reExportRow(stmt, src)...)
+			continue
+		}
 		if stmt == nil || !stmt.IsNamed() || stmt.Type(lang) != "import_statement" {
 			continue
 		}
@@ -155,6 +159,83 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 		}
 	}
 	return out
+}
+
+// # A re-export
+//
+// A barrel file passes names on without binding them in its own scope:
+//
+//	export * from './IsJSON'              Path "./IsJSON", Alias "export"
+//	export { a, b as c } from './m'       Path "./m", Alias "export;show:a"
+//	export * as ns from './m'             no row
+//
+// The rows say what a file that imports the barrel reaches through it, which
+// is how the resolver follows `import { isJSON } from './decorators'` to the
+// file that defines isJSON (barrelMember in internal/resolve/infer). They are
+// written the way a Dart `export` is (parse.ModuleExport, ModuleShowPrefix),
+// and the path stays as written: relative to the barrel. A renamed name is
+// left out of the list: the barrel's name for it is not the one its file
+// defines, so following it there would be a different name. A namespace
+// re-export names a module, not its members, and gives no row. The plain row
+// the import query writes for the same statement is kept beside these.
+
+// reExportRow reads one top-level export statement for a re-export.
+func (p *genericParser) reExportRow(stmt *ts.Node, src []byte) []Import {
+	lang := p.lang
+	source := stmt.ChildByFieldName("source", lang)
+	if source == nil {
+		return nil
+	}
+	path := unquote(source.Text(src))
+	if path == "" {
+		return nil
+	}
+	star, namespace := false, false
+	var shown []string
+	for j := 0; j < stmt.ChildCount(); j++ {
+		c := stmt.Child(j)
+		if c == nil {
+			continue
+		}
+		switch c.Type(lang) {
+		case "*":
+			star = true
+		case "namespace_export":
+			namespace = true
+		case "export_clause":
+			for k := 0; k < c.ChildCount(); k++ {
+				spec := c.Child(k)
+				if spec == nil || !spec.IsNamed() || spec.Type(lang) != "export_specifier" {
+					continue
+				}
+				name := spec.ChildByFieldName("name", lang)
+				alias := spec.ChildByFieldName("alias", lang)
+				if name == nil || (alias != nil && alias.Text(src) != name.Text(src)) {
+					continue
+				}
+				if n := name.Text(src); n != "" && n != "default" && !strings.ContainsAny(n, ",;") {
+					shown = append(shown, n)
+				}
+			}
+		}
+	}
+	var alias string
+	switch {
+	case namespace:
+		return nil
+	case star:
+		alias = ModuleExport
+	case len(shown) > 0:
+		alias = moduleDirectives(ModuleExport, ModuleShowPrefix+strings.Join(shown, ","))
+	default:
+		return nil
+	}
+	imp := Import{Path: path, Alias: alias}
+	imp.Range = model.Range{
+		Start: model.Position{Line: int(stmt.StartPoint().Row) + 1, Col: int(stmt.StartPoint().Column)},
+		End:   model.Position{Line: int(stmt.EndPoint().Row) + 1, Col: int(stmt.EndPoint().Column)},
+	}
+	return []Import{imp}
 }
 
 // # A renamed import

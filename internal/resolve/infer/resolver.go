@@ -263,6 +263,11 @@ type Resolver struct {
 	reachGraphs map[string]*reexportGraph
 	reachMemo   map[string][]string
 
+	// esBarrels is every ECMAScript file's re-export rows, keyed by its path
+	// without extension, read on the first file that needs them. See esbarrel.go.
+	esBarrels       map[string]registry.FileDirectives
+	esBarrelsLoaded bool
+
 	// importGraphs is each transitive language's import rows, read on first use.
 	// See transitive.go.
 	importGraphs map[string]*reexportGraph
@@ -529,6 +534,12 @@ func (r *Resolver) ResolveFile(
 	var routes []dartRoute
 	if spec.ReExports {
 		fileImports, routes = r.reexports(ctx, spec, fileImports)
+	}
+	if esLanguage(spec.Name) {
+		// A barrel's `export ... from` rows are what it passes on, not what it
+		// sees (esbarrel.go).
+		fileImports = withoutReExports(fileImports)
+		r.loadESBarrels(ctx)
 	}
 	if fileModuleLanguages[spec.Name] || spec.Name == "gdscript" || spec.Name == "hcl" {
 		// What a module re-exports, a script extends, or a directory's module blocks name
