@@ -352,3 +352,31 @@ func TestRubyNestedSubclassReachesItsEnclosingSuperclass(t *testing.T) {
 		t.Errorf("nested subclass call to its enclosing superclass's method: %+v (%v)", got, ok)
 	}
 }
+
+// Ruby looks a constant up lexically: `class MultipleParamsBase < Base` inside
+// `module Validators` is Validators::Base, though nine other classes of the
+// repository are called Base. Unresolved, the subclass had no ancestors and
+// every inherited call in it went unbound or was bound by its name alone.
+func TestRubySupertypeIsLookedUpLexically(t *testing.T) {
+	file := "lib/v/validators/multiple_params_base.rb"
+	var bases []registry.SymbolIndexEntry
+	for i, q := range []string{"V.Validators.Base", "V.Middleware.Base", "V.Parser.Base"} {
+		b := def(int64(i+1), "class", "lib/"+q+".rb", q, int64(11+i))
+		b.Exported = true
+		bases = append(bases, b)
+	}
+	idx := index(bases...)
+	r := New(idx, Options{})
+	syms := []registry.EnclosingSymbol{
+		{ID: 50, Name: "V", StartLine: 1, EndLine: 100, FQN: file + ":V", Kind: "module"},
+		{ID: 51, Name: "Validators", StartLine: 2, EndLine: 90, FQN: file + ":V.Validators", Kind: "module"},
+		{ID: 52, Name: "MultipleParamsBase", StartLine: 3, EndLine: 80, FQN: file + ":V.Validators.MultipleParamsBase", Kind: "class"},
+	}
+	ext := registry.Reference{ID: 1, Name: "Base", Kind: "reference.extends", Line: 3}
+	fr := rubyFile(file, syms, nil, ext)
+	fr.FileID = 10
+	edges, _, _ := resolveOne(t, r, fr)
+	if got, ok := edgesByLine(edges)[3]; !ok || got.dst != 1 {
+		t.Errorf("superclass Base: %+v (%v), want V.Validators.Base", got, ok)
+	}
+}

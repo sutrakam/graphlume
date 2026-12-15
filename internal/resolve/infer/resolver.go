@@ -815,6 +815,12 @@ func (r *Resolver) ResolveFile(
 			}
 		}
 
+		// Ruby finds an unqualified constant through the class's lexical
+		// scopes, innermost first (supertype.go).
+		if (edgeKind == model.EdgeExtends || edgeKind == model.EdgeImplements) && ref.Receiver == "" && spec.Calls.DynamicSelf && len(cands) > 1 {
+			cands = lexicalSupertype(fr, ref, cands)
+		}
+
 		// A supertype written with a qualifier is the type that qualifier
 		// names, and not an unqualified namesake (supertype.go).
 		if (edgeKind == model.EdgeExtends || edgeKind == model.EdgeImplements) && ref.Receiver != "" {
