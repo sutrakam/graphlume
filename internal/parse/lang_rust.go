@@ -44,6 +44,13 @@ const (
 	macroFQNMarker = "!"
 )
 
+// # A call with explicit type arguments is a call
+//
+// `assert_all::<FindIter<DFA>>()`, `iter.collect::<Vec<_>>()` and
+// `Parser::parse::<u8>(s)` have a `generic_function` where a plain call has an
+// identifier, so the three call patterns did not see them and the name was
+// never a reference.
+//
 // # Macro invocations are not calls
 //
 // `format!(..)`, `vec![..]`, `print_error!(..)` and `std::println!(..)` are
@@ -68,6 +75,9 @@ func init() {
 (call_expression (identifier) @name) @reference.call
 (call_expression (field_expression (field_identifier) @name)) @reference.call
 (call_expression (scoped_identifier (identifier) @name)) @reference.call
+(call_expression (generic_function (identifier) @name)) @reference.call
+(call_expression (generic_function (field_expression (field_identifier) @name))) @reference.call
+(call_expression (generic_function (scoped_identifier (identifier) @name))) @reference.call
 ((struct_expression name: (type_identifier) @name) @reference.call
   (#not-eq? @name "Self"))
 (struct_expression name: (scoped_type_identifier name: (type_identifier) @name)) @reference.call

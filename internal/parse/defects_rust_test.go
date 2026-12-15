@@ -82,3 +82,22 @@ impl Named {
 		"reference.call Named recv=m/scope args=?",
 	})
 }
+
+// A call that names its type arguments (`f::<T>()`, `x.m::<T>()`,
+// `Type::f::<T>()`) is a call of f and m and f: the grammar wraps the callee in
+// a generic_function, which the plain call patterns do not enter.
+func TestRustCallWithTypeArgumentsIsACall(t *testing.T) {
+	res := parse(t, "a.rs", `fn run(it: Items, p: Parser) {
+    assert_all::<Foo>();
+    it.collect::<Vec<u8>>();
+    Parser::parse::<u8>("x");
+    p.plain();
+}
+`)
+	wantList(t, "references", refRows(res), []string{
+		"reference.call assert_all recv=/bare args=0",
+		"reference.call collect recv=Items/type args=0",
+		"reference.call parse recv=Parser/scope args=1",
+		"reference.call plain recv=Parser/type args=0",
+	})
+}

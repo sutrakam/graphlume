@@ -111,7 +111,11 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 		if typeNode == nil {
 			continue
 		}
-		if typ := plainReturnType(typeNode.Text(src), typeParameters(def, p.lang, src)); typ != "" {
+		typ := plainReturnType(typeNode.Text(src), typeParameters(def, p.lang, src))
+		if typ == "" && p.entry.Name == "rust" && normalizeType(typeNode.Text(src)) == "Self" {
+			typ = rustImplType(def, p.lang, src)
+		}
+		if typ != "" {
 			if out == nil {
 				out = make(map[uint32]string, 16)
 			}
@@ -309,7 +313,18 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 	}
 	callee := w.src[n.StartByte():args.StartByte()]
 	if strings.ContainsAny(string(callee), "()") {
-		// A receiver that is itself a call, or a parenthesised expression.
+		// A receiver that is itself a call, or a parenthesised expression. In
+		// Rust the chain is linked call by call (shape_rust_chain.go), so the
+		// value is the outermost call of the chain, which is bound by then.
+		if w.language == "rust" {
+			if start, ok := w.callByRange[[2]uint32{n.StartByte(), n.EndByte()}]; ok && start != 0 {
+				if w.producerKeys == nil {
+					w.producerKeys = make(map[uint32]string, 8)
+				}
+				w.producerKeys[start] = strings.TrimSpace(string(callee))
+				return start
+			}
+		}
 		return 0
 	}
 	// The last call name that starts before the arguments.
@@ -328,6 +343,10 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 	if rest != "" && !strings.HasPrefix(rest, "<") && !strings.HasPrefix(rest, "::<") {
 		return 0
 	}
+	if w.producerKeys == nil {
+		w.producerKeys = make(map[uint32]string, 8)
+	}
+	w.producerKeys[best] = strings.TrimSpace(string(callee))
 	return best
 }
 
@@ -388,4 +407,25 @@ func (p *genericParser) scriptInstanceTypes(tree *ts.Tree, src []byte, tags []ts
 		}
 		(*out)[tag.NameRange.StartByte] = typ
 	}
+}
+
+// rustImplType is the type an `impl` block is for, as seen from a function in
+// it: `-> Self` in `impl ByteClassSet { fn empty() -> Self }` returns a
+// ByteClassSet, and in `impl Default for Config` a Config. "" outside an impl
+// (a trait's own `-> Self` names no type) and for a type that is not a plain
+// name.
+func rustImplType(def *ts.Node, lang *ts.Language, src []byte) string {
+	for n, depth := def.Parent(), 0; n != nil && depth < 8; n, depth = n.Parent(), depth+1 {
+		switch n.Type(lang) {
+		case "impl_item":
+			t := n.ChildByFieldName("type", lang)
+			if t == nil {
+				return ""
+			}
+			return plainReturnType(t.Text(src), typeParameters(n, lang, src))
+		case "trait_item", "source_file":
+			return ""
+		}
+	}
+	return ""
 }

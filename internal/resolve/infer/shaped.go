@@ -367,7 +367,14 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		c.producerStatesType = rustReturnWins(c)
 		return r.memberByName(c, model.ConfidenceHigh, stats)
 	default:
-		// An expression with no name, or a shape nothing recorded.
+		// An expression with no name, or a shape nothing recorded. A Rust call
+		// on the result of another call (`Builder::new().build()`) carries that
+		// call, whose declared return type types the receiver (returned.go).
+		if c.spec.Name == "rust" && c.ref.ReceiverKind == model.ReceiverExpr && c.ref.ValueLine != 0 {
+			if d, ok := r.callReturned(c, stats); ok {
+				return d
+			}
+		}
 		return r.memberByName(c, model.ConfidenceLow, stats)
 	}
 }

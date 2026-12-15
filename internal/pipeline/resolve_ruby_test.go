@@ -57,6 +57,9 @@ func TestRubyResolution(t *testing.T) {
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/logger.rb:Shop.Logger", high},
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/logger.rb:Shop.Logger.save", high},
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/money.rb:Shop.Money.from_float", high},
+		// `attr_reader :cents` declares the method that `cents` and `other.cents` call.
+		{"lib/shop/money.rb:Shop.Money.add", "lib/shop/money.rb:Shop.Money.cents", high},
+		{"lib/shop/money.rb:Shop.Money.format", "lib/shop/money.rb:Shop.Money.cents", high},
 		{"lib/shop/order.rb:Shop.Order.checkout", "lib/shop/order.rb:Shop.Order.save", high},
 		{"lib/shop/order.rb:Shop.Order.label", "lib/shop/order.rb:Shop.Base.describe", high},
 		{"lib/shop/order.rb:Shop.Order.labels", "lib/shop/order.rb:Shop.Base.describe_all", high},

@@ -458,13 +458,21 @@ func (r *Registry) importsForFile(ctx context.Context, fileID int64) ([]Import, 
 	return out, rows.Err()
 }
 
+// refsForFile returns a file's pending references in the order they are bound.
+//
+// Two calls that begin at the same position are a chain: `Builder::new().build()`
+// has `new` and `build` both at the start of the expression, and a call on the
+// result of another (value_line set) must be bound after the call it was made
+// on, which is what its type is read from. The tags are stored outermost first,
+// so among calls at one position the later-stored is the inner one: those that
+// carry no producer first, then each producer's consumer, innermost first.
 func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, name, kind, receiver, receiver_kind, start_line, start_col, arg_count,
 		       value_line, value_col, reassigns, flags, type_args
 		  FROM symbol_references
 		 WHERE file_id = ? AND resolution = 'pending'
-		 ORDER BY start_line, start_col, name`, fileID)
+		 ORDER BY start_line, start_col, CASE WHEN value_line <> 0 THEN 1 ELSE 0 END, id DESC`, fileID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: references for file %d: %w", fileID, err)
 	}
