@@ -547,6 +547,16 @@ func (r *scriptRefiner) callable(value *ts.Node, name string) bool {
 			cast = true
 			value = value.NamedChild(0)
 			continue
+		case "ternary_expression":
+			// `const run = dry ? dryRun : exec` holds one of two named
+			// functions. A conditional of anything else is a value.
+			if r.typ(r.field(value, "consequence")) != "identifier" || r.typ(r.field(value, "alternative")) != "identifier" {
+				return false
+			}
+			if r.called == nil {
+				r.collectCalled()
+			}
+			return r.called[name]
 		case "identifier":
 			// `got as unknown as (u: string) => string` retypes another
 			// callable; a bare `const a = b` is only an alias.
@@ -802,9 +812,11 @@ func (r *scriptRefiner) refinePair(sn scriptNode) definitionFix {
 // otherwise. `const c = { bold: (s) => ... }` makes `c.bold(x)` a call of it,
 // as `c.bold = (s) => ...` written as a statement already did; a literal in a
 // function body, or one passed as an argument, is a value and not a namespace
-// the file defines.
+// the file defines. Nor is one in a component's script (.vue, .svelte,
+// .astro): its top level is the component's setup, run once per instance, and
+// its constants are that instance's locals.
 func (r *scriptRefiner) refineConstantPair(sn scriptNode, object, declarator *ts.Node) definitionFix {
-	if r.field(declarator, "value") != object {
+	if r.field(declarator, "value") != object || componentScript(r.file) {
 		return definitionFix{drop: true}
 	}
 	name := r.field(declarator, "name")
@@ -826,6 +838,16 @@ func (r *scriptRefiner) refineConstantPair(sn scriptNode, object, declarator *ts
 		return definitionFix{drop: true}
 	}
 	return definitionFix{kind: "definition.method", owner: r.text(name)}
+}
+
+// componentScript reports a single-file component, whose script is parsed
+// with the script grammars.
+func componentScript(file string) bool {
+	switch strings.ToLower(path.Ext(file)) {
+	case ".vue", ".svelte", ".astro":
+		return true
+	}
+	return false
 }
 
 // scriptRequireImports records the path of every `require('p')` in a file,

@@ -55,3 +55,31 @@ main()
 		{Src: "", Dst: "scripts/release.ts:configure"},
 	})
 }
+
+// TestScriptConditionalFunctionConstant: `const run = dry ? dryRun : exec`
+// holds one of two functions, and a file that invokes it by name calls it like
+// a function, as it does a constant that holds what a call returned. A
+// conditional of anything but two names (`cond ? 1 : 2`) stays no definition.
+func TestScriptConditionalFunctionConstant(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"scripts/release.ts": `const isDryRun = process.argv.includes('--dry')
+function dryRun(cmd: string): void { console.log(cmd) }
+function exec(cmd: string): void { console.log(cmd) }
+const runIfNotDry = isDryRun ? dryRun : exec
+const level = isDryRun ? 1 : 2
+
+export function main(): void {
+  runIfNotDry('pnpm')
+}
+`,
+	})
+	wants := []want{
+		{"scripts/release.ts:main", "scripts/release.ts:runIfNotDry", model.ConfidenceHigh},
+	}
+	for _, e := range got {
+		if e.Dst == "scripts/release.ts:level" {
+			t.Errorf("edge %s -> %s: a conditional of two values is no definition", e.Src, e.Dst)
+		}
+	}
+	scoreEdges(t, got, wants, nil, nil)
+}
