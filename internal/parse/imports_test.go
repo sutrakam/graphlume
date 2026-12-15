@@ -186,6 +186,26 @@ import notify "github.com/pay/notification"
 	}
 }
 
+// TestGoDotImportKeepsItsDot: `import . "pkg"` puts the package's exported
+// names in the file's scope, and the resolver can only honour that if the row
+// says so.
+func TestGoDotImportKeepsItsDot(t *testing.T) {
+	res := parse(t, "x.go", `package p
+
+import (
+	. "github.com/pay/matchers"
+	_ "github.com/pay/driver"
+)
+`)
+	got := map[string]string{}
+	for _, i := range res.Imports {
+		got[i.Path] = i.Alias
+	}
+	if a, ok := got["github.com/pay/matchers"]; !ok || a != "." {
+		t.Errorf("dot import = %q (present %v), want alias \".\"", a, ok)
+	}
+}
+
 // TestImportsAreDeduplicated guards the overlapping Go patterns: the aliased
 // and unaliased import_spec rules both match an aliased import.
 func TestImportsAreDeduplicated(t *testing.T) {

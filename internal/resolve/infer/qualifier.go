@@ -177,6 +177,37 @@ func (r *Resolver) goModule(imports importSet, name string) (module, bool) {
 	return m, true
 }
 
+// goDotImported keeps the candidates that lie in a package the file dot
+// imports (`import . "pkg"`), the one way a bare Go identifier reaches past its
+// own package. A candidate must be exported to be seen that way.
+func (r *Resolver) goDotImported(imports importSet, cands []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	var out []registry.SymbolIndexEntry
+	for _, e := range imports.imports {
+		if e.alias != "." {
+			continue
+		}
+		m, ok := r.goModule(importSet{imports: []importEntry{e}}, ".")
+		if !ok || m.where == presenceExternal || m.contains == nil {
+			continue
+		}
+		for _, s := range cands {
+			if s.Exported && m.contains(s) && !containsEntry(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+func containsEntry(xs []registry.SymbolIndexEntry, x registry.SymbolIndexEntry) bool {
+	for _, s := range xs {
+		if s.ID == x.ID {
+			return true
+		}
+	}
+	return false
+}
+
 // scriptExtensions are the extensions an ECMAScript import may write or omit.
 var scriptExtensions = []string{".d.ts", ".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs", ".vue", ".svelte", ".astro"}
 

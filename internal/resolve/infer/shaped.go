@@ -1042,6 +1042,13 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 	if d, ok := r.importedBare(c, reach); ok {
 		return d
 	}
+	if c.rubyArgumentlessHook() {
+		// `before do ... end`: the test framework's hook, run against the
+		// example group. A `def before` of the file belongs to some class
+		// written in a block there (`Class.new(Middleware) do def before`), and
+		// the one `before` some other class declares is not it either.
+		return unresolvedCall
+	}
 
 	// The enclosing scope, innermost first, then the file.
 	if near := innermost(local); len(near) > 0 {
@@ -1109,6 +1116,13 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 			// it, which is nearer than any class of that name elsewhere.
 			if d, ok := c.nestedType(qual); ok {
 				return d
+			}
+			if c.spec.Calls.DynamicSelf && qual != c.class && !c.classExtends(lastQualSegment(qual)) {
+				// Ruby sends a bare name to self: a class nested in another
+				// does not reach the outer one's methods, only its constants,
+				// unless it also inherits from it (`class Declaration;
+				// class Dynamic < Declaration`).
+				continue
 			}
 			t := typeRef{name: lastQualSegment(qual), fileID: c.fr.FileID, filePath: c.fr.Path, qual: qual, strong: true}
 			if d, ok := c.bindMember(t, ruleEnclosingType); ok {
@@ -1212,6 +1226,22 @@ func (r *Resolver) bareBeyondType(c call, reach []registry.SymbolIndexEntry, sta
 		return viaName
 	}
 	return rest
+}
+
+// rubyHooks are the hooks RSpec and Minitest::Spec register by passing a
+// block, with no argument or with a scope (`before(:each)`).
+var rubyHooks = map[string]bool{"before": true, "after": true, "around": true,
+	"prepend_before": true, "append_before": true, "prepend_after": true, "append_after": true}
+
+// rubyArgumentlessHook reports whether a bare Ruby call is a test hook written
+// with a block and no argument list: `before do ... end`, `after { ... }`. A
+// DSL of the repository that registers callbacks by the same name takes the
+// event as an argument (`before(:create) { ... }`), which this leaves alone.
+func (c call) rubyArgumentlessHook() bool {
+	if c.spec.Name != "ruby" || !c.ref.Block || !rubyHooks[c.ref.Name] || c.ref.ReceiverKind != model.ReceiverBare {
+		return false
+	}
+	return !c.ref.ArgCount.Known() || c.ref.ArgCount.Count() == 0
 }
 
 // bareOnOtherType weighs a bare name against methods of types the call is not
@@ -1364,6 +1394,15 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 				return bound(candidate{s, model.ConfidenceMedium, ruleSamePackage + " (several, argument count selects one)"})
 			}
 			return bound(candidate{pkg[0], model.ConfidenceMedium, ruleSamePackage + " (several)"})
+		}
+	}
+	if c.spec.Calls.Imports == ImportsNameDirectories {
+		// Go: past its own package a bare identifier reaches only the exported
+		// names of a dot import (`import . "pkg"`). A function of that name in
+		// any other package, imported by name or not, is not in scope.
+		reach = r.goDotImported(c.imports, reach)
+		if len(reach) == 0 {
+			return unresolvedCall
 		}
 	}
 
@@ -2269,6 +2308,9 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			delegating = true
 			continue
 		}
+		if c.spec.Calls.DynamicSelf && !rubyReachable(c.fr.Path, s.FilePath) {
+			continue
+		}
 		// A method written in an object literal is a member of some object, and
 		// the index does not say which: it still means the name is declared by
 		// more than one thing, and `ctx.onerror(err)` is not the one class's
@@ -2367,6 +2409,53 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 		stats.CapDropped++
 	}
 	return ambiguousCall
+}
+
+// classExtends reports whether the class the call is written in names name as
+// a supertype where it is declared (`class Dynamic < Declaration`).
+func (c call) classExtends(name string) bool {
+	start := -1
+	for _, s := range c.fr.Symbols {
+		if s.FQN == c.fr.Path+":"+c.class {
+			start = s.StartLine
+			break
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	for _, r := range c.fr.Refs {
+		if r.Line == start && r.Name == name && strings.Contains(r.Kind, "extend") {
+			return true
+		}
+	}
+	return false
+}
+
+// rubyReachable reports whether Ruby code in file from can call a method
+// defined in file to without a require that says so. Ruby loads nothing
+// implicitly: what a file reaches is what is required, the load path (lib/,
+// and app/ where a framework autoloads it) and, for a test, its own tree's
+// helpers. A script in benchmark/ is required by nothing, and library code
+// does not call into spec/.
+func rubyReachable(from, to string) bool {
+	if firstSegment(from) == firstSegment(to) {
+		return true
+	}
+	for _, seg := range strings.Split(path.Dir(to), "/") {
+		if seg == "lib" || seg == "app" {
+			return true
+		}
+	}
+	return false
+}
+
+// firstSegment is a path's top directory, "" for a file at the root.
+func firstSegment(p string) string {
+	if i := strings.IndexByte(p, '/'); i >= 0 {
+		return p[:i]
+	}
+	return ""
 }
 
 // callableFieldNamed reports whether the repository declares, in the calling

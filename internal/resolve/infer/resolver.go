@@ -826,6 +826,12 @@ func (r *Resolver) ResolveFile(
 			}
 		}
 
+		// Ruby finds an unqualified constant through the class's lexical
+		// scopes, innermost first (supertype.go).
+		if (edgeKind == model.EdgeExtends || edgeKind == model.EdgeImplements) && ref.Receiver == "" && spec.Calls.DynamicSelf && len(cands) > 1 {
+			cands = lexicalSupertype(fr, ref, cands)
+		}
+
 		// A supertype written with a qualifier is the type that qualifier
 		// names, and not an unqualified namesake (supertype.go).
 		if (edgeKind == model.EdgeExtends || edgeKind == model.EdgeImplements) && ref.Receiver != "" {
@@ -1819,6 +1825,10 @@ type renamedImport struct {
 // it; see memberAliasPrefix there.
 const memberAliasPrefix = "."
 
+// goDotImport is the alias a Go `import . "pkg"` is recorded with: the
+// package's exported names enter the file's scope unqualified.
+const goDotImport = "."
+
 // opaqueReceiver is the receiver internal/parse records for a call on an
 // expression it cannot name. See parse.OpaqueReceiver.
 const opaqueReceiver = "?"
@@ -1871,6 +1881,10 @@ func buildImportSet(spec LanguageSpec, imports []registry.Import) importSet {
 	var byPath map[string]int
 	for _, imp := range imports {
 		member, isMember := strings.CutPrefix(imp.Alias, memberAliasPrefix)
+		if spec.Calls.Imports == ImportsNameDirectories && imp.Alias == goDotImport {
+			// Go's `import . "pkg"` is the whole package, not a member.
+			isMember = false
+		}
 		exported := ""
 		if isMember {
 			// ".local=exported": the member was imported under another name.
