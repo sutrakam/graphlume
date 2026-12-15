@@ -314,6 +314,14 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 					sh.from, sh.chain = inner, true
 					facts.calls[at] = sh
 				}
+			} else if w.language == "kotlin" && sh.kind == model.ReceiverType && !sh.chain && w.chainOf(tag) != 0 {
+				// `C().withEnv()`: typed by the construction it is made on, and
+				// still a link of a chain, recorded at its own name as every
+				// link is. At the start of the chain it shares its position
+				// with `C()`, and the call made on it (`.parse()`) could not
+				// name it apart from the construction (chain.go).
+				sh.chain = true
+				facts.calls[at] = sh
 			}
 			if facts.calls[at].from != 0 {
 				facts.producers = true
@@ -1051,7 +1059,7 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 				// inside `module Rake`: its members are Rake.NameSpace.x.
 				scope = w.push(shScope{parent: scope, kind: shClass, name: outer, hasName: true})
 			}
-			scope = w.push(shScope{parent: scope, kind: shClass, name: name, nameStart: at, hasName: true, generics: w.rustGenericsOf(n)})
+			scope = w.push(shScope{parent: scope, kind: shClass, name: name, nameStart: at, hasName: true, generics: w.genericsOf(n)})
 		}
 	case flags&shMaybeFunc != 0:
 		if w.field(n, "body") != nil {
@@ -1064,7 +1072,7 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 			if recv := w.field(n, "receiver"); recv != nil {
 				s.owner = w.receiverType(recv)
 			}
-			s.generics = w.rustGenericsOf(n)
+			s.generics = w.genericsOf(n)
 			scope = w.push(s)
 		}
 	case flags&shMaybeDecl != 0:
@@ -1971,6 +1979,9 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 	case model.ReceiverName:
 		b, found, local := w.lookupBinding(scope, strings.TrimLeft(shape.receiver, "$@"))
 		switch {
+		case b.typ != "" && w.language == "kotlin" && w.genericBound(scope, b.typ) != "":
+			// `root: T` where the function declares `<T : Cmd>`: a Cmd.
+			return callShape{kind: model.ReceiverType, receiver: w.genericBound(scope, b.typ)}
 		case b.typ != "":
 			return callShape{kind: model.ReceiverType, receiver: b.typ, typeArgs: b.args}
 		case found:

@@ -1,0 +1,205 @@
+package registry
+
+import "strings"
+
+// # What a Kotlin extension function extends
+//
+// `fun ProcessedArgument<T, T>.pair()` is a function written outside any type
+// and called as a method of one: `argument().pair()`. Its qualified name is a
+// free function's, so nothing in the index said which type it extends, and a
+// call could only be bound by its name: two functions called pair (one on
+// ProcessedArgument, one on NullableOption) left `argument().pair()` unbound.
+// The declaration states the type, and the signature the parser stores holds
+// the declaration up to the body, so the type is read from there.
+//
+// extendsColumn selects the signature only where it can name one: a Kotlin
+// function whose signature has a `.` at all. Every other row reads ”, so the
+// column costs nothing outside Kotlin.
+const extendsColumn = `CASE WHEN f.language = 'kotlin' AND s.kind IN ('function', 'method') AND instr(s.signature, '.') > 0 THEN s.signature ELSE '' END`
+
+// KotlinExtension reads the receiver type of a Kotlin extension function from
+// its signature, as the parser stored it (`fun <T : Any> ProcessedArgument<T,
+// T>.pair(): ...`). recv is the receiver's plain type name, without type
+// arguments, nullability or package: ProcessedArgument. A receiver that is one
+// of the function's own type parameters is read as the type that bounds it
+// (`fun <T : TestCommand> T.parse(...)` extends TestCommand), and self is then
+// true when the function declares that it returns the same parameter: it
+// returns its receiver, whatever subtype that is (`fun <T : CliktCommand>
+// T.withEnv(...): T`). recv is "" for a function that extends nothing, a
+// receiver that is a function type, and a type parameter with no bound.
+func KotlinExtension(sig, name string) (recv string, self bool) {
+	if sig == "" || name == "" {
+		return "", false
+	}
+	i := strings.Index(sig, "fun ")
+	if i < 0 || (i > 0 && sig[i-1] != ' ') {
+		return "", false
+	}
+	rest := strings.TrimSpace(sig[i+len("fun "):])
+	bounds := map[string]string{}
+	params := map[string]bool{}
+	if strings.HasPrefix(rest, "<") {
+		end := matchAngle(rest)
+		if end < 0 {
+			return "", false
+		}
+		for _, p := range splitTopLevel(rest[1:end]) {
+			p = strings.TrimSpace(p)
+			for _, mod := range []string{"reified ", "in ", "out "} {
+				p = strings.TrimPrefix(p, mod)
+			}
+			pname, bound, _ := strings.Cut(p, ":")
+			pname = strings.TrimSpace(pname)
+			if pname == "" {
+				continue
+			}
+			params[pname] = true
+			if b := plainKotlinType(bound); b != "" {
+				bounds[pname] = b
+			}
+		}
+		for pname, b := range bounds {
+			// `CommandT : T` where T is bounded in turn.
+			for hops := 0; params[b] && hops < 4; hops++ {
+				b = bounds[b]
+			}
+			if params[b] {
+				b = ""
+			}
+			bounds[pname] = b
+		}
+		rest = strings.TrimSpace(rest[end+1:])
+	}
+	// The receiver runs to the `.` before the name, which is followed by the
+	// parameter list. A name in backticks is the name without them.
+	open := indexTopLevel(rest, '(')
+	if open < 0 {
+		return "", false
+	}
+	head := strings.TrimSpace(rest[:open])
+	switch {
+	case strings.HasSuffix(head, "."+name):
+		head = head[:len(head)-len(name)-1]
+	case strings.HasSuffix(head, ".`"+name+"`"):
+		head = head[:len(head)-len(name)-3]
+	default:
+		return "", false
+	}
+	head = strings.TrimSpace(head)
+	if head == "" || strings.HasPrefix(head, "(") || strings.Contains(head, "->") {
+		return "", false
+	}
+	raw := strings.TrimSuffix(head, "?")
+	if params[raw] {
+		ret := ""
+		if close := matchParen(rest, open); close > 0 {
+			after := strings.TrimSpace(rest[close+1:])
+			if strings.HasPrefix(after, ":") {
+				ret = strings.TrimSpace(after[1:])
+				if j := strings.IndexAny(ret, " ={"); j >= 0 {
+					ret = ret[:j]
+				}
+			}
+		}
+		return bounds[raw], bounds[raw] != "" && ret == raw
+	}
+	return plainKotlinType(raw), false
+}
+
+// plainKotlinType is a written type as a name: `a.b.Foo<T>?` is Foo. A
+// function type, or anything that does not start with a type's name, is "".
+func plainKotlinType(t string) string {
+	t = strings.TrimSpace(t)
+	if j := indexTopLevel(t, '<'); j >= 0 {
+		t = t[:j]
+	}
+	t = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(t), "?"))
+	if k := strings.LastIndexByte(t, '.'); k >= 0 {
+		t = t[k+1:]
+	}
+	if t == "" || t == "*" {
+		return ""
+	}
+	for _, r := range t {
+		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return ""
+		}
+	}
+	return t
+}
+
+// matchAngle returns the index of the `>` that closes the `<` s starts with.
+func matchAngle(s string) int {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<':
+			depth++
+		case '>':
+			if i > 0 && s[i-1] == '-' {
+				continue // `->` in a function type
+			}
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// matchParen returns the index of the `)` that closes the `(` at open.
+func matchParen(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// indexTopLevel is the index of the first b outside angle brackets.
+func indexTopLevel(s string, b byte) int {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == b && depth == 0:
+			return i
+		case c == '<':
+			depth++
+		case c == '>' && (i == 0 || s[i-1] != '-'):
+			depth--
+		}
+	}
+	return -1
+}
+
+// splitTopLevel splits a type parameter list at the commas outside brackets.
+func splitTopLevel(s string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<', '(':
+			depth++
+		case '>', ')':
+			if s[i] == '>' && i > 0 && s[i-1] == '-' {
+				continue
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(out, s[start:])
+}

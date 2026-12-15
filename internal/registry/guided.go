@@ -112,7 +112,7 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 		args = append(args, id)
 	}
 	q := `SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count, f.language, s.return_type, s.flags,
-	             s.start_line, s.start_col, ` + genericColumn + `
+	             s.start_line, s.start_col, ` + genericColumn + `, ` + extendsColumn + `
 	        FROM symbols s INDEXED BY idx_symbols_file_name
 	        JOIN files f ON f.id = s.file_id
 	       WHERE s.index_run_id = ?
@@ -126,9 +126,14 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 	for rows.Next() {
 		var e SymbolIndexEntry
 		var exported, paramCount, flags int
+		var sig string
 		if err := rows.Scan(&e.ID, &e.Name, &e.FQN, &e.Kind, &e.FileID, &e.FilePath,
-			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col, &e.Generic); err != nil {
+			&exported, &paramCount, &e.Language, &e.ReturnType, &flags, &e.Line, &e.Col, &e.Generic, &sig); err != nil {
 			return err
+		}
+		if sig != "" {
+			e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
+			e.Extends = c.internKind(e.Extends)
 		}
 		e.Exported = exported == 1
 		e.setFlags(flags)
@@ -159,7 +164,7 @@ func (c *CandidateCache) InPathPrefix(ctx context.Context, names []string, prefi
 		}
 		rows, err := c.reg.db.QueryContext(ctx, `
 			SELECT s.id, s.name, s.fqn, s.kind, s.file_id, f.path, s.exported, s.param_count,
-			       f.language, s.return_type, s.flags, s.start_line, s.start_col, `+genericColumn+`
+			       f.language, s.return_type, s.flags, s.start_line, s.start_col, `+genericColumn+`, `+extendsColumn+`
 			  FROM files f JOIN symbols s ON s.file_id = f.id
 			 WHERE f.index_run_id = ? AND f.path >= ? AND f.path < ?
 			   AND s.name IN (`+placeholders(len(chunk))+`)

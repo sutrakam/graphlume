@@ -558,6 +558,15 @@ type SymbolIndexEntry struct {
 	// the name followed by `<`, so a base list (`Options : Options<object>`) does not count.
 	// It tells a generic type from a non-generic one of the same name.
 	Generic bool
+
+	// Extends is the type a Kotlin extension function is declared on, read
+	// from its signature (KotlinExtension): ProcessedArgument for `fun
+	// ProcessedArgument<T, T>.pair()`. "" for anything that is not one.
+	// ReturnsReceiver is true where the extension's receiver is a type
+	// parameter it also returns (`fun <T : X> T.withEnv(): T`): a call of it
+	// has the type of what it was called on.
+	Extends         string
+	ReturnsReceiver bool
 }
 
 // setFlags reads the symbols.flags bit set into the entry.

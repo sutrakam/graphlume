@@ -18,6 +18,9 @@ var signatureExempt = map[string]string{
 	"Line":     "orders candidates within one file only (CandidateBefore); the order of a file's definitions is in its summary hash",
 	"Col":      "as Line",
 	"Generic":  "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (a type parameter)",
+	"Extends":  "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the receiver type)",
+	// The receiver type parameter and the declared return type, both in the signature.
+	"ReturnsReceiver": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries",
 }
 
 // TestSymbolSignatureCoversEveryJudgedField fails when SymbolIndexEntry gains a

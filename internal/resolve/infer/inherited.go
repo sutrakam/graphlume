@@ -120,6 +120,23 @@ type deferredRef struct {
 	srcID    int64
 	hasSrc   bool
 
+	// args is the call's argument count, which chooses among overloads of an
+	// extension function an ancestor declares (kotlinext.go).
+	args model.Arity
+
+	// ceiling, where set, caps what the drain binds the reference at: the
+	// receiver's type rests on another binding (a chain, kotlinext.go), and the
+	// edge is no more confident than that one. via is said after the reason.
+	ceiling model.Confidence
+	via     string
+
+	// pending are the references of the calls the receiver's type was read
+	// through that were themselves parked, each assumed to return its own
+	// receiver (kotlinext.go). The drain binds them first, being earlier in
+	// the queue; the reference is bound only if each was bound to a function
+	// that does, and no more confidently than they were.
+	pending []int64
+
 	// static is true when the receiver's class is STATED by the source rather
 	// than read off a token: see static.go. receiver then holds that class's
 	// name, and ownership up the chain is decided by qualified name alone.
@@ -235,6 +252,7 @@ func (r *Resolver) deferStatic(
 		filePath:    fr.Path,
 		line:        ref.Line,
 		col:         ref.Col,
+		args:        ref.ArgCount,
 		static:      true,
 		fallback:    fallback,
 		hasFallback: hasFallback,
@@ -290,6 +308,8 @@ func (r *Resolver) Deferred() int { return len(r.deferred) }
 func (r *Resolver) ResolveDeferred(ctx context.Context, stats *Stats) ([]model.Edge, []registry.RefOutcome, error) {
 	queued := r.deferred
 	r.deferred, r.parked = nil, nil
+	r.drained = nil
+	defer func() { r.drained = nil }()
 	// What an earlier drain learned about the hierarchy is not carried into
 	// this one: edges may have been written in between.
 	r.supertypes = nil
@@ -358,6 +378,17 @@ func (r *Resolver) drainChunk(
 		if d.static {
 			best, ok, ambiguous = settleStatic(d, best, ok, ambiguous)
 			fromAncestry = fromAncestry && ok
+		}
+		if ok && fromAncestry && d.ceiling != "" {
+			best.confidence = weaker(best.confidence, d.ceiling)
+			best.reason += d.via
+		}
+		if ok && len(d.pending) > 0 {
+			best, ok = r.settlePending(d, best)
+			ambiguous = ambiguous && ok
+		}
+		if ok && !ambiguous && d.spec.Calls.ExtensionCalls {
+			r.noteDrained(d.refID, best, cands)
 		}
 
 		if ambiguous {
@@ -699,6 +730,11 @@ func inheritedBinding(
 			}
 		}
 
+		if len(owners) > 1 {
+			if best, ok := ancestorOverloads(d, owners, ownerNames, depth); ok {
+				return best, true, false
+			}
+		}
 		switch len(owners) {
 		case 0:
 			frontier = next
@@ -737,7 +773,9 @@ var inheritsNoPrivate = map[string]bool{"java": true, "c_sharp": true, "kotlin":
 func ancestorOwns(d deferredRef, ancestor string, c registry.SymbolIndexEntry) bool {
 	if d.static {
 		owner, ok := memberOwner(c)
-		return ok && owner == ancestor
+		// Or a Kotlin extension function declared on the ancestor
+		// (kotlinext.go): `fun TestCommand.parse()` called on a subclass.
+		return ok && owner == ancestor || extendsAncestor(d.spec, ancestor, c)
 	}
 	return receiverMatches(d.spec, ancestor, c)
 }
