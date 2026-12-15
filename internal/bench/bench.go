@@ -57,6 +57,9 @@ type Case struct {
 	// ending in "/" is a prefix match; anything else matches a path suffix or
 	// an exact symbol name.
 	Expect []string `json:"expect" yaml:"expect"`
+	// ExpectNone marks a negative-control / abstention case where an empty
+	// pack (0 items) is the expected honest answer.
+	ExpectNone bool `json:"expect_none,omitempty" yaml:"expect_none,omitempty"`
 	// Forbid are things that must NOT appear — the unrelated module a naive
 	// keyword search drags in. A benchmark with no forbid list measures recall
 	// only, and recall alone is trivially gamed by returning everything.
@@ -153,6 +156,10 @@ func Score(c Case, pack devctx.Pack) Result {
 	sort.Strings(res.Missing)
 	sort.Strings(res.Violations)
 
+	if c.ExpectNone {
+		res.Passed = len(pack.Items) == 0 && len(res.Violations) == 0 && !res.OverBudget
+		return res
+	}
 	res.Passed = len(res.Missing) == 0 && len(res.Violations) == 0 && !res.OverBudget
 	return res
 }
@@ -431,7 +438,7 @@ func Validate(cases []Case) error {
 		if strings.TrimSpace(c.Task) == "" {
 			problems = append(problems, fmt.Errorf("case %d (%q): empty task", i, c.ID))
 		}
-		if len(c.Expect) == 0 {
+		if len(c.Expect) == 0 && !c.ExpectNone {
 			problems = append(problems, fmt.Errorf("case %d (%q): empty expect list, the case would pass without measuring anything", i, c.ID))
 		}
 		for j, want := range c.Expect {
