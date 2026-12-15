@@ -241,6 +241,13 @@ var implicitThisLanguages = map[string]bool{
 // Ruby local is invoked with `.call`, never with parentheses.
 var callsNeverReachVariables = map[string]bool{"java": true, "ruby": true}
 
+// returnedCallLanguages are the languages whose indirect call of a local
+// carries the call that initialised the local (callShape.from), so that a
+// local holding the function another function returns (`const use = make();
+// use()`) can be followed to it. JavaScript and TypeScript, in which a
+// factory returning a function it declares is an everyday shape.
+var returnedCallLanguages = map[string]bool{"javascript": true, "typescript": true, "tsx": true}
+
 // callConstructsLanguages are the languages that construct an object by
 // calling its type with no keyword: `val q = Queue()`.
 var callConstructsLanguages = map[string]bool{
@@ -280,7 +287,7 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 	for _, tag := range tags {
 		w.want[tag.NameRange.StartByte] = struct{}{}
 	}
-	if returnsTypes(w.language) {
+	if returnsTypes(w.language) || returnedCallLanguages[w.language] {
 		w.callEnds = make(map[uint32]uint32, len(tags))
 		for _, tag := range tags {
 			if isCallTag(tag.Kind) {
@@ -2037,8 +2044,14 @@ func (w *shWalker) typedShape(shape callShape, scope int, name string) callShape
 	case model.ReceiverBare:
 		// `callback()` where callback is a parameter names no definition —
 		// in a language where a variable can be called at all.
-		if _, found, local := w.lookup(scope, name); found && local && !callsNeverReachVariables[w.language] {
+		if b, found, local := w.lookupBinding(scope, name); found && local && !callsNeverReachVariables[w.language] {
 			shape.indirect = true
+			if returnedCallLanguages[w.language] {
+				// `const use = make(); use()`: the local holds what make
+				// returned, which the resolver may know (returned.go in
+				// internal/resolve/infer).
+				shape.from = b.from
+			}
 		}
 	case model.ReceiverName:
 		b, found, local := w.lookupBinding(scope, strings.TrimLeft(shape.receiver, "$@"))

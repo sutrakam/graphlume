@@ -115,6 +115,10 @@ const Shared = "12"
 // `const x = { ... }` is a method of x, and a constant the file invokes that
 // holds `cond ? f : g` is a definition (parse/lang_javascript.go).
 //
+// typescript 6, tsx 5, javascript 4: a call of a local initialised by one
+// plain call (`const use = make(); use()`) carries that call's position, so
+// the resolver can follow it to the function make returns (parse/shape.go).
+//
 // rust 1: calls inside the arguments of an expression macro (`assert_eq!`,
 // `vec!`, `println!`) are references (parse/lang_rust_macroargs.go).
 //
@@ -162,8 +166,8 @@ const Shared = "12"
 //
 // c 4 (and cpp 4): the line scan of an oversized file reads a function
 // defined at the margin as a function (parse/linescan.go).
-var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 5, "c_sharp": 5, "tsx": 4,
-	"javascript": 3, "rust": 3, "cpp": 4, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 6, "c_sharp": 5, "tsx": 5,
+	"javascript": 4, "rust": 3, "cpp": 4, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 3, "c": 4}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
