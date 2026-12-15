@@ -22,3 +22,37 @@ func TestLangdetectBOMShebang(t *testing.T) {
 		t.Fatalf("expected python for BOM+shebang extensionless file, got %+v", res)
 	}
 }
+
+func TestRustNestedMacroRulesExtracted(t *testing.T) {
+	p := NewRegistry().ForLanguage("rust")
+	if p == nil {
+		t.Fatal("expected rust parser")
+	}
+	src := []byte(`
+macro_rules! __ensure {
+    ($ensure:item) => {
+        #[macro_export]
+        macro_rules! ensure {
+            ($cond:expr) => {};
+        }
+    };
+}
+fn caller() {
+    ensure!(true);
+}
+`)
+	res, err := p.Parse(t.Context(), "src/macros.rs", src)
+	if err != nil || res.Status == StatusFailed {
+		t.Fatalf("unexpected parse failure: err=%v status=%s reason=%s", err, res.Status, res.Reason)
+	}
+	found := false
+	for _, s := range res.Symbols {
+		if s.Name == "ensure" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected nested macro_rules! ensure to be extracted, got symbols: %+v", res.Symbols)
+	}
+}

@@ -113,3 +113,59 @@ func mutableStatics(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags [
 	}
 	return fixes
 }
+
+// appendRustNestedMacroTags extracts `macro_rules! name` definitions nested
+// inside an outer `macro_definition`'s `token_tree` (for example anyhow's
+// `__ensure` wrapper that emits `macro_rules! ensure`).
+func appendRustNestedMacroTags(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
+	if root == nil {
+		return tags
+	}
+	seen := make(map[uint32]bool, 8)
+	for _, t := range tags {
+		if strings.HasPrefix(t.Kind, "definition") {
+			seen[t.NameRange.StartByte] = true
+		}
+	}
+	stack := []*ts.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == nil {
+			continue
+		}
+		if n.Type(lang) == "token_tree" {
+			cc := n.ChildCount()
+			for i := 0; i+2 < cc; i++ {
+				kw := n.Child(i)
+				bang := n.Child(i + 1)
+				name := n.Child(i + 2)
+				if kw == nil || bang == nil || name == nil {
+					continue
+				}
+				if kw.Type(lang) == "identifier" && kw.Text(src) == "macro_rules" &&
+					bang.Type(lang) == "!" && name.Type(lang) == "identifier" {
+					nm := name.Text(src)
+					if nm != "" && !strings.HasPrefix(nm, "$") && !seen[name.StartByte()] {
+						seen[name.StartByte()] = true
+						tags = append(tags, ts.Tag{
+							Kind:      "definition.function.macro",
+							Name:      nm,
+							NameRange: name.Range(),
+							Range: ts.Range{
+								StartByte:  kw.StartByte(),
+								EndByte:    name.EndByte(),
+								StartPoint: kw.StartPoint(),
+								EndPoint:   name.EndPoint(),
+							},
+						})
+					}
+				}
+			}
+		}
+		for i := n.ChildCount() - 1; i >= 0; i-- {
+			stack = append(stack, n.Child(i))
+		}
+	}
+	return tags
+}
