@@ -272,3 +272,20 @@ var corePrefixes = map[string][]string{
 	// Minitest: `assert_equal`, `refute_nil`.
 	"ruby": {"assert_", "refute_"},
 }
+
+// objectMembers are, per language, the members every value has because the
+// root type declares them: C#'s System.Object. A receiver named like a type
+// that overrides one is no evidence that the call reaches that override, since
+// a value of any other type answers the call too: `value.Equals(x)` on an
+// `object value` parameter was bound to the Equals of commandline's Token
+// subclass Value by the name alone, and judged wrong each time.
+var objectMembers = map[string]map[string]struct{}{
+	"c_sharp": words(`ToString Equals GetHashCode GetType`),
+}
+
+// isObjectMemberName reports whether every value of the language has a member of
+// this name.
+func (s LanguageSpec) isObjectMemberName(name string) bool {
+	_, ok := objectMembers[s.Name][name]
+	return ok
+}

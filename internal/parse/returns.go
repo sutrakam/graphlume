@@ -41,7 +41,7 @@ import (
 var returnTypeNodes = map[string]map[string]string{
 	"go":         {"function_declaration": "result", "method_declaration": "result"},
 	"java":       {"method_declaration": "type"},
-	"c_sharp":    {"method_declaration": "returns", "local_function_statement": "type"},
+	"c_sharp":    {"method_declaration": "returns", "local_function_statement": "type", "property_declaration": "type"},
 	"typescript": tsReturnNodes,
 	"tsx":        tsReturnNodes,
 	"rust":       {"function_item": "return_type", "function_signature_item": "return_type"},
@@ -84,7 +84,11 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 	}()
 	root := tree.RootNode()
 	for _, tag := range tags {
-		if !strings.HasPrefix(tag.Kind, "definition.method") && !strings.HasPrefix(tag.Kind, "definition.function") {
+		if !strings.HasPrefix(tag.Kind, "definition.method") && !strings.HasPrefix(tag.Kind, "definition.function") &&
+			(p.entry.Name != "c_sharp" || tag.Kind != "definition.field") {
+			// A C# property is a field (lang_c_sharp.go) that states its type
+			// as a method states what it returns: `Parser.Default.Parse()` is
+			// a call on what `Default` declares it is.
 			continue
 		}
 		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)

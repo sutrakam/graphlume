@@ -176,3 +176,64 @@ func (c call) returnedType(def registry.SymbolIndexEntry) (typeRef, bool) {
 	}
 	return typeRef{}, false
 }
+
+// ruleStaticProperty is the reason an edge bound through a property's stated
+// type carries.
+const ruleStaticProperty = "declared on the type of the property the receiver reads"
+
+// callOnStaticProperty binds `Parser.Default.ParseArguments(...)`: a call on
+// a property of a type, read through the type's name. The property states its
+// type as a method states what it returns (internal/parse/returns.go reads
+// both), so the receiver holds a value of that type and the call is its
+// member's.
+//
+// Only a receiver of two names, a type and a property it declares in the
+// type's own file: `Parser` must be a type the call can see, and `Default`
+// one property of it whose stated type is one type of the repository. Anything
+// else is no answer and the call goes on through the rules it took before. A
+// member the stated type does not itself declare is left to those rules too,
+// as returned.go leaves an inherited one.
+//
+// The edge is no more confident than the weaker of the two bindings it rests
+// on: the type the head names, and the member of the property's type.
+func (r *Resolver) callOnStaticProperty(c call, segs []string) (decision, bool) {
+	if len(segs) != 2 || c.typesNamed == nil || !c.spec.Calls.TypesAreCapitalised || !capitalised(segs[0]) {
+		return decision{}, false
+	}
+	// The head is a receiver, not a name the file calls, so its definitions
+	// may not have been fetched with the call's candidates; typesNamed adds
+	// them to c.symbols, which typeNamed reads.
+	c.typesNamed(segs[0])
+	owner, found, _ := r.typeNamed(c, segs[0])
+	if !found {
+		return decision{}, false
+	}
+	want := owner.filePath + ":" + owner.qual + "." + segs[1]
+	var prop registry.SymbolIndexEntry
+	n := 0
+	for _, s := range c.typesNamed(segs[1]) {
+		if s.FileID == owner.fileID && s.FQN == want && s.Kind == string(model.KindField) {
+			prop = s
+			n++
+		}
+	}
+	if n != 1 || prop.ReturnType == "" {
+		return decision{}, false
+	}
+	t, ok := c.returnedType(prop)
+	if !ok {
+		return decision{}, false
+	}
+	d, ok := c.bindMember(t, ruleStaticProperty)
+	if !ok || d.verdict != verdictBound {
+		return decision{}, false
+	}
+	if !owner.strong {
+		d.best.confidence = weaker(d.best.confidence, c.spec.Calls.Measured.uniqueTypeName())
+	}
+	if d.best.confidence == model.ConfidenceExact {
+		d.best.confidence = model.ConfidenceHigh
+	}
+	d.best.reason += ", from " + segs[0] + "." + segs[1]
+	return d, true
+}

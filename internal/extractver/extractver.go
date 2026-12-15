@@ -116,7 +116,10 @@ const Shared = "12"
 // scala 2, apex 2, d 1: Scala vals and vars with a value in a class, object or
 // trait body are fields; Apex fields, constants and properties are fields; a D
 // template (and a mixin template's) is a package that owns its members.
-var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 4, "c_sharp": 2, "tsx": 3,
+//
+// c_sharp 3: a generic method call the grammar reads as two comparisons
+// (`var r = Build<T>(a, b)`) is a call (parse/lang_c_sharp.go).
+var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 4, "c_sharp": 3, "tsx": 3,
 	"javascript": 2, "rust": 3, "cpp": 2, "cuda": 1, "hlsl": 1, "php": 1, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
 	"kotlin": 1, "c": 1}
 

@@ -104,6 +104,7 @@ func init() {
 (object_creation_expression type: (qualified_name (identifier) @name .) arguments: (argument_list) @args)
 (object_creation_expression type: (generic_name . (identifier) @name) arguments: (argument_list) @args)
 (object_creation_expression type: (qualified_name (generic_name . (identifier) @name) .) arguments: (argument_list) @args)
+(binary_expression (binary_expression [(identifier) @name (member_access_expression name: (identifier) @name)] "<" [(identifier) (qualified_name) (member_access_expression)]) ">" (tuple_expression) @args)
 `
 	arityDialects["c_sharp"] = arityDialect{
 		items:  map[string]bool{"parameter": true, "argument": true},
