@@ -640,6 +640,14 @@ func (s *candScan) trailingMacros(i int) []macroCandidate {
 	if len(found) == 0 {
 		return nil
 	}
+	// Specifiers written after the annotation belong to the same declarator:
+	//   ~Exception() YAML_CPP_NOEXCEPT override;      void f() FOO final = 0;
+	for s.cpp && (s.word(k) == "override" || s.word(k) == "final" || s.word(k) == "const" || s.word(k) == "noexcept") {
+		k++
+	}
+	if s.cpp && s.punct(k, '=') && (s.word(k+1) == "default" || s.word(k+1) == "delete" || s.toks[min(k+1, len(s.toks)-1)].kind == ctOther) {
+		k += 2
+	}
 	switch {
 	case s.punct(k, '{'):
 		for n := range found {

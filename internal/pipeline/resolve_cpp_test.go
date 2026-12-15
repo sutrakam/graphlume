@@ -62,11 +62,93 @@ func TestCPPResolution(t *testing.T) {
 		{Src: "third_party/other.cpp:total_area", Dst: "src/shape.cpp:clamp"},
 	}
 	// A function of an anonymous namespace in a neighbour that the file does not
-	// include: no include reaches it, so the same-directory tier binds it, wrongly
-	// and at low.
-	known := want{Src: "src/stats.cpp:variance", Dst: "src/shape.cpp:helper"}
-	scoreEdges(t, got, wants, forbid, nil, known)
-	capped(t, got, []want{{known.Src, known.Dst, model.ConfidenceLow}})
+	// include has internal linkage: nothing outside shape.cpp can name it, and
+	// the same-directory tier used to bind it, wrongly and at low.
+	forbid = append(forbid, want{Src: "src/stats.cpp:variance", Dst: "src/shape.cpp:helper"})
+	scoreEdges(t, got, wants, forbid, nil)
+}
+
+// TestCPPQualifiedCallsAndSplitMembers covers what a C++ library's layout does:
+// a class declared in include/ and its members defined in src/, a call through
+// a namespace (`geo::helper(2)`, `geo::util::twice(3)`), a call through a
+// class (`Point::origin()`), `new Circle(1.0)`, and a mock expectation that
+// names a method without calling it.
+func TestCPPQualifiedCallsAndSplitMembers(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"include/shape.h": `#pragma once
+namespace geo {
+class Point {
+ public:
+  Point(int x, int y);
+  int x() const;
+  static Point origin();
+};
+class Shape {
+ public:
+  virtual ~Shape() {}
+  void describe() const;
+  Point center() const;
+};
+class Circle : public Shape {
+ public:
+  Circle(double r) : r_(r) {}
+  void grow();
+ private:
+  double r_;
+};
+void helper(int n);
+namespace util { int twice(int v); }
+}
+`,
+		"src/shape.cpp": `#include "shape.h"
+namespace geo {
+Point::Point(int x, int y) {}
+int Point::x() const { return 1; }
+Point Point::origin() { return Point(0, 0); }
+void Circle::grow() {}
+void Shape::describe() const { helper(1); }
+Point Shape::center() const { return Point::origin(); }
+void helper(int n) { util::twice(n); }
+namespace util { int twice(int v) { return v * 2; } }
+}
+`,
+		"src/main.cpp": `#include "shape.h"
+using namespace geo;
+int run(Shape& s, Circle* c) {
+  Point p = Point::origin();
+  s.describe();
+  c->grow();
+  geo::helper(2);
+  auto* h = new Circle(1.0);
+  return p.x() + geo::util::twice(3);
+}
+`,
+		"test/mock_test.cpp": `#include "shape.h"
+void expectations() {
+  EXPECT_CALL(handler, twice(_));
+}
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"src/main.cpp:run", "src/shape.cpp:Point.origin", high},
+		{"src/main.cpp:run", "src/shape.cpp:Shape.describe", high},
+		{"src/main.cpp:run", "src/shape.cpp:Circle.grow", high},
+		{"src/main.cpp:run", "src/shape.cpp:helper", high},
+		{"src/main.cpp:run", "src/shape.cpp:twice", high},
+		{"src/main.cpp:run", "src/shape.cpp:Point.x", high},
+		{"src/main.cpp:run", "include/shape.h:Circle", high},
+		{"src/shape.cpp:Shape.center", "src/shape.cpp:Point.origin", high},
+		{"src/shape.cpp:helper", "src/shape.cpp:twice", high},
+		{"src/shape.cpp:Shape.describe", "src/shape.cpp:helper", high},
+	}
+	forbid := []want{{Src: "test/mock_test.cpp:expectations", Dst: "src/shape.cpp:twice"}}
+	// Also true, and not what this test is about.
+	extra := []want{
+		{Src: "include/shape.h:Circle", Dst: "include/shape.h:Shape"},
+		{Src: "src/shape.cpp:Point.origin", Dst: "src/shape.cpp:Point.Point"},
+	}
+	scoreEdges(t, got, wants, forbid, extra)
 }
 
 func cppFixture() map[string]string {

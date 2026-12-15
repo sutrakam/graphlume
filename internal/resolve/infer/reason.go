@@ -78,6 +78,7 @@ var reasonTable = []struct {
 	{ruleQualifiedModule, ReasonQualifiedModule, "qualified_module"},
 	{ruleQualifiedPackage, ReasonQualifiedPackage, "qualified_package"},
 	{ruleQualifiedFile, ReasonQualifiedFile, "qualified_file"},
+	{ruleNamespace, ReasonQualifiedFile, "qualified_namespace"},
 	{ruleOwnExports, ReasonOwnExports, "own_exports"},
 	{ruleImportedObject, ReasonImportedObject, "imported_object"},
 	{ruleStatedType, ReasonStatedType, "stated_type"},

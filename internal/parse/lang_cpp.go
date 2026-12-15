@@ -54,6 +54,15 @@ func init() {
 
 (call_expression (identifier) @name) @reference.call
 (call_expression (field_expression (field_identifier) @name)) @reference.call
+(call_expression (template_function name: (identifier) @name)) @reference.call
+(call_expression (field_expression (template_method name: (field_identifier) @name))) @reference.call
+(call_expression (qualified_identifier [(identifier) (template_function name: (identifier) @name)] @name .)) @reference.call
+(call_expression (qualified_identifier (qualified_identifier [(identifier) (template_function name: (identifier) @name)] @name .) .)) @reference.call
+(call_expression (qualified_identifier (qualified_identifier (qualified_identifier [(identifier) (template_function name: (identifier) @name)] @name .) .) .)) @reference.call
+(new_expression type: (type_identifier) @name @reference.call.new)
+(new_expression type: (template_type name: (type_identifier) @name) @reference.call.new)
+(new_expression type: (qualified_identifier name: (type_identifier) @name) @reference.call.new)
+(new_expression type: (qualified_identifier name: (template_type name: (type_identifier) @name)) @reference.call.new)
 
 (declaration type: (type_identifier) @name @reference.call.new (init_declarator declarator: (identifier) value: (argument_list)))
 (declaration type: (type_identifier) @name @reference.call.new (init_declarator declarator: (identifier) value: (initializer_list)))
