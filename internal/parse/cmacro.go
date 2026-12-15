@@ -508,6 +508,13 @@ func (s *candScan) declMacros(i int) []macroCandidate {
 		(lastFrom == 0 || bytes.IndexByte(s.src[s.toks[lastFrom-1].end:s.toks[lastFrom].start], '\n') >= 0) {
 		return found
 	}
+	// A macro call that is a statement of its own, with no semicolon, on lines
+	// of its own in front of a declaration no function head starts with:
+	//   GTEST_DISABLE_MSC_WARNINGS_PUSH_(4251 /* ... */)
+	//   namespace testing {
+	if s.cpp && len(found) == 1 && hasParen && declKeywords[s.word(j)] && s.onOwnLines(lastFrom, j) {
+		return found
+	}
 	if notDeclaration[s.word(j)] {
 		return nil
 	}
@@ -623,8 +630,12 @@ func (s *candScan) trailingMacros(i int) []macroCandidate {
 	if open <= 0 || !s.punct(open, '(') {
 		return nil
 	}
-	name := s.word(open - 1)
-	if name == "" || controlWords[name] || notDeclaration[name] || isMacroName(name) {
+	nameTok := open - 1
+	name := s.word(nameTok)
+	if op, ok := s.operatorBefore(open); ok {
+		// `T& operator=(T&& rhs) MACRO {`: the list is an operator's.
+		nameTok, name = op, "operator"
+	} else if name == "" || controlWords[name] || notDeclaration[name] || isMacroName(name) {
 		return nil
 	}
 	var found []macroCandidate
@@ -651,7 +662,7 @@ func (s *candScan) trailingMacros(i int) []macroCandidate {
 	switch {
 	case s.punct(k, '{'):
 		for n := range found {
-			found[n].expect = s.toks[open-1].start
+			found[n].expect = s.toks[nameTok].start
 		}
 	case s.punct(k, ';'):
 	case s.punct(k, ':') && !s.punct(k+1, ':') && s.cpp:
@@ -661,6 +672,45 @@ func (s *candScan) trailingMacros(i int) []macroCandidate {
 		return nil
 	}
 	return found
+}
+
+// operatorBefore reports whether the parameter list that opens at token open
+// is a C++ operator's, `operator=(`, `operator==(`, `operator()(`, `operator[](`,
+// and returns the index of the `operator` token. An operator whose symbol is a
+// word (`operator bool(`, `operator new(`) is read as a name by the caller.
+func (s *candScan) operatorBefore(open int) (int, bool) {
+	if !s.cpp {
+		return 0, false
+	}
+	for n := 1; n <= 3 && open-n >= 0; n++ {
+		t := s.toks[open-n]
+		if t.kind != ctPunct {
+			return 0, false
+		}
+		if s.word(open-n-1) == "operator" {
+			return open - n - 1, true
+		}
+	}
+	return 0, false
+}
+
+// declKeywords start a C++ declaration that is not a function's head, so a
+// macro call in front of one on a line of its own is no part of it.
+var declKeywords = map[string]bool{
+	"namespace": true, "class": true, "struct": true, "union": true, "enum": true,
+	"template": true, "typedef": true, "using": true,
+}
+
+// onOwnLines reports whether tokens [from, to) begin a line and end one: a
+// newline lies before token from (or it is the first) and before token to.
+func (s *candScan) onOwnLines(from, to int) bool {
+	if to >= len(s.toks) || to <= from {
+		return false
+	}
+	if bytes.IndexByte(s.src[s.toks[to-1].end:s.toks[to].start], '\n') < 0 {
+		return false
+	}
+	return from == 0 || bytes.IndexByte(s.src[s.toks[from-1].end:s.toks[from].start], '\n') >= 0
 }
 
 // definesBody reports whether the parameter list that opens at token i is

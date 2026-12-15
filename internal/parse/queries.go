@@ -585,6 +585,15 @@ var inheritanceQueries = map[string]string{
 	// dependent type, names nothing a symbol could be bound to, and capturing its
 	// `type` would be a false edge. Out-of-line method definitions `A::m()` are a
 	// separate gap and not read here.
+	//
+	// An alias of a class, `typedef HandlerTest GenEmitterTest;` or `using
+	// AliasTest = HandlerTest;`, is that class under another name, and a member
+	// of the alias (a googletest TEST_F on it) reaches what the class declares,
+	// as it would through a base. Only a plain type name, or one qualified by
+	// namespaces, aliased under a plain name: `typedef Foo* FooPtr;` is not Foo,
+	// and `typedef int Id;` names no class. Only at namespace scope: an alias in
+	// a class or a template (`using Result = R;`) names a template parameter as
+	// often as a class.
 	"cpp": `
 (base_class_clause (type_identifier) @name @reference.extends)
 (base_class_clause (template_type . (type_identifier) @name @reference.extends))
@@ -594,6 +603,14 @@ var inheritanceQueries = map[string]string{
 (base_class_clause (qualified_identifier . (namespace_identifier) (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .) .))
 (base_class_clause (qualified_identifier . (namespace_identifier) (qualified_identifier . (namespace_identifier) (template_type . (type_identifier) @name @reference.extends) .) .))
 (base_class_clause (qualified_identifier . (namespace_identifier) (qualified_identifier . (namespace_identifier) (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .) .) .))
+(translation_unit (type_definition type: (type_identifier) @name @reference.extends declarator: (type_identifier)))
+(declaration_list (type_definition type: (type_identifier) @name @reference.extends declarator: (type_identifier)))
+(translation_unit (type_definition type: (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .) declarator: (type_identifier)))
+(declaration_list (type_definition type: (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .) declarator: (type_identifier)))
+(translation_unit (alias_declaration name: (type_identifier) type: (type_descriptor !declarator type: (type_identifier) @name @reference.extends)))
+(declaration_list (alias_declaration name: (type_identifier) type: (type_descriptor !declarator type: (type_identifier) @name @reference.extends)))
+(translation_unit (alias_declaration name: (type_identifier) type: (type_descriptor !declarator type: (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .))))
+(declaration_list (alias_declaration name: (type_identifier) type: (type_descriptor !declarator type: (qualified_identifier . (namespace_identifier) (type_identifier) @name @reference.extends .))))
 `,
 
 	// Rust has no classes; the hierarchy is traits.

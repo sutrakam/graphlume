@@ -1367,7 +1367,57 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 	if len(reach) == 1 && reach[0].Exported && !r.specs.IsGenericName(c.ref.Name) && !r.callsTestHelper(c, reach[0]) {
 		return bound(candidate{reach[0], model.ConfidenceLow, "unique name in repository, no import evidence"})
 	}
+	if d, ok := r.cppOneFileByArity(c, reach); ok {
+		return d
+	}
 	return ambiguousCall
+}
+
+// ruleOneFileByArity is the reason cppOneFileByArity binds with.
+const ruleOneFileByArity = "the only file whose functions of this name take the argument count, no import evidence"
+
+// cppOneFileByArity binds a bare C++ call that several files define the name
+// for, and that nothing the file includes or sits beside settles, to the one
+// file whose functions of the name can take the call's argument count.
+//
+// In C++ the count is a fact of the language, not a hint: `Comment("c")` cannot
+// call a `Comment()` that takes nothing. yaml-cpp's tests call `Comment("c")`,
+// which is YAML::Comment(const std::string&) in emittermanip.h, and
+// YAML::Exp::Comment() also exists, in exp.cpp; they call `Load(text)`, three
+// overloads in one file. Neither header is one the test includes itself, so
+// the unique-name rule above had two candidates, or three, and gave up.
+//
+// It is the unique-name rule widened to an overload set in one file, and as
+// weak: `low`. A declaration whose parameter count the parser did not read
+// (a default argument, a variadic, a class constructed by the call) is left
+// in, since it may take the count, and so stops the rule unless it is in the
+// same file. A name generic enough that the index's boundary decides its
+// uniqueness (IsGenericName) is not bound, as there.
+func (r *Resolver) cppOneFileByArity(c call, reach []registry.SymbolIndexEntry) (decision, bool) {
+	if c.spec.Name != "cpp" && c.spec.Name != "cuda" || len(reach) < 2 || !c.ref.ArgCount.Known() || r.specs.IsGenericName(c.ref.Name) {
+		return decision{}, false
+	}
+	var fns []registry.SymbolIndexEntry
+	for _, s := range reach {
+		if isCallableKind(s.Kind) || isConstructibleKind(s.Kind) {
+			fns = append(fns, s)
+		}
+	}
+	left := narrowByArity(c.ref, fns)
+	if len(left) == 0 {
+		return decision{}, false
+	}
+	for _, s := range left {
+		if s.FileID != left[0].FileID || !s.Exported || !isCallableKind(s.Kind) || r.callsTestHelper(c, s) {
+			return decision{}, false
+		}
+	}
+	o := chooseOverload(c.ref, left)
+	reason := ruleOneFileByArity
+	if o.overloaded() {
+		reason = overloadedReason(ruleOneFileByArity, "", o)
+	}
+	return bound(candidate{o.first, model.ConfidenceLow, reason}), true
 }
 
 // bindInModule binds the call to what a module defines under the call's name:

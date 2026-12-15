@@ -296,3 +296,136 @@ double helper_only_here(double x) { return x; }
 `,
 	}
 }
+
+// TestCPPTypedefFixture covers a googletest fixture written as an alias of
+// another: `typedef HandlerTest GenEmitterTest;` then `TEST_F(GenEmitterTest,
+// x) { Parse(...); }`. The test is a member of the alias, and what the alias
+// names declares Parse (yaml-cpp's gen_emitter_test.cpp, 499 tests, and
+// handler_spec_test.cpp).
+func TestCPPTypedefFixture(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"test/handler_test.h": `#pragma once
+#include <string>
+namespace YAML {
+class HandlerTest : public ::testing::Test {
+ protected:
+  void Parse(const std::string& example) { run(example); }
+  void run(const std::string& s) {}
+};
+}
+`,
+		"test/gen_emitter_test.cpp": `#include "handler_test.h"
+namespace YAML {
+namespace {
+typedef HandlerTest GenEmitterTest;
+using AliasTest = HandlerTest;
+TEST_F(GenEmitterTest, first) {
+  Parse("a");
+}
+TEST_F(AliasTest, second) {
+  Parse("b");
+}
+}
+}
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"test/gen_emitter_test.cpp:GenEmitterTest.first", "test/handler_test.h:HandlerTest.Parse", high},
+		{"test/gen_emitter_test.cpp:AliasTest.second", "test/handler_test.h:HandlerTest.Parse", high},
+	}
+	extra := []want{
+		{Src: "test/handler_test.h:HandlerTest.Parse", Dst: "test/handler_test.h:HandlerTest.run"},
+		{Src: "test/gen_emitter_test.cpp:GenEmitterTest", Dst: "test/handler_test.h:HandlerTest"},
+		{Src: "test/gen_emitter_test.cpp:AliasTest", Dst: "test/handler_test.h:HandlerTest"},
+	}
+	scoreEdges(t, got, wants, nil, extra)
+}
+
+// TestCPPFreeFunctionByArgumentCount covers a bare call whose name several
+// files define, none of them included by the caller: yaml-cpp's tests call
+// `Comment("c")`, which is YAML::Comment(const std::string&) in emittermanip.h
+// and also YAML::Exp::Comment(), taking nothing, in exp.cpp; and `Decode(text)`
+// stands for an overload set in one file. The functions the argument count
+// leaves are all in one file, and that file is the one meant; it is a choice,
+// so `low`. yaml-cpp's own `Load(text)` has that shape too, and is not bound:
+// `load` is a name too generic for a last-resort rule (genericNames).
+func TestCPPFreeFunctionByArgumentCount(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"include/yaml.h": `#pragma once
+#include "node/parse.h"
+#include "emittermanip.h"
+`,
+		"include/node/parse.h": `#pragma once
+namespace YAML {
+Node Load(const std::string& input);
+Node Load(const char* input);
+Node Decode(const std::string& input);
+Node Decode(const char* input);
+}
+`,
+		"src/parse.cpp": `#include "node/parse.h"
+namespace YAML {
+Node Load(const std::string& input) { return Load(input.c_str()); }
+Node Load(const char* input) { return Node(); }
+Node Decode(const std::string& input) { return Decode(input.c_str()); }
+Node Decode(const char* input) { return Node(); }
+}
+`,
+		"include/emittermanip.h": `#pragma once
+namespace YAML {
+inline _Comment Comment(const std::string& content) { return _Comment(content); }
+}
+`,
+		"src/exp.h": `#pragma once
+namespace YAML {
+namespace Exp {
+const RegEx& Comment();
+const RegEx& Space();
+}
+}
+`,
+		"src/exp.cpp": `#include "exp.h"
+namespace YAML {
+namespace Exp {
+const RegEx& Comment() { return Matcher(); }
+const RegEx& Space() { return Matcher(); }
+}
+}
+`,
+		"src/other/space.cpp": `namespace Geo {
+int Space(int a, int b) { return a + b; }
+}
+`,
+		"test/node_test.cpp": `#include "yaml.h"
+namespace YAML {
+namespace {
+void check() {
+  Node doc = Load("a: b");
+  Node two = Decode("a: b");
+  out << Comment("comment");
+  int n = Space(1);
+}
+}
+}
+`,
+	})
+	low := model.ConfidenceLow
+	wants := []want{
+		{"test/node_test.cpp:check", "src/parse.cpp:Decode", low},
+		{"test/node_test.cpp:check", "include/emittermanip.h:Comment", low},
+	}
+	forbid := []want{
+		{Src: "test/node_test.cpp:check", Dst: "src/exp.cpp:Comment"},
+		// Neither Space takes one argument: the call is to something else.
+		{Src: "test/node_test.cpp:check", Dst: "src/exp.cpp:Space"},
+		{Src: "test/node_test.cpp:check", Dst: "src/other/space.cpp:Space"},
+	}
+	extra := []want{
+		{Src: "src/parse.cpp:Load", Dst: "src/parse.cpp:Load"},
+		{Src: "src/parse.cpp:Decode", Dst: "src/parse.cpp:Decode"},
+		{Src: "src/exp.cpp:Comment", Dst: "src/exp.cpp:Matcher"},
+		{Src: "src/exp.cpp:Space", Dst: "src/exp.cpp:Matcher"},
+	}
+	scoreEdges(t, got, wants, forbid, extra)
+}

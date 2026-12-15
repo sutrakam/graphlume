@@ -1034,6 +1034,15 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 		}
 		return
 	}
+	if w.language == "cpp" && n.Type(w.lang) == "operator_cast" {
+		// A conversion operator's name is this whole node, `operator bool()
+		// const`, which has named children; its scope is the one it sits in.
+		if _, wanted := w.want[n.StartByte()]; wanted {
+			if _, seen := w.scopeAt[n.StartByte()]; !seen {
+				w.scopeAt[n.StartByte()] = scope
+			}
+		}
+	}
 
 	flags := w.flagsOf(n)
 	if w.language == "dart" && n.Type(w.lang) == "function_body" {
