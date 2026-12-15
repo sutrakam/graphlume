@@ -116,6 +116,8 @@ const Shared = "12"
 // c 1: a call in the body of a function-like macro is a reference made by the
 // macro, and a use of a macro defined in the same file stands for the calls its
 // body makes (parse/lang_c_macrobody.go).
+// c 2: a function defined through a macro, `TEST(name) { ... }`, is a function
+// named by its argument, and so is `int (name)(void) { }` (parse/lang_c.go).
 //
 // scala 2, apex 2, d 1: Scala vals and vars with a value in a class, object or
 // trait body are fields; Apex fields, constants and properties are fields; a D
@@ -125,7 +127,7 @@ const Shared = "12"
 // (`var r = Build<T>(a, b)`) is a call (parse/lang_c_sharp.go).
 var perLanguage = map[string]int{"go": 4, "java": 3, "python": 3, "typescript": 4, "c_sharp": 3, "tsx": 3,
 	"javascript": 2, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 2,
-	"kotlin": 2, "c": 1}
+	"kotlin": 2, "c": 2}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

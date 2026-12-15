@@ -25,11 +25,22 @@ package parse
 // function by kind, so that the macro mask's guard can tell a macro's own
 // definition from a macro mistaken for a name (cmacro.go). An object-like
 // macro is not recorded: `#define LIMIT 64` is not something a call binds to.
+//
+// A function defined through a macro, `TEST(name) { ... }` (test and
+// registration macros), reads to the grammar as a definition whose type is the
+// macro and whose declarator is `(name)`, with no parameter list. No C function
+// definition lacks a parameter list, so that shape is only ever a macro, and the
+// parenthesised name is the function it defines: without it every call in the
+// body was a call from the file's top level. `int (name)(void) { }`, the form
+// that keeps a function-like macro of the same name from expanding, names the
+// function inside the parentheses as well.
 func init() {
 	registerDefinitions("c", `
 (function_definition (function_declarator (identifier) @name)) @definition.function
 (function_definition (pointer_declarator (function_declarator (identifier) @name))) @definition.function
 (function_definition (pointer_declarator (pointer_declarator (function_declarator (identifier) @name)))) @definition.function
+(function_definition (function_declarator (parenthesized_declarator . (identifier) @name .))) @definition.function
+(function_definition type: (type_identifier) declarator: (parenthesized_declarator . (identifier) @name .) body: (compound_statement)) @definition.function
 
 (type_definition (type_identifier) @name .) @definition.type
 (type_definition (function_declarator (parenthesized_declarator (pointer_declarator (type_identifier) @name)))) @definition.type
