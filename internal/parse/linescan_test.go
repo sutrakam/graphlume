@@ -22,6 +22,22 @@ func TestScanDefinitionsPerLanguage(t *testing.T) {
 			map[string]model.EntityKind{"go": model.KindFunction, "S": model.KindClass}},
 		{"java", "public final class Svc {\n  /* class Fake */\n}\ninterface Port {}\n",
 			map[string]model.EntityKind{"Svc": model.KindClass, "Port": model.KindInterface}},
+		// A C or C++ function defined at the start of a line, whose parameter
+		// list closes on that line and whose body opens on the next: a
+		// single-header library's definitions. A prototype (`;`), a static
+		// function (no other file names it), a call or macro at the margin
+		// (one word before the parenthesis), a statement and an indented line
+		// are not definitions.
+		{"c", "MA_API ma_result ma_log_register_callback(ma_log* pLog, ma_log_callback cb);\n" +
+			"MA_API ma_result ma_log_register_callback(ma_log* pLog, ma_log_callback cb)\n{\n    return MA_SUCCESS;\n}\n" +
+			"static void ma_helper(int x)\n{\n}\n" +
+			"MA_ASSERT(pLog != NULL)\n{\n" +
+			"    int inner(int a)\n    {\n" +
+			"const char* ma_name(int x) {\n}\n" +
+			"struct ma_log { int x; };\n",
+			map[string]model.EntityKind{"ma_log_register_callback": model.KindFunction, "ma_name": model.KindFunction, "ma_log": model.KindClass}},
+		{"cpp", "inline std::string to_hex(const Range& r)\n{\n}\nreturn make(x)\n{\n",
+			map[string]model.EntityKind{"to_hex": model.KindFunction}},
 	}
 	for _, c := range cases {
 		got := map[string]model.EntityKind{}

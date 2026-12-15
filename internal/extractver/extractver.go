@@ -153,9 +153,18 @@ const Shared = "12"
 //
 // c_sharp 5: a definition inside an `#if` branch is flagged conditional, as a
 // C one is (parse/private.go).
+//
+// cpp 4: a nested namespace definition (`namespace gfx::priv`) is named by its
+// innermost segment, and a bare call after a block's `using a::b::f;` is
+// recorded as `a::b::f()`; a call made on a named cast (`static_cast<T&>(x)`)
+// is made on a T; a call of a local that holds a lambda is a call of that
+// value (parse/lang_cpp_macros.go, parse/lang_cpp_using.go, parse/shape.go).
+//
+// c 4 (and cpp 4): the line scan of an oversized file reads a function
+// defined at the margin as a function (parse/linescan.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 5, "c_sharp": 5, "tsx": 4,
-	"javascript": 3, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 3, "c": 3}
+	"javascript": 3, "rust": 3, "cpp": 4, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+	"kotlin": 3, "c": 4}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

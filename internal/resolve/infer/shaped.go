@@ -1610,13 +1610,51 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 		// TypesAreGlobal: the one class of that name is the class meant.
 		return bound(candidate{reach[0], model.ConfidenceHigh, "a type global by name, the only one of that name"})
 	}
-	if len(reach) == 1 && reach[0].Exported && !r.specs.IsGenericName(c.ref.Name) && !r.callsTestHelper(c, reach[0]) {
+	if len(reach) == 1 && reachableByName(c, reach[0]) && !r.specs.IsGenericName(c.ref.Name) && !r.callsTestHelper(c, reach[0]) {
 		return bound(candidate{reach[0], model.ConfidenceLow, "unique name in repository, no import evidence"})
 	}
 	if d, ok := r.cppOneFileByArity(c, reach); ok {
 		return d
 	}
 	return ambiguousCall
+}
+
+// reachableByName reports whether a definition the call's file does not reach
+// through an import may still be the one a unique name means. The index's
+// exported flag is Go's rule, an upper-case first letter (capability.ExportedKnown);
+// for C++ it is a naming style, and logkit's `throw_log_ex` is as external
+// as yaml-cpp's `Load`. A C++ function another file cannot name has internal
+// linkage, which the parser reads as private (and unreachablePrivate has
+// already dropped from the candidates when it is in another source file).
+//
+// Not in a member function when a class of the repository has a member of the
+// name: there a bare call is as likely that member, inherited through a base
+// the index could not read (WindowImplWin32 calling WindowImpl's
+// pushEvent, beside a free pushEvent in another backend), and the rules after
+// this one weigh it. A capitalised name keeps the rule it always had.
+func reachableByName(c call, s registry.SymbolIndexEntry) bool {
+	if s.Exported || c.spec.Name != "cpp" {
+		// CUDA is left out: its parser does not read `static` as private.
+		return s.Exported
+	}
+	if s.Private {
+		return false
+	}
+	switch s.Language {
+	case "c", "cpp":
+	default:
+		// An Objective-C++ method of another platform's backend is not a
+		// function a C++ file names by uniqueness.
+		return false
+	}
+	if c.class != "" {
+		for _, m := range c.cands {
+			if _, isMember := memberOwner(m); isMember && isCallableKind(m.Kind) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ruleOneFileByArity is the reason cppOneFileByArity binds with.
@@ -1654,7 +1692,7 @@ func (r *Resolver) cppOneFileByArity(c call, reach []registry.SymbolIndexEntry) 
 		return decision{}, false
 	}
 	for _, s := range left {
-		if s.FileID != left[0].FileID || !s.Exported || !isCallableKind(s.Kind) || r.callsTestHelper(c, s) {
+		if s.FileID != left[0].FileID || !reachableByName(c, s) || !isCallableKind(s.Kind) || r.callsTestHelper(c, s) {
 			return decision{}, false
 		}
 	}
