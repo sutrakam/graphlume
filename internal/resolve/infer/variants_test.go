@@ -243,3 +243,25 @@ func TestMultipleMatchesAmongImportsIsLowInTheCFamily(t *testing.T) {
 		t.Errorf("ruby: %s, want it left alone", got.best.confidence)
 	}
 }
+
+// A function the calling file defines once and unconditionally is the one its
+// calls reach in every build, whatever another file defines under an `#if`: the
+// translation unit holds its own definition. The other file's own calls are to
+// its own conditional definition and stay low.
+func TestCSameFileUnconditionalDefinitionIsNotAVariant(t *testing.T) {
+	idx := index(
+		cFunc(1, "util.c", "minval", 10, false),
+		cFunc(2, "port/win.c", "minval", 11, true),
+	)
+	edges, _, _ := resolveOne(t, New(idx, Options{}), cFile("util.c",
+		callRef(1, "minval", model.ReceiverBare, "", 5)))
+	if got := edgesByLine(edges)[5]; got.dst != 1 || got.confidence != model.ConfidenceHigh {
+		t.Errorf("own unconditional definition: %+v, want util.c's at high", got)
+	}
+	fr := cFile("port/win.c", callRef(2, "minval", model.ReceiverBare, "", 5))
+	fr.FileID = 11
+	edges, _, _ = resolveOne(t, New(idx, Options{}), fr)
+	if got := edgesByLine(edges)[5]; got.confidence != model.ConfidenceLow {
+		t.Errorf("own conditional definition: %+v, want low", got)
+	}
+}

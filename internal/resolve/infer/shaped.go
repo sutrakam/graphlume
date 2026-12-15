@@ -245,6 +245,13 @@ func (c call) capVariants(d decision) decision {
 			several = several || n > 1
 		}
 	}
+	// In C the calling file's own definition, written once and under no `#if`,
+	// is in the translation unit in every build, and a call there reaches it
+	// whatever another file defines under a conditional of its own.
+	if c.spec.Name == "c" && c.fr.Path != "" && d.best.entry.FilePath == c.fr.Path && !d.best.entry.Conditional &&
+		perFile[[2]string{d.best.entry.FilePath, d.best.entry.FQN}] == 1 && onlyDefinitionInFile(c.cands, d.best.entry) {
+		return d
+	}
 	// Several imported files each define the name: `cbm_fopen` in a header's
 	// implementation for each platform. The first by path is an arbitrary one.
 	// pickImported says medium and C and C++ measured 6.2% right at that tier.
@@ -254,6 +261,18 @@ func (c call) capVariants(d decision) decision {
 		d.best.reason += "; one of several definitions the preprocessor chooses between"
 	}
 	return d
+}
+
+// onlyDefinitionInFile reports whether best is the one callable of its name
+// that its file defines, whatever its qualified name.
+func onlyDefinitionInFile(cands []registry.SymbolIndexEntry, best registry.SymbolIndexEntry) bool {
+	n := 0
+	for _, s := range cands {
+		if s.Name == best.Name && s.FilePath == best.FilePath && isCallableKind(s.Kind) {
+			n++
+		}
+	}
+	return n == 1
 }
 
 // resolveShaped is resolveCall before the preprocessor's caveat.
