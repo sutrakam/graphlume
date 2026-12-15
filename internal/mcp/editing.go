@@ -224,10 +224,10 @@ func (s *Server) insertAfterSymbol(ctx context.Context, req *sdk.CallToolRequest
 	}
 	originalText := text.View
 	lines := strings.Split(originalText, "\n")
-	insertLine := target.EndLine
-	if insertLine > len(lines) {
-		insertLine = len(lines)
+	if target.EndLine < 1 || target.EndLine > len(lines) {
+		return failWith("range_error", "Symbol line boundaries are out of range for current file contents. Re-index and retry.", "line out of range")
 	}
+	insertLine := target.EndLine
 
 	var newLines []string
 	newLines = append(newLines, lines[:insertLine]...)

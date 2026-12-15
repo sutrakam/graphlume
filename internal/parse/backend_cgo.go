@@ -424,13 +424,17 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte, max
 		return nil, nil, nil, cerr
 	}
 
-	p, _ := b.pool.Get().(*cts.Parser)
-	if p == nil {
-		p = cts.NewParser()
+	pp, _ := b.pool.Get().(*cgoPooledParser)
+	if pp == nil {
+		pp = &cgoPooledParser{p: cts.NewParser()}
 	}
-	if serr := p.SetLanguage(cl.lang); serr != nil {
-		p.Close()
-		return nil, nil, nil, fmt.Errorf("cgo backend: %w", serr)
+	p := pp.p
+	if pp.lang != cl.lang {
+		if serr := p.SetLanguage(cl.lang); serr != nil {
+			p.Close()
+			return nil, nil, nil, fmt.Errorf("cgo backend: %w", serr)
+		}
+		pp.lang = cl.lang
 	}
 	// Returned to the pool unconditionally: unlike gotreesitter's Tagger, a
 	// tree-sitter Parser does not retain the node arena of the largest input it
@@ -457,7 +461,7 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte, max
 		// A halted parse keeps its state for a resumed one; this parser's
 		// next file must start from scratch.
 		p.Reset()
-		b.pool.Put(p)
+		b.pool.Put(pp)
 		if err := queryDone(ctx); err != nil {
 			return nil, nil, nil, fmt.Errorf("cgo backend parse of %s: %w", lang, err)
 		}
@@ -465,10 +469,15 @@ func (b *cgoBackend) parseTree(ctx context.Context, lang string, src []byte, max
 	}
 	if tree.RootNode() == nil {
 		tree.Close()
-		b.pool.Put(p)
+		b.pool.Put(pp)
 		return nil, nil, nil, fmt.Errorf("cgo backend produced no root node for %s", lang)
 	}
-	return tree, cl, func() { tree.Close(); b.pool.Put(p) }, nil
+	return tree, cl, func() { tree.Close(); b.pool.Put(pp) }, nil
+}
+
+type cgoPooledParser struct {
+	p    *cts.Parser
+	lang *cts.Language
 }
 
 // boundCursor ties a query cursor to ctx's deadline: the parser's timeout bounds only the

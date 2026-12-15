@@ -78,9 +78,13 @@ func (c *Cache) Evict(maxBytes int64) (int, error) {
 		total += fi.Size()
 	}
 	sort.Slice(packs, func(i, j int) bool { return packs[i].n < packs[j].n })
+	keepPack := current
+	if len(packs) > 0 && packs[len(packs)-1].n > keepPack {
+		keepPack = packs[len(packs)-1].n
+	}
 	drop := map[int]bool{}
 	for _, p := range packs {
-		if total <= maxBytes || p.n >= current {
+		if total <= maxBytes || p.n >= keepPack {
 			break
 		}
 		drop[p.n] = true

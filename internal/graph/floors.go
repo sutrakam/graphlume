@@ -48,6 +48,10 @@ func (g *Graph) floorPasses(ctx context.Context, q Query) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
+		if r.Truncated && !weakest.Truncated {
+			weakest.Truncated = true
+			weakest.TruncatedReason = r.TruncatedReason
+		}
 		for _, n := range r.Nodes {
 			i, ok := at[n.SymbolID]
 			if !ok || settled[n.SymbolID] {
@@ -72,6 +76,9 @@ func (g *Graph) floorPasses(ctx context.Context, q Query) (Result, error) {
 	weakest.sortPrunedHubs()
 	sort.Slice(weakest.Nodes, func(i, j int) bool {
 		a, b := weakest.Nodes[i], weakest.Nodes[j]
+		if a.cost != b.cost {
+			return a.cost < b.cost
+		}
 		if a.Depth != b.Depth {
 			return a.Depth < b.Depth
 		}

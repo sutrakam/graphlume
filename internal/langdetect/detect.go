@@ -278,7 +278,7 @@ func (d *Detector) Detect(rel string, head []byte, neighbours func() Neighbours)
 		if byName != "" {
 			return Result{Language: byName, Method: ByExtension}
 		}
-		if lang := shebangLanguage(head); lang != "" {
+		if lang := shebangLanguage(bytes.TrimPrefix(head, utf8BOM)); lang != "" {
 			return Result{Language: lang, Method: ByShebang}
 		}
 		return Result{}

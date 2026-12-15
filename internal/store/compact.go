@@ -198,35 +198,41 @@ func compact(ctx context.Context, db *DB, minBytes int64, minFraction float64, b
 // The log is then reused from the start by later writes rather than growing.
 func checkpointWAL(ctx context.Context, db *DB) (string, error) {
 	defer db.guard.exclusive()()
-	conn, err := db.Writer().Conn(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", checkpointTruncateWait.Milliseconds())); err != nil {
-		return "", err
-	}
-	// The writer connection is never recycled, so the timeout goes back even
-	// when ctx is cancelled mid-checkpoint.
-	defer func() {
-		_, _ = conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout = %d", db.busyMillis))
-	}()
-	if checkpointStarted != nil {
-		checkpointStarted()
-	}
+	var mode string
+	err := db.outsidePass(ctx, func() error {
+		conn, err := db.Writer().Conn(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", checkpointTruncateWait.Milliseconds())); err != nil {
+			return err
+		}
+		// The writer connection is never recycled, so the timeout goes back even
+		// when ctx is cancelled mid-checkpoint.
+		defer func() {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout = %d", db.busyMillis))
+		}()
+		if checkpointStarted != nil {
+			checkpointStarted()
+		}
 
-	var busy, logPages, done int
-	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &done)
-	if err == nil && busy == 0 {
-		return "truncate", nil
-	}
-	if err != nil && !isBusy(err) {
-		return "", fmt.Errorf("checkpoint: %w", err)
-	}
-	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logPages, &done); err != nil {
-		return "", fmt.Errorf("checkpoint: %w", err)
-	}
-	return "passive", nil
+		var busy, logPages, done int
+		err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &done)
+		if err == nil && busy == 0 {
+			mode = "truncate"
+			return nil
+		}
+		if err != nil && !isBusy(err) {
+			return fmt.Errorf("checkpoint: %w", err)
+		}
+		if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logPages, &done); err != nil {
+			return fmt.Errorf("checkpoint: %w", err)
+		}
+		mode = "passive"
+		return nil
+	})
+	return mode, err
 }
 
 // checkpointTruncateWait is how long a TRUNCATE checkpoint waits for readers
