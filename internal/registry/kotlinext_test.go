@@ -28,3 +28,28 @@ func TestKotlinExtensionReadsTheReceiverType(t *testing.T) {
 		}
 	}
 }
+
+func TestCSharpStatic(t *testing.T) {
+	for _, tc := range []struct {
+		sig, name         string
+		static, extension bool
+		this              string
+	}{
+		{"public static LambdaExpression Lambda(this MemberInfo member) => new[]", "Lambda", true, true, "MemberInfo"},
+		{"public static Type GetElementType(Type type) => type.IsArray", "GetElementType", true, false, ""},
+		{"internal static T Get<T>(this IServiceProvider p)", "Get", true, true, "IServiceProvider"},
+		{"public static void ShouldThrowException<T>(this Action action, Action<T> a) where T : Exception", "ShouldThrowException", true, true, "Action"},
+		{"public static void ShouldBeEmpty(this System.Collections.IEnumerable items)", "ShouldBeEmpty", true, true, "IEnumerable"},
+		{"public static bool IsSet<TEnum>(this TEnum value, TEnum flag)", "IsSet", true, true, ""},
+		{"public static int? Len(this string? s)", "Len", true, true, "string"},
+		{"public Type GetElementType(Type type)", "GetElementType", false, false, ""},
+		{"private static void Thisway(thisValue x)", "Thisway", true, false, ""},
+		{"public static void Run()", "Run", true, false, ""},
+		{"", "Run", false, false, ""},
+	} {
+		s, e, this := CSharpStatic(tc.sig, tc.name)
+		if s != tc.static || e != tc.extension || this != tc.this {
+			t.Errorf("CSharpStatic(%q) = %v, %v, %q; want %v, %v, %q", tc.sig, s, e, this, tc.static, tc.extension, tc.this)
+		}
+	}
+}

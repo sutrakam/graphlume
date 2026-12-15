@@ -82,15 +82,15 @@ var privateDefNodes = map[string]map[string]bool{
 
 // definitionFlags returns, keyed by the start byte of a definition's name, the
 // model.SymbolFlag bits the tree gives it: private, for PHP a trait, for Ruby a
-// singleton method, and for C and C++ a definition under a preprocessor
+// singleton method, and for C, C++ and C# a definition under a preprocessor
 // conditional. Nil when no definition has any.
 //
 // orig is the source as it was written. src may be the masked text of a retry
 // (cond.go), whose directive lines are blanked, so the conditionals are read
 // from orig; every byte offset is the same in both.
 func (p *genericParser) definitionFlags(tree *ts.Tree, src, orig []byte, tags []ts.Tag) (out map[uint32]int) {
-	if p.entry.Name == "c" || p.entry.Name == "cpp" {
-		out = conditionalDefinitions(orig, tags)
+	if p.entry.Name == "c" || p.entry.Name == "cpp" || p.entry.Name == "c_sharp" {
+		out = conditionalDefinitions(orig, tags, p.entry.Name == "c_sharp")
 	}
 	if p.entry.Name == "go" {
 		out = goCallableFields(tree, p.lang, src, tags)
@@ -320,8 +320,12 @@ func (p *genericParser) rubyCallBlocks(tree *ts.Tree, tags []ts.Tag) (out map[ui
 // guard (`#ifndef X` and then `#define X`), and a group that names
 // `__cplusplus`, which wraps `extern "C" {` and defines nothing of its own. An
 // `#ifdef _WIN32` around a whole platform file is neither, and is read.
-func conditionalDefinitions(src []byte, tags []ts.Tag) map[uint32]int {
-	groups := buildCondGroups(scanCondDirectives(src, false))
+//
+// C# is read too (csharp): `#if NET40` around a class fills in a library
+// method some target frameworks lack, and the resolver does not bind a call
+// on a library type to such a stand-in.
+func conditionalDefinitions(src []byte, tags []ts.Tag, csharp bool) map[uint32]int {
+	groups := buildCondGroups(scanCondDirectives(src, csharp))
 	if len(groups) == 0 {
 		return nil
 	}

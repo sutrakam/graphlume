@@ -438,6 +438,9 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 	if len(types) == 0 {
 		return typeRef{}, false, false
 	}
+	if c.spec.Name == "c_sharp" {
+		types = c.nestedVisible(types)
+	}
 	pick := func(group []registry.SymbolIndexEntry, strong bool) (typeRef, bool) {
 		if len(group) == 0 {
 			return typeRef{}, false
@@ -844,6 +847,15 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	if !ok {
 		return ambiguousCall, true
 	}
+	if c.spec.Name == "c_sharp" && c.spec.isObjectMemberName(c.ref.Name) &&
+		c.ref.ArgCount.Known() && len(narrowByArity(c.ref, group)) == 0 {
+		// `Equals(left, right)` in a type whose own Equals takes one
+		// argument: no declaration here takes the count, and System.Object's
+		// static Equals(object, object), which every type inherits, does. On
+		// a value, `name.Equals(x, StringComparison.Ordinal)` is likewise a
+		// library type's own overload, whatever type the value was taken for.
+		return externalCall, true
+	}
 	first := o.first
 	confidence := model.ConfidenceHigh
 	reason := rule + " (" + t.name + ")"
@@ -1222,6 +1234,9 @@ func (r *Resolver) bareBeyondType(c call, reach []registry.SymbolIndexEntry, sta
 			return d
 		}
 	}
+	if c.spec.Name == "c_sharp" {
+		c.cands = c.staticallyInScope()
+	}
 	if viaName := r.memberByName(c, model.ConfidenceLow, stats); viaName.verdict == verdictBound {
 		return viaName
 	}
@@ -1242,6 +1257,113 @@ func (c call) rubyArgumentlessHook() bool {
 		return false
 	}
 	return !c.ref.ArgCount.Known() || c.ref.ArgCount.Count() == 0
+}
+
+// staticallyInScope is the candidates a C# bare call can still reach once the
+// enclosing types and their ancestors have not declared it: the members of a
+// type a `using static` directive names, and of the enclosing types
+// themselves, declared in another file as parts of a partial class. A method
+// of any other class is named through its class or an instance; an extension
+// method is called on a receiver. Neither is what `Lambda(...)` written under
+// `using static System.Linq.Expressions.Expression` calls.
+func (c call) staticallyInScope() []registry.SymbolIndexEntry {
+	owners := map[string]bool{}
+	for qual := c.class; qual != ""; qual = outerQual(qual) {
+		owners[lastQualSegment(qual)] = true
+	}
+	for _, e := range c.imports.imports {
+		owners[lastSegment(e.raw)] = true
+	}
+	var kept []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		o, ok := memberOwner(s)
+		if !ok {
+			kept = append(kept, s)
+			continue
+		}
+		if !owners[o] {
+			continue
+		}
+		if s.Extension && !c.inEnclosingChain(o) {
+			// `using static` does not bring a class's extension methods
+			// into scope by their simple name.
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept
+}
+
+// inEnclosingChain reports whether a type of this name is the one the call is
+// written in or one enclosing it.
+func (c call) inEnclosingChain(owner string) bool {
+	for qual := c.class; qual != ""; qual = outerQual(qual) {
+		if lastQualSegment(qual) == owner {
+			return true
+		}
+	}
+	return false
+}
+
+// csharpCanReach reports whether a C# member could be what a call reaches
+// when the receiver's type is not known, by what its declaration says:
+//
+//   - a private member is reachable only from inside the top-level type that
+//     declares it (all its partial parts, and the types nested in it);
+//   - a static method that is not an extension method is called through
+//     its type's name, so a call on a value, `this` or an expression is not
+//     a call of it.
+func (c call) csharpCanReach(s registry.SymbolIndexEntry) bool {
+	if s.Private {
+		qual, ok := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if ok && topQual(qual) != topQual(c.class) {
+			return false
+		}
+	}
+	if s.Static && !s.Extension {
+		switch c.ref.ReceiverKind {
+		case model.ReceiverValue, model.ReceiverExpr, model.ReceiverType, model.ReceiverSelf:
+			return false
+		}
+	}
+	return true
+}
+
+// csharpExtensionOn binds a call on a value of a type the repository does not
+// declare (`new Action(...).ShouldThrowException<E>(...)`, a value of a
+// library type) to the repository's extension method declared on that type by
+// name: the library type has no member the repository could declare, so an
+// extension is the only thing of the repository's such a call can reach. One
+// type's declarations of the name are overloads, as anywhere; extensions of
+// one name on that type in two classes are not chosen between.
+//
+// An extension written under `#if` is left out: that is how a library method
+// some target frameworks lack is filled in (`#if NET40 ... GetTypeInfo(this
+// Type type)`), and on every other target the call is the library's own.
+func (c call) csharpExtensionOn(typeName string) (decision, bool) {
+	var group []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.Extension && s.ThisType == typeName && isCallableKind(s.Kind) && !s.Conditional {
+			group = append(group, s)
+		}
+	}
+	o, ok := oneDeclaration(c.spec, c.ref, group)
+	if !ok {
+		return decision{}, false
+	}
+	reason := ruleExtensionOnType + " (" + typeName + ")"
+	if o.overloaded() {
+		return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleExtensionOnType, typeName, o)}), true
+	}
+	return bound(candidate{o.first, model.ConfidenceHigh, reason}), true
+}
+
+// topQual is the outermost segment of a qualified name.
+func topQual(qual string) string {
+	if i := strings.IndexByte(qual, '.'); i >= 0 {
+		return qual[:i]
+	}
+	return qual
 }
 
 // bareOnOtherType weighs a bare name against methods of types the call is not
@@ -1648,6 +1770,11 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 		if d, ok := c.builtinImplMember(name); ok {
 			return d
 		}
+		if !known && c.spec.Name == "c_sharp" {
+			if d, ok := c.csharpExtensionOn(name); ok {
+				return d
+			}
+		}
 		if r.importedFromOutside(c, name) || c.spec.isBuiltinType(name) {
 			return externalCall
 		}
@@ -1998,6 +2125,55 @@ func (r *Resolver) callNew(c call, stats *Stats) decision {
 	return unresolvedCall
 }
 
+// nestedVisible narrows a C# type name to the types a simple name can denote
+// where the call is written.
+//
+// A type nested in a class is in scope by its simple name inside that class
+// (and its nested classes), where it shadows any type of the namespace; outside
+// it, it is named Outer.Inner. Test suites declare a `Source` and a `Destination`
+// inside every fixture class, hundreds of them, and a top-level helper of a
+// name that some other fixture also nests privately: the first by position is
+// none of them. So:
+//
+//   - a type nested in the type the call is written in, or in one enclosing
+//     it, is the one meant — the innermost such;
+//   - otherwise a type declared at namespace level (or local to a method)
+//     is, and the types nested in unrelated classes are dropped;
+//   - with neither, the list is kept as it was: a derived class sees the
+//     nested types of its base by simple name, which is not followed here.
+func (c call) nestedVisible(types []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	var chain, open []registry.SymbolIndexEntry
+	depth := -1
+	for _, s := range types {
+		qual, ok := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if !ok || strings.Contains(qual, localsInfix) {
+			open = append(open, s)
+			continue
+		}
+		i := strings.LastIndexByte(qual, '.')
+		if i < 0 {
+			open = append(open, s)
+			continue
+		}
+		outer := qual[:i]
+		if c.class == outer || strings.HasPrefix(c.class, outer+".") {
+			switch d := strings.Count(outer, ".") + 1; {
+			case d > depth:
+				chain, depth = append(chain[:0:0], s), d
+			case d == depth:
+				chain = append(chain, s)
+			}
+		}
+	}
+	if len(chain) > 0 {
+		return chain
+	}
+	if len(open) > 0 {
+		return open
+	}
+	return types
+}
+
 // newQualifierFits reports whether the qualifier written before a constructed
 // type is consistent with the type that was found by its last name.
 func newQualifierFits(segs []string, t typeRef) bool {
@@ -2311,6 +2487,9 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 		if c.spec.Calls.DynamicSelf && !rubyReachable(c.fr.Path, s.FilePath) {
 			continue
 		}
+		if c.spec.Name == "c_sharp" && !c.csharpCanReach(s) {
+			continue
+		}
 		// A method written in an object literal is a member of some object, and
 		// the index does not say which: it still means the name is declared by
 		// more than one thing, and `ctx.onerror(err)` is not the one class's
@@ -2589,7 +2768,7 @@ func genericTwin(c call, t typeRef) (registry.SymbolIndexEntry, bool) {
 	var match []registry.SymbolIndexEntry
 	generic, plain := false, false
 	for _, s := range c.symbols[t.name] {
-		if !isConstructibleKind(s.Kind) || path.Dir(s.FilePath) != dir {
+		if !isConstructibleKind(s.Kind) || path.Dir(s.FilePath) != dir || s.FQN != s.FilePath+":"+t.qual {
 			continue
 		}
 		if s.Generic {

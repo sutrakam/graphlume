@@ -140,7 +140,14 @@ const Shared = "12"
 //
 // gomod 1: a requirement a replace directive points at a directory on disk is
 // not a dependency node (analyze/deps/manifest.go).
-var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 5, "c_sharp": 3, "tsx": 4,
+//
+// c_sharp 4: local functions are definitions (`A.Run.<locals>.Go`), and a
+// constructor is a function scope rather than a type named after its class
+// (parse/lang_c_sharp.go, parse/shape.go).
+//
+// c_sharp 5: a definition inside an `#if` branch is flagged conditional, as a
+// C one is (parse/private.go).
+var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 5, "c_sharp": 5, "tsx": 4,
 	"javascript": 3, "rust": 3, "cpp": 3, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 2, "c": 1}
 

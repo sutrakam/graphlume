@@ -30,8 +30,9 @@ import (
 //	auto, full and expression-bodied property  field
 //	event (`event Action E;`, `event ... E {}`) field
 //	indexer                                    nothing: it has no name, only `this`
-//	delegate, operator, destructor, local function
-//	                                           not defined, as before
+//	local function                             function, local to its member
+//	                                           (`A.Run.<locals>.Go`)
+//	delegate                                   not defined, as before
 //
 // A property is a field because it is read and written as one: the index
 // answers "where is Name declared" with the property, and `x.Name` is a use of
@@ -65,6 +66,7 @@ func init() {
 (file_scoped_namespace_declaration name: [(identifier) (qualified_name)] @name) @definition.module
 (operator_declaration operator: _ @name) @definition.method
 (destructor_declaration (identifier) @name) @definition.method
+(local_function_statement (identifier) @name . [(parameter_list) (type_parameter_list)]) @definition.function
 
 (object_creation_expression
   type: (identifier) @name @reference.call.new)

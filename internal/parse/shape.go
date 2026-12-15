@@ -995,6 +995,13 @@ func classifyNodeType(language, typ string) shFlags {
 		// Its name says "method", which reads as a function; it is a declaration.
 		return shMaybeDecl
 	}
+	if language == "c_sharp" && (typ == "local_function_statement" || typ == "constructor_declaration") {
+		// A C# local function is a function whose grammar name says
+		// statement, and a constructor one whose name holds "struct": read
+		// as a type, the locals of a constructor were members of a type
+		// named after the class, nested in it (`A.A.x`).
+		return shMaybeFunc
+	}
 	switch {
 	case has("identifier", "expression", "literal", "_body", "heritage", "clause",
 		"modifier", "variant", "argument", "statement", "comment", "string"):

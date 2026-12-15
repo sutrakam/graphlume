@@ -15,7 +15,11 @@ import "strings"
 // extendsColumn selects the signature only where it can name one: a Kotlin
 // function whose signature has a `.` at all. Every other row reads ”, so the
 // column costs nothing outside Kotlin.
-const extendsColumn = `CASE WHEN f.language = 'kotlin' AND s.kind IN ('function', 'method') AND instr(s.signature, '.') > 0 THEN s.signature ELSE '' END`
+//
+// A C# method's signature is selected too where it says `static`: the
+// modifiers and the `this` of an extension method's first parameter are read
+// from it (CSharpStatic).
+const extendsColumn = `CASE WHEN s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0)) THEN s.signature ELSE '' END`
 
 // KotlinExtension reads the receiver type of a Kotlin extension function from
 // its signature, as the parser stored it (`fun <T : Any> ProcessedArgument<T,
@@ -202,4 +206,87 @@ func splitTopLevel(s string) []string {
 		}
 	}
 	return append(out, s[start:])
+}
+
+// CSharpStatic reads, from a C# method's signature as the parser stored it
+// (`public static LambdaExpression Lambda(this MemberInfo member)`), whether
+// the method is static and whether it is an extension method: static, with a
+// first parameter marked `this`. A static method that is not an extension is
+// called through its type's name, never on a value; an extension method is
+// called on a value, never by its simple name outside the class declaring it.
+//
+// thisType is the plain name of the type an extension method extends, without
+// namespace or type arguments: Action for `this Action action`, IEnumerable for
+// `this IEnumerable<T> items`; "" for a type parameter it cannot name.
+func CSharpStatic(sig, name string) (static, extension bool, thisType string) {
+	if sig == "" || name == "" {
+		return false, false, ""
+	}
+	// The modifiers are the words before the name, which is followed by its
+	// type parameters or its parameter list.
+	i := -1
+	for from := 0; ; {
+		j := strings.Index(sig[from:], name)
+		if j < 0 {
+			break
+		}
+		j += from
+		end := j + len(name)
+		if (j == 0 || sig[j-1] == ' ') && end < len(sig) && (sig[end] == '(' || sig[end] == '<') {
+			i = j
+			break
+		}
+		from = end
+	}
+	if i < 0 {
+		return false, false, ""
+	}
+	for _, w := range strings.Fields(sig[:i]) {
+		if w == "static" {
+			static = true
+		}
+	}
+	if !static {
+		return false, false, ""
+	}
+	open := strings.IndexByte(sig[i:], '(')
+	if open < 0 {
+		return true, false, ""
+	}
+	params := strings.TrimSpace(sig[i+open+1:])
+	rest, ok := strings.CutPrefix(params, "this ")
+	if !ok {
+		return true, false, ""
+	}
+	// The parameter's type runs to the first character a plain type name
+	// does not hold: `<` of its type arguments, `?`, `[`, or the space before
+	// the parameter's name.
+	rest = strings.TrimSpace(rest)
+	end := strings.IndexAny(rest, "<?[ ,)")
+	if end < 0 {
+		end = len(rest)
+	}
+	typ := rest[:end]
+	if j := strings.LastIndexByte(typ, '.'); j >= 0 {
+		typ = typ[j+1:]
+	}
+	if typ == "" || generic(sig[i:i+open], typ) {
+		return true, true, ""
+	}
+	return true, true, typ
+}
+
+// generic reports whether a method's head (`Get<T>`) declares a type parameter
+// of this name.
+func generic(head, typ string) bool {
+	lt := strings.IndexByte(head, '<')
+	if lt < 0 {
+		return false
+	}
+	for _, p := range strings.Split(strings.Trim(head[lt:], "<>"), ",") {
+		if strings.TrimSpace(p) == typ {
+			return true
+		}
+	}
+	return false
 }

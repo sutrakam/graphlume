@@ -567,6 +567,15 @@ type SymbolIndexEntry struct {
 	// has the type of what it was called on.
 	Extends         string
 	ReturnsReceiver bool
+
+	// Static is true for a C# method declared static, and Extension for one
+	// of those whose first parameter is marked `this`. Read from the
+	// signature (CSharpStatic); false for every other language.
+	Static, Extension bool
+
+	// ThisType is the plain name of the type a C# extension method extends
+	// (Action for `this Action action`), or "". See CSharpStatic.
+	ThisType string
 }
 
 // setFlags reads the symbols.flags bit set into the entry.
