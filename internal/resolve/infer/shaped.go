@@ -923,7 +923,9 @@ func (r *Resolver) inherit(c call, t typeRef, super bool, fallback decision, sta
 	// call whose name the repository does not define at all is settled now.
 	declared := false
 	for _, s := range c.cands {
-		if _, isMember := memberOwner(s); isMember && isCallableKind(s.Kind) {
+		if _, isMember := memberOwner(s); (isMember || c.spec.Calls.ExtensionCalls) && isCallableKind(s.Kind) {
+			// Where a function can extend a type (Kotlin), a free function of
+			// the name is as much a reason to ask the ancestors as a member is.
 			declared = true
 			break
 		}
@@ -2248,10 +2250,25 @@ func (r *Resolver) extensionFunction(c call) decision {
 		}
 		free = append(free, s)
 	}
-	if len(free) != 1 || r.specs.IsGenericName(c.ref.Name) || c.spec.isCoreMember(c.ref.Name) || r.callsTestHelper(c, free[0]) {
+	if len(free) == 0 || r.specs.IsGenericName(c.ref.Name) || c.spec.isCoreMember(c.ref.Name) || r.callsTestHelper(c, free[0]) {
 		return unresolvedCall
 	}
-	return bound(candidate{free[0], c.spec.Calls.Measured.extension(), ruleExtension})
+	if len(free) == 1 {
+		return bound(candidate{free[0], c.spec.Calls.Measured.extension(), ruleExtension})
+	}
+	// One name written once for each receiver type it extends (`fun
+	// RawOption.int()`, `fun RawArgument.int()`), all in one file: the index
+	// does not say which type this call's receiver is, but the file is the same
+	// whichever it is, so the call is bound to the first and held below the
+	// tier of a name that is written once. Written in two files, nothing says
+	// which one the call reaches.
+	for _, s := range free[1:] {
+		if s.FileID != free[0].FileID {
+			return unresolvedCall
+		}
+	}
+	return bound(candidate{free[0], weaker(c.spec.Calls.Measured.extension(), model.ConfidenceMedium),
+		ruleExtension + fmt.Sprintf(", written %d times in one file for different receiver types; the first (%s) is its definition", len(free), free[0].FQN)})
 }
 
 // namingHint is the receiver as a type's name might be spelled: the last
