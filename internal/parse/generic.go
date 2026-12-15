@@ -565,6 +565,17 @@ func (p *genericParser) getParser() *ts.Parser {
 	}
 }
 
+// ranOutOfBudget reports whether a stopped parse used up a limit, as opposed
+// to the runtime ending a parse that made no progress, which it also reports
+// as an iteration-limit stop but long before the limit (see
+// TestFSharpMemberConstraintCallStallsTheParser). Only the first is read again.
+func ranOutOfBudget(rt ts.ParseRuntime) bool {
+	if rt.StopReason == ts.ParseStopIterationLimit {
+		return rt.IterationLimit > 0 && rt.Iterations >= rt.IterationLimit
+	}
+	return true
+}
+
 // keepsPreCoreEngine names the grammars that stay on gotreesitter's pre-v0.58
 // engine. From v0.58.0, 34 grammars parse through ccore, which matches the C
 // runtime tree for tree, including the ERROR nodes C leaves where the grammar
@@ -1622,6 +1633,20 @@ func (p *genericParser) parseOnceFrom(ctx context.Context, src []byte, micros ui
 		tree, err = ps.ParseIncremental(src, old)
 	} else {
 		tree, err = ps.Parse(src)
+		// The runtime's default (certified) route answers a parse it stopped
+		// on a limit with an empty ERROR tree, where its legacy engine keeps
+		// the part it read. The contract here is the second: definitions
+		// before the stop are kept. So a stopped parse that kept nothing is
+		// read once more on the legacy route, under the same limits, unless
+		// the caller cancelled it.
+		if err == nil && tree != nil && tree.ParseStoppedEarly() && ctx.Err() == nil &&
+			!keepsPreCoreEngine[p.entry.Name] && ranOutOfBudget(tree.ParseRuntime()) &&
+			(tree.RootNode() == nil || tree.RootNode().ChildCount() == 0) {
+			tree.Release()
+			ps.SetAdmissionCandidateRoute(false)
+			tree, err = ps.Parse(src)
+			ps.ClearAdmissionCandidateRoute()
+		}
 	}
 	if err != nil {
 		tree.Release() // nil-safe; a tree that came with an error is never read
