@@ -847,6 +847,13 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	if !ok {
 		return ambiguousCall, true
 	}
+	if c.ref.ReceiverKind == model.ReceiverBare && c.spec.Name == "c_sharp" && c.spec.isObjectMemberName(c.ref.Name) &&
+		c.ref.ArgCount.Known() && len(narrowByArity(c.ref, group)) == 0 {
+		// `Equals(left, right)` in a type whose own Equals takes one
+		// argument: no declaration here takes the count, and System.Object's
+		// static Equals(object, object), which every type inherits, does.
+		return externalCall, true
+	}
 	first := o.first
 	confidence := model.ConfidenceHigh
 	reason := rule + " (" + t.name + ")"

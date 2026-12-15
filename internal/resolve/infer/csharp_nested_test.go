@@ -223,3 +223,28 @@ func TestCSharpConditionalExtensionIsAPolyfill(t *testing.T) {
 		t.Errorf("Type.GetTypeInfo() bound as %+v, want unbound", b)
 	}
 }
+
+// TestCSharpObjectEqualsWithTwoArguments: `!Equals(left, right)` in an
+// operator of a type whose Equals takes one argument is System.Object's static
+// Equals(object, object), not the type's own.
+func TestCSharpObjectEqualsWithTwoArguments(t *testing.T) {
+	eq := def(2, "method", "t/Dto.cs", "Dto.Equals", 10)
+	eq.ParamCount = model.Arity(2)
+	r := New(index(def(1, "class", "t/Dto.cs", "Dto", 10), eq), Options{})
+	two := callRef(1, "Equals", model.ReceiverBare, "", 5)
+	two.ArgCount = model.Arity(3)
+	one := callRef(2, "Equals", model.ReceiverBare, "", 6)
+	one.ArgCount = model.Arity(2)
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 10, Path: "t/Dto.cs", Language: "c_sharp",
+		Symbols: within(99, "t/Dto.cs", "Dto.op"),
+		Refs:    []registry.Reference{two, one},
+	})
+	got := edgesByLine(edges)
+	if b, ok := got[5]; ok {
+		t.Errorf("Equals(a, b) bound as %+v, want unbound", b)
+	}
+	if got[6].dst != 2 {
+		t.Errorf("Equals(a) bound as %+v, want Dto.Equals (2)", got[6])
+	}
+}
