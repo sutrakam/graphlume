@@ -179,3 +179,27 @@ func followsArrow(src []byte, pos uint32) bool {
 	}
 	return i >= 2 && src[i-2] == '=' && src[i-1] == '>'
 }
+
+// csGenericCallMisread tags a generic method call the grammar read as two
+// comparisons.
+//
+// `var r = InvokeBuild<Options>(args);` is parsed as `(InvokeBuild < Options)
+// > (args)` when the call is a variable's initializer and its one type argument
+// is a plain name: a binary `>` whose left side is a binary `<` and whose right
+// side is a parenthesized or tuple expression (two or more arguments, or a
+// named one). The language settles that ambiguity the other way (C# spec,
+// "Grammar ambiguities": a `>` followed by `(` closes a type argument list), so
+// the shape is a call of the name before the `<`, with the receiver written
+// before it. A comparison chained like that is not valid C#: `a < b` is a bool,
+// and a bool has no `>`.
+//
+// The argument count is read from a tuple (each element is an argument); one
+// argument in parentheses is left unknown.
+const csGenericCallMisread = `
+(binary_expression
+  (binary_expression (identifier) @name "<" [(identifier) (qualified_name) (member_access_expression)])
+  ">" [(parenthesized_expression) (tuple_expression)]) @reference.call
+(binary_expression
+  (binary_expression (member_access_expression name: (identifier) @name) "<" [(identifier) (qualified_name) (member_access_expression)])
+  ">" [(parenthesized_expression) (tuple_expression)]) @reference.call
+`

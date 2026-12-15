@@ -900,6 +900,17 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 				errs = append(errs, condSpan{max(0, stop.parsedBytes-4096), len(src)})
 			}
 			plan = planCondMask(src, buildCondGroups(dirs), errs)
+			if lang == "c_sharp" {
+				plan.selectCSModifierGroups(src)
+			}
+		}
+	} else if condOK && lang == "c_sharp" && root != nil && bytes.Contains(src, []byte("#if")) {
+		// A clean C# tree can still have lost declarations to a group that
+		// holds only modifiers; see selectCSModifierGroups.
+		if dirs := scanCondDirectives(src, true); len(dirs) > 0 {
+			groups := buildCondGroups(dirs)
+			plan = &condPlan{groups: groups, selected: make([]bool, len(groups))}
+			plan.selectCSModifierGroups(src)
 		}
 	}
 	condDue := !plan.empty()

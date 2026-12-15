@@ -224,13 +224,13 @@ var supplements = map[string]string{
 (enum_declaration name: (identifier) @name) @definition.enum
 (record_declaration name: (identifier) @name) @definition.class
 (invocation_expression (member_access_expression (identifier) (identifier) @name)) @reference.call
-(invocation_expression (member_access_expression expression: [(invocation_expression) (member_access_expression) (parenthesized_expression) (element_access_expression)] name: (identifier) @name)) @reference.call
+(invocation_expression (member_access_expression expression: [(invocation_expression) (member_access_expression) (parenthesized_expression) (element_access_expression) (object_creation_expression)] name: (identifier) @name)) @reference.call
 (invocation_expression (generic_name . (identifier) @name)) @reference.call
 (invocation_expression (member_access_expression expression: (_) name: (generic_name . (identifier) @name))) @reference.call
 (invocation_expression (identifier) @name) @reference.call
 (invocation_expression (member_access_expression "this" (identifier) @name)) @reference.call
 (invocation_expression (member_access_expression "base" (identifier) @name)) @reference.call
-`,
+` + csGenericCallMisread,
 
 	"ruby": `
 (class name: (constant) @name) @definition.class

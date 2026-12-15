@@ -817,3 +817,55 @@ func (p *condPlan) inBlanked(pos int) bool {
 	}
 	return false
 }
+
+// selectCSModifierGroups adds to the plan every C# group that holds nothing
+// but declaration modifiers:
+//
+//	#if !CSX_MAYBE_INTERNAL
+//	    public
+//	#endif
+//	    abstract class Maybe<T>
+//
+// The pure-Go runtime can read a file written that way without the
+// declarations, with an error node at the end of the file or with none at
+// all: CSharpx's Maybe.cs and RailwaySharp's ErrorHandling.cs (vendored by
+// commandline, and copied into other projects) came out as their namespace
+// alone, so none of their types or methods was a definition. A single-branch
+// group is masked by blanking its two directive lines, which keeps every byte
+// of its body: nothing the plain parse read is lost, and the guard in
+// cmacro.go still decides between the two readings.
+func (p *condPlan) selectCSModifierGroups(src []byte) {
+	for i := range p.groups {
+		g := &p.groups[i]
+		if len(g.branches) != 1 || g.keep != 0 {
+			continue
+		}
+		b := g.branches[0]
+		if b.bodyEnd <= b.bodyStart || b.bodyEnd > len(src) {
+			continue
+		}
+		words := strings.Fields(string(src[b.bodyStart:b.bodyEnd]))
+		if len(words) == 0 {
+			continue
+		}
+		only := true
+		for _, w := range words {
+			if !csModifiers[w] {
+				only = false
+				break
+			}
+		}
+		if only {
+			p.selected[i] = true
+		}
+	}
+	p.computeBlanked(src)
+}
+
+// csModifiers are the C# declaration modifiers a group may hold alone.
+var csModifiers = map[string]bool{
+	"public": true, "internal": true, "private": true, "protected": true,
+	"static": true, "sealed": true, "abstract": true, "partial": true,
+	"readonly": true, "virtual": true, "override": true, "new": true,
+	"unsafe": true, "extern": true,
+}

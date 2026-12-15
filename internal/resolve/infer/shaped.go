@@ -2131,6 +2131,10 @@ func (r *Resolver) callPath(c call, stats *Stats) decision {
 		return d
 	}
 
+	if d, ok := r.callOnStaticProperty(c, segs); ok {
+		return d
+	}
+
 	// `a.b.Util.stat()`, `Outer.Inner.make()`: the tail names a type.
 	if c.spec.Calls.TypesAreCapitalised && capitalised(last) {
 		return r.callOnTypeOrValue(c, last, stats)
@@ -2187,7 +2191,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 
 	// A receiver named after a type is evidence about its type: `request` is
 	// usually a Request. It chooses between types that declare the member.
-	if hint := namingHint(c.ref); hint != "" && !c.producerStatesType {
+	if hint := namingHint(c.ref); hint != "" && !c.producerStatesType && !c.spec.isObjectMemberName(c.ref.Name) {
 		var named []registry.SymbolIndexEntry
 		for _, s := range members {
 			if owner, _ := memberOwner(s); strings.EqualFold(owner, hint) {
