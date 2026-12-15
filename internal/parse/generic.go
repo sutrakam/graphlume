@@ -858,6 +858,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	if adjust := tagAdjusters[by.entry.Name]; adjust != nil {
 		tags = adjust(src, tags)
 	}
+	if add := sourceTagAdders[by.entry.Name]; add != nil {
+		tags = add(tree.RootNode(), by.lang, origSrc, tags)
+	}
 	hosted := unmarkHostedTags(tags)
 	res.Imports = fixImports(by.entry.Name, path, by.extractImports(tree, src))
 
