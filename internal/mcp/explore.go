@@ -22,6 +22,7 @@ type exploreArgs struct {
 	minConfidenceArg
 	Limit int `json:"limit,omitempty" jsonschema:"Maximum callers/callees to return (default 10)."`
 	freshArg
+	fieldsArg
 }
 
 func (s *Server) registerExplore(allowed map[string]bool) {
@@ -41,6 +42,10 @@ func (s *Server) exploreTool(ctx context.Context, req *sdk.CallToolRequest, args
 }
 
 func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, args exploreArgs) (*sdk.CallToolResult, *Response, error) {
+	var err error
+	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
+		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+	}
 	name := strings.TrimSpace(args.Name)
 	if name == "" {
 		return failWith("invalid_argument",

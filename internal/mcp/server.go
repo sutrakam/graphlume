@@ -1249,6 +1249,11 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		}
 	}
 
+	// Strip unrequested item fields before budget cutting so more projected
+	// rows fit inside the caller's token budget, while preserving full
+	// provenance for the epistemic grading loop above.
+	r.applyFields(fieldsFrom(ctx))
+
 	// After grading and before the dedup ledger: the caller's own budget cuts
 	// rows from the tail, and only what is kept may count as sent.
 	if r.cutToBudget(budgetFrom(ctx)) {

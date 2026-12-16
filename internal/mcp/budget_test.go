@@ -12,7 +12,7 @@ import (
 )
 
 // confTagRe: a row shows its confidence tag only when the rows differ in it.
-var confTagRe = regexp.MustCompile(`  \[confidence=\w+\]`)
+var confTagRe = regexp.MustCompile(`  \[confidence=\w+(?: source=\w+)?\]`)
 
 var tokenLineRe = regexp.MustCompile(`~(\d+) tokens \(estimate\)$`)
 
@@ -59,15 +59,15 @@ func TestAnswerReportsTokenEstimate(t *testing.T) {
 
 func TestBudgetCutsByRankNotMidItem(t *testing.T) {
 	parallelTest(t)
-	fs := newFullServer(t, seedFan, withProfile(config.MCPCompact))
-	base := map[string]any{"action": "impact", "name": "target"}
+	fs := newFullServer(t, seedWideFan, withProfile(config.MCPCompact))
+	base := map[string]any{"action": "callers", "name": "target"}
 	full := resultText(callTool(t, fs.sess, "graphlume", base))
 	all := rowLines(full)
 	if len(all) < 2 {
 		t.Skipf("fixture answered %d rows; need 2 or more\n%s", len(all), full)
 	}
 	// A budget that holds the header and one row, not two.
-	budgeted := map[string]any{"action": "impact", "name": "target"}
+	budgeted := map[string]any{"action": "callers", "name": "target"}
 	var got string
 	for tokens := 1; tokens <= len(full)/4; tokens++ {
 		budgeted["budget"] = tokens
@@ -188,6 +188,17 @@ func TestBudgetCutsContext(t *testing.T) {
 
 // seedFan is one target called by six symbols: rows enough to cut one at a time.
 func seedFan(ctx context.Context, reg *registry.Registry, runID int64) {
+	seedFanNames(ctx, reg, runID, []string{"callerA", "callerB", "callerC", "callerD", "callerE", "callerF"})
+}
+
+func seedWideFan(ctx context.Context, reg *registry.Registry, runID int64) {
+	seedFanNames(ctx, reg, runID, []string{
+		"callerA", "callerB", "callerC", "callerD", "callerE", "callerF",
+		"callerG", "callerH", "callerI", "callerJ", "callerK", "callerL",
+	})
+}
+
+func seedFanNames(ctx context.Context, reg *registry.Registry, runID int64, names []string) {
 	w, err := reg.NewWriter(ctx, runID)
 	if err != nil {
 		panic(err)
@@ -203,7 +214,7 @@ func seedFan(ctx context.Context, reg *registry.Registry, runID int64) {
 	}
 	target := sym("target", 1)
 	var callers []int64
-	for i, n := range []string{"callerA", "callerB", "callerC", "callerD", "callerE", "callerF"} {
+	for i, n := range names {
 		callers = append(callers, sym(n, 10+10*i))
 	}
 	_ = w.Flush(ctx)

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -57,7 +58,10 @@ type frontdoorArgs struct {
 
 	Budget int `json:"budget,omitempty" jsonschema:"Most tokens the answer may use: search, callers, callees, impact, context, pack, handoff, changes view=review."`
 
-	View string `json:"view,omitempty" jsonschema:"'changes': review; context, pack: bodies."`
+	View string `json:"view,omitempty" jsonschema:"'changes': review; context, pack: signatures (or outline) or bodies."`
+
+	Fields []string       `json:"fields,omitempty" jsonschema:"List actions: project only these item fields (e.g. symbol, path, line, why, excerpt)."`
+	Params map[string]any `json:"params,omitempty" jsonschema:"Optional action-specific parameters (use action='describe' to inspect)."`
 
 	IfNoneMatch string `json:"if_none_match,omitempty" jsonschema:"Read actions: etag of an earlier answer; unchanged index and arguments reply not_modified."`
 }
@@ -70,7 +74,7 @@ var frontdoorActions = []string{
 	"explore", "context", "search", "symbol", "callers", "callees", "references", "writers", "impact", "tests",
 	"diff", "compress_diff", "changes", "compare", "compat", "implementations", "overview", "query", "outline", "skeleton", "handoff", "pack", "endpoints", "outbound", "tables", "blindspots",
 	"plan", "rename", "config", "patch", "paths", "flow_verdict", "traceback",
-	"mentions", "history", "projects", "estate", "pattern", "flows", "gates", "flows_to", "shape_check", "api_impact", "index", "status", "batch",
+	"mentions", "history", "projects", "estate", "pattern", "flows", "gates", "flows_to", "shape_check", "api_impact", "index", "status", "batch", "describe",
 }
 
 // frontdoorActionList is frontdoorActions as a refusal names them.
@@ -694,6 +698,9 @@ func (s *Server) frontdoorDispatch(ctx context.Context, req *sdk.CallToolRequest
 		}
 		return s.symbolHistoryAnswer(ctx, req, symbolHistoryArgs{Name: name, Path: args.Path, Line: args.Line, Limit: args.Limit})
 
+	case "describe":
+		return s.describeFrontdoorAction(ctx, req, args.Name)
+
 	default:
 		if editActionName(action) != "" {
 			return failWith("unsupported",
@@ -726,6 +733,175 @@ func profileWithTool(name string) config.MCPProfile {
 		}
 	}
 	return ""
+}
+
+// mergeParams overlays any action-specific keys supplied in args.Params onto
+// args without overwriting top-level fields already set by the caller.
+func mergeParams(args *frontdoorArgs) error {
+	if len(args.Params) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(args.Params)
+	if err != nil {
+		return fmt.Errorf("encode params: %w", err)
+	}
+	var overlay frontdoorArgs
+	if err := json.Unmarshal(raw, &overlay); err != nil {
+		return fmt.Errorf("decode params: %w", err)
+	}
+	if args.Query == "" {
+		args.Query = overlay.Query
+	}
+	if args.Name == "" {
+		args.Name = overlay.Name
+	}
+	if args.NewName == "" {
+		args.NewName = overlay.NewName
+	}
+	if args.PlanToken == "" {
+		args.PlanToken = overlay.PlanToken
+	}
+	if args.Path == "" {
+		args.Path = overlay.Path
+	}
+	if args.Line == 0 {
+		args.Line = overlay.Line
+	}
+	if args.Diff == "" {
+		args.Diff = overlay.Diff
+	}
+	if args.Content == "" {
+		args.Content = overlay.Content
+	}
+	if args.Within == "" {
+		args.Within = overlay.Within
+	}
+	if !args.ExcludeTests {
+		args.ExcludeTests = overlay.ExcludeTests
+	}
+	if args.Lang == "" {
+		args.Lang = overlay.Lang
+	}
+	if args.Kind == "" {
+		args.Kind = overlay.Kind
+	}
+	if args.Match == "" {
+		args.Match = overlay.Match
+	}
+	if args.Status == "" {
+		args.Status = overlay.Status
+	}
+	if args.MinConfidence == "" {
+		args.MinConfidence = overlay.MinConfidence
+	}
+	if args.Limit == 0 {
+		args.Limit = overlay.Limit
+	}
+	if args.Offset == 0 {
+		args.Offset = overlay.Offset
+	}
+	if args.Cursor == "" {
+		args.Cursor = overlay.Cursor
+	}
+	if args.MaxTokens == 0 {
+		args.MaxTokens = overlay.MaxTokens
+	}
+	if args.HubDegreeLimit == 0 {
+		args.HubDegreeLimit = overlay.HubDegreeLimit
+	}
+	if !args.DryRun {
+		args.DryRun = overlay.DryRun
+	}
+	if args.Via == "" {
+		args.Via = overlay.Via
+	}
+	if len(args.Exclude) == 0 {
+		args.Exclude = overlay.Exclude
+	}
+	if args.MaxDepth == 0 {
+		args.MaxDepth = overlay.MaxDepth
+	}
+	if !args.Fresh {
+		args.Fresh = overlay.Fresh
+	}
+	if len(args.Expand) == 0 {
+		args.Expand = overlay.Expand
+	}
+	if !args.Async {
+		args.Async = overlay.Async
+	}
+	if args.Job == "" {
+		args.Job = overlay.Job
+	}
+	if len(args.Files) == 0 {
+		args.Files = overlay.Files
+	}
+	if len(args.Symbols) == 0 {
+		args.Symbols = overlay.Symbols
+	}
+	if len(args.Items) == 0 {
+		args.Items = overlay.Items
+	}
+	if args.At == "" {
+		args.At = overlay.At
+	}
+	if args.Budget == 0 {
+		args.Budget = overlay.Budget
+	}
+	if args.View == "" {
+		args.View = overlay.View
+	}
+	if len(args.Fields) == 0 {
+		args.Fields = overlay.Fields
+	}
+	if args.IfNoneMatch == "" {
+		args.IfNoneMatch = overlay.IfNoneMatch
+	}
+	return nil
+}
+
+func (s *Server) describeFrontdoorAction(ctx context.Context, req *sdk.CallToolRequest, target string) (*sdk.CallToolResult, *Response, error) {
+	target = strings.ToLower(strings.TrimSpace(target))
+	descs := toolDescriptions()
+	if target == "" {
+		items := make([]Item, 0, len(frontdoorActions))
+		for _, a := range frontdoorActions {
+			items = append(items, Item{
+				Kind: "action",
+				Name: a,
+				Why:  descs[a],
+			})
+		}
+		return s.reply(ctx, req, &Response{
+			Summary: fmt.Sprintf("%d front-door action(s) available; pass name=<action> to inspect one.", len(items)),
+			Items:   items,
+		})
+	}
+	var exArgs map[string]any
+	found := slices.Contains(frontdoorActions, target)
+	for _, ex := range frontdoorExamples {
+		if ex.Action == target {
+			exArgs = ex.Args
+			found = true
+			break
+		}
+	}
+	if !found {
+		return failWith("invalid_argument",
+			fmt.Sprintf("Unknown action %q. Supported actions: %s.", target, frontdoorActionList()),
+			"unknown action: %s", target)
+	}
+	exJSON, _ := json.Marshal(exArgs)
+	return s.reply(ctx, req, &Response{
+		Summary: fmt.Sprintf("Action %q: %s", target, descs[target]),
+		Items: []Item{{
+			Kind:    "action",
+			Name:    target,
+			Why:     fmt.Sprintf("example args: %s", string(exJSON)),
+			Excerpt: descs[target],
+		}},
+		wholeExcerpt: true,
+	})
 }
 
 func diffFilePaths(diff string) []string {

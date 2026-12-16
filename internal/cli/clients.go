@@ -197,7 +197,7 @@ func mcpClients(home, root string) []mcpClient {
 		{Name: "Codex CLI", Path: filepath.Join(codexHome(home), "config.toml"), Format: fmtCodexTOML,
 			DetectDirs: []string{codexHome(home)}, DetectBins: []string{"codex"}, Docs: "https://learn.chatgpt.com/docs/extend/mcp?surface=cli"},
 		{Name: "Continue (this project)", Path: filepath.Join(root, ".continue", "mcpServers", "graphlume.yaml"), Format: fmtContinueYAML,
-			DetectDirs: []string{filepath.Join(root, ".continue"), filepath.Join(home, ".continue")}, Docs: "https://docs.continue.dev/customize/deep-dives/mcp"},
+			DetectDirs: []string{filepath.Join(root, ".continue"), filepath.Join(home, ".continue")}, DefaultProfile: config.MCPCompact, Docs: "https://docs.continue.dev/customize/deep-dives/mcp"},
 		{Name: "Codebuff", Path: filepath.Join(home, ".agents", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectBins: []string{"codebuff"}, Docs: "https://www.codebuff.com/docs/tips/mcp-servers"},
 		{Name: "CodeBuddy CLI", Path: filepath.Join(home, ".codebuddy", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
@@ -214,9 +214,9 @@ func mcpClients(home, root string) []mcpClient {
 			DetectDirs: []string{filepath.Join(home, ".factory")}, DetectBins: []string{"droid"},
 			Hook: &clientHook{Path: filepath.Join(home, ".factory", "settings.json"), Matcher: "Read|Grep"}, Docs: "https://docs.factory.com/cli/configuration/mcp"},
 		{Name: "Gemini CLI", Path: filepath.Join(home, ".gemini", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			DetectBins: []string{"gemini"}, Docs: "https://geminicli.com/docs/tools/mcp-server/"},
+			DetectBins: []string{"gemini"}, DefaultProfile: config.MCPCompact, Docs: "https://geminicli.com/docs/tools/mcp-server/"},
 		{Name: "Goose", GUI: true, Path: gooseFile, Format: fmtGooseYAML,
-			DetectBins: []string{"goose"}, Docs: "https://goose-docs.ai/docs/guides/config-files"},
+			DetectBins: []string{"goose"}, DefaultProfile: config.MCPCompact, Docs: "https://goose-docs.ai/docs/guides/config-files"},
 		{Name: "Junie (JetBrains)", GUI: true, Path: filepath.Join(home, ".junie", "mcp", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".junie")}, Docs: "https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html"},
 		{Name: "Kilo Code", Path: filepath.Join(cfg, "kilo", "kilo.json"), Format: fmtJSONMap, Key: "mcp", Entry: kiloEntry,
@@ -226,7 +226,7 @@ func mcpClients(home, root string) []mcpClient {
 		{Name: "Kiro", Path: filepath.Join(home, ".kiro", "settings", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".kiro")}, DetectBins: []string{"kiro-cli"}, Docs: "https://kiro.dev/docs/mcp/configuration/"},
 		{Name: "LM Studio", GUI: true, Path: filepath.Join(home, ".lmstudio", "mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			DetectDirs: []string{filepath.Join(home, ".lmstudio")}, Docs: "https://lmstudio.ai/docs/app/mcp"},
+			DetectDirs: []string{filepath.Join(home, ".lmstudio")}, DefaultProfile: config.MCPCompact, Docs: "https://lmstudio.ai/docs/app/mcp"},
 		{Name: "mcphub.nvim (Neovim: avante, CodeCompanion)", Path: filepath.Join(cfg, "mcphub", "servers.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(cfg, "mcphub")}, Docs: "https://ravitemer.github.io/mcphub.nvim/mcp/servers_json.html"},
 		{Name: "Qoder CLI", Path: filepath.Join(home, ".qoder", "settings.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
@@ -242,15 +242,15 @@ func mcpClients(home, root string) []mcpClient {
 		{Name: "Warp", Path: filepath.Join(home, ".warp", ".mcp.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
 			DetectDirs: []string{filepath.Join(home, ".warp")}, Docs: "https://docs.warp.dev/agent-platform/warp-agents/agent-context/mcp"},
 		{Name: "Windsurf", Path: filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
+			DefaultProfile: config.MCPCompact, Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
 		{Name: "Windsurf Next", Path: filepath.Join(home, ".codeium", "windsurf-next", "mcp_config.json"), Format: fmtJSONMap, Key: "mcpServers", Entry: stdioEntry,
-			Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
+			DefaultProfile: config.MCPCompact, Docs: "https://docs.devin.ai/windsurf/plugins/cascade/mcp.md"},
 	}
 	if !win {
 		// Zed documents ~/.config/zed/settings.json; its Windows path is not
 		// documented, so it is left to the manual step there.
 		clients = append(clients, mcpClient{Name: "Zed", Path: filepath.Join(home, ".config", "zed", "settings.json"), Format: fmtJSONMap, Key: "context_servers", Entry: stdioEntry,
-			Docs: "https://zed.dev/docs/ai/mcp"})
+			DefaultProfile: config.MCPCompact, Docs: "https://zed.dev/docs/ai/mcp"})
 	}
 	if win {
 		clients = append(clients, mcpClient{Name: "Visual Studio", Path: filepath.Join(home, ".mcp.json"), Format: fmtJSONMap, Key: "servers", Entry: typedStdioEntry,

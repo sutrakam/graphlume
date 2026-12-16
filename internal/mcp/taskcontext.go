@@ -12,6 +12,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/capability"
 	devctx "github.com/sutrakam/graphlume/internal/context"
+	"github.com/sutrakam/graphlume/internal/prune"
 	"github.com/sutrakam/graphlume/internal/security"
 	"github.com/sutrakam/graphlume/pkg/model"
 
@@ -52,8 +53,9 @@ type taskContextArgs struct {
 
 	freshArg
 	expandArg
+	fieldsArg
 
-	View string `json:"view,omitempty" jsonschema:"'bodies' serves each item's source. By default an item gives its file and line range only, which an agent reads when it needs the code."`
+	View string `json:"view,omitempty" jsonschema:"'signatures' (or 'outline') serves pruned signatures and docstrings; 'bodies' serves full item source. By default an item gives its file and line range only."`
 
 	Seeds []string `json:"seeds,omitempty" jsonschema:"Symbols to build the pack around, each a symbol id or a name or qualified name such as 'billing.Process'. They start the walk whatever the task says. A name that matches more than one definition is refused with its candidates: re-send the id or a qualified name. At most 10."`
 }
@@ -78,6 +80,10 @@ func (s *Server) registerTaskContext(allowed map[string]bool) {
 }
 
 func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, args taskContextArgs) (*sdk.CallToolResult, *Response, error) {
+	var err error
+	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
+		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+	}
 	if strings.TrimSpace(args.Task) == "" {
 		return s.suggestedQuestions(ctx, call)
 	}
@@ -88,9 +94,9 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	if err := parseHubDegreeLimit(args.HubDegreeLimit); err != nil {
 		return failFrom(err, "%v", err)
 	}
-	bodies, err := contextBodies(args.View)
+	viewMode, err := parseContextView(args.View)
 	if err != nil {
-		return failEvidence("invalid_argument", "Pass view=bodies to get each item's source, or omit view.", "view is not bodies", err.Error())
+		return failEvidence("invalid_argument", "Pass view=signatures or view=bodies, or omit view.", "view is not signatures or bodies", err.Error())
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -186,16 +192,24 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 		pack.TokenEstimate = pack.EstimateTokens()
 	}
 
-	// Line ranges unless the source was asked for: the pack names what to
-	// read and the agent reads what it needs. A copy, since the pack may be
-	// the cached one.
+	// Line ranges unless signatures or full bodies were asked for: the pack
+	// names what to read and the agent reads what it needs. A copy, since the
+	// pack may be the cached one.
 	ranged := 0
-	if !bodies {
+	if viewMode != contextViewBodies {
 		items := make([]devctx.Item, len(pack.Items))
 		for i, it := range pack.Items {
 			if it.Excerpt != "" {
-				it.Excerpt = ""
-				ranged++
+				if viewMode == contextViewSignatures {
+					if pruned, perr := prune.PruneFile(it.Path, []byte(it.Excerpt)); perr == nil && len(pruned) > 0 {
+						it.Excerpt = strings.TrimSpace(string(pruned))
+					} else {
+						it.Excerpt = firstNonEmptyLine(it.Excerpt)
+					}
+				} else {
+					it.Excerpt = ""
+					ranged++
+				}
 			}
 			items[i] = it
 		}
@@ -231,7 +245,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	}
 	if ranged > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
-			"%d item(s) give their line range, not their source; read those lines, or pass view=bodies for the source.", ranged))
+			"%d item(s) give their line range, not their source; read those lines, or pass view=signatures or view=bodies.", ranged))
 	}
 	if outside > 0 {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
@@ -347,14 +361,33 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 
 // contextBodies reads context's view argument: true when the caller asked for
 // each item's source, false for the default of line ranges.
-func contextBodies(view string) (bool, error) {
+type contextView int
+
+const (
+	contextViewRanges contextView = iota
+	contextViewSignatures
+	contextViewBodies
+)
+
+func parseContextView(view string) (contextView, error) {
 	switch strings.ToLower(strings.TrimSpace(view)) {
 	case "":
-		return false, nil
+		return contextViewRanges, nil
+	case "signatures", "outline":
+		return contextViewSignatures, nil
 	case "bodies":
-		return true, nil
+		return contextViewBodies, nil
 	}
-	return false, fmt.Errorf("view %q is not bodies", view)
+	return contextViewRanges, fmt.Errorf("view %q is not signatures or bodies", view)
+}
+
+func firstNonEmptyLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // packTokens is the token budget a pack is assembled for: the caller's, or

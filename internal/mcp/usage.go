@@ -80,6 +80,28 @@ func EstimateTokens(sizeBytes int64) int64 {
 	return (sizeBytes + bytesPerTokenEstimate - 1) / bytesPerTokenEstimate
 }
 
+// EstimateCodeTokens estimates tokens for code and symbol-heavy payloads,
+// where punctuation and short identifiers tokenize denser than prose (~3 bytes/token).
+func EstimateCodeTokens(s string) int64 {
+	n := int64(len(s))
+	if n == 0 {
+		return 0
+	}
+	punct := int64(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~') {
+			punct++
+		}
+	}
+	// When >12% of bytes are punctuation/operators (typical for code/JSON),
+	// use 3 bytes/token; otherwise fall back to bytes/4.
+	if punct*8 >= n {
+		return (n + 2) / 3
+	}
+	return EstimateTokens(n)
+}
+
 // SessionStats is what stats reports about the calling session.
 type SessionStats struct {
 	// Transport is how the session reaches the server: "mcp" for a protocol

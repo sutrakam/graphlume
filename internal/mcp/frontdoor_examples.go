@@ -66,6 +66,7 @@ var frontdoorExamples = []frontdoorExample{
 	{"index", map[string]any{"async": true}},
 	{"status", nil},
 	{"batch", map[string]any{"items": []any{map[string]any{"action": "callers", "args": map[string]any{"name": "F"}}}}},
+	{"describe", map[string]any{"name": "callers"}},
 }
 
 // arguments is the example as the argument object a client sends.

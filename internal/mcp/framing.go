@@ -1777,7 +1777,10 @@ func (r *Response) RenderText() string {
 			fmt.Fprintf(&b, "all %d rows: %s\n", len(r.Items), shared)
 		}
 		for _, it := range r.Items {
-			fmt.Fprintf(&b, "- %s", singleLine(it.Kind))
+			b.WriteString("-")
+			if it.Kind != "" {
+				fmt.Fprintf(&b, " %s", singleLine(it.Kind))
+			}
 			if it.Name != "" {
 				fmt.Fprintf(&b, " %s", singleLine(it.Name))
 			}

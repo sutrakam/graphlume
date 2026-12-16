@@ -23,6 +23,7 @@ type searchArgs struct {
 	Mode   string `json:"mode,omitempty" jsonschema:"lexical (full text), semantic (symbols by meaning, test files included) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical."`
 
 	expandArg
+	fieldsArg
 }
 
 // expandArg is the expand parameter of search, context and prompt: the
@@ -194,6 +195,10 @@ func wordRuns(s string) []string {
 }
 
 func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args searchArgs) (*sdk.CallToolResult, *Response, error) {
+	var err error
+	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
+		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+	}
 	if strings.TrimSpace(args.Query) == "" {
 		return failWith("invalid_argument",
 			"Pass a non-empty query, then call search again.",

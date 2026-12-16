@@ -80,6 +80,7 @@ func computeEtag(version string, args frontdoorArgs, r *Response) string {
 // reindex does not invalidate it and an edit to a line it cites does.
 var contentEtagActions = map[string]bool{
 	"context": true, "task": true, "task_context": true, "pack": true, "changes": true,
+	"outline": true, "skeleton": true,
 }
 
 // contentEtag hashes the action, its arguments (without the etag the caller
@@ -117,12 +118,24 @@ func notModifiedSummary(tag, what string) string {
 // then stamps the etag, or answers not_modified when the caller's etag is
 // still current.
 func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolRequest, args frontdoorArgs) (*sdk.CallToolResult, *Response, error) {
+	if err := mergeParams(&args); err != nil {
+		return failWith("invalid_argument", "Pass params as a JSON object matching front-door fields.", "%v", err)
+	}
 	if act := strings.ToLower(strings.TrimSpace(args.Action)); args.Budget != 0 && !readsBudget(act, args) {
 		return failWith("invalid_argument",
 			"Omit budget, or use it with search, callers, callees, impact, context, pack, handoff or changes view=review.",
 			"action %q reads no budget", act)
 	} else if budgetActions[act] {
 		ctx = withBudget(ctx, args.Budget)
+	}
+	if len(args.Fields) > 0 {
+		parsed, ferr := parseFields(args.Fields)
+		if ferr != nil {
+			return failWith("invalid_argument",
+				"Pass fields from: kind, name/symbol, fqn, path/file, line, evidence, confidence, source, why, excerpt.",
+				"%v", ferr)
+		}
+		ctx = withFields(ctx, parsed)
 	}
 	res, r, err := s.frontdoorDispatch(ctx, req, args)
 	if err != nil || r == nil || res == nil || res.IsError || r.IndexRevision <= 0 || r.NextCursor != "" {

@@ -36,6 +36,26 @@ const maxGrowth = 400
 // Tokens estimates s's tokens as its bytes divided by 4.
 func Tokens(s string) int { return len(s) / 4 }
 
+// CodeTokens estimates tokens for code/punctuation-heavy output (~3 bytes/token
+// when punctuation exceeds 12%, otherwise bytes/4).
+func CodeTokens(s string) int {
+	n := len(s)
+	if n == 0 {
+		return 0
+	}
+	punct := 0
+	for i := 0; i < n; i++ {
+		c := s[i]
+		if (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~') {
+			punct++
+		}
+	}
+	if punct*8 >= n {
+		return (n + 2) / 3
+	}
+	return Tokens(s)
+}
+
 // Run shortens raw.
 func Run(raw string, o Options) string {
 	if o.MaxTokens <= 0 {

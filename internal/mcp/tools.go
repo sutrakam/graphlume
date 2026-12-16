@@ -64,6 +64,7 @@ type symbolArgs struct {
 	Match  string `json:"match,omitempty" jsonschema:"How the name is matched: exact (default), prefix (names that start with it) or fuzzy (prefix, substring and near-miss spellings, best first)."`
 
 	minConfidenceArg
+	fieldsArg
 }
 
 // symbolRefArgs selects one definition: by name, and by path and line when the
@@ -87,6 +88,7 @@ type relationArgs struct {
 
 	minConfidenceArg
 	pageArg
+	fieldsArg
 }
 
 // siteArgs is relationArgs for the two tools whose rows are sites in the
@@ -1027,6 +1029,10 @@ func matchesWithinPath(filePath, within string) bool {
 }
 
 func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs) (*sdk.CallToolResult, *Response, error) {
+	var err error
+	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
+		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+	}
 	listing := strings.TrimSpace(args.Name) == "" &&
 		(strings.TrimSpace(args.Within) != "" || strings.TrimSpace(args.Kind) != "")
 	if strings.TrimSpace(args.Name) == "" && !listing {
@@ -1474,6 +1480,10 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 // relationshipQueryOf is relationshipQuery with the tool name, the noun and
 // the edge kinds chosen by the caller; callers overrides them.
 func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolRequest, args siteArgs, callersOnly bool, tool, label string, kinds []string) (*sdk.CallToolResult, *Response, error) {
+	var err error
+	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
+		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+	}
 	q := symbolQuery{Param: "name", PathParam: "path", LineParam: "line",
 		Name: args.Name, Path: args.Path, Line: args.Line, Within: args.Within, ExcludeTests: args.ExcludeTests}
 	if callersOnly {

@@ -132,9 +132,9 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 	if err != nil {
 		return failFrom(err, "%v", err)
 	}
-	bodies, err := contextBodies(args.View)
+	viewMode, err := parseContextView(args.View)
 	if err != nil {
-		return failEvidence("invalid_argument", "Pass view=bodies to get each symbol's source, or omit view.", "view is not bodies", err.Error())
+		return failEvidence("invalid_argument", "Pass view=signatures or view=bodies, or omit view.", "view is not signatures or bodies", err.Error())
 	}
 	runID, status, err := s.currentRun(ctx)
 	if err != nil {
@@ -199,10 +199,21 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 			files[sym.FilePath] = true
 			secs = append(secs, s.packRelations(ctx, runID, sym, header, floor)...)
 			label := fmt.Sprintf("%s (%s:%d-%d)", sym.Name, sym.FilePath, sym.StartLine, sym.EndLine)
-			switch {
-			case !bodies:
+			switch viewMode {
+			case contextViewRanges:
 				// The line range alone: the agent reads it when it needs it.
 				secs = append(secs, gctx.PackSection{Part: gctx.PackPartBodies, Label: label})
+			case contextViewSignatures:
+				if body := s.packBody(ctx, runID, sym); body != "" {
+					if pruned, perr := prune.PruneFile(sym.FilePath, []byte(body)); perr == nil && len(pruned) > 0 {
+						body = strings.TrimSpace(string(pruned))
+					} else {
+						body = firstNonEmptyLine(body)
+					}
+					secs = append(secs, gctx.PackSection{Part: gctx.PackPartBodies, Label: label, Body: body})
+				} else {
+					secs = append(secs, gctx.PackSection{Part: gctx.PackPartBodies, Label: label})
+				}
 			default:
 				if body := s.packBody(ctx, runID, sym); body != "" {
 					secs = append(secs, gctx.PackSection{Part: gctx.PackPartBodies, Label: label, Body: body})
@@ -246,8 +257,8 @@ func (s *Server) packAction(ctx context.Context, req *sdk.CallToolRequest, args 
 	for _, row := range plan.Rows {
 		resp.Notes = append(resp.Notes, fmt.Sprintf("%s: %d included, %d cut", row.Part, row.Included, row.Cut))
 	}
-	if !bodies {
-		resp.Notes = append(resp.Notes, "Symbols give their line range, not their source; pass view=bodies for the source.")
+	if viewMode == contextViewRanges {
+		resp.Notes = append(resp.Notes, "Symbols give their line range, not their source; pass view=signatures or view=bodies for the source.")
 	}
 	if floor != model.ConfidenceLow {
 		resp.Notes = append(resp.Notes, fmt.Sprintf(
