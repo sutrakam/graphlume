@@ -389,10 +389,10 @@ INSTALL_DIR="$(cd "$INSTALL_DIR" && pwd -P)"
 extracted="${tmp}/graphlume"
 [ -f "$extracted" ] || { echo "error: graphlume is not where ${archive} should hold it" >&2; exit 1; }
 
-# There is one command and it has one name. This script once also linked a
-# second name beside it; when the two names became the same, that line turned
-# into `ln -sf X X`, which replaces the binary just installed with a symlink
-# to itself, and the version check below then failed on every install.
+# The binary is written once, as graphlume; gl, added below, is only a link to
+# it, never a second copy. (A link from a name to itself once replaced the
+# binary just installed with a symlink to itself, and the version check below
+# then failed on every install: TestInstallersDoNotOperateOnOneFileTwice.)
 #
 # The new binary is written beside the old one and renamed into place: a
 # rename in one directory is atomic, so a serve or watch started from the old
@@ -433,8 +433,8 @@ if [ "$SHORT_NAME" = 1 ]; then
   if [ -L "$gl" ] && [ "$(readlink "$gl")" = "graphlume" ]; then
     first=$(command -v gl 2>/dev/null || true)
     case "$first" in
-      ""|"$gl") ;;
-      /*) echo "note: ${first} comes before ${gl} on PATH, so gl runs that; use graphlume" ;;
+      "") ;;
+      /*) [ "$first" -ef "$gl" ] || echo "note: ${first} comes before ${gl} on PATH, so gl runs that; use graphlume" ;;
       *) echo "note: gl is a shell ${first} here, so gl does not run GraphLume in this shell; use graphlume" ;;
     esac
   fi

@@ -97,3 +97,35 @@ func TestInstallShNoShortName(t *testing.T) {
 		t.Errorf("--no-short-name still added gl: %v", err)
 	}
 }
+
+// With the install directory on PATH under another spelling (a link to it),
+// gl found there is the gl just linked: no note that another gl comes first.
+func TestInstallShNoFalsePathNote(t *testing.T) {
+	skipUnlessSlow(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh is the macOS and Linux installer")
+	}
+	base := t.TempDir()
+	dest := filepath.Join(base, "bin")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias-bin")
+	if err := os.Symlink(dest, alias); err != nil {
+		t.Fatal(err)
+	}
+	release, _, _, _ := installShRelease(t, "v1.0.0")
+	bin := t.TempDir()
+	writeStub(t, bin, "curl", strings.TrimPrefix(serveCurl(release, ""), "#!/bin/sh\n"))
+	path := "PATH=" + alias + string(os.PathListSeparator) + bin + string(os.PathListSeparator) + hostTools(t)
+	out, err := runInstallSh(t, bin, []string{path}, "--dir", alias, "--version", "v1.0.0")
+	if err != nil {
+		t.Fatalf("install.sh failed: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "comes before") {
+		t.Errorf("false note about another gl on PATH:\n%s", out)
+	}
+	if !strings.Contains(out, "linked ") {
+		t.Errorf("gl was not linked:\n%s", out)
+	}
+}
