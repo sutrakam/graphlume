@@ -18,15 +18,37 @@
 package symarena
 
 import (
+	"hash/maphash"
 	"strings"
 	"sync"
 )
 
+// shards is how many independently locked maps an arena spreads its strings
+// over. Two views of one run are loaded at once (the symbol index and the
+// context catalogue), and with one lock every hit of one bounced the lock's
+// cache line under the other: a hit measured 5x slower in parallel than alone.
+// A power of two, so the shard is a mask of the hash.
+const shards = 32
+
+type shard struct {
+	mu   sync.RWMutex
+	strs map[string]string
+	_    [40]byte // keeps neighbouring shards' locks off one cache line
+}
+
 // Arena interns strings for one run. A nil Arena interns nothing: Intern
 // returns its argument, so a view built without an arena still works.
 type Arena struct {
-	mu   sync.RWMutex
-	strs map[string]string
+	seed   maphash.Seed
+	shards [shards]shard
+}
+
+func newArena() *Arena {
+	a := &Arena{seed: maphash.MakeSeed()}
+	for i := range a.shards {
+		a.shards[i].strs = make(map[string]string, 4096/shards)
+	}
+	return a
 }
 
 // Intern returns the arena's copy of s, adding s when the arena has none.
@@ -34,19 +56,20 @@ func (a *Arena) Intern(s string) string {
 	if a == nil || s == "" {
 		return s
 	}
-	a.mu.RLock()
-	if got, ok := a.strs[s]; ok {
-		a.mu.RUnlock()
+	sh := &a.shards[maphash.String(a.seed, s)&(shards-1)]
+	sh.mu.RLock()
+	if got, ok := sh.strs[s]; ok {
+		sh.mu.RUnlock()
 		return got
 	}
-	a.mu.RUnlock()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if got, ok := a.strs[s]; ok {
+	sh.mu.RUnlock()
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if got, ok := sh.strs[s]; ok {
 		return got
 	}
 	cloned := strings.Clone(s)
-	a.strs[cloned] = cloned
+	sh.strs[cloned] = cloned
 	return cloned
 }
 
@@ -55,9 +78,14 @@ func (a *Arena) Len() int {
 	if a == nil {
 		return 0
 	}
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return len(a.strs)
+	n := 0
+	for i := range a.shards {
+		sh := &a.shards[i]
+		sh.mu.RLock()
+		n += len(sh.strs)
+		sh.mu.RUnlock()
+	}
+	return n
 }
 
 // keep is how many runs' arenas the process holds: the current run and the
@@ -90,7 +118,7 @@ func ForRun(runID int64) *Arena {
 			return a
 		}
 	}
-	a := &Arena{strs: make(map[string]string, 4096)}
+	a := newArena()
 	copy(pool.runs[1:], pool.runs[:keep-1])
 	copy(pool.arenas[1:], pool.arenas[:keep-1])
 	pool.runs[0], pool.arenas[0] = runID, a
