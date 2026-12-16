@@ -954,12 +954,16 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 				errs = append(errs, condSpan{max(0, stop.parsedBytes-4096), len(src)})
 			}
 			plan = planCondMask(src, buildCondGroups(dirs), errs)
-			if root.IsError() {
+			if lang == "c_sharp" && root.IsError() {
 				// The parse failed at the root: the whole file is one error
 				// node, and the leaf errors under it are where the parser gave
 				// up, not beside the group that made it (gotreesitter v0.59
 				// recovers that way). Nothing places the trouble, so every
-				// group is masked, and the guard judges the reading.
+				// group is masked, and the guard judges the reading. C# only:
+				// a C or C++ file's groups hold alternative definitions (one
+				// per platform), and masking them all loses those of every
+				// branch not kept, which the guard accepts as legitimately
+				// blanked (lz4.c lost 28 definitions that way).
 				plan.selectAll(src)
 			}
 			if lang == "c_sharp" {
