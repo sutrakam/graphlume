@@ -41,7 +41,7 @@ func leaseHeld(dir string) (string, bool) {
 	if dir == "" {
 		return "", false
 	}
-	if _, err := os.Stat(filepath.Join(dir, writerLeaseFile)); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, writerLeaseFile)); err != nil { //nolint:gosec // an index directory plus a fixed filename, only stat-ed
 		return "", false
 	}
 	if !lease.Held(dir) {
