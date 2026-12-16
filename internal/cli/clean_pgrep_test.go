@@ -92,7 +92,7 @@ func TestCleanSelfRemovesGLLink(t *testing.T) {
 		}
 		old := selfExecutable
 		selfExecutable = func() (string, error) { return exe, nil }
-		_, err := cleanBinarySelf(false)
+		_, _, err := cleanBinarySelf(false)
 		selfExecutable = old
 		if err != nil {
 			t.Fatal(err)
@@ -145,5 +145,34 @@ func TestShortNameProcessIsOursOnlyWhenSameFile(t *testing.T) {
 	}
 	if args := pgrepShortNameArgs(); args[len(args)-1] != "gl" || !slices.Contains(args, "-x") || !slices.Contains(args, strconv.Itoa(os.Getuid())) {
 		t.Errorf("pgrep %v does not match exactly gl for this user", args)
+	}
+}
+
+// --self --dry-run names the gl link it would remove and removes nothing.
+func TestCleanSelfDryRunListsGLLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "graphlume")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // stand-in
+		t.Fatal(err)
+	}
+	gl := filepath.Join(dir, "gl")
+	if err := os.Symlink("graphlume", gl); err != nil {
+		t.Fatal(err)
+	}
+	old := selfExecutable
+	selfExecutable = func() (string, error) { return exe, nil }
+	t.Cleanup(func() { selfExecutable = old })
+	_, extra, err := cleanBinarySelf(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(extra, []string{gl}) {
+		t.Errorf("dry run lists %v, want [%s]", extra, gl)
+	}
+	if _, err := os.Lstat(gl); err != nil {
+		t.Errorf("dry run removed gl: %v", err)
 	}
 }

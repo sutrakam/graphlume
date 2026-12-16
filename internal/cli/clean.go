@@ -392,18 +392,22 @@ EXAMPLES:
 
 			// 5. Self-removal of the binary.
 			if self {
-				binaryPath, err := cleanBinarySelf(dryRun)
+				binaryPath, shortPaths, err := cleanBinarySelf(dryRun)
 				if err != nil {
 					return fmt.Errorf("self-removal: %w", err)
 				}
 				if doc != nil {
 					doc.Binary = binaryPath
+					doc.ShortName = shortPaths
 				}
 				verb := "Removed"
 				if dryRun {
 					verb = "Would remove"
 				}
 				_, _ = fmt.Fprintf(out, "%s %s GraphLume binary (%s)\n", successMark(out), verb, binaryPath)
+				for _, p := range shortPaths {
+					_, _ = fmt.Fprintf(out, "%s %s gl, the short name (%s)\n", successMark(out), verb, p)
+				}
 			}
 
 			if selfPM != "" {
@@ -960,30 +964,35 @@ var selfExecutable = func() (string, error) {
 	return execPath, nil
 }
 
-func cleanBinarySelf(dryRun bool) (string, error) {
+// cleanBinarySelf removes this binary and, with it, GraphLume's gl: the link
+// beside it, or on Windows the gl.exe copy and its marker. It returns the
+// binary's path and the gl paths it removed (or, with dryRun, would remove).
+func cleanBinarySelf(dryRun bool) (string, []string, error) {
 	execPath, err := selfExecutable()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	execPath = canonicalExecutable(execPath)
 	if pm := packageManagerOf(execPath); pm != "" {
-		return execPath, fmt.Errorf("%s was installed by %s; remove it with %s so the package manager's records stay consistent",
+		return execPath, nil, fmt.Errorf("%s was installed by %s; remove it with %s so the package manager's records stay consistent",
 			execPath, pm, packageManagerUninstall[pm])
 	}
-	link := ownShortLink(execPath)
+	var short []string
+	if link := ownShortLink(execPath); link != "" {
+		short = append(short, link)
+	}
+	if dir := filepath.Dir(execPath); hasShortCopy(dir) {
+		short = append(short, filepath.Join(dir, binname.Short+".exe"), filepath.Join(dir, shortCopyMarker))
+	}
 	if !dryRun {
 		if err := os.Remove(execPath); err != nil {
-			return execPath, fmt.Errorf("remove binary %s: %w", execPath, err)
+			return execPath, nil, fmt.Errorf("remove binary %s: %w", execPath, err)
 		}
-		if link != "" {
-			_ = os.Remove(link) // the binary is gone; a link left behind would only dangle
-		}
-		if dir := filepath.Dir(execPath); hasShortCopy(dir) {
-			_ = os.Remove(filepath.Join(dir, binname.Short+".exe"))
-			_ = os.Remove(filepath.Join(dir, shortCopyMarker))
+		for _, p := range short {
+			_ = os.Remove(p) // the binary is gone; gl left behind would only dangle or run stale
 		}
 	}
-	return execPath, nil
+	return execPath, short, nil
 }
 
 // ownShortLink is the gl beside execPath when it is a link to execPath, the

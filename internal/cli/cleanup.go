@@ -630,6 +630,7 @@ type cleanPreview struct {
 	Projects       []projectResult `json:"projects"`
 	Global         []string        `json:"global"`
 	Binary         string          `json:"binary,omitempty"`
+	ShortName      []string        `json:"short_name,omitempty"`
 	PackageManager string          `json:"package_manager,omitempty"` // the manager that owns the binary, which is left in place
 	Failed         int             `json:"failed,omitempty"`
 	StepFailures   []string        `json:"step_failures,omitempty"`
