@@ -744,6 +744,17 @@ func (r *Resolver) ResolveFile(
 			},
 		})
 		stats.Edges++
+		if kind == model.EdgeCalls {
+			// An Objective-C message bound to a header's declaration also
+			// reaches the method the class's @implementation defines.
+			if def, found := objcImplementation(spec, best.entry, symbols[best.entry.Name]); found {
+				e := edges[len(edges)-1]
+				e.DstID = def.ID
+				e.Evidence.Detail = best.reason + ", defined in its @implementation"
+				edges = append(edges, e)
+				stats.Edges++
+			}
+		}
 	}
 	ambiguous := func(ref registry.Reference) {
 		stats.Ambiguous++

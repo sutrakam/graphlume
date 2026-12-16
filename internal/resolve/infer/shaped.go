@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/capability"
+	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -485,6 +486,11 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 	}
 	if c.spec.Name == "c_sharp" {
 		types = c.nestedVisible(types)
+	}
+	if c.spec.Name == "objc" {
+		// Foo.h's @interface and Foo.m's @implementation are one class, in
+		// whatever directories the two files sit.
+		types = objcOneClass(types)
 	}
 	pick := func(group []registry.SymbolIndexEntry, strong bool) (typeRef, bool) {
 		if len(group) == 0 {
@@ -1861,6 +1867,9 @@ func (r *Resolver) callSuper(c call, stats *Stats) decision {
 
 // callTyped binds `x.f()` where the source states x's type.
 func (r *Resolver) callTyped(c call, stats *Stats) decision {
+	if c.spec.Name == "objc" && c.ref.Receiver == parse.ObjCOwnInstance {
+		return r.objcOwnClass(c, true, stats)
+	}
 	segs := receiverSegments(c.ref.Receiver)
 	if len(segs) == 0 {
 		return r.memberByName(c, model.ConfidenceLow, stats)
@@ -1909,6 +1918,11 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 		}
 		if !known && c.spec.Name == "c_sharp" {
 			if d, ok := c.csharpExtensionOn(name); ok {
+				return d
+			}
+		}
+		if !known {
+			if d, ok := c.objcCategoryOn(name, false); ok {
 				return d
 			}
 		}
@@ -2241,6 +2255,9 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 		return d
 	}
 	if d, ok := c.builtinImplMember(name); ok {
+		return d
+	}
+	if d, ok := c.objcCategoryOn(name, capitalised(name)); ok {
 		return d
 	}
 	if r.importedFromOutside(c, name) || c.spec.isBuiltinType(name) {
@@ -2654,6 +2671,13 @@ func (r *Resolver) callPath(c call, stats *Stats) decision {
 	}
 
 	if d, ok := r.callOnStaticProperty(c, segs); ok {
+		return d
+	}
+
+	if c.spec.Name == "objc" && c.ref.Receiver == parse.ObjCOwnClass {
+		return r.objcOwnClass(c, false, stats)
+	}
+	if d, ok := c.objcSelfProperty(segs); ok {
 		return d
 	}
 

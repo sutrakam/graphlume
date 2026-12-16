@@ -2308,14 +2308,37 @@ func isCapitalised(s string) bool { return s != "" && s[0] >= 'A' && s[0] <= 'Z'
 func objcReceiver(text string) callShape {
 	if inner, ok := strings.CutPrefix(text, "["); ok && strings.HasSuffix(inner, "]") {
 		// [Item alloc] and [Item new] state that the value is an Item.
-		fields := strings.Fields(strings.TrimSuffix(inner, "]"))
+		body := strings.TrimSuffix(inner, "]")
+		if rest, ok := strings.CutPrefix(body, "[self class]"); ok {
+			body = "self.class" + rest
+		}
+		fields := strings.Fields(body)
 		if len(fields) == 2 && (fields[1] == "alloc" || fields[1] == "new") && isCapitalised(fields[0]) && isIdentifier(fields[0]) {
 			return callShape{kind: model.ReceiverType, receiver: fields[0]}
+		}
+		// [self class] is the class the method is written in, as self.class is.
+		if len(fields) == 2 && fields[0] == "self" && fields[1] == "class" {
+			return callShape{kind: model.ReceiverPath, receiver: ObjCOwnClass}
+		}
+		// [self alloc], [self new], [self.class alloc] and [[self class] alloc]
+		// make an instance of that class.
+		if len(fields) == 2 && (fields[1] == "alloc" || fields[1] == "new") &&
+			(fields[0] == "self" || fields[0] == "self.class") {
+			return callShape{kind: model.ReceiverType, receiver: ObjCOwnInstance}
 		}
 		return callShape{kind: model.ReceiverExpr, receiver: model.OpaqueReceiver}
 	}
 	return classifyReceiver("objc", text, ".")
 }
+
+// ObjCOwnClass and ObjCOwnInstance are the receivers recorded for a message to
+// the class an Objective-C method is written in (`[self.class make]`, `[[self
+// class] make]`) and to a new instance of it (`[[self alloc] initWith:x]`).
+// Neither names the class: the resolver reads it from where the call is.
+const (
+	ObjCOwnClass    = "self.class"
+	ObjCOwnInstance = "self"
+)
 
 // declareObjcParameter records a method parameter, `:(Item *)item`. The grammar
 // gives it no fields: the type is the type_identifier inside its method_type

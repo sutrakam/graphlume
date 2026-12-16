@@ -220,9 +220,23 @@ const Shared = "13"
 // haskell 3: a data constructor applied as the right-hand side of an equation
 // is a call (of its type, where one has its name), and an instance method
 // written as an operator is a method (parse/lang_haskell.go).
+// objc 1: a framework header `#import <Kit/Kit.h>` is recorded as an import
+// of the header by its name (parse/lang_objc.go), and a `+` method is flagged
+// singleton (parse/private.go); a method and a message carry the number of
+// selector parts that take a value as their arity (parse/lang_objc.go).
+// objc 2: `@interface Sub : Base` records that Sub extends Base
+// (parse/lang_objc.go).
+// objc 3: a method's declared return class and a property's or instance
+// variable's declared class are recorded as its return type
+// (parse/returns.go).
+// objc 4: `[self class]` is recorded as a message to the class the method is
+// written in, and `[self alloc]` as one to a new instance of it
+// (parse/shape.go).
+// objc 5: a message written over several lines carries its arity
+// (parse/generic.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3}
+	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

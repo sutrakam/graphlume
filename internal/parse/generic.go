@@ -1995,6 +1995,11 @@ func (p *genericParser) extractCounts(
 		if name == "" || line == 0 || list == nil {
 			continue
 		}
+		if p.entry.Name == "objc" && list.Type(p.lang) == "message_expression" {
+			// A message's reference is recorded where the send begins, at its
+			// bracket, and a long send puts its selector on the next line.
+			line = int(list.StartPoint().Row) + 1
+		}
 		n := p.arity.count(list, p.lang, src)
 		k := callSite{line: line, name: name}
 		if prev, seen := out[k]; seen && prev != n {
@@ -2023,6 +2028,13 @@ func (p *genericParser) extractCounts(
 func (d arityDialect) count(list *ts.Node, lang *ts.Language, src []byte) model.Arity {
 	if list == nil {
 		return model.ArityUnknown
+	}
+	if d.custom != nil {
+		n, ok := d.custom(list, lang)
+		if !ok {
+			return model.ArityUnknown
+		}
+		return model.KnownArity(n)
 	}
 	total, ok := d.countItems(list, lang, src, 0)
 	if !ok {

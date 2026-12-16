@@ -3,6 +3,8 @@ package parse
 import (
 	"path"
 	"strings"
+
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 // Objective-C: the C declarations (functions, typedefs, file-level
@@ -52,6 +54,10 @@ func init() {
   (#match? @definition.class "^@implementation\\s+[A-Za-z0-9_]+\\s*\\(")
 (protocol_declaration . (identifier) @name) @definition.interface
 
+; @interface Sub : Base extends Base: a message Sub does not declare is
+; looked for on Base and its ancestors
+(class_interface superclass: (identifier) @name) @reference.extends
+
 ; methods, declared or defined; "+" and "-" alike
 (method_declaration (method_type) . (identifier) @name) @definition.method
 (method_definition (method_type) . (identifier) @name) @definition.method
@@ -90,12 +96,52 @@ func init() {
 
 func init() {
 	registerImportFix("objc", objcImport)
+
+	// A method's parameters and a message's arguments are its selector's parts:
+	// `+ make:(id)a with:(int)b` takes two and `[A make:1 with:2]` passes two,
+	// while `make:` alone takes one. The index names all of them `make`, so the
+	// count is what tells `transformerUsingForwardBlock:` from
+	// `transformerUsingForwardBlock:reverseBlock:`. A variadic method (`, ...`)
+	// takes any number and is not counted.
+	paramCountQueries["objc"] = `
+(method_definition (method_type) . (identifier) @name) @params
+(method_declaration (method_type) . (identifier) @name) @params
+`
+	argCountQueries["objc"] = `
+(message_expression receiver: (_) . method: (identifier) @name) @args
+`
+	arityDialects["objc"] = arityDialect{custom: objcSelectorParts}
+}
+
+// objcSelectorParts counts the parts of a method's selector that take a value:
+// the method_parameter children of a declaration or definition, the `:` tokens
+// of a message.
+func objcSelectorParts(n *ts.Node, lang *ts.Language) (int, bool) {
+	count := 0
+	message := n.Type(lang) == "message_expression"
+	for _, kid := range n.Children() {
+		if kid == nil {
+			continue
+		}
+		switch kid.Type(lang) {
+		case "method_parameter":
+			if !message {
+				count++
+			}
+		case ":":
+			if message {
+				count++
+			}
+		case "...":
+			return 0, false
+		}
+	}
+	return count, true
 }
 
 // objcImport names the file a quoted #import or #include reaches without its
 // extension, so that `#import "Cart.h"` covers Cart.h and the Cart.m beside it,
-// which is where the methods it declares are defined. A framework header
-// (`<Foundation/Foundation.h>`) is not captured at all.
+// which is where the methods it declares are defined.
 //
 // A quoted include is looked for beside the including file first and then on
 // the header search paths, which the source does not state. Both readings are
@@ -104,7 +150,28 @@ func init() {
 // which is the longer and so the better match when such a header exists. A
 // repository with two Pricing.h under different directories is told apart by
 // the one that sits where the include says.
+//
+// A framework header, `#import <Mantle/Mantle.h>`, names the header Mantle.h of
+// the framework Mantle. Where the header sits on disk is the build's choice (a
+// framework's headers are copied from wherever its target keeps them), so it is
+// recorded by the header's own name, and reaches a repository header only when
+// the repository builds that framework. A system framework's header
+// (`<Foundation/Foundation.h>`) matches no repository file and reaches nothing.
+// An angle include with no framework (`<stdio.h>`) is a system header and is
+// not recorded.
 func objcImport(filePath string, imp Import) []Import {
+	if raw := strings.TrimSpace(imp.Path); strings.HasPrefix(raw, "<") {
+		fw, header, ok := strings.Cut(strings.Trim(raw, "<>"), "/")
+		if !ok || fw == "" || strings.Contains(header, "/") || path.Ext(header) != ".h" {
+			return nil
+		}
+		framework := imp
+		framework.Path = strings.TrimSuffix(header, ".h")
+		if framework.Path == "" {
+			return nil
+		}
+		return []Import{framework}
+	}
 	p := path.Clean(imp.Path)
 	if ext := path.Ext(p); ext == ".h" || ext == ".hpp" || ext == ".m" || ext == ".mm" {
 		p = p[:len(p)-len(ext)]

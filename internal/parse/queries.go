@@ -955,6 +955,7 @@ var importQueries = map[string]string{
 	// captured. objcImport (lang_objc.go) drops the extension.
 	"objc": `
 (preproc_include path: (string_literal) @path)
+(preproc_include path: (system_lib_string) @path)
 `,
 
 	// Apex has no imports. A class is global to the org by its name: `Foo` in
@@ -1434,6 +1435,11 @@ type arityDialect struct {
 	// voidList reports a list that declares nothing although it has a child:
 	// C and C++ write `f(void)` for a function of no parameters.
 	voidList func(list *ts.Node, lang *ts.Language, src []byte) bool
+
+	// custom, when set, counts the node itself in place of every rule above,
+	// for a language whose parameters and arguments sit in no list node of
+	// their own (Objective-C's selector parts). ok false is unknown.
+	custom func(n *ts.Node, lang *ts.Language) (count int, ok bool)
 }
 
 // arityDialects is keyed by the same language names as the queries above. A

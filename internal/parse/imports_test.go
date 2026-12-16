@@ -440,26 +440,29 @@ class Cart {}
 	}
 }
 
-// A quoted include names a header of the repository; a framework header and an
-// `@import` module are not repository code and are not recorded. The path is
+// A quoted include names a header of the repository. A framework header is
+// recorded by the header's name alone (where the framework keeps it is the
+// build's choice); a system header with no framework and an `@import` module
+// are not recorded. The path is
 // kept as written and also joined to the importing file's directory, because a
 // quoted include is looked for there first.
 func TestObjCImports(t *testing.T) {
 	res := parseAs(t, "objc", "Shop/Cart.m", `#import <Foundation/Foundation.h>
 #import "Models/Item.h"
 #include "util.h"
+#include <stdio.h>
 @import UIKit;
 
 @implementation Cart
 @end
 `)
-	for _, want := range []string{"Models/Item", "Shop/Models/Item", "util", "Shop/util"} {
+	for _, want := range []string{"Models/Item", "Shop/Models/Item", "util", "Shop/util", "Foundation"} {
 		if !hasImport(res, want) {
 			t.Errorf("missing import %q; got %v", want, importPaths(res))
 		}
 	}
 	for _, p := range importPaths(res) {
-		if strings.Contains(p, "Foundation") || strings.Contains(p, "UIKit") || strings.HasSuffix(p, ".h") {
+		if strings.Contains(p, "/Foundation") || strings.Contains(p, "<") || strings.Contains(p, "stdio") || strings.Contains(p, "UIKit") || strings.HasSuffix(p, ".h") {
 			t.Errorf("unexpected import %q", p)
 		}
 	}

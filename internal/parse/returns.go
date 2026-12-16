@@ -57,6 +57,11 @@ var returnTypeNodes = map[string]map[string]string{
 	// Swift's grammar labels the return type `name`, as it labels a parameter's
 	// type; swiftReturnType reads it by position instead.
 	"swift": {"function_declaration": "", "protocol_function_declaration": ""},
+	// Objective-C's return type is the parenthesised method_type before the
+	// selector, and a property's (or an instance variable's) type leads its
+	// struct_declaration; objcDeclaredType reads both. The compiler checks a
+	// message to a value of a stated class against that class.
+	"objc": {"method_definition": "", "method_declaration": "", "struct_declaration": ""},
 }
 
 var tsReturnNodes = map[string]string{
@@ -95,7 +100,7 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 			}
 		}
 		if !strings.HasPrefix(tag.Kind, "definition.method") && !strings.HasPrefix(tag.Kind, "definition.function") &&
-			(p.entry.Name != "c_sharp" || tag.Kind != "definition.field") {
+			((p.entry.Name != "c_sharp" && p.entry.Name != "objc") || tag.Kind != "definition.field") {
 			// A C# property is a field (lang_c_sharp.go) that states its type
 			// as a method states what it returns: `Parser.Default.Parse()` is
 			// a call on what `Default` declares it is.
@@ -124,6 +129,8 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 			typeNode = dartReturnType(def, p.lang)
 		case "swift":
 			typeNode = swiftReturnType(def, p.lang)
+		case "objc":
+			typeNode = objcDeclaredType(def, p.lang)
 		case "go":
 			typeNode = goFirstResult(def.ChildByFieldName(field, p.lang), p.lang)
 		default:
@@ -514,4 +521,48 @@ func rustImplType(def *ts.Node, lang *ts.Language, src []byte) string {
 		}
 	}
 	return ""
+}
+
+// objcDeclaredType is the class an Objective-C method declares it returns,
+// `- (nullable Cache *)make`, or a property or instance variable declares it
+// holds, `@property Cache<P> *cache`: the type name, without its qualifiers,
+// pointer or protocol list. `id`, `instancetype` and a C type name no class.
+func objcDeclaredType(def *ts.Node, lang *ts.Language) *ts.Node {
+	typeOf := func(n *ts.Node) *ts.Node {
+		for _, kid := range n.Children() {
+			if kid == nil {
+				continue
+			}
+			switch kid.Type(lang) {
+			case "type_identifier":
+				return kid
+			case "generic_specifier":
+				for _, g := range kid.Children() {
+					if g != nil && g.Type(lang) == "type_identifier" {
+						return g
+					}
+				}
+				return nil
+			}
+		}
+		return nil
+	}
+	if def.Type(lang) == "struct_declaration" {
+		return typeOf(def)
+	}
+	for _, kid := range def.Children() {
+		if kid == nil || kid.Type(lang) != "method_type" {
+			continue
+		}
+		for _, t := range kid.Children() {
+			if t != nil && t.Type(lang) == "type_name" {
+				if n := typeOf(t); n != nil {
+					return n
+				}
+				return nil
+			}
+		}
+		return nil
+	}
+	return nil
 }
