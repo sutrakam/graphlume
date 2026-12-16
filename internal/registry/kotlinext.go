@@ -150,7 +150,7 @@ func plainKotlinType(t string) string {
 		return ""
 	}
 	for _, r := range t {
-		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
 			return ""
 		}
 	}
@@ -355,7 +355,7 @@ func CSharpThisClosed(sig, name string) bool {
 	rest, _ := strings.CutPrefix(strings.TrimSpace(sig[i+open+1:]), "this ")
 	rest = strings.TrimSpace(rest)
 	lt := strings.IndexByte(rest, '<')
-	if lt < 0 || strings.IndexAny(rest[:lt], " ,)") >= 0 {
+	if lt < 0 || strings.ContainsAny(rest[:lt], " ,)") {
 		return false
 	}
 	end := matchAngle(rest[lt:])
@@ -374,7 +374,7 @@ func CSharpThisClosed(sig, name string) bool {
 // parameters, at any depth (`Func<T, TProperty>` names T).
 func mentionsAny(typ string, params map[string]bool) bool {
 	for _, w := range strings.FieldsFunc(typ, func(r rune) bool {
-		return !(r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+		return r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
 	}) {
 		if params[w] {
 			return true

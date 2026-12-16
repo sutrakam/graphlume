@@ -857,7 +857,7 @@ func (r *Resolver) ResolveFile(
 			kept := r.candScratch[:0]
 			for _, c := range cands {
 				if spec.canBind(c, edgeKind) && !unreachablePrivate(c, fr.Path, pasted) && !r.privateElsewhere(spec, ref.Name, fr.Path, c) &&
-					!(spec.Name == "kotlin" && kotlinSetUnreachable(fr.Path, c)) {
+					(spec.Name != "kotlin" || !kotlinSetUnreachable(fr.Path, c)) {
 					kept = append(kept, c)
 				}
 			}
@@ -2690,8 +2690,8 @@ func unreachablePrivate(c registry.SymbolIndexEntry, from string, pasted map[str
 	case ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl":
 		return false
 	}
-	return !(c.Language == "c" && strings.EqualFold(path.Ext(c.FilePath), ".c") &&
-		pasted[strings.TrimSuffix(c.FilePath, path.Ext(c.FilePath))])
+	return c.Language != "c" || !strings.EqualFold(path.Ext(c.FilePath), ".c") ||
+		!pasted[strings.TrimSuffix(c.FilePath, path.Ext(c.FilePath))]
 }
 
 // callerOf is the symbol an edge written at line starts from: the innermost

@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sutrakam/graphlume/internal/notebook"
 	"github.com/sutrakam/graphlume/internal/langdetect"
+	"github.com/sutrakam/graphlume/internal/notebook"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 

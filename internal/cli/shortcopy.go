@@ -17,7 +17,7 @@ const shortCopyMarker = "gl.exe.graphlume"
 
 // hasShortCopy reports whether dir holds GraphLume's gl.exe copy.
 func hasShortCopy(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, shortCopyMarker))
+	_, err := os.Stat(filepath.Join(dir, shortCopyMarker)) //nolint:gosec // G703: dir is the folder of an installed binary and the name is a constant
 	return err == nil
 }
 

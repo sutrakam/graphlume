@@ -97,7 +97,7 @@ func cMacroTokens(src []byte, from, to int, withText bool) []cMacroTok {
 			i += 2
 		case c == '/' && i+1 < to && src[i+1] == '*':
 			j := i + 2
-			for j+1 < to && !(src[j] == '*' && src[j+1] == '/') {
+			for j+1 < to && (src[j] != '*' || src[j+1] != '/') {
 				j++
 			}
 			i = j + 2
@@ -154,7 +154,7 @@ func cMacroEnd(src []byte, from int) int {
 			return i
 		case c == '/' && i+1 < len(src) && src[i+1] == '*':
 			i += 2
-			for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+			for i+1 < len(src) && (src[i] != '*' || src[i+1] != '/') {
 				i++
 			}
 			i++
@@ -277,7 +277,7 @@ func (w *cMacroPass) collect(n *ts.Node) {
 		w.define(n, ty == "preproc_function_def")
 		return
 	}
-	for i := 0; i < int(n.NamedChildCount()); i++ {
+	for i := 0; i < n.NamedChildCount(); i++ {
 		w.collect(n.NamedChild(i))
 	}
 }
@@ -291,7 +291,7 @@ func (w *cMacroPass) define(n *ts.Node, function bool) {
 	params := map[string]bool{}
 	if function {
 		if p := n.ChildByFieldName("parameters", w.lang); p != nil {
-			for i := 0; i < int(p.NamedChildCount()); i++ {
+			for i := 0; i < p.NamedChildCount(); i++ {
 				params[p.NamedChild(i).Text(w.src)] = true
 			}
 			if strings.Contains(p.Text(w.src), "...") {
@@ -394,7 +394,7 @@ func (w *cMacroPass) use(n *ts.Node) {
 		}
 		return
 	}
-	for i := 0; i < int(n.NamedChildCount()); i++ {
+	for i := 0; i < n.NamedChildCount(); i++ {
 		w.use(n.NamedChild(i))
 	}
 }
@@ -456,7 +456,7 @@ func (w *cMacroPass) tag(name string, from, to int) ts.Tag {
 
 func (w *cMacroPass) rangeOf(from, to int) ts.Range {
 	return ts.Range{
-		StartByte: uint32(from), EndByte: uint32(to),
+		StartByte: uint32(from), EndByte: uint32(to), //nolint:gosec // G115: offsets inside a source under the parse size limit, far below 4 GiB
 		StartPoint: w.point(from), EndPoint: w.point(to),
 	}
 }
@@ -476,5 +476,5 @@ func (w *cMacroPass) point(off int) ts.Point {
 		}
 	}
 	row := sort.Search(len(w.lines), func(i int) bool { return w.lines[i] > off }) - 1
-	return ts.Point{Row: uint32(row), Column: uint32(off - w.lines[row])}
+	return ts.Point{Row: uint32(row), Column: uint32(off - w.lines[row])} //nolint:gosec // G115: off is inside a source under the parse size limit, far below 4 GiB
 }

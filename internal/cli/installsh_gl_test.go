@@ -36,7 +36,7 @@ func installShGL(t *testing.T, prepare func(dest string), args ...string) (strin
 	if err != nil {
 		t.Fatalf("install.sh failed: %v\n%s", err, out)
 	}
-	return dest, string(out)
+	return dest, out
 }
 
 // A fresh install adds gl, a link to graphlume, and --uninstall takes it away.

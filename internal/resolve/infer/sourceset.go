@@ -83,14 +83,14 @@ func sourceSetFamily(name string) string {
 			return setNative
 		}
 	}
-	switch {
-	case base == "common":
+	switch base {
+	case "common":
 		return setCommon
-	case base == "jvm" || base == "desktop" || base == "android" || base == "androidUnit" || base == "androidInstrumented" || base == "androidHost" || base == "androidDevice":
+	case "jvm", "desktop", "android", "androidUnit", "androidInstrumented", "androidHost", "androidDevice":
 		return setJVM
-	case base == "js":
+	case "js":
 		return setJS
-	case base == "wasmJs" || base == "wasmWasi" || base == "wasm":
+	case "wasmJs", "wasmWasi", "wasm":
 		return setWasm
 	}
 	return setUnknown

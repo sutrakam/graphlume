@@ -481,7 +481,7 @@ func TestPublicFactsRepositoryLinksReadOnlyVisibleFiles(t *testing.T) {
 		}
 	}
 	write(".gitignore", "/docs/notes/\n")
-	write("docs/notes/old.md", "see github.com/" + "someone-else/graphlume\n")
+	write("docs/notes/old.md", "see github.com/"+"someone-else/graphlume\n")
 	write("docs/ok.md", "see github.com/sutrakam/graphlume\n")
 	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
@@ -489,7 +489,7 @@ func TestPublicFactsRepositoryLinksReadOnlyVisibleFiles(t *testing.T) {
 	if got := repoLinkProblems(root); len(got) != 0 {
 		t.Fatalf("an ignored file failed the check: %v", got)
 	}
-	write("docs/bad.md", "see github.com/" + "someone-else/graphlume\n")
+	write("docs/bad.md", "see github.com/"+"someone-else/graphlume\n")
 	if got := repoLinkProblems(root); len(got) != 1 || !strings.HasPrefix(got[0], "docs/bad.md") {
 		t.Fatalf("a bad link in a visible page was not reported once: %v", got)
 	}

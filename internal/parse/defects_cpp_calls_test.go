@@ -24,7 +24,7 @@ func TestCppQualifiedAndAllocatingCallsAreRecorded(t *testing.T) {
 	var got []string
 	for _, r := range res.References {
 		if strings.HasPrefix(r.Kind, "reference.call") {
-			got = append(got, r.Kind+" "+r.Name+"/"+r.Receiver+"/"+string(r.ReceiverKind))
+			got = append(got, r.Kind+" "+r.Name+"/"+r.Receiver+"/"+r.ReceiverKind)
 		}
 	}
 	wantList(t, "calls", got, []string{

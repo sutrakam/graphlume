@@ -92,5 +92,5 @@ func (w *shWalker) chainOf(tag ts.Tag) uint32 {
 	if !strings.HasSuffix(pre, ")") {
 		return 0
 	}
-	return w.callByRange[[2]uint32{start, start + uint32(len(pre))}]
+	return w.callByRange[[2]uint32{start, start + uint32(len(pre))}] //nolint:gosec // G115: pre is a slice of a source under the parse size limit, far below 4 GiB
 }

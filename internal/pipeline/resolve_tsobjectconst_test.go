@@ -44,9 +44,8 @@ main()
 		{"scripts/release.ts:main", "scripts/release.ts:helpers.shout", medium},
 	}
 	for _, e := range got {
-		switch {
-		case e.Dst == "scripts/release.ts:quiet", e.Dst == "scripts/release.ts:loud",
-			e.Dst == "scripts/release.ts:local.quiet":
+		switch e.Dst {
+		case "scripts/release.ts:quiet", "scripts/release.ts:loud", "scripts/release.ts:local.quiet":
 			t.Errorf("edge %s -> %s: an object literal inside a function defines nothing", e.Src, e.Dst)
 		}
 	}

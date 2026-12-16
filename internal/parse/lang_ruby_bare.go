@@ -66,7 +66,7 @@ func (w *rubyBare) find(n *ts.Node) {
 	case "method", "singleton_method":
 		locals := map[string]bool{}
 		w.declared(n, locals)
-		for i := 0; i < int(n.NamedChildCount()); i++ {
+		for i := 0; i < n.NamedChildCount(); i++ {
 			c := n.NamedChild(i)
 			switch c.Type(w.lang) {
 			case "method_parameters":
@@ -79,7 +79,7 @@ func (w *rubyBare) find(n *ts.Node) {
 		}
 		return
 	}
-	for i := 0; i < int(n.NamedChildCount()); i++ {
+	for i := 0; i < n.NamedChildCount(); i++ {
 		w.find(n.NamedChild(i))
 	}
 }
@@ -99,7 +99,7 @@ func (w *rubyBare) declared(n *ts.Node, into map[string]bool) {
 			w.allIdentifiers(p, into)
 		}
 	}
-	for i := 0; i < int(n.NamedChildCount()); i++ {
+	for i := 0; i < n.NamedChildCount(); i++ {
 		w.declared(n.NamedChild(i), into)
 	}
 }
@@ -109,7 +109,7 @@ func (w *rubyBare) allIdentifiers(n *ts.Node, into map[string]bool) {
 		into[n.Text(w.src)] = true
 		return
 	}
-	for i := 0; i < int(n.NamedChildCount()); i++ {
+	for i := 0; i < n.NamedChildCount(); i++ {
 		w.allIdentifiers(n.NamedChild(i), into)
 	}
 }
@@ -131,7 +131,7 @@ func (w *rubyBare) uses(n *ts.Node, locals map[string]bool) {
 		// The method name of `a.b` is tagged by the call query; only the
 		// receiver and the arguments can hold a bare identifier.
 		m := n.ChildByFieldName("method", w.lang)
-		for i := 0; i < int(n.NamedChildCount()); i++ {
+		for i := 0; i < n.NamedChildCount(); i++ {
 			c := n.NamedChild(i)
 			if m != nil && c.StartByte() == m.StartByte() && c.EndByte() == m.EndByte() {
 				continue
@@ -155,7 +155,7 @@ func (w *rubyBare) uses(n *ts.Node, locals map[string]bool) {
 		w.find(n)
 		return
 	}
-	for i := 0; i < int(n.NamedChildCount()); i++ {
+	for i := 0; i < n.NamedChildCount(); i++ {
 		w.uses(n.NamedChild(i), locals)
 	}
 }

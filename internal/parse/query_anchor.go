@@ -96,10 +96,10 @@ func uncapturedBeforeAnchor(query string) []anchoredStep {
 	n := len(query)
 	skipSpace := func() {
 		for pos < n {
-			switch c := query[pos]; {
-			case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			switch query[pos] {
+			case ' ', '\t', '\n', '\r':
 				pos++
-			case c == ';':
+			case ';':
 				for pos < n && query[pos] != '\n' {
 					pos++
 				}
@@ -119,10 +119,10 @@ func uncapturedBeforeAnchor(query string) []anchoredStep {
 				pos = at
 				return
 			}
-			switch c := query[pos]; {
-			case c == '*' || c == '+' || c == '?':
+			switch query[pos] {
+			case '*', '+', '?':
 				pos++
-			case c == '@':
+			case '@':
 				start := pos
 				pos++
 				for pos < n && !strings.ContainsRune(" \t\n\r()[]", rune(query[pos])) {

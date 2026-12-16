@@ -638,7 +638,7 @@ func (s *candScan) trailingMacros(i int) []macroCandidate {
 	name := s.word(nameTok)
 	if op, ok := s.operatorBefore(open); ok {
 		// `T& operator=(T&& rhs) MACRO {`: the list is an operator's.
-		nameTok, name = op, "operator"
+		nameTok = op
 	} else if name == "" || controlWords[name] || notDeclaration[name] || isMacroName(name) {
 		return nil
 	}

@@ -2425,9 +2425,8 @@ func (w *shWalker) declareDartParameters(body *ts.Node, scope int) {
 			}
 		}
 	}
-	if sig.Type(w.lang) == "formal_parameter_list" {
-		// A lambda, `(x) { ... }`, writes its parameter list right before its body.
-	}
+	// A lambda, `(x) { ... }`, writes its parameter list right before its body:
+	// a formal_parameter_list is walked as any signature is.
 	walk(sig)
 }
 

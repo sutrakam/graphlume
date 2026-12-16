@@ -109,7 +109,7 @@ func TestKotlinCallOnAConstructedValueIsMadeOnThatClass(t *testing.T) {
 	got := map[string]string{}
 	for _, r := range res.References {
 		if r.Kind == "reference.call" {
-			got[r.Name] = r.Receiver + "/" + string(r.ReceiverKind)
+			got[r.Name] = r.Receiver + "/" + r.ReceiverKind
 		}
 	}
 	for name, want := range map[string]string{
@@ -184,7 +184,7 @@ func TestKotlinTypeParameterReceiverIsItsBound(t *testing.T) {
 `)
 	got := map[string]string{}
 	for _, r := range res.References {
-		got[r.Name] = r.Receiver + "/" + string(r.ReceiverKind)
+		got[r.Name] = r.Receiver + "/" + r.ReceiverKind
 	}
 	for name, want := range map[string]string{
 		"reset": "BaseCmd/type", "reset2": "BaseCmd/type", "reset3": "U/type",

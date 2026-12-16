@@ -474,7 +474,7 @@ func (c call) enclosingType() (typeRef, bool) {
 func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool) {
 	var types []registry.SymbolIndexEntry
 	for _, s := range c.symbols[name] {
-		if isTypeKind(s.Kind) && c.spec.canBind(s, model.EdgeReferences) && !(c.spec.Name == "kotlin" && kotlinSetUnreachable(c.fr.Path, s)) {
+		if isTypeKind(s.Kind) && c.spec.canBind(s, model.EdgeReferences) && (c.spec.Name != "kotlin" || !kotlinSetUnreachable(c.fr.Path, s)) {
 			types = append(types, s)
 		}
 	}
@@ -676,7 +676,7 @@ func (r *Resolver) importedBare(c call, reach []registry.SymbolIndexEntry) (deci
 		// import: `AsyncTimeout()` inside that member constructs.
 		for _, s := range c.cands {
 			if s.FileID == c.fr.FileID && isCallableKind(s.Kind) && ownerQual(s) == qual &&
-				!(c.ref.ArgCount.Known() && c.ref.ArgCount.Count() == 0 && s.ParamCount.Known() && s.ParamCount.Count() > 0) {
+				(!c.ref.ArgCount.Known() || c.ref.ArgCount.Count() != 0 || !s.ParamCount.Known() || s.ParamCount.Count() <= 0) {
 				return decision{}, false
 			}
 		}

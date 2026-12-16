@@ -26,8 +26,8 @@ func TestPackagesLinkGL(t *testing.T) {
 			`ln -s graphlume "${pkgdir}/usr/bin/gl"`,
 			`"${pkgdir}/usr/bin/gl" completion bash`,
 		},
-		"packaging/nfpm/nfpm.yaml": {"dst: /usr/bin/gl\n    type: symlink"},
-		"flake.nix":                {"ln -s graphlume $out/bin/gl"},
+		"packaging/nfpm/nfpm.yaml":             {"dst: /usr/bin/gl\n    type: symlink"},
+		"flake.nix":                            {"ln -s graphlume $out/bin/gl"},
 		"packaging/npm/graphlume/package.json": {`"gl": "bin/graphlume.js"`},
 	} {
 		b := repoFile(t, file)
