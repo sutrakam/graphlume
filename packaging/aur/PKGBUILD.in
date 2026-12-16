@@ -17,9 +17,13 @@ sha256sums_aarch64=('@SHA_LINUX_ARM64@')
 
 package() {
   install -Dm755 graphlume "${pkgdir}/usr/bin/graphlume"
+  ln -s graphlume "${pkgdir}/usr/bin/gl"
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm644 NOTICE "${pkgdir}/usr/share/licenses/${pkgname}/NOTICE"
   "${pkgdir}/usr/bin/graphlume" completion bash | install -Dm644 /dev/stdin "${pkgdir}/usr/share/bash-completion/completions/graphlume"
   "${pkgdir}/usr/bin/graphlume" completion zsh | install -Dm644 /dev/stdin "${pkgdir}/usr/share/zsh/site-functions/_graphlume"
   "${pkgdir}/usr/bin/graphlume" completion fish | install -Dm644 /dev/stdin "${pkgdir}/usr/share/fish/vendor_completions.d/graphlume.fish"
+  "${pkgdir}/usr/bin/gl" completion bash | install -Dm644 /dev/stdin "${pkgdir}/usr/share/bash-completion/completions/gl"
+  "${pkgdir}/usr/bin/gl" completion zsh | install -Dm644 /dev/stdin "${pkgdir}/usr/share/zsh/site-functions/_gl"
+  "${pkgdir}/usr/bin/gl" completion fish | install -Dm644 /dev/stdin "${pkgdir}/usr/share/fish/vendor_completions.d/gl.fish"
 }

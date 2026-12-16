@@ -29,6 +29,7 @@
             installPhase = ''
               runHook preInstall
               install -Dm755 graphlume $out/bin/graphlume
+              ln -s graphlume $out/bin/gl
               runHook postInstall
             '';
             meta = {

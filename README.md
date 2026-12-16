@@ -41,6 +41,8 @@ curl -fsSL https://raw.githubusercontent.com/sutrakam/graphlume/main/install.sh 
 cd your-project && graphlume init --all
 ```
 
+`gl` is a short name for the same command (`gl init --all`, `gl status`); see [Short name](docs/CLI.md#short-name-gl).
+
 `graphlume init --all` runs five steps for the project it is in:
 
 - **Asks first.** GraphLume asks before it downloads anything (compiler indexers, the optional semantic search model).

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sutrakam/graphlume/internal/binname"
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/download"
@@ -204,17 +205,26 @@ func (g *Global) DBPath() string {
 }
 
 // NewRoot builds the root command tree.
-func NewRoot() *cobra.Command { return newRoot(&Global{}) }
+func NewRoot() *cobra.Command { return NewRootNamed(binname.Canonical) }
 
-// newRoot builds the command tree over g, so a test can hand a command state
-// (a semantic runtime) it would otherwise build itself.
-func newRoot(g *Global) *cobra.Command {
+// NewRootNamed builds the root command tree under name, the name the user ran
+// the binary as ("graphlume" or its short link "gl"), so help, usage and
+// errors repeat what they typed.
+func NewRootNamed(name string) *cobra.Command {
+	root := newRoot(&Global{})
+	if name != binname.Canonical {
+		root.Use = name
+		root.Long = rootLong(name)
+	}
+	return root
+}
 
-	root := &cobra.Command{
-		Use:     "graphlume",
-		Version: Version,
-		Short:   "Deterministic code intelligence & change safety for AI coding agents",
-		Long: `GraphLume builds a queryable knowledge graph of a software system —
+// rootLong is the root's long help, its QUICK START lines run as name.
+func rootLong(name string) string {
+	return strings.ReplaceAll(rootLongTemplate, "{{name}}", name)
+}
+
+const rootLongTemplate = `GraphLume builds a queryable knowledge graph of a software system —
 symbols, references, APIs, database access, tests, configuration and Git
 history — and serves it to AI coding agents over MCP.
 
@@ -223,12 +233,22 @@ location that justifies it, so an agent can tell a compiler-proven fact from
 a heuristic guess.
 
 QUICK START:
-  graphlume init --all     Initialize repository & connect all coding agents
-  graphlume ui             Open interactive local web portal in browser (http://127.0.0.1:7777)
-  graphlume status         Inspect index health, entity counts, and language breakdown
-  graphlume blindspots     Detect code intelligence blindspots and hidden risks
-  graphlume doctor         Diagnose environment & verify graph integrity
-  graphlume bundle         Export sanitized diagnostic bundle for bug reports & issues`,
+  {{name}} init --all     Initialize repository & connect all coding agents
+  {{name}} ui             Open interactive local web portal in browser (http://127.0.0.1:7777)
+  {{name}} status         Inspect index health, entity counts, and language breakdown
+  {{name}} blindspots     Detect code intelligence blindspots and hidden risks
+  {{name}} doctor         Diagnose environment & verify graph integrity
+  {{name}} bundle         Export sanitized diagnostic bundle for bug reports & issues`
+
+// newRoot builds the command tree over g, so a test can hand a command state
+// (a semantic runtime) it would otherwise build itself.
+func newRoot(g *Global) *cobra.Command {
+
+	root := &cobra.Command{
+		Use:           "graphlume",
+		Version:       Version,
+		Short:         "Deterministic code intelligence & change safety for AI coding agents",
+		Long:          rootLong(binname.Canonical),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -837,7 +857,7 @@ func usageHint(w io.Writer, ran *cobra.Command, err error) {
 // Execute runs the CLI, returning a process exit code.
 func Execute(ctx context.Context) int {
 	configureStorageProcess()
-	root := NewRoot()
+	root := NewRootNamed(binname.Invoked(os.Args[0]))
 	stdout, stderr := terminalOut(os.Stdout), terminalOut(os.Stderr)
 	root.SetOut(stdout)
 	root.SetErr(stderr)

@@ -132,3 +132,49 @@ func TestSymbolNotFoundJSONHasEmptyList(t *testing.T) {
 		t.Errorf("symbols must be [] not null:\n%s", out)
 	}
 }
+
+// Run as gl, the root names itself gl in help and in an unknown-command error.
+func TestRootNamedGL(t *testing.T) {
+	cmd := NewRootNamed("gl")
+	cmd.SetArgs([]string{"--help"})
+	var out, errb bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	if code := executeRoot(context.Background(), cmd, &out, &errb); code != 0 {
+		t.Fatalf("help exit %d: %s", code, errb.String())
+	}
+	for _, want := range []string{"gl [command]", "gl init --all", "gl doctor"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("help lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "graphlume init --all") {
+		t.Errorf("help still says graphlume in QUICK START:\n%s", out.String())
+	}
+
+	cmd = NewRootNamed("gl")
+	cmd.SetArgs([]string{"nosuchcmd"})
+	out.Reset()
+	errb.Reset()
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	if code := executeRoot(context.Background(), cmd, &out, &errb); code == 0 {
+		t.Fatal("unknown command exited 0")
+	}
+	if !strings.Contains(errb.String()+out.String(), `for "gl"`) {
+		t.Errorf("unknown-command error does not name gl: %s%s", out.String(), errb.String())
+	}
+}
+
+// Run under its own name, nothing changes.
+func TestRootDefaultName(t *testing.T) {
+	cmd := NewRoot()
+	cmd.SetArgs([]string{"--help"})
+	var out, errb bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	executeRoot(context.Background(), cmd, &out, &errb)
+	if !strings.Contains(out.String(), "graphlume [command]") || !strings.Contains(out.String(), "graphlume init --all") {
+		t.Errorf("default help changed:\n%s", out.String())
+	}
+}

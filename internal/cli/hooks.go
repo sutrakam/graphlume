@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/sutrakam/graphlume/internal/binname"
 	"github.com/sutrakam/graphlume/internal/gitexec"
 )
 
@@ -851,6 +852,7 @@ func resolveOwnBinaryFrom(root, exe, home string, lookPath func(string) (string,
 	if hooksInWorkTree(root) {
 		return "graphlume"
 	}
+	exe = canonicalExecutable(exe)
 	if isStableShimPath(exe, home) {
 		return exe
 	}
@@ -860,6 +862,30 @@ func resolveOwnBinaryFrom(root, exe, home string, lookPath func(string) (string,
 		}
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved
+	}
+	return exe
+}
+
+// canonicalExecutable turns exe, when it is the gl link, into the graphlume
+// beside it, or failing that the file the link resolves to: hooks and
+// settings name graphlume, which a later run recognises and which outlives
+// the link.
+func canonicalExecutable(exe string) string {
+	if binname.Invoked(exe) != binname.Short {
+		return exe
+	}
+	// graphlume beside it, with gl's own extension (gl.exe -> graphlume.exe):
+	// the same file through a link, or the binary install.ps1 copied gl.exe
+	// from when its marker says so.
+	sibling := filepath.Join(filepath.Dir(exe), binname.Canonical+filepath.Ext(exe))
+	if sameExecutable(exe, sibling) {
+		return sibling
+	}
+	if _, err := os.Stat(sibling); err == nil && hasShortCopy(filepath.Dir(exe)) {
+		return sibling
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil && binname.Invoked(resolved) != binname.Short {
 		return resolved
 	}
 	return exe

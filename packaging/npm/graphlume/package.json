@@ -33,7 +33,8 @@
   "license": "Apache-2.0",
   "mcpName": "io.github.sutrakam/graphlume",
   "bin": {
-    "graphlume": "bin/graphlume.js"
+    "graphlume": "bin/graphlume.js",
+    "gl": "bin/graphlume.js"
   },
   "files": [
     "bin/graphlume.js",

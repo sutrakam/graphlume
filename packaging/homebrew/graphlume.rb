@@ -5,6 +5,7 @@ class Graphlume < Formula
   version "1.0.0"
   license "Apache-2.0"
 
+
   livecheck do
     url :stable
     strategy :github_latest
@@ -32,9 +33,14 @@ class Graphlume < Formula
     end
   end
 
+  # Both formulae link a gl command into the same bin.
+  conflicts_with "gitless", because: "both install a gl command"
+
   def install
     bin.install "graphlume"
+    bin.install_symlink "graphlume" => "gl"
     generate_completions_from_executable(bin/"graphlume", "completion", shell_parameter_format: :cobra)
+    generate_completions_from_executable(bin/"gl", "completion", base_name: "gl", shell_parameter_format: :cobra)
   end
 
   test do

@@ -82,7 +82,9 @@ func TestInstallShUpgradeWhileRunning(t *testing.T) {
 	}
 	for _, e := range entries {
 		if e.Name() != "graphlume" {
-			t.Errorf("the upgrade left %s in %s", e.Name(), dest)
+			if e.Name() != "gl" {
+				t.Errorf("the upgrade left %s in %s", e.Name(), dest)
+			}
 		}
 	}
 }

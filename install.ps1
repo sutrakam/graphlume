@@ -12,7 +12,11 @@ param(
     # install.sh --full does. Windows packs exist for amd64 and arm64 only.
     [switch]$Full,
     [switch]$Uninstall,
-    [switch]$Purge
+    [switch]$Purge,
+    # -ShortName also installs gl.exe, the short name for graphlume, as a copy
+    # beside it. Not by default: PowerShell's built-in gl alias (Get-Location)
+    # runs before any gl.exe, so gl works there only once that alias is removed.
+    [switch]$ShortName
 )
 
 $ErrorActionPreference = "Stop"
@@ -77,6 +81,10 @@ function Test-GhVersion([string]$Gh) {
 # wrote (asked of the binary itself, before it is removed), the binary, and
 # the install directory's entry in the user PATH. ~/.graphlume holds indexes
 # and settings, so it stays unless -Purge is given.
+# gl.exe is GraphLume's only when this marker, written with it, sits beside it.
+$gl = Join-Path $Dir "gl.exe"
+$glMarker = Join-Path $Dir "gl.exe.graphlume"
+
 if ($Purge -and -not $Uninstall) { throw "-Purge only goes with -Uninstall" }
 if ($Uninstall) {
     $exe = Join-Path $Dir "graphlume.exe"
@@ -91,6 +99,10 @@ if ($Uninstall) {
         Write-Host "no graphlume.exe in $Dir; nothing to remove there (use -Dir if it is elsewhere)"
     }
     Remove-Item -Force (Join-Path $Dir "graphlume.exe.old") -ErrorAction SilentlyContinue
+    if (Test-Path $glMarker) {
+        Remove-Item -Force $gl, $glMarker -ErrorAction SilentlyContinue
+        Write-Host "removed $gl"
+    }
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if ($userPath) {
         $kept = @($userPath -split ';' | Where-Object { $_ -and $_ -ne $Dir })
@@ -300,6 +312,23 @@ try {
 
     Write-Host "installed $Dir\graphlume.exe"
     & (Join-Path $Dir "graphlume.exe") version
+
+    # gl.exe, once asked for, is refreshed on every install so it never runs
+    # an older version than graphlume.exe.
+    if ($ShortName -or (Test-Path $glMarker)) {
+        if ((Test-Path $gl) -and -not (Test-Path $glMarker)) {
+            Write-Host "skipping gl.exe: $gl already exists and is not GraphLume's; use graphlume"
+        } else {
+            Copy-Item -Path $dest -Destination $gl -Force
+            Set-Content -Path $glMarker -Value "written by the GraphLume installer"
+            Write-Host "installed $gl (the short name for graphlume)"
+            if (Get-Alias gl -ErrorAction SilentlyContinue) {
+                Write-Host "note: in PowerShell, gl is the Get-Location alias and runs instead of gl.exe."
+                Write-Host "      To use gl here, add this line to your profile (`$PROFILE):"
+                Write-Host "        Remove-Item Alias:gl -Force"
+            }
+        }
+    }
 
     # -Full: the binary installs the pack itself, checking every file against
     # the pins compiled into it, into its toolchain cache for this user. --yes

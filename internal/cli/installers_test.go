@@ -170,8 +170,10 @@ func TestInstallersDoNotOperateOnOneFileTwice(t *testing.T) {
 		}
 	}
 	for name, text := range map[string]string{"install.sh": sh, "install.ps1": repoFile(t, "install.ps1")} {
-		if strings.Contains(text, "alias") {
-			t.Errorf("%s still mentions an alias; there is one command name", name)
+		// install.ps1 has to name PowerShell's own gl alias, which hides the
+		// gl.exe -ShortName installs; install.sh has no such alias to name.
+		if name == "install.sh" && strings.Contains(text, "alias") {
+			t.Errorf("%s still mentions an alias; gl is a link, not an alias", name)
 		}
 		seen := map[string]bool{}
 		for _, line := range strings.Split(text, "\n") {
@@ -836,7 +838,7 @@ func hostTools(t *testing.T) string {
 	dir := t.TempDir()
 	for _, tool := range []string{"sh", "tar", "gzip", "xz", "awk", "uname", "sed", "head", "tail", "wc", "tr", "cut",
 		"mktemp", "rm", "cp", "mv", "install", "chmod", "mkdir", "cat", "sleep", "sysctl", "xattr", "sha256sum",
-		"shasum", "env", "ls", "dirname", "basename", "grep", "printf", "perl"} {
+		"shasum", "env", "ls", "dirname", "basename", "grep", "printf", "perl", "ln", "readlink"} {
 		p, err := exec.LookPath(tool)
 		if err != nil {
 			continue

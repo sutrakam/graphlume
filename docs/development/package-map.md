@@ -222,6 +222,7 @@ Locks, scheduling, processes, files, the network and the environment.
 | --- | --- |
 | `internal/archive` | Package archive unpacks a verified archive into a directory GraphLume owns, refusing anything an archive could use to write elsewhere: absolute names, "..", symbolic and hard links, devices, and more entries or bytes than a pinned toolchain has. |
 | `internal/auditfile` | Package auditfile writes the audit log so that several processes can share one file and the file can be rotated without losing or splitting a line. |
+| `internal/binname` | Package binname knows the names the GraphLume binary answers to: the canonical "graphlume" and the short "gl", which installers add as a link to the same file. |
 | `internal/childenv` | Package childenv builds the environment of a program GraphLume starts over repository content: a compiler indexer, a language server, a Node helper. |
 | `internal/config` | Package config loads GraphLume settings from two distinct trust domains. |
 | `internal/csvcell` | Package csvcell neutralises CSV cells against spreadsheet formula injection. |
