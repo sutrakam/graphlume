@@ -445,7 +445,7 @@ a.tag:hover { background: var(--accent-soft); border-color: var(--accent); }
 .mp-arrow { color: var(--ink-3); margin: 0 6px; }
 .mp-q { font: 500 15px var(--display); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-calls { grid-column: 3; grid-row: 1; font-size: 12.5px; white-space: nowrap; }
-.mp-note { grid-column: 1 / -1; grid-row: 2; margin-top: 2px; font-size: 12.5px; color: var(--ink-2); }
+.mp-note { grid-column: 1 / -1; grid-row: 2; margin-top: 2px; min-height: 38px; min-height: 2lh; font-size: 12.5px; color: var(--ink-2); }
 .mp-note .linklike { margin-left: 8px; font-size: 12.5px; }
 .mp-body { display: grid; min-height: 0; }
 .mp-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }

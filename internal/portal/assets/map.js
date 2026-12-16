@@ -1122,7 +1122,9 @@ function drawCrumbs(note, action) {
   ui.crumbs.replaceChildren(
     h('div', { class: 'mp-path' }, ...parts),
     h('p', { class: 'mp-q', text: S.view === 'trace' ? 'How does one symbol reach another?' : v.q }),
-    note || action ? h('p', { class: 'mp-note' }, note || '', action ? h('button', { type: 'button', class: 'linklike', onclick: action.fn }, action.label) : '') : '',
+    // Always present, and two lines tall in the stylesheet: a note that came and
+    // went with the view moved the whole map down by its height on every switch.
+    h('p', { class: 'mp-note' }, note || '', action ? h('button', { type: 'button', class: 'linklike', onclick: action.fn }, action.label) : ''),
     h('button', { type: 'button', class: 'linklike mp-calls', onclick: () => { S.tab = 'agent'; drawInspector(); } }, `${new Set(S.calls.map((c) => c.tool)).size ? [...new Set(S.calls.map((c) => c.tool))].join(', ') : 'no'} call${S.calls.length === 1 ? '' : 's'} · ask your agent`));
 }
 
