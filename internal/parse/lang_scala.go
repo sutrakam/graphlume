@@ -47,6 +47,7 @@ func init() {
 (instance_expression (type_identifier) @name @reference.call.new)
 (instance_expression (stable_type_identifier (type_identifier) @name .) @reference.call.new)
 (instance_expression (generic_type type: (type_identifier) @name) @reference.call.new)
+(instance_expression (generic_type type: (stable_type_identifier (type_identifier) @name .)) @reference.call.new)
 (object_definition name: (identifier) @name) @definition.variable
 (function_definition . (operator_identifier) @name) @definition.function
 (function_declaration . (operator_identifier) @name) @definition.function

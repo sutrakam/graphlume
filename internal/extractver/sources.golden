@@ -1,4 +1,4 @@
-b9921940457a31c05855490ce65e893f3db0efee419510ce7f18635f6359dc78
+0f4d198b65605d260a63c6adf0ca92b0f825d540960025fff0c874bab87a9e30
 shared 13
 apex 2
 c 5
@@ -7,6 +7,8 @@ cpp 5
 crystal 1
 cuda 1
 d 1
+dart 1
+elixir 1
 go 6
 gomod 1
 hlsl 1
@@ -18,6 +20,6 @@ php 3
 python 3
 ruby 3
 rust 3
-scala 2
+scala 3
 tsx 6
 typescript 7

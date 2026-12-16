@@ -200,9 +200,20 @@ const Shared = "13"
 // level's, and a bare call of a local holding a standard-library member or a
 // call's result is dropped; a table built inside a function that the file
 // declares functions on is a variable (parse/lang_lua_closures.go).
+// dart 1: a parameter of a method or function, function-typed ones included
+// (`R orElse()`, `R Function() f`), is declared in its body's scope, so a call
+// of it is a call of a value and the parameter is no longer a field of the
+// class (parse/shape.go).
+//
+// scala 3: `new pkg.Type[T](x)` is a construction of Type (parse/lang_scala.go).
+//
+// elixir 1: a function named like a module attribute (`derive`, `type`) is
+// called, a module attribute (`@x ...`) is no call, and `import M` and
+// `alias M` of one module are two rows (parse/lang_elixir.go, shape.go,
+// lang_modules.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
-	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5, "lua": 1}
+	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

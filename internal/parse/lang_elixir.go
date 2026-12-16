@@ -41,13 +41,14 @@ import (
 // is the module), @spec, imports, and the generated functions of `test`
 // blocks.
 // elixirForms are the macros and special forms that open a construct and are
-// written like a call. Quoted for a query predicate.
+// written like a call. Quoted for a query predicate. A module attribute
+// (`@spec`, `@derive`) is no call either, whatever its name: shape.go drops a
+// call written after `@`, so a function named `derive` or `type` is still
+// called.
 const elixirForms = `"def" "defp" "defmacro" "defmacrop" "defguard" "defguardp" "defdelegate" ` +
 	`"defmodule" "defprotocol" "defimpl" "defstruct" "defexception" "defoverridable" "defcallback" ` +
 	`"alias" "import" "require" "use" "quote" "unquote" "unquote_splicing" "if" "unless" "case" "cond" ` +
-	`"with" "for" "try" "receive" "fn" "else" "rescue" "catch" "after" "do" "end" ` +
-	`"doc" "moduledoc" "typedoc" "spec" "type" "typep" "opaque" "callback" "macrocallback" ` +
-	`"impl" "behaviour" "derive" "enforce_keys" "deprecated" "since" "dialyzer" "compile"`
+	`"with" "for" "try" "receive" "fn" "else" "rescue" "catch" "after" "do" "end"`
 
 func init() {
 	const defs = `"def" "defp" "defmacro" "defmacrop" "defguard" "defguardp" "defdelegate"`
