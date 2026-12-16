@@ -194,9 +194,15 @@ const Shared = "13"
 //
 // go 6: a composite literal of a named type (`T{}`, `&pkg.T{}`) is recorded
 // as a construction of that type (parse/lang_go.go).
+//
+// lua 1: a bare base-library call the file does not bind is dropped; calls inside a closure that is neither a definition nor a call
+// argument, with no definition around it, are not recorded as the top
+// level's, and a bare call of a local holding a standard-library member or a
+// call's result is dropped; a table built inside a function that the file
+// declares functions on is a variable (parse/lang_lua_closures.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5}
+	"kotlin": 4, "c": 5, "lua": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

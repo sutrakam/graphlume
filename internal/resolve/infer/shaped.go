@@ -1817,6 +1817,11 @@ func callableFirst(c call, group []registry.SymbolIndexEntry, rule string) (cand
 
 // callSelf binds `self.f()` and `this.f()`.
 func (r *Resolver) callSelf(c call, stats *Stats) decision {
+	if c.spec.Name == "lua" {
+		if d, ok := luaSelfMethod(c); ok {
+			return d
+		}
+	}
 	t, ok := c.enclosingType()
 	if !ok {
 		// An ES5 constructor is a type whose methods are assigned to its
@@ -2024,7 +2029,62 @@ func (r *Resolver) callNamed(c call, stats *Stats) decision {
 			}
 		}
 	}
+	if c.spec.Name == "lua" {
+		if d, ok := luaOwnTable(c, name); ok {
+			return d
+		}
+	}
 	return r.callOnTypeOrValue(c, name, stats)
+}
+
+// luaOwnTable binds `T.f()` and `T:f()` where T is a table the file itself
+// declares (`local T = {}`, the module or class object, see parse/lang_lua.go)
+// and the file defines one function f: `function T.f` hangs f off T. The
+// parser does not record which table a function was written on, so two
+// functions f of the file are two tables' and neither is chosen.
+func luaOwnTable(c call, name string) (decision, bool) {
+	table := false
+	for _, s := range c.symbols[name] {
+		if s.FileID == c.fr.FileID && s.Kind == string(model.KindVariable) {
+			table = true
+			break
+		}
+	}
+	if !table {
+		return decision{}, false
+	}
+	var here []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.FileID != c.fr.FileID || !isCallableKind(s.Kind) {
+			continue
+		}
+		if _, isLocal := localScope(s); isLocal {
+			continue
+		}
+		here = append(here, s)
+	}
+	if len(here) != 1 {
+		return decision{}, false
+	}
+	return bound(candidate{here[0], model.ConfidenceHigh, ruleSameFile + " on the table the receiver names"}), true
+}
+
+// luaSelfMethod binds `self:f()` to the one method f the file declares with
+// `function T:f`. A Lua class is a table, and the methods of the class a
+// method is written in are the file's own; with two methods f in the file
+// (two classes) neither is chosen, and a plain function f is not a method of
+// anything.
+func luaSelfMethod(c call) (decision, bool) {
+	var here []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.FileID == c.fr.FileID && s.Kind == string(model.KindMethod) {
+			here = append(here, s)
+		}
+	}
+	if len(here) != 1 {
+		return decision{}, false
+	}
+	return bound(candidate{here[0], model.ConfidenceHigh, ruleSameFile + ", the only method of this name"}), true
 }
 
 // ruleImportedInstance is the reason an edge bound through an imported

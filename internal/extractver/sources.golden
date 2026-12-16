@@ -1,4 +1,4 @@
-75880b0bd7a6298f18a80b7c314b6c66cc7ef976dd0e64e106cf6b9ac0e08ce7
+b9921940457a31c05855490ce65e893f3db0efee419510ce7f18635f6359dc78
 shared 13
 apex 2
 c 5
@@ -13,6 +13,7 @@ hlsl 1
 java 3
 javascript 5
 kotlin 4
+lua 1
 php 3
 python 3
 ruby 3
