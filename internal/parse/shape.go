@@ -1118,6 +1118,7 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 		// declared in it is local, which is what lets a local carry the call it
 		// was initialised from, and keeps it out of the class's fields.
 		scope = w.push(shScope{parent: scope, kind: shFunc})
+		w.declareDartParameters(n, scope)
 	}
 	switch {
 	case flags&shMaybeClass != 0:
@@ -2357,6 +2358,53 @@ func (w *shWalker) declareObjcParameter(n *ts.Node, scope int) {
 // the type_identifier written before the name, and `var` and `final` with no
 // type state none.
 func (w *shWalker) declareDart(n *ts.Node, scope int) {
+	if n.Type(w.lang) == "formal_parameter" && !dartIsLocal(n, w.lang) {
+		// A parameter of a method or a top-level function: declared in the scope
+		// of the body it belongs to (declareDartParameters), not in the class,
+		// where it read as a field.
+		return
+	}
+	w.declareDartNames(n, scope)
+}
+
+// declareDartParameters declares the parameters of the signature written
+// before a Dart function body in the body's scope. The grammar makes the
+// signature and the body siblings, so the walk meets the parameters outside the
+// function; a call of one (`orElse()`, `callback(x)`) is a call of a value.
+// The parameters of a function-typed parameter (`R Function(int v) f`,
+// `void cb(int a)`) are not the function's own and are left out.
+func (w *shWalker) declareDartParameters(body *ts.Node, scope int) {
+	sig := body.PrevSibling()
+	for sig != nil && !sig.IsNamed() {
+		sig = sig.PrevSibling()
+	}
+	if sig == nil {
+		return
+	}
+	var walk func(n *ts.Node)
+	walk = func(n *ts.Node) {
+		for i := 0; i < n.NamedChildCount(); i++ {
+			c := n.NamedChild(i)
+			if c == nil {
+				continue
+			}
+			switch c.Type(w.lang) {
+			case "formal_parameter":
+				w.declareDartNames(c, scope)
+			case "formal_parameter_list", "optional_formal_parameters", "function_signature",
+				"method_signature", "constructor_signature", "factory_constructor_signature",
+				"constant_constructor_signature", "operator_signature", "getter_signature", "setter_signature":
+				walk(c)
+			}
+		}
+	}
+	if sig.Type(w.lang) == "formal_parameter_list" {
+		// A lambda, `(x) { ... }`, writes its parameter list right before its body.
+	}
+	walk(sig)
+}
+
+func (w *shWalker) declareDartNames(n *ts.Node, scope int) {
 	var names []*ts.Node
 	typ, constructed := "", ""
 	var from uint32 // the call a local was initialised from, when it is a bare call
@@ -2369,10 +2417,11 @@ func (w *shWalker) declareDart(n *ts.Node, scope int) {
 		case "type_identifier":
 			typ = w.text(c)
 		case "identifier":
-			switch n.FieldNameForChild(i, w.lang) {
-			case "name":
+			switch field := n.FieldNameForChild(i, w.lang); {
+			case field == "name", field == "" && n.Type(w.lang) == "formal_parameter":
+				// A function-typed parameter, `R orElse()`, gives its name no field.
 				names = append(names, c)
-			case "value":
+			case field == "value":
 				// `var cart = Cart(store)`: a capitalised name called at once, with
 				// nothing chained after the argument list, constructs that type. The
 				// grammar spreads the call over siblings (the name, then a selector

@@ -194,9 +194,14 @@ const Shared = "13"
 //
 // go 6: a composite literal of a named type (`T{}`, `&pkg.T{}`) is recorded
 // as a construction of that type (parse/lang_go.go).
+//
+// dart 1: a parameter of a method or function, function-typed ones included
+// (`R orElse()`, `R Function() f`), is declared in its body's scope, so a call
+// of it is a call of a value and the parameter is no longer a field of the
+// class (parse/shape.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5}
+	"kotlin": 4, "c": 5, "dart": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {
