@@ -199,11 +199,12 @@ var juliaHeadTail = relazy.New(`^[ \t]*(::[^=\n]*)?([ \t]+where[ \t][^=\n]*)?[ \
 // qualified by the ones around it and not by itself.
 func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		isModule := kindFromTag(tag.Kind) == model.KindPackage
 		var chain []string
 		for p := n; p != nil; p = p.Parent() {
@@ -211,8 +212,8 @@ func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []
 				continue
 			}
 			var name *ts.Node
-			for i := 0; i < p.ChildCount(); i++ {
-				if c := p.Child(i); c != nil && c.Type(lang) == "identifier" {
+			for _, kid := range p.Children() {
+				if c := kid; c != nil && c.Type(lang) == "identifier" {
 					name = c
 					break
 				}

@@ -36,11 +36,12 @@ func goCallableFields(tree *ts.Tree, lang *ts.Language, src []byte, tags []ts.Ta
 		}
 	}()
 	root := tree.RootNode()
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if tag.Kind != "definition.field" {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil {
 			continue
 		}

@@ -25,8 +25,8 @@ import (
 // rustChainProducer returns the start byte of the name of the call whose result
 // is the receiver of the call tag, or 0 when the receiver is not exactly one
 // call the tags query reported.
-func (w *shWalker) rustChainProducer(root *ts.Node, tag ts.Tag) uint32 {
-	call := root.NamedDescendantForByteRange(tag.Range.StartByte, tag.Range.EndByte)
+func (w *shWalker) rustChainProducer(byRange *descIndex, tag ts.Tag) uint32 {
+	call := byRange.named(tag.Range.StartByte, tag.Range.EndByte)
 	if call == nil || call.Type(w.lang) != "call_expression" ||
 		call.StartByte() != tag.Range.StartByte || call.EndByte() != tag.Range.EndByte {
 		return 0
@@ -60,6 +60,7 @@ func (w *shWalker) rustChainProducer(root *ts.Node, tag ts.Tag) uint32 {
 // linkRustChains gives every call on an expression receiver the call that
 // receiver came from.
 func (w *shWalker) linkRustChains(root *ts.Node, tags []ts.Tag, facts *shapeFacts) {
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !isCallTag(tag.Kind) {
 			continue
@@ -69,7 +70,7 @@ func (w *shWalker) linkRustChains(root *ts.Node, tags []ts.Tag, facts *shapeFact
 		if !ok || sh.kind != model.ReceiverExpr || sh.from != 0 || sh.notCall {
 			continue
 		}
-		if from := w.rustChainProducer(root, tag); from != 0 && from != at {
+		if from := w.rustChainProducer(byRange, tag); from != 0 && from != at {
 			sh.from = from
 			facts.calls[at] = sh
 			facts.producers = true

@@ -92,8 +92,8 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 		out = append(out, imp)
 	}
 
-	for i := 0; i < root.ChildCount(); i++ {
-		stmt := root.Child(i)
+	for _, kid := range root.Children() {
+		stmt := kid
 		if stmt != nil && stmt.IsNamed() {
 			if t := stmt.Type(lang); t == "lexical_declaration" || t == "variable_declaration" {
 				out = append(out, p.requiredBindings(stmt, src)...)
@@ -112,13 +112,13 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 			continue
 		}
 		path := unquote(source.Text(src))
-		for j := 0; j < stmt.ChildCount(); j++ {
-			clause := stmt.Child(j)
+		for _, kid := range stmt.Children() {
+			clause := kid
 			if clause == nil || !clause.IsNamed() || clause.Type(lang) != "import_clause" {
 				continue
 			}
-			for k := 0; k < clause.ChildCount(); k++ {
-				c := clause.Child(k)
+			for _, kid := range clause.Children() {
+				c := kid
 				if c == nil || !c.IsNamed() {
 					continue
 				}
@@ -127,14 +127,13 @@ func (p *genericParser) importedBindings(tree *ts.Tree, src []byte) (out []Impor
 					// The default import.
 					add(path, memberAliasPrefix+c.Text(src), c)
 				case "namespace_import":
-					for m := 0; m < c.ChildCount(); m++ {
-						if id := c.Child(m); id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
+					for _, kid := range c.Children() {
+						if id := kid; id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
 							add(path, id.Text(src), id)
 						}
 					}
 				case "named_imports":
-					for m := 0; m < c.ChildCount(); m++ {
-						spec := c.Child(m)
+					for _, spec := range c.Children() {
 						if spec == nil || !spec.IsNamed() || spec.Type(lang) != "import_specifier" {
 							continue
 						}
@@ -192,8 +191,8 @@ func (p *genericParser) reExportRow(stmt *ts.Node, src []byte) []Import {
 	}
 	star, namespace := false, false
 	var shown []string
-	for j := 0; j < stmt.ChildCount(); j++ {
-		c := stmt.Child(j)
+	for _, kid := range stmt.Children() {
+		c := kid
 		if c == nil {
 			continue
 		}
@@ -203,8 +202,7 @@ func (p *genericParser) reExportRow(stmt *ts.Node, src []byte) []Import {
 		case "namespace_export":
 			namespace = true
 		case "export_clause":
-			for k := 0; k < c.ChildCount(); k++ {
-				spec := c.Child(k)
+			for _, spec := range c.Children() {
 				if spec == nil || !spec.IsNamed() || spec.Type(lang) != "export_specifier" {
 					continue
 				}

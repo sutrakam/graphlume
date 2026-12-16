@@ -342,8 +342,8 @@ func (w *pyWalker) visit(n *ts.Node, scope *pyScope, depth int) {
 	case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
 		inner := &pyScope{kind: pyFunction, parent: scope, prefix: scope.prefix,
 			bindings: map[string]*pyBinding{}}
-		for i := 0; i < n.ChildCount(); i++ {
-			w.visit(n.Child(i), inner, depth+1)
+		for _, kid := range n.Children() {
+			w.visit(kid, inner, depth+1)
 		}
 		return
 	case "call":
@@ -351,8 +351,8 @@ func (w *pyWalker) visit(n *ts.Node, scope *pyScope, depth int) {
 	case "import_from_statement":
 		w.recordMembers(n)
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		w.visit(n.Child(i), scope, depth+1)
+	for _, kid := range n.Children() {
+		w.visit(kid, scope, depth+1)
 	}
 }
 
@@ -385,8 +385,7 @@ func (w *pyWalker) visitDefinition(n *ts.Node, scope *pyScope, depth int, kind p
 
 	// Everything that is not the body — base classes, decorators' arguments,
 	// default values, annotations — is evaluated in the ENCLOSING scope.
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c == nil || c == body {
 			continue
 		}
@@ -401,8 +400,7 @@ func (w *pyWalker) collectClassAttributes(body *ts.Node, classScope *pyScope) {
 	if body == nil {
 		return
 	}
-	for i := 0; i < body.ChildCount(); i++ {
-		c := body.Child(i)
+	for _, c := range body.Children() {
 		if c == nil {
 			continue
 		}
@@ -431,8 +429,7 @@ func (w *pyWalker) bindParameters(params *ts.Node, scope *pyScope) {
 	if params == nil {
 		return
 	}
-	for i := 0; i < params.ChildCount(); i++ {
-		c := params.Child(i)
+	for _, c := range params.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -508,14 +505,14 @@ func (w *pyWalker) collectBindings(n *ts.Node, scope *pyScope, depth int) {
 	case "for_statement", "for_in_clause":
 		w.bindTargets(w.field(n, "left"), scope, 0)
 	case "as_pattern_target":
-		for i := 0; i < n.ChildCount(); i++ {
-			w.bindTargets(n.Child(i), scope, 0)
+		for _, kid := range n.Children() {
+			w.bindTargets(kid, scope, 0)
 		}
 	case "global_statement", "nonlocal_statement":
 		// The name lives in another scope, where this function cannot see how
 		// often it is bound or to what.
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil && w.typeOf(c) == "identifier" {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && w.typeOf(c) == "identifier" {
 				w.bindValue(scope, w.text(c), "")
 				w.bindValue(scope, w.text(c), "")
 			}
@@ -527,8 +524,8 @@ func (w *pyWalker) collectBindings(n *ts.Node, scope *pyScope, depth int) {
 		// `case Point(x=0) as p` and `case p` both bind.
 		w.bindTargets(n, scope, 0)
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		w.collectBindings(n.Child(i), scope, depth+1)
+	for _, kid := range n.Children() {
+		w.collectBindings(kid, scope, depth+1)
 	}
 }
 
@@ -567,8 +564,8 @@ func (w *pyWalker) bindTargets(n *ts.Node, scope *pyScope, depth int) {
 	case "attribute", "subscript", "call":
 		return
 	default:
-		for i := 0; i < n.ChildCount(); i++ {
-			w.bindTargets(n.Child(i), scope, depth+1)
+		for _, kid := range n.Children() {
+			w.bindTargets(kid, scope, depth+1)
 		}
 	}
 }

@@ -207,8 +207,9 @@ func syntaxError(n *ts.Node) (int, bool) {
 		if c.IsError() || c.IsMissing() {
 			return int(c.StartPoint().Row) + 1, true
 		}
-		for i := c.ChildCount() - 1; i >= 0; i-- {
-			stack = append(stack, c.Child(i))
+		kids := c.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			stack = append(stack, kids[i])
 		}
 	}
 	if n.HasError() {
@@ -385,8 +386,9 @@ func (p *Pattern) matchFile(ctx context.Context, path string, data []byte, lim L
 		if m.over != "" {
 			break
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			stack = append(stack, n.Child(i))
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			stack = append(stack, kids[i])
 		}
 	}
 	if m.over != "" {

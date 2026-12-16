@@ -54,8 +54,8 @@ func (p *genericParser) constructorDelegations(tree *ts.Tree, src []byte) (out [
 				out = append(out, ref)
 			}
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			walk(n.Child(i), depth+1)
+		for _, kid := range n.Children() {
+			walk(kid, depth+1)
 		}
 	}
 	walk(root, 0)
@@ -103,8 +103,8 @@ func (p *genericParser) delegationReference(n *ts.Node, src []byte) (Reference, 
 		Range:        toRange(n.Range()),
 	}
 	if p.hasArity {
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil && c.Type(p.lang) == "argument_list" {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && c.Type(p.lang) == "argument_list" {
 				ref.ArgCount = p.arity.count(c, p.lang, src)
 			}
 		}
@@ -134,8 +134,7 @@ func (p *genericParser) className(class *ts.Node, src []byte) string {
 // the type written: `extends p.Q<T>` is Q.
 func (p *genericParser) superclassName(class *ts.Node, src []byte) string {
 	var typ *ts.Node
-	for i := 0; i < class.ChildCount(); i++ {
-		c := class.Child(i)
+	for _, c := range class.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -217,8 +216,8 @@ func (p *genericParser) rubySupers(tree *ts.Tree, src []byte) (out []Reference) 
 			}
 			return
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			walk(n.Child(i), depth+1)
+		for _, kid := range n.Children() {
+			walk(kid, depth+1)
 		}
 	}
 	walk(root, 0)

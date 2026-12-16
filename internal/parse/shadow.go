@@ -26,15 +26,15 @@ import (
 // bound anywhere in an enclosing pattern counts, whatever order it was bound in.
 var shadowLanguages = map[string]bool{"rescript": true, "haskell": true, "ocaml": true, "fsharp": true, "matlab": true, "clojure": true}
 
-func shadowedByLocal(language string, root *ts.Node, lang *ts.Language, src []byte, at, end uint32, name string) bool {
+func shadowedByLocal(language string, byRange *descIndex, lang *ts.Language, src []byte, at, end uint32, name string) bool {
 	if language == "matlab" {
 		// `y(i)` indexes a variable the function binds (lang_matlab.go).
-		return matlabBinds(root, lang, src, at, end, name)
+		return matlabBinds(byRange, lang, src, at, end, name)
 	}
 	if language == "clojure" {
-		return clojureBinds(root, lang, src, at, end, name)
+		return clojureBinds(byRange, lang, src, at, end, name)
 	}
-	n := root.NamedDescendantForByteRange(at, end)
+	n := byRange.named(at, end)
 	if n == nil {
 		return false
 	}
@@ -54,16 +54,14 @@ func shadowedByLocal(language string, root *ts.Node, lang *ts.Language, src []by
 					return true
 				}
 			case "do":
-				for i := 0; i < p.ChildCount(); i++ {
-					st := p.Child(i)
+				for _, st := range p.Children() {
 					if st != nil && st.Type(lang) == "bind" && st != child && binds(st.ChildByFieldName("pattern", lang), "variable") {
 						return true
 					}
 				}
 			}
 			if decls := p.ChildByFieldName("binds", lang); decls != nil && decls != child {
-				for i := 0; i < decls.ChildCount(); i++ {
-					d := decls.Child(i)
+				for _, d := range decls.Children() {
 					if d == nil || (d.Type(lang) != "bind" && d.Type(lang) != "function") {
 						continue
 					}
@@ -75,8 +73,8 @@ func shadowedByLocal(language string, root *ts.Node, lang *ts.Language, src []by
 		case "ocaml":
 			switch p.Type(lang) {
 			case "let_binding", "fun_expression", "function_expression":
-				for i := 0; i < p.ChildCount(); i++ {
-					if c := p.Child(i); c != nil && c.Type(lang) == "parameter" && binds(c, "value_pattern") {
+				for _, kid := range p.Children() {
+					if c := kid; c != nil && c.Type(lang) == "parameter" && binds(c, "value_pattern") {
 						return true
 					}
 				}
@@ -85,13 +83,13 @@ func shadowedByLocal(language string, root *ts.Node, lang *ts.Language, src []by
 					return true
 				}
 			case "let_expression":
-				for i := 0; i < p.ChildCount(); i++ {
-					def := p.Child(i)
+				for _, kid := range p.Children() {
+					def := kid
 					if def == nil || def.Type(lang) != "value_definition" || def == child {
 						continue
 					}
-					for j := 0; j < def.ChildCount(); j++ {
-						if lb := def.Child(j); lb != nil && lb.Type(lang) == "let_binding" {
+					for _, kid := range def.Children() {
+						if lb := kid; lb != nil && lb.Type(lang) == "let_binding" {
 							if v := lb.ChildByFieldName("pattern", lang); v != nil && v.Text(src) == name {
 								return true
 							}
@@ -104,8 +102,8 @@ func shadowedByLocal(language string, root *ts.Node, lang *ts.Language, src []by
 			case "function":
 				// The parameters of the function the call is written in: `(f) => f(1)`,
 				// and the single-parameter form `x => x(1)`.
-				for i := 0; i < p.ChildCount(); i++ {
-					if c := p.Child(i); c != nil && c != child && (c.Type(lang) == "formal_parameters" || c.Type(lang) == "parameter") && binds(c, "value_identifier") {
+				for _, kid := range p.Children() {
+					if c := kid; c != nil && c != child && (c.Type(lang) == "formal_parameters" || c.Type(lang) == "parameter") && binds(c, "value_identifier") {
 						return true
 					}
 				}
@@ -118,16 +116,16 @@ func shadowedByLocal(language string, root *ts.Node, lang *ts.Language, src []by
 				if parent := p.Parent(); parent != nil && parent.Type(lang) == "module_binding" {
 					break
 				}
-				for i := 0; i < p.ChildCount(); i++ {
-					d := p.Child(i)
+				for _, kid := range p.Children() {
+					d := kid
 					if d == nil || d == child {
 						break
 					}
 					if d.Type(lang) != "let_declaration" {
 						continue
 					}
-					for j := 0; j < d.ChildCount(); j++ {
-						if lb := d.Child(j); lb != nil && lb.Type(lang) == "let_binding" {
+					for _, kid := range d.Children() {
+						if lb := kid; lb != nil && lb.Type(lang) == "let_binding" {
 							if v := lb.Child(0); v != nil && v.Type(lang) == "value_identifier" && v.Text(src) == name {
 								return true
 							}
@@ -163,12 +161,17 @@ func shadowedByLocal(language string, root *ts.Node, lang *ts.Language, src []by
 				// `let helper y = ... in` : the definition beside the body names a
 				// local, when this declaration is itself inside a function.
 				if hasAncestorOfType(p.Parent(), lang, "function_or_value_defn") {
-					for i := 0; i < p.ChildCount(); i++ {
-						d := p.Child(i)
+					for _, d := range p.Children() {
 						if d == nil || d.Type(lang) != "function_or_value_defn" || d == child {
 							continue
 						}
-						if left := firstChildOfType(d, lang, "value_declaration_left"); left != nil && binds(left, "identifier") {
+						left := firstChildOfType(d, lang, "value_declaration_left")
+						if left == nil {
+							// gotreesitter v0.59 reads `let slug y = y` as a
+							// function_declaration_left
+							left = firstChildOfType(d, lang, "function_declaration_left")
+						}
+						if left != nil && binds(left, "identifier") {
 							return true
 						}
 					}
@@ -191,8 +194,8 @@ func namesBoundIn(node *ts.Node, lang *ts.Language, src []byte, name string, typ
 			return true
 		}
 	}
-	for i := 0; i < node.ChildCount(); i++ {
-		if namesBoundIn(node.Child(i), lang, src, name, types...) {
+	for _, kid := range node.Children() {
+		if namesBoundIn(kid, lang, src, name, types...) {
 			return true
 		}
 	}
@@ -215,8 +218,8 @@ func boundBeyondFirst(left *ts.Node, lang *ts.Language, src []byte, name string)
 			}
 			return strings.TrimSpace(n.Text(src)) == name
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			if walk(n.Child(i)) {
+		for _, kid := range n.Children() {
+			if walk(kid) {
 				return true
 			}
 		}
@@ -247,8 +250,8 @@ var clojureFunctions = map[string]bool{
 // name is no shadow: a function calls itself. A name bound anywhere in the
 // enclosing vector counts, whatever order it was bound in, which errs toward
 // binding nothing, as the other languages here do.
-func clojureBinds(root *ts.Node, lang *ts.Language, src []byte, at, end uint32, name string) bool {
-	n := root.NamedDescendantForByteRange(at, end)
+func clojureBinds(byRange *descIndex, lang *ts.Language, src []byte, at, end uint32, name string) bool {
+	n := byRange.named(at, end)
 	if n == nil {
 		return false
 	}

@@ -73,6 +73,7 @@ fortran	preproc_function_def	not recorded: C records a function-like macro as a 
 fsharp	class_inherits_decl	an inherit clause: read as a supertype, not a definition
 fsharp	compiler_directive_decl	a compiler directive (#nowarn ...), declares nothing
 fsharp	fsi_directive_decl	an F# Interactive directive (#r, #load), declares nothing
+fsharp	type_declaration	a type with no body (`[<Measure>] type m`): the name the v0.59 grammar reads for it runs on over the line break after it, so its span depends on the line endings
 glsl	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
 glsl	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
 glsl	parameter_declaration	a parameter: local to its function, not a definition

@@ -410,7 +410,7 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 
 	// Fail fast if the combined query is invalid, so a bad supplement surfaces
 	// at construction rather than silently yielding zero symbols per file.
-	tagsQ, err := ts.NewQuery(query, lang)
+	tagsQ, err := newQuery(query, lang)
 	if err != nil {
 		if query == withoutInheritance {
 			p.initReason = model.ParseReasonGrammarUnavailable
@@ -421,7 +421,7 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 		// edges for this language is a recall cost; losing its symbols is a
 		// correctness cliff.
 		var err2 error
-		if tagsQ, err2 = ts.NewQuery(withoutInheritance, lang); err2 != nil {
+		if tagsQ, err2 = newQuery(withoutInheritance, lang); err2 != nil {
 			p.initReason = model.ParseReasonGrammarUnavailable
 			p.initErr = fmt.Errorf("tags query for %q rejected: %w", entry.Name, err2)
 			return p
@@ -435,7 +435,7 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 	// cost us symbols, so the error is swallowed deliberately and the parser
 	// continues without import extraction.
 	if iq := ImportQuery(entry.Name); iq != "" {
-		if q, err := ts.NewQuery(iq, lang); err == nil {
+		if q, err := newQuery(iq, lang); err == nil {
 			p.importQuery = q
 		}
 	}
@@ -449,12 +449,12 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 	if d, ok := arityDialectFor(entry.Name); ok {
 		p.arity, p.hasArity = d, true
 		if pq := ParamCountQuery(entry.Name); pq != "" {
-			if q, err := ts.NewQuery(pq, lang); err == nil {
+			if q, err := newQuery(pq, lang); err == nil {
 				p.paramCountQuery = q
 			}
 		}
 		if aq := ArgCountQuery(entry.Name); aq != "" {
-			if q, err := ts.NewQuery(aq, lang); err == nil {
+			if q, err := newQuery(aq, lang); err == nil {
 				p.argCountQuery = q
 			}
 		}
@@ -464,6 +464,19 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 	// only park grown arenas.
 	p.pool = make(chan *ts.Parser, runtime.NumCPU())
 	return p
+}
+
+// hasChildren reports whether a tree's root has something for a query to
+// match. gotreesitter v0.59 answers some unreadable files with a root ERROR
+// whose children are all anonymous tokens (50,000 `{` in a Go file), and its
+// query cursor then spends tens of seconds walking them to find nothing: no
+// pattern names a definition, an import or a call by punctuation alone.
+func hasChildren(tree *ts.Tree) bool {
+	root := tree.RootNode()
+	if root == nil || root.ChildCount() == 0 {
+		return false
+	}
+	return !root.IsError() || root.NamedChildCount() > 0
 }
 
 // maxQueryDepth is the nesting depth of a syntax tree beyond which its
@@ -496,8 +509,7 @@ func deeper(root *ts.Node, limit int) bool {
 		if top.depth > limit {
 			return true
 		}
-		for i, n := 0, top.n.ChildCount(); i < n; i++ {
-			c := top.n.Child(i)
+		for _, c := range top.n.Children() {
 			if c == nil {
 				continue
 			}
@@ -565,6 +577,17 @@ func (p *genericParser) getParser() *ts.Parser {
 	}
 }
 
+// ranOutOfBudget reports whether a stopped parse used up a limit, as opposed
+// to the runtime ending a parse that made no progress, which it also reports
+// as an iteration-limit stop but long before the limit (see
+// TestFSharpMemberConstraintCallStallsTheParser). Only the first is read again.
+func ranOutOfBudget(rt ts.ParseRuntime) bool {
+	if rt.StopReason == ts.ParseStopIterationLimit {
+		return rt.IterationLimit > 0 && rt.Iterations >= rt.IterationLimit
+	}
+	return true
+}
+
 // keepsPreCoreEngine names the grammars that stay on gotreesitter's pre-v0.58
 // engine. From v0.58.0, 34 grammars parse through ccore, which matches the C
 // runtime tree for tree, including the ERROR nodes C leaves where the grammar
@@ -574,7 +597,25 @@ func (p *genericParser) getParser() *ts.Parser {
 // trait declarations, abstract and interface methods, and functions in
 // build.gradle; see TestLanguageConformance/groovy). Re-measure the Groovy
 // conformance fixtures and remove an entry once the core keeps up.
-var keepsPreCoreEngine = map[string]bool{"groovy": true}
+//
+// gotreesitter v0.59 puts further grammars on that route. For most of them the
+// tree is as good or better (Agda, Authzed, F#, Julia, Pascal, Perl and Swift
+// files that failed now read cleanly). For these six their conformance
+// fixtures read worse or differently, so they stay where v0.58 had them:
+//
+//   - bash: the lines `A=1 B=2`, `PATH=x`, a blank one and `alias la=ls` are
+//     read as one command, losing the variables and making the alias a
+//     function; bitbake's shell tasks the same;
+//   - haxe: an enum, a typedef that extends a type and an abstract's methods
+//     are lost;
+//   - make: a file the old route read cleanly gets syntax errors (spaces.mk);
+//   - powershell: a class with an attribute starts on its own line rather
+//     than the attribute's, as every other range of the language does;
+//   - scss: the mixins, functions and rules after a keyword argument
+//     (`$space: rgb`) are lost.
+var keepsPreCoreEngine = map[string]bool{
+	"groovy": true, "bash": true, "bitbake": true, "haxe": true, "make": true, "powershell": true, "scss": true,
+}
 
 // putParser returns a Parser, unless it has grown too large to be worth keeping.
 func (p *genericParser) putParser(ps *ts.Parser, parsedBytes int) {
@@ -1622,6 +1663,20 @@ func (p *genericParser) parseOnceFrom(ctx context.Context, src []byte, micros ui
 		tree, err = ps.ParseIncremental(src, old)
 	} else {
 		tree, err = ps.Parse(src)
+		// The runtime's default (certified) route answers a parse it stopped
+		// on a limit with an empty ERROR tree, where its legacy engine keeps
+		// the part it read. The contract here is the second: definitions
+		// before the stop are kept. So a stopped parse that kept nothing is
+		// read once more on the legacy route, under the same limits, unless
+		// the caller cancelled it.
+		if err == nil && tree != nil && tree.ParseStoppedEarly() && ctx.Err() == nil &&
+			!keepsPreCoreEngine[p.entry.Name] && ranOutOfBudget(tree.ParseRuntime()) &&
+			(tree.RootNode() == nil || tree.RootNode().ChildCount() == 0) {
+			tree.Release()
+			ps.SetAdmissionCandidateRoute(false)
+			tree, err = ps.Parse(src)
+			ps.ClearAdmissionCandidateRoute()
+		}
 	}
 	if err != nil {
 		tree.Release() // nil-safe; a tree that came with an error is never read
@@ -1678,7 +1733,10 @@ func (p *genericParser) tagTree(tree *ts.Tree, src []byte) (tags []ts.Tag, imple
 		}
 	}()
 
-	matches := p.tagsQ.Execute(tree)
+	var matches []ts.QueryMatch
+	if hasChildren(tree) {
+		matches = p.tagsQ.Execute(tree)
+	}
 	tags = make([]ts.Tag, 0, len(matches))
 	for _, m := range matches {
 		var tag ts.Tag
@@ -1842,8 +1900,9 @@ func countSyntaxErrors(root *ts.Node) (errNodes, missing, firstLine int) {
 		if n.IsMissing() || !n.HasError() {
 			continue
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
 				stack = append(stack, c)
 			}
 		}
@@ -1908,6 +1967,9 @@ func (p *genericParser) extractCounts(
 		}
 	}()
 
+	if !hasChildren(tree) {
+		return out
+	}
 	for _, m := range q.Execute(tree) {
 		var name string
 		var line int
@@ -1972,8 +2034,7 @@ func (d arityDialect) countItems(list *ts.Node, lang *ts.Language, src []byte, d
 	if d.voidList != nil && d.voidList(list, lang, src) {
 		return 0, true
 	}
-	for i := 0; i < list.ChildCount(); i++ {
-		c := list.Child(i)
+	for _, c := range list.Children() {
 		if c == nil || c.IsExtra() {
 			continue
 		}
@@ -2026,8 +2087,7 @@ func (d arityDialect) isVariadic(n *ts.Node, lang *ts.Language) bool {
 	if d.variadic[n.Type(lang)] {
 		return true
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c != nil && c.IsNamed() && d.variadic[c.Type(lang)] {
 			return true
 		}
@@ -2073,6 +2133,10 @@ func (p *genericParser) extractImports(tree *ts.Tree, src []byte) []Import {
 		}
 	}()
 
+	if !hasChildren(tree) {
+		return nil
+	}
+	var pattern []int // the pattern of each row of out, for the sort below
 	for _, m := range p.importQuery.Execute(tree) {
 		var imp Import
 		for _, c := range m.Captures {
@@ -2096,10 +2160,30 @@ func (p *genericParser) extractImports(tree *ts.Tree, src []byte) []Import {
 		}
 		if imp.Path != "" {
 			out = append(out, imp)
+			pattern = append(pattern, m.PatternIndex)
 		}
 	}
 
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	// By path, and the rows of one path in the order of the patterns that
+	// made them: gotreesitter v0.59 returns the matches of one node in another
+	// order than v0.58 did, and which row of a path comes first decides what
+	// the deduplication below keeps (Dart's `import 'c.dart' as c show k`).
+	idx := make([]int, len(out))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool {
+		i, j := idx[a], idx[b]
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return pattern[i] < pattern[j]
+	})
+	sorted := make([]Import, len(out))
+	for k, i := range idx {
+		sorted[k] = out[i]
+	}
+	out = sorted
 	if keepsEveryDirective[p.entry.Name] {
 		return dedupeDirectives(out)
 	}

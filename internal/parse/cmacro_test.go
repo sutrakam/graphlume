@@ -450,3 +450,51 @@ func TestCTokensBOMAndCRLFContinuation(t *testing.T) {
 		}
 	}
 }
+
+// A macro alone on its line that opens a namespace (`LIB_NAMESPACE_BEGIN`,
+// defined elsewhere as `namespace lib {`) can be read, with no error on the
+// macro itself, as the return type of a function whose name is the next
+// declaration's first word; the error is in the declaration after it. That
+// is trouble at the macro too, so the masked parse is tried, and kept: it
+// finds the namespace, the class and the constructor the plain parse lost.
+func TestParseReadsThroughANamespaceOpeningMacro(t *testing.T) {
+	for name, c := range map[string]struct {
+		src  string
+		want []string
+	}{
+		"namespace": {"#include <atomic>\n\nLIB_NAMESPACE_BEGIN\nnamespace details {\nstruct null_mutex {\n    void lock() const {}\n};\n}\nLIB_NAMESPACE_END\n",
+			[]string{"details", "null_mutex", "lock"}},
+		"class": {"LIB_NAMESPACE_BEGIN\nclass stopwatch {\n    using clock = std::chrono::steady_clock;\npublic:\n    stopwatch()\n        : start_tp_{clock::now()} {}\n    void reset() { start_tp_ = clock::now(); }\n};\nLIB_NAMESPACE_END\n",
+			[]string{"stopwatch", "clock", "reset"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := cppParser(t, "cpp").Parse(context.Background(), "include/x.h", []byte(c.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.MacrosMasked == 0 {
+				t.Errorf("no macro masked: %v", res.Err)
+			}
+			names := kindsByName(res)
+			for _, want := range c.want {
+				if _, ok := names[want]; !ok {
+					t.Errorf("missing %s; got %v", want, names)
+				}
+			}
+			if name == "class" {
+				class := false
+				for _, s := range res.Symbols {
+					class = class || s.Name == "stopwatch" && s.Kind == "class"
+				}
+				if !class {
+					t.Errorf("stopwatch is not a class: %v", res.Symbols)
+				}
+			}
+			for _, bad := range []string{"LIB_NAMESPACE_BEGIN", "LIB_NAMESPACE_END"} {
+				if _, ok := names[bad]; ok {
+					t.Errorf("%s is a symbol", bad)
+				}
+			}
+		})
+	}
+}

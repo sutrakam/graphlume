@@ -17,9 +17,11 @@ func csCalls(res *Result) []string {
 }
 
 // A generic method call written as a variable's initializer with one plain
-// type argument is read by the grammar as `(Build < Options) > (args)`. Each
-// one is a call (commandline: 42 calls of a test helper in one file, and every
-// `var r = sut.ParseArguments<Options>(args)`).
+// type argument was read by the grammar as `(Build < Options) > (args)`, and
+// its arguments could not be counted. Each one is a call (commandline: 42
+// calls of a test helper in one file, and every `var r =
+// sut.ParseArguments<Options>(args)`). From gotreesitter v0.59 the runtime
+// reads it as the generic invocation it is, so its arguments are counted too.
 func TestCSharpGenericCallReadAsComparisonsIsACall(t *testing.T) {
 	res := parse(t, "a.cs", `class A
 {
@@ -35,10 +37,10 @@ func TestCSharpGenericCallReadAsComparisonsIsACall(t *testing.T) {
 }
 `)
 	wantList(t, "calls", csCalls(res), []string{
+		"reference.call InvokeBuild recv=/bare args=1",
 		"reference.call InvokeBuild recv=/bare args=2",
-		"reference.call InvokeBuild recv=/bare args=?",
 		"reference.call Make recv=/bare args=1",
-		"reference.call ParseArguments recv=sut/name args=?",
+		"reference.call ParseArguments recv=sut/name args=1",
 	})
 }
 

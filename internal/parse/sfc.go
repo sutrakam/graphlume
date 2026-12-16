@@ -228,8 +228,8 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 			return
 		}
 		own[span{n.StartByte(), n.EndByte()}] = true
-		for i := 0; i < n.ChildCount(); i++ {
-			if pair := n.Child(i); pair.Type(lang) == "pair" {
+		for _, kid := range n.Children() {
+			if pair := kid; pair.Type(lang) == "pair" {
 				if v := pair.ChildByFieldName("value", lang); v != nil && v.Type(lang) == "object" {
 					own[span{v.StartByte(), v.EndByte()}] = true
 				}
@@ -237,11 +237,10 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 		}
 	}
 	topVars := map[string]*ts.Node{}
-	for i := 0; i < root.ChildCount(); i++ {
-		top := root.Child(i)
+	for _, kid := range root.Children() {
+		top := kid
 		if tp := top.Type(lang); tp == "lexical_declaration" || tp == "variable_declaration" {
-			for j := 0; j < top.ChildCount(); j++ {
-				decl := top.Child(j)
+			for _, decl := range top.Children() {
 				if decl.Type(lang) != "variable_declarator" {
 					continue
 				}
@@ -262,8 +261,8 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 			ownObject(v)
 		case "call_expression":
 			if args := v.ChildByFieldName("arguments", lang); args != nil {
-				for i := 0; i < args.ChildCount(); i++ {
-					ownObject(args.Child(i))
+				for _, kid := range args.Children() {
+					ownObject(kid)
 				}
 			}
 		case "identifier":
@@ -273,14 +272,13 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 			}
 		}
 	}
-	for i := 0; i < root.ChildCount(); i++ {
-		top := root.Child(i)
+	for _, kid := range root.Children() {
+		top := kid
 		switch top.Type(lang) {
 		case "export_statement":
 			optionsOf(top.ChildByFieldName("value", lang))
 		case "expression_statement":
-			for j := 0; j < top.ChildCount(); j++ {
-				assign := top.Child(j)
+			for _, assign := range top.Children() {
 				if assign.Type(lang) != "assignment_expression" {
 					continue
 				}
@@ -305,8 +303,8 @@ func dropForeignMethods(ctx context.Context, inner *genericParser, body []byte, 
 				}
 			}
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil {
 				stack = append(stack, c)
 			}
 		}
@@ -750,7 +748,7 @@ func (r *registry) sfcDelegate(ext string) *genericParser {
 	if plain.initErr == nil && plain.tagsQ != nil {
 		if built := newGenericParser(plain.entry, plain.cfg); built.initErr == nil {
 			query := built.tagsQuery + "\n" + hostedDefinitions(sfcDefinitions)
-			if q, err := ts.NewQuery(query, built.lang); err == nil {
+			if q, err := newQuery(query, built.lang); err == nil {
 				built.tagsQuery, built.tagsQ = query, q
 				d = built
 			}

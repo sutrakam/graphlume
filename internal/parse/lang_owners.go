@@ -21,6 +21,7 @@ import (
 func ownersBy(containers map[string]string, skip ...model.EntityKind) definitionRefiner {
 	return func(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 		var fixes map[uint32]definitionFix
+		byRange := newDescIndex(root)
 	tags:
 		for _, tag := range tags {
 			if !strings.HasPrefix(tag.Kind, "definition.") {
@@ -31,7 +32,7 @@ func ownersBy(containers map[string]string, skip ...model.EntityKind) definition
 					continue tags
 				}
 			}
-			n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+			n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 			var chain []string
 			for p := n; p != nil; p = p.Parent() {
 				nameType, ok := containers[p.Type(lang)]

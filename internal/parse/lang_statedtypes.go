@@ -309,8 +309,9 @@ func (p *genericParser) statedScopes(ctx context.Context, root *ts.Node, scopes 
 			parent = len(out) - 1
 		}
 		// Children go on in reverse so they come off in source order.
-		for i := it.n.ChildCount() - 1; i >= 0; i-- {
-			if c := it.n.Child(i); c != nil {
+		kids := it.n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil {
 				stack = append(stack, item{c, parent})
 			}
 		}

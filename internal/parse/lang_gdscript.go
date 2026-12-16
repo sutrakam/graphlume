@@ -80,13 +80,13 @@ func init() {
 // classes around it, outermost first.
 func gdscriptOwners(root *ts.Node, lang *ts.Language, filePath string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	script := strings.TrimSuffix(path.Base(filePath), path.Ext(filePath))
-	for i := 0; i < root.ChildCount(); i++ {
-		c := root.Child(i)
+	for _, kid := range root.Children() {
+		c := kid
 		if c == nil || c.Type(lang) != "class_name_statement" {
 			continue
 		}
-		for j := 0; j < c.ChildCount(); j++ {
-			if n := c.Child(j); n != nil && n.Type(lang) == "name" {
+		for _, kid := range c.Children() {
+			if n := kid; n != nil && n.Type(lang) == "name" {
 				script = strings.TrimSpace(n.Text(src))
 			}
 		}
@@ -94,13 +94,14 @@ func gdscriptOwners(root *ts.Node, lang *ts.Language, filePath string, src []byt
 	}
 	inner := ownersBy(map[string]string{"class_definition": "name"})(root, lang, filePath, src, tags)
 	fixes := make(map[uint32]definitionFix, len(tags))
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
 		at := tag.NameRange.StartByte
 		if kindFromTag(tag.Kind) == model.KindClass && strings.TrimSpace(string(src[at:tag.NameRange.EndByte])) == script &&
-			isClassNameName(root, lang, at) {
+			isClassNameName(byRange, lang, at) {
 			// The script's own name is the one definition of it.
 			continue
 		}
@@ -115,8 +116,8 @@ func gdscriptOwners(root *ts.Node, lang *ts.Language, filePath string, src []byt
 
 // isClassNameName reports whether the name at a position is the one a `class_name`
 // statement declares.
-func isClassNameName(root *ts.Node, lang *ts.Language, at uint32) bool {
-	n := root.NamedDescendantForByteRange(at, at+1)
+func isClassNameName(byRange *descIndex, lang *ts.Language, at uint32) bool {
+	n := byRange.named(at, at+1)
 	for ; n != nil; n = n.Parent() {
 		if n.Type(lang) == "class_name_statement" {
 			return true

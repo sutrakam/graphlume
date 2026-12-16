@@ -90,11 +90,12 @@ func init() {
 // block keeps its own members.
 func dropLocalDefinitions(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition") {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil {
 			continue
 		}
@@ -170,8 +171,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 		if n == nil || depth > 8 {
 			return
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			ch := n.Child(i)
+		for _, kid := range n.Children() {
+			ch := kid
 			if ch == nil {
 				continue
 			}
@@ -187,8 +188,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 				}
 				wild := false
 				done := false
-				for j := 0; j < ch.ChildCount(); j++ {
-					k := ch.Child(j)
+				for _, kid := range ch.Children() {
+					k := kid
 					if k == nil {
 						continue
 					}
@@ -205,8 +206,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 						wild, done = true, true
 					case "as_renamed_identifier":
 						var parts []string
-						for m := 0; m < k.ChildCount(); m++ {
-							if id := k.Child(m); id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
+						for _, kid := range k.Children() {
+							if id := kid; id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
 								parts = append(parts, id.Text(src))
 							}
 						}
@@ -215,8 +216,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 						}
 						done = true
 					case "namespace_selectors":
-						for m := 0; m < k.ChildCount(); m++ {
-							s := k.Child(m)
+						for _, kid := range k.Children() {
+							s := kid
 							if s == nil || !s.IsNamed() {
 								continue
 							}
@@ -225,8 +226,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 								add(append(append([]string{}, segs...), s.Text(src)), "", ch)
 							case "arrow_renamed_identifier":
 								var parts []string
-								for q := 0; q < s.ChildCount(); q++ {
-									if id := s.Child(q); id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
+								for _, kid := range s.Children() {
+									if id := kid; id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
 										parts = append(parts, id.Text(src))
 									}
 								}

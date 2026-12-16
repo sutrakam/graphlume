@@ -63,15 +63,29 @@ var supplements = map[string]string{
 	// local, and cobra had 13 of them indexed as variables in two files. The
 	// grouped form `var ( ... )` wraps its specs in a var_spec_list; a grouped
 	// const does not.
+	//
+	// `f[T](a, b)`, a call of a function instantiated with a stated type
+	// argument, is read from gotreesitter v0.59 as a call of an index
+	// expression; the grammar cannot tell it from `fs[i](x)`. The operand is
+	// recorded as the call when the index is a name: a function can only be
+	// indexed by type arguments, so the name binds only where it names a
+	// function, and a container indexed by a literal is not matched. A
+	// const_spec's names are matched by position, not by
+	// the name field: the grammar gives its commas that field too, and from
+	// gotreesitter v0.59 a `name:` pattern then matches the first name only
+	// (`const a, b = 1, 2`). Its other children (a type, the values) are never
+	// a bare identifier.
 	"go": `
 (type_spec name: (type_identifier) @name type: (struct_type)) @definition.class
 (type_spec name: (type_identifier) @name type: (interface_type)) @definition.interface
 (type_spec name: (type_identifier) @name) @definition.type
 (type_alias name: (type_identifier) @name) @definition.type_alias
 (struct_type (field_declaration_list (field_declaration name: (field_identifier) @name) @definition.field))
-(source_file (const_declaration (const_spec name: (identifier) @name) @definition.constant))
+(source_file (const_declaration (const_spec (identifier) @name) @definition.constant))
 (source_file (var_declaration (var_spec name: (identifier) @name) @definition.variable))
 (source_file (var_declaration (var_spec_list (var_spec name: (identifier) @name) @definition.variable)))
+(call_expression function: (index_expression operand: (identifier) @name index: [(identifier) (selector_expression)])) @reference.call
+(call_expression function: (index_expression operand: (selector_expression field: (field_identifier) @name) index: [(identifier) (selector_expression)])) @reference.call
 `,
 
 	// Interfaces, enums, records and fields are how Java expresses most
@@ -1106,12 +1120,14 @@ var importQueries = map[string]string{
   (#match? @path "^_\\s*=\\s*@import"))
 `,
 
-	// F#: `open A.B` and `module X = A.B`, each captured whole because what it says
+	// F#: `open A.B` and `module X = A.B` (a module_abbrev; a runtime that misread
+	// the line before it saw a module_defn), each captured whole because what it says
 	// is text that fsharpImport (lang_fsharp.go) reads, and each row names a module.
 	// A module is declared and not a file, so no statement is needed for `A.f` to be
 	// written: these are for what brings a module's names in bare, or renames it.
 	"fsharp": `
 (import_decl) @path
+(module_abbrev) @path
 (module_defn (identifier) block: (long_identifier_or_op)) @path
 `,
 
@@ -1332,6 +1348,8 @@ var argCountQueries = map[string]string{
 	"go": `
 (call_expression function: (identifier) @name arguments: (argument_list) @args)
 (call_expression function: (selector_expression field: (field_identifier) @name) arguments: (argument_list) @args)
+(call_expression function: (index_expression operand: (identifier) @name) arguments: (argument_list) @args)
+(call_expression function: (index_expression operand: (selector_expression field: (field_identifier) @name)) arguments: (argument_list) @args)
 `,
 	"java": `
 (method_invocation name: (identifier) @name arguments: (argument_list) @args)

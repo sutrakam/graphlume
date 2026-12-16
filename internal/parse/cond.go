@@ -605,6 +605,14 @@ type condPlan struct {
 
 func (p *condPlan) empty() bool { return p == nil || !p.anySelected() }
 
+// selectAll masks every group.
+func (p *condPlan) selectAll(src []byte) {
+	for i := range p.selected {
+		p.selected[i] = true
+	}
+	p.computeBlanked(src)
+}
+
 func (p *condPlan) anySelected() bool {
 	for _, s := range p.selected {
 		if s {
@@ -806,6 +814,32 @@ func (p *condPlan) apply(src []byte) []byte {
 }
 
 // inBlanked reports whether byte offset pos lies in a blanked branch.
+// followingErrors lists, for every masked group that an error span touches,
+// the line after the group's `#endif`. A declaration the group cut apart
+// ends there: `: a(x),` `#ifdef` `b(0),` `#endif` `c(y) {}` leaves `c(y)
+// {}` read as a function of its own, outside any error node, where
+// gotreesitter v0.59's recovery puts the error inside the group instead of
+// around the whole constructor. The guard treats a definition the plain
+// parse read on that line as one read next to an error.
+func (p *condPlan) followingErrors(src []byte, errs []condSpan) []condSpan {
+	if p == nil {
+		return nil
+	}
+	var out []condSpan
+	for i, g := range p.groups {
+		if !p.selected[i] || g.end <= 0 {
+			continue
+		}
+		for _, e := range errs {
+			if e.start < g.end && e.end > g.start {
+				out = append(out, condSpan{g.end, endOfNextLine(src, g.end-1)})
+				break
+			}
+		}
+	}
+	return out
+}
+
 func (p *condPlan) inBlanked(pos int) bool {
 	if p == nil {
 		return false

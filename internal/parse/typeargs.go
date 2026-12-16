@@ -143,8 +143,9 @@ func typeParameterNames(root *ts.Node, lang *ts.Language, src []byte, language s
 			}
 			continue
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && c.IsNamed() {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && c.IsNamed() {
 				stack = append(stack, c)
 			}
 		}

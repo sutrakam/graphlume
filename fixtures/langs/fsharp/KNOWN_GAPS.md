@@ -43,7 +43,9 @@ and a `let` in it can come out as a bare `value_declaration_left` with no
 must accept, the constructs the grammar cannot read, and one before the first
 parse; `Interop.fsx`, `Modifiers.fsx` and `ConstraintCalls.fsx` hold each form.
 
-- a statically resolved member call, `(^T: (member M: sig) args)`;
+- a statically resolved member call, `(^T: (member M: sig) args)` (the
+  parser reads it since gotreesitter v0.59; the mask is kept for a file
+  whose plain parse failed for another reason);
 - a `when ^T: (member ...)` or `when 'a: struct` clause after a return type,
   up to the `=`;
 - an `extern` P/Invoke declaration, rewritten as a function of the same name;

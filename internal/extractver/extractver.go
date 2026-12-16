@@ -68,7 +68,13 @@ import (
 // TypeScript, PHP, Kotlin, Rust, Scala, Swift and Dart; Go functions declare
 // return types; C# calls on expressions and generic calls are tagged. Stored
 // rows change in many languages, so every file is re-read once.
-const Shared = "12"
+//
+// 13: gotreesitter v0.59.0 parses every grammar through its C-matching
+// runtime and ships new inferred tag queries, so trees, recovery and the
+// tagged calls change in many languages at once (C++ reads qualified template
+// arguments, F# reads member constraint calls, Go explicit instantiations and
+// D qualified calls take new shapes). Every file is re-read once.
+const Shared = "13"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).

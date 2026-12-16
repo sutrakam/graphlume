@@ -73,12 +73,17 @@ const dDefinitions = `
 (template_declaration (variable_declaration (declarator (identifier) @name)) @definition.variable)
 `
 
+// dCalls: from gotreesitter v0.59 a qualified call, `m.scale(2)`, `Cart.make()`
+// or `a.b.f(x)`, is read as a call of a type whose dotted name is the callee
+// (`(call_expression (type (identifier) (identifier)))`); the last name is
+// the call, and the text before it the receiver.
 const dCalls = `
 (call_expression (identifier) @name) @reference.call
 (call_expression (property_expression (identifier) @name .)) @reference.call
 (call_expression (property_expression (template_instance . (identifier) @name))) @reference.call
 (call_expression (template_instance . (identifier) @name)) @reference.call
 (call_expression (type (template_instance . (identifier) @name))) @reference.call
+(call_expression (type (identifier) @name .)) @reference.call
 (call_expression (new_expression (type (identifier) @name))) @reference.call.new
 `
 
@@ -166,11 +171,11 @@ var (
 // `private` attribute itself, or follows a `private:` section marker in the
 // same body and no later `public:` (or other) one.
 func dPrivate(def *ts.Node, lang *ts.Language, src []byte) bool {
-	for i := 0; i < def.ChildCount(); i++ {
-		if c := def.Child(i); c != nil && c.Type(lang) == "private" {
+	for _, kid := range def.Children() {
+		if c := kid; c != nil && c.Type(lang) == "private" {
 			return true
 		}
-		if c := def.Child(i); c != nil && c.Type(lang) == "public" {
+		if c := kid; c != nil && c.Type(lang) == "public" {
 			return false
 		}
 	}
@@ -179,8 +184,7 @@ func dPrivate(def *ts.Node, lang *ts.Language, src []byte) bool {
 		return false
 	}
 	private := false
-	for i := 0; i < parent.ChildCount(); i++ {
-		c := parent.Child(i)
+	for _, c := range parent.Children() {
 		if c == nil || c == def {
 			break
 		}

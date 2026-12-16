@@ -83,8 +83,7 @@ func (p *genericParser) phpUses(tree *ts.Tree, src []byte) (out []Import) {
 	// clause reads one `Name\Path` or `Name\Path as Alias`.
 	clause := func(prefix string, c *ts.Node) {
 		var name, alias string
-		for i := 0; i < c.ChildCount(); i++ {
-			k := c.Child(i)
+		for _, k := range c.Children() {
 			if k == nil || !k.IsNamed() {
 				continue
 			}
@@ -113,16 +112,16 @@ func (p *genericParser) phpUses(tree *ts.Tree, src []byte) (out []Import) {
 		if n == nil || depth > 6 {
 			return
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			ch := n.Child(i)
+		for _, kid := range n.Children() {
+			ch := kid
 			if ch == nil || !ch.IsNamed() {
 				continue
 			}
 			switch ch.Type(lang) {
 			case "namespace_use_declaration":
 				prefix := ""
-				for j := 0; j < ch.ChildCount(); j++ {
-					k := ch.Child(j)
+				for _, kid := range ch.Children() {
+					k := kid
 					if k == nil || !k.IsNamed() {
 						continue
 					}
@@ -132,8 +131,8 @@ func (p *genericParser) phpUses(tree *ts.Tree, src []byte) (out []Import) {
 					case "namespace_use_clause":
 						clause("", k)
 					case "namespace_use_group":
-						for m := 0; m < k.ChildCount(); m++ {
-							if g := k.Child(m); g != nil && g.IsNamed() && g.Type(lang) == "namespace_use_clause" {
+						for _, kid := range k.Children() {
+							if g := kid; g != nil && g.IsNamed() && g.Type(lang) == "namespace_use_clause" {
 								clause(prefix, g)
 							}
 						}

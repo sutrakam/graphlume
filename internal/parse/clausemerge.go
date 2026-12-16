@@ -113,11 +113,12 @@ func (p *genericParser) clauseArities(tree *ts.Tree, src []byte, tags []ts.Tag) 
 		arity:   make(map[symbolAt]string, len(tags)),
 		stub:    make(map[symbolAt]bool),
 	}
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if len(tag.Kind) < len("definition") || tag.Kind[:len("definition")] != "definition" {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil {
 			continue
 		}

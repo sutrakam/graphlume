@@ -245,8 +245,7 @@ func (p *Pattern) build(root *ts.Node, src []byte, s, e uint32) error {
 	n := root
 	for n.StartByte() != s || n.EndByte() != e {
 		var next *ts.Node
-		for i := 0; i < n.ChildCount(); i++ {
-			c := n.Child(i)
+		for _, c := range n.Children() {
 			if c.StartByte() <= s && c.EndByte() >= e {
 				next = c
 				break
@@ -318,8 +317,7 @@ func (p *Pattern) template(n *ts.Node, src []byte) *tnode {
 // terminators are left out.
 func significant(n *ts.Node, l *ts.Language) []*ts.Node {
 	out := make([]*ts.Node, 0, n.ChildCount())
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c.IsExtra() {
 			continue
 		}

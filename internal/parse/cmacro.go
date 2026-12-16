@@ -938,7 +938,7 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 		for _, c := range cands {
 			names[c.name] = true
 		}
-		macroDue = len(cands) > 0 && (stop.early || troubleAtCandidates(root, cands, tags, names) || emptyErrorTree(root))
+		macroDue = len(cands) > 0 && (stop.early || troubleAtCandidates(root, src, cands, tags, names) || emptyErrorTree(root))
 	}
 
 	// The conditional mask: groups by text, and error nodes on or next to
@@ -954,6 +954,18 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 				errs = append(errs, condSpan{max(0, stop.parsedBytes-4096), len(src)})
 			}
 			plan = planCondMask(src, buildCondGroups(dirs), errs)
+			if lang == "c_sharp" && root.IsError() {
+				// The parse failed at the root: the whole file is one error
+				// node, and the leaf errors under it are where the parser gave
+				// up, not beside the group that made it (gotreesitter v0.59
+				// recovers that way). Nothing places the trouble, so every
+				// group is masked, and the guard judges the reading. C# only:
+				// a C or C++ file's groups hold alternative definitions (one
+				// per platform), and masking them all loses those of every
+				// branch not kept, which the guard accepts as legitimately
+				// blanked (lz4.c lost 28 definitions that way).
+				plan.selectAll(src)
+			}
 			if lang == "c_sharp" {
 				plan.selectCSModifierGroups(src)
 			}
@@ -1047,6 +1059,9 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 			plan: plan, plainErrs: nearErrorSpans(src, root), language: lang,
 			plainEarly: stop.early, maskedEarly: stop2.early,
 			plainParsed: stop.parsedBytes, maskedParsed: stop2.parsedBytes,
+		}
+		if condDue {
+			mc.plainErrs = append(mc.plainErrs, plan.followingErrors(src, mc.plainErrs)...)
 		}
 		for _, sp := range spans {
 			if sp.drop {
@@ -1196,8 +1211,8 @@ func errorSpans(root *ts.Node) []condSpan {
 func leafErrorSpans(root *ts.Node) []condSpan {
 	var out []condSpan
 	walkErrors(root, func(n *ts.Node) bool {
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil && (c.IsError() || c.IsMissing() || c.HasError()) {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && (c.IsError() || c.IsMissing() || c.HasError()) {
 				return true
 			}
 		}
@@ -1290,9 +1305,15 @@ func wordSet(s string) map[string]bool {
 }
 
 // troubleAtCandidates reports whether the plain parse shows trouble where a
-// candidate sits: an error or missing node overlapping one, or a definition
-// named after one.
-func troubleAtCandidates(root *ts.Node, cands []macroCandidate, tags []ts.Tag, names map[string]bool) bool {
+// candidate sits: an error or missing node overlapping one, or starting after
+// one and no later than the end of the next line, or a definition named after
+// one.
+//
+// The second is the parse that took the macro in: `NS_BEGIN` alone on a line
+// before `namespace details {` or `class stopwatch {` is read, from
+// gotreesitter v0.59, as the return type of a function, with no error on the
+// macro and the error in the declaration after it.
+func troubleAtCandidates(root *ts.Node, src []byte, cands []macroCandidate, tags []ts.Tag, names map[string]bool) bool {
 	for _, t := range tags {
 		if len(t.Kind) > len("definition") && t.Kind[:len("definition")] == "definition" && t.Kind != cMacroDefinitionTag && names[t.Name] {
 			return true
@@ -1312,11 +1333,15 @@ func troubleAtCandidates(root *ts.Node, cands []macroCandidate, tags []ts.Tag, n
 	if root == nil || !root.HasError() {
 		return false
 	}
+	after := make([]int, len(cands))
+	for i, c := range cands {
+		after[i] = endOfNextLine(src, c.end)
+	}
 	found := false
 	walkErrors(root, func(n *ts.Node) bool {
 		a, b := int(n.StartByte()), int(n.EndByte())
-		for _, c := range cands {
-			if c.start < b && a < c.end || a == b && a >= c.start && a <= c.end {
+		for i, c := range cands {
+			if c.start < b && a < c.end || a == b && a >= c.start && a <= c.end || a >= c.end && a < after[i] {
 				found = true
 				return false
 			}
@@ -1324,6 +1349,21 @@ func troubleAtCandidates(root *ts.Node, cands []macroCandidate, tags []ts.Tag, n
 		return true
 	})
 	return found
+}
+
+// endOfNextLine is the offset of the line feed that ends the line after the
+// one holding at, or the end of src.
+func endOfNextLine(src []byte, at int) int {
+	at = min(max(at, 0), len(src))
+	k := bytes.IndexByte(src[at:], '\n')
+	if k < 0 {
+		return len(src)
+	}
+	at += k + 1
+	if k2 := bytes.IndexByte(src[at:], '\n'); k2 >= 0 {
+		return at + k2
+	}
+	return len(src)
 }
 
 // emptyErrorTree reports a parse that gave up on the whole file: a root marked
@@ -1351,8 +1391,9 @@ func walkErrors(root *ts.Node, visit func(*ts.Node) bool) {
 		if n.IsMissing() || !n.HasError() {
 			continue
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
 				stack = append(stack, c)
 			}
 		}

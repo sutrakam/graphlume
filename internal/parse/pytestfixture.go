@@ -67,8 +67,8 @@ func (w *fixtureWalker) visit(n *ts.Node, depth int) {
 	if n.Type(w.lang) == "function_definition" {
 		w.function(n)
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		w.visit(n.Child(i), depth+1)
+	for _, kid := range n.Children() {
+		w.visit(kid, depth+1)
 	}
 }
 
@@ -80,8 +80,7 @@ func (w *fixtureWalker) function(fn *ts.Node) {
 	}
 	fixture, provided := false, map[string]bool{}
 	if deco := fn.Parent(); deco != nil && deco.Type(w.lang) == "decorated_definition" {
-		for i := 0; i < deco.ChildCount(); i++ {
-			c := deco.Child(i)
+		for _, c := range deco.Children() {
 			if c == nil || c.Type(w.lang) != "decorator" {
 				continue
 			}

@@ -156,8 +156,7 @@ func csharpOpaqueParameter(n *ts.Node, lang *ts.Language, src []byte) bool {
 		return false
 	}
 	body := 0
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c == nil || !c.IsNamed() || c.IsExtra() {
 			continue
 		}

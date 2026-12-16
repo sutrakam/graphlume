@@ -37,8 +37,7 @@ func pythonOverloadStub(name *ts.Node, lang *ts.Language, src []byte) bool {
 	if deco == nil || deco.Type(lang) != "decorated_definition" {
 		return false
 	}
-	for i := 0; i < deco.ChildCount(); i++ {
-		c := deco.Child(i)
+	for _, c := range deco.Children() {
 		if c == nil || c.Type(lang) != "decorator" {
 			continue
 		}
