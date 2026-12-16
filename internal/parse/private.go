@@ -107,11 +107,12 @@ func (p *genericParser) definitionFlags(tree *ts.Tree, src, orig []byte, tags []
 		}
 	}()
 	root := tree.RootNode()
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition") {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		def := name
 		for i := 0; def != nil && i < 6; i++ {
 			if nodes[def.Type(p.lang)] {
@@ -274,11 +275,12 @@ func (p *genericParser) rubyCallBlocks(tree *ts.Tree, tags []ts.Tag) (out map[ui
 		}
 	}()
 	root := tree.RootNode()
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !isCallTag(tag.Kind) {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil {
 			continue
 		}

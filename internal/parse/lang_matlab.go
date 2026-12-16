@@ -31,11 +31,12 @@ func init() {
 // same name in a file of its own.
 func matlabOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if kindFromTag(tag.Kind) != "function" || !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		var class *ts.Node
 		for p := n; p != nil; p = p.Parent() {
 			if p.Type(lang) == "class_definition" {
@@ -98,12 +99,12 @@ func matlabImport(_ string, imp Import) []Import {
 //
 // It errs toward binding nothing: a name bound anywhere in the function counts,
 // whatever order it was bound in.
-func matlabBinds(root *ts.Node, lang *ts.Language, src []byte, at, end uint32, name string) bool {
-	n := root.NamedDescendantForByteRange(at, end)
+func matlabBinds(byRange *descIndex, lang *ts.Language, src []byte, at, end uint32, name string) bool {
+	n := byRange.named(at, end)
 	if n == nil {
 		return false
 	}
-	scope := root
+	scope := byRange.root
 	for p := n; p != nil; p = p.Parent() {
 		switch p.Type(lang) {
 		case "lambda":
@@ -111,7 +112,7 @@ func matlabBinds(root *ts.Node, lang *ts.Language, src []byte, at, end uint32, n
 				return true
 			}
 		case "function_definition":
-			if scope == root {
+			if scope == byRange.root {
 				scope = p
 			}
 		}

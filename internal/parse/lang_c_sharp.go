@@ -117,6 +117,7 @@ func csDestructorNames(src []byte, tags []ts.Tag) []ts.Tag {
 func init() {
 	definitionRefiners["c_sharp"] = func(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 		var fixes map[uint32]definitionFix
+		byRange := newDescIndex(root)
 		for _, tag := range tags {
 			if !strings.HasPrefix(tag.Kind, "definition") {
 				continue
@@ -128,7 +129,7 @@ func init() {
 				fixes[tag.NameRange.StartByte] = definitionFix{drop: true}
 				continue
 			}
-			if iface := explicitInterface(root, lang, src, tag); iface != "" {
+			if iface := explicitInterface(byRange, lang, src, tag); iface != "" {
 				if fixes == nil {
 					fixes = map[uint32]definitionFix{}
 				}
@@ -144,11 +145,11 @@ func init() {
 // reach, and `M()` written in the class does not call it. It is indexed under
 // the interface-qualified name (`I.M`), which no unqualified call can match.
 // "" for any other definition.
-func explicitInterface(root *ts.Node, lang *ts.Language, src []byte, tag ts.Tag) string {
-	if root == nil {
+func explicitInterface(byRange *descIndex, lang *ts.Language, src []byte, tag ts.Tag) string {
+	if byRange == nil || byRange.root == nil {
 		return ""
 	}
-	n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+	n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 	if n == nil {
 		return ""
 	}

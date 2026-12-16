@@ -110,12 +110,13 @@ func init() {
 // its members keep the names they had.
 func zigOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		kind := kindFromTag(tag.Kind)
 		if kind != model.KindMethod && kind != model.KindField && kind != model.KindConstant {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		var chain []string
 		for p := n; p != nil; p = p.Parent() {
 			switch p.Type(lang) {

@@ -35,8 +35,9 @@ var mockExpectationMacros = map[string]bool{
 
 func dropMockExpectations(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
 	var kept []ts.Tag
+	byRange := newDescIndex(root)
 	for i, t := range tags {
-		if !isCallTag(t.Kind) || !isMockExpectation(root, lang, src, t) {
+		if !isCallTag(t.Kind) || !isMockExpectation(byRange, lang, src, t) {
 			if kept != nil {
 				kept = append(kept, t)
 			}
@@ -54,8 +55,8 @@ func dropMockExpectations(root *ts.Node, lang *ts.Language, src []byte, tags []t
 
 // isMockExpectation reports whether the call a tag names is the method
 // argument of a mock expectation macro.
-func isMockExpectation(root *ts.Node, lang *ts.Language, src []byte, t ts.Tag) bool {
-	n := root.NamedDescendantForByteRange(t.NameRange.StartByte, t.NameRange.EndByte)
+func isMockExpectation(byRange *descIndex, lang *ts.Language, src []byte, t ts.Tag) bool {
+	n := byRange.named(t.NameRange.StartByte, t.NameRange.EndByte)
 	for i := 0; n != nil && n.Type(lang) != "call_expression" && i < 4; i++ {
 		n = n.Parent()
 	}

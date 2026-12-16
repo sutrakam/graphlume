@@ -171,8 +171,9 @@ var rubyAttributeCalls = map[string]bool{"attr_reader": true, "attr_writer": tru
 // same name written beside it (`foo { 123 }`) bound to.
 func dropRubyAnonymousAttributes(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
 	var kept []ts.Tag
+	byRange := newDescIndex(root)
 	for i, t := range tags {
-		if t.Kind != "definition.method" || !rubyAnonymousAttribute(root, lang, src, t) {
+		if t.Kind != "definition.method" || !rubyAnonymousAttribute(byRange, lang, src, t) {
 			if kept != nil {
 				kept = append(kept, t)
 			}
@@ -188,8 +189,8 @@ func dropRubyAnonymousAttributes(root *ts.Node, lang *ts.Language, src []byte, t
 	return kept
 }
 
-func rubyAnonymousAttribute(root *ts.Node, lang *ts.Language, src []byte, t ts.Tag) bool {
-	n := root.NamedDescendantForByteRange(t.Range.StartByte, t.Range.EndByte)
+func rubyAnonymousAttribute(byRange *descIndex, lang *ts.Language, src []byte, t ts.Tag) bool {
+	n := byRange.named(t.Range.StartByte, t.Range.EndByte)
 	if n == nil || n.Type(lang) != "call" {
 		return false
 	}

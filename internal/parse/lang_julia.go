@@ -199,11 +199,12 @@ var juliaHeadTail = relazy.New(`^[ \t]*(::[^=\n]*)?([ \t]+where[ \t][^=\n]*)?[ \
 // qualified by the ones around it and not by itself.
 func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		isModule := kindFromTag(tag.Kind) == model.KindPackage
 		var chain []string
 		for p := n; p != nil; p = p.Parent() {

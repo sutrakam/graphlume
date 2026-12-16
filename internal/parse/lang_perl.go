@@ -80,11 +80,12 @@ func perlSplitQualified(src []byte, tags []ts.Tag) []ts.Tag {
 // any, and is left off.
 func perlOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") || kindFromTag(tag.Kind) == model.KindPackage {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		owner := ""
 	climb:
 		for p := n; p != nil; p = p.Parent() {

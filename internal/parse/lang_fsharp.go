@@ -148,11 +148,12 @@ const fsharpCalls = `
 // by the ones around it and not by itself.
 func fsharpOwners(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		isModule := kindFromTag(tag.Kind) == model.KindPackage
 		var chain []string
 		member := false
@@ -304,12 +305,13 @@ func fsharpWordAfter(src []byte, pos int) string {
 // after the first are tagged on their own pattern (see init); each, and the
 // first, ends where its body does.
 func fsharpAndGroups(root *ts.Node, lang *ts.Language, tags []ts.Tag, fixes map[uint32]definitionFix) map[uint32]definitionFix {
+	byRange := newDescIndex(root)
 	for _, t := range tags {
 		if !strings.HasPrefix(t.Kind, "definition.function") {
 			continue
 		}
 		var left, defn *ts.Node
-		for n := root.NamedDescendantForByteRange(t.NameRange.StartByte, t.NameRange.EndByte); n != nil; n = n.Parent() {
+		for n := byRange.named(t.NameRange.StartByte, t.NameRange.EndByte); n != nil; n = n.Parent() {
 			if n.Type(lang) == "value_declaration_left" && left == nil {
 				left = n
 			}

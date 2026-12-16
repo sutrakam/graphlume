@@ -76,6 +76,7 @@ func isUpperMacroName(s string) bool {
 // is dropped with the rest of the path.
 func refineCppMacros(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if tag.Kind == "definition.module" && strings.Contains(tag.Name, "::") {
 			last := strings.TrimSpace(tag.Name[strings.LastIndex(tag.Name, "::")+2:])
@@ -91,7 +92,7 @@ func refineCppMacros(root *ts.Node, lang *ts.Language, _ string, src []byte, tag
 		if !strings.HasPrefix(tag.Kind, "definition") || !isUpperMacroName(tag.Name) {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil || name.Type(lang) != "identifier" {
 			continue
 		}

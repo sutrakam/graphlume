@@ -112,6 +112,7 @@ func init() {
 // the signature or of the method_signature that wraps it.
 func dartBodies(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
@@ -121,7 +122,7 @@ func dartBodies(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags []ts.
 		default:
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		for depth := 0; n != nil && depth < 4; depth++ {
 			if sib := n.NextSibling(); sib != nil && sib.Type(lang) == "function_body" {
 				if fixes == nil {

@@ -304,6 +304,7 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 	w.visit(tree.RootNode(), 0, 0, "", 0, false)
 	w.indexCallRanges(tags, facts)
 
+	byRange := newDescIndex(tree.RootNode())
 	for _, tag := range tags {
 		at := tag.NameRange.StartByte
 		switch {
@@ -332,7 +333,7 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 				}
 			}
 			if shadowLanguages[p.entry.Name] && facts.calls[at].kind == model.ReceiverBare &&
-				shadowedByLocal(p.entry.Name, tree.RootNode(), p.lang, src, at, tag.NameRange.EndByte, tag.Name) {
+				shadowedByLocal(p.entry.Name, byRange, p.lang, src, at, tag.NameRange.EndByte, tag.Name) {
 				sh := facts.calls[at]
 				sh.indirect = true
 				facts.calls[at] = sh

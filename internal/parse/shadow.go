@@ -26,15 +26,15 @@ import (
 // bound anywhere in an enclosing pattern counts, whatever order it was bound in.
 var shadowLanguages = map[string]bool{"rescript": true, "haskell": true, "ocaml": true, "fsharp": true, "matlab": true, "clojure": true}
 
-func shadowedByLocal(language string, root *ts.Node, lang *ts.Language, src []byte, at, end uint32, name string) bool {
+func shadowedByLocal(language string, byRange *descIndex, lang *ts.Language, src []byte, at, end uint32, name string) bool {
 	if language == "matlab" {
 		// `y(i)` indexes a variable the function binds (lang_matlab.go).
-		return matlabBinds(root, lang, src, at, end, name)
+		return matlabBinds(byRange, lang, src, at, end, name)
 	}
 	if language == "clojure" {
-		return clojureBinds(root, lang, src, at, end, name)
+		return clojureBinds(byRange, lang, src, at, end, name)
 	}
-	n := root.NamedDescendantForByteRange(at, end)
+	n := byRange.named(at, end)
 	if n == nil {
 		return false
 	}
@@ -247,8 +247,8 @@ var clojureFunctions = map[string]bool{
 // name is no shadow: a function calls itself. A name bound anywhere in the
 // enclosing vector counts, whatever order it was bound in, which errs toward
 // binding nothing, as the other languages here do.
-func clojureBinds(root *ts.Node, lang *ts.Language, src []byte, at, end uint32, name string) bool {
-	n := root.NamedDescendantForByteRange(at, end)
+func clojureBinds(byRange *descIndex, lang *ts.Language, src []byte, at, end uint32, name string) bool {
+	n := byRange.named(at, end)
 	if n == nil {
 		return false
 	}

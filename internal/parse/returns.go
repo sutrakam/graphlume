@@ -83,9 +83,10 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 		}
 	}()
 	root := tree.RootNode()
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if p.entry.Name == "kotlin" && strings.HasPrefix(tag.Kind, "definition") {
-			if typ := kotlinAliasTarget(root, tag, p.lang, src); typ != "" {
+			if typ := kotlinAliasTarget(byRange, tag, p.lang, src); typ != "" {
 				if out == nil {
 					out = make(map[uint32]string, 16)
 				}
@@ -100,7 +101,7 @@ func (p *genericParser) definitionReturnTypes(tree *ts.Tree, src []byte, tags []
 			// a call on what `Default` declares it is.
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		def := name
 		for i := 0; def != nil && i < 3; i++ {
 			if _, ok := nodes[def.Type(p.lang)]; ok {
@@ -236,8 +237,8 @@ func dartReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 // declares, and what is declared on its own alias in turn
 // (internal/resolve/infer/kotlinext.go). A function type
 // (`typealias Echo = (String) -> Unit`) names no type and is "".
-func kotlinAliasTarget(root *ts.Node, tag ts.Tag, lang *ts.Language, src []byte) string {
-	name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+func kotlinAliasTarget(byRange *descIndex, tag ts.Tag, lang *ts.Language, src []byte) string {
+	name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 	if name == nil {
 		return ""
 	}
@@ -463,11 +464,12 @@ func (p *genericParser) scriptInstanceTypes(tree *ts.Tree, src []byte, tags []ts
 		}
 	}()
 	root := tree.RootNode()
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if tag.Kind != "definition.constant" && tag.Kind != "definition.variable" {
 			continue
 		}
-		name := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		name := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		if name == nil {
 			continue
 		}

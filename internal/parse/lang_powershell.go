@@ -35,11 +35,12 @@ func init() {
 // gives a class_statement no `name` field: its first simple_name is the class.
 func powershellOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") || kindFromTag(tag.Kind) != model.KindMethod {
 			continue
 		}
-		for n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte); n != nil; n = n.Parent() {
+		for n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte); n != nil; n = n.Parent() {
 			if n.Type(lang) != "class_statement" {
 				continue
 			}

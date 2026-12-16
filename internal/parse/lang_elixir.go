@@ -156,11 +156,12 @@ var elixirImplFor = relazy.New(`for:\s*([A-Z][A-Za-z0-9_.]*)`)
 // it is written with.
 func elixirOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	var fixes map[uint32]definitionFix
+	byRange := newDescIndex(root)
 	for _, tag := range tags {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
-		n := root.NamedDescendantForByteRange(tag.NameRange.StartByte, tag.NameRange.EndByte)
+		n := byRange.named(tag.NameRange.StartByte, tag.NameRange.EndByte)
 		// The module a tag declares has itself as its first enclosing call.
 		declares := ""
 		if kind := kindFromTag(tag.Kind); kind == model.KindPackage || kind == model.KindInterface || kind == model.KindClass {
