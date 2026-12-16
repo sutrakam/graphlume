@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -114,6 +115,18 @@ func TestHookCallsUnderTheIndexWriteLock(t *testing.T) {
 func TestPreToolLeavesCommandsTheUsersRulesDecide(t *testing.T) {
 	home := isolateHome(t)
 	root := hookProject(t)
+	// The rules below name the wrapper as "graphlume", which is how the hook
+	// writes it only when the shell would find it. An installed copy is not
+	// to be counted on, so one is put on PATH.
+	bin := t.TempDir()
+	name := "graphlume"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // a stand-in on a test PATH
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	const cmd = "go test ./..."
 	for _, c := range []struct {
 		name, file, settings string
