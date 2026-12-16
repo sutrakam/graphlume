@@ -76,3 +76,23 @@ func TestCSharpThisClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestKotlinPlatformDecl(t *testing.T) {
+	for _, tc := range []struct {
+		sig            string
+		expect, actual bool
+	}{
+		{"expect class Buffer() : BufferedSource, BufferedSink", true, false},
+		{"actual override fun readUtf8() = readString(size, Charsets.UTF_8)", false, true},
+		{"internal actual inline fun <T> Lock.withLock(action: () -> T): T", false, true},
+		{"@JvmName(\"x\") actual fun f()", false, true},
+		{"override fun readUtf8(): String", false, false},
+		{"fun f(actual: Int)", false, false},
+		{"fun expect(x: Int)", false, false},
+	} {
+		e, a := KotlinPlatformDecl(tc.sig)
+		if e != tc.expect || a != tc.actual {
+			t.Errorf("%q: got expect=%v actual=%v", tc.sig, e, a)
+		}
+	}
+}

@@ -135,6 +135,9 @@ const Shared = "13"
 // parse/lang_kotlin.go, parse/shape.go).
 // kotlin 3: `val b = Type.make(x)`, a call whose last name is not capitalised,
 // does not state that b is a `Type.make` (parse/shape.go).
+// kotlin 4: a primary constructor on the line after its class's name, with a
+// comment or a modifier other than a visibility before it, no longer costs the
+// class body (parse/mask_kotlin.go).
 // c 1: a call in the body of a function-like macro is a reference made by the
 // macro, and a use of a macro defined in the same file stands for the calls its
 // body makes (parse/lang_c_macrobody.go).
@@ -186,7 +189,7 @@ const Shared = "13"
 // states the class the local holds (parse/php_qualified.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 7, "c_sharp": 5, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 3, "c": 5}
+	"kotlin": 4, "c": 5}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

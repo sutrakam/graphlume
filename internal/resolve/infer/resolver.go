@@ -825,6 +825,9 @@ func (r *Resolver) ResolveFile(
 				stats.CrossLanguageDropped += int64(len(cands) - len(kept))
 			}
 			cands = kept
+			if spec.Name == "kotlin" {
+				cands = kotlinExpectActual(fr.Path, cands)
+			}
 		}
 
 		// A call that is not a macro invocation never reaches a macro: a
