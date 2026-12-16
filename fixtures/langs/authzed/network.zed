@@ -1,5 +1,6 @@
-// Known gap: the grammar has no ipaddress type, so this file is read as an error
-// and nothing in it is extracted. See KNOWN_GAPS.md.
+// Known gap: the grammar has no ipaddress type, so the caveat's parameter list
+// is read as an error; the caveat and the definition after it are still read.
+// See KNOWN_GAPS.md.
 caveat in_network(ip ipaddress) {
     ip.in_cidr("10.0.0.0/8")
 }
