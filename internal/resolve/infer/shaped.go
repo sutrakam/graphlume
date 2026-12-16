@@ -1922,6 +1922,11 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 			}
 		}
 		if !known {
+			if d, ok := c.extensionOnOutsideType(name); ok {
+				return d
+			}
+		}
+		if !known {
 			if d, ok := c.objcCategoryOn(name, false); ok {
 				return d
 			}

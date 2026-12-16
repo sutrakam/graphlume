@@ -92,6 +92,44 @@ func (c call) bindExtension(t typeRef, rule string) (decision, bool) {
 	return decision{}, false
 }
 
+// extensionOnOutsideType binds a call on a value whose stated type the
+// repository does not declare (`id: String`, then `id.shout()`) to the
+// repository's extension function declared on that type by name: `fun
+// String.shout()`. A library type has no member the repository could declare,
+// so an extension is the only thing of the repository's the call can reach.
+// Before this the call was recorded as leaving the repository, and the same
+// call on a receiver of no known type (`"a".shout()`) was bound by name: more
+// was known and less was found. Overloads on the one type are a low choice;
+// extensions of one name on that type declared in different places are not
+// chosen between.
+func (c call) extensionOnOutsideType(typeName string) (decision, bool) {
+	if !c.spec.Calls.ExtensionCalls {
+		return decision{}, false
+	}
+	var group []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.Extends != typeName || !isCallableKind(s.Kind) {
+			continue
+		}
+		if _, member := memberOwner(s); member && !c.insideOwner(s) {
+			continue
+		}
+		if _, local := localScope(s); local {
+			continue
+		}
+		group = append(group, s)
+	}
+	o, ok := oneDeclaration(c.spec, c.ref, group)
+	if !ok {
+		return decision{}, false
+	}
+	reason := ruleExtensionOnType + " (" + typeName + ")"
+	if o.overloaded() {
+		return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleExtensionOnType, typeName, o)}), true
+	}
+	return bound(candidate{o.first, model.ConfidenceHigh, reason}), true
+}
+
 // aliasChain is a type's name followed by the names of the types it is an
 // alias of, in turn. An alias is one type of the name that states a target;
 // two types of one name, or a target already seen, end the chain.
