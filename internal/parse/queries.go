@@ -1106,12 +1106,14 @@ var importQueries = map[string]string{
   (#match? @path "^_\\s*=\\s*@import"))
 `,
 
-	// F#: `open A.B` and `module X = A.B`, each captured whole because what it says
+	// F#: `open A.B` and `module X = A.B` (a module_abbrev; a runtime that misread
+	// the line before it saw a module_defn), each captured whole because what it says
 	// is text that fsharpImport (lang_fsharp.go) reads, and each row names a module.
 	// A module is declared and not a file, so no statement is needed for `A.f` to be
 	// written: these are for what brings a module's names in bare, or renames it.
 	"fsharp": `
 (import_decl) @path
+(module_abbrev) @path
 (module_defn (identifier) block: (long_identifier_or_op)) @path
 `,
 

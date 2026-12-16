@@ -228,12 +228,13 @@ func hasAncestorOfType(n *ts.Node, lang *ts.Language, types ...string) bool {
 func fsharpImport(_ string, imp Import) []Import {
 	text := strings.TrimSpace(imp.Path)
 	if m := fsharpOpenStmt.FindStringSubmatch(text); m != nil {
-		if m[1] == "type" {
-			// `open type X.Y` brings a type's static members in; the grammar splits it
-			// from the type, so the statement names no module here.
+		if m[1] != "" || m[2] == "type" {
+			// `open type X.Y` brings a type's static members in, not a module's
+			// names, so it names no module here. Older grammar runtimes split the
+			// statement after `type`; the statement then reads `open type`.
 			return nil
 		}
-		imp.Path, imp.Alias = m[1], ModuleImportAll
+		imp.Path, imp.Alias = m[2], ModuleImportAll
 		return []Import{imp}
 	}
 	if m := fsharpAliasStmt.FindStringSubmatch(text); m != nil {
@@ -244,7 +245,7 @@ func fsharpImport(_ string, imp Import) []Import {
 }
 
 var (
-	fsharpOpenStmt  = relazy.New(`^open\s+(?:type\s+)?([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)\s*$`)
+	fsharpOpenStmt  = relazy.New(`^open\s+(type\s+)?([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)\s*$`)
 	fsharpAliasStmt = relazy.New(`^module\s+(?:internal\s+|private\s+|public\s+)?([A-Za-z_][A-Za-z0-9_']*)\s*=\s*([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)\s*$`)
 )
 
