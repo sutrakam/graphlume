@@ -1354,6 +1354,9 @@ func NewSpecs() *Specs {
 	// A type in a neighbouring file is in scope only through an #import, as in C:
 	// without one the compiler does not know it.
 	objc.TypesNeedImport = true
+	// An #import brings what the imported header imports, as in C: a framework's
+	// umbrella header (`#import <Kit/Kit.h>`) is a list of its public headers.
+	objc.TransitiveImports = true
 	add(objc)
 	// A class of a neighbouring file is in scope only through an #include, as in
 	// Objective-C and CUDA, so two directories' `Stack` are told apart by the header

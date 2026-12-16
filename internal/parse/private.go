@@ -78,6 +78,9 @@ var privateDefNodes = map[string]map[string]bool{
 		"static_item": true, "mod_item": true,
 	},
 	"ruby": {"method": true, "singleton_method": true},
+	// Objective-C marks nothing private; what it reads is a `+` method
+	// (objcClassMethod), declared or defined.
+	"objc": {"method_definition": true, "method_declaration": true},
 }
 
 // definitionFlags returns, keyed by the start byte of a definition's name, the
@@ -137,6 +140,9 @@ func (p *genericParser) definitionFlags(tree *ts.Tree, src, orig []byte, tags []
 			flags |= model.SymbolFlagPrivate
 		}
 		if p.entry.Name == "ruby" && rubySingleton(def, p.lang) {
+			flags |= model.SymbolFlagSingleton
+		}
+		if p.entry.Name == "objc" && objcClassMethod(def, src) {
 			flags |= model.SymbolFlagSingleton
 		}
 		if flags != 0 {
@@ -256,6 +262,16 @@ func rubySingleton(def *ts.Node, lang *ts.Language) bool {
 		}
 	}
 	return false
+}
+
+// objcClassMethod reports whether an Objective-C method is a class method,
+// `+ (id)make`, rather than an instance method, `- (id)make`. The index names
+// both `Class.make`, and a class may define one of each: `[Class make]` reaches
+// the first and `[obj make]` the second.
+func objcClassMethod(def *ts.Node, src []byte) bool {
+	// The sign is the first token of the method, before its return type.
+	text := strings.TrimSpace(def.Text(src))
+	return strings.HasPrefix(text, "+")
 }
 
 // rubyCallBlocks returns, keyed by the start byte of a call's name, the calls of

@@ -24,6 +24,12 @@ func TestObjCResolution(t *testing.T) {
 		{"Shop/Cart.m:Cart.addItem", "Shop/Cart.m:Cart.recalc", high},
 		{"Shop/Cart.m:Cart.addItem", "Shop/Cart.m:helper", high},
 		{"Shop/Cart.m:Cart.addItem", "Shop/Models/Item.h:Item.initWithName", high},
+		// The message also reaches the method Item's @implementation defines.
+		{"Shop/Cart.m:Cart.addItem", "Shop/Models/Item.m:Item.initWithName", high},
+		{"Shop/Cart.m:Cart.addItem", "Shop/Store/Store.m:Store.saveItem", high},
+		{"Shop/Pricing/Pricing.m:Pricing.discountFor", "Shop/Models/Item.m:Item.price", med},
+		{"ShopTests/CartTests.m:CartTests.testAdd", "Shop/Cart.m:Cart.recalc", high},
+		{"ShopTests/CartTests.m:CartTests.testAdd", "Shop/Cart.m:Cart.sharedCart", high},
 		{"Shop/Cart.m:Cart.addItem", "Shop/Pricing/Pricing.h:Pricing.discountFor", high},
 		{"Shop/Cart.m:Cart.addItem", "Shop/Pricing/Pricing.m:taxRate", high},
 		{"Shop/Cart.m:Cart.addItem", "Shop/Store/Store.h:Store.saveItem", high},
@@ -38,7 +44,8 @@ func TestObjCResolution(t *testing.T) {
 		{Src: "Shop/Cart.m", Dst: "Shop/Store/Cache"},
 	}
 	scoreEdges(t, got, wants, forbid, nil,
-		want{Src: "Shop/Cart.m:Cart.addItem", Dst: "Shop/Events/Events.h:Events.postNotificationName"})
+		want{Src: "Shop/Cart.m:Cart.addItem", Dst: "Shop/Events/Events.h:Events.postNotificationName"},
+		want{Src: "Shop/Cart.m:Cart.addItem", Dst: "Shop/Events/Events.m:Events.postNotificationName"})
 }
 
 func objcFixture() map[string]string {
@@ -182,4 +189,69 @@ static double helper(double x) { return x; }
 @end
 `,
 	}
+}
+
+// TestObjCFrameworkUmbrella: a test target imports the framework the
+// repository builds through its umbrella header, `#import <Kit/Kit.h>`, which
+// imports the framework's public headers in turn. A message to one of the
+// framework's classes reaches its declaration and its @implementation: the
+// class method, not the instance method of the same name, and of the methods
+// that share a first selector part, the one the message's parts match.
+func TestObjCFrameworkUmbrella(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"Kit/include/Kit.h": `#import <Foundation/Foundation.h>
+#import "Widget.h"
+`,
+		"Kit/include/Widget.h": `#import <Foundation/Foundation.h>
+
+@interface Widget : NSObject
++ (instancetype)widgetNamed:(NSString *)name;
+- (instancetype)widgetNamed:(NSString *)name;
++ (instancetype)sized:(int)w;
++ (instancetype)sized:(int)w height:(int)h;
+@end
+`,
+		"Kit/Widget.m": `#import "Widget.h"
+
+@implementation Widget
++ (instancetype)widgetNamed:(NSString *)name {
+    return [[self alloc] init];
+}
+- (instancetype)widgetNamed:(NSString *)name {
+    return self;
+}
++ (instancetype)sized:(int)w {
+    return nil;
+}
++ (instancetype)sized:(int)w height:(int)h {
+    return nil;
+}
+@end
+`,
+		"KitTests/WidgetTests.m": `#import <XCTest/XCTest.h>
+#import <Kit/Kit.h>
+
+@interface WidgetTests : XCTestCase
+@end
+
+@implementation WidgetTests
+- (void)testNamed {
+    Widget *w = [Widget widgetNamed:@"a"];
+    XCTAssertNotNil(w);
+}
+- (void)testSized {
+    XCTAssertNotNil([Widget sized:1 height:2]);
+}
+@end
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"KitTests/WidgetTests.m:WidgetTests.testNamed", "Kit/include/Widget.h:Widget.widgetNamed", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testNamed", "Kit/Widget.m:Widget.widgetNamed", high},
+		// sized: and sized:height: share the name; the selector's parts choose.
+		{"KitTests/WidgetTests.m:WidgetTests.testSized", "Kit/include/Widget.h:Widget.sized", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testSized", "Kit/Widget.m:Widget.sized", high},
+	}
+	scoreEdges(t, got, wants, nil, nil)
 }

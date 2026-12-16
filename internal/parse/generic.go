@@ -2024,6 +2024,13 @@ func (d arityDialect) count(list *ts.Node, lang *ts.Language, src []byte) model.
 	if list == nil {
 		return model.ArityUnknown
 	}
+	if d.custom != nil {
+		n, ok := d.custom(list, lang)
+		if !ok {
+			return model.ArityUnknown
+		}
+		return model.KnownArity(n)
+	}
 	total, ok := d.countItems(list, lang, src, 0)
 	if !ok {
 		return model.ArityUnknown
