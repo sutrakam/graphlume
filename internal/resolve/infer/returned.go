@@ -62,9 +62,11 @@ func (r *Resolver) callReturned(c call, stats *Stats) (decision, bool) {
 		return decision{}, false
 	}
 	var t typeRef
-	if producer.entry.ReturnType == "" && producer.entry.Kind == "class" && c.ref.ReceiverKind == model.ReceiverExpr {
-		// `proc(cmd).call()`: the producer constructs a class, so the call is
-		// made on an instance of it.
+	if c.spec.Name == "scala" && producer.entry.ReturnType == "" && producer.entry.Kind == "class" && c.ref.ReceiverKind == model.ReceiverExpr {
+		// `proc(cmd).call()`: the producer constructs a class (a case class
+		// called without `new`), so the call is made on an instance of it.
+		// Scala only for now: the other languages that construct by a call
+		// have not been measured with it.
 		qual, _ := strings.CutPrefix(producer.entry.FQN, producer.entry.FilePath+":")
 		t = typeRef{name: producer.entry.Name, fileID: producer.entry.FileID, filePath: producer.entry.FilePath, qual: qual, strong: true}
 	} else {
