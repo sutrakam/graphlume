@@ -1611,6 +1611,9 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 	if best, ok := r.pickImported(c.imports, c.ref, reach); ok {
 		return bound(best)
 	}
+	if best, ok := pickImplemented(c.imports, reach); ok && !r.callsTestHelper(c, best.entry) {
+		return bound(best)
+	}
 	if !c.spec.PackageIsDirectory {
 		if best, ok := r.pickSameDir(c.spec, c.fr, reach); ok && !r.callsTestHelper(c, best.entry) {
 			best.confidence = weaker(best.confidence, c.spec.Calls.Measured.neighbour())

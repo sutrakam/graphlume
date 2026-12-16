@@ -284,6 +284,7 @@ type Resolver struct {
 	// See transitive.go.
 	importGraphs map[string]*reexportGraph
 	importStems  map[string]map[string][]string
+	siblingUnits map[string][]string
 
 	// sourceIncludes is each C header's includes of a source file, keyed by the
 	// header's path without extension, read on first use (pastedSources).
@@ -570,6 +571,9 @@ func (r *Resolver) ResolveFile(
 	}
 	if spec.TransitiveImports {
 		imports.reached = r.reachedFiles(ctx, spec, fr, fileImports)
+		if spec.HeaderPairs {
+			imports.implementers = r.headerImplementers(ctx, spec, fr, fileImports, imports.reached)
+		}
 	}
 	pasted := r.pastedSources(ctx, fr, imports.reached)
 	imports.layout = r.layout
@@ -1644,6 +1648,9 @@ func (r *Resolver) pick(
 		if c, ok := r.pickImported(imports, ref, cands); ok {
 			return c, true
 		}
+		if c, ok := pickImplemented(imports, cands); ok {
+			return c, true
+		}
 		if c, ok := r.pickSameDir(spec, fr, cands); ok {
 			if spec.Name == "cpp" && edgeKindFor(ref.Kind) == model.EdgeExtends {
 				// A C++ base class found only because a file beside this one
@@ -1842,6 +1849,11 @@ type importSet struct {
 	// extension, with how many steps away each is (1 or more). Only for a
 	// language with LanguageSpec.TransitiveImports. See transitive.go.
 	reached map[string]int
+
+	// implementers is the source files that sit beside a header this file
+	// reaches and include it, by path without extension. Only for a language
+	// with LanguageSpec.HeaderPairs. See headerImplementers.
+	implementers map[string]bool
 }
 
 // renameSeparator joins the local name and the exported name in a member

@@ -7,6 +7,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/parse"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // # Sourcing and including, followed past the first file
@@ -241,4 +242,107 @@ func (r *Resolver) pastedSources(ctx context.Context, fr registry.FileRefs, reac
 		}
 	}
 	return out
+}
+
+// # A header's implementation, beside it
+//
+// A C library's public header rarely shares a stem with the files that define
+// what it declares: `src/jansson.h` is implemented by `src/value.c`,
+// `src/load.c` and the rest, each of which includes it. A program or a test
+// elsewhere includes the header (often `<jansson.h>`, by the include path) and
+// calls those functions, and the linker binds each call to the one external
+// definition of the name. HeaderPairs reaches only a unit of the header's stem,
+// so such a call found no definition at all.
+//
+// headerImplementers are the files in a reached header's own directory that
+// include it. A definition in one of them, the only one of its name among
+// them and not `static`, is what the call names (pickImplemented). It is a
+// preference, not a deduction: the header is not read for the prototype, so
+// the binding is medium. A file in another directory that includes the header
+// is a user of it, not part of it, and is not made to look imported.
+
+// headerImplementers returns the implementation files of every header the file
+// includes, directly or through other headers, by path without extension.
+func (r *Resolver) headerImplementers(ctx context.Context, spec LanguageSpec, fr registry.FileRefs, direct []registry.Import, reached map[string]int) map[string]bool {
+	g := r.loadImportGraph(ctx, spec.Name)
+	if g == nil {
+		return nil
+	}
+	self := strings.TrimSuffix(fr.Path, path.Ext(fr.Path))
+	headers := map[string]struct{}{}
+	for _, imp := range direct {
+		if strings.HasPrefix(imp.Alias, memberAliasPrefix) {
+			continue
+		}
+		if k, ok := g.lookupKey(imp.Path); ok {
+			headers[k] = struct{}{}
+		}
+	}
+	for k := range reached {
+		headers[k] = struct{}{}
+	}
+	var out map[string]bool
+	for h := range headers {
+		for _, unit := range r.siblingIncluders(g, h) {
+			if unit == self {
+				continue
+			}
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[unit] = true
+		}
+	}
+	return out
+}
+
+// siblingIncluders are the files in header's directory that include it.
+func (r *Resolver) siblingIncluders(g *reexportGraph, header string) []string {
+	if got, ok := r.siblingUnits[header]; ok {
+		return got
+	}
+	if r.siblingUnits == nil {
+		r.siblingUnits = map[string][]string{}
+	}
+	dir := path.Dir(header)
+	var out []string
+	for _, k := range g.keys {
+		if k == header || path.Dir(k) != dir {
+			continue
+		}
+		for _, p := range g.files[k].Exports {
+			if got, ok := g.lookupKey(p); ok && got == header {
+				out = append(out, k)
+				break
+			}
+		}
+	}
+	r.siblingUnits[header] = out
+	return out
+}
+
+// pickImplemented binds a call to the one non-static definition of its name in
+// a source file that implements a header the calling file includes.
+func pickImplemented(imports importSet, cands []registry.SymbolIndexEntry) (candidate, bool) {
+	if len(imports.implementers) == 0 {
+		return candidate{}, false
+	}
+	var hit []registry.SymbolIndexEntry
+	for _, c := range cands {
+		if c.Private || !isCSource(c.FilePath) {
+			continue
+		}
+		if imports.implementers[strings.TrimSuffix(c.FilePath, path.Ext(c.FilePath))] {
+			hit = append(hit, c)
+		}
+	}
+	if len(hit) != 1 {
+		return candidate{}, false
+	}
+	return candidate{hit[0], model.ConfidenceMedium, "defined beside a header this file includes, in a file that includes it"}, true
+}
+
+// isCSource reports a C translation unit's extension.
+func isCSource(p string) bool {
+	return strings.EqualFold(path.Ext(p), ".c")
 }
