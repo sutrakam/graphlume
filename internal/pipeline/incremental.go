@@ -1546,8 +1546,7 @@ func reindexOne(ctx context.Context, walker *fs.Walker, parsers parse.Registry, 
 	if rawLen > limit {
 		// Over the size limit, as the full walk's Oversized files are.
 		facts.File.Language = det.Language
-		markOversized(&facts, src, limit)
-		offsets.Remap(&parse.Result{Symbols: facts.Symbols})
+		offsets.Remap(markOversized(ctx, &facts, src, limit, parsers.ForLanguage(det.Language)))
 		return facts, nil
 	}
 	p := parsers.ForLanguage(det.Language)

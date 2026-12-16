@@ -107,15 +107,16 @@ func parseSummaryLines(s registry.ParseSummary) []summaryLine {
 
 // tooLargeReach says what is still known of the files over the size limit: a
 // text file under the scan bound is searchable with its definitions read by a
-// line scan; the rest are not searchable at all.
+// line scan, or, in C and C++, parsed in pieces; the rest are not searchable
+// at all.
 func tooLargeReach(s registry.ParseSummary) string {
 	switch {
 	case s.LineScanned <= 0:
 		return "not parsed and not searchable"
 	case s.LineScanned >= s.TooLarge:
-		return "not parsed; searchable by text, definitions found by a line scan"
+		return "not parsed whole; searchable by text, definitions found by a line scan (C and C++ parsed in pieces)"
 	default:
-		return fmt.Sprintf("not parsed; %d searchable by text with definitions found by a line scan, %d not searchable",
+		return fmt.Sprintf("not parsed whole; %d searchable by text with definitions found by a line scan (C and C++ parsed in pieces), %d not searchable",
 			s.LineScanned, s.TooLarge-s.LineScanned)
 	}
 }

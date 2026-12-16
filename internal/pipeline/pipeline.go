@@ -1011,8 +1011,7 @@ func (r *Runner) processFile(ctx context.Context, d fs.Discovered) (FileFacts, o
 	facts.Content = src
 	if d.Oversized {
 		// Read, hashed and searchable, but not parsed: see markOversized.
-		markOversized(&facts, src, r.walker.MaxFileSize())
-		offsets.Remap(&parse.Result{Symbols: facts.Symbols})
+		offsets.Remap(markOversized(ctx, &facts, src, r.walker.MaxFileSize(), p))
 		return facts, outcomeSkipped
 	}
 

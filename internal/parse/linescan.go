@@ -14,7 +14,9 @@ import (
 // WHEN. A text file over index.max_file_bytes is not parsed (a parse costs
 // memory in proportion to the source), but its text is kept for full-text
 // search and its definitions are read here, a line at a time, so that
-// "where is X defined" has an answer for a generated or vendored file.
+// "where is X defined" has an answer for a generated or vendored file. A C or
+// C++ file is parsed in pieces instead (pieces.go), and comes here only when
+// it has no cut that keeps each piece within the limit.
 //
 // WHAT. One regular expression per language, matched against one line at a
 // time, anchored at the line's indentation. A line that starts with a comment

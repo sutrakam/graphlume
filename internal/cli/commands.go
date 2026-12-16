@@ -1785,7 +1785,7 @@ func parseChecks(cmd *cobra.Command, dbPath string) []check {
 		impact := "nothing in these files can be found, by name or by text"
 		if s.LineScanned > 0 {
 			detail = fmt.Sprintf("%d %s over the size limit, %s", s.TooLarge, files(s.TooLarge), tooLargeReach(s))
-			impact = "references and calls in these files are missing, and line-scanned definitions are less certain than parsed ones"
+			impact = "references and calls in these files are missing unless they are C or C++, and line-scanned definitions are less certain than parsed ones"
 			if s.LineScanned < s.TooLarge {
 				impact += "; the files not searchable cannot be found at all"
 			}

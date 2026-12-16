@@ -98,7 +98,7 @@ func TestUTF16OversizedReportsDiskSize(t *testing.T) {
 	var facts FileFacts
 	facts.File.SizeBytes = int64(len(src))
 	text, _ := decodeText([]byte(src))
-	markOversized(&facts, text, 4)
+	markOversized(context.Background(), &facts, text, 4, nil)
 	if want := fmt.Sprintf("%d bytes", len(src)); !strings.Contains(facts.File.ParseError, want) {
 		t.Fatalf("ParseError %q does not report the %s on disk", facts.File.ParseError, want)
 	}

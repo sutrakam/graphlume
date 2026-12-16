@@ -80,7 +80,8 @@ const (
 	// ParseReasonOversized (status skipped): the file is over the size limit
 	// but is text and within config.OversizedScanMaxBytes. Its text is in
 	// the full-text index and its definitions come from a line scan, not a
-	// parse.
+	// parse; a C or C++ file is instead parsed in pieces cut at top-level
+	// boundaries, and its calls are read too.
 	ParseReasonOversized ParseReason = "oversized"
 
 	// ParseReasonEmpty (status skipped): the file has no bytes.
@@ -295,7 +296,7 @@ func ParseOutcomeLabel(status, parseError string) string {
 		case ParseReasonTooLarge:
 			return "skipped: over the size limit"
 		case ParseReasonOversized:
-			return "oversized: text and line scan, not parsed"
+			return "oversized: text and line scan, or parsed in pieces"
 		case ParseReasonNoGrammar:
 			return "skipped: no grammar"
 		case ParseReasonEmpty:

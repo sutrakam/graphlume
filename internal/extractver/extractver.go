@@ -172,9 +172,13 @@ const Shared = "13"
 //
 // c 4 (and cpp 4): the line scan of an oversized file reads a function
 // defined at the margin as a function (parse/linescan.go).
+//
+// c 5, cpp 5: an oversized file is parsed in pieces cut at top-level
+// boundaries, so its definitions are parsed ones and its calls are read
+// (parse/pieces.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 6, "c_sharp": 5, "tsx": 5,
-	"javascript": 4, "rust": 3, "cpp": 4, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 3, "c": 4}
+	"javascript": 4, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+	"kotlin": 3, "c": 5}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -77,23 +78,35 @@ func decodeText(src []byte) ([]byte, *parse.OffsetMap) {
 	return src, nil
 }
 
-// markOversized records a text file over the size limit: not parsed, its text
-// kept for search and its definitions read by a line scan (parse.ScanDefinitions).
-// The same on the full and the incremental path, so a re-indexed file cannot
-// differ from a full index.
+// markOversized records a text file over the size limit: not parsed whole, its
+// text kept for search. A C or C++ file is parsed in pieces cut at top-level
+// boundaries (parse.ParsePieces), so its definitions and calls are read; any
+// other file, or one with no such cut, has its definitions read by a line scan
+// (parse.ScanDefinitions). The same on the full and the incremental path, so a
+// re-indexed file cannot differ from a full index.
 //
 // The size reported is the file's on disk (File.SizeBytes), which is what the
 // limit was checked against: src may be the decoded text of a UTF-16 file,
 // shorter than the file.
-func markOversized(facts *FileFacts, src []byte, limit int64) {
+func markOversized(ctx context.Context, facts *FileFacts, src []byte, limit int64, p parse.Parser) *parse.Result {
 	size := facts.File.SizeBytes
 	if size <= 0 {
 		size = int64(len(src))
 	}
 	facts.File.ParseStatus = string(parse.StatusSkipped)
+	facts.Content = src
+	if res, n, ok := parse.ParsePieces(ctx, p, facts.File.Path, src, int(limit)); ok {
+		facts.File.ParseError = model.FormatParseError(model.ParseReasonOversized, fmt.Sprintf(
+			"%d bytes, over the %d byte limit (index.max_file_bytes): text is searchable and the file was parsed in %d pieces cut at top-level boundaries",
+			size, limit, n))
+		facts.Symbols = res.Symbols
+		facts.References = res.References
+		facts.Imports = res.Imports
+		return res
+	}
 	facts.File.ParseError = model.FormatParseError(model.ParseReasonOversized, fmt.Sprintf(
 		"%d bytes, over the %d byte limit (index.max_file_bytes): text is searchable and definitions are read by a line scan, not a parse",
 		size, limit))
-	facts.Content = src
 	facts.Symbols = parse.ScanDefinitions(facts.File.Path, facts.File.Language, src)
+	return &parse.Result{Symbols: facts.Symbols}
 }
