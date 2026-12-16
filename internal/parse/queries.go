@@ -216,6 +216,8 @@ var supplements = map[string]string{
 	// affected, which is why fixtures without decorators miss it.
 	"python": `
 (module (assignment left: (identifier) @name) @definition.constant)
+(type_alias_statement left: (type (identifier) @name)) @definition.type_alias
+(type_alias_statement left: (type (generic_type (identifier) @name))) @definition.type_alias
 `,
 
 	"rust": `
@@ -229,6 +231,8 @@ var supplements = map[string]string{
 	"cpp": `
 (class_specifier name: (type_identifier) @name body: (field_declaration_list)) @definition.class
 (struct_specifier name: (type_identifier) @name body: (field_declaration_list)) @definition.class
+(class_specifier name: (template_type name: (type_identifier) @name) body: (field_declaration_list)) @definition.class
+(struct_specifier name: (template_type name: (type_identifier) @name) body: (field_declaration_list)) @definition.class
 (enum_specifier name: (type_identifier) @name body: (enumerator_list)) @definition.enum
 ` + cppScopes,
 

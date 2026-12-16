@@ -48,6 +48,12 @@ conditional.cc	26	function	Get
 conditional.cc	36	function	Reset
 special.cc	3	class	Guard
 special.cc	6	function	Guard
+special.cc	18	class	Hasher
+special.cc	18	function	Of
+special.cc	19	class	Hasher
+special.cc	20	function	Of
+special.cc	22	class	Hasher
+special.cc	24	function	Of
 scopes.cc	1	package	shop
 scopes.cc	2	package	detail
 scopes.cc	5	interface	Small

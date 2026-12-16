@@ -65,3 +65,8 @@ class K:
 
 def helper(): pass
 def helper(): pass
+
+
+# PEP 695: a type statement, plain and generic, is a type alias.
+type Pair2 = tuple[int, int]
+type Listing[T] = list[T]

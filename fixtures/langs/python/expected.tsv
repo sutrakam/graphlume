@@ -17,5 +17,7 @@ sample.py	58	function	val
 sample.py	62	function	val
 sample.py	66	function	helper
 sample.py	67	function	helper
+sample.py	71	type_alias	Pair2
+sample.py	72	type_alias	Listing
 uses.py	4	function	base
 uses.py	8	function	show
