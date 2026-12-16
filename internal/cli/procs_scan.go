@@ -20,14 +20,15 @@ var errNoProcessSnapshot = errors.New("no process snapshot on this platform")
 var scanProcessSnapshot = platformProcessSnapshot
 
 // graphlumeSnapshotPIDs picks the graphlume.exe processes of the current user
-// from a snapshot, leaving out this process (self) and any other name.
-func graphlumeSnapshotPIDs(entries []procEntry, self int) []int {
+// from a snapshot, and its gl.exe copy when withShortCopy, leaving out this
+// process (self) and any other name.
+func graphlumeSnapshotPIDs(entries []procEntry, self int, withShortCopy bool) []int {
 	var pids []int
 	for _, e := range entries {
 		if e.PID <= 1 || e.PID == self || !e.Owned {
 			continue
 		}
-		if strings.EqualFold(e.Exe, "graphlume.exe") {
+		if strings.EqualFold(e.Exe, "graphlume.exe") || (withShortCopy && strings.EqualFold(e.Exe, "gl.exe")) {
 			pids = append(pids, e.PID)
 		}
 	}

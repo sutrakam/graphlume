@@ -21,8 +21,13 @@ func TestWindowsProcessScan(t *testing.T) {
 		{PID: 99, Exe: "graphlume.exe", Owned: true}, // this process
 		{PID: 0, Exe: "graphlume.exe", Owned: true},
 	}
-	if got := graphlumeSnapshotPIDs(entries, 99); !slices.Equal(got, []int{10, 11}) {
-		t.Fatalf("graphlumeSnapshotPIDs = %v, want [10 11]", got)
+	entries = append(entries, procEntry{PID: 15, Exe: "gl.exe", Owned: true})
+	if got := graphlumeSnapshotPIDs(entries, 99, false); !slices.Equal(got, []int{10, 11}) {
+		t.Fatalf("graphlumeSnapshotPIDs = %v, want [10 11]: a gl.exe GraphLume did not write is someone else's", got)
+	}
+	// With install.ps1 -ShortName's copy beside this binary, gl.exe is ours.
+	if got := graphlumeSnapshotPIDs(entries, 99, true); !slices.Equal(got, []int{10, 11, 15}) {
+		t.Fatalf("graphlumeSnapshotPIDs with the gl.exe copy = %v, want [10 11 15]", got)
 	}
 
 	was, wasPgrep, wasList := scanProcessSnapshot, pgrepUsable, projectProcesses

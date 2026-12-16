@@ -39,11 +39,17 @@ var upgradeExecutable = func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+	return upgradeExecutableFrom(exe)
+}
+
+// upgradeExecutableFrom is the binary an upgrade started as exe replaces:
+// the file a link resolves to, and graphlume.exe when exe is GraphLume's
+// gl.exe copy (refreshed after the upgrade).
+func upgradeExecutableFrom(exe string) (string, error) {
+	exe, err := filepath.EvalSymlinks(exe)
+	if err != nil {
 		return "", err
 	}
-	// Run as GraphLume's gl.exe copy, the upgrade replaces graphlume.exe and
-	// then refreshes the copy.
 	return canonicalExecutable(exe), nil
 }
 

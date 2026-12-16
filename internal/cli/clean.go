@@ -392,18 +392,22 @@ EXAMPLES:
 
 			// 5. Self-removal of the binary.
 			if self {
-				binaryPath, err := cleanBinarySelf(dryRun)
+				binaryPath, shortPaths, err := cleanBinarySelf(dryRun)
 				if err != nil {
 					return fmt.Errorf("self-removal: %w", err)
 				}
 				if doc != nil {
 					doc.Binary = binaryPath
+					doc.ShortName = shortPaths
 				}
 				verb := "Removed"
 				if dryRun {
 					verb = "Would remove"
 				}
 				_, _ = fmt.Fprintf(out, "%s %s GraphLume binary (%s)\n", successMark(out), verb, binaryPath)
+				for _, p := range shortPaths {
+					_, _ = fmt.Fprintf(out, "%s %s gl, the short name (%s)\n", successMark(out), verb, p)
+				}
 			}
 
 			if selfPM != "" {
@@ -520,7 +524,12 @@ func killGraphlumeProcesses(dryRun bool) (pids []int, registryOnly bool, err err
 	if !pgrepUsable() {
 		if entries, snapErr := scanProcessSnapshot(); snapErr == nil {
 			var stopped []int
-			for _, pid := range graphlumeSnapshotPIDs(entries, os.Getpid()) {
+			// gl.exe is GraphLume's only beside the marker install.ps1 -ShortName writes.
+			withCopy := false
+			if self, err := selfExecutable(); err == nil {
+				withCopy = hasShortCopy(filepath.Dir(self))
+			}
+			for _, pid := range graphlumeSnapshotPIDs(entries, os.Getpid(), withCopy) {
 				if !dryRun {
 					if err := stopProcess(pid); err != nil {
 						continue // already gone
@@ -538,12 +547,11 @@ func killGraphlumeProcesses(dryRun bool) (pids []int, registryOnly bool, err err
 	// checkout named graphlume, a `tail` of its log. Those must never be
 	// signalled.
 	selfPID := os.Getpid()
-	out, pgrepErr := exec.Command("pgrep", pgrepGraphlumeArgs()...).Output() //nolint:gosec // G204: fixed arguments and this process's own uid
-	if pgrepErr != nil {
-		return nil, false, nil //nolint:nilerr // no match: nothing to stop
-	}
+	// pgrep exits 1 when nothing matches; either name may match nothing.
+	out, _ := exec.Command("pgrep", pgrepGraphlumeArgs()...).Output()   //nolint:gosec // G204: fixed arguments and this process's own uid
+	short, _ := exec.Command("pgrep", pgrepShortNameArgs()...).Output() //nolint:gosec // G204: fixed arguments and this process's own uid
 	var stopped []int
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(string(out)+"\n"+string(short)), "\n") {
 		pid, err := strconv.Atoi(strings.TrimSpace(line))
 		if err != nil || pid == selfPID || pid <= 1 {
 			continue
@@ -602,7 +610,47 @@ func isGraphlumeExecutable(pid int) bool {
 		return false
 	}
 	name := filepath.Base(strings.TrimSpace(string(comm)))
-	return name == "graphlume" || name == "graphlume.exe"
+	if name == "graphlume" || name == "graphlume.exe" {
+		return true
+	}
+	if name != binname.Short {
+		return false
+	}
+	self, err := selfExecutable()
+	return err == nil && isOurShortNameProcess(pid, canonicalExecutable(self))
+}
+
+// pgrepShortNameArgs lists this user's processes named exactly gl: GraphLume
+// started by its short name, or any other program called gl, which
+// isOurShortNameProcess tells apart.
+func pgrepShortNameArgs() []string {
+	return []string{"-u", strconv.Itoa(os.Getuid()), "-x", binname.Short}
+}
+
+// isOurShortNameProcess reports whether pid, a process named gl, runs the
+// same file as self. A gl that is another program is never signalled.
+func isOurShortNameProcess(pid int, self string) bool {
+	exe := processExecutable(pid)
+	return exe != "" && sameExecutable(exe, self)
+}
+
+// processExecutable is the path of the file pid runs: /proc/<pid>/exe on
+// Linux, else ps's command path when it is absolute (macOS, the BSDs); ""
+// when neither says.
+func processExecutable(pid int) string {
+	if runtime.GOOS == "linux" {
+		if p, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe")); err == nil {
+			return p
+		}
+	}
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	if err != nil {
+		return ""
+	}
+	if p := strings.TrimSpace(string(out)); filepath.IsAbs(p) {
+		return p
+	}
+	return ""
 }
 
 // stopProcess sends SIGTERM, waits up to two seconds for the process to exit,
@@ -916,30 +964,35 @@ var selfExecutable = func() (string, error) {
 	return execPath, nil
 }
 
-func cleanBinarySelf(dryRun bool) (string, error) {
+// cleanBinarySelf removes this binary and, with it, GraphLume's gl: the link
+// beside it, or on Windows the gl.exe copy and its marker. It returns the
+// binary's path and the gl paths it removed (or, with dryRun, would remove).
+func cleanBinarySelf(dryRun bool) (string, []string, error) {
 	execPath, err := selfExecutable()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	execPath = canonicalExecutable(execPath)
 	if pm := packageManagerOf(execPath); pm != "" {
-		return execPath, fmt.Errorf("%s was installed by %s; remove it with %s so the package manager's records stay consistent",
+		return execPath, nil, fmt.Errorf("%s was installed by %s; remove it with %s so the package manager's records stay consistent",
 			execPath, pm, packageManagerUninstall[pm])
 	}
-	link := ownShortLink(execPath)
+	var short []string
+	if link := ownShortLink(execPath); link != "" {
+		short = append(short, link)
+	}
+	if dir := filepath.Dir(execPath); hasShortCopy(dir) {
+		short = append(short, filepath.Join(dir, binname.Short+".exe"), filepath.Join(dir, shortCopyMarker))
+	}
 	if !dryRun {
 		if err := os.Remove(execPath); err != nil {
-			return execPath, fmt.Errorf("remove binary %s: %w", execPath, err)
+			return execPath, nil, fmt.Errorf("remove binary %s: %w", execPath, err)
 		}
-		if link != "" {
-			_ = os.Remove(link) // the binary is gone; a link left behind would only dangle
-		}
-		if dir := filepath.Dir(execPath); hasShortCopy(dir) {
-			_ = os.Remove(filepath.Join(dir, binname.Short+".exe"))
-			_ = os.Remove(filepath.Join(dir, shortCopyMarker))
+		for _, p := range short {
+			_ = os.Remove(p) // the binary is gone; gl left behind would only dangle or run stale
 		}
 	}
-	return execPath, nil
+	return execPath, short, nil
 }
 
 // ownShortLink is the gl beside execPath when it is a link to execPath, the

@@ -249,13 +249,20 @@ func hookRoot(g *Global, cwd string) string {
 // hookBinary is how a rewritten command names this program: by name when the
 // shell will find it, else by its path.
 func hookBinary() string {
-	if _, err := exec.LookPath("graphlume"); err == nil {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = ""
+	}
+	return hookBinaryFrom(exec.LookPath, exe)
+}
+
+// hookBinaryFrom is hookBinary for a PATH lookup and this binary's path exe
+// ("" when unknown). A path started through the gl link names graphlume.
+func hookBinaryFrom(lookPath func(string) (string, error), exe string) string {
+	if _, err := lookPath("graphlume"); err == nil || exe == "" {
 		return "graphlume"
 	}
-	if exe, err := os.Executable(); err == nil {
-		return hookrouter.Quote(exe)
-	}
-	return "graphlume"
+	return hookrouter.Quote(canonicalExecutable(exe))
 }
 
 // openHookIndex opens the project's index for one question. It is nil when

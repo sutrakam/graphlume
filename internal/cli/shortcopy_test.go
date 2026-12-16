@@ -64,7 +64,7 @@ func TestCleanSelfRemovesShortCopy(t *testing.T) {
 	old := selfExecutable
 	selfExecutable = func() (string, error) { return filepath.Join(dir, "graphlume.exe"), nil }
 	t.Cleanup(func() { selfExecutable = old })
-	if _, err := cleanBinarySelf(false); err != nil {
+	if _, _, err := cleanBinarySelf(false); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"graphlume.exe", "gl.exe", shortCopyMarker} {
