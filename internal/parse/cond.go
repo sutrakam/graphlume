@@ -605,6 +605,14 @@ type condPlan struct {
 
 func (p *condPlan) empty() bool { return p == nil || !p.anySelected() }
 
+// selectAll masks every group.
+func (p *condPlan) selectAll(src []byte) {
+	for i := range p.selected {
+		p.selected[i] = true
+	}
+	p.computeBlanked(src)
+}
+
 func (p *condPlan) anySelected() bool {
 	for _, s := range p.selected {
 		if s {
