@@ -28,6 +28,9 @@ func TestLuaResolution(t *testing.T) {
 		{"app/models/order.lua:total", "app/util.lua:log", high},
 		{"app/models/order.lua:total", "app/money.lua:zero", high},
 		{"spec/cart_spec.lua:(top level)", "app/cart.lua:new", high},
+		// `Money.new(...)` inside money.lua: a call on the file's own table.
+		{"app/money.lua:zero", "app/money.lua:new", high},
+		{"app/money.lua:add", "app/money.lua:new", high},
 	}
 	forbid := []want{
 		{Src: "app/cart.lua", Dst: "app/logger.lua"},
