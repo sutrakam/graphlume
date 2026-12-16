@@ -195,7 +195,7 @@ const Shared = "13"
 // go 6: a composite literal of a named type (`T{}`, `&pkg.T{}`) is recorded
 // as a construction of that type (parse/lang_go.go).
 //
-// lua 1: calls inside a closure that is neither a definition nor a call
+// lua 1: a bare base-library call the file does not bind is dropped; calls inside a closure that is neither a definition nor a call
 // argument, with no definition around it, are not recorded as the top
 // level's (parse/lang_lua_closures.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
