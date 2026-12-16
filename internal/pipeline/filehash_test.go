@@ -113,6 +113,8 @@ func mutateSymbolFor(t *testing.T, s *model.Symbol, sigField string) {
 		s.ReturnType += "x"
 	case "Private":
 		s.Private = !s.Private
+	case "Alias":
+		s.Alias = !s.Alias
 	case "Trait":
 		s.Trait = !s.Trait
 	case "Singleton":
