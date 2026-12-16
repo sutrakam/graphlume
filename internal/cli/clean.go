@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/sutrakam/graphlume/internal/binname"
 	"github.com/sutrakam/graphlume/internal/claudeconfig"
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/instrfile"
@@ -924,12 +925,29 @@ func cleanBinarySelf(dryRun bool) (string, error) {
 		return execPath, fmt.Errorf("%s was installed by %s; remove it with %s so the package manager's records stay consistent",
 			execPath, pm, packageManagerUninstall[pm])
 	}
+	link := ownShortLink(execPath)
 	if !dryRun {
 		if err := os.Remove(execPath); err != nil {
 			return execPath, fmt.Errorf("remove binary %s: %w", execPath, err)
 		}
+		if link != "" {
+			_ = os.Remove(link) // the binary is gone; a link left behind would only dangle
+		}
 	}
 	return execPath, nil
+}
+
+// ownShortLink is the gl beside execPath when it is a link to execPath, the
+// one an installer adds; "" when there is none or it is some other gl.
+func ownShortLink(execPath string) string {
+	link := filepath.Join(filepath.Dir(execPath), binname.Short)
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return ""
+	}
+	if sameExecutable(link, execPath) {
+		return link
+	}
+	return ""
 }
 
 func printCleanExplanation(w io.Writer) {

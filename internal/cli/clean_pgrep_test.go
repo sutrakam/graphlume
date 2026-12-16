@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -64,5 +65,45 @@ func TestCleanProcessesWithoutPgrepUsesRegistry(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Only registered GraphLume processes") {
 		t.Errorf("no warning that discovery was limited:\n%s", out.String())
+	}
+}
+
+// clean --self removes the gl link beside the binary with it, so no dangling
+// gl is left on PATH; a gl that is not a link to this binary stays.
+func TestCleanSelfRemovesGLLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	for _, foreign := range []bool{false, true} {
+		dir := t.TempDir()
+		exe := filepath.Join(dir, "graphlume")
+		if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gl := filepath.Join(dir, "gl")
+		if foreign {
+			if err := os.WriteFile(gl, []byte("#!/bin/sh\necho other\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.Symlink("graphlume", gl); err != nil {
+			t.Fatal(err)
+		}
+		old := selfExecutable
+		selfExecutable = func() (string, error) { return exe, nil }
+		_, err := cleanBinarySelf(false)
+		selfExecutable = old
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(exe); !os.IsNotExist(err) {
+			t.Errorf("binary still there: %v", err)
+		}
+		_, err = os.Lstat(gl)
+		if foreign && err != nil {
+			t.Errorf("a gl that is not ours was removed: %v", err)
+		}
+		if !foreign && !os.IsNotExist(err) {
+			t.Errorf("gl link left behind: %v", err)
+		}
 	}
 }
