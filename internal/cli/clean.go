@@ -921,6 +921,7 @@ func cleanBinarySelf(dryRun bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	execPath = canonicalExecutable(execPath)
 	if pm := packageManagerOf(execPath); pm != "" {
 		return execPath, fmt.Errorf("%s was installed by %s; remove it with %s so the package manager's records stay consistent",
 			execPath, pm, packageManagerUninstall[pm])
@@ -932,6 +933,10 @@ func cleanBinarySelf(dryRun bool) (string, error) {
 		}
 		if link != "" {
 			_ = os.Remove(link) // the binary is gone; a link left behind would only dangle
+		}
+		if dir := filepath.Dir(execPath); hasShortCopy(dir) {
+			_ = os.Remove(filepath.Join(dir, binname.Short+".exe"))
+			_ = os.Remove(filepath.Join(dir, shortCopyMarker))
 		}
 	}
 	return execPath, nil

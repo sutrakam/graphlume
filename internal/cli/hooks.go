@@ -875,8 +875,14 @@ func canonicalExecutable(exe string) string {
 	if binname.Invoked(exe) != binname.Short {
 		return exe
 	}
-	sibling := filepath.Join(filepath.Dir(exe), binname.Canonical)
+	// graphlume beside it, with gl's own extension (gl.exe -> graphlume.exe):
+	// the same file through a link, or the binary install.ps1 copied gl.exe
+	// from when its marker says so.
+	sibling := filepath.Join(filepath.Dir(exe), binname.Canonical+filepath.Ext(exe))
 	if sameExecutable(exe, sibling) {
+		return sibling
+	}
+	if _, err := os.Stat(sibling); err == nil && hasShortCopy(filepath.Dir(exe)) {
 		return sibling
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil && binname.Invoked(resolved) != binname.Short {

@@ -39,7 +39,12 @@ var upgradeExecutable = func() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(exe)
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return "", err
+	}
+	// Run as GraphLume's gl.exe copy, the upgrade replaces graphlume.exe and
+	// then refreshes the copy.
+	return canonicalExecutable(exe), nil
 }
 
 // signatureCheck verifies the release's SHA256SUMS (at sums) against its
@@ -212,7 +217,10 @@ func installRelease(ctx context.Context, rep *upgradeReport, base, tag string, r
 		}
 		return fmt.Errorf("download %s: %w", archive, err)
 	}
-	return replaceBinary(ctx, rep.Binary, got, tmp)
+	if err := replaceBinary(ctx, rep.Binary, got, tmp); err != nil {
+		return err
+	}
+	return refreshShortCopy(rep.Binary)
 }
 
 // upgradeArchive names this platform's archive in the checksum list and its
