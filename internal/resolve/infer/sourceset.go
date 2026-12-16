@@ -137,7 +137,6 @@ func kotlinExpectActual(from string, cands []registry.SymbolIndexEntry) []regist
 	if !anyActual || len(cands) < 2 {
 		return cands
 	}
-	at := kotlinSourceSet(from)
 	keep := map[string]string{} // set key -> file kept
 	type set struct {
 		expectFiles, actualFiles []string
@@ -164,10 +163,10 @@ func kotlinExpectActual(from string, cands []registry.SymbolIndexEntry) []regist
 			continue
 		}
 		chosen := s.expectFiles[0]
-		if at != setUnknown && at != setCommon {
+		if at := sourceSetBase(from); at != "" {
 			var mine []string
 			for _, f := range s.actualFiles {
-				if kotlinSourceSet(f) == at {
+				if sourceSetBase(f) == at {
 					mine = append(mine, f)
 				}
 			}
@@ -226,4 +225,26 @@ func appendOnce(xs []string, x string) []string {
 		}
 	}
 	return append(xs, x)
+}
+
+// sourceSetBase is the platform a source set's name states, for matching a
+// caller's set with the set of an actual declaration: jvm for jvmMain and
+// jvmTest. "" for common code, for a set that is not a multiplatform one
+// (`main`), and for no set at all. An intermediate set (nativeMain) is
+// matched only by itself: it cannot see the actuals of the leaf sets
+// beneath it (mingwX64Main, unixMain).
+func sourceSetBase(p string) string {
+	segs := strings.Split(p, "/")
+	for i := 0; i+2 < len(segs); i++ {
+		if segs[i] != "src" {
+			continue
+		}
+		set := segs[i+1]
+		base := strings.TrimSuffix(strings.TrimSuffix(set, "Main"), "Test")
+		if base == set || base == "" || base == "common" {
+			return ""
+		}
+		return base
+	}
+	return ""
 }
