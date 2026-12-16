@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
+
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 // phpQualifiedShape reads the receiver of a PHP call on a class written with
@@ -127,4 +129,76 @@ func balancedEndQuoted(language, text string, at int) int {
 		}
 	}
 	return -1
+}
+
+// phpDocblockVar reads `/** @var Adapter $a */` written as the statement just
+// before the assignment `$a = ...` n, PHP's convention for stating what a local
+// holds where the value does not say. Only a docblock (`/**`) that names this
+// variable and one class, optionally nullable (`?A`, `A|null`), counts; a
+// union, an array, a generic or a tag on another variable states nothing.
+func (w *shWalker) phpDocblockVar(n *ts.Node, name string) string {
+	if n.Type(w.lang) != "assignment_expression" {
+		return ""
+	}
+	stmt := n.Parent()
+	if stmt == nil || stmt.Type(w.lang) != "expression_statement" {
+		return ""
+	}
+	parent := stmt.Parent()
+	if parent == nil {
+		return ""
+	}
+	var prev *ts.Node
+	for i := 0; i < parent.NamedChildCount(); i++ {
+		c := parent.NamedChild(i)
+		if c == nil {
+			continue
+		}
+		if c.StartByte() == stmt.StartByte() && c.EndByte() == stmt.EndByte() {
+			break
+		}
+		prev = c
+	}
+	if prev == nil || prev.Type(w.lang) != "comment" {
+		return ""
+	}
+	text := w.text(prev)
+	if !strings.HasPrefix(text, "/**") {
+		return ""
+	}
+	i := strings.Index(text, "@var")
+	if i < 0 || strings.Count(text, "@var") != 1 {
+		return ""
+	}
+	fields := strings.Fields(strings.TrimSuffix(text[i+len("@var"):], "*/"))
+	if len(fields) < 2 || fields[1] != "$"+name {
+		return ""
+	}
+	typ := strings.TrimPrefix(fields[0], "?")
+	if a, b, ok := strings.Cut(typ, "|"); ok {
+		switch {
+		case strings.EqualFold(b, "null"):
+			typ = a
+		case strings.EqualFold(a, "null"):
+			typ = b
+		default:
+			return ""
+		}
+	}
+	typ = strings.TrimPrefix(typ, `\`)
+	if phpLeadingClassName(typ) != typ || phpPseudoTypes[strings.ToLower(typ)] {
+		return ""
+	}
+	if strings.Contains(typ, `\`) {
+		return typ
+	}
+	return normalizeType(typ)
+}
+
+// phpPseudoTypes are the type names a docblock may write that name no class.
+var phpPseudoTypes = map[string]bool{
+	"string": true, "int": true, "integer": true, "float": true, "double": true, "bool": true,
+	"boolean": true, "array": true, "mixed": true, "object": true, "callable": true,
+	"iterable": true, "self": true, "static": true, "parent": true, "void": true, "null": true,
+	"false": true, "true": true, "resource": true, "never": true, "scalar": true,
 }

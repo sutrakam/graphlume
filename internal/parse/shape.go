@@ -1423,6 +1423,9 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		}
 		typ = w.constructedType(value)
 	}
+	if typ == "" && w.language == "php" && len(names) == 1 {
+		typ = w.phpDocblockVar(n, names[0].text)
+	}
 	target := w.bindingScope(scope, isField)
 	var from uint32
 	if typ == "" && value != nil && w.scopes[target].kind == shFunc {

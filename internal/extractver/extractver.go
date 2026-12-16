@@ -181,8 +181,11 @@ const Shared = "13"
 // from an object the repository does not define (`const { assign } =
 // Object`) is a definition, flagged an alias, when the file calls or exports
 // it (parse/lang_javascript.go).
+//
+// php 3: a docblock `/** @var Adapter $a */` written just before `$a = ...`
+// states the class the local holds (parse/php_qualified.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 7, "c_sharp": 5, "tsx": 6,
-	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 3, "c": 5}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
