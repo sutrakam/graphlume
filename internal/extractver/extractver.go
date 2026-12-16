@@ -181,7 +181,10 @@ const Shared = "13"
 // from an object the repository does not define (`const { assign } =
 // Object`) is a definition, flagged an alias, when the file calls or exports
 // it (parse/lang_javascript.go).
-var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 7, "c_sharp": 5, "tsx": 6,
+//
+// go 6: a composite literal of a named type (`T{}`, `pkg.T{}`) is recorded as
+// the construction of T (parse/queries.go).
+var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 5, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 3, "c": 5}
 
