@@ -29,7 +29,7 @@ mcp:
 
 | Profile | Tools |
 |---|---|
-| `compact` | 1: `graphlume` (front-door interface of about 1,330 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, pack, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
+| `compact` | 1: `graphlume` (front-door interface of about 1,410 tokens of schema; actions: explore, context, search, symbol, callers, callees, references, writers, impact, tests, diff, compress_diff, changes, implementations, overview, query, outline, skeleton, handoff, pack, endpoints, outbound, tables, blindspots, plan, rename, config, patch, paths, flow_verdict (FOUND, NO_FLOW or UNKNOWN, naming the coverage gaps), traceback (a pasted stack trace mapped to ranked suspects), mentions, history, flows (the ordered call steps from each entry point, grouped by community), gates (the conditions that decide whether a line runs) and flows_to (the assignments whose values may reach a line), shape_check (the fields a route's handler sends against the properties its consumers read), api_impact (a route's consumers), both from the program dependence graph `index --pdg` turns on, pattern (structural search with a code snippet; a rewrite comes back as a plan applied by `plan_token`), projects, and estate when an estate is configured) |
 | `minimal` (default) | 8: `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21: the 8 above and `tests`, `impact`, `coverage`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `plan`, `blindspots`, `changes`, `implementations` |
 | `full` | 56: the 21 above and `dependency`, `diff` (the old name of `compress_diff`, kept for one release), `patch`, `preview_edit`, `owners`, `callees`, `trace`, `deadcode`, `deprecated`, `hotspots`, `busfactor`, `communities`, `graph`, `structure`, `stats`, `prompt`, `handoff`, `taint`, `skeleton`, `precheck`, `scope`, `stacktrace`, `estate` (registered only when an estate is configured), and the report tools `policy`, `arch`, `deps`, `licenses`, `vulns`, `sbom`, `tour`, `adr`, `lessons`, `events`, `upkeep`, `rundiff` (registered wherever the CLI serves tools; see [the report tools](#policy)), so 55 without an estate |
@@ -42,13 +42,13 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 
 | Tool | Profile | Parameters | What it does |
 |---|---|---|---|
-| `context` | minimal (default) | `task`, `count_only`, `cursor`, `expand`, `fresh`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset`, `seeds`, `view`, `within` | Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand. |
+| `context` | minimal (default) | `task`, `count_only`, `cursor`, `expand`, `fresh`, `hub_degree_limit`, `limit`, `max_files`, `max_tokens`, `min_confidence`, `offset`, `seeds`, `view`, `within`, `fields` | Call this BEFORE EDITING: when you are about to change code, call it before exploring the repository by hand. |
 | `overview` | minimal (default) | none | Call this to ORIENT in a repository you do not know yet; to start a task, call context instead. |
-| `search` | minimal (default) | `query` (required), `expand`, `limit`, `offset`, `within`, `lang`, `mode` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
-| `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence`, `offset`, `match`, `within` | Locate a symbol's definition by name. |
+| `search` | minimal (default) | `query` (required), `expand`, `limit`, `offset`, `within`, `lang`, `mode`, `fields` | Full-text search across indexed source, and by meaning when semantic search is enabled. |
+| `symbol` | minimal (default) | `name` (required), `kind`, `min_confidence`, `offset`, `match`, `within`, `fields` | Locate a symbol's definition by name. |
 | `definition` | minimal (default) | `name` (required), `fresh`, `line`, `min_confidence`, `path` | Get a symbol's definition with a bounded source excerpt and its immediate relationships. |
-| `references` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find where a symbol is used. |
-| `callers` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
+| `references` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within`, `fields` | Find where a symbol is used. |
+| `callers` | minimal (default) | `name` (required), `count_only`, `cursor`, `exclude_tests`, `limit`, `line`, `min_confidence`, `offset`, `path`, `within`, `fields` | Find the functions and methods that call a symbol — the callers, not merely the files mentioning it. |
 | `tests` | standard | `changed`, `count_only`, `cursor`, `files`, `hub_degree_limit`, `limit`, `line`, `max_depth`, `min_confidence`, `offset`, `path`, `symbol` | Find the tests covering a symbol, and which signal found each one — a proven call edge is far stronger evidence than a matching filename, and the response names which you got. |
 | `impact` | standard | `symbol`, `count_only`, `cursor`, `enumerate`, `exclude_tests`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `mode`, `offset`, `path`, `planned_files`, `planned_symbols` | Before changing a symbol, find out what depends on it. |
 | `coverage` | standard | none | Ask this when a callers, references or impact result came back shorter than you expected, BEFORE concluding anything from it. |
@@ -61,13 +61,13 @@ The front door's `at` argument answers `symbol`, `search`, `callers`, `callees`,
 | `diff` | full | `diff` (required) | Alias of compress_diff, kept for one release so a client that learnt the old name keeps working: it compresses a unified git diff in the same way. |
 | `plan` | standard | `symbol` (required), `count_only`, `cursor`, `hub_degree_limit`, `limit`, `line`, `min_confidence`, `offset`, `path` | Generate an ordered change plan for a symbol: the direct callers the index bound, a risk level, the test files found to cover it, and the steps in order. |
 | `blindspots` | standard | `count_only`, `cursor`, `kind`, `limit`, `offset` | Audit the repository for code intelligence blindspots and hidden risks. |
-| `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
+| `explore` | minimal (default) | `name` (required), `fresh`, `limit`, `line`, `min_confidence`, `path`, `fields` | Deep-dive on a symbol in one call: returns its definition with verbatim line-numbered source excerpt, upstream callers, downstream callees, blast-radius impact summary, and linked HTTP routes. |
 | `changes` | standard | `base`, `budget`, `count_only`, `cursor`, `head`, `kind`, `limit`, `min_confidence`, `offset`, `view` | Find out what a range of commits puts at risk: the symbols the change touched, everything those can reach, and the tests among them. |
 | `patch` | full | `content`, `diff`, `path` | Dry-run a change before writing it: pass a unified diff (one or more files), or one file's path and full new content. |
 | `preview_edit` | full | `content` (required), `path` (required) | Preview one file's edit before writing it: pass the file's path and the full content you propose. |
 | `owners` | full | `symbol` (required), `limit`, `line`, `months`, `path` | Find who has recent context on the code a change would touch: the people who have lately changed the symbols a change to this one can reach, ranked by how much of that code they have worked on. |
-| `callees` | full | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
-| `implementations` | standard | `name` (required), `count_only`, `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
+| `callees` | full | `name` (required), `count_only`, `cursor`, `limit`, `line`, `min_confidence`, `offset`, `path`, `fields` | List what a symbol calls: the definitions inside this repository that its body invokes, each with the file and line of the call and how the binding was established (exact, high, medium or low). |
+| `implementations` | standard | `name` (required), `count_only`, `cursor`, `direct_only`, `limit`, `line`, `min_confidence`, `offset`, `path`, `fields` | List a type's hierarchy in both directions: what implements or extends it, directly or through other subtypes, and what it implements or extends itself. |
 | `trace` | full | `from` (required), `exclude`, `from_line`, `from_path`, `kinds`, `max_depth`, `member`, `min_confidence`, `through`, `to`, `to_line`, `to_path`, `via`, `via_line`, `via_path` | Find how one symbol reaches another: the shortest chains of calls and references from 'from' to 'to', hop by hop, each hop with its file, line and confidence. |
 | `deadcode` | full | `include_exported`, `include_test_only`, `limit`, `min_certainty`, `path` | List definitions that nothing in the index calls or references, graded by how far that can be trusted. |
 | `deprecated` | full | `limit`, `min_confidence`, `path` | List the definitions their authors marked deprecated (a Go 'Deprecated:' paragraph, @Deprecated, JSDoc @deprecated, C# [Obsolete], Rust #[deprecated], Python warnings.deprecated) and, under each, the callers the index still holds, graded by confidence tier. Use it to plan a migration off an old API or to check that nothing new started using one. A use the index cannot bind (reflection, another repository) is not listed, so no caller shown does not mean none exists. |
@@ -123,6 +123,7 @@ Call this BEFORE EDITING: when you are about to change code, call it before expl
 | `seeds` | array | no | Symbols to build the pack around, each a symbol id or a name or qualified name such as 'billing.Process'. They start the walk whatever the task says. A name that matches more than one definition is refused with its candidates: re-send the id or a qualified name. At most 10. |
 | `view` | string | no | 'bodies' serves each item's source. By default an item gives its file and line range only, which an agent reads when it needs the code. |
 | `within` | string | no | Only items under this path (a directory or one file), e.g. 'src/'. |
+| `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 The answer also carries a stable block (`stable_context`, and a
 `stable_context: prefix_sha256=...` line in the text): the files not to open in
@@ -196,6 +197,7 @@ Full-text search across indexed source. Prefer this over your own grep: it searc
 | `lang` | string | no | Only files in this language, e.g. 'go' or 'python'. |
 | `offset` | integer | no | Files to skip, for the next page. The answer says when more match. |
 | `mode` | string | no | lexical (full text), semantic (symbols by meaning, test files included) or hybrid (both, fused). Default hybrid when semantic search is enabled, else lexical. |
+| `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 `mode` matters only where the user has enabled semantic search (`graphlume semantic enable`, in a terminal; no tool can enable it or fetch its model). Without it every mode is a lexical search, and the answer says so. `hybrid` fuses the full-text ranking with the semantic one by reciprocal rank and returns files; `semantic` returns symbols. The semantic ranking in `hybrid` leaves out the symbols of test files unless the query names tests (a word such as `test`, `tests` or `spec`, also inside an identifier like `CallbackControllerTest`): in the recall harness that raised hybrid recall@5 from 52.5 to 57.5 on GraphLume and from 39.0 to 47.5 on a private 17,730-file corpus, and left the payment fixture at 87.5. `semantic` ranks test files' symbols too. A result found only by meaning is tagged `discovery_mode=semantic_seed` and carries no confidence: it is a lead to verify, never a relationship. If the stored vectors cannot answer (made by another model, say), the answer is the lexical one with one note.
 
@@ -229,6 +231,7 @@ Locate a symbol's definition by name. Faster and more precise than searching whe
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `match` | string | no | How the name is matched: exact (default), prefix (names that start with it) or fuzzy (prefix, substring and near-miss spellings, best first). |
 | `within` | string | no | Keep only definitions in this file or under this directory (e.g. 'src/'). |
+| `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 ### `definition`
 
@@ -274,6 +277,7 @@ Find where a symbol is used. Every result carries a confidence tier: 'exact' mea
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
 | `within` | string | no | Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone. |
+| `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 #### `writers` (front-door action)
 
@@ -295,6 +299,7 @@ Find the functions and methods that call a symbol — the callers, not merely th
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
 | `within` | string | no | Keep only rows whose call site is in this file or under this directory (e.g. 'src/'). The first line and the verdict then describe those rows alone. |
+| `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 ### `tests`
 
@@ -488,6 +493,7 @@ Deep-dive on a symbol in one call: returns its definition with verbatim line-num
 | `line` | integer | no | 1-based line number for precise symbol selection. |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `path` | string | no | File path to disambiguate symbol. |
+| `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 ### `changes`
 
@@ -555,6 +561,7 @@ List what a symbol calls: the definitions inside this repository that its body i
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 ### `implementations`
 
@@ -571,6 +578,7 @@ List a type's hierarchy in both directions: what implements or extends it, direc
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
 | `path` | string | no | File or directory of the definition, to choose between symbols that share the name. |
+| `fields` | array | no | Project only these item fields (e.g. symbol, path, line, why, excerpt), to save tokens. |
 
 ### `trace`
 

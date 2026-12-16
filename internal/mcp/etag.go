@@ -91,6 +91,13 @@ var contentEtagActions = map[string]bool{
 // The index revision, notes and any timing are left out on purpose.
 func contentEtag(action string, args frontdoorArgs, r *Response) string {
 	args.IfNoneMatch = ""
+	// skeleton is an alias of outline: one answer, one etag.
+	if action == "skeleton" {
+		action = "outline"
+	}
+	if strings.EqualFold(strings.TrimSpace(args.Action), "skeleton") {
+		args.Action = "outline"
+	}
 	raw, _ := json.Marshal(args)
 	h := sha256.New()
 	fmt.Fprintf(h, "content\x00%s\x00", action)
@@ -119,7 +126,7 @@ func notModifiedSummary(tag, what string) string {
 // still current.
 func (s *Server) graphlumeFrontdoor(ctx context.Context, req *sdk.CallToolRequest, args frontdoorArgs) (*sdk.CallToolResult, *Response, error) {
 	if err := mergeParams(&args); err != nil {
-		return failWith("invalid_argument", "Pass params as a JSON object matching front-door fields.", "%v", err)
+		return failEcho("invalid_argument", "Pass params as a JSON object matching front-door fields.", "invalid params"+errEvidenceTail, err.Error())
 	}
 	if act := strings.ToLower(strings.TrimSpace(args.Action)); args.Budget != 0 && !readsBudget(act, args) {
 		return failWith("invalid_argument",

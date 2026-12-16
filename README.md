@@ -284,7 +284,7 @@ Every command, by task: [capabilities](docs/capabilities.md). The same answers a
 | `minimal` | 8 | `context`, `overview`, `search`, `symbol`, `definition`, `references`, `callers`, `explore` |
 | `standard` | 21 | minimal plus `impact`, `tests`, `plan`, `rename`, `endpoints`, `tables`, `config`, `outline`, `compress_diff`, `coverage`, `blindspots`, `changes`, `implementations` |
 | `full` | 55 | standard plus `trace`, `callees`, `owners`, `hotspots`, `deadcode`, `arch`, `policy`, `deps`, `vulns`, `sbom`, `events`, the session tools `scope`, `prompt` and `handoff`, `skeleton`, `precheck`, `taint` and more |
-| `compact` | 1 | a single front-door tool of about 1,330 tokens, which also routes `skeleton` and `handoff` |
+| `compact` | 1 | a single front-door tool of about 1,410 tokens, which also routes `skeleton` and `handoff` |
 
 `serve`, `init`, `install` and `setup` use `minimal` unless told otherwise; change it with `--profile <name>` or `mcp.profile` in `.graphlume.yml`. Reference: [MCP tools](docs/reference/mcp-tools.md) and [CLI reference](docs/CLI.md).
 </details>
@@ -401,7 +401,7 @@ Run the install script from the [Quickstart](#quickstart), then `graphlume init 
 
 ### How does GraphLume connect to my agent over MCP?
 
-`graphlume init --all` registers GraphLume's MCP server with your agents. The default profile exposes 8 tools; the `compact` profile exposes one front-door tool of about 1,330 tokens. See [MCP tools](docs/reference/mcp-tools.md).
+`graphlume init --all` registers GraphLume's MCP server with your agents. The default profile exposes 8 tools; the `compact` profile exposes one front-door tool of about 1,410 tokens. See [MCP tools](docs/reference/mcp-tools.md).
 
 ### Does GraphLume reduce the context my agent reads?
 

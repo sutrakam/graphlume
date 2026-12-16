@@ -44,7 +44,7 @@ func (s *Server) exploreTool(ctx context.Context, req *sdk.CallToolRequest, args
 func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, args exploreArgs) (*sdk.CallToolResult, *Response, error) {
 	var err error
 	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
-		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
 	}
 	name := strings.TrimSpace(args.Name)
 	if name == "" {

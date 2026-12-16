@@ -113,6 +113,10 @@ const exemptCompareSnapshots = "compare reads two committed snapshot indexes fro
 
 var jobExempt = map[contractCheck]string{checkPending: exemptJobIndex, checkNoIndex: exemptJobIndex}
 
+const exemptDescribeIndex = "describe answers from the front door's own action table, not from the index"
+
+var describeExempt = map[contractCheck]string{checkPending: exemptDescribeIndex, checkNoIndex: exemptDescribeIndex}
+
 const exemptEstateIndex = "estate answers from the estate members' own indexes through the estate service, " +
 	"not from this project's index (estate.go)"
 
@@ -255,8 +259,9 @@ func contractActionCases() map[string]contractCase {
 		"pattern":      a("pattern", map[string]any{"query": "Service($$$A)", "lang": "go", "limit": 500}),
 		"projects": a("projects", nil,
 			map[contractCheck]string{checkPending: exemptProjectsIndex, checkNoIndex: exemptProjectsIndex}),
-		"index":  a("index", nil, jobExempt),
-		"status": a("status", nil, jobExempt),
+		"index":    a("index", nil, jobExempt),
+		"status":   a("status", nil, jobExempt),
+		"describe": a("describe", map[string]any{"name": "search"}, describeExempt),
 		"batch": a("batch", map[string]any{"items": []any{
 			map[string]any{"action": "callers", "args": map[string]any{"name": "Service", "limit": 500}},
 			map[string]any{"action": "search", "args": map[string]any{"query": "handle", "limit": 500}},

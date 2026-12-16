@@ -197,7 +197,7 @@ func wordRuns(s string) []string {
 func (s *Server) searchCode(ctx context.Context, req *sdk.CallToolRequest, args searchArgs) (*sdk.CallToolResult, *Response, error) {
 	var err error
 	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
-		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
 	}
 	if strings.TrimSpace(args.Query) == "" {
 		return failWith("invalid_argument",

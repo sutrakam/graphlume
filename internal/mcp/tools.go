@@ -1031,7 +1031,7 @@ func matchesWithinPath(filePath, within string) bool {
 func (s *Server) findSymbol(ctx context.Context, req *sdk.CallToolRequest, args symbolArgs) (*sdk.CallToolResult, *Response, error) {
 	var err error
 	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
-		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
 	}
 	listing := strings.TrimSpace(args.Name) == "" &&
 		(strings.TrimSpace(args.Within) != "" || strings.TrimSpace(args.Kind) != "")
@@ -1482,7 +1482,7 @@ func (s *Server) relationshipQuery(ctx context.Context, req *sdk.CallToolRequest
 func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolRequest, args siteArgs, callersOnly bool, tool, label string, kinds []string) (*sdk.CallToolResult, *Response, error) {
 	var err error
 	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
-		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
 	}
 	q := symbolQuery{Param: "name", PathParam: "path", LineParam: "line",
 		Name: args.Name, Path: args.Path, Line: args.Line, Within: args.Within, ExcludeTests: args.ExcludeTests}

@@ -160,7 +160,7 @@ func (s *Server) applyCoverage(resp *Response, cov coverage, subject string) {
 func (s *Server) findCallees(ctx context.Context, req *sdk.CallToolRequest, args relationArgs) (*sdk.CallToolResult, *Response, error) {
 	var err error
 	if ctx, err = withFieldsArg(ctx, args.fieldsArg); err != nil {
-		return failWith("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "%v", err)
+		return failEcho("invalid_argument", "Pass valid fields (kind, symbol, fqn, path, line, evidence, confidence, source, why, excerpt).", "invalid fields"+errEvidenceTail, err.Error())
 	}
 	if strings.TrimSpace(args.Name) == "" {
 		return failWith("invalid_argument",
