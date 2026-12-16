@@ -597,7 +597,25 @@ func ranOutOfBudget(rt ts.ParseRuntime) bool {
 // trait declarations, abstract and interface methods, and functions in
 // build.gradle; see TestLanguageConformance/groovy). Re-measure the Groovy
 // conformance fixtures and remove an entry once the core keeps up.
-var keepsPreCoreEngine = map[string]bool{"groovy": true}
+//
+// gotreesitter v0.59 puts further grammars on that route. For most of them the
+// tree is as good or better (Agda, Authzed, F#, Julia, Pascal, Perl and Swift
+// files that failed now read cleanly). For these six their conformance
+// fixtures read worse or differently, so they stay where v0.58 had them:
+//
+//   - bash: the lines `A=1 B=2`, `PATH=x`, a blank one and `alias la=ls` are
+//     read as one command, losing the variables and making the alias a
+//     function; bitbake's shell tasks the same;
+//   - haxe: an enum, a typedef that extends a type and an abstract's methods
+//     are lost;
+//   - make: a file the old route read cleanly gets syntax errors (spaces.mk);
+//   - powershell: a class with an attribute starts on its own line rather
+//     than the attribute's, as every other range of the language does;
+//   - scss: the mixins, functions and rules after a keyword argument
+//     (`$space: rgb`) are lost.
+var keepsPreCoreEngine = map[string]bool{
+	"groovy": true, "bash": true, "bitbake": true, "haxe": true, "make": true, "powershell": true, "scss": true,
+}
 
 // putParser returns a Parser, unless it has grown too large to be worth keeping.
 func (p *genericParser) putParser(ps *ts.Parser, parsedBytes int) {
