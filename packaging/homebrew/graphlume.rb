@@ -5,6 +5,7 @@ class Graphlume < Formula
   version "1.0.0"
   license "Apache-2.0"
 
+
   livecheck do
     url :stable
     strategy :github_latest
@@ -31,6 +32,9 @@ class Graphlume < Formula
       sha256 "c82cc5db983f861ce81c004b197e27b78b45756f40e14ab7c05487d556f75992"
     end
   end
+
+  # Both formulae link a gl command into the same bin.
+  conflicts_with "gitless", because: "both install a gl command"
 
   def install
     bin.install "graphlume"

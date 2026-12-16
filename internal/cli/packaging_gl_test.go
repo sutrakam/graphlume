@@ -13,10 +13,12 @@ func TestPackagesLinkGL(t *testing.T) {
 	parallelTest(t)
 	for file, wants := range map[string][]string{
 		"packaging/homebrew/graphlume.rb": {
+			`conflicts_with "gitless", because: "both install a gl command"`,
 			`bin.install_symlink "graphlume" => "gl"`,
 			`generate_completions_from_executable(bin/"gl", "completion", base_name: "gl", shell_parameter_format: :cobra)`,
 		},
 		"scripts/release/render-homebrew-formula.sh": {
+			`conflicts_with "gitless", because: "both install a gl command"`,
 			`bin.install_symlink "graphlume" => "gl"`,
 			`generate_completions_from_executable(bin/"gl", "completion", base_name: "gl", shell_parameter_format: :cobra)`,
 		},

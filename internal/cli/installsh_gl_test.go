@@ -41,6 +41,7 @@ func installShGL(t *testing.T, prepare func(dest string), args ...string) (strin
 
 // A fresh install adds gl, a link to graphlume, and --uninstall takes it away.
 func TestInstallShLinksGL(t *testing.T) {
+	skipUnlessSlow(t)
 	dest, instOut := installShGL(t, nil)
 	gl := filepath.Join(dest, "gl")
 	target, err := os.Readlink(gl)
@@ -65,6 +66,7 @@ func TestInstallShLinksGL(t *testing.T) {
 // A gl that is not GraphLume's is never replaced, and the install still
 // succeeds, saying why gl was skipped.
 func TestInstallShKeepsForeignGL(t *testing.T) {
+	skipUnlessSlow(t)
 	const foreign = "#!/bin/sh\necho someone else\n"
 	dest, out := installShGL(t, func(dest string) {
 		if err := os.WriteFile(filepath.Join(dest, "gl"), []byte(foreign), 0o755); err != nil {
@@ -89,6 +91,7 @@ func TestInstallShKeepsForeignGL(t *testing.T) {
 
 // --no-short-name installs graphlume alone.
 func TestInstallShNoShortName(t *testing.T) {
+	skipUnlessSlow(t)
 	dest, _ := installShGL(t, nil, "--no-short-name")
 	if _, err := os.Lstat(filepath.Join(dest, "gl")); !os.IsNotExist(err) {
 		t.Errorf("--no-short-name still added gl: %v", err)

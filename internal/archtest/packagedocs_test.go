@@ -176,7 +176,7 @@ var packageLayers = []layer{
 			"internal/download", "internal/childenv", "internal/gitexec", "internal/safefile",
 			"internal/archive", "internal/untrusted", "internal/security", "internal/csvcell",
 			"internal/globmatch", "internal/relazy", "internal/jsonschema", "internal/auditfile",
-			"internal/testhome"}},
+			"internal/testhome", "internal/binname"}},
 	{"Measurement and quality gates", "Benchmarks, baselines and the checks that hold the code to its rules.",
 		[]string{"internal/archtest", "internal/doccheck", "internal/bench", "internal/baseline"}},
 	{"Maintainer tools", "Programs the maintainers run; not part of the binary.",

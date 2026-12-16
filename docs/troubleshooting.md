@@ -46,6 +46,21 @@ your shell configuration unless you answer its prompt on a terminal.
 **Fix.** Add the install directory to `PATH` in your shell's startup file, for
 example `export PATH="$HOME/.local/bin:$PATH"`, then open a new terminal.
 
+### `gl` runs something else, or nothing (`short name gl`)
+
+**Cause.** `gl` is the short name the installers add beside `graphlume`, and
+`doctor`'s `short name gl` check says what it runs. Your shell's own `gl` alias
+or function wins over any file on `PATH` (oh-my-zsh's git plugin defines
+`gl='git pull'`; PowerShell's `gl` is `Get-Location`), another program named
+`gl` may come first on `PATH`, or the installer skipped `gl` because one was
+already there. A package manager (Homebrew, apt, dnf, npm) refuses to install
+over a `gl` another package owns.
+
+**Fix.** Keep typing `graphlume`, which always works. To use `gl`, remove the
+alias in your shell's start-up file (`unalias gl` after oh-my-zsh loads;
+`Remove-Item Alias:gl -Force` in your PowerShell profile), or remove the other
+`gl`. On Windows, `install.ps1 -ShortName` adds `gl.exe`.
+
 ### The installer cannot replace `graphlume.exe` (file in use, Windows)
 
 **Cause.** A `graphlume` process is running from that file, usually a `serve`
