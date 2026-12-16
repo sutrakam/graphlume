@@ -150,3 +150,11 @@ func (r ResolutionReason) ClaimsRepositoryUniqueness() bool {
 	}
 	return false
 }
+
+// ClaimsPackageUniqueness reports whether the rule rests on "the only module
+// beneath an imported package that defines it", which a candidate set chosen
+// by the source cannot show either: it does not hold every file beneath the
+// package.
+func (r ResolutionReason) ClaimsPackageUniqueness() bool {
+	return r == ReasonReExported || r == ReasonQualifiedPackage
+}
