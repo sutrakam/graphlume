@@ -54,6 +54,10 @@ func init() {
   (#match? @definition.class "^@implementation\\s+[A-Za-z0-9_]+\\s*\\(")
 (protocol_declaration . (identifier) @name) @definition.interface
 
+; @interface Sub : Base extends Base: a message Sub does not declare is
+; looked for on Base and its ancestors
+(class_interface superclass: (identifier) @name) @reference.extends
+
 ; methods, declared or defined; "+" and "-" alike
 (method_declaration (method_type) . (identifier) @name) @definition.method
 (method_definition (method_type) . (identifier) @name) @definition.method

@@ -742,6 +742,9 @@ func inheritedBinding(
 			}
 		}
 
+		if d.spec.Name == "objc" && len(owners) > 1 {
+			owners, ownerNames = objcDefinitionsOverDeclarations(owners, ownerNames)
+		}
 		if len(owners) > 1 {
 			if best, ok := ancestorOverloads(d, owners, ownerNames, depth); ok {
 				return best, true, false

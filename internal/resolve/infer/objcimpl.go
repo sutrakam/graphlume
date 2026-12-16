@@ -106,3 +106,31 @@ func (c call) objcCategoryOn(typeName string, classMessage bool) (decision, bool
 	}
 	return bound(candidate{group[0], model.ConfidenceHigh, ruleCategoryOnType + " (" + typeName + ")"}), true
 }
+
+// objcDefinitionsOverDeclarations keeps, of an ancestor's members of one name,
+// the ones its @implementation defines, where the rest are the same class's
+// declarations in a header. A class declared in Base.h and defined in Base.m
+// owns `waitCommon` twice, and the two are one method: the definition is what
+// an inherited message runs. Owners of more than one class, or with nothing
+// defined, are returned as they are.
+func objcDefinitionsOverDeclarations(owners []registry.SymbolIndexEntry, names []string) ([]registry.SymbolIndexEntry, []string) {
+	var defs []registry.SymbolIndexEntry
+	var defNames []string
+	for i, o := range owners {
+		if ownerQual(o) != ownerQual(owners[0]) {
+			return owners, names
+		}
+		switch path.Ext(o.FilePath) {
+		case ".m", ".mm":
+			defs = append(defs, o)
+			defNames = append(defNames, names[i])
+		case ".h":
+		default:
+			return owners, names
+		}
+	}
+	if len(defs) == 0 {
+		return owners, names
+	}
+	return defs, defNames
+}

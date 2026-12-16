@@ -199,9 +199,12 @@ const Shared = "13"
 // of the header by its name (parse/lang_objc.go), and a `+` method is flagged
 // singleton (parse/private.go); a method and a message carry the number of
 // selector parts that take a value as their arity (parse/lang_objc.go).
+//
+// objc 2: `@interface Sub : Base` records that Sub extends Base
+// (parse/lang_objc.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5, "objc": 1}
+	"kotlin": 4, "c": 5, "objc": 2}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

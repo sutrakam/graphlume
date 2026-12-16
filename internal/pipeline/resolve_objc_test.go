@@ -285,3 +285,51 @@ func TestObjCFrameworkUmbrella(t *testing.T) {
 	}
 	scoreEdges(t, got, wants, nil, nil)
 }
+
+// TestObjCInheritedMessage: a subclass declared `@interface Sub : Base` sends
+// itself, and its superclass, a message Base declares. The class's own
+// methods do not declare it; its superclass does, in its header, and defines
+// it in its @implementation.
+func TestObjCInheritedMessage(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"Tests/BaseCase.h": `#import <XCTest/XCTest.h>
+
+@interface BaseCase : XCTestCase
+- (void)waitCommon;
+@end
+`,
+		"Tests/BaseCase.m": `#import "BaseCase.h"
+
+@implementation BaseCase
+- (void)setUp {
+    [super setUp];
+}
+- (void)waitCommon {
+}
+@end
+`,
+		"Tests/LoaderTests.m": `#import "BaseCase.h"
+
+@interface LoaderTests : BaseCase
+@end
+
+@implementation LoaderTests
+- (void)setUp {
+    [super setUp];
+}
+- (void)testLoad {
+    [self waitCommon];
+}
+@end
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		// The superclass's declaration and definition are one method; the
+		// definition is what runs.
+		{"Tests/LoaderTests.m:LoaderTests", "Tests/BaseCase.h:BaseCase", model.ConfidenceMedium},
+		{"Tests/LoaderTests.m:LoaderTests.testLoad", "Tests/BaseCase.m:BaseCase.waitCommon", high},
+		{"Tests/LoaderTests.m:LoaderTests.setUp", "Tests/BaseCase.m:BaseCase.setUp", high},
+	}
+	scoreEdges(t, got, wants, nil, nil)
+}
