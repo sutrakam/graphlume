@@ -462,6 +462,10 @@ func (w *shWalker) textualShape(tag ts.Tag) callShape {
 		// dartCallShape.
 		return dartCallShape(w.src, int(nameStart))
 	}
+	if w.language == "elixir" && start > 0 && w.src[start-1] == '@' {
+		// `@spec ...`, `@derive [...]`, `@timeout 5_000`: a module attribute.
+		return callShape{notCall: true}
+	}
 	if w.language == "elixir" && elixirClauseHead(w.src, int(start)) {
 		// `total(c)` in `def total(c)` and in `@spec total(t) :: number` names
 		// what is declared, not something called.

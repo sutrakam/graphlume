@@ -58,15 +58,22 @@ func (r *Resolver) callReturned(c call, stats *Stats) (decision, bool) {
 		return r.callOnReturnedReceiver(c, stats)
 	}
 	producer, ok := c.produced[[2]int{c.ref.ValueLine, c.ref.ValueCol}]
-	if !ok || producer.entry.ReturnType == "" {
-		return decision{}, false
-	}
-	if c.producerOverloadsDisagree(producer) {
-		return decision{}, false
-	}
-	t, ok := c.returnedType(producer.entry)
 	if !ok {
 		return decision{}, false
+	}
+	var t typeRef
+	if producer.entry.ReturnType == "" && producer.entry.Kind == "class" && c.ref.ReceiverKind == model.ReceiverExpr {
+		// `proc(cmd).call()`: the producer constructs a class, so the call is
+		// made on an instance of it.
+		qual, _ := strings.CutPrefix(producer.entry.FQN, producer.entry.FilePath+":")
+		t = typeRef{name: producer.entry.Name, fileID: producer.entry.FileID, filePath: producer.entry.FilePath, qual: qual, strong: true}
+	} else {
+		if producer.entry.ReturnType == "" || c.producerOverloadsDisagree(producer) {
+			return decision{}, false
+		}
+		if t, ok = c.returnedType(producer.entry); !ok {
+			return decision{}, false
+		}
 	}
 	if !c.reassignmentsKeepType(t) {
 		return decision{}, false
