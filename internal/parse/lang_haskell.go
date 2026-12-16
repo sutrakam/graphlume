@@ -19,10 +19,14 @@ import (
 //   - `foreign import` names a function;
 //   - data, newtype and data family are classes; type synonyms and type
 //     families are type aliases; class is an interface, and the methods
-//     declared in its body (signature lines) are methods;
+//     declared in its body (signature lines) are methods, and a default written
+//     there is the same method;
+//   - an equation in an instance body is a method, qualified by the class the
+//     instance is of (`Functor.fmap`): the caller of what its body calls, never
+//     the target of a bare call, which the class dispatches by type;
 //   - the fields of a record constructor are fields.
 //
-// Instance bodies, where-bound and let-bound names, data constructors,
+// Where-bound and let-bound names, data constructors,
 // pattern synonyms and the signatures themselves are not definitions.
 //
 // Calls. Haskell applies by juxtaposition, so a call is the function position of
@@ -42,6 +46,11 @@ func init() {
 	registerDefinitions("haskell", haskellCalls+haskellDefinitions, true)
 	registerClauseMerge("haskell", nil)
 	registerImportFix("haskell", haskellImport)
+	// An instance method is qualified by the class it implements (`Functor.fmap`):
+	// it is a definition, so the calls in its body have it as their caller, and
+	// not a function of the module, so no bare `fmap` binds to it. Which instance
+	// a call reaches is decided by the type of its argument.
+	definitionRefiners["haskell"] = ownersBy(map[string]string{"instance": "name"})
 }
 
 const haskellCalls = `
@@ -177,6 +186,10 @@ const haskellDefinitions = `
 (declarations (type_family . (name) @name) @definition.type_alias)
 (declarations (class (name) @name . (type_params)) @definition.interface)
 (class_declarations (signature . (variable) @name) @definition.method)
+(class_declarations (function . (variable) @name) @definition.method)
+(class_declarations (bind . (variable) @name) @definition.method)
+(instance_declarations (function . (variable) @name) @definition.method)
+(instance_declarations (bind . (variable) @name) @definition.method)
 
 (field (field_name (variable) @name)) @definition.field
 `

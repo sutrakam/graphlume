@@ -22,7 +22,7 @@ import (
 //
 // What it does not bind, by design: a function passed as an argument (`map
 // total xs`), which without scopes cannot be told from a parameter of the same
-// name, and an instance method.
+// name.
 func TestHaskellResolution(t *testing.T) {
 	got := langEdges(t, haskellFixture())
 	high := model.ConfidenceHigh
@@ -213,4 +213,43 @@ spec = describe "total" $ do
 		"test/Spec.hs": `{-# OPTIONS_GHC -F -pgmF hspec-discover #-}
 `,
 	}
+}
+
+// TestHaskellInstanceMethods: an equation in an instance body is a method of the
+// instance, so the calls written in it have that method as their caller and not
+// the top of the file. It is no target of a bare call: `fmap g` or `show x`
+// dispatches through the class by the type of its argument, which the index
+// does not know, so binding it to one instance of the module would be a guess.
+func TestHaskellInstanceMethods(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"src/Shop/Box.hs": `module Shop.Box where
+
+data Box a = Box a
+
+unbox :: Box a -> a
+unbox (Box a) = a
+
+rebox :: (a -> b) -> Box a -> Box b
+rebox f b = Box (f (unbox b))
+
+instance Functor Box where
+  fmap f = rebox f
+
+instance Show (Box a) where
+  show b = "box"
+
+describe :: Box Int -> String
+describe b = show (fmap (+1) b)
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"src/Shop/Box.hs:Functor.fmap", "src/Shop/Box.hs:rebox", high},
+		{"src/Shop/Box.hs:rebox", "src/Shop/Box.hs:unbox", high},
+	}
+	forbid := []want{
+		{Src: "src/Shop/Box.hs:describe", Dst: "src/Shop/Box.hs:fmap"},
+		{Src: "src/Shop/Box.hs:describe", Dst: "src/Shop/Box.hs:show"},
+	}
+	scoreEdges(t, got, wants, forbid, nil)
 }
