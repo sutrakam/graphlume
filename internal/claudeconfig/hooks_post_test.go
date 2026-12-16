@@ -133,3 +133,23 @@ func TestSetFreshnessHookIsIdempotentAndRemovable(t *testing.T) {
 		t.Fatalf("%s %v", gone, err)
 	}
 }
+
+// A hook or status line written as gl, the short link to the same binary, is
+// GraphLume's too: a second setup must not add it again.
+func TestOursAcceptsGL(t *testing.T) {
+	if !(Hook{Command: "/opt/homebrew/bin/gl hook freshness"}).OursFreshness() {
+		t.Error("gl freshness hook not ours")
+	}
+	if !(Hook{Command: "gl agent --guidance"}).OursSession() {
+		t.Error("gl session hook not ours")
+	}
+	if !(Hook{Command: "gl hook post-tool"}).OursPost() {
+		t.Error("gl post hook not ours")
+	}
+	if !(StatusLine{Command: "gl statusline"}).Ours() {
+		t.Error("gl status line not ours")
+	}
+	if (Hook{Command: "glow hook freshness"}).OursFreshness() || (StatusLine{Command: "glow statusline"}).Ours() {
+		t.Error("glow taken for ours")
+	}
+}

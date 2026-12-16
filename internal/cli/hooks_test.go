@@ -562,3 +562,45 @@ func TestWorkTreeHookSnippetHasFallback(t *testing.T) {
 		t.Errorf("without a known absolute path the snippet should only look the binary up:\n%s", bare)
 	}
 }
+
+// Run through its gl link, GraphLume writes hooks naming graphlume, so the
+// hooks survive the link being removed and a later run recognises them.
+func TestResolveOwnBinaryCanonicalisesGL(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	tmp := t.TempDir()
+	shimDir := filepath.Join(tmp, "opt", "homebrew", "bin")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canonical := filepath.Join(shimDir, "graphlume")
+	if err := os.WriteFile(canonical, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gl := filepath.Join(shimDir, "gl")
+	if err := os.Symlink("graphlume", gl); err != nil {
+		t.Fatal(err)
+	}
+	noPath := func(string) (string, error) { return "", os.ErrNotExist }
+	if got := resolveOwnBinaryFrom(root, gl, tmp, noPath); got != canonical {
+		t.Errorf("shim gl: resolveOwnBinaryFrom = %q, want %q", got, canonical)
+	}
+
+	// Outside a package-manager directory, the link resolves to its target.
+	other := filepath.Join(tmp, "tools")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(other, "graphlume")
+	if err := os.WriteFile(target, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(other, "gl")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	got := resolveOwnBinaryFrom(root, link, tmp, noPath)
+	if filepath.Base(got) != "graphlume" {
+		t.Errorf("plain gl: resolveOwnBinaryFrom = %q, want a graphlume path", got)
+	}
+}

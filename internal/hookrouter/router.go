@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sutrakam/graphlume/internal/binname"
 	"github.com/sutrakam/graphlume/internal/hookindex"
 	"github.com/sutrakam/graphlume/internal/hookledger"
 	"github.com/sutrakam/graphlume/internal/security"
@@ -184,8 +185,7 @@ func (r *Router) bash(in Input, cmd string) (*Output, string) {
 }
 
 func (r *Router) excluded(c command) bool {
-	name := strings.TrimSuffix(filepath.Base(c.args[0]), ".exe")
-	if name == "graphlume" || neverWrapped[name] {
+	if binname.IsOurs(filepath.Base(c.args[0])) || neverWrapped[strings.TrimSuffix(filepath.Base(c.args[0]), ".exe")] {
 		return true
 	}
 	for _, e := range append(DefaultConfig().Exclude, r.Config.Exclude...) {

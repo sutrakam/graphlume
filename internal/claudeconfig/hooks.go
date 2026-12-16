@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/binname"
 )
 
 // The hooks GraphLume writes.
@@ -62,14 +64,14 @@ func (h Hook) Ours() bool { return h.MCP || h.runs("pre-tool") }
 func (h Hook) OursPost() bool { return h.runs("post-tool") }
 
 // OursSession reports whether h is the SessionStart hook `setup --hooks`
-// writes: graphlume, by name or full path, ending in "agent --guidance".
+// writes: graphlume (or its gl link), by name or full path, ending in "agent --guidance".
 func (h Hook) OursSession() bool {
 	f := strings.Fields(h.Command)
 	if len(f) < 3 || f[len(f)-2] != "agent" || f[len(f)-1] != "--guidance" {
 		return false
 	}
 	first := strings.Trim(f[0], `"'`)
-	return strings.TrimSuffix(filepath.Base(filepath.ToSlash(first)), ".exe") == "graphlume"
+	return binname.IsOurs(filepath.Base(filepath.ToSlash(first)))
 }
 
 // OursFreshness reports whether h runs GraphLume's freshness hook, as a
@@ -82,7 +84,7 @@ func (h Hook) runs(sub string) bool {
 		return false
 	}
 	first := strings.Trim(strings.Join(f[:len(f)-2], " "), `"'`)
-	return strings.TrimSuffix(filepath.Base(filepath.ToSlash(first)), ".exe") == "graphlume"
+	return binname.IsOurs(filepath.Base(filepath.ToSlash(first)))
 }
 
 // exactMatcher is a matcher Claude Code reads as a list of tool names; any

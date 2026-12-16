@@ -678,3 +678,15 @@ func TestHookEvidenceNeutralised(t *testing.T) {
 		t.Errorf("the answer lost its rows:\n%s", out.Hook.Reason)
 	}
 }
+
+// gl is GraphLume run by its short name: never wrapped, even when a project's
+// own wrap list would match it.
+func TestRouterNeverWrapsGL(t *testing.T) {
+	r := router(t, &fakeIndex{}, Rules{})
+	r.Config.Wrap = append(r.Config.Wrap, "gl", "graphlume")
+	for _, cmd := range []string{"gl status", "/opt/homebrew/bin/gl hook wrap -- go test", "graphlume status"} {
+		if got, _ := routed(t, r, bash(cmd)); got != "" {
+			t.Errorf("%q routed to %q", cmd, got)
+		}
+	}
+}

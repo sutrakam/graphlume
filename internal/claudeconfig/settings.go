@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/binname"
 )
 
 const key = "statusLine"
@@ -43,8 +45,7 @@ func (s StatusLine) Ours() bool {
 	if len(f) < 2 || f[1] != "statusline" {
 		return false
 	}
-	base := strings.TrimSuffix(filepath.Base(strings.Trim(f[0], `"'`)), ".exe")
-	return base == "graphlume"
+	return binname.IsOurs(filepath.Base(strings.Trim(f[0], `"'`)))
 }
 
 type member struct {
