@@ -56,16 +56,21 @@ func init() {
 	const tn = "[(identifier) @name (long_identifier . (identifier) @name)]"
 	decls := []string{
 		// functions
-		"(declaration_expression (function_or_value_defn (function_declaration_left . [(identifier) (op_identifier) (active_pattern)] @name) ) @definition.function)",
+		"(declaration_expression (function_or_value_defn . (function_declaration_left . [(identifier) (op_identifier) (active_pattern)] @name) ) @definition.function)",
 		"(declaration_expression (function_or_value_defn . (value_declaration_left " + strings.Replace(pat, "%s", ". (_)", 1) + ")) @definition.function)",
 		"(declaration_expression (function_or_value_defn . (value_declaration_left " + strings.Replace(pat, "%s", ".", 1) + ") . (fun_expression)) @definition.function)",
 		"(declaration_expression (function_or_value_defn . (value_declaration_left " + strings.Replace(pat, "%s", ".", 1) + ") . (function_expression)) @definition.function)",
 		// an access modifier moves the name: `let internal f (x: int) =` is a function_declaration_left
 		// with the modifier first, `let inline private f x =` likewise
-		"(declaration_expression (function_or_value_defn (function_declaration_left (access_modifier) . [(identifier) (op_identifier) (active_pattern)] @name)) @definition.function)",
+		"(declaration_expression (function_or_value_defn . (function_declaration_left (access_modifier) . [(identifier) (op_identifier) (active_pattern)] @name)) @definition.function)",
 		// the second and later functions of an `and` group are children of the first one's
 		// definition, as further pairs of a pattern and a body
 		"(declaration_expression (function_or_value_defn (_) (_) (value_declaration_left " + strings.Replace(pat, "%s", ". (_)", 1) + ") @definition.function))",
+		// gotreesitter v0.59 reads `and g x =` as a function_declaration_left, as it
+		// does `let f x =`; the first function is anchored to the first child above
+		// so that the later ones are not tagged with the whole group's range
+		"(declaration_expression (function_or_value_defn (_) (_) (function_declaration_left . [(identifier) (op_identifier) (active_pattern)] @name) @definition.function))",
+		"(declaration_expression (function_or_value_defn (_) (_) (function_declaration_left (access_modifier) . [(identifier) (op_identifier) (active_pattern)] @name) @definition.function))",
 		// values
 		"(declaration_expression (function_or_value_defn . (value_declaration_left " + strings.Replace(pat, "%s", ".", 1) + ") . (_) @_body) @definition.variable (#not-match? @_body \"^(fun|function)\\\\b\"))",
 		// types
@@ -298,6 +303,12 @@ func fsharpWordAfter(src []byte, pos int) string {
 	return ""
 }
 
+// isFSharpDeclLeft reports the pattern side of one function of a let: the
+// grammar writes it either way (see init).
+func isFSharpDeclLeft(typ string) bool {
+	return typ == "value_declaration_left" || typ == "function_declaration_left"
+}
+
 // fsharpAndGroups bounds each function of an `and` group at its own body. The
 // grammar puts `let rec f ... and g ... and h ...` in one function_or_value_defn,
 // a run of patterns and bodies, so the first function's range would take in the
@@ -312,7 +323,7 @@ func fsharpAndGroups(root *ts.Node, lang *ts.Language, tags []ts.Tag, fixes map[
 		}
 		var left, defn *ts.Node
 		for n := byRange.named(t.NameRange.StartByte, t.NameRange.EndByte); n != nil; n = n.Parent() {
-			if n.Type(lang) == "value_declaration_left" && left == nil {
+			if isFSharpDeclLeft(n.Type(lang)) && left == nil {
 				left = n
 			}
 			if n.Type(lang) == "function_or_value_defn" {
@@ -325,7 +336,7 @@ func fsharpAndGroups(root *ts.Node, lang *ts.Language, tags []ts.Tag, fixes map[
 		}
 		lefts := 0
 		for i := 0; i < defn.NamedChildCount(); i++ {
-			if c := defn.NamedChild(i); c != nil && c.Type(lang) == "value_declaration_left" {
+			if c := defn.NamedChild(i); c != nil && isFSharpDeclLeft(c.Type(lang)) {
 				lefts++
 			}
 		}
@@ -337,7 +348,7 @@ func fsharpAndGroups(root *ts.Node, lang *ts.Language, tags []ts.Tag, fixes map[
 			if !sib.IsNamed() {
 				continue
 			}
-			if sib.Type(lang) != "value_declaration_left" {
+			if !isFSharpDeclLeft(sib.Type(lang)) {
 				end = sib
 			}
 			break
