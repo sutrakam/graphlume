@@ -90,6 +90,12 @@ type Reliability struct {
 	// coverage knew it. unseenClause reads it to count only the unparsed
 	// files that could hold the answer's rows.
 	language string
+
+	// everyCallBound is set when Level is incomplete for one reason only:
+	// references bound to the definition from outside any indexed function,
+	// which no caller list has a row for. Every call of the name is still
+	// attributed, so the epistemic claim "exact" stands (reconcileEpistemic).
+	everyCallBound bool
 }
 
 // Lead words. Each is the first word of an answer's first line.
@@ -577,10 +583,25 @@ func (c coverage) saysWhyNothingIsKnown() bool { return c.level() == Reliability
 // reliability is the value Server.reply grades and leads with.
 func (c coverage) reliability(subject string) *Reliability {
 	r := &Reliability{Level: c.level(), Lead: c.lead(), Reasons: c.caveat(subject)}
+	r.everyCallBound = r.Level == ReliabilityIncomplete && c.onlyCallerlessBindings()
 	if c.HasLang {
 		r.language = c.Lang.Language
 	}
 	return r
+}
+
+// onlyCallerlessBindings reports whether the one thing this coverage holds
+// against the answer is references that ARE bound to the definition and have
+// no enclosing function to list as a caller (module top level, an anonymous
+// callback). Nothing is unbound, ambiguous, pending, unmeasured or declared in
+// a way the index does not read.
+func (c coverage) onlyCallerlessBindings() bool {
+	b := c.Binding
+	if !b.Known || b.Unlisted() == 0 || b.Unlisted() != b.WithoutEdge {
+		return false
+	}
+	return c.Unmeasured == "" && c.Misbound == "" && c.Structural == "" && c.Unlinked == "" &&
+		c.FloorEmpty == "" && !c.Elsewhere.Any()
 }
 
 // worse returns whichever of two reliabilities is the less trustworthy, so a

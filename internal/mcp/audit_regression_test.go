@@ -79,3 +79,29 @@ func TestCutToBudgetFitsWithIncompleteOverhead(t *testing.T) {
 		t.Fatalf("expected rendered text <= %d bytes, got %d", limit, got)
 	}
 }
+
+// TestReconcileEpistemicUnknownFreshnessIsNotBehind: a project outside Git has
+// no commit to compare, which is not the same as an index behind HEAD. Only the
+// second takes "exact" away; the first would take it from every answer there.
+func TestReconcileEpistemicUnknownFreshnessIsNotBehind(t *testing.T) {
+	unknown := &Response{Epistemic: epistemicExact, Provenance: ProvenanceFor("", "", 0)}
+	unknown.reconcileEpistemic()
+	if unknown.Epistemic != epistemicExact || len(unknown.Causes) != 0 {
+		t.Fatalf("no commit to compare: epistemic = %q causes = %v, want exact and none", unknown.Epistemic, unknown.Causes)
+	}
+	behind := &Response{Epistemic: epistemicExact, Provenance: ProvenanceFor("aaaaaaa1", "bbbbbbb2", 0)}
+	behind.reconcileEpistemic()
+	if behind.Epistemic != epistemicLowerBound {
+		t.Fatalf("index behind HEAD: epistemic = %q, want lower-bound", behind.Epistemic)
+	}
+}
+
+// TestReconcileEpistemicKeepsExactWhenEveryCallIsBound: incomplete only because
+// bound calls have no enclosing function to list is not an unattributed call.
+func TestReconcileEpistemicKeepsExactWhenEveryCallIsBound(t *testing.T) {
+	r := &Response{Epistemic: epistemicExact, Reliability: &Reliability{Level: ReliabilityIncomplete, everyCallBound: true}}
+	r.reconcileEpistemic()
+	if r.Epistemic != epistemicExact {
+		t.Fatalf("epistemic = %q, want exact", r.Epistemic)
+	}
+}

@@ -96,8 +96,11 @@ func callableKind(kind string) bool {
 
 // reconcileEpistemic keeps the epistemic claim no stronger than the coverage
 // grade. "exact" says every call of the names was attributed, which an
-// answer the index grades UNVERIFIED, UNRELIABLE or UNKNOWN cannot promise:
-// it becomes a lower bound, with the grade as its cause. Idempotent.
+// answer the index grades INCOMPLETE, UNVERIFIED, UNRELIABLE or UNKNOWN cannot
+// promise: it becomes a lower bound, with the grade as its cause. So does a
+// truncated answer, and one from an index known to be behind HEAD or the
+// working tree. An index with no commit to compare (a project outside Git) is
+// not known to be behind, and is graded on the rest. Idempotent.
 func (r *Response) reconcileEpistemic() {
 	if r.Epistemic != epistemicExact {
 		return
@@ -107,12 +110,17 @@ func (r *Response) reconcileEpistemic() {
 		r.Causes = append(r.Causes, "the response was truncated, so completeness cannot be claimed")
 		return
 	}
-	if r.staleClause != "" || r.pendingClause != "" || r.captureClause != "" || (r.Provenance != nil && !r.Provenance.HeadMatchesBuild) {
+	if r.staleClause != "" || r.pendingClause != "" || r.captureClause != "" || (r.Provenance != nil && r.Provenance.Freshness == FreshnessBehind) {
 		r.Epistemic = epistemicLowerBound
 		r.Causes = append(r.Causes, "the index state is stale or unverified against the working tree")
 		return
 	}
 	if r.Reliability == nil || r.Reliability.Level == ReliabilityGood {
+		return
+	}
+	// Incomplete only because bound calls sit outside any function: each call
+	// was attributed, which is all "exact" claims.
+	if r.Reliability.everyCallBound {
 		return
 	}
 	r.Epistemic = epistemicLowerBound
