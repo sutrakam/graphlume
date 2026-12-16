@@ -599,6 +599,15 @@ type SymbolIndexEntry struct {
 	// declaration marked `expect` or `actual`, read from its signature
 	// (KotlinPlatformDecl).
 	KotlinExpect, KotlinActual bool
+
+	// SwiftExtension is true for a Swift `extension T` record: it adds members
+	// to T, which is declared elsewhere (or by the platform), and is not itself
+	// a type a call can construct.
+	SwiftExtension bool
+
+	// SwiftExtensionInit is true for a Swift extension that declares an
+	// initialiser, which a call written as the type's name may reach.
+	SwiftExtensionInit bool
 }
 
 // setFlags reads the symbols.flags bit set into the entry.

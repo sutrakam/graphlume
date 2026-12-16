@@ -642,6 +642,28 @@ func (r *Resolver) ResolveFile(
 				RefID: ref.ID, Resolution: registry.ResolutionAmbiguous})
 			return
 		}
+		if best.entry.SwiftExtension && edgeKindFor(ref.Kind) == model.EdgeCalls {
+			// `Data(...)` bound to `extension Data`. An extension adds members
+			// to a type declared elsewhere. The call constructs that type when
+			// the repository declares exactly one. Otherwise the type is the
+			// platform's: the call reaches this extension only through an
+			// initialiser it declares, and for one of the language's core types
+			// (String, Int, Array), which have many initialisers of their own,
+			// the name alone does not say it is that one.
+			if primary, found := swiftExtendedType(best.entry, symbols[best.entry.Name]); found {
+				best.entry = primary
+				best.confidence = weaker(best.confidence, model.ConfidenceMedium)
+				best.reason += " (the type an extension extends)"
+			} else if !best.entry.SwiftExtensionInit {
+				stats.Unresolved++
+				outcomes = append(outcomes, registry.RefOutcome{
+					RefID: ref.ID, Resolution: registry.ResolutionUnresolved, External: true})
+				return
+			} else if spec.isBuiltinType(best.entry.Name) {
+				best.confidence = weaker(best.confidence, model.ConfidenceMedium)
+				best.reason += " (an initialiser in an extension of a core type, which has its own)"
+			}
+		}
 		if best.entry.Alias && best.confidence == model.ConfidenceHigh {
 			// A destructured alias (model.Symbol.Alias): the call reaches the
 			// declaration, and through it a value the index cannot see.
@@ -2799,4 +2821,18 @@ func localClassFunction(fr registry.FileRefs, id int64) (int64, bool) {
 		outer = s.ID
 	}
 	return outer, outer != 0
+}
+
+// swiftExtendedType finds the one declaration of the type a Swift extension
+// record extends, among the same-named entries.
+func swiftExtendedType(ext registry.SymbolIndexEntry, same []registry.SymbolIndexEntry) (registry.SymbolIndexEntry, bool) {
+	var found registry.SymbolIndexEntry
+	n := 0
+	for _, e := range same {
+		if e.Kind == ext.Kind && !e.SwiftExtension && (e.Language == "swift" || e.Language == "objc") {
+			found = e
+			n++
+		}
+	}
+	return found, n == 1
 }

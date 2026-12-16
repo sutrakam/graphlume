@@ -299,6 +299,10 @@ func (c *CandidateCache) scanCandidates(rows *sql.Rows, out map[string][]SymbolI
 				if e.Language == "kotlin" {
 					e.KotlinExpect, e.KotlinActual = KotlinPlatformDecl(sig)
 				}
+				if e.Language == "swift" && e.Kind == "class" {
+					e.SwiftExtension = SwiftExtensionDecl(sig)
+					e.SwiftExtensionInit = e.SwiftExtension && SwiftExtensionInit(sig)
+				}
 			}
 		}
 		e.Exported = exported == 1

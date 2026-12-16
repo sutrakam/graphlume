@@ -953,6 +953,14 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		}
 		reason = rule + ", declared in another directory (" + t.name + ")"
 	}
+	if confidence == model.ConfidenceHigh && c.spec.Name == "swift" && rank < 2 && c.overloadedInAnotherExtension(t, group) {
+		// Swift declares one type's members across extensions in any file,
+		// and overloads by argument label: `validate(with:)` in a test's
+		// extension of DataRequest and `validate(_:)` in the library's. The
+		// nearest is not shown to be the one the labels pick.
+		confidence = model.ConfidenceMedium
+		reason = rule + ", overloaded in another extension of the type (" + t.name + ")"
+	}
 	if crate, ok := c.rustExternalType(t.name); ok && (confidence == model.ConfidenceHigh || confidence == model.ConfidenceExact) {
 		// `use indicatif::ProgressBar;` and a field of that type: the call is
 		// on the library's type, whatever this repository declares of the name.
@@ -3048,4 +3056,20 @@ func (c call) siblingObjectMethod() (decision, bool) {
 		return decision{}, false
 	}
 	return bound(candidate{found[0], model.ConfidenceMedium, ruleSiblingMethod}), true
+}
+
+// overloadedInAnotherExtension reports whether a type has a callable member of
+// the call's name declared outside the group bindMember chose: in another file
+// or directory, under the same owner.
+func (c call) overloadedInAnotherExtension(t typeRef, group []registry.SymbolIndexEntry) bool {
+	in := make(map[int64]bool, len(group))
+	for _, g := range group {
+		in[g.ID] = true
+	}
+	for _, s := range c.cands {
+		if !in[s.ID] && s.Name == c.ref.Name && isCallableKind(s.Kind) && ownerQual(s) == t.qual {
+			return true
+		}
+	}
+	return false
 }

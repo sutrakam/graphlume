@@ -142,6 +142,10 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 				if e.Language == "kotlin" {
 					e.KotlinExpect, e.KotlinActual = KotlinPlatformDecl(sig)
 				}
+				if e.Language == "swift" && e.Kind == "class" {
+					e.SwiftExtension = SwiftExtensionDecl(sig)
+					e.SwiftExtensionInit = e.SwiftExtension && SwiftExtensionInit(sig)
+				}
 			}
 		}
 		e.Exported = exported == 1
