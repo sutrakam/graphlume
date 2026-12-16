@@ -48,7 +48,122 @@ func init() {
 }
 
 func luaRefineCalls(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
-	return luaDropBaseLibraryCalls(src, luaDropDetachedClosureCalls(root, lang, src, tags))
+	tags = luaDropDetachedClosureCalls(root, lang, src, tags)
+	tags = luaDropLocalValueCalls(root, lang, src, tags)
+	return luaDropBaseLibraryCalls(src, tags)
+}
+
+// # A bare call of a local that holds a value
+//
+// `local concat = table.concat` and `local iter, err = d:select(q)` bind a
+// name to a member of the standard library or to what a call returned. A bare
+// `concat(x)` or `iter()` calls that value, not some function named concat or
+// iter elsewhere in the repository. When every local binding of a name in the
+// file is of that kind, and the file defines no function of that name, its
+// bare calls are dropped: what they reach is not a definition the index holds.
+// A local bound to a member of a required module (`local f = utils.f`), to
+// another name or to a function is left to the resolver.
+
+// luaStdNamespaces are the standard library's tables.
+var luaStdNamespaces = map[string]bool{
+	"string": true, "table": true, "math": true, "os": true, "io": true,
+	"coroutine": true, "debug": true, "utf8": true, "package": true,
+}
+
+func luaDropLocalValueCalls(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
+	text := func(n *ts.Node) string { return string(src[n.StartByte():n.EndByte()]) }
+	// value[name]: true while every binding seen holds a value; false once one
+	// binding may hold a function the index knows.
+	value := map[string]bool{}
+	mark := func(name string, isValue bool) {
+		if old, ok := value[name]; ok {
+			value[name] = old && isValue
+			return
+		}
+		value[name] = isValue
+	}
+	classify := func(v *ts.Node) bool {
+		if v == nil {
+			return false
+		}
+		switch v.Type(lang) {
+		case "dot_index_expression":
+			base := v.NamedChild(0)
+			return base != nil && base.Type(lang) == "identifier" && luaStdNamespaces[text(base)]
+		case "function_call":
+			callee := v.NamedChild(0)
+			if callee != nil && callee.Type(lang) == "identifier" && text(callee) == "require" {
+				return false
+			}
+			return true
+		}
+		return false
+	}
+	var walk func(n *ts.Node, depth int)
+	walk = func(n *ts.Node, depth int) {
+		if n == nil || depth > maxQueryDepth {
+			return
+		}
+		switch n.Type(lang) {
+		case "function_declaration":
+			if name := n.NamedChild(0); name != nil && name.Type(lang) == "identifier" {
+				mark(text(name), false)
+			}
+		case "assignment_statement":
+			var names []*ts.Node
+			var values []*ts.Node
+			for i := 0; i < n.NamedChildCount(); i++ {
+				c := n.NamedChild(i)
+				switch c.Type(lang) {
+				case "variable_list":
+					for j := 0; j < c.NamedChildCount(); j++ {
+						names = append(names, c.NamedChild(j))
+					}
+				case "expression_list":
+					for j := 0; j < c.NamedChildCount(); j++ {
+						values = append(values, c.NamedChild(j))
+					}
+				}
+			}
+			local := n.Parent() != nil && n.Parent().Type(lang) == "variable_declaration"
+			for i, nm := range names {
+				if nm == nil || nm.Type(lang) != "identifier" {
+					continue
+				}
+				if !local {
+					// A global or an upvalue assigned: what else it holds is
+					// not known here.
+					mark(text(nm), false)
+					continue
+				}
+				var v *ts.Node
+				switch {
+				case i < len(values):
+					v = values[i]
+				case len(values) > 0 && values[len(values)-1].Type(lang) == "function_call":
+					v = values[len(values)-1]
+				}
+				mark(text(nm), classify(v))
+			}
+		}
+		for i := 0; i < n.NamedChildCount(); i++ {
+			walk(n.NamedChild(i), depth+1)
+		}
+	}
+	walk(root, 0)
+	out := tags[:0]
+	for _, t := range tags {
+		if (t.Kind == "definition.function" || t.Kind == "definition.method") && value[t.Name] {
+			value[t.Name] = false
+		}
+	}
+	for _, t := range tags {
+		if t.Kind == "reference.call" && value[t.Name] && t.Range.StartByte == t.NameRange.StartByte {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // luaBindsName reports whether the file binds name as a plain name anywhere:

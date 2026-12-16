@@ -72,3 +72,25 @@ local function f(t) pairs(t); return type(t) end
 		t.Errorf("names the file binds itself are kept, got %v", got)
 	}
 }
+
+func TestLuaBareCallOfLocalValueDropped(t *testing.T) {
+	res := parse(t, "u.lua", `local utils = require 'pl.utils'
+local concat = table.concat
+local assert_arg = utils.assert_arg
+local function run(d, q)
+  local iter, err = d:select(q)
+  assert_arg(1, q)
+  return concat({iter()}, ",")
+end
+`)
+	got := map[string]bool{}
+	for _, r := range res.References {
+		got[r.Name] = true
+	}
+	if got["concat"] || got["iter"] {
+		t.Errorf("calls of locals holding values are dropped, got %v", got)
+	}
+	if !got["assert_arg"] || !got["select"] {
+		t.Errorf("a module member alias and a method call are kept, got %v", got)
+	}
+}
