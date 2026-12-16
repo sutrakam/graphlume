@@ -426,10 +426,17 @@ func mergeByID(a, b []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
 }
 
 // claimsRepositoryUniqueness reports whether a binding's reason asserts that
-// the definition is the only one of its name in the repository. A guided
-// candidate set cannot support that claim, so such a binding is refused.
+// the definition is the only one of its name in the repository, or the only
+// one beneath an imported package. A guided candidate set cannot support
+// either claim: it holds the caller's directory and the files each import
+// names, not every file beneath a package. Such a binding is refused.
+//
+// The package case bound `z.array()` (z a package namespace whose two entry
+// points each define array, so the first look was ambiguous) to a getter
+// `array` in a neighbouring test file, the one definition the guided set held.
 func claimsRepositoryUniqueness(reason string) bool {
-	return ClassifyReason(reason).ClaimsRepositoryUniqueness()
+	r := ClassifyReason(reason)
+	return r.ClaimsRepositoryUniqueness() || r.ClaimsPackageUniqueness()
 }
 
 // pickNamedImport binds a reference to the definition an import NAMES, among
