@@ -94,3 +94,23 @@ end
 		t.Errorf("a module member alias and a method call are kept, got %v", got)
 	}
 }
+
+func TestLuaNestedModuleTable(t *testing.T) {
+	res := parse(t, "block.lua", `return function(busted)
+  local block = {}
+  local plain = {}
+  function block.a() return block.b() end
+  return block
+end
+`)
+	got := map[string]string{}
+	for _, s := range res.Symbols {
+		got[s.Name] = string(s.Kind)
+	}
+	if got["block"] != "variable" {
+		t.Errorf("block: %q, want a variable (functions are declared on it)", got["block"])
+	}
+	if _, ok := got["plain"]; ok {
+		t.Errorf("plain: a nested table nothing is declared on is not recorded")
+	}
+}

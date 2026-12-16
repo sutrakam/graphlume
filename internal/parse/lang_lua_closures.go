@@ -2,6 +2,7 @@ package parse
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
@@ -50,7 +51,72 @@ func init() {
 func luaRefineCalls(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
 	tags = luaDropDetachedClosureCalls(root, lang, src, tags)
 	tags = luaDropLocalValueCalls(root, lang, src, tags)
-	return luaDropBaseLibraryCalls(src, tags)
+	tags = luaDropBaseLibraryCalls(src, tags)
+	return luaNestedModuleTables(root, lang, src, tags)
+}
+
+// # A module table built inside a function
+//
+// `return function(busted) local block = {} function block.f() end ... end`
+// builds the module's table in the function the file returns. The table is
+// the object block.f hangs off exactly as a top-level `local block = {}` is,
+// so it is recorded as one when the file declares a function on it with
+// `function block.f` or `function block:f`. A nested table no function is
+// declared on is an ordinary local and is not recorded.
+func luaNestedModuleTables(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
+	owners := map[string]bool{}
+	for _, t := range tags {
+		if t.Kind != "definition.function" && t.Kind != "definition.method" {
+			continue
+		}
+		head := string(src[t.Range.StartByte:t.NameRange.StartByte])
+		if !strings.HasPrefix(head, "function") {
+			continue
+		}
+		head = strings.TrimSpace(strings.TrimPrefix(head, "function"))
+		if i := strings.IndexAny(head, ".:"); i > 0 && i == len(head)-1 {
+			owners[head[:i]] = true
+		}
+	}
+	if len(owners) == 0 {
+		return tags
+	}
+	var added []ts.Tag
+	var walk func(n *ts.Node, depth int)
+	walk = func(n *ts.Node, depth int) {
+		if n == nil || depth > maxQueryDepth {
+			return
+		}
+		if n.Type(lang) == "variable_declaration" && n.Parent() != nil && n.Parent().Type(lang) != "chunk" {
+			if a := n.NamedChild(0); a != nil && a.Type(lang) == "assignment_statement" && a.NamedChildCount() == 2 {
+				vars, vals := a.NamedChild(0), a.NamedChild(1)
+				if vars.NamedChildCount() == 1 && vals.NamedChildCount() == 1 {
+					name, val := vars.NamedChild(0), vals.NamedChild(0)
+					if name.Type(lang) == "identifier" && val.Type(lang) == "table_constructor" {
+						nm := string(src[name.StartByte():name.EndByte()])
+						if owners[nm] {
+							delete(owners, nm)
+							added = append(added, ts.Tag{
+								Kind: "definition.variable", Name: nm,
+								Range:     ts.Range{StartByte: n.StartByte(), EndByte: n.EndByte(), StartPoint: n.StartPoint(), EndPoint: n.EndPoint()},
+								NameRange: ts.Range{StartByte: name.StartByte(), EndByte: name.EndByte(), StartPoint: name.StartPoint(), EndPoint: name.EndPoint()},
+							})
+						}
+					}
+				}
+			}
+		}
+		for i := 0; i < n.NamedChildCount(); i++ {
+			walk(n.NamedChild(i), depth+1)
+		}
+	}
+	walk(root, 0)
+	if len(added) == 0 {
+		return tags
+	}
+	tags = append(tags, added...)
+	sort.SliceStable(tags, func(i, j int) bool { return tags[i].Range.StartByte < tags[j].Range.StartByte })
+	return tags
 }
 
 // # A bare call of a local that holds a value
