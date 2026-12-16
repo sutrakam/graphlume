@@ -19,7 +19,7 @@ esac
 ls "$dir"/graphlume_*_"$deb".deb >/dev/null 2>&1 || { echo "test-packages: no $deb .deb in $dir" >&2; exit 1; }
 ls "$dir"/graphlume-*."$rpm".rpm >/dev/null 2>&1 || { echo "test-packages: no $rpm .rpm in $dir" >&2; exit 1; }
 "$rt" run --rm -v "$dir:/pkg:ro" debian:stable-slim sh -c \
-	"apt-get update -qq && apt-get install -y -qq /pkg/graphlume_*_$deb.deb >/dev/null && graphlume version"
+	"apt-get update -qq && apt-get install -y -qq /pkg/graphlume_*_$deb.deb >/dev/null && graphlume version && test \"\$(gl version)\" = \"\$(graphlume version)\""
 "$rt" run --rm -v "$dir:/pkg:ro" fedora:latest sh -c \
-	"rpm -i --nosignature /pkg/graphlume-*.$rpm.rpm && graphlume version"
+	"rpm -i --nosignature /pkg/graphlume-*.$rpm.rpm && graphlume version && test \"\$(gl version)\" = \"\$(graphlume version)\""
 echo "test-packages: ok"

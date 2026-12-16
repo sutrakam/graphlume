@@ -128,14 +128,14 @@ jobs:
           CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/darwin_amd64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/darwin_amd64/
           cp -R dist/man dist/darwin_amd64/man
-          tar -cf - -C dist/darwin_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_darwin_amd64.tar.xz"
+          ln -sf graphlume dist/darwin_amd64/gl && tar -cf - -C dist/darwin_amd64 graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_darwin_amd64.tar.xz"
 
           echo "==> Building darwin/arm64"
           mkdir -p dist/darwin_arm64
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/darwin_arm64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/darwin_arm64/
           cp -R dist/man dist/darwin_arm64/man
-          tar -cf - -C dist/darwin_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_darwin_arm64.tar.xz"
+          ln -sf graphlume dist/darwin_arm64/gl && tar -cf - -C dist/darwin_arm64 graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_darwin_arm64.tar.xz"
 
           echo "==> Creating universal macOS binary (graphlume-mac.zip)"
           sudo apt-get update && sudo apt-get install -y llvm zip
@@ -145,21 +145,21 @@ jobs:
           "$lipo" -create -output dist/universal_mac/graphlume dist/darwin_amd64/graphlume dist/darwin_arm64/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/universal_mac/
           cp -R dist/man dist/universal_mac/man
-          (cd dist/universal_mac && zip -qr "../graphlume-mac.zip" graphlume LICENSE NOTICE README.md THIRD_PARTY.md man)
+          (cd dist/universal_mac && ln -sf graphlume gl && zip -qry "../graphlume-mac.zip" graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man)
 
           echo "==> Building linux/amd64"
           mkdir -p dist/linux_amd64
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_amd64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64/
           cp -R dist/man dist/linux_amd64/man
-          tar -cf - -C dist/linux_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_amd64.tar.xz"
+          ln -sf graphlume dist/linux_amd64/gl && tar -cf - -C dist/linux_amd64 graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_amd64.tar.xz"
 
           echo "==> Building linux/arm64"
           mkdir -p dist/linux_arm64
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_arm64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64/
           cp -R dist/man dist/linux_arm64/man
-          tar -cf - -C dist/linux_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64.tar.xz"
+          ln -sf graphlume dist/linux_arm64/gl && tar -cf - -C dist/linux_arm64 graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64.tar.xz"
 
           # 32-bit and FreeBSD targets: pure Go, no cgo, no toolchain pack.
           echo "==> Building linux/armv7 (GOARM=7)"
@@ -167,21 +167,21 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_armv7/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_armv7/
           cp -R dist/man dist/linux_armv7/man
-          tar -cf - -C dist/linux_armv7 graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_armv7.tar.xz"
+          ln -sf graphlume dist/linux_armv7/gl && tar -cf - -C dist/linux_armv7 graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_armv7.tar.xz"
 
           echo "==> Building linux/386"
           mkdir -p dist/linux_386
           CGO_ENABLED=0 GOOS=linux GOARCH=386 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/linux_386/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_386/
           cp -R dist/man dist/linux_386/man
-          tar -cf - -C dist/linux_386 graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_386.tar.xz"
+          ln -sf graphlume dist/linux_386/gl && tar -cf - -C dist/linux_386 graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_386.tar.xz"
 
           echo "==> Building freebsd/amd64"
           mkdir -p dist/freebsd_amd64
           CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -tags embedmodel -trimpath -ldflags "$ldflags" -o dist/freebsd_amd64/graphlume ./cmd/graphlume
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/freebsd_amd64/
           cp -R dist/man dist/freebsd_amd64/man
-          tar -cf - -C dist/freebsd_amd64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_freebsd_amd64.tar.xz"
+          ln -sf graphlume dist/freebsd_amd64/gl && tar -cf - -C dist/freebsd_amd64 graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_freebsd_amd64.tar.xz"
 
           echo "==> Building freebsd/arm64"
           mkdir -p dist/freebsd_arm64
@@ -193,7 +193,7 @@ jobs:
           done
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/freebsd_arm64/
           cp -R dist/man dist/freebsd_arm64/man
-          tar -cf - -C dist/freebsd_arm64 graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_freebsd_arm64.tar.xz"
+          ln -sf graphlume dist/freebsd_arm64/gl && tar -cf - -C dist/freebsd_arm64 graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_freebsd_arm64.tar.xz"
 
           # The _cgo archives are built in a manylinux2014 image (glibc 2.17)
           # so they run on old distributions; check-glibc.sh fails the build
@@ -204,7 +204,7 @@ jobs:
           ./scripts/release/check-glibc.sh dist/linux_amd64_cgo/graphlume 2.17
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_amd64_cgo/
           cp -R dist/man dist/linux_amd64_cgo/man
-          tar -cf - -C dist/linux_amd64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.xz"
+          ln -sf graphlume dist/linux_amd64_cgo/gl && tar -cf - -C dist/linux_amd64_cgo graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_amd64_cgo.tar.xz"
 
           echo "==> Building linux/arm64 (cgo parser, glibc 2.17)"
           mkdir -p dist/linux_arm64_cgo
@@ -212,7 +212,7 @@ jobs:
           ./scripts/release/check-glibc.sh dist/linux_arm64_cgo/graphlume 2.17
           cp LICENSE NOTICE README.md THIRD_PARTY.md dist/linux_arm64_cgo/
           cp -R dist/man dist/linux_arm64_cgo/man
-          tar -cf - -C dist/linux_arm64_cgo graphlume LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.xz"
+          ln -sf graphlume dist/linux_arm64_cgo/gl && tar -cf - -C dist/linux_arm64_cgo graphlume gl LICENSE NOTICE README.md THIRD_PARTY.md man | xz -T0 -9e > "dist/graphlume_${VERSION}_linux_arm64_cgo.tar.xz"
 
           echo "==> Building windows/amd64"
           mkdir -p dist/windows_amd64

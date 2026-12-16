@@ -22,6 +22,9 @@ contents:
     dst: /usr/bin/graphlume
     file_info:
       mode: 0755
+  - src: graphlume
+    dst: /usr/bin/gl
+    type: symlink
   - src: ${GRAPHLUME_DIR}/LICENSE
     dst: /usr/share/doc/graphlume/LICENSE
   - src: ${GRAPHLUME_DIR}/NOTICE

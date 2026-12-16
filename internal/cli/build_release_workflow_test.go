@@ -350,3 +350,27 @@ func dockerignored(rules []dockerRule, p string) bool {
 	}
 	return out
 }
+
+// Every macOS, Linux and FreeBSD archive carries gl, the short name, as a link
+// to graphlume made just before it is packed; the zip keeps it a link (-y).
+func TestUnixArchivesShipGLSymlink(t *testing.T) {
+	parallelTest(t)
+	b := repoFile(t, buildWorkflow)
+	archives := 0
+	for _, line := range strings.Split(b, "\n") {
+		m := regexp.MustCompile(`tar -cf - -C (dist/\S+) graphlume `).FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		archives++
+		if !strings.Contains(line, "ln -sf graphlume "+m[1]+"/gl && ") || !strings.Contains(line, " graphlume gl LICENSE") {
+			t.Errorf("archive of %s does not ship the gl link:\n%s", m[1], line)
+		}
+	}
+	if archives == 0 {
+		t.Fatal("found no Unix archive in build-release.yml")
+	}
+	if !strings.Contains(b, `ln -sf graphlume gl && zip -qry "../graphlume-mac.zip" graphlume gl `) {
+		t.Error("graphlume-mac.zip does not ship the gl link")
+	}
+}

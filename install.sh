@@ -12,13 +12,14 @@ INSTALL_DIR="${HOME}/.local/bin"
 VERSION="latest"
 FULL=0
 MODIFY_PATH=1
+SHORT_NAME=1
 UNINSTALL=0
 PURGE=0
 REQUIRE_PROVENANCE="${GRAPHLUME_REQUIRE_PROVENANCE:-0}"
 
 usage() {
   cat <<'USAGE'
-Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--no-modify-path] [--require-provenance]
+Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--no-modify-path] [--no-short-name] [--require-provenance]
        install.sh --uninstall [--dir <path>] [--purge]
 
   --dir                 install location (default: ~/.local/bin)
@@ -32,10 +33,12 @@ Usage: install.sh [--dir <path>] [--version <tag>] [--full] [--no-modify-path] [
   --no-modify-path      never offer to add the install directory to PATH in
                         your shell rc file (the offer is made only at a
                         terminal, and only when the directory is not on PATH)
+  --no-short-name       do not add gl, the short name for graphlume (a link
+                        beside it; never added over a gl that is not ours)
   --require-provenance  fail unless the signature (cosign) or the build
                         provenance (gh 2.67+, signed in) was verified;
                         GRAPHLUME_REQUIRE_PROVENANCE=1 does the same
-  --uninstall           remove the binary from --dir, the Git hooks it wrote
+  --uninstall           remove the binary (and its gl link) from --dir, the Git hooks it wrote
                         (graphlume hooks remove --all) and the PATH lines this
                         installer added to your shell rc files; ~/.graphlume
                         (indexes, settings) is kept
@@ -51,6 +54,7 @@ while [ $# -gt 0 ]; do
     --version=*) VERSION="${1#--version=}"; shift ;;
     --full) FULL=1; shift ;;
     --no-modify-path) MODIFY_PATH=0; shift ;;
+    --no-short-name) SHORT_NAME=0; shift ;;
     --require-provenance) REQUIRE_PROVENANCE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge) PURGE=1; shift ;;
@@ -72,6 +76,11 @@ fi
 # unless --purge is given.
 if [ "$UNINSTALL" = 1 ]; then
   bin="${INSTALL_DIR}/graphlume"
+  # gl goes only when it is the link this installer made.
+  if [ -L "${INSTALL_DIR}/gl" ] && [ "$(readlink "${INSTALL_DIR}/gl")" = "graphlume" ]; then
+    rm -f "${INSTALL_DIR}/gl"
+    echo "removed ${INSTALL_DIR}/gl"
+  fi
   if [ -x "$bin" ]; then
     "$bin" hooks remove --all || echo "warning: could not remove the Git hooks with ${bin} hooks remove --all; in each repository, run: graphlume hooks uninstall" >&2
     rm -f "$bin"
@@ -406,6 +415,30 @@ fi
 
 echo "installed ${INSTALL_DIR}/graphlume"
 "${INSTALL_DIR}/graphlume" version
+
+# gl is the short name: a relative link beside graphlume, so every command
+# runs as either. A gl that is anything but that link is someone else's and
+# stays; a gl earlier on PATH would win, so say so.
+if [ "$SHORT_NAME" = 1 ]; then
+  gl="${INSTALL_DIR}/gl"
+  if [ -L "$gl" ] && [ "$(readlink "$gl")" = "graphlume" ]; then
+    :
+  elif [ -e "$gl" ] || [ -L "$gl" ]; then
+    echo "skipping gl: ${gl} already exists and is not GraphLume's; use graphlume"
+  elif ln -s graphlume "$gl"; then
+    echo "linked ${gl} -> graphlume (the short name)"
+  else
+    echo "skipping gl: could not link ${gl}; use graphlume"
+  fi
+  if [ -L "$gl" ] && [ "$(readlink "$gl")" = "graphlume" ]; then
+    first=$(command -v gl 2>/dev/null || true)
+    case "$first" in
+      ""|"$gl") ;;
+      /*) echo "note: ${first} comes before ${gl} on PATH, so gl runs that; use graphlume" ;;
+      *) echo "note: gl is a shell ${first} here, so gl does not run GraphLume in this shell; use graphlume" ;;
+    esac
+  fi
+fi
 
 # --full: the binary installs the pack itself, checking every file against the
 # pins compiled into it, into its toolchain cache for this user. --yes because
