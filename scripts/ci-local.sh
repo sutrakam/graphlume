@@ -68,7 +68,9 @@ fi
 
 # --- lint -------------------------------------------------------------------
 current="gofmt"; step "$current"
-unformatted=$(gofmt -l .)
+# Tracked files only, as a CI checkout holds: `gofmt -l .` also walked the
+# untracked worktrees agents leave under .claude/, and failed on their copies.
+unformatted=$(git ls-files -z -- '*.go' | xargs -0 gofmt -l)
 if [ -n "$unformatted" ]; then echo "run gofmt on:"; echo "$unformatted"; exit 1; fi
 
 current="go vet"; step "$current"
