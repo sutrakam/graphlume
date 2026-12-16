@@ -1060,6 +1060,9 @@ func (p *genericParser) retryMaskedWithin(ctx context.Context, tree *ts.Tree, st
 			plainEarly: stop.early, maskedEarly: stop2.early,
 			plainParsed: stop.parsedBytes, maskedParsed: stop2.parsedBytes,
 		}
+		if condDue {
+			mc.plainErrs = append(mc.plainErrs, plan.followingErrors(src, mc.plainErrs)...)
+		}
 		for _, sp := range spans {
 			if sp.drop {
 				mc.dropped = append(mc.dropped, condSpan{sp.start, sp.start + len(sp.repl)})
