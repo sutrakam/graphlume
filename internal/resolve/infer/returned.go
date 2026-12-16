@@ -223,11 +223,14 @@ func (r *Resolver) callOnStaticProperty(c call, segs []string) (decision, bool) 
 	if !found {
 		return decision{}, false
 	}
-	want := owner.filePath + ":" + owner.qual + "." + segs[1]
+	// The property may be declared in any part of a type written in parts
+	// (a C# partial class), which share the type's directory; the part the
+	// type lookup took is only the first of them.
 	var prop registry.SymbolIndexEntry
 	n := 0
 	for _, s := range c.typesNamed(segs[1]) {
-		if s.FileID == owner.fileID && s.FQN == want && s.Kind == string(model.KindField) {
+		inPart := s.FileID == owner.fileID || (c.spec.Calls.OpenTypes && path.Dir(s.FilePath) == path.Dir(owner.filePath))
+		if inPart && s.FQN == s.FilePath+":"+owner.qual+"."+segs[1] && s.Kind == string(model.KindField) {
 			prop = s
 			n++
 		}
