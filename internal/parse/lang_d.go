@@ -73,12 +73,17 @@ const dDefinitions = `
 (template_declaration (variable_declaration (declarator (identifier) @name)) @definition.variable)
 `
 
+// dCalls: from gotreesitter v0.59 a qualified call, `m.scale(2)`, `Cart.make()`
+// or `a.b.f(x)`, is read as a call of a type whose dotted name is the callee
+// (`(call_expression (type (identifier) (identifier)))`); the last name is
+// the call, and the text before it the receiver.
 const dCalls = `
 (call_expression (identifier) @name) @reference.call
 (call_expression (property_expression (identifier) @name .)) @reference.call
 (call_expression (property_expression (template_instance . (identifier) @name))) @reference.call
 (call_expression (template_instance . (identifier) @name)) @reference.call
 (call_expression (type (template_instance . (identifier) @name))) @reference.call
+(call_expression (type (identifier) @name .)) @reference.call
 (call_expression (new_expression (type (identifier) @name))) @reference.call.new
 `
 
