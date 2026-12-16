@@ -71,10 +71,16 @@ func serviceExecutable() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve executable: %w", err)
 	}
+	return serviceExecutableFrom(exe), nil
+}
+
+// serviceExecutableFrom is what the service runs when started as exe: the
+// file a link resolves to, and graphlume.exe for GraphLume's gl.exe copy.
+func serviceExecutableFrom(exe string) string {
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
 	}
-	return exe, nil
+	return canonicalExecutable(exe)
 }
 
 func xmlEscape(s string) string {
