@@ -1077,10 +1077,14 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			sym.ParamCount = paramCounts[callSite{line: int(tag.NameRange.StartPoint.Row) + 1, name: sym.Name}]
 			sym.ReturnType = returnTypes[tag.NameRange.StartByte]
 			f := defFlags[tag.NameRange.StartByte]
+			if fixed && !hosted[i] {
+				f |= fix.flags
+			}
 			sym.Private, sym.Trait = f&model.SymbolFlagPrivate != 0, f&model.SymbolFlagTrait != 0
 			sym.Singleton, sym.Conditional, sym.RefImpl = f&model.SymbolFlagSingleton != 0, f&model.SymbolFlagConditional != 0, f&model.SymbolFlagRefImpl != 0
 			sym.Fixture = f&model.SymbolFlagFixture != 0
 			sym.Callable = f&model.SymbolFlagCallable != 0
+			sym.Alias = f&model.SymbolFlagAlias != 0
 			if docLines == nil {
 				docLines = bytes.Split(src, []byte("\n"))
 			}

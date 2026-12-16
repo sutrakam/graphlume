@@ -638,6 +638,12 @@ func (r *Resolver) ResolveFile(
 				RefID: ref.ID, Resolution: registry.ResolutionAmbiguous})
 			return
 		}
+		if best.entry.Alias && best.confidence == model.ConfidenceHigh {
+			// A destructured alias (model.Symbol.Alias): the call reaches the
+			// declaration, and through it a value the index cannot see.
+			best.confidence = model.ConfidenceMedium
+			best.reason += " (a name destructured from an object the repository does not define)"
+		}
 		stats.Resolved++
 		if stats.ByConfidence == nil {
 			stats.ByConfidence = map[model.Confidence]int64{}

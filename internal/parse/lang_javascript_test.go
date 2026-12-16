@@ -150,3 +150,42 @@ func TestStemName(t *testing.T) {
 		}
 	}
 }
+
+// TestScriptDestructuredAliases pins which names a top-level destructuring
+// defines: one read from an object the repository does not define, that the
+// file calls or exports. It is flagged an alias.
+func TestScriptDestructuredAliases(t *testing.T) {
+	src := `import { helpers } from './helpers'
+const local = { run() {} }
+const { assign, keys: listKeys, freeze } = Object
+export const { parse } = JSON
+const { now } = globalThis.performance
+const { join } = require('path')
+const { run } = local
+const { fmt } = helpers
+const { other } = Reflect
+function f(assign) { assign(1) }
+function g() { assign({}, {}); listKeys({}); now(); join('a'); run(); fmt() }
+`
+	for _, language := range []string{"javascript", "typescript", "tsx"} {
+		res := parseScript(t, language, "src/a.ts", src)
+		got := map[string]bool{}
+		for _, s := range res.Symbols {
+			if s.Kind == "constant" || s.Kind == "variable" {
+				got[s.Name] = s.Alias
+			}
+		}
+		for _, name := range []string{"assign", "listKeys", "parse", "now"} {
+			if alias, ok := got[name]; !ok || !alias {
+				t.Errorf("%s: %s is a destructured alias (defined %v, alias %v)", language, name, ok, alias)
+			}
+		}
+		// freeze and other are never called or exported; join comes from a
+		// require; run from an object the file defines; fmt from an import.
+		for _, name := range []string{"freeze", "other", "join", "run", "fmt", "keys"} {
+			if _, ok := got[name]; ok {
+				t.Errorf("%s: %s is no definition", language, name)
+			}
+		}
+	}
+}

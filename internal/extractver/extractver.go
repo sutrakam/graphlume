@@ -176,8 +176,13 @@ const Shared = "13"
 // c 5, cpp 5: an oversized file is parsed in pieces cut at top-level
 // boundaries, so its definitions are parsed ones and its calls are read
 // (parse/pieces.go).
-var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 6, "c_sharp": 5, "tsx": 5,
-	"javascript": 4, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+//
+// typescript 7, tsx 6, javascript 5: a name a top-level destructuring reads
+// from an object the repository does not define (`const { assign } =
+// Object`) is a definition, flagged an alias, when the file calls or exports
+// it (parse/lang_javascript.go).
+var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 7, "c_sharp": 5, "tsx": 6,
+	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 3, "c": 5}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

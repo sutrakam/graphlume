@@ -343,6 +343,13 @@ type Symbol struct {
 	// symbols.flags.
 	Callable bool `json:"callable,omitempty"`
 
+	// Alias is true for a JavaScript or TypeScript name a top-level
+	// destructuring declares from an object the repository does not define:
+	// `const { assign } = Object`. A call of the name reaches this declaration,
+	// and through it a value the index cannot see, so a binding to it is not
+	// a statement about which function runs. Bit 256 of symbols.flags.
+	Alias bool `json:"alias,omitempty"`
+
 	// Deprecated is true for a definition its author marked deprecated: a Go
 	// `Deprecated:` doc paragraph, `@Deprecated`, JSDoc/TSDoc `@deprecated`,
 	// C# `[Obsolete]`, Rust `#[deprecated]`, Python `warnings.deprecated`.
@@ -581,6 +588,9 @@ const (
 	// SymbolFlagCallable: a Go field a call may be made through (see
 	// Symbol.Callable).
 	SymbolFlagCallable = 128
+	// SymbolFlagAlias: a JavaScript or TypeScript name destructured from an
+	// object the repository does not define (see Symbol.Alias).
+	SymbolFlagAlias = 256
 )
 
 // RefKindFixture is the reference kind of a pytest fixture use: a parameter
@@ -615,6 +625,9 @@ func (s Symbol) Flags() int {
 	}
 	if s.Callable {
 		f |= SymbolFlagCallable
+	}
+	if s.Alias {
+		f |= SymbolFlagAlias
 	}
 	return f
 }

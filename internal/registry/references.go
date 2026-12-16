@@ -547,6 +547,10 @@ type SymbolIndexEntry struct {
 	// model.Symbol.Callable.
 	Callable bool
 
+	// Alias is true for a JavaScript or TypeScript name destructured from an
+	// object the repository does not define. See model.Symbol.Alias.
+	Alias bool
+
 	// Line and Col are where the definition starts. With FilePath they order
 	// a name's candidates (CandidateBefore), so that the order does not
 	// depend on ids. Filled by the CandidateCache; zero where a caller built
@@ -590,6 +594,7 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 	e.RefImpl = flags&model.SymbolFlagRefImpl != 0
 	e.Fixture = flags&model.SymbolFlagFixture != 0
 	e.Callable = flags&model.SymbolFlagCallable != 0
+	e.Alias = flags&model.SymbolFlagAlias != 0
 }
 
 // LoadSymbolIndex returns every symbol in a run, keyed by name.

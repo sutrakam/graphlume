@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	ts "github.com/odvcencio/gotreesitter"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // JavaScript, TypeScript and TSX: the definitions and references the shared
@@ -114,6 +115,31 @@ const scriptDefinitions = `
 (program
   (variable_declaration
     (variable_declarator name: (identifier) @name)) @definition.variable)
+` + scriptDestructured
+
+// scriptDestructured are the names a top-level destructuring declares, every
+// one a candidate the refiner keeps only as a destructured alias (see
+// refineDestructured).
+const scriptDestructured = `
+(program
+  [(lexical_declaration
+     (variable_declarator name: (object_pattern [
+       (shorthand_property_identifier_pattern) @name
+       (pair_pattern value: (identifier) @name)])))
+   (variable_declaration
+     (variable_declarator name: (object_pattern [
+       (shorthand_property_identifier_pattern) @name
+       (pair_pattern value: (identifier) @name)])))] @definition.constant)
+(program
+  (export_statement
+    [(lexical_declaration
+       (variable_declarator name: (object_pattern [
+         (shorthand_property_identifier_pattern) @name
+         (pair_pattern value: (identifier) @name)])))
+     (variable_declaration
+       (variable_declarator name: (object_pattern [
+         (shorthand_property_identifier_pattern) @name
+         (pair_pattern value: (identifier) @name)])))] @definition.constant))
 `
 
 // scriptNewReferences make `new Foo(...)` a call on Foo. The tagged node is
@@ -170,6 +196,8 @@ type definitionFix struct {
 	// range. For a declaration the grammar writes as a signature and a sibling
 	// body (Dart), where the query can capture only the signature.
 	endLine, endCol int
+	// flags are model.SymbolFlag* bits to set on the symbol.
+	flags int
 }
 
 // definitionRefiner reads facts about a file's definitions that no query can
@@ -292,6 +320,8 @@ type scriptRefiner struct {
 	// names an `export { a, b as c }` clause exports.
 	top    map[string]bool
 	listed map[string]bool
+	// imported holds every name an import statement's clause writes.
+	imported map[string]bool
 	// called holds the names the file invokes as a bare `name(...)`, read on
 	// first use.
 	called map[string]bool
@@ -376,8 +406,17 @@ func (r *scriptRefiner) find(start, end uint32) (scriptNode, bool) {
 func (r *scriptRefiner) collectTop() {
 	r.top = make(map[string]bool, 16)
 	r.listed = make(map[string]bool, 8)
+	r.imported = make(map[string]bool, 8)
 	for i := 0; i < r.root.NamedChildCount(); i++ {
 		stmt := r.root.NamedChild(i)
+		if r.typ(stmt) == "import_statement" {
+			for j := 0; j < stmt.NamedChildCount(); j++ {
+				if clause := stmt.NamedChild(j); r.typ(clause) == "import_clause" {
+					r.collectIdentifiers(clause, r.imported)
+				}
+			}
+			continue
+		}
 		if r.typ(stmt) == "export_statement" {
 			if r.field(stmt, "source") == nil {
 				for j := 0; j < stmt.NamedChildCount(); j++ {
@@ -414,6 +453,17 @@ func (r *scriptRefiner) collectTop() {
 				r.top[r.text(name)] = true
 			}
 		}
+	}
+}
+
+// collectIdentifiers adds every identifier under n to names.
+func (r *scriptRefiner) collectIdentifiers(n *ts.Node, names map[string]bool) {
+	if r.typ(n) == "identifier" {
+		names[r.text(n)] = true
+		return
+	}
+	for i := 0; i < n.NamedChildCount(); i++ {
+		r.collectIdentifiers(n.NamedChild(i), names)
 	}
 }
 
@@ -624,13 +674,13 @@ func (r *scriptRefiner) refineDeclaration(sn scriptNode, tag ts.Tag, protoOwners
 			break
 		}
 	}
-	if declarator == nil {
-		return definitionFix{}, false
-	}
 	r.ensureTop()
 	topLevel := len(sn.path) >= 2 && (r.typ(sn.path[len(sn.path)-2]) == "program" ||
 		(len(sn.path) >= 3 && r.typ(sn.path[len(sn.path)-2]) == "export_statement" && r.typ(sn.path[len(sn.path)-3]) == "program"))
 	exported := topLevel && (r.typ(sn.path[len(sn.path)-2]) == "export_statement" || r.listed[tag.Name])
+	if declarator == nil {
+		return r.refineDestructured(decl, tag, exported), true
+	}
 	value := r.field(declarator, "value")
 	name := tag.Name
 
@@ -662,6 +712,64 @@ func (r *scriptRefiner) refineDeclaration(sn scriptNode, tag ts.Tag, protoOwners
 		return definitionFix{kind: "definition.variable"}, true
 	}
 	return definitionFix{kind: "definition.constant"}, true
+}
+
+// # Destructured aliases
+//
+// A top-level `const { assign } = Object` declares `assign`, and a bare
+// `assign(...)` in the file calls what that declaration holds. The name is a
+// definition, flagged an alias (model.Symbol.Alias), when:
+//
+//   - the object it is read from is a name or a member path (`Object`,
+//     `globalThis.performance`) whose first name the file neither declares at
+//     its top level nor imports: a property of an object the repository holds
+//     is better reached through that object, and `require(...)` or any other
+//     call is not a plain object;
+//   - it is a shorthand (`{ assign }`) or renamed (`{ keys: listKeys }`)
+//     property, without a default;
+//   - the file calls it as `name(...)`, or exports the declaration: an alias
+//     nothing invokes is no more a definition than `const x = 5` is.
+//
+// A parameter or a local of the same name is a different binding, which the
+// parser's walk already records as such (reference.call.indirect).
+
+// refineDestructured decides what one name of a top-level destructuring
+// defines.
+func (r *scriptRefiner) refineDestructured(decl *ts.Node, tag ts.Tag, exported bool) definitionFix {
+	drop := definitionFix{drop: true}
+	var value *ts.Node
+	for i := 0; i < decl.NamedChildCount(); i++ {
+		d := decl.NamedChild(i)
+		if r.typ(d) != "variable_declarator" {
+			continue
+		}
+		if name := r.field(d, "name"); r.typ(name) == "object_pattern" &&
+			name.StartByte() <= tag.NameRange.StartByte && tag.NameRange.EndByte <= name.EndByte() {
+			value = r.field(d, "value")
+			break
+		}
+	}
+	root := value
+	for i := 0; i < 8 && r.typ(root) == "member_expression"; i++ {
+		root = r.field(root, "object")
+	}
+	first := r.identifier(root)
+	if first == "" || first == "require" || r.top[first] || r.imported[first] {
+		return drop
+	}
+	if !exported {
+		if r.called == nil {
+			r.collectCalled()
+		}
+		if !r.called[tag.Name] {
+			return drop
+		}
+	}
+	kind := "definition.constant"
+	if r.typ(decl) == "variable_declaration" || (decl.ChildCount() > 0 && r.typ(decl.Child(0)) == "let") {
+		kind = "definition.variable"
+	}
+	return definitionFix{kind: kind, flags: model.SymbolFlagAlias}
 }
 
 // refineScriptDefinitions is the refiner of the three script grammars.

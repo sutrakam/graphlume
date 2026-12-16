@@ -31,8 +31,8 @@ internal/registry/questionsignals.go:29 idx_refs_name_binding
 internal/registry/questionsignals.go:58 idx_edges_dst
 internal/registry/questionsignals.go:58 idx_edges_src
 internal/registry/references.go:242 idx_refs_bound_sites
-internal/registry/reresolve.go:325 idx_refs_run_receiver
-internal/registry/reresolve.go:334 idx_refs_run_receiver
+internal/registry/reresolve.go:326 idx_refs_run_receiver
+internal/registry/reresolve.go:335 idx_refs_run_receiver
 internal/registry/runstats.go:281 idx_edges_dst
 internal/registry/segments.go:78 idx_refs_run_receiver
 internal/registry/structure.go:114 idx_edges_dst
