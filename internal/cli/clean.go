@@ -520,7 +520,12 @@ func killGraphlumeProcesses(dryRun bool) (pids []int, registryOnly bool, err err
 	if !pgrepUsable() {
 		if entries, snapErr := scanProcessSnapshot(); snapErr == nil {
 			var stopped []int
-			for _, pid := range graphlumeSnapshotPIDs(entries, os.Getpid()) {
+			// gl.exe is GraphLume's only beside the marker install.ps1 -ShortName writes.
+			withCopy := false
+			if self, err := selfExecutable(); err == nil {
+				withCopy = hasShortCopy(filepath.Dir(self))
+			}
+			for _, pid := range graphlumeSnapshotPIDs(entries, os.Getpid(), withCopy) {
 				if !dryRun {
 					if err := stopProcess(pid); err != nil {
 						continue // already gone
@@ -538,12 +543,11 @@ func killGraphlumeProcesses(dryRun bool) (pids []int, registryOnly bool, err err
 	// checkout named graphlume, a `tail` of its log. Those must never be
 	// signalled.
 	selfPID := os.Getpid()
-	out, pgrepErr := exec.Command("pgrep", pgrepGraphlumeArgs()...).Output() //nolint:gosec // G204: fixed arguments and this process's own uid
-	if pgrepErr != nil {
-		return nil, false, nil //nolint:nilerr // no match: nothing to stop
-	}
+	// pgrep exits 1 when nothing matches; either name may match nothing.
+	out, _ := exec.Command("pgrep", pgrepGraphlumeArgs()...).Output()   //nolint:gosec // G204: fixed arguments and this process's own uid
+	short, _ := exec.Command("pgrep", pgrepShortNameArgs()...).Output() //nolint:gosec // G204: fixed arguments and this process's own uid
 	var stopped []int
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(string(out)+"\n"+string(short)), "\n") {
 		pid, err := strconv.Atoi(strings.TrimSpace(line))
 		if err != nil || pid == selfPID || pid <= 1 {
 			continue
@@ -602,7 +606,47 @@ func isGraphlumeExecutable(pid int) bool {
 		return false
 	}
 	name := filepath.Base(strings.TrimSpace(string(comm)))
-	return name == "graphlume" || name == "graphlume.exe"
+	if name == "graphlume" || name == "graphlume.exe" {
+		return true
+	}
+	if name != binname.Short {
+		return false
+	}
+	self, err := selfExecutable()
+	return err == nil && isOurShortNameProcess(pid, canonicalExecutable(self))
+}
+
+// pgrepShortNameArgs lists this user's processes named exactly gl: GraphLume
+// started by its short name, or any other program called gl, which
+// isOurShortNameProcess tells apart.
+func pgrepShortNameArgs() []string {
+	return []string{"-u", strconv.Itoa(os.Getuid()), "-x", binname.Short}
+}
+
+// isOurShortNameProcess reports whether pid, a process named gl, runs the
+// same file as self. A gl that is another program is never signalled.
+func isOurShortNameProcess(pid int, self string) bool {
+	exe := processExecutable(pid)
+	return exe != "" && sameExecutable(exe, self)
+}
+
+// processExecutable is the path of the file pid runs: /proc/<pid>/exe on
+// Linux, else ps's command path when it is absolute (macOS, the BSDs); ""
+// when neither says.
+func processExecutable(pid int) string {
+	if runtime.GOOS == "linux" {
+		if p, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe")); err == nil {
+			return p
+		}
+	}
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	if err != nil {
+		return ""
+	}
+	if p := strings.TrimSpace(string(out)); filepath.IsAbs(p) {
+		return p
+	}
+	return ""
 }
 
 // stopProcess sends SIGTERM, waits up to two seconds for the process to exit,

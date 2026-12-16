@@ -3,12 +3,14 @@ package cli
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sutrakam/graphlume/internal/config"
 	"github.com/sutrakam/graphlume/internal/procreg"
@@ -105,5 +107,43 @@ func TestCleanSelfRemovesGLLink(t *testing.T) {
 		if !foreign && !os.IsNotExist(err) {
 			t.Errorf("gl link left behind: %v", err)
 		}
+	}
+}
+
+// A GraphLume process started as gl is stopped by clean; a program of some
+// other file that happens to be named gl is not.
+func TestShortNameProcessIsOursOnlyWhenSameFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no ps or /proc on Windows")
+	}
+	real, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep")
+	}
+	if real, err = filepath.EvalSymlinks(real); err != nil {
+		t.Fatal(err)
+	}
+	gl := filepath.Join(t.TempDir(), "gl")
+	if err := os.Symlink(real, gl); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(gl, "30") //nolint:gosec // a stand-in process named gl
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	time.Sleep(200 * time.Millisecond)
+	if !isOurShortNameProcess(cmd.Process.Pid, real) {
+		t.Errorf("gl running %s not recognised as ours", real)
+	}
+	other := filepath.Join(t.TempDir(), "graphlume")
+	if err := os.WriteFile(other, []byte("x"), 0o755); err != nil { //nolint:gosec // stand-in
+		t.Fatal(err)
+	}
+	if isOurShortNameProcess(cmd.Process.Pid, other) {
+		t.Error("a gl of another file taken for ours")
+	}
+	if args := pgrepShortNameArgs(); args[len(args)-1] != "gl" || !slices.Contains(args, "-x") || !slices.Contains(args, strconv.Itoa(os.Getuid())) {
+		t.Errorf("pgrep %v does not match exactly gl for this user", args)
 	}
 }
