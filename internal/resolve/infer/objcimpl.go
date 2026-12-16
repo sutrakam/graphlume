@@ -207,3 +207,30 @@ func objcOneClass(group []registry.SymbolIndexEntry) []registry.SymbolIndexEntry
 	}
 	return header
 }
+
+// ruleOwnClass is the reason a message to the class a method is written in,
+// or to a new instance of it, carries.
+const ruleOwnClass = "declared on the class the method is written in"
+
+// objcOwnClass binds `[self.class make]` and `[[self class] make]`, a message to
+// the class the method is written in, and `[[self alloc] initWith:x]`, a
+// message to a new instance of it: a `+` method of the class for the first, a
+// `-` one for the second. What the class does not declare is asked of its
+// ancestors.
+func (r *Resolver) objcOwnClass(c call, instance bool, stats *Stats) decision {
+	t, ok := c.enclosingType()
+	if !ok {
+		return unresolvedCall
+	}
+	var kind []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.Singleton != instance {
+			kind = append(kind, s)
+		}
+	}
+	c.cands = kind
+	if d, ok := c.bindMember(t, ruleOwnClass); ok {
+		return d
+	}
+	return r.inherit(c, t, false, unresolvedCall, stats)
+}

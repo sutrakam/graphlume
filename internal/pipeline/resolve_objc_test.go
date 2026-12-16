@@ -396,3 +396,80 @@ func TestObjCPropertyAndReturnTypes(t *testing.T) {
 	forbid := []want{{Src: "Tests/", Dst: "Lib/Cache.h:Store"}, {Src: "Tests/", Dst: "Lib/Cache.m:Store"}}
 	scoreEdges(t, got, wants, forbid, nil)
 }
+
+// TestObjCHeaderInOtherDirectory: a framework that keeps its public headers in
+// include/ and its sources beside it. Kit/include/Adapter.h and Kit/Adapter.m
+// are one class, and a message to it is bound, not left between two.
+func TestObjCHeaderInOtherDirectory(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"Kit/include/Adapter.h": `#import <Foundation/Foundation.h>
+
+@interface Adapter : NSObject
++ (id)adapterForClass:(Class)cls;
+@end
+`,
+		"Kit/Adapter.m": `#import "Adapter.h"
+
+@implementation Adapter
++ (id)adapterForClass:(Class)cls {
+    return nil;
+}
+@end
+`,
+		"KitTests/AdapterTests.m": `#import "Adapter.h"
+
+@interface AdapterTests : NSObject
+@end
+
+@implementation AdapterTests
+- (void)testAdapter {
+    [Adapter adapterForClass:nil];
+}
+@end
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"KitTests/AdapterTests.m:AdapterTests.testAdapter", "Kit/include/Adapter.h:Adapter.adapterForClass", high},
+		{"KitTests/AdapterTests.m:AdapterTests.testAdapter", "Kit/Adapter.m:Adapter.adapterForClass", high},
+	}
+	scoreEdges(t, got, wants, nil, nil)
+}
+
+// TestObjCOwnClass: in a class method, `[[self alloc] initWithName:n]` makes an
+// instance of the class the method is written in, and `[self.class shared]`
+// and `[[self class] shared]` are messages to that class.
+func TestObjCOwnClass(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"Lib/Adapter.m": `#import <Foundation/Foundation.h>
+
+@interface Adapter : NSObject
+@end
+
+@implementation Adapter
++ (instancetype)adapterNamed:(NSString *)name {
+    return [[self alloc] initWithName:name];
+}
++ (instancetype)initWithName:(NSString *)name {
+    return nil;
+}
+- (instancetype)initWithName:(NSString *)name {
+    return self;
+}
++ (instancetype)shared {
+    return nil;
+}
+- (void)reset {
+    [self.class shared];
+    [[self class] shared];
+}
+@end
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"Lib/Adapter.m:Adapter.adapterNamed", "Lib/Adapter.m:Adapter.initWithName", high},
+		{"Lib/Adapter.m:Adapter.reset", "Lib/Adapter.m:Adapter.shared", high},
+	}
+	scoreEdges(t, got, wants, nil, nil)
+}
