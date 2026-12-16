@@ -191,9 +191,6 @@ const Shared = "13"
 //
 // php 3: a docblock `/** @var Adapter $a */` written just before `$a = ...`
 // states the class the local holds (parse/php_qualified.go).
-//
-// c_sharp 6: a call on a receiver that ends in type arguments
-// (`Policy<int>.Handle()`) is flagged generic (parse/lang_c_sharp.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 4, "c": 5}
