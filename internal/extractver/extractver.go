@@ -164,6 +164,10 @@ const Shared = "13"
 // c_sharp 5: a definition inside an `#if` branch is flagged conditional, as a
 // C one is (parse/private.go).
 //
+// c_sharp 6: a call on a receiver written with type arguments
+// (`Policy<int>.Handle()`) is flagged, so the generic class is told from the
+// non-generic one of the same name (parse/typeargs.go).
+//
 // cpp 4: a nested namespace definition (`namespace gfx::priv`) is named by its
 // innermost segment, and a bare call after a block's `using a::b::f;` is
 // recorded as `a::b::f()`; a call made on a named cast (`static_cast<T&>(x)`)
@@ -181,7 +185,7 @@ const Shared = "13"
 // from an object the repository does not define (`const { assign } =
 // Object`) is a definition, flagged an alias, when the file calls or exports
 // it (parse/lang_javascript.go).
-var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 7, "c_sharp": 5, "tsx": 6,
+var perLanguage = map[string]int{"gomod": 1, "go": 5, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 2, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 3, "c": 5}
 

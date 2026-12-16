@@ -118,3 +118,31 @@ func TestCSharpModifierOnlyConditionalKeepsTheDeclarations(t *testing.T) {
 		}
 	}
 }
+
+// A call on a receiver written with type arguments is marked, so the resolver
+// can tell `Policy<int>.Handle()` from `Policy.Handle()`: the receiver text
+// keeps no arguments.
+func TestCSharpReceiverWithTypeArguments(t *testing.T) {
+	res := parse(t, "a.cs", `class A
+{
+    void M()
+    {
+        Policy<int>.Handle<E>();
+        Policy.Handle<E>();
+        Make<int>().Run();
+    }
+}
+`)
+	got := map[string]bool{}
+	for _, r := range res.References {
+		if r.Kind == "reference.call" {
+			got[r.Name+"@"+itoa(r.Range.Start.Line)] = r.ReceiverGeneric
+		}
+	}
+	want := map[string]bool{"Handle@5": true, "Handle@6": false, "Run@7": false}
+	for k, v := range want {
+		if g, ok := got[k]; !ok || g != v {
+			t.Errorf("%s: ReceiverGeneric = %v (present %v), want %v", k, g, ok, v)
+		}
+	}
+}

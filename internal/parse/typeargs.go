@@ -168,3 +168,26 @@ func maskTypeParameters(args string, params map[string]bool) string {
 		return tok
 	})
 }
+
+// receiverEndsInTypeArgs reports whether the member access that ends at the
+// name starting at byte at is written on a receiver that closes with type
+// arguments: `Policy<int>.Handle` and `Policy<int> . Handle`, not
+// `Policy.Handle` or `Make<int>().Handle`.
+func receiverEndsInTypeArgs(src []byte, at int) bool {
+	i := at - 1
+	skip := func() {
+		for i >= 0 && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n') {
+			i--
+		}
+	}
+	skip()
+	if i < 0 || src[i] != '.' {
+		return false
+	}
+	i--
+	if i >= 0 && src[i] == '?' {
+		i--
+	}
+	skip()
+	return i >= 0 && src[i] == '>'
+}

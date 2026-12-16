@@ -1830,18 +1830,19 @@ func writeIncrementalReferences(
 	refs := make([]registry.Reference, 0, len(facts.References))
 	for _, ref := range facts.References {
 		refs = append(refs, registry.Reference{
-			Name:         ref.Name,
-			Kind:         ref.Kind,
-			Receiver:     ref.Receiver,
-			ReceiverKind: ref.ReceiverKind,
-			ArgCount:     ref.ArgCount,
-			Line:         ref.Range.Start.Line,
-			Col:          ref.Range.Start.Col,
-			ValueLine:    ref.Value.Line,
-			ValueCol:     ref.Value.Col,
-			Reassigns:    ref.Reassigns,
-			Block:        ref.Block,
-			TypeArgs:     ref.TypeArgs,
+			Name:            ref.Name,
+			Kind:            ref.Kind,
+			Receiver:        ref.Receiver,
+			ReceiverKind:    ref.ReceiverKind,
+			ArgCount:        ref.ArgCount,
+			Line:            ref.Range.Start.Line,
+			Col:             ref.Range.Start.Col,
+			ValueLine:       ref.Value.Line,
+			ValueCol:        ref.Value.Col,
+			Reassigns:       ref.Reassigns,
+			Block:           ref.Block,
+			ReceiverGeneric: ref.ReceiverGeneric,
+			TypeArgs:        ref.TypeArgs,
 		})
 	}
 	// The full path writes a doc file's backticked mentions as "documents"

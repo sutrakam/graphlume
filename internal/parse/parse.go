@@ -117,6 +117,11 @@ type Reference struct {
 	// "not read". See migration 0001.
 	Block bool
 
+	// ReceiverGeneric is true for a call whose receiver ends in type
+	// arguments: C#'s `Policy<int>.Handle()`, whose receiver is recorded as
+	// Policy. Read for C# only; false elsewhere means "not read".
+	ReceiverGeneric bool
+
 	// TypeArgs is the generic argument list written with the type this
 	// reference names, canonical ("Order,int"): the arguments of a supertype
 	// clause (`implements Repo<Order>`), or of the stated type of a call's

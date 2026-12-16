@@ -1222,6 +1222,9 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				// must not inherit that call's argument count.
 				r.ArgCount = argCounts[site]
 				r.Block = callBlocks[tag.NameRange.StartByte]
+				if p.entry.Name == "c_sharp" && r.Receiver != "" {
+					r.ReceiverGeneric = receiverEndsInTypeArgs(src, int(tag.NameRange.StartByte))
+				}
 			}
 			if p.entry.Name == "c_sharp" && strings.HasSuffix(tag.Kind, ".call.new") && r.TypeArgs == "" {
 				// `new Options<int>()`: the arguments follow the name. A `new`
