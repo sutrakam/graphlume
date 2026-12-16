@@ -410,7 +410,7 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 
 	// Fail fast if the combined query is invalid, so a bad supplement surfaces
 	// at construction rather than silently yielding zero symbols per file.
-	tagsQ, err := ts.NewQuery(query, lang)
+	tagsQ, err := newQuery(query, lang)
 	if err != nil {
 		if query == withoutInheritance {
 			p.initReason = model.ParseReasonGrammarUnavailable
@@ -421,7 +421,7 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 		// edges for this language is a recall cost; losing its symbols is a
 		// correctness cliff.
 		var err2 error
-		if tagsQ, err2 = ts.NewQuery(withoutInheritance, lang); err2 != nil {
+		if tagsQ, err2 = newQuery(withoutInheritance, lang); err2 != nil {
 			p.initReason = model.ParseReasonGrammarUnavailable
 			p.initErr = fmt.Errorf("tags query for %q rejected: %w", entry.Name, err2)
 			return p
@@ -435,7 +435,7 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 	// cost us symbols, so the error is swallowed deliberately and the parser
 	// continues without import extraction.
 	if iq := ImportQuery(entry.Name); iq != "" {
-		if q, err := ts.NewQuery(iq, lang); err == nil {
+		if q, err := newQuery(iq, lang); err == nil {
 			p.importQuery = q
 		}
 	}
@@ -449,12 +449,12 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 	if d, ok := arityDialectFor(entry.Name); ok {
 		p.arity, p.hasArity = d, true
 		if pq := ParamCountQuery(entry.Name); pq != "" {
-			if q, err := ts.NewQuery(pq, lang); err == nil {
+			if q, err := newQuery(pq, lang); err == nil {
 				p.paramCountQuery = q
 			}
 		}
 		if aq := ArgCountQuery(entry.Name); aq != "" {
-			if q, err := ts.NewQuery(aq, lang); err == nil {
+			if q, err := newQuery(aq, lang); err == nil {
 				p.argCountQuery = q
 			}
 		}

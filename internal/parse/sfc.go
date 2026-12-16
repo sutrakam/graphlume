@@ -750,7 +750,7 @@ func (r *registry) sfcDelegate(ext string) *genericParser {
 	if plain.initErr == nil && plain.tagsQ != nil {
 		if built := newGenericParser(plain.entry, plain.cfg); built.initErr == nil {
 			query := built.tagsQuery + "\n" + hostedDefinitions(sfcDefinitions)
-			if q, err := ts.NewQuery(query, built.lang); err == nil {
+			if q, err := newQuery(query, built.lang); err == nil {
 				built.tagsQuery, built.tagsQ = query, q
 				d = built
 			}
