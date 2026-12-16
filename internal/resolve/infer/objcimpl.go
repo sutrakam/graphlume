@@ -59,3 +59,50 @@ func objcImplementation(spec LanguageSpec, decl registry.SymbolIndexEntry, cands
 	}
 	return found[0], true
 }
+
+// ruleCategoryOnType is the reason a message bound to a category method
+// carries.
+const ruleCategoryOnType = "declared in a category on the receiver's class"
+
+// objcCategoryOn binds a message to a class the repository does not define,
+// `[NSDictionary mtl_identityPropertyMapWithModel:m]` or `[array
+// mtl_arrayByRemovingObject:x]` on an NSArray, to the method a category of the
+// repository adds to that class: `@interface NSDictionary (MTLMappingAdditions)`.
+// The category's methods are members of the class it extends, and they are
+// visible where its header is imported. classMessage says whether the receiver
+// is the class itself, which reaches a `+` method, or an instance, which
+// reaches a `-` one.
+//
+// One declaration is the answer: the header's where the file imports one, else
+// the file's own. Several categories adding one name to one class are a choice
+// the source does not make, and none is bound.
+func (c call) objcCategoryOn(typeName string, classMessage bool) (decision, bool) {
+	if c.spec.Name != "objc" || typeName == "" {
+		return decision{}, false
+	}
+	var headers, here []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if !isCallableKind(s.Kind) || s.Singleton != classMessage || ownerQual(s) != typeName {
+			continue
+		}
+		switch {
+		case s.FileID == c.fr.FileID:
+			here = append(here, s)
+		case path.Ext(s.FilePath) == ".h" && importsFile(c.imports, s.FilePath):
+			headers = append(headers, s)
+		}
+	}
+	group := headers
+	if len(group) == 0 {
+		group = here
+	}
+	if len(group) > 1 {
+		if p, picked := preferByArity(c.ref, group); picked {
+			group = []registry.SymbolIndexEntry{p}
+		}
+	}
+	if len(group) != 1 {
+		return decision{}, false
+	}
+	return bound(candidate{group[0], model.ConfidenceHigh, ruleCategoryOnType + " (" + typeName + ")"}), true
+}

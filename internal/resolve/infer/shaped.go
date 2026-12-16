@@ -1899,6 +1899,11 @@ func (r *Resolver) callTyped(c call, stats *Stats) decision {
 				return d
 			}
 		}
+		if !known {
+			if d, ok := c.objcCategoryOn(name, false); ok {
+				return d
+			}
+		}
 		if r.importedFromOutside(c, name) || c.spec.isBuiltinType(name) {
 			return externalCall
 		}
@@ -2173,6 +2178,9 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 		return d
 	}
 	if d, ok := c.builtinImplMember(name); ok {
+		return d
+	}
+	if d, ok := c.objcCategoryOn(name, capitalised(name)); ok {
 		return d
 	}
 	if r.importedFromOutside(c, name) || c.spec.isBuiltinType(name) {

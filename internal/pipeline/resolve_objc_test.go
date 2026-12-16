@@ -196,11 +196,31 @@ static double helper(double x) { return x; }
 // imports the framework's public headers in turn. A message to one of the
 // framework's classes reaches its declaration and its @implementation: the
 // class method, not the instance method of the same name, and of the methods
-// that share a first selector part, the one the message's parts match.
+// that share a first selector part, the one the message's parts match. A
+// category on a Foundation class adds methods to that class.
 func TestObjCFrameworkUmbrella(t *testing.T) {
 	got := langEdges(t, map[string]string{
 		"Kit/include/Kit.h": `#import <Foundation/Foundation.h>
 #import "Widget.h"
+#import "NSArray+Kit.h"
+`,
+		"Kit/include/NSArray+Kit.h": `#import <Foundation/Foundation.h>
+
+@interface NSArray (Kit)
+- (NSArray *)kit_without:(id)object;
++ (NSArray *)kit_empty;
+@end
+`,
+		"Kit/NSArray+Kit.m": `#import "NSArray+Kit.h"
+
+@implementation NSArray (Kit)
+- (NSArray *)kit_without:(id)object {
+    return self;
+}
++ (NSArray *)kit_empty {
+    return @[];
+}
+@end
 `,
 		"Kit/include/Widget.h": `#import <Foundation/Foundation.h>
 
@@ -242,6 +262,10 @@ func TestObjCFrameworkUmbrella(t *testing.T) {
 - (void)testSized {
     XCTAssertNotNil([Widget sized:1 height:2]);
 }
+- (void)testCategory {
+    NSArray *list = [NSArray kit_empty];
+    XCTAssertNotNil([list kit_without:@1]);
+}
 @end
 `,
 	})
@@ -252,6 +276,12 @@ func TestObjCFrameworkUmbrella(t *testing.T) {
 		// sized: and sized:height: share the name; the selector's parts choose.
 		{"KitTests/WidgetTests.m:WidgetTests.testSized", "Kit/include/Widget.h:Widget.sized", high},
 		{"KitTests/WidgetTests.m:WidgetTests.testSized", "Kit/Widget.m:Widget.sized", high},
+		// A category the framework adds to a Foundation class: its methods
+		// are the class's, for the class and for a value of it.
+		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/include/NSArray+Kit.h:NSArray.kit_empty", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/NSArray+Kit.m:NSArray.kit_empty", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/include/NSArray+Kit.h:NSArray.kit_without", high},
+		{"KitTests/WidgetTests.m:WidgetTests.testCategory", "Kit/NSArray+Kit.m:NSArray.kit_without", high},
 	}
 	scoreEdges(t, got, wants, nil, nil)
 }
