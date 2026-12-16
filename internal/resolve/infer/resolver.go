@@ -691,8 +691,10 @@ func (r *Resolver) ResolveFile(
 			// kind, so "what calls this function" is answered from edges that
 			// point at callables.
 			kind = model.EdgeInstantiates
-			if spec.Calls.CallConverts {
-				// Or converts a value to it, which uses the type and calls nothing.
+			if spec.Calls.CallConverts && !isConstruction(ref.Kind) {
+				// Or converts a value to it, which uses the type and calls
+				// nothing. A Go composite literal `T{}` is parsed as a
+				// construction and does build one.
 				kind = model.EdgeReferences
 			} else {
 				stats.Instantiations++

@@ -74,7 +74,9 @@ var supplements = map[string]string{
 	// the name field: the grammar gives its commas that field too, and from
 	// gotreesitter v0.59 a `name:` pattern then matches the first name only
 	// (`const a, b = 1, 2`). Its other children (a type, the values) are never
-	// a bare identifier.
+	// a bare identifier. A composite literal of a named type, `T{}` or
+	// `pkg.T{}`, is how Go constructs a value, and is recorded as the
+	// construction of T (reference.call.new), as `new T()` is elsewhere.
 	"go": `
 (type_spec name: (type_identifier) @name type: (struct_type)) @definition.class
 (type_spec name: (type_identifier) @name type: (interface_type)) @definition.interface
@@ -86,6 +88,10 @@ var supplements = map[string]string{
 (source_file (var_declaration (var_spec_list (var_spec name: (identifier) @name) @definition.variable)))
 (call_expression function: (index_expression operand: (identifier) @name index: [(identifier) (selector_expression)])) @reference.call
 (call_expression function: (index_expression operand: (selector_expression field: (field_identifier) @name) index: [(identifier) (selector_expression)])) @reference.call
+(composite_literal type: (type_identifier) @name @reference.call.new)
+(composite_literal type: (qualified_type name: (type_identifier) @name) @reference.call.new)
+(composite_literal type: (generic_type type: (type_identifier) @name) @reference.call.new)
+(composite_literal type: (generic_type type: (qualified_type name: (type_identifier) @name)) @reference.call.new)
 `,
 
 	// Interfaces, enums, records and fields are how Java expresses most

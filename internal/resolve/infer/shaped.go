@@ -2236,6 +2236,11 @@ func (r *Resolver) callNew(c call, stats *Stats) decision {
 		if len(segs) > 0 && !newQualifierFits(segs, t) {
 			return unresolvedCall
 		}
+		if len(segs) == 0 && !t.strong && c.spec.Calls.Imports == ImportsNameDirectories {
+			// Go: a bare `T{}` names a type of its own package. The one type
+			// of that name elsewhere in the repository is not in scope.
+			return unresolvedCall
+		}
 		if d, ok := r.constructs(c, t); ok {
 			if !t.strong {
 				// Identified only as the one type of that name: the tier
