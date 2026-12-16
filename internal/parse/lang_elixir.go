@@ -123,8 +123,8 @@ func elixirModuleCall(call *ts.Node, lang *ts.Language, src []byte) (name string
 	var first *ts.Node
 	for i := 1; i < call.ChildCount(); i++ {
 		if c := call.Child(i); c != nil && c.Type(lang) == "arguments" {
-			for j := 0; j < c.ChildCount(); j++ {
-				if a := c.Child(j); a != nil && a.Type(lang) == "alias" {
+			for _, kid := range c.Children() {
+				if a := kid; a != nil && a.Type(lang) == "alias" {
 					first = a
 					break
 				}
@@ -220,14 +220,14 @@ func elixirClauseArity(name *ts.Node, lang *ts.Language) string {
 // namedChildCount is how many named, non-comment children the first child of
 // the given type has, as a string; "" when the node has no such child.
 func namedChildCount(n *ts.Node, childType string, lang *ts.Language) string {
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, kid := range n.Children() {
+		c := kid
 		if c == nil || c.Type(lang) != childType {
 			continue
 		}
 		total := 0
-		for j := 0; j < c.ChildCount(); j++ {
-			if a := c.Child(j); a != nil && a.IsNamed() && !a.IsExtra() {
+		for _, kid := range c.Children() {
+			if a := kid; a != nil && a.IsNamed() && !a.IsExtra() {
 				total++
 			}
 		}

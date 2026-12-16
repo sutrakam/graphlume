@@ -171,11 +171,11 @@ var (
 // `private` attribute itself, or follows a `private:` section marker in the
 // same body and no later `public:` (or other) one.
 func dPrivate(def *ts.Node, lang *ts.Language, src []byte) bool {
-	for i := 0; i < def.ChildCount(); i++ {
-		if c := def.Child(i); c != nil && c.Type(lang) == "private" {
+	for _, kid := range def.Children() {
+		if c := kid; c != nil && c.Type(lang) == "private" {
 			return true
 		}
-		if c := def.Child(i); c != nil && c.Type(lang) == "public" {
+		if c := kid; c != nil && c.Type(lang) == "public" {
 			return false
 		}
 	}
@@ -184,8 +184,7 @@ func dPrivate(def *ts.Node, lang *ts.Language, src []byte) bool {
 		return false
 	}
 	private := false
-	for i := 0; i < parent.ChildCount(); i++ {
-		c := parent.Child(i)
+	for _, c := range parent.Children() {
 		if c == nil || c == def {
 			break
 		}

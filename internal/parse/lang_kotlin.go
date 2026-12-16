@@ -131,8 +131,7 @@ func (w *shWalker) kotlinField(n *ts.Node, name string) *ts.Node {
 	default:
 		return nil
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}

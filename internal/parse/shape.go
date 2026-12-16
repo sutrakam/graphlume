@@ -1151,8 +1151,7 @@ func (w *shWalker) visit(n *ts.Node, scope, depth int, hint string, hintStart ui
 		}
 	}
 
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -1189,8 +1188,8 @@ func (w *shWalker) field(n *ts.Node, name string) *ts.Node {
 		// declared in it (`Store *store = ...`) was bound in the class's, where a
 		// call in another method could not see it and this one could not use it.
 		if name == "body" && n.Type(w.lang) == "method_definition" {
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.Type(w.lang) == "compound_statement" {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.Type(w.lang) == "compound_statement" {
 					return c
 				}
 			}
@@ -1214,8 +1213,8 @@ func (w *shWalker) classNameOf(n *ts.Node) (string, uint32, bool) {
 		// whose members they are.
 		switch typ {
 		case "class_interface", "class_implementation", "protocol_declaration":
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.IsNamed() && c.Type(w.lang) == "identifier" {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.IsNamed() && c.Type(w.lang) == "identifier" {
 					return w.text(c), c.StartByte(), true
 				}
 			}
@@ -1268,8 +1267,7 @@ func (w *shWalker) classNameOf(n *ts.Node) (string, uint32, bool) {
 
 // receiverType reads the type out of a Go method's receiver list.
 func (w *shWalker) receiverType(recv *ts.Node) string {
-	for i := 0; i < recv.ChildCount(); i++ {
-		c := recv.Child(i)
+	for _, c := range recv.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -1316,8 +1314,8 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 			}
 			fallthrough
 		case "parameter":
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.Type(w.lang) == "simple_identifier" {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.Type(w.lang) == "simple_identifier" {
 					names = append(names, shName{text: w.text(c), at: c.StartByte()})
 					break
 				}
@@ -1326,13 +1324,13 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 	}
 	if w.language == "kotlin" && n.Type(w.lang) == "property_declaration" {
 		// The name and any stated type are in the variable_declaration child.
-		for i := 0; i < n.ChildCount(); i++ {
-			vd := n.Child(i)
+		for _, kid := range n.Children() {
+			vd := kid
 			if vd == nil || vd.Type(w.lang) != "variable_declaration" {
 				continue
 			}
-			for j := 0; j < vd.ChildCount(); j++ {
-				if c := vd.Child(j); c != nil && c.Type(w.lang) == "simple_identifier" {
+			for _, kid := range vd.Children() {
+				if c := kid; c != nil && c.Type(w.lang) == "simple_identifier" {
 					names = append(names, shName{text: w.text(c), at: c.StartByte()})
 				}
 			}
@@ -1348,13 +1346,13 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 		// `private CachingStream $body;`: the names are the variables of the
 		// property_element children, without the sigil a `$this->body` path
 		// drops.
-		for i := 0; i < n.ChildCount(); i++ {
-			el := n.Child(i)
+		for _, kid := range n.Children() {
+			el := kid
 			if el == nil || el.Type(w.lang) != "property_element" {
 				continue
 			}
-			for j := 0; j < el.ChildCount(); j++ {
-				if v := el.Child(j); v != nil && v.Type(w.lang) == "variable_name" {
+			for _, kid := range el.Children() {
+				if v := kid; v != nil && v.Type(w.lang) == "variable_name" {
 					names = append(names, shName{text: strings.TrimPrefix(w.text(v), "$"), at: v.StartByte()})
 					break
 				}
@@ -1385,8 +1383,7 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 	}
 	if len(names) == 0 && typeNode != nil {
 		// A grammar that puts the declarator beside the type with no field.
-		for i := 0; i < n.ChildCount(); i++ {
-			c := n.Child(i)
+		for _, c := range n.Children() {
 			if c != nil && c.IsNamed() && strings.Contains(c.Type(w.lang), "declarator") {
 				names = w.declaredNames(c, names, 0)
 			}
@@ -1552,8 +1549,8 @@ func (w *shWalker) selfCall(n, target *ts.Node, name string) (uint32, bool) {
 }
 
 func (w *shWalker) hasAccessModifier(n *ts.Node) bool {
-	for i := 0; i < n.ChildCount(); i++ {
-		if c := n.Child(i); c != nil && c.IsNamed() && c.Type(w.lang) == "accessibility_modifier" {
+	for _, kid := range n.Children() {
+		if c := kid; c != nil && c.IsNamed() && c.Type(w.lang) == "accessibility_modifier" {
 			return true
 		}
 	}
@@ -1620,8 +1617,9 @@ func (w *shWalker) valueOf(n *ts.Node) *ts.Node {
 	if w.language == "kotlin" && n.Type(w.lang) == "property_declaration" {
 		// Kotlin has no value field: the initialiser is the last named child that
 		// is not the declared name or its type.
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && c.IsNamed() {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && c.IsNamed() {
 				if t := c.Type(w.lang); t != "variable_declaration" && t != "binding_pattern_kind" {
 					return c
 				}
@@ -2305,8 +2303,8 @@ func objcReceiver(text string) callShape {
 func (w *shWalker) declareObjcParameter(n *ts.Node, scope int) {
 	var name *ts.Node
 	typ := ""
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, kid := range n.Children() {
+		c := kid
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -2314,13 +2312,13 @@ func (w *shWalker) declareObjcParameter(n *ts.Node, scope int) {
 		case "identifier":
 			name = c
 		case "method_type":
-			for j := 0; j < c.ChildCount(); j++ {
-				tn := c.Child(j)
+			for _, kid := range c.Children() {
+				tn := kid
 				if tn == nil || tn.Type(w.lang) != "type_name" {
 					continue
 				}
-				for k := 0; k < tn.ChildCount(); k++ {
-					if id := tn.Child(k); id != nil && id.Type(w.lang) == "type_identifier" {
+				for _, kid := range tn.Children() {
+					if id := kid; id != nil && id.Type(w.lang) == "type_identifier" {
 						typ = w.text(id)
 					}
 				}
@@ -2374,10 +2372,10 @@ func (w *shWalker) declareDart(n *ts.Node, scope int) {
 				}
 			}
 		case "initialized_identifier_list":
-			for j := 0; j < c.ChildCount(); j++ {
-				if ii := c.Child(j); ii != nil && ii.Type(w.lang) == "initialized_identifier" {
-					for k := 0; k < ii.ChildCount(); k++ {
-						if id := ii.Child(k); id != nil && id.Type(w.lang) == "identifier" {
+			for _, kid := range c.Children() {
+				if ii := kid; ii != nil && ii.Type(w.lang) == "initialized_identifier" {
+					for _, kid := range ii.Children() {
+						if id := kid; id != nil && id.Type(w.lang) == "identifier" {
 							names = append(names, id)
 							break
 						}
@@ -2428,8 +2426,8 @@ func elixirClauseHead(src []byte, start int) bool {
 
 // kotlinHasValOrVar reports whether a constructor parameter declares a property.
 func kotlinHasValOrVar(n *ts.Node, w *shWalker) bool {
-	for i := 0; i < n.ChildCount(); i++ {
-		if c := n.Child(i); c != nil && c.Type(w.lang) == "binding_pattern_kind" {
+	for _, kid := range n.Children() {
+		if c := kid; c != nil && c.Type(w.lang) == "binding_pattern_kind" {
 			return true
 		}
 	}
@@ -2444,8 +2442,8 @@ func (w *shWalker) kotlinStatedType(n *ts.Node) *ts.Node {
 	holder := n
 	if n.Type(w.lang) == "property_declaration" {
 		holder = nil
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil && c.Type(w.lang) == "variable_declaration" {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && c.Type(w.lang) == "variable_declaration" {
 				holder = c
 				break
 			}
@@ -2454,8 +2452,7 @@ func (w *shWalker) kotlinStatedType(n *ts.Node) *ts.Node {
 			return nil
 		}
 	}
-	for i := 0; i < holder.ChildCount(); i++ {
-		c := holder.Child(i)
+	for _, c := range holder.Children() {
 		if c == nil {
 			continue
 		}

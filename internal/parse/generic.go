@@ -496,8 +496,7 @@ func deeper(root *ts.Node, limit int) bool {
 		if top.depth > limit {
 			return true
 		}
-		for i, n := 0, top.n.ChildCount(); i < n; i++ {
-			c := top.n.Child(i)
+		for _, c := range top.n.Children() {
 			if c == nil {
 				continue
 			}
@@ -1867,8 +1866,9 @@ func countSyntaxErrors(root *ts.Node) (errNodes, missing, firstLine int) {
 		if n.IsMissing() || !n.HasError() {
 			continue
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
 				stack = append(stack, c)
 			}
 		}
@@ -1997,8 +1997,7 @@ func (d arityDialect) countItems(list *ts.Node, lang *ts.Language, src []byte, d
 	if d.voidList != nil && d.voidList(list, lang, src) {
 		return 0, true
 	}
-	for i := 0; i < list.ChildCount(); i++ {
-		c := list.Child(i)
+	for _, c := range list.Children() {
 		if c == nil || c.IsExtra() {
 			continue
 		}
@@ -2051,8 +2050,7 @@ func (d arityDialect) isVariadic(n *ts.Node, lang *ts.Language) bool {
 	if d.variadic[n.Type(lang)] {
 		return true
 	}
-	for i := 0; i < n.ChildCount(); i++ {
-		c := n.Child(i)
+	for _, c := range n.Children() {
 		if c != nil && c.IsNamed() && d.variadic[c.Type(lang)] {
 			return true
 		}

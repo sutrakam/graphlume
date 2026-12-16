@@ -155,29 +155,29 @@ func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
 	case "java":
 		return childWords(def, p.lang, src, "modifiers")["private"]
 	case "kotlin":
-		for i := 0; i < def.ChildCount(); i++ {
-			m := def.Child(i)
+		for _, kid := range def.Children() {
+			m := kid
 			if m == nil || m.Type(p.lang) != "modifiers" {
 				continue
 			}
-			for j := 0; j < m.ChildCount(); j++ {
-				if v := m.Child(j); v != nil && v.Type(p.lang) == "visibility_modifier" && strings.TrimSpace(v.Text(src)) == "private" {
+			for _, kid := range m.Children() {
+				if v := kid; v != nil && v.Type(p.lang) == "visibility_modifier" && strings.TrimSpace(v.Text(src)) == "private" {
 					return true
 				}
 			}
 		}
 		return false
 	case "php":
-		for i := 0; i < def.ChildCount(); i++ {
-			if v := def.Child(i); v != nil && v.Type(p.lang) == "visibility_modifier" && strings.TrimSpace(v.Text(src)) == "private" {
+		for _, kid := range def.Children() {
+			if v := kid; v != nil && v.Type(p.lang) == "visibility_modifier" && strings.TrimSpace(v.Text(src)) == "private" {
 				return true
 			}
 		}
 		return false
 	case "c_sharp":
 		words := map[string]bool{}
-		for i := 0; i < def.ChildCount(); i++ {
-			if m := def.Child(i); m != nil && m.Type(p.lang) == "modifier" {
+		for _, kid := range def.Children() {
+			if m := kid; m != nil && m.Type(p.lang) == "modifier" {
 				words[strings.TrimSpace(m.Text(src))] = true
 			}
 		}
@@ -203,8 +203,8 @@ func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
 		}
 		return false
 	case "c":
-		for i := 0; i < def.ChildCount(); i++ {
-			if s := def.Child(i); s != nil && s.Type(p.lang) == "storage_class_specifier" && strings.TrimSpace(s.Text(src)) == "static" {
+		for _, kid := range def.Children() {
+			if s := kid; s != nil && s.Type(p.lang) == "storage_class_specifier" && strings.TrimSpace(s.Text(src)) == "static" {
 				return true
 			}
 		}
@@ -216,8 +216,8 @@ func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
 	case "crystal":
 		// `private def f` and `private class C`: private to the file, or for a method
 		// to the type (it is called without a receiver).
-		for i := 0; i < def.ChildCount(); i++ {
-			if c := def.Child(i); c != nil && c.Type(p.lang) == "private" {
+		for _, kid := range def.Children() {
+			if c := kid; c != nil && c.Type(p.lang) == "private" {
 				return true
 			}
 		}
@@ -291,8 +291,8 @@ func (p *genericParser) rubyCallBlocks(tree *ts.Tree, tags []ts.Tag) (out map[ui
 		if m := call.ChildByFieldName("method", p.lang); m == nil || m.StartByte() != name.StartByte() {
 			continue
 		}
-		for i := 0; i < call.ChildCount(); i++ {
-			if c := call.Child(i); c != nil {
+		for _, kid := range call.Children() {
+			if c := kid; c != nil {
 				if t := c.Type(p.lang); t == "block" || t == "do_block" {
 					if out == nil {
 						out = make(map[uint32]bool, 8)
@@ -401,8 +401,8 @@ func mentionsCplusplus(g *condGroup) bool {
 // direct child of the given type.
 func childWords(def *ts.Node, lang *ts.Language, src []byte, childType string) map[string]bool {
 	out := map[string]bool{}
-	for i := 0; i < def.ChildCount(); i++ {
-		if c := def.Child(i); c != nil && c.Type(lang) == childType {
+	for _, kid := range def.Children() {
+		if c := kid; c != nil && c.Type(lang) == childType {
 			for _, w := range strings.Fields(c.Text(src)) {
 				out[w] = true
 			}
@@ -462,8 +462,8 @@ func cppInternalLinkage(def *ts.Node, lang *ts.Language, src []byte) bool {
 	if p := def.Parent(); p == nil || p.Type(lang) == "field_declaration_list" {
 		return false
 	}
-	for i := 0; i < def.ChildCount(); i++ {
-		if s := def.Child(i); s != nil && s.Type(lang) == "storage_class_specifier" && strings.TrimSpace(s.Text(src)) == "static" {
+	for _, kid := range def.Children() {
+		if s := kid; s != nil && s.Type(lang) == "storage_class_specifier" && strings.TrimSpace(s.Text(src)) == "static" {
 			return true
 		}
 	}

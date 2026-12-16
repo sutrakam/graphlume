@@ -1208,8 +1208,8 @@ func errorSpans(root *ts.Node) []condSpan {
 func leafErrorSpans(root *ts.Node) []condSpan {
 	var out []condSpan
 	walkErrors(root, func(n *ts.Node) bool {
-		for i := 0; i < n.ChildCount(); i++ {
-			if c := n.Child(i); c != nil && (c.IsError() || c.IsMissing() || c.HasError()) {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && (c.IsError() || c.IsMissing() || c.HasError()) {
 				return true
 			}
 		}
@@ -1388,8 +1388,9 @@ func walkErrors(root *ts.Node, visit func(*ts.Node) bool) {
 		if n.IsMissing() || !n.HasError() {
 			continue
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			if c := n.Child(i); c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			if c := kids[i]; c != nil && (c.HasError() || c.IsError() || c.IsMissing()) {
 				stack = append(stack, c)
 			}
 		}

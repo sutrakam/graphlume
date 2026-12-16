@@ -50,8 +50,8 @@ func (p *genericParser) fieldWrites(tree *ts.Tree, src []byte) (out []Reference)
 				out = append(out, ref)
 			}
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			walk(n.Child(i), depth+1)
+		for _, kid := range n.Children() {
+			walk(kid, depth+1)
 		}
 	}
 	walk(root, 0)

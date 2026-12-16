@@ -13,7 +13,8 @@ import (
 
 // The index answers what NamedDescendantForByteRange answers, for the range
 // of every node of every fixture file and for ranges that start or end
-// between nodes, in every language with a fixture.
+// between nodes, in every language with a fixture; and every node's
+// Children() are its Child(i), in order.
 func TestDescIndexMatchesTheLibrary(t *testing.T) {
 	languages := languageFixtures(t)
 	checked := 0
@@ -45,7 +46,17 @@ func TestDescIndexMatchesTheLibrary(t *testing.T) {
 			var walk func(n *ts.Node)
 			walk = func(n *ts.Node) {
 				ranges = append(ranges, [2]uint32{n.StartByte(), n.EndByte()})
-				for _, c := range n.Children() {
+				kids := n.Children()
+				// The walkers of this package read a node's children as one
+				// slice (Child(i) walks the children from the first from
+				// v0.59 on); the slice is the children by index.
+				if len(kids) != n.ChildCount() {
+					t.Fatalf("%s: %s has %d children by index and %d as a slice", f, describeNode(n, gp.lang), n.ChildCount(), len(kids))
+				}
+				for i, c := range kids {
+					if !sameNode(c, n.Child(i)) {
+						t.Fatalf("%s: child %d of %s is %s as a slice and %s by index", f, i, describeNode(n, gp.lang), describeNode(c, gp.lang), describeNode(n.Child(i), gp.lang))
+					}
 					walk(c)
 				}
 			}

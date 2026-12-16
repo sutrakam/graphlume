@@ -80,13 +80,13 @@ func init() {
 // classes around it, outermost first.
 func gdscriptOwners(root *ts.Node, lang *ts.Language, filePath string, src []byte, tags []ts.Tag) map[uint32]definitionFix {
 	script := strings.TrimSuffix(path.Base(filePath), path.Ext(filePath))
-	for i := 0; i < root.ChildCount(); i++ {
-		c := root.Child(i)
+	for _, kid := range root.Children() {
+		c := kid
 		if c == nil || c.Type(lang) != "class_name_statement" {
 			continue
 		}
-		for j := 0; j < c.ChildCount(); j++ {
-			if n := c.Child(j); n != nil && n.Type(lang) == "name" {
+		for _, kid := range c.Children() {
+			if n := kid; n != nil && n.Type(lang) == "name" {
 				script = strings.TrimSpace(n.Text(src))
 			}
 		}

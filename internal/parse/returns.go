@@ -205,8 +205,8 @@ func dartReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 	sig := def
 	if def.Type(lang) == "method_signature" {
 		sig = nil
-		for i := 0; i < def.ChildCount(); i++ {
-			if c := def.Child(i); c != nil && c.Type(lang) == "function_signature" {
+		for _, kid := range def.Children() {
+			if c := kid; c != nil && c.Type(lang) == "function_signature" {
 				sig = c
 				break
 			}
@@ -215,8 +215,7 @@ func dartReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 			return nil
 		}
 	}
-	for i := 0; i < sig.ChildCount(); i++ {
-		c := sig.Child(i)
+	for _, c := range sig.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -246,8 +245,7 @@ func kotlinAliasTarget(byRange *descIndex, tag ts.Tag, lang *ts.Language, src []
 	if def == nil || def.Type(lang) != "type_alias" {
 		return ""
 	}
-	for i := 0; i < def.ChildCount(); i++ {
-		c := def.Child(i)
+	for _, c := range def.Children() {
 		if c != nil && c.IsNamed() && c.Type(lang) == "user_type" {
 			return plainReturnType(c.Text(src), typeParameters(def, lang, src))
 		}
@@ -260,8 +258,7 @@ func kotlinAliasTarget(byRange *descIndex, tag ts.Tag, lang *ts.Language, src []
 // inside its own node, so the first direct type child is the return type.
 func kotlinReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 	var found *ts.Node
-	for i := 0; i < def.ChildCount(); i++ {
-		c := def.Child(i)
+	for _, c := range def.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -280,8 +277,7 @@ func kotlinReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 // inside its `parameter` node, never a direct child of the declaration.
 func swiftReturnType(def *ts.Node, lang *ts.Language) *ts.Node {
 	var found *ts.Node
-	for i := 0; i < def.ChildCount(); i++ {
-		c := def.Child(i)
+	for _, c := range def.Children() {
 		if c == nil || !c.IsNamed() {
 			continue
 		}
@@ -302,8 +298,8 @@ func typeParameters(def *ts.Node, lang *ts.Language, src []byte) string {
 	if tp := def.ChildByFieldName("type_parameters", lang); tp != nil {
 		return tp.Text(src)
 	}
-	for i := 0; i < def.ChildCount(); i++ {
-		if c := def.Child(i); c != nil && c.IsNamed() && c.Type(lang) == "type_parameters" {
+	for _, kid := range def.Children() {
+		if c := kid; c != nil && c.IsNamed() && c.Type(lang) == "type_parameters" {
 			return c.Text(src)
 		}
 	}
@@ -382,8 +378,8 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 	n := value
 	for i := 0; i < 4 && n != nil && producerWrappers[n.Type(w.lang)]; i++ {
 		var inner *ts.Node
-		for j := 0; j < n.ChildCount(); j++ {
-			if c := n.Child(j); c != nil && c.IsNamed() && c.Type(w.lang) != "try_operator" {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && c.IsNamed() && c.Type(w.lang) != "try_operator" {
 				if inner != nil {
 					return 0
 				}
@@ -401,8 +397,8 @@ func (w *shWalker) producerOf(value *ts.Node) uint32 {
 	}
 	args := n.ChildByFieldName("arguments", w.lang)
 	if args == nil {
-		for j := 0; j < n.ChildCount(); j++ {
-			if c := n.Child(j); c != nil && c.IsNamed() && (strings.Contains(c.Type(w.lang), "argument") || c.Type(w.lang) == "call_suffix") {
+		for _, kid := range n.Children() {
+			if c := kid; c != nil && c.IsNamed() && (strings.Contains(c.Type(w.lang), "argument") || c.Type(w.lang) == "call_suffix") {
 				args = c
 				break
 			}

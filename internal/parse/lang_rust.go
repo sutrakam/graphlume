@@ -103,8 +103,8 @@ func mutableStatics(root *ts.Node, lang *ts.Language, _ string, _ []byte, tags [
 		if item == nil || item.Type(lang) != "static_item" {
 			continue
 		}
-		for i := 0; i < item.ChildCount(); i++ {
-			if c := item.Child(i); c != nil && c.Type(lang) == "mutable_specifier" {
+		for _, kid := range item.Children() {
+			if c := kid; c != nil && c.Type(lang) == "mutable_specifier" {
 				if fixes == nil {
 					fixes = map[uint32]definitionFix{}
 				}
@@ -164,8 +164,9 @@ func appendRustNestedMacroTags(root *ts.Node, lang *ts.Language, src []byte, tag
 				}
 			}
 		}
-		for i := n.ChildCount() - 1; i >= 0; i-- {
-			stack = append(stack, n.Child(i))
+		kids := n.Children()
+		for i := len(kids) - 1; i >= 0; i-- {
+			stack = append(stack, kids[i])
 		}
 	}
 	return tags

@@ -171,8 +171,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 		if n == nil || depth > 8 {
 			return
 		}
-		for i := 0; i < n.ChildCount(); i++ {
-			ch := n.Child(i)
+		for _, kid := range n.Children() {
+			ch := kid
 			if ch == nil {
 				continue
 			}
@@ -188,8 +188,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 				}
 				wild := false
 				done := false
-				for j := 0; j < ch.ChildCount(); j++ {
-					k := ch.Child(j)
+				for _, kid := range ch.Children() {
+					k := kid
 					if k == nil {
 						continue
 					}
@@ -206,8 +206,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 						wild, done = true, true
 					case "as_renamed_identifier":
 						var parts []string
-						for m := 0; m < k.ChildCount(); m++ {
-							if id := k.Child(m); id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
+						for _, kid := range k.Children() {
+							if id := kid; id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
 								parts = append(parts, id.Text(src))
 							}
 						}
@@ -216,8 +216,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 						}
 						done = true
 					case "namespace_selectors":
-						for m := 0; m < k.ChildCount(); m++ {
-							s := k.Child(m)
+						for _, kid := range k.Children() {
+							s := kid
 							if s == nil || !s.IsNamed() {
 								continue
 							}
@@ -226,8 +226,8 @@ func (p *genericParser) scalaImports(tree *ts.Tree, src []byte) (out []Import) {
 								add(append(append([]string{}, segs...), s.Text(src)), "", ch)
 							case "arrow_renamed_identifier":
 								var parts []string
-								for q := 0; q < s.ChildCount(); q++ {
-									if id := s.Child(q); id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
+								for _, kid := range s.Children() {
+									if id := kid; id != nil && id.IsNamed() && id.Type(lang) == "identifier" {
 										parts = append(parts, id.Text(src))
 									}
 								}

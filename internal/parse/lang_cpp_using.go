@@ -72,8 +72,8 @@ func (w *shWalker) qualifyUsingDeclared(root *ts.Node, tags []ts.Tag, facts *sha
 // usingDeclaredName reads `using a::b::f;` as f and a::b. A declaration with
 // the namespace keyword, or with no qualifier, yields nothing.
 func usingDeclaredName(n *ts.Node, lang *ts.Language, src []byte) (name, qual string, ok bool) {
-	for i := 0; i < n.ChildCount(); i++ {
-		if c := n.Child(i); c != nil && c.Type(lang) == "namespace" {
+	for _, kid := range n.Children() {
+		if c := kid; c != nil && c.Type(lang) == "namespace" {
 			return "", "", false
 		}
 	}

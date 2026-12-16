@@ -48,8 +48,8 @@ func matlabOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags [
 			continue
 		}
 		var name *ts.Node
-		for i := 0; i < class.ChildCount(); i++ {
-			if c := class.Child(i); c != nil && c.Type(lang) == "identifier" {
+		for _, kid := range class.Children() {
+			if c := kid; c != nil && c.Type(lang) == "identifier" {
 				name = c
 				break
 			}
@@ -152,10 +152,10 @@ func matlabBindsIn(n *ts.Node, lang *ts.Language, src []byte, name string) bool 
 			}
 		}
 	}
-	for i := 0; i < n.ChildCount(); i++ {
+	for _, kid := range n.Children() {
 		// A nested function has a workspace of its own and is read when a call
 		// inside it asks.
-		if c := n.Child(i); c != nil && c.Type(lang) != "function_definition" && matlabBindsIn(c, lang, src, name) {
+		if c := kid; c != nil && c.Type(lang) != "function_definition" && matlabBindsIn(c, lang, src, name) {
 			return true
 		}
 	}

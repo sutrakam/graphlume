@@ -331,8 +331,8 @@ func (r *scriptRefiner) find(start, end uint32) (scriptNode, bool) {
 			// expression: the node wanted is the innermost of the two.
 			for {
 				var same *ts.Node
-				for i := 0; i < n.ChildCount(); i++ {
-					if c := n.Child(i); c != nil && c.IsNamed() && c.StartByte() == start && c.EndByte() == end {
+				for _, kid := range n.Children() {
+					if c := kid; c != nil && c.IsNamed() && c.StartByte() == start && c.EndByte() == end {
 						same = c
 						break
 					}

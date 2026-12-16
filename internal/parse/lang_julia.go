@@ -212,8 +212,8 @@ func juliaOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags []
 				continue
 			}
 			var name *ts.Node
-			for i := 0; i < p.ChildCount(); i++ {
-				if c := p.Child(i); c != nil && c.Type(lang) == "identifier" {
+			for _, kid := range p.Children() {
+				if c := kid; c != nil && c.Type(lang) == "identifier" {
 					name = c
 					break
 				}

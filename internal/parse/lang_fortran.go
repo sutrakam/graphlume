@@ -134,8 +134,8 @@ func fortranOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, tags 
 func fortranExports(module *ts.Node, lang *ts.Language, src []byte, name string) bool {
 	defaultPrivate := false
 	listed := map[string]bool{}
-	for i := 0; i < module.ChildCount(); i++ {
-		stmt := module.Child(i)
+	for _, kid := range module.Children() {
+		stmt := kid
 		if stmt == nil {
 			continue
 		}
@@ -144,8 +144,8 @@ func fortranExports(module *ts.Node, lang *ts.Language, src []byte, name string)
 			continue
 		}
 		items := 0
-		for j := 0; j < stmt.ChildCount(); j++ {
-			if c := stmt.Child(j); c != nil && c.IsNamed() {
+		for _, kid := range stmt.Children() {
+			if c := kid; c != nil && c.IsNamed() {
 				items++
 				if c.Type(lang) == "identifier" {
 					listed[strings.ToLower(c.Text(src))] = typ == "public_statement"
@@ -168,13 +168,13 @@ func fortranModuleProcedureBody(name, iface *ts.Node, lang *ts.Language, src []b
 	for p := name; p != nil && p != iface; p = p.Parent() {
 		switch p.Type(lang) {
 		case "function", "subroutine":
-			for i := 0; i < p.ChildCount(); i++ {
-				stmt := p.Child(i)
+			for _, kid := range p.Children() {
+				stmt := kid
 				if stmt == nil || !strings.HasSuffix(stmt.Type(lang), "_statement") {
 					continue
 				}
-				for j := 0; j < stmt.ChildCount(); j++ {
-					if q := stmt.Child(j); q != nil && q.Type(lang) == "procedure_qualifier" &&
+				for _, kid := range stmt.Children() {
+					if q := kid; q != nil && q.Type(lang) == "procedure_qualifier" &&
 						strings.EqualFold(strings.TrimSpace(q.Text(src)), "module") {
 						return true
 					}
@@ -189,8 +189,8 @@ func fortranModuleProcedureBody(name, iface *ts.Node, lang *ts.Language, src []b
 
 // fortranUnitName is the name node of a unit's opening statement.
 func fortranUnitName(unit *ts.Node, lang *ts.Language, src []byte, typ string) *ts.Node {
-	for i := 0; i < unit.ChildCount(); i++ {
-		stmt := unit.Child(i)
+	for _, kid := range unit.Children() {
+		stmt := kid
 		if stmt == nil || !strings.HasSuffix(stmt.Type(lang), "_statement") {
 			continue
 		}
@@ -198,8 +198,8 @@ func fortranUnitName(unit *ts.Node, lang *ts.Language, src []byte, typ string) *
 		if typ == "derived_type_definition" {
 			want = "type_name"
 		}
-		for j := 0; j < stmt.ChildCount(); j++ {
-			if c := stmt.Child(j); c != nil && c.Type(lang) == want {
+		for _, kid := range stmt.Children() {
+			if c := kid; c != nil && c.Type(lang) == want {
 				return c
 			}
 		}

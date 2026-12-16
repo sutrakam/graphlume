@@ -203,8 +203,8 @@ func isTypeName(kind string) bool {
 }
 
 func firstChildOfType(n *ts.Node, lang *ts.Language, typ string) *ts.Node {
-	for i := 0; i < n.ChildCount(); i++ {
-		if c := n.Child(i); c != nil && c.Type(lang) == typ {
+	for _, kid := range n.Children() {
+		if c := kid; c != nil && c.Type(lang) == typ {
 			return c
 		}
 	}

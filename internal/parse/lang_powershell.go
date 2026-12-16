@@ -44,8 +44,8 @@ func powershellOwners(root *ts.Node, lang *ts.Language, _ string, src []byte, ta
 			if n.Type(lang) != "class_statement" {
 				continue
 			}
-			for i := 0; i < n.ChildCount(); i++ {
-				if c := n.Child(i); c != nil && c.Type(lang) == "simple_name" {
+			for _, kid := range n.Children() {
+				if c := kid; c != nil && c.Type(lang) == "simple_name" {
 					if fixes == nil {
 						fixes = map[uint32]definitionFix{}
 					}
