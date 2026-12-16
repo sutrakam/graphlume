@@ -409,10 +409,15 @@ func TestObjCArity(t *testing.T) {
 + (id)make:(id)a { return [A make:a with:1]; }
 + (id)make:(id)a with:(int)b { return nil; }
 - (void)plain { [self plain]; [A make:nil]; [A format:@"%d", 1]; }
+- (void)wrapped {
+    [A
+        make:nil
+        with:2];
+}
 + (id)format:(NSString *)f, ... { return nil; }
 @end
 `)
 	checkArity(t, res,
 		map[string]string{"make": "1,2,1,2", "plain": "0,0", "format": "?,?"},
-		map[string]string{"make": "2,1", "plain": "0", "format": "1"})
+		map[string]string{"make": "2,1,2", "plain": "0", "format": "1"})
 }
