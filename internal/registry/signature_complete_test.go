@@ -26,6 +26,9 @@ var signatureExempt = map[string]string{
 	"Extension":  "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter)",
 	"ThisType":   "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter's type)",
 	"ThisClosed": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the this parameter's type arguments)",
+	// Kotlin `expect` and `actual`, both in the signature.
+	"KotlinExpect": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the expect modifier)",
+	"KotlinActual": "read from the declaration's signature, whose change SymbolSignature.SigHash already carries (the actual modifier)",
 }
 
 // TestSymbolSignatureCoversEveryJudgedField fails when SymbolIndexEntry gains a

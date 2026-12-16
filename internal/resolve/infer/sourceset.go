@@ -1,6 +1,7 @@
 package infer
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
@@ -107,4 +108,122 @@ func kotlinSetUnreachable(from string, s registry.SymbolIndexEntry) bool {
 	}
 	at := kotlinSourceSet(from)
 	return at != setUnknown && at != to
+}
+
+// # An expect declaration and its actuals are one declaration
+//
+// Kotlin Multiplatform declares `expect class Buffer` in common code and an
+// `actual class Buffer` for each platform, with every member declared again
+// (`actual override fun readUtf8()`). A call names ONE declaration: from
+// common code the expect one, from a platform's code the actual of that
+// platform when it declares one, and the expect one otherwise. Left as they
+// were, the copies made every call on a Buffer ambiguous between files.
+//
+// The copies are the candidates of one name and one qualified name in one
+// package of one module, at least one of them marked `actual` and the rest in
+// one file: the expect declaration (a member of an expect class carries no
+// marker of its own).
+
+// kotlinExpectActual narrows cands, in place, to one declaration of each
+// expect/actual set, chosen for a call written in the file at from.
+func kotlinExpectActual(from string, cands []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	anyActual := false
+	for _, c := range cands {
+		if c.KotlinActual {
+			anyActual = true
+			break
+		}
+	}
+	if !anyActual || len(cands) < 2 {
+		return cands
+	}
+	at := kotlinSourceSet(from)
+	keep := map[string]string{} // set key -> file kept
+	type set struct {
+		expectFiles, actualFiles []string
+	}
+	sets := map[string]*set{}
+	for _, c := range cands {
+		k, ok := kotlinSetKey(c)
+		if !ok {
+			continue
+		}
+		s := sets[k]
+		if s == nil {
+			s = &set{}
+			sets[k] = s
+		}
+		if c.KotlinActual {
+			s.actualFiles = appendOnce(s.actualFiles, c.FilePath)
+		} else {
+			s.expectFiles = appendOnce(s.expectFiles, c.FilePath)
+		}
+	}
+	for k, s := range sets {
+		if len(s.expectFiles) != 1 || len(s.actualFiles) == 0 {
+			continue
+		}
+		chosen := s.expectFiles[0]
+		if at != setUnknown && at != setCommon {
+			var mine []string
+			for _, f := range s.actualFiles {
+				if kotlinSourceSet(f) == at {
+					mine = append(mine, f)
+				}
+			}
+			if len(mine) == 1 {
+				chosen = mine[0]
+			}
+		}
+		keep[k] = chosen
+	}
+	if len(keep) == 0 {
+		return cands
+	}
+	out := cands[:0]
+	for _, c := range cands {
+		if k, ok := kotlinSetKey(c); ok {
+			if f, narrowed := keep[k]; narrowed && f != c.FilePath {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// kotlinSetKey names the expect/actual set a Kotlin candidate would belong
+// to: its module (the path before `src/`), its package directory (the path
+// after the source set's language directory) and its qualified name.
+func kotlinSetKey(c registry.SymbolIndexEntry) (string, bool) {
+	if languageOfCandidate(c) != "kotlin" {
+		return "", false
+	}
+	qual, ok := qualOf(c)
+	if !ok {
+		return "", false
+	}
+	segs := strings.Split(c.FilePath, "/")
+	for i := 0; i+3 < len(segs); i++ {
+		if segs[i] != "src" {
+			continue
+		}
+		set := segs[i+1]
+		if strings.HasSuffix(set, "Main") || strings.HasSuffix(set, "Test") || sourceSetFamily(set) != setUnknown {
+			// Test code and main code are separate compilations.
+			mod := strings.Join(segs[:i], "/") + "\x00" + strconv.FormatBool(strings.HasSuffix(strings.ToLower(set), "test"))
+			pkg := strings.Join(segs[i+3:len(segs)-1], "/")
+			return mod + "\x00" + pkg + "\x00" + qual + "\x00" + c.Kind, true
+		}
+	}
+	return "", false
+}
+
+func appendOnce(xs []string, x string) []string {
+	for _, y := range xs {
+		if y == x {
+			return xs
+		}
+	}
+	return append(xs, x)
 }

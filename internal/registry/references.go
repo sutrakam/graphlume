@@ -585,6 +585,11 @@ type SymbolIndexEntry struct {
 	// for particular type arguments (`this List<Foo> items`). See
 	// CSharpThisClosed.
 	ThisClosed bool
+
+	// KotlinExpect and KotlinActual are true for a Kotlin Multiplatform
+	// declaration marked `expect` or `actual`, read from its signature
+	// (KotlinPlatformDecl).
+	KotlinExpect, KotlinActual bool
 }
 
 // setFlags reads the symbols.flags bit set into the entry.

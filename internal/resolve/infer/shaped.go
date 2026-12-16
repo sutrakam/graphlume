@@ -480,6 +480,9 @@ func (r *Resolver) typeNamed(c call, name string) (t typeRef, found, known bool)
 	if len(types) == 0 {
 		return typeRef{}, false, false
 	}
+	if c.spec.Name == "kotlin" {
+		types = kotlinExpectActual(c.fr.Path, types)
+	}
 	if c.spec.Name == "c_sharp" {
 		types = c.nestedVisible(types)
 	}

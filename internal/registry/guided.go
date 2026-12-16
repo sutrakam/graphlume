@@ -139,6 +139,9 @@ func (c *CandidateCache) inFilesChunk(ctx context.Context, names []string, fileI
 			} else {
 				e.Extends, e.ReturnsReceiver = KotlinExtension(sig, e.Name)
 				e.Extends = c.internKind(e.Extends)
+				if e.Language == "kotlin" {
+					e.KotlinExpect, e.KotlinActual = KotlinPlatformDecl(sig)
+				}
 			}
 		}
 		e.Exported = exported == 1

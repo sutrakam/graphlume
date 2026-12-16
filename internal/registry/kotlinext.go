@@ -19,7 +19,32 @@ import "strings"
 // A C# method's signature is selected too where it says `static`: the
 // modifiers and the `this` of an extension method's first parameter are read
 // from it (CSharpStatic).
-const extendsColumn = `CASE WHEN s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0)) THEN s.signature ELSE '' END`
+//
+// A Kotlin signature that says `expect` or `actual` is selected for any kind:
+// the modifier is read from it (KotlinPlatformDecl).
+const extendsColumn = `CASE WHEN (s.kind IN ('function', 'method') AND ((f.language = 'kotlin' AND instr(s.signature, '.') > 0) OR (f.language = 'c_sharp' AND instr(s.signature, 'static') > 0))) OR (f.language = 'kotlin' AND (instr(s.signature, 'actual ') > 0 OR instr(s.signature, 'expect ') > 0)) THEN s.signature ELSE '' END`
+
+// KotlinPlatformDecl reads the Kotlin Multiplatform modifiers of a
+// declaration from its signature: expect for `expect fun f()` or `expect
+// class Buffer`, actual for `actual override fun readUtf8()`. Only the
+// modifiers before the declaration's keyword count, so a parameter or a
+// default value spelled `actual` does not.
+func KotlinPlatformDecl(sig string) (expect, actual bool) {
+	for _, w := range strings.Fields(sig) {
+		switch w {
+		case "expect":
+			expect = true
+		case "actual":
+			actual = true
+		case "fun", "class", "interface", "object", "val", "var", "typealias", "constructor", "enum":
+			return expect, actual
+		}
+		if strings.ContainsAny(w, "(<:=.") && !strings.HasPrefix(w, "@") {
+			return expect, actual
+		}
+	}
+	return expect, actual
+}
 
 // KotlinExtension reads the receiver type of a Kotlin extension function from
 // its signature, as the parser stored it (`fun <T : Any> ProcessedArgument<T,
