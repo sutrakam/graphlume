@@ -663,6 +663,17 @@ func (r *Resolver) importedBare(c call, reach []registry.SymbolIndexEntry) (deci
 		if _, nested := c.nestedType(qual); nested {
 			return decision{}, false
 		}
+		// A function declared in an enclosing type is a member in scope,
+		// nearer than the import: `private fun AsyncTimeout(value: Long)`
+		// in a test that imports the class AsyncTimeout. A call with no
+		// arguments, where the member declares parameters, is left to the
+		// import: `AsyncTimeout()` inside that member constructs.
+		for _, s := range c.cands {
+			if s.FileID == c.fr.FileID && isCallableKind(s.Kind) && ownerQual(s) == qual &&
+				!(c.ref.ArgCount.Known() && c.ref.ArgCount.Count() == 0 && s.ParamCount.Known() && s.ParamCount.Count() > 0) {
+				return decision{}, false
+			}
+		}
 	}
 	for _, e := range c.imports.imports {
 		if importsFromPackage(e, c.ref.Name) && r.layout.Known() && !r.layout.HasDirEnding(e.segments[:len(e.segments)-1]) {

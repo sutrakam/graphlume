@@ -50,7 +50,7 @@ func (c call) bindExtension(t typeRef, rule string) (decision, bool) {
 			if s.Extends != name || !isCallableKind(s.Kind) {
 				continue
 			}
-			if _, member := memberOwner(s); member {
+			if _, member := memberOwner(s); member && !c.insideOwner(s) {
 				// `class K { fun Foo.ext() }` is reached only inside K.
 				continue
 			}
@@ -640,6 +640,22 @@ func (c call) thisType() string {
 func (c call) memberNamesake() bool {
 	for _, s := range c.cands {
 		if _, isMember := memberOwner(s); isMember && isCallableKind(s.Kind) && s.Extends == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// insideOwner reports whether the call is written inside the type that
+// declares the member s, in the same file: a member extension
+// (`class K { private fun Path.requireExist() }`) is in scope there.
+func (c call) insideOwner(s registry.SymbolIndexEntry) bool {
+	if s.FileID != c.fr.FileID {
+		return false
+	}
+	owner := ownerQual(s)
+	for qual := c.class; qual != ""; qual = outerQual(qual) {
+		if qual == owner {
 			return true
 		}
 	}
