@@ -43,6 +43,10 @@ func TestFSharpResolution(t *testing.T) {
 		{"src/Cart.fs:Shop.Cart.checkout", "src/Cart.fs:Shop.Cart.Inner.run", high},
 		{"src/Cart.fs:Shop.Cart.total", "src/Money.fs:Shop.Money.zero", high},
 		{"src/Cart.fs:Shop.Cart.total", "src/Tax.fs:Shop.Tax.rate", high},
+		// `module M = Shop.Money`, which the grammar reads as an abbreviation
+		// since gotreesitter v0.59.
+		{"src/Cart.fs:Shop.Cart.total", "src/Money.fs:Shop.Money.add", high},
+		{"src/Cart.fs:Shop.Cart.checkout", "src/Money.fs:Shop.Money.scale", high},
 		{"src/Program.fs:Shop.Program.main", "src/Cart.fs:Shop.Cart.checkout", high},
 		{"src/Program.fs:Shop.Program.main", "src/Cart.fs:Shop.Cart.total", high},
 		{"src/Program.fs:Shop.Program.main", "src/Tax.fs:Shop.Tax.apply", high},
