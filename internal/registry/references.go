@@ -50,6 +50,10 @@ type Reference struct {
 	// migration 0001.
 	Block bool
 
+	// ReceiverGeneric is true for a call whose receiver was written with type
+	// arguments (C# `Policy<int>.Handle()`). See parse.Reference.
+	ReceiverGeneric bool
+
 	// TypeArgs is the canonical generic argument list written with the type
 	// this reference names; "" is unknown. See parse.Reference.TypeArgs and
 	// migration 0045.
@@ -57,10 +61,14 @@ type Reference struct {
 }
 
 func (r Reference) flags() int {
+	f := 0
 	if r.Block {
-		return model.ReferenceFlagBlock
+		f |= model.ReferenceFlagBlock
 	}
-	return 0
+	if r.ReceiverGeneric {
+		f |= model.ReferenceFlagReceiverGeneric
+	}
+	return f
 }
 
 // Import is a dependency declared by a file.
@@ -487,6 +495,7 @@ func (r *Registry) refsForFile(ctx context.Context, fileID int64) ([]Reference, 
 			return nil, err
 		}
 		ref.Block = flags&model.ReferenceFlagBlock != 0
+		ref.ReceiverGeneric = flags&model.ReferenceFlagReceiverGeneric != 0
 		ref.ArgCount = model.Arity(argCount)
 		ref.Reassigns = reassigns == 1
 		out = append(out, ref)

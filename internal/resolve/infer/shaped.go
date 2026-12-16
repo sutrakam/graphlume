@@ -2146,6 +2146,10 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 		return d
 	}
 	t, found, known := r.typeNamed(c, name)
+	if c.spec.Name == "c_sharp" && c.ref.ReceiverKind == model.ReceiverName {
+		// `Policy.Handle()` and `Policy<int>.Handle()` (csharp_partial.go).
+		c.cands = c.withoutTwinMembers(name)
+	}
 	if found {
 		if d, ok := c.bindMember(t, ruleNamedType); ok {
 			return d
@@ -2160,6 +2164,9 @@ func (r *Resolver) callOnTypeOrValue(c call, name string, stats *Stats) decision
 		return r.inherit(c, t, false, unresolvedCall, stats)
 	}
 	if known {
+		if d, ok := r.partialAcrossDirs(c, name); ok {
+			return d
+		}
 		return ambiguousCall
 	}
 	if d, ok := r.callOnKotlinObject(c, name); ok {

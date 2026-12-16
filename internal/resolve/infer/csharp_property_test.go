@@ -83,3 +83,25 @@ func TestCSharpObjectMemberIsNotBoundByTheReceiversName(t *testing.T) {
 		t.Errorf("value.Render() bound as %+v, want Value.Render by the receiver's name", b)
 	}
 }
+
+// TestCSharpStaticPropertyInAnotherPartOfThePartialClass: `Pool.Shared.Get()`
+// where Pool is a partial class written in two files of one directory, and
+// the type lookup took the part that does not declare Shared.
+func TestCSharpStaticPropertyInAnotherPartOfThePartialClass(t *testing.T) {
+	partA := def(1, "class", "src/Pool.A.cs", "Pool", 10)
+	partB := def(2, "class", "src/Pool.cs", "Pool", 11)
+	shared := def(3, "field", "src/Pool.cs", "Pool.Shared", 11)
+	shared.ReturnType = "Pool"
+	get := def(4, "method", "src/Pool.cs", "Pool.Get", 11)
+	other := def(5, "class", "src/Other.cs", "Other", 12)
+	otherGet := def(6, "method", "src/Other.cs", "Other.Get", 12)
+	r := New(index(partA, partB, shared, get, other, otherGet), Options{})
+	edges, _, _ := resolveOne(t, r, registry.FileRefs{
+		FileID: 20, Path: "test/Use.cs", Language: "c_sharp", Symbols: within(90, "test/Use.cs", "Use.Run"),
+		Refs: []registry.Reference{callRef(1, "Get", model.ReceiverPath, "Pool.Shared", 5)},
+	})
+	got := edgesByLine(edges)
+	if got[5].dst != 4 {
+		t.Errorf("Pool.Shared.Get() bound as %+v, want Pool.Get (4)", got[5])
+	}
+}

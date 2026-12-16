@@ -563,6 +563,9 @@ const OpaqueReceiver = "?"
 const (
 	// ReferenceFlagBlock marks a call that passes a block. Read for Ruby.
 	ReferenceFlagBlock = 1
+	// ReferenceFlagReceiverGeneric marks a call on a receiver written with
+	// type arguments: C#'s `Policy<int>.Handle()`. Read for C#.
+	ReferenceFlagReceiverGeneric = 2
 )
 
 // The bits of symbols.flags (migration 0001).
