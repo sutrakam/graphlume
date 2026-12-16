@@ -520,6 +520,16 @@ on. [CLI.md](CLI.md#status) has the table. `status --json` carries the same
 breakdown under `parse`, beside `parse_failures` (files whose parse failed or
 was stopped early) and `partial_parses` (files with `parse_status = 'partial'`).
 
+## Why does `gl` run something else?
+
+`gl` is the short name the installers add beside `graphlume`. Your shell may
+already use it: oh-my-zsh's git plugin defines `gl` as `git pull`, and
+PowerShell's built-in `gl` is `Get-Location`. An alias or function wins over any
+file on `PATH`, so `gl` runs that instead. `graphlume doctor` shows what `gl`
+runs. Either keep typing `graphlume`, or remove the alias in your shell's start-up
+file (`unalias gl` in `~/.zshrc` after oh-my-zsh loads; `Remove-Item Alias:gl
+-Force` in your PowerShell profile).
+
 ## What does GraphLume deliberately not do?
 
 Enough that it has its own page: [NON-GOALS.md](NON-GOALS.md). The short list —

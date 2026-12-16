@@ -64,3 +64,16 @@ func TestManPagesAreDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// `man gl` opens the graphlume page: gl.1 sources it rather than copying it.
+func TestManPageForGL(t *testing.T) {
+	parallelTest(t)
+	dir := t.TempDir()
+	if err := manpages.Generate(NewRoot(), dir, "test", manDate); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "gl.1")) // #nosec G304 -- a page this test wrote
+	if err != nil || string(data) != ".so man1/graphlume.1\n" {
+		t.Errorf("gl.1 = %q, %v; want a .so to graphlume.1", data, err)
+	}
+}
