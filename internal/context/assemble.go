@@ -863,6 +863,7 @@ func (b *builder) choose(ctx context.Context) ([]Item, []Exclusion, []string) {
 				Name: c.name, Path: c.path,
 				Reason: fmt.Sprintf("relevance %.2f is below this task's cut-off of %.2f "+
 					"(%s), so it would cost more context than it explains", c.score, floor, c.via),
+				BelowFloor: true, Score: c.score, Floor: floor, Via: fmt.Sprint(c.via),
 			})
 			continue
 		}

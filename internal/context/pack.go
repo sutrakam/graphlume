@@ -124,6 +124,14 @@ type Exclusion struct {
 	Name   string `json:"name"`
 	Path   string `json:"path,omitempty"`
 	Reason string `json:"reason"`
+
+	// BelowFloor is set when the candidate was left out for relevance alone:
+	// Score under Floor, reached by Via. Reason says the same in a sentence;
+	// these let a renderer state several such exclusions as one line.
+	BelowFloor bool    `json:"-"`
+	Score      float64 `json:"-"`
+	Floor      float64 `json:"-"`
+	Via        string  `json:"-"`
 }
 
 // Pack is the assembled context.

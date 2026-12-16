@@ -141,8 +141,10 @@ func applyRefresh(p *Provenance, o RefreshOutcome) {
 // above still holds; what changes is that working-tree edits up to the check
 // are in the index.
 func editsCheckedCaveat(p *Provenance, at time.Time) string {
-	s := "Working-tree edits (saved files, staged or not) were checked at " + at.UTC().Format(time.RFC3339) +
-		" and every file changed by then is in this answer"
+	// Said on every answer, so it is kept to what the reader acts on: which
+	// edits are in, as of when, and which never are. (215 bytes before, 130 now.)
+	s := "Saved working-tree edits (staged or not) up to " + at.UTC().Format(time.RFC3339) +
+		" are in this answer"
 	if n := len(p.RefreshedFiles) + p.RefreshedMore; n > 0 {
 		noun := "files"
 		if n == 1 {
@@ -150,7 +152,7 @@ func editsCheckedCaveat(p *Provenance, at time.Time) string {
 		}
 		s += fmt.Sprintf("; %d %s changed since the previous check %s re-indexed first", n, noun, verbBe(n))
 	}
-	return s + ". A file saved after that moment is not, and unsaved editor buffers never are."
+	return s + "; later saves and unsaved editor buffers are not."
 }
 
 func verbBe(n int) string {

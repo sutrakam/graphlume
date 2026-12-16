@@ -324,10 +324,7 @@ func (s *Server) getTaskContext(ctx stdctx.Context, call *sdk.CallToolRequest, a
 	// Exclusions are a trust feature, not noise. An agent that can see WHY a
 	// plausible-looking file was left out can judge whether the omission was
 	// right, instead of assuming the tool simply missed it.
-	for _, ex := range pack.Excluded {
-		resp.Notes = append(resp.Notes,
-			fmt.Sprintf("Excluded %s: %s", ex.Name, ex.Reason))
-	}
+	resp.Notes = append(resp.Notes, exclusionNotes(pack.Excluded)...)
 	resp.Notes = append(resp.Notes, pack.Notes...)
 	applySiblingAdvisory(resp, siblings(), focus)
 
@@ -600,4 +597,33 @@ func observedKey(h map[int64]float64) string {
 		fmt.Fprintf(f, "%d=%g;", id, h[id])
 	}
 	return strconv.FormatUint(f.Sum64(), 16)
+}
+
+// exclusionNotes states why each candidate was left out of a pack. One left
+// out for a reason of its own gets its own note. Those left out for relevance
+// alone share one cut-off and one sentence, so two or more of them are one
+// note naming each with its score and how it was reached: the sentence was
+// repeated per candidate before, about 170 bytes each, to say one thing.
+func exclusionNotes(excluded []devctx.Exclusion) []string {
+	var notes []string
+	var low []devctx.Exclusion
+	for _, ex := range excluded {
+		if ex.BelowFloor {
+			low = append(low, ex)
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("Excluded %s: %s", ex.Name, ex.Reason))
+	}
+	switch len(low) {
+	case 0:
+		return notes
+	case 1:
+		return append(notes, fmt.Sprintf("Excluded %s: %s", low[0].Name, low[0].Reason))
+	}
+	parts := make([]string, 0, len(low))
+	for _, ex := range low {
+		parts = append(parts, fmt.Sprintf("%s %.2f (%s)", ex.Name, ex.Score, ex.Via))
+	}
+	return append(notes, fmt.Sprintf("Excluded %d candidates whose relevance is below this task's cut-off of %.2f, "+
+		"so each would cost more context than it explains: %s", len(low), low[0].Floor, strings.Join(parts, "; ")))
 }
