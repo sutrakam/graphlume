@@ -134,3 +134,76 @@ func objcDefinitionsOverDeclarations(owners []registry.SymbolIndexEntry, names [
 	}
 	return defs, defNames
 }
+
+// ruleSelfProperty is the reason a message to a property of self carries.
+const ruleSelfProperty = "declared on the class the property holds"
+
+// objcSelfProperty binds `[self.cache purge]`: a message to the value a
+// property of the enclosing class declares it holds, `@property Cache *cache`.
+// The property is looked for on the class itself, in any of its @interface
+// blocks; one declaration of that name, with a stated class, is the answer.
+func (c call) objcSelfProperty(segs []string) (decision, bool) {
+	if c.spec.Name != "objc" || len(segs) != 2 || segs[0] != "self" || c.typesNamed == nil {
+		return decision{}, false
+	}
+	owner, ok := c.enclosingType()
+	if !ok {
+		return decision{}, false
+	}
+	var prop registry.SymbolIndexEntry
+	n := 0
+	for _, s := range c.typesNamed(segs[1]) {
+		if s.Kind == string(model.KindField) && ownerQual(s) == owner.qual {
+			if n == 0 || s.ReturnType != prop.ReturnType {
+				n++
+			}
+			prop = s
+		}
+	}
+	if n != 1 || prop.ReturnType == "" {
+		return decision{}, false
+	}
+	t, ok := c.returnedType(prop)
+	if !ok {
+		return decision{}, false
+	}
+	if !t.strong && prop.FileID == c.fr.FileID && importsFile(c.imports, t.filePath) {
+		// The property is declared in this file, and the class it states is
+		// one this file imports: the compiler knows it from that import.
+		t.strong = true
+	}
+	d, ok := c.bindMember(t, ruleSelfProperty)
+	if !ok || d.verdict != verdictBound {
+		return decision{}, false
+	}
+	if d.best.confidence == model.ConfidenceExact {
+		d.best.confidence = model.ConfidenceHigh
+	}
+	d.best.reason += " (self." + segs[1] + ")"
+	return d, true
+}
+
+// objcOneClass reads the declarations of one Objective-C class as one type: a
+// class has an @interface, usually in a header, and an @implementation, and
+// both are indexed as the class. Of a group that is one qualified name in
+// files of one stem, the @interface in the header stands for it. Anything else
+// is returned as it is.
+func objcOneClass(group []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	if len(group) < 2 {
+		return group
+	}
+	var header []registry.SymbolIndexEntry
+	stem := func(p string) string { return strings.TrimSuffix(path.Base(p), path.Ext(p)) }
+	for _, g := range group {
+		if g.FQN[len(g.FilePath)+1:] != group[0].FQN[len(group[0].FilePath)+1:] || stem(g.FilePath) != stem(group[0].FilePath) {
+			return group
+		}
+		if path.Ext(g.FilePath) == ".h" {
+			header = append(header, g)
+		}
+	}
+	if len(header) != 1 {
+		return group
+	}
+	return header
+}

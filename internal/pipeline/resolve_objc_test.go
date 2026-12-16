@@ -333,3 +333,66 @@ func TestObjCInheritedMessage(t *testing.T) {
 	}
 	scoreEdges(t, got, wants, nil, nil)
 }
+
+// TestObjCPropertyAndReturnTypes: `[self.cache purge]` is a message to what the
+// property `cache` declares it holds, and `Cache *c = [Cache shared]` gives c
+// the class `+shared` declares it returns.
+func TestObjCPropertyAndReturnTypes(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"Lib/Cache.h": `#import <Foundation/Foundation.h>
+
+@interface Cache : NSObject
++ (nullable Cache *)shared;
+- (void)purge;
+@end
+
+@interface Store : NSObject
+- (void)purge;
+@end
+`,
+		"Lib/Cache.m": `#import "Cache.h"
+
+@implementation Cache
++ (Cache *)shared { return nil; }
+- (void)purge {}
+@end
+
+@implementation Store
+- (void)purge {}
+@end
+`,
+		"Tests/CacheTests.m": `#import <XCTest/XCTest.h>
+#import "Cache.h"
+
+@interface CacheTests : XCTestCase
+@property (nonatomic, strong, nullable) Cache *cache;
+@end
+
+@implementation CacheTests
+- (void)tearDown {
+    [self.cache purge];
+}
+- (void)testShared {
+    [[Cache shared] purge];
+}
+- (void)testStored {
+    Cache *c = [Cache shared];
+    [c purge];
+}
+@end
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"Tests/CacheTests.m:CacheTests.tearDown", "Lib/Cache.h:Cache.purge", high},
+		{"Tests/CacheTests.m:CacheTests.tearDown", "Lib/Cache.m:Cache.purge", high},
+		{"Tests/CacheTests.m:CacheTests.testShared", "Lib/Cache.h:Cache.shared", high},
+		{"Tests/CacheTests.m:CacheTests.testShared", "Lib/Cache.m:Cache.shared", high},
+		{"Tests/CacheTests.m:CacheTests.testStored", "Lib/Cache.h:Cache.shared", high},
+		{"Tests/CacheTests.m:CacheTests.testStored", "Lib/Cache.m:Cache.shared", high},
+		{"Tests/CacheTests.m:CacheTests.testStored", "Lib/Cache.h:Cache.purge", high},
+		{"Tests/CacheTests.m:CacheTests.testStored", "Lib/Cache.m:Cache.purge", high},
+	}
+	forbid := []want{{Src: "Tests/", Dst: "Lib/Cache.h:Store"}, {Src: "Tests/", Dst: "Lib/Cache.m:Store"}}
+	scoreEdges(t, got, wants, forbid, nil)
+}

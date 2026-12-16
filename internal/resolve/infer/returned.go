@@ -179,6 +179,9 @@ func (c call) returnedType(def registry.SymbolIndexEntry) (typeRef, bool) {
 		if len(group) == 0 {
 			continue
 		}
+		if c.spec.Name == "objc" {
+			group = objcOneClass(group)
+		}
 		if len(group) > 1 {
 			return typeRef{}, false
 		}

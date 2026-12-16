@@ -2597,6 +2597,10 @@ func (r *Resolver) callPath(c call, stats *Stats) decision {
 		return d
 	}
 
+	if d, ok := c.objcSelfProperty(segs); ok {
+		return d
+	}
+
 	// `a.b.Util.stat()`, `Outer.Inner.make()`: the tail names a type.
 	if c.spec.Calls.TypesAreCapitalised && capitalised(last) {
 		return r.callOnTypeOrValue(c, last, stats)
