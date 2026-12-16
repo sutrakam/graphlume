@@ -466,6 +466,19 @@ func buildGenericParser(entry grammars.LangEntry, cfg parserConfig, lang *ts.Lan
 	return p
 }
 
+// hasChildren reports whether a tree's root has something for a query to
+// match. gotreesitter v0.59 answers some unreadable files with a root ERROR
+// whose children are all anonymous tokens (50,000 `{` in a Go file), and its
+// query cursor then spends tens of seconds walking them to find nothing: no
+// pattern names a definition, an import or a call by punctuation alone.
+func hasChildren(tree *ts.Tree) bool {
+	root := tree.RootNode()
+	if root == nil || root.ChildCount() == 0 {
+		return false
+	}
+	return !root.IsError() || root.NamedChildCount() > 0
+}
+
 // maxQueryDepth is the nesting depth of a syntax tree beyond which its
 // definition query is not run.
 //
@@ -1702,7 +1715,10 @@ func (p *genericParser) tagTree(tree *ts.Tree, src []byte) (tags []ts.Tag, imple
 		}
 	}()
 
-	matches := p.tagsQ.Execute(tree)
+	var matches []ts.QueryMatch
+	if hasChildren(tree) {
+		matches = p.tagsQ.Execute(tree)
+	}
 	tags = make([]ts.Tag, 0, len(matches))
 	for _, m := range matches {
 		var tag ts.Tag
@@ -1933,6 +1949,9 @@ func (p *genericParser) extractCounts(
 		}
 	}()
 
+	if !hasChildren(tree) {
+		return out
+	}
 	for _, m := range q.Execute(tree) {
 		var name string
 		var line int
@@ -2096,6 +2115,10 @@ func (p *genericParser) extractImports(tree *ts.Tree, src []byte) []Import {
 		}
 	}()
 
+	if !hasChildren(tree) {
+		return nil
+	}
+	var pattern []int // the pattern of each row of out, for the sort below
 	for _, m := range p.importQuery.Execute(tree) {
 		var imp Import
 		for _, c := range m.Captures {
@@ -2119,10 +2142,30 @@ func (p *genericParser) extractImports(tree *ts.Tree, src []byte) []Import {
 		}
 		if imp.Path != "" {
 			out = append(out, imp)
+			pattern = append(pattern, m.PatternIndex)
 		}
 	}
 
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	// By path, and the rows of one path in the order of the patterns that
+	// made them: gotreesitter v0.59 returns the matches of one node in another
+	// order than v0.58 did, and which row of a path comes first decides what
+	// the deduplication below keeps (Dart's `import 'c.dart' as c show k`).
+	idx := make([]int, len(out))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool {
+		i, j := idx[a], idx[b]
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		return pattern[i] < pattern[j]
+	})
+	sorted := make([]Import, len(out))
+	for k, i := range idx {
+		sorted[k] = out[i]
+	}
+	out = sorted
 	if keepsEveryDirective[p.entry.Name] {
 		return dedupeDirectives(out)
 	}
