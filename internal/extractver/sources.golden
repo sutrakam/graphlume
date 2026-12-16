@@ -1,4 +1,4 @@
-0f4d198b65605d260a63c6adf0ca92b0f825d540960025fff0c874bab87a9e30
+92d20ef3fb6a54a21e2568e41b7128e8f6c5bebe77726f758298e1e5fd5df39b
 shared 13
 apex 2
 c 5
@@ -11,6 +11,7 @@ dart 1
 elixir 1
 go 6
 gomod 1
+haskell 3
 hlsl 1
 java 3
 javascript 5

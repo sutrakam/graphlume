@@ -211,9 +211,18 @@ const Shared = "13"
 // called, a module attribute (`@x ...`) is no call, and `import M` and
 // `alias M` of one module are two rows (parse/lang_elixir.go, shape.go,
 // lang_modules.go).
+// haskell 1: an equation in an instance body is a method qualified by the
+// class (`Functor.fmap`), and a default in a class body is that class's method
+// (parse/lang_haskell.go).
+// haskell 2: the module header's export list is read into export rows (`module
+// C.D` passes on C.D; the functions listed are one row of the module's own
+// name) (parse/lang_haskell.go).
+// haskell 3: a data constructor applied as the right-hand side of an equation
+// is a call (of its type, where one has its name), and an instance method
+// written as an operator is a method (parse/lang_haskell.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1}
+	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
 func Of(language string) string {

@@ -564,6 +564,12 @@ func (r *Resolver) ResolveFile(
 		// (filemodules.go, gdscript.go, hcl.go).
 		r.loadReach(ctx, spec.Name)
 	}
+	if spec.Name == "haskell" {
+		// What a module's export list passes on, and what the module imports
+		// (modules.go, haskellReexported).
+		r.loadReach(ctx, spec.Name)
+		r.loadImportGraph(ctx, spec.Name)
+	}
 	imports := buildImportSet(spec, fileImports)
 	imports.from = fr.Path
 	if err := r.reportImportTargets(ctx, spec, fr, imports); err != nil {
