@@ -77,6 +77,9 @@ const haskellCalls = `
 // type or a constructor is not a call this resolver binds. A name listed under a
 // type (`Shape(area, perimeter)`) is a class method, and is kept.
 func haskellImport(_ string, imp Import) []Import {
+	if strings.HasPrefix(imp.Path, "module") {
+		return haskellExports(imp)
+	}
 	m := haskellImportStmt.FindStringSubmatch(imp.Path)
 	if m == nil {
 		return nil
@@ -106,6 +109,64 @@ func haskellImport(_ string, imp Import) []Import {
 	imp.Path = module
 	imp.Alias = moduleDirectives(directives...)
 	return []Import{imp}
+}
+
+// haskellExports reads the export list of a module header into the rows that
+// say what the module passes on to whoever imports it:
+//
+//	module A.B ( module C.D, ... )   C.D, export            what A.B imports from C.D
+//	module A.B ( f, T(g), ... )      A.B, export;show:f,g   f and g, wherever A.B has them
+//
+// A header with no list exports the module's own definitions alone, which an
+// import of it reaches already: no row.
+func haskellExports(imp Import) []Import {
+	m := haskellHeader.FindStringSubmatch(imp.Path)
+	if m == nil || m[2] == "" {
+		return nil
+	}
+	// Section headings and Haddock comments are written inside the list.
+	self, list := m[1], haskellComment.ReplaceAllString(m[2], " ")
+	var out []Import
+	for _, entry := range haskellEntries(list) {
+		if rest, ok := strings.CutPrefix(entry, "module"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\n') {
+			if mod := strings.TrimSpace(rest); mod != "" && mod != self {
+				out = append(out, Import{Path: mod, Alias: ModuleExport, Range: imp.Range})
+			}
+		}
+	}
+	if names := haskellNames(list); len(names) > 0 {
+		out = append(out, Import{Path: self, Alias: moduleDirectives(ModuleExport, ModuleShowPrefix+strings.Join(names, ",")), Range: imp.Range})
+	}
+	return out
+}
+
+// haskellComment is a block comment, or a line comment: two dashes or more not
+// followed by a symbol, which would make them an operator (`-->`).
+var haskellComment = relazy.New(`(?m)\{-(?s:.*?)-\}|--+(?:[^!#$%&*+./<=>?@\\^|~:\n][^\n]*)?$`)
+
+var haskellHeader = relazy.New(`(?s)^module\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*(\(.*\))?\s*(?:where)?\s*$`)
+
+// haskellEntries splits a parenthesised list at its top-level commas.
+func haskellEntries(list string) []string {
+	list = strings.TrimSpace(list)
+	list = strings.TrimPrefix(list, "(")
+	list = strings.TrimSuffix(list, ")")
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i <= len(list); i++ {
+		if i == len(list) || (list[i] == ',' && depth == 0) {
+			out = append(out, strings.TrimSpace(list[start:i]))
+			start = i + 1
+			continue
+		}
+		switch list[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+	}
+	return out
 }
 
 var haskellImportStmt = relazy.New(`(?s)^import\s+(?:\{-#.*?#-\}\s+)?(?:safe\s+)?(qualified\s+)?(?:"[^"]*"\s+)?([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*(qualified\s+)?(?:as\s+([A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*)\s*)?(hiding\s*)?(\(.*\))?`)

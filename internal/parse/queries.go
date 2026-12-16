@@ -1083,9 +1083,11 @@ var importQueries = map[string]string{
 	// Haskell: `import A.B`, `import qualified A.B as C`, `import A.B (f, g)` and
 	// `import A.B hiding (f)`. The whole statement is captured, because what it
 	// says (a qualifier, a list of names, hiding) is text that haskellImport
-	// (lang_haskell.go) reads, and each row names a module.
+	// (lang_haskell.go) reads, and each row names a module. The module header is
+	// captured too, for what its export list passes on.
 	"haskell": `
 (import) @path
+(header) @path
 `,
 
 	// OCaml: `open A`, `include A` and `module X = A.B`, each captured whole

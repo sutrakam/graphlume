@@ -230,6 +230,28 @@ func (r *Resolver) callModularBare(c call, dirs moduleDirectiveSet, home string)
 		return externalCall
 	}
 
+	if lang == "haskell" {
+		// A module an import names passes on, by its export list, functions it
+		// does not define (`module Shop (module Shop.Cart, slug) where`).
+		// Two routes to one definition are one answer.
+		var passed []registry.SymbolIndexEntry
+		seen := map[int64]bool{}
+		for _, d := range dirs.imports {
+			if !d.brings(ref) {
+				continue
+			}
+			for _, s := range r.haskellReexported(c, d.module, 0, map[string]bool{}) {
+				if !seen[s.ID] {
+					seen[s.ID] = true
+					passed = append(passed, s)
+				}
+			}
+		}
+		if len(passed) > 0 {
+			return pickModular(c, passed, "re-exported by the module it imports", model.ConfidenceHigh)
+		}
+	}
+
 	if lang == "fortran" {
 		// An external procedure, written outside every module, is linked by its name
 		// from any file. Nothing in the call says the file is the one meant (an array
@@ -346,6 +368,58 @@ func pickModular(c call, among []registry.SymbolIndexEntry, reason string, confi
 		return bound(candidate{s, confidence, reason + "; argument count selects the arity"})
 	}
 	return bound(candidate{fits[0], model.ConfidenceLow, reason + " (several definitions of the name)"})
+}
+
+// haskellReexported is the definitions of the called name that a Haskell module
+// passes on through its export list: from a module the list names whole (`module
+// C.D`, which passes on what the module imports from C.D), or, for a function the
+// list names itself, from the modules the module imports. A module that passes on
+// a module that passes on is followed, to maxExportDepth. A module with no export
+// list passes on nothing but its own definitions, which the caller has already
+// looked for.
+func (r *Resolver) haskellReexported(c call, module string, depth int, visited map[string]bool) []registry.SymbolIndexEntry {
+	exports, imports := r.reachGraphs["haskell"], r.importGraphs["haskell"]
+	if exports == nil || depth >= maxExportDepth || visited[module] {
+		return nil
+	}
+	visited[module] = true
+	d, ok := exports.lookup(strings.ReplaceAll(module, ".", "/"))
+	if !ok {
+		return nil
+	}
+	definedIn := func(m string) []registry.SymbolIndexEntry {
+		var out []registry.SymbolIndexEntry
+		for _, s := range c.cands {
+			if moduleDefines("haskell", s, m) && moduleLevel("haskell", s) {
+				out = append(out, s)
+			}
+		}
+		if len(out) == 0 {
+			out = r.haskellReexported(c, m, depth+1, visited)
+		}
+		return out
+	}
+	var out []registry.SymbolIndexEntry
+	for i, exp := range d.Exports {
+		filter := ""
+		if i < len(d.ExportFilters) {
+			filter = d.ExportFilters[i]
+		}
+		if exp != module {
+			out = append(out, definedIn(exp)...)
+			continue
+		}
+		if !parseFilter(filter).allows(c.ref.Name) || imports == nil {
+			continue
+		}
+		from, _ := imports.lookup(strings.ReplaceAll(module, ".", "/"))
+		for _, imp := range from.Exports {
+			if imp != module {
+				out = append(out, definedIn(imp)...)
+			}
+		}
+	}
+	return out
 }
 
 // moduleLevel reports whether a candidate is a definition a module's callers

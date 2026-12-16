@@ -198,7 +198,11 @@ const Shared = "13"
 // haskell 1: an equation in an instance body is a method qualified by the
 // class (`Functor.fmap`), and a default in a class body is that class's method
 // (parse/lang_haskell.go).
-var perLanguage = map[string]int{"haskell": 1, "gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
+//
+// haskell 2: the module header's export list is read into export rows (`module
+// C.D` passes on C.D; the functions listed are one row of the module's own
+// name) (parse/lang_haskell.go).
+var perLanguage = map[string]int{"haskell": 2, "gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 4, "c": 5}
 

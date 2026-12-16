@@ -253,3 +253,68 @@ describe b = show (fmap (+1) b)
 	}
 	scoreEdges(t, got, wants, forbid, nil)
 }
+
+// TestHaskellReexports: a module's export list passes on what it imports. `module
+// Shop.Cart` in it passes on everything Shop.Cart gives it, and a function it
+// lists is passed on from whichever module it has it. What it imports and does
+// not list stays its own, and a module with no export list passes on nothing.
+// Two modules that pass on one function are two routes to one answer.
+func TestHaskellReexports(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"src/Shop.hs": `module Shop
+  ( -- * Carts
+    module Shop.Cart
+  , slug
+  ) where
+
+import Shop.Cart
+import Shop.Util (slug, pad)
+`,
+		"src/Store.hs": `module Store (module Shop.Cart) where
+
+import Shop.Cart
+`,
+		"src/Plain.hs": `module Plain where
+
+import Shop.Util
+
+shout :: String -> String
+shout s = pad s
+`,
+		"src/Shop/Cart.hs": `module Shop.Cart where
+
+checkout :: Int -> Int
+checkout n = n
+`,
+		"src/Shop/Util.hs": `module Shop.Util where
+
+slug :: String -> String
+slug s = s
+
+pad :: String -> String
+pad s = s
+`,
+		"app/Main.hs": `module Main where
+
+import Shop
+import Store
+import Plain
+
+main :: IO ()
+main = do
+  print (checkout 1)
+  putStrLn (slug "a")
+  putStrLn (pad "b")
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"app/Main.hs:main", "src/Shop/Cart.hs:checkout", high},
+		{"app/Main.hs:main", "src/Shop/Util.hs:slug", high},
+		{"src/Plain.hs:shout", "src/Shop/Util.hs:pad", high},
+	}
+	forbid := []want{
+		{Src: "app/Main.hs", Dst: "src/Shop/Util.hs:pad"},
+	}
+	scoreEdges(t, got, wants, forbid, nil)
+}

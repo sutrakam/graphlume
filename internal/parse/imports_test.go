@@ -1265,7 +1265,37 @@ total = 0
 		"Shop.Fmt alias:Fmt",
 		"Shop.Loop import",
 		"Shop.Pkg import:go",
+		"Shop.Cart export;show:total",
 	})
+}
+
+// Haskell re-exports: the export list of the module header. `module X` passes on
+// what the module imports from X, and the functions it lists are passed on
+// whichever module they come from, written as one row of the module's own name.
+// A header with no list exports only the module's own definitions: no row.
+func TestHaskellExports(t *testing.T) {
+	res := parse(t, "src/Shop.hs", `module Shop
+  ( -- * The cart
+    module Shop.Cart
+  , module Shop.Tax
+    {- | helpers -}
+  , -- | A slug.
+    slug
+  , Shape(area)
+  , Config(..)
+  , (<+>)
+  ) where
+
+import Shop.Cart
+import Shop.Tax
+import Shop.Util (slug)
+`)
+	wantRows(t, res, []string{
+		"Shop.Cart import", "Shop.Tax import", "Shop.Util import:slug",
+		"Shop.Cart export", "Shop.Tax export", "Shop export;show:slug,area",
+	})
+	res = parse(t, "src/Plain.hs", "module Plain where\n\nimport Shop.Cart\n")
+	wantRows(t, res, []string{"Shop.Cart import"})
 }
 
 // Haskell calls: the function of an application, a qualified name wherever it is
