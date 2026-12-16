@@ -61,6 +61,11 @@ type Layout struct {
 	// deps are the dependencies the repository's manifests declare.
 	deps map[string]struct{}
 
+	// depDirs maps a dependency (lowercased) to the directories of the
+	// manifests that declare it, where the run supplied them. See
+	// SetDependencyManifests.
+	depDirs map[string][]string
+
 	// ownPackages maps the name of each package the repository declares for
 	// itself (an R DESCRIPTION's Package: field) to the directories that
 	// declare it, in path order. See OwnPackageDirs.
@@ -461,6 +466,67 @@ func (l *Layout) HasDirUnderModule(tail []string) bool {
 		}
 	}
 	return false
+}
+
+// SetDependencyManifests records which manifests declare each dependency, by
+// the manifest's path. Read before resolution starts and not changed after.
+func (l *Layout) SetDependencyManifests(m map[string][]string) {
+	if l == nil {
+		return
+	}
+	l.depDirs = make(map[string][]string, len(m))
+	for name, files := range m {
+		k := strings.ToLower(strings.TrimSpace(name))
+		for _, f := range files {
+			l.depDirs[k] = append(l.depDirs[k], strings.Join(dirSegments(path.Dir(f)), "/"))
+		}
+	}
+}
+
+// goModuleRootOf is the innermost directory holding a go.mod that encloses
+// the file, and false when none does.
+func (l *Layout) goModuleRootOf(file string) (string, bool) {
+	segs := dirSegments(path.Dir(file))
+	for n := len(segs); n >= 0; n-- {
+		k := strings.Join(segs[:n], "/")
+		if _, ok := l.moduleRoots[k]; ok {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+// GoDeclaresDependency is DeclaresDependency for a Go import written in the
+// file `from`. A go.mod's requirements belong to its own module: a path that
+// only OTHER modules of the repository require is not, by that, outside the
+// importing file's module. Where the manifests are not known, or the file is
+// in no module, it is DeclaresDependency.
+func (l *Layout) GoDeclaresDependency(importPath, from string) bool {
+	if !l.DeclaresDependency(importPath) {
+		return false
+	}
+	if len(l.depDirs) == 0 || from == "" {
+		return true
+	}
+	own, ok := l.goModuleRootOf(from)
+	if !ok {
+		return true
+	}
+	p := strings.ToLower(importPath)
+	for {
+		if dirs, found := l.depDirs[p]; found {
+			for _, d := range dirs {
+				if d == own {
+					return true
+				}
+			}
+		}
+		i := strings.LastIndexByte(p, '/')
+		if i <= 0 {
+			return false
+		}
+		p = p[:i]
+	}
 }
 
 // DeclaresDependency reports whether an import path is, or lies beneath, a

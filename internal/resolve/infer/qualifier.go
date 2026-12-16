@@ -137,7 +137,7 @@ func (r *Resolver) goModule(imports importSet, name string) (module, bool) {
 	}
 	first := strings.SplitN(entry.raw, "/", 2)[0]
 	switch {
-	case r.layout.DeclaresDependency(entry.raw):
+	case r.layout.GoDeclaresDependency(entry.raw, imports.from):
 		m.where = presenceExternal
 	case goStandardRoots[first], !strings.Contains(first, ".") && (tail < 0 || tail == len(segs)):
 		// The standard library: a root the toolchain ships, or a dotless path
@@ -175,6 +175,24 @@ func (r *Resolver) goModule(imports importSet, name string) (module, bool) {
 		}
 	}
 	return m, true
+}
+
+// goTypeInReach reports whether a Go declaration lies in the calling file's
+// own package or in a package the file imports.
+func (r *Resolver) goTypeInReach(c call, s registry.SymbolIndexEntry) bool {
+	if c.spec.packageOf(s.FilePath) == c.spec.packageOf(c.fr.Path) {
+		return true
+	}
+	for _, e := range c.imports.imports {
+		name := e.alias
+		if name == "" {
+			name = goImportName(e.raw)
+		}
+		if m, ok := r.goModule(importSet{from: c.imports.from, imports: []importEntry{e}}, name); ok && m.where != presenceExternal && m.contains != nil && m.contains(s) {
+			return true
+		}
+	}
+	return false
 }
 
 // goDotImported keeps the candidates that lie in a package the file dot

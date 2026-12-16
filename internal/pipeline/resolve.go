@@ -186,6 +186,11 @@ func Resolve(
 		return stats, fmt.Errorf("read own packages: %w", err)
 	}
 	layout.SetOwnPackages(own)
+	manifests, err := reg.RunDependencyManifests(ctx, runID)
+	if err != nil {
+		return stats, fmt.Errorf("read dependency manifests: %w", err)
+	}
+	layout.SetDependencyManifests(manifests)
 	if opts.RepoRoot != "" {
 		var aliases []infer.ScriptAlias
 		for _, a := range indexer.ScriptAliases(opts.RepoRoot, paths) {

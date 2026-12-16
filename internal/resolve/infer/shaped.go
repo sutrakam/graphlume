@@ -2645,6 +2645,11 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 				tier = weaker(tier, model.ConfidenceMedium)
 			}
 			tier = rustValueNameTier(c, tier)
+			if c.spec.Calls.Imports == ImportsNameDirectories && !r.goTypeInReach(c, o.first) {
+				// Go: no package the file is in or imports declares the type,
+				// so only the name ties the value to it.
+				tier = weaker(tier, model.ConfidenceMedium)
+			}
 			reason := ruleNamedAfterType
 			typeTier := tier
 			if o.overloaded() {
