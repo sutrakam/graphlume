@@ -1803,6 +1803,9 @@ func (r *Resolver) callSelf(c call, stats *Stats) decision {
 				return d
 			}
 		}
+		if d, ok := c.siblingObjectMethod(); ok {
+			return d
+		}
 		// `this` in a function that belongs to no type the index knows: an
 		// object literal's method, a callback. A value of unknown type.
 		return r.memberByName(c, model.ConfidenceMedium, stats)
@@ -2960,4 +2963,55 @@ func (r *Resolver) nestedTypeNamed(c call, segs []string) (typeRef, bool) {
 		found = typeRef{name: segs[1], fileID: s.FileID, filePath: s.FilePath, qual: qual, strong: true}
 	}
 	return found, n == 1
+}
+
+// ruleSiblingMethod is the reason of siblingObjectMethod's edges.
+const ruleSiblingMethod = "a method declared beside the one the call is written in"
+
+// siblingObjectMethod binds `this.m()` written in a method of an object
+// literal (`{ a() { this.m() }, m() {} }`: no class encloses it) to the one
+// method m declared in the same scope of the same file, the methods of a
+// literal being qualified alike (`setup.<locals>.a`, `setup.<locals>.m`; at
+// the top of a file, `a` and `m`). Called as the object's method, `this` is
+// that object; a framework that calls it with another `this` (a store, a
+// component instance) gives it the literal's methods too. That is not proven,
+// so the edge is `medium`, and two methods of the name in that scope (two
+// literals) are a choice the rule does not make. JavaScript and TypeScript
+// only.
+func (c call) siblingObjectMethod() (decision, bool) {
+	if !esLanguage(c.spec.Name) || c.within == 0 {
+		return decision{}, false
+	}
+	inMethod := false
+	for _, s := range c.fr.Symbols {
+		if s.ID == c.within {
+			inMethod = s.Kind == string(model.KindMethod)
+			break
+		}
+	}
+	if !inMethod {
+		return decision{}, false
+	}
+	parent := ""
+	if i := strings.LastIndexByte(c.scope, '.'); i >= 0 {
+		parent = c.scope[:i]
+	}
+	var found []registry.SymbolIndexEntry
+	for _, s := range c.cands {
+		if s.FileID != c.fr.FileID || s.Kind != string(model.KindMethod) {
+			continue
+		}
+		qual, ok := strings.CutPrefix(s.FQN, s.FilePath+":")
+		if !ok || qual != s.Name && !strings.HasSuffix(qual, "."+s.Name) {
+			continue
+		}
+		if strings.TrimSuffix(strings.TrimSuffix(qual, s.Name), ".") != parent {
+			continue
+		}
+		found = append(found, s)
+	}
+	if len(found) != 1 {
+		return decision{}, false
+	}
+	return bound(candidate{found[0], model.ConfidenceMedium, ruleSiblingMethod}), true
 }
