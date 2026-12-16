@@ -4,9 +4,13 @@ import { failsThenRetries, readsInBothThemes, answer } from '../fixtures/contrac
 test('estate: links between the member repositories, counted', async ({ page }) => {
   await open(page, 'estate');
   await expect(page.locator('.page-count')).toHaveText(/^Showing (\d+) of \1 links$/);
-  const row = page.locator('#view table tbody tr').filter({ hasText: 'checkout-api:publish' });
+  // publish also uses two of the library's types on that line, each its own
+  // link; the call is the row that names the method, and there is one of it.
+  const fromPublish = page.locator('#view table tbody tr').filter({ hasText: 'checkout-api:publish' });
+  const row = fromPublish.filter({ hasText: 'payments-core:Writer.WriteMessages' });
   await expect(row).toHaveCount(1);
-  await expect(row).toContainText('payments-core:Writer.WriteMessages');
+  await expect(row).toContainText('method calls (kafka.Writer).WriteMessages');
+  await expect(fromPublish.filter({ hasText: 'payments-core:Message' })).toContainText('uses the type kafka.Message');
   await noHorizontalOverflow(page);
 });
 

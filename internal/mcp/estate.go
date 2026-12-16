@@ -288,8 +288,15 @@ func (s *Server) estateLinks(ctx context.Context, req *sdk.CallToolRequest, floo
 			}
 		})
 		for _, l := range links {
-			why := fmt.Sprintf("%s calls %s, linked to %s:%s (%s) at %s:%d through module %s",
-				l.CallKind, l.Call, l.ToMember, l.ToSymbol, l.ToKind, l.ToFile, l.ToLine, l.Module)
+			// A link to a type is a use of it (a parameter `*kafka.Writer`, a
+			// literal `kafka.Message{}`), which "calls" misdescribed.
+			verb := "calls"
+			switch l.ToKind {
+			case "class", "interface", "type_alias":
+				verb = "uses the type"
+			}
+			why := fmt.Sprintf("%s %s %s, linked to %s:%s (%s) at %s:%d through module %s",
+				l.CallKind, verb, l.Call, l.ToMember, l.ToSymbol, l.ToKind, l.ToFile, l.ToLine, l.Module)
 			if l.Note != "" {
 				why += "; " + l.Note
 			}
