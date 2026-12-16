@@ -191,6 +191,9 @@ const Shared = "13"
 //
 // php 3: a docblock `/** @var Adapter $a */` written just before `$a = ...`
 // states the class the local holds (parse/php_qualified.go).
+//
+// go 6: a composite literal of a named type (`T{}`, `&pkg.T{}`) is recorded
+// as a construction of that type (parse/lang_go.go).
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 4, "c": 5}
