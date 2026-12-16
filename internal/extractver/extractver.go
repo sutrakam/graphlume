@@ -202,7 +202,11 @@ const Shared = "13"
 // haskell 2: the module header's export list is read into export rows (`module
 // C.D` passes on C.D; the functions listed are one row of the module's own
 // name) (parse/lang_haskell.go).
-var perLanguage = map[string]int{"haskell": 2, "gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
+//
+// haskell 3: a data constructor applied as the right-hand side of an equation
+// is a call (of its type, where one has its name), and an instance method
+// written as an operator is a method (parse/lang_haskell.go).
+var perLanguage = map[string]int{"haskell": 3, "gomod": 1, "go": 6, "java": 3, "python": 3, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 5, "cuda": 1, "hlsl": 1, "php": 3, "scala": 2, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
 	"kotlin": 4, "c": 5}
 

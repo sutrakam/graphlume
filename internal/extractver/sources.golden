@@ -1,4 +1,4 @@
-a7bd2afea321d594652921e394ace3eec2db99e71aad47926540f53dd6519203
+dbcebbe057acedfced50f81d0b8283f0e9afc57499700a662656ead4cfbd21f9
 shared 13
 apex 2
 c 5
@@ -9,7 +9,7 @@ cuda 1
 d 1
 go 6
 gomod 1
-haskell 2
+haskell 3
 hlsl 1
 java 3
 javascript 5

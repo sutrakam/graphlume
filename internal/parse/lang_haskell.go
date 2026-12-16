@@ -38,6 +38,12 @@ import (
 // (`map total xs`) is not tagged: without scopes it cannot be told from a
 // parameter of the same name.
 //
+// A data constructor applied as the whole right-hand side of an equation (`wrap
+// a = Box a`, `Box $ a`, `Box . f`) is a call too: one named for its type
+// constructs that type, and one named for no type binds to nothing. Only there:
+// a constructor inside the expression may be a pattern (a case alternative, a
+// lambda's, a do binding's), which takes a value apart and calls nothing.
+//
 // Imports are read from the statement's text (see haskellImport): the module
 // goes in Path and what the statement does with it in Alias, in the encoding
 // lang_modules.go describes, because a call reaches a function through the
@@ -61,6 +67,11 @@ const haskellCalls = `
 (infix operator: (operator) @_op right_operand: (variable) @name @reference.call
   (#any-of? @_op "." ">>=" "&" ">>>" "<<<"))
 (infix_id (variable) @name @reference.call)
+(match (apply function: (constructor) @name) @reference.call)
+(match (apply function: (apply function: (constructor) @name)) @reference.call)
+(match (apply function: (apply function: (apply function: (constructor) @name))) @reference.call)
+(match (infix left_operand: (constructor) @name @reference.call operator: (operator) @_op
+  (#any-of? @_op "$" ".")))
 `
 
 // haskellImport reads one import statement into the row that names the module
@@ -251,6 +262,8 @@ const haskellDefinitions = `
 (class_declarations (bind . (variable) @name) @definition.method)
 (instance_declarations (function . (variable) @name) @definition.method)
 (instance_declarations (bind . (variable) @name) @definition.method)
+(instance_declarations (function . (infix (_) . (operator) @name)) @definition.method)
+(instance_declarations (function . (infix (_) . (infix_id (variable) @name))) @definition.method)
 
 (field (field_name (variable) @name)) @definition.field
 `

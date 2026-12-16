@@ -238,6 +238,9 @@ instance Functor Box where
 instance Show (Box a) where
   show b = "box"
 
+instance Semigroup (Box a) where
+  Box a <> b = rebox (const a) b
+
 describe :: Box Int -> String
 describe b = show (fmap (+1) b)
 `,
@@ -246,6 +249,8 @@ describe b = show (fmap (+1) b)
 	wants := []want{
 		{"src/Shop/Box.hs:Functor.fmap", "src/Shop/Box.hs:rebox", high},
 		{"src/Shop/Box.hs:rebox", "src/Shop/Box.hs:unbox", high},
+		{"src/Shop/Box.hs:rebox", "src/Shop/Box.hs:Box", high},
+		{"src/Shop/Box.hs:Semigroup.<>", "src/Shop/Box.hs:rebox", high},
 	}
 	forbid := []want{
 		{Src: "src/Shop/Box.hs:describe", Dst: "src/Shop/Box.hs:fmap"},
@@ -315,6 +320,59 @@ main = do
 	}
 	forbid := []want{
 		{Src: "app/Main.hs", Dst: "src/Shop/Util.hs:pad"},
+	}
+	scoreEdges(t, got, wants, forbid, nil)
+}
+
+// TestHaskellConstructorOfItsType: a data constructor that has the name of its
+// type (`newtype ReadM a = ReadM ...`), applied in an expression, constructs that
+// type. The same constructor in a pattern (`fmap f (ReadM r)`, a case
+// alternative, a do binding) takes a value apart and is no call, and a
+// constructor named for no type of the repository binds to nothing.
+func TestHaskellConstructorOfItsType(t *testing.T) {
+	got := langEdges(t, map[string]string{
+		"src/Shop/Box.hs": `module Shop.Box where
+
+newtype Box a = Box a
+
+data Mod a = Mod a a
+
+data Shape = Circle Int | Square Int
+
+wrap :: a -> Box a
+wrap a = Box a
+
+pair :: a -> Mod a
+pair a = Mod a a
+
+apply :: a -> Box a
+apply = Box . id
+
+dollar :: a -> Box a
+dollar a = Box $ a
+
+open :: Box a -> a
+open (Box a) = a
+
+shape :: Int -> Shape
+shape n = Circle n
+
+peek :: Box a -> a
+peek b = case b of
+  Box a -> a
+`,
+	})
+	high := model.ConfidenceHigh
+	wants := []want{
+		{"src/Shop/Box.hs:wrap", "src/Shop/Box.hs:Box", high},
+		{"src/Shop/Box.hs:pair", "src/Shop/Box.hs:Mod", high},
+		{"src/Shop/Box.hs:apply", "src/Shop/Box.hs:Box", high},
+		{"src/Shop/Box.hs:dollar", "src/Shop/Box.hs:Box", high},
+	}
+	forbid := []want{
+		{Src: "src/Shop/Box.hs:open", Dst: "src/Shop/Box.hs:Box"},
+		{Src: "src/Shop/Box.hs:peek", Dst: "src/Shop/Box.hs:Box"},
+		{Src: "src/Shop/Box.hs:shape", Dst: "src/Shop/Box.hs"},
 	}
 	scoreEdges(t, got, wants, forbid, nil)
 }

@@ -1300,8 +1300,9 @@ import Shop.Util (slug)
 
 // Haskell calls: the function of an application, a qualified name wherever it is
 // written, a function beside an operator that applies or composes, and one in
-// backquotes. A name passed as an argument is not a call, and neither is a
-// constructor.
+// backquotes. A name passed as an argument is not a call. A constructor applied
+// as the right-hand side of an equation is (it constructs its type, where one has
+// its name), and one in a pattern is not.
 func TestHaskellCallShapes(t *testing.T) {
 	refs, _ := shapeOf(t, "src/Shop/Cart.hs", `module Shop.Cart where
 
@@ -1310,6 +1311,7 @@ g = map (Shop.Util.pad 3) . filter keep $ run 1
 h = fmap parse <$> load
 k a b = a `+"`plus`"+` b
 m = Just total
+n (Box v) = v
 `)
 	for name, want := range map[string]struct{ kind, recv string }{
 		"add":    {model.ReceiverName, "Money"},
@@ -1317,15 +1319,16 @@ m = Just total
 		"pad":    {model.ReceiverPath, "Shop.Util"},
 		"filter": {model.ReceiverBare, ""},
 		"plus":   {model.ReceiverBare, ""},
+		"Just":   {model.ReceiverBare, ""},
 	} {
 		got, ok := refs[name]
 		if !ok || got.ReceiverKind != want.kind || got.Receiver != want.recv {
 			t.Errorf("%s = %+v, want %s %q", name, got, want.kind, want.recv)
 		}
 	}
-	for _, name := range []string{"keep", "total", "Just"} {
+	for _, name := range []string{"keep", "total", "Box"} {
 		if _, ok := refs[name]; ok {
-			t.Errorf("%q is passed or constructed, not called, and was recorded as a call", name)
+			t.Errorf("%q is passed or matched, not called, and was recorded as a call", name)
 		}
 	}
 }
