@@ -68,3 +68,20 @@ func TestInstallPs1ShortNameOptIn(t *testing.T) {
 		t.Errorf("-Uninstall does not remove the gl.exe it wrote:\n%s", un)
 	}
 }
+
+// Packages install the archive's man pages under man1, where gl.1's
+// `.so man1/graphlume.1` resolves, so `man gl` opens the graphlume page.
+func TestPackagesInstallManPages(t *testing.T) {
+	parallelTest(t)
+	for file, want := range map[string]string{
+		"packaging/homebrew/graphlume.rb":            `man1.install Dir["man/*.1"]`,
+		"scripts/release/render-homebrew-formula.sh": `man1.install Dir["man/*.1"]`,
+		"packaging/aur/PKGBUILD.in":                  `install -Dm644 -t "${pkgdir}/usr/share/man/man1" man/*.1`,
+		"packaging/nfpm/nfpm.yaml":                   "src: ${GRAPHLUME_DIR}/man/*.1\n    dst: /usr/share/man/man1/",
+		"flake.nix":                                  "install -Dm644 -t $out/share/man/man1 man/*.1",
+	} {
+		if !strings.Contains(repoFile(t, file), want) {
+			t.Errorf("%s lacks %q", file, want)
+		}
+	}
+}

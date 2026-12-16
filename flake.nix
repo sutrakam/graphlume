@@ -30,6 +30,7 @@
               runHook preInstall
               install -Dm755 graphlume $out/bin/graphlume
               ln -s graphlume $out/bin/gl
+              install -Dm644 -t $out/share/man/man1 man/*.1
               runHook postInstall
             '';
             meta = {

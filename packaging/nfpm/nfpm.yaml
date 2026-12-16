@@ -25,6 +25,8 @@ contents:
   - src: graphlume
     dst: /usr/bin/gl
     type: symlink
+  - src: ${GRAPHLUME_DIR}/man/*.1
+    dst: /usr/share/man/man1/
   - src: ${GRAPHLUME_DIR}/LICENSE
     dst: /usr/share/doc/graphlume/LICENSE
   - src: ${GRAPHLUME_DIR}/NOTICE

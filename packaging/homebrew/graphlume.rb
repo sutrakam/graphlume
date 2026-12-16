@@ -39,6 +39,7 @@ class Graphlume < Formula
   def install
     bin.install "graphlume"
     bin.install_symlink "graphlume" => "gl"
+    man1.install Dir["man/*.1"]
     generate_completions_from_executable(bin/"graphlume", "completion", shell_parameter_format: :cobra)
     generate_completions_from_executable(bin/"gl", "completion", base_name: "gl", shell_parameter_format: :cobra)
   end
