@@ -149,12 +149,12 @@ done
 current="coverage by package, held to tests/coverage/ci-floors.txt"; step "$current"
 GRAPHLUME_CI_COVER_PROFILE="$tmp/coverage.out" go test -count=1 -run TestCoverageHoldsTheCIFloors ./tests/coverage/
 
-# CI splits internal/cli across three runners (ci.yml test-cli), each with a
+# CI splits internal/cli across four runners (ci.yml test-cli), each with a
 # 25-minute bound. The same split and bound here, run one after another, so a
 # shard that would time out on a runner times out here first.
-for shard in 1 2 3; do
-  current="internal/cli tests, shard $shard of 3 (race detector)"; step "$current"
-  tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=3 -v s="$shard" 'NR % n == s % n')
+for shard in 1 2 3 4; do
+  current="internal/cli tests, shard $shard of 4 (race detector)"; step "$current"
+  tests=$(go test -tags slow -race -list . ./internal/cli/ | grep -E '^(Test|Example|Fuzz)' | awk -v n=4 -v s="$shard" 'NR % n == s % n')
   go test -tags slow -race -timeout 25m -run "^($(echo "$tests" | paste -sd '|' -))\$" ./internal/cli/
 done
 

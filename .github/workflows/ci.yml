@@ -202,21 +202,21 @@ jobs:
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}" || true
 
   test-cli:
-    name: test internal/cli (${{ matrix.shard }} of 3)
+    name: test internal/cli (${{ matrix.shard }} of 4)
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with: { go-version: "${{ env.GO_VERSION }}", cache: true }
-      - name: race-detector tests, one third of them
-        env: { SHARD: "${{ matrix.shard }}", OF: 3 }
+      - name: race-detector tests, one quarter of them
+        env: { SHARD: "${{ matrix.shard }}", OF: 4 }
         shell: bash
         run: |
           set -euo pipefail
