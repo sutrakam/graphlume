@@ -57,7 +57,7 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 		  FROM symbols e
 		  JOIN files ef ON ef.id = e.file_id
 		 WHERE e.index_run_id = ?
-		   AND e.kind = ?
+		   AND e.kind = ? AND e.kind IN ('endpoint', 'event', 'table', 'package')
 		   AND COALESCE(e.signature, '') <> ''
 		   AND NOT EXISTS (SELECT 1 FROM edges_v x WHERE x.src_id = e.id AND x.kind = ?)
 		 ORDER BY ef.path, e.start_line, e.id`,

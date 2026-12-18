@@ -270,7 +270,7 @@ func (r *Registry) tableSymbols(ctx context.Context, runID int64) (map[string]in
 		SELECT s.id, s.name
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ?
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package')
 		 ORDER BY f.path, s.start_line, s.id`,
 		runID, string(model.KindTable))
 	if err != nil {
@@ -480,7 +480,7 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 		  LEFT JOIN edges_v   edge ON edge.src_id = e.id AND edge.kind = ?
 		  LEFT JOIN symbols h    ON h.id = edge.dst_id
 		  LEFT JOIN files   hf   ON hf.id = h.file_id
-		 WHERE e.index_run_id = ? AND e.kind = ?
+		 WHERE e.index_run_id = ? AND e.kind = ? AND e.kind IN ('endpoint', 'event', 'table', 'package')
 		 ORDER BY ef.path, e.start_line`,
 		string(model.EdgeExposes), runID, string(model.KindEndpoint))
 	if err != nil {

@@ -328,7 +328,7 @@ func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCand
 		SELECT s.id, s.name, f.path
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ?
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package')
 		 ORDER BY f.path, s.start_line, s.name, s.id`,
 		runID, string(model.KindEndpoint))
 	if err != nil {

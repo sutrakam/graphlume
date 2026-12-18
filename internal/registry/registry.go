@@ -615,14 +615,20 @@ type Counts struct {
 }
 
 func countRun(ctx context.Context, q queryer, runID int64) (Counts, error) {
+	// The symbols are counted in one pass over the run, definitions and
+	// headings together: two subqueries read every symbol row twice, which on
+	// a repository of many Markdown and YAML files (Humanizer: 108,000 heading
+	// and configuration rows of 118,000) was most of the commit's own reads.
 	var c Counts
 	err := q.QueryRowContext(ctx, `
 		SELECT (SELECT count(*) FROM files   WHERE index_run_id = ?),
-		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind NOT IN ('file', 'heading')),
+		       COALESCE(sym.code, 0),
 		       (SELECT count(*) FROM edges_v   WHERE index_run_id = ?),
 		       (SELECT count(*) FROM files   WHERE index_run_id = ? AND `+model.SQLParseAbandoned("")+`),
-		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading')`,
-		runID, runID, runID, runID, runID).
+		       COALESCE(sym.headings, 0)
+		  FROM (SELECT sum(kind NOT IN ('file', 'heading')) AS code, sum(kind = 'heading') AS headings
+		          FROM symbols WHERE index_run_id = ?) sym`,
+		runID, runID, runID, runID).
 		Scan(&c.Files, &c.Symbols, &c.Edges, &c.ParseFailures, &c.Headings)
 	if err != nil {
 		return c, fmt.Errorf("registry: count run %d: %w", runID, err)

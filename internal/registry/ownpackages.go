@@ -20,7 +20,7 @@ type OwnPackage struct {
 func (r *Registry) OwnPackages(ctx context.Context, runID int64) ([]OwnPackage, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT s.name, f.path FROM symbols s JOIN files f ON f.id = s.file_id
-		  WHERE s.index_run_id = ? AND s.kind = 'package' AND s.fqn = 'rpackage:' || s.name
+		  WHERE s.index_run_id = ? AND s.kind = 'package' AND s.kind IN ('endpoint', 'event', 'table', 'package') AND s.fqn = 'rpackage:' || s.name
 		  ORDER BY f.path, s.name`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: own packages: %w", err)

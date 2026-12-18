@@ -34,12 +34,14 @@ type EventEndpoint struct {
 // meet at the same graph node. It returns how many duplicate symbols it removed,
 // so a caller can say why the run now holds fewer symbols than `index` counted.
 func (r *Registry) UnifyEventSymbols(ctx context.Context, runID int64) (int, error) {
+	// `+s.fqn`: ordered after the read, not by walking idx_symbols_fqn over
+	// every symbol of the run to save sorting the few events.
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT s.id, s.fqn
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
-		 WHERE s.index_run_id = ? AND s.kind = ?
-		 ORDER BY s.fqn, f.path, s.start_line, s.id`,
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package')
+		 ORDER BY +s.fqn, f.path, s.start_line, s.id`,
 		runID, string(model.KindEvent))
 	if err != nil {
 		return 0, fmt.Errorf("registry: query event symbols: %w", err)
@@ -120,7 +122,7 @@ func (r *Registry) EventTopologyReport(ctx context.Context, runID int64) ([]Even
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT s.id, s.name, s.fqn
 		  FROM symbols s
-		 WHERE s.index_run_id = ? AND s.kind = ?
+		 WHERE s.index_run_id = ? AND s.kind = ? AND s.kind IN ('endpoint', 'event', 'table', 'package')
 		 ORDER BY s.fqn`,
 		runID, string(model.KindEvent))
 	if err != nil {
