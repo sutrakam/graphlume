@@ -102,3 +102,16 @@ func TestDispatchLaravel(t *testing.T) {
 		"shipStatic -> app/Listeners/UpdateStock.php:UpdateStock.handle",
 	})
 }
+
+// TestDispatchRubyJobs: ActiveJob's perform_later and Sidekiq's perform_async
+// reach the job class's perform. `ReportJob.perform_later` with a ReportJob in
+// two modules, neither nearer the caller, reaches neither: a wrong caller is
+// worse than a missing one. perform_later on a lower-case receiver is not a
+// job class.
+func TestDispatchRubyJobs(t *testing.T) {
+	checkDispatch(t, "rails", []string{
+		"create -> app/jobs/welcome_job.rb:WelcomeJob.perform",
+		"crunch -> app/workers/hard_worker.rb:HardWorker.perform",
+		"nightly -> app/jobs/billing/report_job.rb:Billing.ReportJob.perform",
+	})
+}
