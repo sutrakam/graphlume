@@ -7,6 +7,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/analyze"
 	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // MountPHPRoutes gives each Laravel and Symfony route the prefix the file
@@ -41,6 +42,7 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 	type pick struct {
 		prefix    string
 		ambiguous bool
+		literal   bool // every mount of the file names it as a string
 	}
 	byFile := map[string]pick{}
 	prefixOf := func(file string) (string, bool) {
@@ -55,9 +57,11 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 			}
 			switch {
 			case !seen:
-				got.prefix, seen = m.Prefix, true
+				got.prefix, got.literal, seen = m.Prefix, m.Literal, true
 			case strings.Trim(m.Prefix, "/") != strings.Trim(got.prefix, "/"):
 				got.ambiguous = true
+			default:
+				got.literal = got.literal && m.Literal
 			}
 		}
 		if got.ambiguous {
@@ -67,8 +71,28 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		return got.prefix, !got.ambiguous && got.prefix != ""
 	}
 
+	// routes/api.php is medium because the prefix is chosen elsewhere; a
+	// mount that names the file as a string states it, so its routes are as
+	// sure as any other route file's. Recomputed every run, so a removed
+	// mount takes the raise back.
+	literalMount := func(file string) bool {
+		if _, ok := prefixOf(file); !ok {
+			return false
+		}
+		return byFile[file].literal
+	}
+	confs := map[int64]model.Confidence{}
 	renames := map[int64]string{}
 	for _, e := range endpoints {
+		if api.IsLaravelAPIRoutesFile(e.Path) && !analyze.IsDerivedEndpointFQN(e.FQN) && e.Confidence.Valid() {
+			want := model.ConfidenceMedium
+			if literalMount(e.Path) {
+				want = model.ConfidenceHigh
+			}
+			if (e.Confidence == model.ConfidenceMedium || e.Confidence == model.ConfidenceHigh) && e.Confidence != want {
+				confs[e.ID] = want
+			}
+		}
 		if analyze.IsDerivedEndpointFQN(e.FQN) {
 			continue
 		}
@@ -87,5 +111,8 @@ func MountPHPRoutes(ctx context.Context, reg *registry.Registry, runID int64) (R
 		}
 	}
 	st.Renamed = len(renames)
+	if err := reg.SetEndpointConfidence(ctx, confs); err != nil {
+		return st, err
+	}
 	return st, reg.RenameEndpoints(ctx, renames)
 }

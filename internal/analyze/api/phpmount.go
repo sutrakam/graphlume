@@ -28,6 +28,10 @@ type PHPRouteMount struct {
 	Dir    bool
 	Prefix string
 	Line   int
+	// Literal is true when the mount names the routes file as a string
+	// (base_path('routes/api.php'), api: __DIR__.'/../routes/api.php'), not
+	// through a value the source does not state.
+	Literal bool
 }
 
 // IsPHPMountFile reports whether a file may mount PHP routes: a Laravel
@@ -104,11 +108,12 @@ func laravelMounts(p string, src []byte) []PHPRouteMount {
 			if !ok {
 				return true
 			}
-			out = append(out, PHPRouteMount{Target: path.Join(root, file), Prefix: prefix, Line: n.Line})
+			out = append(out, PHPRouteMount{Target: path.Join(root, file), Prefix: prefix, Line: n.Line, Literal: true})
 		case "withRouting":
 			// Laravel 11: ->withRouting(api: __DIR__.'/../routes/api.php',
 			// apiPrefix: 'v1'); /api when apiPrefix is not given.
-			if n.key("api") == nil {
+			api := n.key("api")
+			if api == nil {
 				return true
 			}
 			prefix := "api"
@@ -119,7 +124,8 @@ func laravelMounts(p string, src []byte) []PHPRouteMount {
 				}
 				prefix = s
 			}
-			out = append(out, PHPRouteMount{Target: path.Join(root, "routes/api.php"), Prefix: prefix, Line: n.Line})
+			out = append(out, PHPRouteMount{Target: path.Join(root, "routes/api.php"), Prefix: prefix, Line: n.Line,
+				Literal: dslMentions(api, "routes/api.php")})
 		}
 		return true
 	})
@@ -215,4 +221,31 @@ func (m PHPRouteMount) PHPMountCovers(f string) bool {
 		return f == m.Target
 	}
 	return m.Target == "." || strings.HasPrefix(f, m.Target+"/")
+}
+
+// dslMentions reports whether a node, or one it holds, is text that ends with
+// suffix: a string literal, or a piece of a concatenation.
+func dslMentions(n *dslNode, suffix string) bool {
+	if n == nil {
+		return false
+	}
+	if strings.HasSuffix(strings.Trim(n.S, `'" `), suffix) {
+		return true
+	}
+	if dslMentions(n.Recv, suffix) {
+		return true
+	}
+	for _, list := range [][]*dslNode{n.Args, n.Body} {
+		for _, c := range list {
+			if dslMentions(c, suffix) {
+				return true
+			}
+		}
+	}
+	for _, k := range n.Keys {
+		if dslMentions(k.Val, suffix) {
+			return true
+		}
+	}
+	return false
 }

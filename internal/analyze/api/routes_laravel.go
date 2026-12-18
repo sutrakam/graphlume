@@ -227,11 +227,18 @@ func laravelPrefixes(chain string) string {
 	return p
 }
 
+// IsLaravelAPIRoutesFile reports whether a file is Laravel's routes/api.php,
+// whose routes a file elsewhere mounts under a prefix.
+func IsLaravelAPIRoutesFile(path string) bool {
+	return strings.HasSuffix(path, "/api.php") || path == "api.php"
+}
+
 func extractLaravel(path string, lines []string) []Route {
 	conf := model.ConfidenceHigh
-	if strings.HasSuffix(path, "/api.php") || path == "api.php" || strings.HasSuffix(path, "routes/api.php") {
+	if IsLaravelAPIRoutesFile(path) {
 		// routes/api.php is mounted under a prefix (default /api) that the
-		// framework's bootstrap states, not this file.
+		// framework's bootstrap states, not this file. MountPHPRoutes raises
+		// it to high when a provider or bootstrap/app.php names the file.
 		conf = model.ConfidenceMedium
 	}
 	var out []Route
