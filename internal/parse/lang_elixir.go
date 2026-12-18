@@ -71,6 +71,9 @@ func init() {
 (call (dot left: (alias) right: (identifier) @name)) @reference.call
 (call (dot left: (identifier) @_m right: (identifier) @name) (#eq? @_m "__MODULE__")) @reference.call
 
+; use Mod runs the __using__ macro of Mod in the module: a use of Mod.
+(call (identifier) @_k (arguments . (alias) @name) (#eq? @_k "use")) @reference.use
+
 (call (identifier) @_head (arguments . (alias) @name) (#eq? @_head "defmodule")) @definition.module
 (call (identifier) @_head (arguments . (alias) @name) (#eq? @_head "defprotocol")) @definition.interface
 (call (identifier) @_head (arguments . (alias) @name) (#eq? @_head "defimpl")) @definition.class

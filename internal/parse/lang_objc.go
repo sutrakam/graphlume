@@ -117,7 +117,7 @@ func init() {
 // objcSelectorParts counts the parts of a method's selector that take a value:
 // the method_parameter children of a declaration or definition, the `:` tokens
 // of a message.
-func objcSelectorParts(n *ts.Node, lang *ts.Language) (int, bool) {
+func objcSelectorParts(n *ts.Node, lang *ts.Language, _ []byte) (int, bool) {
 	count := 0
 	message := n.Type(lang) == "message_expression"
 	for _, kid := range n.Children() {

@@ -2805,6 +2805,10 @@ func callerFrom(fr registry.FileRefs, id int64, ok bool) (int64, bool) {
 // edgeKindFor maps a tree-sitter reference kind to a graph edge kind.
 func edgeKindFor(refKind string) model.EdgeKind {
 	switch {
+	case strings.Contains(refKind, ".capture"):
+		// An Elixir capture `&f/1` names a function without calling it
+		// (parse/lang_elixir_arity.go).
+		return model.EdgeReferences
 	case strings.Contains(refKind, "call"):
 		return model.EdgeCalls
 	case strings.Contains(refKind, "implementation"):

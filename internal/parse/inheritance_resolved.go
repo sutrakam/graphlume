@@ -111,10 +111,12 @@ func init() {
 (class_statement . (simple_name) (simple_name) @name @reference.extends)
 `
 
-	// Elixir: `@behaviour Mod`. A module is named by its whole dotted alias,
-	// which is how its definition is recorded.
+	// Elixir: `@behaviour Mod`, and `defimpl Proto, for: T`, which implements
+	// the protocol it names. A module is named by its whole dotted alias, which
+	// is how its definition is recorded.
 	inheritanceQueries["elixir"] = `
 (unary_operator (call (identifier) @_k (arguments (alias) @name @reference.implementation)) (#eq? @_k "behaviour"))
+(call (identifier) @_k (arguments . (alias) @name @reference.implementation) (#eq? @_k "defimpl"))
 `
 
 	// Haskell: the context of a class declaration names its superclasses

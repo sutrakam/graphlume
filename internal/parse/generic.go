@@ -1130,9 +1130,11 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 				// name: there is no supertype to point an edge at.
 				continue
 			}
-			bareCall := tag.Kind == rubyBareKind
-			if bareCall {
+			bareCall := tag.Kind == rubyBareKind || tag.Kind == elixirBareCaptureKind
+			if tag.Kind == rubyBareKind {
 				tag.Kind = "reference.call"
+			} else if tag.Kind == elixirBareCaptureKind {
+				tag.Kind = elixirCaptureKind
 			}
 			r := Reference{
 				Name:  tag.Name,
@@ -2044,7 +2046,7 @@ func (d arityDialect) count(list *ts.Node, lang *ts.Language, src []byte) model.
 		return model.ArityUnknown
 	}
 	if d.custom != nil {
-		n, ok := d.custom(list, lang)
+		n, ok := d.custom(list, lang, src)
 		if !ok {
 			return model.ArityUnknown
 		}

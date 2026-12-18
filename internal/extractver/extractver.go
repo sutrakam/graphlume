@@ -275,12 +275,16 @@ const Shared = "15"
 // bash 2: a case pattern with a glob in front of a single-quoted space
 // (`--only=*' '*)`) is masked, so the script after it is read
 // (parse/mask_bash.go).
+// elixir 3: a function carries its arity and a call the arity it passes (a pipe
+// one more); a capture `&f/1` is a reference, not a call; `defimpl` implements
+// its protocol and `use Mod` is a reference to Mod (parse/lang_elixir_arity.go,
+// parse/lang_elixir.go, parse/inheritance_resolved.go).
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 4, "python": 4, "typescript": 8, "c_sharp": 7, "tsx": 7,
 	"javascript": 5, "rust": 4, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 3,
-	"kotlin": 5, "c": 6, "lua": 1, "dart": 3, "swift": 2, "bash": 2, "vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "julia": 1, "matlab": 1, "ocaml": 1, "powershell": 1, "elixir": 2, "haskell": 4, "objc": 8,
+	"kotlin": 5, "c": 6, "lua": 1, "dart": 3, "swift": 2, "bash": 2, "vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "julia": 1, "matlab": 1, "ocaml": 1, "powershell": 1, "elixir": 3, "haskell": 4, "objc": 8,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
