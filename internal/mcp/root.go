@@ -207,8 +207,7 @@ func addRootArg[In any](t *sdk.Tool) {
 		schema.Properties = map[string]*jsonschema.Schema{}
 	}
 	schema.Properties[rootArg] = &jsonschema.Schema{
-		Type: "string",
-		Description: "The path of the checkout to answer for: a registered repository or one of its linked worktrees, " +
-			"answered from that checkout's own index. Omit it for the repository this server answers for.",
+		Type:        "string",
+		Description: rootArgDescription,
 	}
 }
