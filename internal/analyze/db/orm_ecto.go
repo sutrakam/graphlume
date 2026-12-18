@@ -13,16 +13,22 @@ import (
 // accept a literal table too. A source held in a variable is not reported.
 
 var (
-	ectoModule  = relazy.New(`^defmodule\s+([\w.]+)\s+do\b`)
-	ectoSchema  = relazy.New(`^schema\s+"([^"]+)"\s*(?:,|do\b)`)
-	ectoFromLit = relazy.New(`\bfrom\s*\(?\s*\w+\s+in\s+"([^"]+)"`)
-	ectoFromMod = relazy.New(`\bfrom\s*\(?\s*\w+\s+in\s+([A-Z][\w.]*)`)
-	ectoBulk    = relazy.New(`\.\s*(insert_all|update_all|delete_all)\s*\(\s*"([^"]+)"`)
+	ectoModule    = relazy.New(`^defmodule\s+([\w.]+)\s+do\b`)
+	ectoSchema    = relazy.New(`^schema\s+"([^"]+)"\s*(?:,|do\b)`)
+	ectoFromLit   = relazy.New(`\bfrom\s*\(?\s*\w+\s+in\s+"([^"]+)"`)
+	ectoFromMod   = relazy.New(`\bfrom\s*\(?\s*\w+\s+in\s+([A-Z][\w.]*)`)
+	ectoRepoAlias = relazy.New(`(?m)^\s*alias\s+[\w.]+\.Repo\s*$`)
+	ectoBulk      = relazy.New(`\.\s*(insert_all|update_all|delete_all)\s*\(\s*"([^"]+)"`)
 )
 
 func ectoStatements(src string) []ORMStatement {
 	if !ormGated(src, "use Ecto.Schema", "import Ecto.Query", "Ecto.Repo") {
-		return nil
+		// A context that queries schemas declared elsewhere through its
+		// application's Repo (`alias MyApp.Repo`) imports nothing of Ecto.
+		if !ectoRepoAlias.MatchString(src) {
+			return nil
+		}
+		return ectoCrossFile(strings.Split(src, "\n"), nil)
 	}
 	lines := strings.Split(src, "\n")
 	schemas := map[string]string{}
@@ -66,5 +72,5 @@ func ectoStatements(src string) []ORMStatement {
 			}
 		}
 	}
-	return out
+	return append(out, ectoCrossFile(lines, schemas)...)
 }
