@@ -61,6 +61,11 @@ func init() {
 		opaque: func(n *ts.Node, lang *ts.Language, src []byte) bool {
 			return n.Type(lang) == "parameter_modifiers" && strings.Contains(n.Text(src), "vararg")
 		},
+		tail: func(n *ts.Node, lang *ts.Language, src []byte) bool {
+			return n.Type(lang) == "parameter_modifiers" && strings.Contains(n.Text(src), "vararg")
+		},
+		defaultSibling: true,
+		paramsAsRange:  true,
 	}
 
 	paramCountQueries["scala"] = `
@@ -76,7 +81,9 @@ func init() {
 (call_expression function: (generic_function function: (field_expression field: (identifier) @name)) arguments: (arguments) @args)
 `
 	arityDialects["scala"] = arityDialect{
-		variadic: map[string]bool{"repeated_parameter_type": true, "vararg": true},
+		variadic:      map[string]bool{"repeated_parameter_type": true, "vararg": true},
+		paramsAsRange: true,
+		optional:      scalaDefaulted,
 		opaque: func(n *ts.Node, lang *ts.Language, _ []byte) bool {
 			if n.Type(lang) != "parameter" {
 				return false
@@ -107,8 +114,11 @@ func init() {
 (binary_expression (binary_expression [(identifier) @name (member_access_expression name: (identifier) @name)] "<" [(identifier) (qualified_name) (member_access_expression)]) ">" (tuple_expression) @args)
 `
 	arityDialects["c_sharp"] = arityDialect{
-		items:  map[string]bool{"parameter": true, "argument": true},
-		opaque: csharpOpaqueParameter,
+		items:         map[string]bool{"parameter": true, "argument": true},
+		opaque:        csharpOpaqueParameter,
+		optional:      csharpOpaqueParameter,
+		tail:          csharpParamsArray,
+		paramsAsRange: true,
 	}
 
 	registerScriptArity()
@@ -138,6 +148,8 @@ func init() {
 			"parameter_pack_expansion":       true,
 			"...":                            true,
 		},
+		optionalTypes: map[string]bool{"optional_parameter_declaration": true},
+		paramsAsRange: true,
 		voidList: func(list *ts.Node, lang *ts.Language, src []byte) bool {
 			if list.Type(lang) != "parameter_list" {
 				return false
@@ -145,6 +157,30 @@ func init() {
 			return strings.Join(strings.Fields(list.Text(src)), "") == "(void)"
 		},
 	}
+}
+
+// scalaDefaulted reports a Scala parameter with a default value.
+func scalaDefaulted(n *ts.Node, lang *ts.Language, _ []byte) bool {
+	if n.Type(lang) != "parameter" {
+		return false
+	}
+	for i := 0; i < n.ChildCount(); i++ {
+		if n.FieldNameForChild(i, lang) == "default_value" {
+			return true
+		}
+	}
+	return false
+}
+
+// csharpParamsArray reports the type of a C# `params T[] xs` parameter, which
+// the grammar writes straight into the parameter list after the `params`
+// token rather than as a parameter node.
+func csharpParamsArray(n *ts.Node, lang *ts.Language, src []byte) bool {
+	if n.Type(lang) == "parameter" || n.Parent() == nil || n.Parent().Type(lang) != "parameter_list" {
+		return false
+	}
+	prev := n.PrevSibling()
+	return prev != nil && !prev.IsNamed() && strings.TrimSpace(prev.Text(src)) == "params"
 }
 
 // csharpOpaqueParameter reports a C# parameter whose declaration cannot be set

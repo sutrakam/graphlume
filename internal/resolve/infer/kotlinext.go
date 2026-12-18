@@ -83,7 +83,7 @@ func (c call) bindExtension(t typeRef, rule string) (decision, bool) {
 		if o.overloaded() {
 			// Which overload is a choice; the type they extend is what the
 			// rule found, and stays with the decision (typeConf).
-			d := bound(candidate{o.first, model.ConfidenceLow, overloadedReason(base, name, o)})
+			d := bound(candidate{o.first, o.tier(), overloadedReason(base, name, o)})
 			d.typeConf = confidence
 			return d, true
 		}
@@ -125,7 +125,7 @@ func (c call) extensionOnOutsideType(typeName string) (decision, bool) {
 	}
 	reason := ruleExtensionOnType + " (" + typeName + ")"
 	if o.overloaded() {
-		return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleExtensionOnType, typeName, o)}), true
+		return bound(candidate{o.first, o.tier(), overloadedReason(ruleExtensionOnType, typeName, o)}), true
 	}
 	return bound(candidate{o.first, model.ConfidenceHigh, reason}), true
 }
@@ -201,7 +201,7 @@ func ancestorOverloads(d deferredRef, owners []registry.SymbolIndexEntry, ownerN
 	if choice.chosen {
 		return candidate{entry: choice.first, confidence: inheritedConfidence(d, depth), reason: reason}, true
 	}
-	return candidate{entry: choice.first, confidence: model.ConfidenceLow, reason: overloadedReason(reason, ownerNames[0], choice)}, true
+	return candidate{entry: choice.first, confidence: choice.tier(), reason: overloadedReason(reason, ownerNames[0], choice)}, true
 }
 
 // provisionalProducer lets a call parked for the ancestry pass type the call
@@ -568,7 +568,7 @@ func (c call) memberArityRulesOut(t typeRef) bool {
 		return false
 	}
 	for _, s := range group {
-		if !isCallableKind(s.Kind) || !s.ParamCount.Known() || s.ParamCount.Count() == c.ref.ArgCount.Count() {
+		if !isCallableKind(s.Kind) || s.ParamCount.Allows(c.ref.ArgCount.Count()) {
 			return false
 		}
 	}

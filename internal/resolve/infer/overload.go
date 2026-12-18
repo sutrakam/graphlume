@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // # Several declarations under one name
@@ -48,7 +49,7 @@ func narrowByArity(ref registry.Reference, group []registry.SymbolIndexEntry) []
 	}
 	out := make([]registry.SymbolIndexEntry, 0, len(group))
 	for _, c := range group {
-		if c.ParamCount.Known() && c.ParamCount.Count() != ref.ArgCount.Count() {
+		if !c.ParamCount.Allows(ref.ArgCount.Count()) {
 			continue
 		}
 		out = append(out, c)
@@ -77,6 +78,9 @@ type overloadChoice struct {
 	// declared is how many declarations the group holds, and allowed how many
 	// of them the call's argument count leaves possible.
 	declared, allowed int
+	// preferred is true when several declarations allow the count and first
+	// is the only one taking it with no default or variable tail.
+	preferred bool
 	// differ is true where the language's declarations of one name are
 	// different methods (CallTraits.Overloads). Where false, several of them
 	// are one function and the first is the definition.
@@ -108,6 +112,15 @@ func (o overloadChoice) notWithin(within int64, ref registry.Reference, group []
 	return o
 }
 
+// tier is the most a binding to an overload the call did not single out can
+// claim: medium for the one taking the arguments as written, low for a guess.
+func (o overloadChoice) tier() model.Confidence {
+	if o.preferred {
+		return model.ConfidenceMedium
+	}
+	return model.ConfidenceLow
+}
+
 // overloaded reports that the group holds several different methods and the
 // call does not pick one.
 func (o overloadChoice) overloaded() bool { return o.differ && !o.chosen && o.declared > 1 }
@@ -126,9 +139,50 @@ func chooseOverload(ref registry.Reference, group []registry.SymbolIndexEntry) o
 		// nothing is excluded on the strength of that.
 		o.first = earliest(group)
 	default:
+		// Several allow the count, the others only through a default value
+		// or a variable tail. Java, Kotlin and C# all pick the declaration
+		// that takes the arguments as written before one that needs them
+		// filled in or gathered, so a single exact match is the callee. A
+		// declaration whose parameters were not counted at all could be
+		// anything, and leaves the choice open.
+		//
+		// Still a choice, though: what the arguments' types and names would
+		// decide is not known here, and on okio `ByteString.of(a, b, c)` is
+		// the vararg `of`, not `of(array, offset, byteCount)`. So the binding
+		// is medium (tier), not the high of a count that leaves one.
+		if exact := exactArity(ref, remaining); len(exact) == 1 && allCounted(remaining) {
+			o.first, o.preferred = exact[0], true
+			return o
+		}
 		o.first = earliest(remaining)
 	}
 	return o
+}
+
+// allCounted reports that every declaration of group states a count or a
+// range of counts.
+func allCounted(group []registry.SymbolIndexEntry) bool {
+	for _, c := range group {
+		if _, _, ok := c.ParamCount.Range(); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// exactArity is the declarations of group whose parameter count is the call's
+// argument count exactly, needing no default or variable tail.
+func exactArity(ref registry.Reference, group []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	if !ref.ArgCount.Known() {
+		return nil
+	}
+	var out []registry.SymbolIndexEntry
+	for _, c := range group {
+		if c.ParamCount.Known() && c.ParamCount.Count() == ref.ArgCount.Count() {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // overloadedReason states what was taken and why it is a choice. The text up to
@@ -144,6 +198,9 @@ func overloadedReason(rule, owner string, o overloadChoice) string {
 	where := ""
 	if owner != "" {
 		where = " on " + owner
+	}
+	if o.preferred {
+		return fmt.Sprintf("%s%s%s%s; the one taking them with no default or variable tail (%s) was taken", rule, overloadedMarker, why, where, o.first.FQN)
 	}
 	return fmt.Sprintf("%s%s%s%s; the first (%s) was taken", rule, overloadedMarker, why, where, o.first.FQN)
 }

@@ -1,11 +1,11 @@
-19c7ed08fdf01641e39f07c291190c3e6f8aa08e62147c6a6ebbab7e45b3c477
+bf21491f943477205d020ddef58b708e5ab76c10adc5a146a8435da6f6f429ae
 shared 14
 apex 2
 bash 1
 c 5
-c_sharp 6
+c_sharp 7
 caddy 1
-cpp 6
+cpp 7
 crystal 1
 cuda 1
 d 1
@@ -16,10 +16,10 @@ go 6
 gomod 1
 haskell 3
 hlsl 1
-java 3
+java 4
 javascript 5
 jq 1
-kotlin 4
+kotlin 5
 lua 2
 nim 1
 objc 5
@@ -27,6 +27,6 @@ php 3
 python 4
 ruby 3
 rust 3
-scala 3
+scala 4
 tsx 6
 typescript 7

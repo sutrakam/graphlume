@@ -134,7 +134,7 @@ func (r *Resolver) bindObjectOrFunction(c call, defs []registry.SymbolIndexEntry
 				return unresolvedCall
 			}
 			if o.overloaded() {
-				return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(rule, "", o)})
+				return bound(candidate{o.first, o.tier(), overloadedReason(rule, "", o)})
 			}
 			return bound(candidate{o.first, model.ConfidenceHigh, rule})
 		}
@@ -164,7 +164,7 @@ func (r *Resolver) applyOf(c call, obj registry.SymbolIndexEntry, rule string) d
 	}
 	if o, ok := oneDeclaration(c.spec, c.ref, applies); ok {
 		if o.overloaded() {
-			return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(rule+", called through apply", qual, o)})
+			return bound(candidate{o.first, o.tier(), overloadedReason(rule+", called through apply", qual, o)})
 		}
 		return bound(candidate{o.first, model.ConfidenceHigh, rule + ", called through apply"})
 	}

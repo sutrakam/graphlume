@@ -32,6 +32,13 @@ func argsByName(res *Result, name string) string {
 }
 
 func arityText(a model.Arity) string {
+	if a.IsRange() {
+		min, max, _ := a.Range()
+		if max == model.ArityUnbounded {
+			return fmt.Sprintf("%d+", min)
+		}
+		return fmt.Sprintf("%d-%d", min, max)
+	}
 	if !a.Known() {
 		return "?"
 	}
@@ -98,8 +105,8 @@ fun main() {
 		"fromJson":     "1,1,1",
 		"toJson":       "2,2,1",
 		"none":         "0",
-		"withDefault":  "?",
-		"withVararg":   "?",
+		"withDefault":  "1-2",
+		"withVararg":   "0+",
 		"withModifier": "2",
 		"adapter":      "1,2,3",
 		"ext":          "1",
@@ -152,8 +159,8 @@ object M {
 		"one":      "1",
 		"two":      "2",
 		"curried":  "1",
-		"dflt":     "?",
-		"vara":     "?",
+		"dflt":     "1-2",
+		"vara":     "0+",
 		"gen":      "2",
 		"noparens": "?",
 	}, map[string]string{
@@ -202,11 +209,11 @@ func TestCSharpArity(t *testing.T) {
 `)
 	checkArity(t, res, map[string]string{
 		"Logger": "?,0,1",
-		"Write":  "2,3,?,3",
-		"Dflt":   "?",
-		"Dflt2":  "?",
+		"Write":  "2,3,2+,3",
+		"Dflt":   "1-2",
+		"Dflt2":  "1-2",
 		"Ref":    "3",
-		"Ext":    "?",
+		"Ext":    "1-2",
 		"Expr":   "1",
 		"None":   "0",
 	}, map[string]string{
@@ -262,9 +269,9 @@ int main() {
 		"voidp":    "0",
 		"none":     "0",
 		"unnamed":  "2",
-		"dflt":     "?",
-		"va":       "?",
-		"pack":     "?",
+		"dflt":     "1-2",
+		"va":       "1+",
+		"pack":     "0+",
 		"Out":      "2",
 		"C":        "?,0,1",
 		"M":        "2",

@@ -674,10 +674,13 @@ func (r *Resolver) importedBare(c call, reach []registry.SymbolIndexEntry) (deci
 		// nearer than the import: `private fun AsyncTimeout(value: Long)`
 		// in a test that imports the class AsyncTimeout. A call with no
 		// arguments, where the member declares parameters, is left to the
-		// import: `AsyncTimeout()` inside that member constructs.
+		// import: `AsyncTimeout()` inside that member constructs. So is any
+		// call whose count the member's parameters cannot take, defaults
+		// included: `fun AsyncTimeout(value: Long, setTimeoutAt: Boolean =
+		// true)` takes one or two.
 		for _, s := range c.cands {
 			if s.FileID == c.fr.FileID && isCallableKind(s.Kind) && ownerQual(s) == qual &&
-				(!c.ref.ArgCount.Known() || c.ref.ArgCount.Count() != 0 || !s.ParamCount.Known() || s.ParamCount.Count() <= 0) {
+				(!c.ref.ArgCount.Known() || s.ParamCount.Allows(c.ref.ArgCount.Count())) {
 				return decision{}, false
 			}
 		}
@@ -980,7 +983,7 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 		// argument count did not make, and the first declaration is the one
 		// called less than half the time: 49 right of 92 across Java, C# and
 		// C++. How sure the type is stays with the decision (typeConf).
-		d := bound(candidate{first, model.ConfidenceLow, overloadedReason(rule, t.name, o)})
+		d := bound(candidate{first, o.tier(), overloadedReason(rule, t.name, o)})
 		d.typeConf = confidence
 		return d, true
 	}
@@ -1171,7 +1174,7 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 				if o.chosen {
 					return bound(candidate{o.first, model.ConfidenceHigh, rule})
 				}
-				return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(rule, "", o)})
+				return bound(candidate{o.first, o.tier(), overloadedReason(rule, "", o)})
 			case c.spec.Calls.DynamicSelf && c.within == first.ID:
 				// A helper that shares its name with the method it wraps:
 				// `def respond_to; app { respond_to(...) } end`. Inside the
@@ -1428,6 +1431,39 @@ func (c call) csharpCanReach(s registry.SymbolIndexEntry) bool {
 	return true
 }
 
+// onReceiver states what a call written on the receiver (`x.F(a)`) passes to
+// each C# extension method of group: everything but the `this` parameter. The
+// parser records `this` as a parameter a call may leave out, because the
+// static form `Ext.F(x, a)` passes it, so the range is one wider than either
+// form; written on the receiver, the top of it is out of reach. Copies, so
+// nothing the index holds is changed.
+func onReceiver(group []registry.SymbolIndexEntry) []registry.SymbolIndexEntry {
+	out := make([]registry.SymbolIndexEntry, len(group))
+	for i, s := range group {
+		out[i] = s
+		min, max, ok := s.ParamCount.Range()
+		if !s.Extension || !ok || !s.ParamCount.IsRange() {
+			continue
+		}
+		if max != model.ArityUnbounded {
+			max--
+		}
+		out[i].ParamCount = model.RangeArity(min, max)
+	}
+	return out
+}
+
+// original is the entry of group with the ID of s: the declaration as the
+// index holds it, after a choice made over copies.
+func original(s registry.SymbolIndexEntry, group []registry.SymbolIndexEntry) registry.SymbolIndexEntry {
+	for _, g := range group {
+		if g.ID == s.ID {
+			return g
+		}
+	}
+	return s
+}
+
 // csharpExtensionOn binds a call on a value of a type the repository does not
 // declare (`new Action(...).ShouldThrowException<E>(...)`, a value of a
 // library type) to the repository's extension method declared on that type by
@@ -1446,13 +1482,14 @@ func (c call) csharpExtensionOn(typeName string) (decision, bool) {
 			group = append(group, s)
 		}
 	}
-	o, ok := oneDeclaration(c.spec, c.ref, group)
+	o, ok := oneDeclaration(c.spec, c.ref, onReceiver(group))
 	if !ok {
 		return decision{}, false
 	}
+	o.first = original(o.first, group)
 	reason := ruleExtensionOnType + " (" + typeName + ")"
 	if o.overloaded() {
-		return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleExtensionOnType, typeName, o)}), true
+		return bound(candidate{o.first, o.tier(), overloadedReason(ruleExtensionOnType, typeName, o)}), true
 	}
 	if o.first.ThisClosed {
 		// `Add(this List<ValueTransformerConfiguration> v, ...)` extends one
@@ -1570,7 +1607,7 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 			}
 			if o, ok := oneDeclaration(c.spec, c.ref, imported); ok {
 				if o.overloaded() {
-					return bound(candidate{o.first, model.ConfidenceLow, overloadedReason(ruleStaticImport, owner, o)})
+					return bound(candidate{o.first, o.tier(), overloadedReason(ruleStaticImport, owner, o)})
 				}
 				return bound(candidate{o.first, model.ConfidenceHigh, ruleStaticImport + " (" + owner + ")"})
 			}
@@ -1905,7 +1942,7 @@ func callableFirst(c call, group []registry.SymbolIndexEntry, rule string) (cand
 		if c.spec.Calls.Overloads {
 			o := chooseOverload(c.ref, group)
 			if o.overloaded() {
-				return candidate{o.first, model.ConfidenceLow, overloadedReason(rule, "", o)}, true
+				return candidate{o.first, o.tier(), overloadedReason(rule, "", o)}, true
 			}
 			return candidate{o.first, model.ConfidenceHigh, rule}, true
 		}
@@ -2871,7 +2908,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			reason := ruleNamedAfterType
 			typeTier := tier
 			if o.overloaded() {
-				tier, reason = weaker(tier, model.ConfidenceLow), overloadedReason(ruleNamedAfterType, hint, o)
+				tier, reason = weaker(tier, o.tier()), overloadedReason(ruleNamedAfterType, hint, o)
 			}
 			best := candidate{o.first, tier, reason}
 			if r.deferOverride(c, best, members) {
@@ -2912,7 +2949,7 @@ func (r *Resolver) memberByName(c call, limit model.Confidence, stats *Stats) de
 			// The type is the only one to declare the name, and it declares it
 			// several times. "The only member" would be a false statement.
 			owner, _ := memberOwner(first)
-			return bound(candidate{first, weaker(weaker(c.spec.Calls.Measured.unknownReceiver(), limit), model.ConfidenceLow),
+			return bound(candidate{first, weaker(weaker(c.spec.Calls.Measured.unknownReceiver(), limit), o.tier()),
 				overloadedReason(ruleOnlyType, owner, o)})
 		}
 		reason := ruleOnlyMember

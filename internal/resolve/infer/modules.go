@@ -331,7 +331,7 @@ func pickModular(c call, among []registry.SymbolIndexEntry, reason string, confi
 		if c.spec.Name == "clojure" && !clojureLoads(c.fr.Path, s.FilePath) {
 			continue
 		}
-		if c.ref.ArgCount.Known() && s.ParamCount.Known() && c.ref.ArgCount.Count() != s.ParamCount.Count() {
+		if c.ref.ArgCount.Known() && !s.ParamCount.Allows(c.ref.ArgCount.Count()) {
 			continue
 		}
 		fits = append(fits, s)

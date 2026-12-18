@@ -2002,6 +2002,9 @@ func (p *genericParser) extractCounts(
 			line = int(list.StartPoint().Row) + 1
 		}
 		n := p.arity.count(list, p.lang, src)
+		if listCapture == "params" {
+			n = p.arity.countParams(list, p.lang, src)
+		}
 		k := callSite{line: line, name: name}
 		if prev, seen := out[k]; seen && prev != n {
 			conflict[k] = true
@@ -2048,12 +2051,47 @@ func (d arityDialect) count(list *ts.Node, lang *ts.Language, src []byte) model.
 // anything the dialect cannot count exactly: that makes the whole count
 // unknown, never a guess.
 func (d arityDialect) countItems(list *ts.Node, lang *ts.Language, src []byte, depth int) (total int, ok bool) {
-	if depth > 3 {
+	min, max, unbounded, ok := d.countRange(list, lang, src, depth, false)
+	if !ok || unbounded || min != max {
 		return 0, false
 	}
-	if d.voidList != nil && d.voidList(list, lang, src) {
-		return 0, true
+	return min, true
+}
+
+// countParams turns a parameter list into an arity: an exact count, or, where
+// the dialect knows its defaults and variable tails (the range fields of
+// arityDialect), the range of argument counts a call may pass.
+func (d arityDialect) countParams(list *ts.Node, lang *ts.Language, src []byte) model.Arity {
+	if list == nil {
+		return model.ArityUnknown
 	}
+	if d.custom != nil {
+		return d.count(list, lang, src)
+	}
+	min, max, unbounded, ok := d.countRange(list, lang, src, 0, true)
+	if !ok {
+		return model.ArityUnknown
+	}
+	if unbounded {
+		return model.RangeArity(min, model.ArityUnbounded)
+	}
+	return model.RangeArity(min, max)
+}
+
+// countRange counts a list as the fewest and most arguments it takes. Outside
+// a parameter list (params false), or for a dialect with no range fields,
+// anything optional or variable makes it unknown, as countItems always did.
+func (d arityDialect) countRange(list *ts.Node, lang *ts.Language, src []byte, depth int, params bool) (min, max int, unbounded, ok bool) {
+	if depth > 3 {
+		return 0, 0, false, false
+	}
+	if d.voidList != nil && d.voidList(list, lang, src) {
+		return 0, 0, false, true
+	}
+	// lastRequired is set while the item counted last is a required parameter
+	// a default-value sibling may still make optional.
+	lastRequired := false
+	skipName := false
 	for _, c := range list.Children() {
 		if c == nil || c.IsExtra() {
 			continue
@@ -2062,39 +2100,70 @@ func (d arityDialect) countItems(list *ts.Node, lang *ts.Language, src []byte, d
 		if !c.IsNamed() {
 			// An anonymous token can still make the list open-ended: C's `...`.
 			if d.variadic[typ] {
-				return 0, false
+				if !params || !d.paramsAsRange {
+					return 0, 0, false, false
+				}
+				unbounded = true
 			}
 			continue
 		}
+		if skipName {
+			// The parameter a tail marker stands before: counted by the
+			// marker, as "and any number more".
+			skipName = false
+			continue
+		}
 		closed := d.items != nil && (len(d.closedIn) == 0 || d.closedIn[list.Type(lang)])
+		wasRequired := lastRequired
+		lastRequired = false
 		switch {
+		case params && d.paramsAsRange && d.tail != nil && d.tail(c, lang, src):
+			unbounded, skipName = true, true
+		case params && d.optional != nil && d.optional(c, lang, src):
+			max++
+		case params && d.optionalTypes[typ]:
+			max++
 		case d.opaque != nil && d.opaque(c, lang, src):
-			return 0, false
+			return 0, 0, false, false
 		case d.skip[typ]:
+			lastRequired = wasRequired
 			continue
 		case d.flatten[typ]:
 			n, ok := d.countItems(c, lang, src, depth+1)
 			if !ok {
-				return 0, false
+				return 0, 0, false, false
 			}
-			total += n
+			min += n
+			max += n
 		case d.isVariadic(c, lang):
-			// Open-ended on one side means the two sides cannot be compared at
-			// all. Neither `func v(xs ...int)` nor `v(a, b, c)` is wrong about
-			// the other, so no count is published for either.
-			return 0, false
+			// Open-ended on one side: a call's spread cannot be counted, and a
+			// parameter list's variable tail is "this many or more" only where
+			// the dialect says so.
+			if !params || !d.paramsAsRange {
+				return 0, 0, false, false
+			}
+			unbounded = true
 		case d.group[typ]:
-			total += namedFieldCount(c, lang)
+			n := namedFieldCount(c, lang)
+			min += n
+			max += n
 		case closed && !d.items[typ]:
+			if params && d.defaultSibling && wasRequired {
+				// `b: Int = 1`: the value after a parameter is its default.
+				min--
+				continue
+			}
 			// A closed dialect: a node it never classified (a default value
 			// written beside its parameter, a `params` array the grammar
 			// leaves bare) makes the list unknown.
-			return 0, false
+			return 0, 0, false, false
 		default:
-			total++
+			min++
+			max++
+			lastRequired = true
 		}
 	}
-	return total, true
+	return min, max, unbounded, true
 }
 
 // isVariadic reports whether node or any of its immediate named children is a
