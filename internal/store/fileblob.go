@@ -25,10 +25,31 @@ const MaxFileBlobBytes int64 = 8 << 20
 // One encoder and one decoder serve every caller: EncodeAll and DecodeAll are
 // safe for concurrent use.
 var (
-	blobEncoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
+	blobEncoder    = newBlobEncoder()
 	blobDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderConcurrency(0),
 		zstd.WithDecoderMaxMemory(uint64(MaxFileBlobBytes)))
 )
+
+// newBlobEncoder builds the encoder EncodeFileBlob uses, with one inner
+// encoder rather than one per CPU.
+//
+// EncodeAll takes inner encoders from a queue in turn, and each keeps a
+// 16 MiB history buffer from the first text longer than one block (128 KiB)
+// it is given, for as long as the encoder lives. With the library's default
+// of one per CPU, a single goroutine writing files one after another walked
+// the whole queue: 160 MiB stayed resident for the rest of an index run on a
+// ten-core machine, and counted as live heap it raised what the collector let
+// the run grow to. Blobs are encoded by the goroutine that writes them to the
+// index, and the index has one writer, so one inner encoder serves it without
+// waiting; another caller at the same moment waits its turn. The frames are
+// byte for byte what they were.
+func newBlobEncoder() *zstd.Encoder {
+	enc, _ := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), blobEncoderConcurrency)
+	return enc
+}
+
+// blobEncoderConcurrency is the one inner encoder newBlobEncoder asks for.
+var blobEncoderConcurrency = zstd.WithEncoderConcurrency(1)
 
 // EncodeFileBlob is what file_blobs stores for text: its zstd frame, its
 // length in bytes (raw_len) and its SHA-256.
