@@ -27,7 +27,7 @@ var efMethods = ormMethods{
 
 func efCoreStatements(src string) []ORMStatement {
 	if !ormGated(src, "Microsoft.EntityFrameworkCore", "DbContext") {
-		return nil
+		return efCoreContextSites(src, nil)
 	}
 	lines := strings.Split(src, "\n")
 	named := map[string]string{} // entity -> stated table
@@ -58,5 +58,10 @@ func efCoreStatements(src string) []ORMStatement {
 		}
 		ents = append(ents, e)
 	}
-	return append(ormDeclarations("efcore", ents), ormSites("efcore", lines, ents, efMethods)...)
+	local := map[string]bool{}
+	for _, e := range ents {
+		local[e.receiver] = true
+	}
+	out := append(ormDeclarations("efcore", ents), ormSites("efcore", lines, ents, efMethods)...)
+	return append(out, efCoreContextSites(src, local)...)
 }
