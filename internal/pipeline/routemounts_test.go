@@ -367,8 +367,15 @@ urlpatterns = [
     path("api/", include("catalog.urls")),
 ]
 `,
+		"catalog/views.py": `from rest_framework import viewsets
+
+
+class BookViewSet(viewsets.ReadOnlyModelViewSet):
+    pass
+`,
 		"catalog/urls.py": `from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from catalog.views import BookViewSet
 
 router = DefaultRouter()
 router.register("books", BookViewSet)

@@ -72,7 +72,10 @@ func railsCamel(s string) string {
 		}
 		parts[i] = strings.Join(segs, "")
 	}
-	return strings.Join(parts, "::")
+	// The Ruby parser names a nested constant with dots (`Api.TagsController`),
+	// whether it is written `module Api; class TagsController` or
+	// `class Api::TagsController`, and a handler is bound by that name.
+	return strings.Join(parts, ".")
 }
 
 func railsSingular(s string) string {
@@ -110,7 +113,9 @@ func railsList(rest, key string) (set map[string]bool, ok bool) {
 	return nil, false
 }
 
-func extractRails(lines []string) []Route {
+// extractRailsLines is the line scan extractRails falls back to when the file
+// has no syntax tree.
+func extractRailsLines(lines []string) []Route {
 	var out []Route
 	var stack []railsFrame
 	top := func() railsFrame {

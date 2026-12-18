@@ -72,7 +72,7 @@ end
 		"GET /api/ping",
 	)
 	for _, rt := range r {
-		if rt.Signature() == "GET /admin/orders" && (rt.Handler != "index" || rt.HandlerRecv != "Admin::OrdersController") {
+		if rt.Signature() == "GET /admin/orders" && (rt.Handler != "index" || rt.HandlerRecv != "Admin.OrdersController") {
 			t.Errorf("admin index handler = %s#%s", rt.HandlerRecv, rt.Handler)
 		}
 		if rt.Signature() == "GET /health" && (rt.Handler != "show" || rt.HandlerRecv != "HealthController") {

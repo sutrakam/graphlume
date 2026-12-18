@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: b84c86169641e4ea
+# source-fingerprint: 01bde7727b84b794
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -864,6 +864,31 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.
   CORRELATED SCALAR SUBQUERY 8
   SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
+### graph.(*Graph).readFileEdges
+WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
+  COMPOUND QUERY
+  LEFT-MOST SUBQUERY
+  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 2
+  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
+  REUSE LIST SUBQUERY 2
+  SEARCH e USING INDEX idx_edges_src (src_id=?)
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 12
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  UNION ALL
+  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
+  LIST SUBQUERY 4
+  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
+  REUSE LIST SUBQUERY 4
+  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
+  LIST SUBQUERY 5
+  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
+  CREATE BLOOM FILTER
+  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 8
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+
 ### graph.loadNodeFiles
 SELECT id, file_id FROM symbols WHERE index_run_id = ?
   SEARCH symbols USING COVERING INDEX sqlite_autoindex_symbols_1 (index_run_id=?)
@@ -1113,7 +1138,7 @@ DELETE FROM edges WHERE index_run_id = ? AND source_id IN (SELECT id FROM edge_s
   CREATE BLOOM FILTER
 
 ### registry.(*Registry).BindEndpointHandlers
-SELECT e.id, e.name, e.signature, ef.path, e.start_line FROM symbols e JOIN files ef ON ef.id = e.file_id WHERE e.index_run_id = ? AND e.kind = ? AND COALESCE(e.signature, '') <> '' AND NOT EXISTS (SELECT 1 FROM edges_v x WHERE x.src_id = e.id AND x.kind = ?) ORDER BY ef.path, e.start_line, e.id
+SELECT e.id, e.name, e.signature, ef.path, e.start_line, COALESCE(e.confidence, '') FROM symbols e JOIN files ef ON ef.id = e.file_id WHERE e.index_run_id = ? AND e.kind = ? AND COALESCE(e.signature, '') <> '' AND NOT EXISTS (SELECT 1 FROM edges_v x WHERE x.src_id = e.id AND x.kind = ?) ORDER BY ef.path, e.start_line, e.id
   SEARCH e USING INDEX idx_symbols_fqn (index_run_id=?)
   CORRELATED SCALAR SUBQUERY 1
   SEARCH e USING COVERING INDEX idx_edges_src (src_id=?)
@@ -2675,6 +2700,12 @@ SELECT COUNT(*) FROM symbols s JOIN edges_v e ON e.dst_id = s.id AND e.index_run
 
 ### registry.(*Registry).OwnPackages
 SELECT s.name, f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = 'package' AND s.fqn = 'rpackage:' || s.name ORDER BY f.path, s.name
+  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).PHPEndpoints
+SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.confidence, '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.php' ORDER BY f.path, s.start_line, s.id
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY

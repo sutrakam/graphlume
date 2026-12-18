@@ -480,6 +480,14 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		mounts.Mounts += jsMounts.Mounts
 		mounts.Renamed += jsMounts.Renamed
 		mounts.Ambiguous += jsMounts.Ambiguous
+		// Laravel and Symfony routes loaded by another file under a prefix.
+		phpMounts, err := MountPHPRoutes(ctx, reg, runID)
+		if err != nil {
+			return fmt.Errorf("mount php routes: %w", err)
+		}
+		mounts.Mounts += phpMounts.Mounts
+		mounts.Renamed += phpMounts.Renamed
+		mounts.Ambiguous += phpMounts.Ambiguous
 	}
 	if !opts.SkipGoMounts {
 		goMounts, err := MountGoRouters(ctx, reg, runID)

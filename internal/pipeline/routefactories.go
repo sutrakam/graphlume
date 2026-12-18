@@ -35,12 +35,14 @@ type pySources struct {
 	runID   int64
 	text    map[string]string
 	parsed  map[string]api.PyRouters
+	classes map[string]map[string]api.PyClass
 	missing map[string]bool
 }
 
 func newPySources(ctx context.Context, reg *registry.Registry, runID int64) *pySources {
 	return &pySources{ctx: ctx, reg: reg, runID: runID,
-		text: map[string]string{}, parsed: map[string]api.PyRouters{}, missing: map[string]bool{}}
+		text: map[string]string{}, parsed: map[string]api.PyRouters{},
+		classes: map[string]map[string]api.PyClass{}, missing: map[string]bool{}}
 }
 
 func (s *pySources) put(file, content string) { s.text[file] = content }

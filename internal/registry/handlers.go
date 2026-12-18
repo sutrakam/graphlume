@@ -51,9 +51,10 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 		handler string
 		path    string
 		line    int
+		conf    model.Confidence
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT e.id, e.name, e.signature, ef.path, e.start_line
+		SELECT e.id, e.name, e.signature, ef.path, e.start_line, COALESCE(e.confidence, '')
 		  FROM symbols e
 		  JOIN files ef ON ef.id = e.file_id
 		 WHERE e.index_run_id = ?
@@ -68,7 +69,7 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 	var pending []unbound
 	for rows.Next() {
 		var u unbound
-		if err := rows.Scan(&u.id, &u.name, &u.handler, &u.path, &u.line); err != nil {
+		if err := rows.Scan(&u.id, &u.name, &u.handler, &u.path, &u.line, &u.conf); err != nil {
 			_ = rows.Close()
 			return st, err
 		}
@@ -126,6 +127,12 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 			conf, detail := model.ConfidenceMedium, "handler bound by name across files"
 			if recv != "" {
 				conf, detail = model.ConfidenceHigh, "handler bound by receiver type"
+			}
+			if u.conf.Valid() && u.conf.Rank() < conf.Rank() {
+				// A route whose controller a naming convention gives (a Rails
+				// singular resource, a Devise route) binds no more surely than
+				// the route itself was read.
+				conf = u.conf
 			}
 			edges = append(edges, model.Edge{
 				SrcID: u.id, DstID: matches[0].id, Kind: model.EdgeExposes,

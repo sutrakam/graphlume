@@ -29,6 +29,21 @@ type RouteMountStats struct {
 	// once: a router factory's routes at each call site past the first, a
 	// table loop's routes for each row of an imported table past the first.
 	Derived int
+	// ViewSets is how many DRF viewsets registered in one file and declared
+	// in another had their routes derived; UnresolvedViewSets how many were
+	// left without routes because their class, or a base of it, could not
+	// be read. ViewsBound is how many class-based views' routes were bound
+	// to the methods they run.
+	ViewSets, UnresolvedViewSets, ViewsBound int
+}
+
+func anyDjangoURLConf(paths map[int64]string) bool {
+	for _, p := range paths {
+		if api.IsDjangoURLConf(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // mountNode is a router variable in a file.
@@ -61,14 +76,17 @@ type mountEdge struct {
 func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64) (RouteMountStats, error) {
 	var st RouteMountStats
 	endpoints, err := reg.PythonEndpoints(ctx, runID)
-	if err != nil || len(endpoints) == 0 {
-		return st, err
-	}
-	mountFiles, err := reg.PythonMountFiles(ctx, runID)
 	if err != nil {
 		return st, err
 	}
 	paths, err := reg.FilePaths(ctx, runID)
+	if err != nil {
+		return st, err
+	}
+	if len(endpoints) == 0 && !anyDjangoURLConf(paths) {
+		return st, nil
+	}
+	mountFiles, err := reg.PythonMountFiles(ctx, runID)
 	if err != nil {
 		return st, err
 	}
@@ -170,6 +188,14 @@ func MountPythonRouters(ctx context.Context, reg *registry.Registry, runID int64
 	if err := reg.RenameEndpoints(ctx, renames); err != nil {
 		return st, err
 	}
+	// DRF viewsets and Django view classes declared in another file than
+	// their urlconf.
+	var vst pyViewStats
+	derived = append(derived, pythonViewSetEndpoints(pyFiles, src, mounted, bad, &vst)...)
+	if err := bindPythonViewClasses(ctx, reg, runID, endpoints, pyFiles, src, &vst); err != nil {
+		return st, err
+	}
+	st.ViewSets, st.UnresolvedViewSets, st.ViewsBound = vst.ViewSets, vst.Unresolved, vst.ViewsBound
 	if err := reg.SetEndpointDocs(ctx, docs); err != nil {
 		return st, err
 	}

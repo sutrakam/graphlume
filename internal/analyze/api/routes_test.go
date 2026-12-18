@@ -550,7 +550,8 @@ urlpatterns = [
 	assertRoute(t, routes, "ANY /", "index")
 	assertRoute(t, routes, "ANY /users/<int:id>/", "user_detail")
 	assertRoute(t, routes, "ANY /orders/", "OrderListView")
-	assertRoute(t, routes, "ANY /legacy/(?P<slug>[\\w-]+)/", "legacy")
+	// A regex route's named group is the URL parameter {slug}.
+	assertRoute(t, routes, "ANY /legacy/{slug}/", "legacy")
 	// Decorators wrap the view in the urlconf itself. Naming the wrapper
 	// (csrf_exempt, cache_page(60), login_required) as the handler would be
 	// an invented handler; the innermost dotted name is the real view.
