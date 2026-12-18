@@ -854,7 +854,8 @@ var (
 	pyBlueprintDecl   = relazy.New(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
 	pyRouterCallStart = relazy.New(`\b(?:APIRouter|Blueprint|include_router|register_blueprint)\s*\(`)
 	pyIncludeRouter   = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyMethodsArg      = relazy.New(`methods\s*=\s*\[([^\]]*)\]`)
+	// methods= takes any iterable: a list, a tuple (`('POST',)`) or a set.
+	pyMethodsArg = relazy.New(`methods\s*=\s*(?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})`)
 	pyFuncDecl        = relazy.New(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
 	pyDepends         = relazy.New(`Depends\(\s*([\w.]+)\s*\)`)
 	// Python spells a string with either quote, and Flask code commonly uses
@@ -900,6 +901,16 @@ func pyRouterPrefixes(lines []string) map[string]string {
 		}
 	}
 	return routerPrefixes
+}
+
+// pyMethodsList returns the items of a methods= argument, whichever kind of
+// iterable spells it.
+func pyMethodsList(s string) (string, bool) {
+	mm := pyMethodsArg.FindStringSubmatch(s)
+	if mm == nil {
+		return "", false
+	}
+	return mm[1] + mm[2] + mm[3], true
 }
 
 func extractPython(lines []string) []Route {
@@ -1059,8 +1070,8 @@ func pyScanRoutes(code []string, from, to int, names, routerPrefixes map[string]
 				framework = FrameworkFlask
 			}
 			verb = "GET"
-			if mm := pyMethodsArg.FindStringSubmatch(fullDec); mm != nil {
-				for _, v := range strings.Split(mm[1], ",") {
+			if list, ok := pyMethodsList(fullDec); ok {
+				for _, v := range strings.Split(list, ",") {
 					v = strings.ToUpper(strings.Trim(strings.TrimSpace(v), `"'`))
 					if httpMethods[v] {
 						out = append(out, Route{
@@ -1128,9 +1139,9 @@ func pyAddAPIRouteAt(code []string, i int, receiver string, names, routerPrefixe
 		confidence = model.ConfidenceMedium
 	}
 	methods := []string{"GET"}
-	if mm := pyMethodsArg.FindStringSubmatch(call); mm != nil {
+	if list, ok := pyMethodsList(call); ok {
 		methods = nil
-		for _, v := range splitTopLevelArgs(mm[1] + ")") {
+		for _, v := range splitTopLevelArgs(list + ")") {
 			// methods=[method] in a loop over (method, path, handler) rows.
 			if s, dyn, ok := pyStringExpr(v, names); ok && !dyn {
 				v = s

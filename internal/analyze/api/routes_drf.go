@@ -83,9 +83,9 @@ func drfViewSets(lines []string) map[string]drfViewSet {
 				if d := drfDetailArg.FindStringSubmatch(a[1]); d != nil {
 					act.detail = d[1] == "True"
 				}
-				if mm := pyMethodsArg.FindStringSubmatch(a[1]); mm != nil {
+				if list, ok := pyMethodsList(a[1]); ok {
 					act.verbs = nil
-					for _, q := range pyQuoted.FindAllStringSubmatch(mm[1], -1) {
+					for _, q := range pyQuoted.FindAllStringSubmatch(list, -1) {
 						act.verbs = append(act.verbs, strings.ToUpper(q[1]+q[2]))
 					}
 				}
