@@ -53,20 +53,31 @@ func (d *DB) Snapshot(ctx context.Context) (*sql.Tx, func(), error) {
 	}, nil
 }
 
-// WithSnapshot returns a context whose reads through this store's QueryContext
-// and QueryRowContext run inside tx, so every read a call makes sees one state.
-func WithSnapshot(ctx context.Context, tx *sql.Tx) context.Context {
-	return context.WithValue(ctx, snapshotKey{}, tx)
+// heldSnapshot is a call's snapshot and the store it was taken on.
+type heldSnapshot struct {
+	db *DB
+	tx *sql.Tx
 }
 
-func snapshotFrom(ctx context.Context) *sql.Tx {
-	tx, _ := ctx.Value(snapshotKey{}).(*sql.Tx)
-	return tx
+// WithSnapshot returns a context whose reads through this store's QueryContext
+// and QueryRowContext run inside tx, so every read a call makes sees one state.
+// It binds this store alone: a read of another store under the same context
+// (an estate member's index, a dependency index) goes to that store, never
+// into this one's transaction.
+func (d *DB) WithSnapshot(ctx context.Context, tx *sql.Tx) context.Context {
+	return context.WithValue(ctx, snapshotKey{}, heldSnapshot{db: d, tx: tx})
+}
+
+func (d *DB) snapshotFrom(ctx context.Context) *sql.Tx {
+	if h, _ := ctx.Value(snapshotKey{}).(heldSnapshot); h.db == d {
+		return h.tx
+	}
+	return nil
 }
 
 // QueryContext reads inside the context's snapshot when it carries one.
 func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if tx := snapshotFrom(ctx); tx != nil {
+	if tx := d.snapshotFrom(ctx); tx != nil {
 		return tx.QueryContext(ctx, query, args...)
 	}
 	return d.DB.QueryContext(ctx, query, args...)
@@ -74,14 +85,17 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 
 // QueryRowContext reads inside the context's snapshot when it carries one.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	if tx := snapshotFrom(ctx); tx != nil {
+	if tx := d.snapshotFrom(ctx); tx != nil {
 		return tx.QueryRowContext(ctx, query, args...)
 	}
 	return d.DB.QueryRowContext(ctx, query, args...)
 }
 
-// InSnapshot reports whether ctx carries a call's snapshot.
-func InSnapshot(ctx context.Context) bool { return snapshotFrom(ctx) != nil }
+// InSnapshot reports whether ctx carries a call's snapshot, of any store.
+func InSnapshot(ctx context.Context) bool {
+	h, _ := ctx.Value(snapshotKey{}).(heldSnapshot)
+	return h.tx != nil
+}
 
 // Reader is the read surface of a read transaction.
 type Reader interface {
@@ -95,7 +109,7 @@ type Reader interface {
 // own, which a pool the snapshot holds may not have free. End it with the
 // returned function, which leaves a snapshot to its owner.
 func (d *DB) ReadTx(ctx context.Context) (Reader, func(), error) {
-	if tx := snapshotFrom(ctx); tx != nil {
+	if tx := d.snapshotFrom(ctx); tx != nil {
 		return tx, func() {}, nil
 	}
 	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -107,6 +121,7 @@ func (d *DB) ReadTx(ctx context.Context) (Reader, func(), error) {
 }
 
 // CanSnapshot reports whether a call can hold a snapshot without starving the
-// store of connections: a store with a separate writer whose reader pool has
-// a connection to spare beside the snapshots (see Snapshot).
+// store of connections: a store with a separate writer, or a read-only store
+// of a file, whose reader pool has a connection to spare beside the snapshots
+// (see Snapshot).
 func (d *DB) CanSnapshot() bool { return d.snapSlots != nil }

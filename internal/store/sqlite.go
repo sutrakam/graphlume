@@ -68,7 +68,7 @@ type DB struct {
 	obs *observer
 	// snapSlots bounds the snapshots held at once to one fewer than the
 	// reader pool's connections; nil when the pool has no connection to
-	// spare or the store has no separate writer (snapshot.go).
+	// spare, or for a writable store with no separate writer (snapshot.go).
 	snapSlots chan struct{}
 	// guard is the WAL guard (walguard.go); nil without a separate writer.
 	guard *walGuard
@@ -333,7 +333,16 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 	if path != "" && !opts.ReadOnly {
 		makePrivate(path)
 	}
-	return &DB{DB: db, path: path, maxIdle: maxConns, busyMillis: busyMillis(opts), obs: obs}, nil
+	d := &DB{DB: db, path: path, maxIdle: maxConns, busyMillis: busyMillis(opts), obs: obs}
+	// A read-only store of a file is how `graphlume serve` reads the index,
+	// with the writer in another handle or another process. Its calls hold a
+	// snapshot as a store with its own writer does: one state per answer,
+	// and one read transaction per call instead of one per statement (the
+	// WAL lock calls of those were 11% of the server's CPU in a query loop).
+	if path != "" && opts.ReadOnly && maxConns > 1 {
+		d.snapSlots = make(chan struct{}, maxConns-1)
+	}
+	return d, nil
 }
 
 func maxOpenConns(opts Options) int {

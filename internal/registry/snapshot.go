@@ -1,10 +1,6 @@
 package registry
 
-import (
-	"context"
-
-	"github.com/sutrakam/graphlume/internal/store"
-)
+import "context"
 
 // WithSnapshot returns a context under which this registry's reads all see the
 // index as it was when the call began, and a function that ends the snapshot.
@@ -18,5 +14,5 @@ func (r *Registry) WithSnapshot(ctx context.Context) (context.Context, func(), e
 	if err != nil {
 		return ctx, func() {}, err
 	}
-	return store.WithSnapshot(ctx, tx), release, nil
+	return r.db.WithSnapshot(ctx, tx), release, nil
 }
