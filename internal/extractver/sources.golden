@@ -1,7 +1,8 @@
-19ff8600c580f1b23d59e53dad68e381b09935cb1c019e1d22a8d829256e588c
+567fcf32be567244508ec08802d3e423fd06ad8275a6f5b780fc23277a05f7da
 shared 15
 apex 2
 astro 1
+bash 1
 c 6
 c_sharp 7
 caddy 1
@@ -9,7 +10,7 @@ cpp 7
 crystal 2
 cuda 2
 d 2
-dart 2
+dart 3
 disassembly 1
 elixir 2
 fortran 1

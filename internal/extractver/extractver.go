@@ -263,12 +263,14 @@ const Shared = "15"
 // and constants, C++ function-like macros and namespace-level constants are
 // definitions; a Swift name in backticks is stored without them
 // (parse/symbol_kinds.go, parse/lang_swift.go).
+// dart 3: a member of an extension type is qualified by it (parse/shape.go).
+// bash 1: `\. file` is an import, as `. file` is (parse/queries.go).
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 4, "python": 4, "typescript": 8, "c_sharp": 7, "tsx": 7,
 	"javascript": 5, "rust": 4, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 3,
-	"kotlin": 5, "c": 6, "lua": 1, "dart": 2, "swift": 2, "vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "julia": 1, "matlab": 1, "ocaml": 1, "powershell": 1, "elixir": 2, "haskell": 4, "objc": 6,
+	"kotlin": 5, "c": 6, "lua": 1, "dart": 3, "swift": 2, "bash": 1, "vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "julia": 1, "matlab": 1, "ocaml": 1, "powershell": 1, "elixir": 2, "haskell": 4, "objc": 6,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

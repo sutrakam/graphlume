@@ -1012,9 +1012,12 @@ var importQueries = map[string]string{
 	// captured as the alias so that bashImport can tell the two apart (and keeps
 	// `load` only in a .bats file, where it is not some script's own function);
 	// it is cleared there, because an alias would read as a module qualifier.
+	//
+	// `\. file` is the dot command written past an alias named `.`, the way
+	// a script that may be sourced into any shell spells it (nvm).
 	"bash": `
 (command (command_name (word) @alias) . [(word) (string) (raw_string) (concatenation)] @path
-  (#any-of? @alias "source" "." "load"))
+  (#any-of? @alias "source" "." "\\." "load"))
 `,
 
 	// R: `source("x.R")` and `sys.source("x.R", env)` name a file; `library(pkg)`,

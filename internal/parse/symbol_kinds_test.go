@@ -171,3 +171,37 @@ enum Level: string {
 		})
 	}
 }
+
+// A member of a Dart extension type is qualified by it, as a member of a class
+// is: without the container, the same member name in two extension types of
+// one file was one name.
+func TestDartExtensionTypeMembersAreQualified(t *testing.T) {
+	res := parse(t, "a.dart", `extension type Meters(int v) {
+  int get twice => v * 2;
+  void show() {}
+}
+extension type Feet(int v) {
+  void show() {}
+}
+`)
+	var got []string
+	for _, s := range res.Symbols {
+		got = append(got, s.Name+"="+s.FQN)
+	}
+	wantList(t, "qualified names", got, []string{
+		"Meters=", "twice=a.dart:Meters.twice", "show=a.dart:Meters.show",
+		"Feet=", "show=a.dart:Feet.show",
+	})
+}
+
+// `\. file` sources a file exactly as `. file` and `source file` do. Each
+// path is recorded against the script's directory and against the root.
+func TestBashBackslashDotIsAnImport(t *testing.T) {
+	res := parse(t, "test/run.sh", "\\. ../nvm.sh\nsource ./lib.sh\n. ./util.sh\nf() { :; }\n")
+	var got []string
+	for _, imp := range res.Imports {
+		got = append(got, imp.Path)
+	}
+	sort.Strings(got)
+	wantList(t, "imports", got, []string{"lib", "nvm", "test/lib", "test/util", "util"})
+}

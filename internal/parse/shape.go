@@ -1073,6 +1073,10 @@ func classifyNodeType(language, typ string) shFlags {
 	case typ == "type_spec", typ == "impl_item", typ == "object_declaration",
 		typ == "object_definition" && language == "scala",
 		typ == "module" && language == "ruby",
+		// Dart's extension type: "_type" is what rules out a type annotation
+		// below. Its members had no container, so two extension types'
+		// `show` shared a name.
+		typ == "extension_type_declaration" && language == "dart",
 		has("class", "struct", "interface", "trait_", "enum", "record", "protocol", "extension") &&
 			!has("_type", "constant", "member", "pattern", "_list", "parameter", "field"):
 		f |= shMaybeClass
