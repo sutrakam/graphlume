@@ -106,3 +106,73 @@ func TestTraceAvoidsStubHubs(t *testing.T) {
 		t.Errorf("stub hop is not labelled:\n%s", resultText(res))
 	}
 }
+
+// seedShortcut builds a one-hop low-confidence a -> d beside a compiler-proven
+// a -> b -> c -> d.
+func seedShortcut(ctx context.Context, reg *registry.Registry, runID int64) {
+	w, err := reg.NewWriter(ctx, runID)
+	if err != nil {
+		panic(err)
+	}
+	fid, _ := w.AddFile(ctx, &model.File{Path: "svc/s.go", Language: "go", ContentHash: "c1", ParseStatus: "ok", SizeBytes: 100})
+	sym := func(name string, line int) int64 {
+		id, _ := w.AddSymbol(ctx, &model.Symbol{
+			FileID: fid, Kind: model.KindFunction, Name: name, FQN: "svc." + name, Exported: true,
+			Range:      model.Range{Start: model.Position{Line: line}, End: model.Position{Line: line + 3}},
+			Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode,
+		})
+		return id
+	}
+	a, b, c, d := sym("start", 1), sym("mid1", 10), sym("mid2", 20), sym("finish", 30)
+	_ = w.Flush(ctx)
+	_ = w.Close()
+	edge := func(src, dst int64, line int, conf model.Confidence, source model.SourceType) model.Edge {
+		return model.Edge{SrcID: src, DstID: dst, Kind: model.EdgeCalls, Confidence: conf,
+			Evidence: model.Evidence{FilePath: "svc/s.go", Range: model.Range{Start: model.Position{Line: line}},
+				Source: source, Detail: "seeded"}}
+	}
+	if _, err := reg.AddResolvedEdges(ctx, runID, []model.Edge{
+		edge(a, d, 2, model.ConfidenceLow, model.SourceSourceCode),
+		edge(a, b, 3, model.ConfidenceExact, model.SourceCompiler),
+		edge(b, c, 11, model.ConfidenceExact, model.SourceCompiler),
+		edge(c, d, 21, model.ConfidenceExact, model.SourceCompiler),
+	}); err != nil {
+		panic(err)
+	}
+}
+
+// A shallow guess must not hide a deeper proof: trace lists the
+// compiler-proven route, reports its confidence, and says the shorter weak
+// route exists. Asked for the short one by hop bound, it lists that instead.
+func TestTracePrefersProvenRouteOverShorterGuess(t *testing.T) {
+	parallelTest(t)
+	fs := newFullServer(t, seedShortcut)
+	res := callTool(t, fs.sess, "trace", map[string]any{"from": "start", "to": "finish"})
+	resp := structured(t, res.StructuredContent)
+	if resp.Route == nil || resp.Route.Confidence != "exact" {
+		t.Fatalf("route confidence = %+v, want exact: a proven route exists", resp.Route)
+	}
+	if len(resp.Items) != 3 {
+		t.Fatalf("want the three proven hops, got %d: %+v", len(resp.Items), resp.Items)
+	}
+	for _, it := range resp.Items {
+		if it.Confidence != "exact" {
+			t.Errorf("hop %s is %s, want exact", it.Name, it.Confidence)
+		}
+	}
+	sh := resp.Route.Shorter
+	if sh == nil || sh.Hops != 1 || sh.Routes != 1 || sh.Confidence != "low" {
+		t.Fatalf("the shorter weak route must be reported, got %+v", sh)
+	}
+	text := resultText(res)
+	for _, want := range []string{"strongest route(s)", "A shorter route of 1 hop(s) also exists at low confidence"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the rendered answer omits %q:\n%s", want, text)
+		}
+	}
+
+	short := structured(t, callTool(t, fs.sess, "trace", map[string]any{"from": "start", "to": "finish", "max_depth": 1}).StructuredContent)
+	if short.Route == nil || short.Route.Confidence != "low" || short.Route.Shorter != nil || len(short.Items) != 1 {
+		t.Fatalf("with one hop allowed the weak route is the answer: %+v, %d item(s)", short.Route, len(short.Items))
+	}
+}

@@ -4905,7 +4905,11 @@ links is not partitioned; narrow it with `--path`. Agent tool:
 ### `path <from> <to>`
 
 Shows the shortest routes from one symbol to another, each hop with its file,
-line and confidence.
+line and confidence. When a longer route is stronger on every hop than any
+shortest one (a chain the compiler proved behind a one-hop name match), the
+shortest of those stronger routes are shown instead, and the answer says how
+many shorter, weaker routes exist, how long they are and at what confidence
+(`shorter_weaker` in `--json`); `--max-depth` set to that length lists them.
 
 ```bash
 graphlume path handleCallback saveTransaction --max-depth 8
