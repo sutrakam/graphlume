@@ -151,3 +151,14 @@ func TestDispatchEdgesAreTakenBack(t *testing.T) {
 		t.Fatalf("single handler: %+v, %v; want the 4 edges removed and 2 ambiguous sites", st, err)
 	}
 }
+
+// TestDispatchNestCQRS: commandBus.execute(new CreateUserCommand(..)) reaches
+// the execute of the @CommandHandler(CreateUserCommand) class, and
+// eventBus.publish(new UserCreatedEvent(..)) the handle of its
+// @EventsHandler. execute on something that is not a bus reaches nothing.
+func TestDispatchNestCQRS(t *testing.T) {
+	checkDispatch(t, "nest", []string{
+		"create -> src/users/create-user.handler.ts:CreateUserHandler.execute",
+		"execute -> src/users/user-created.handler.ts:UserCreatedHandler.handle",
+	})
+}
