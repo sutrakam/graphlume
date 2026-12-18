@@ -1041,6 +1041,16 @@ func (s *Server) findTests(ctx stdctx.Context, req *sdk.CallToolRequest, args te
 	default:
 		resp.Summary = fmt.Sprintf("%s: %d test(s), %d proven by a call edge%s.",
 			where, len(runnable), proven, depthBreakdown(runnable))
+		if weak := weakOnly(runnable); weak > 0 {
+			// A test no signal supports above low is a candidate, not
+			// coverage, and the first line must not let it read as either.
+			resp.Summary += fmt.Sprintf(" %d of them rest only on low-confidence evidence (a call bound by name alone, a loose name match or the sibling file).", weak)
+			if weak == len(runnable) {
+				resp.Notes = append(resp.Notes, fmt.Sprintf(
+					"Every test listed is a guess: none is linked to %s above low confidence. Treat %s as not known to be tested, "+
+						"and read a listed test before relying on it.", rep.Target.Name, rep.Target.Name))
+			}
+		}
 	}
 	if helpers > 0 {
 		// A helper is not run by itself; the tests that reach the target
@@ -1392,11 +1402,22 @@ func splitRunnable(all []tests.TestHit) (runnable []tests.TestHit, helpers, prov
 			continue
 		}
 		runnable = append(runnable, t)
-		if t.Strongest == tests.SignalGraph {
+		if t.Proven() {
 			proven++
 		}
 	}
 	return runnable, helpers, proven
+}
+
+// weakOnly counts the tests no signal supports above low confidence.
+func weakOnly(ts []tests.TestHit) int {
+	n := 0
+	for _, t := range ts {
+		if t.WeakOnly() {
+			n++
+		}
+	}
+	return n
 }
 
 // depthBreakdown says how near the tests are: ": 6 call it directly, 24

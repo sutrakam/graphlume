@@ -166,6 +166,32 @@ type TestHit struct {
 	Runnable bool `json:"runnable"`
 }
 
+// ProvenFloor is the weakest call path a test may reach its subject through
+// and still count as proven to run it. A path with a `low` hop is a name
+// match the resolver could not confirm: the test is listed, with that
+// confidence, but it is evidence of a name, not of execution. The floor holds
+// whatever engine.edge_correctness says and whatever floor the caller asked
+// the search to apply.
+const ProvenFloor = model.ConfidenceMedium
+
+// Proven reports whether a recorded call path of at least ProvenFloor leads
+// from this test to the target.
+func (h TestHit) Proven() bool {
+	return h.Strongest == SignalGraph && h.Confidence.AtLeast(ProvenFloor)
+}
+
+// WeakOnly reports whether nothing better than a low-confidence signal found
+// this test: a call path through a guess, a loose name match or the sibling
+// file. Such a test is a candidate to look at, not coverage.
+func (h TestHit) WeakOnly() bool {
+	for _, s := range h.Signals {
+		if s.Confidence.AtLeast(ProvenFloor) {
+			return false
+		}
+	}
+	return true
+}
+
 // ErrorPath is a proven outgoing call from the target to a symbol that
 // constructs or raises an error.
 //
@@ -196,9 +222,15 @@ type TestReport struct {
 	// filenames.
 	SignalCounts map[Signal]int `json:"signal_counts"`
 
-	// ProvenByGraph is the count of tests reached through recorded edges — the
-	// only number here that is evidence of execution.
+	// ProvenByGraph is the count of tests reached through recorded edges of at
+	// least ProvenFloor — the only number here that is evidence of execution.
+	// A test whose only call path crosses a `low` edge is not in it.
 	ProvenByGraph int `json:"proven_by_graph"`
+
+	// WeakOnly is the count of tests no signal supports above `low`
+	// (TestHit.WeakOnly). When it equals len(Tests) the report has candidates
+	// and no evidence of coverage.
+	WeakOnly int `json:"weak_only"`
 
 	// ErrorPaths are the target's proven calls into error construction. Input
 	// to SuggestMissingScenarios.
@@ -448,8 +480,11 @@ func findTestsFor(ctx context.Context, deps capability.Deps, runID int64, tgt ca
 		for _, s := range t.Signals {
 			rep.SignalCounts[s.Signal]++
 		}
-		if t.Strongest == SignalGraph {
+		if t.Proven() {
 			rep.ProvenByGraph++
+		}
+		if t.WeakOnly() {
+			rep.WeakOnly++
 		}
 	}
 	if opts.CoverageOnly {

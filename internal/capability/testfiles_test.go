@@ -271,3 +271,27 @@ func TestIsTestSymbolLooseWithTheSwitchOff(t *testing.T) {
 		t.Fatal("a test-shaped name in a production file counted as a test with the switch off")
 	}
 }
+
+// go test runs functions: a type declared in a _test.go file is a fixture
+// whatever its name, and was listed as a test to run.
+func TestGoTypeInATestFileIsNotRunnable(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		kind, name string
+		want       bool
+	}{
+		{"class", "TestServer", false},
+		{"interface", "TestBackend", false},
+		{"type_alias", "TestID", false},
+		{"class", "ExampleConfig", false},
+		{"function", "TestServer", true},
+		{"function", "BenchmarkServer", true},
+		{"method", "TestLogin", true}, // a suite's test method
+		{"method", "login", false},
+	}
+	for _, c := range cases {
+		if got := IsRunnableTest(c.kind, c.name, "pkg/server_test.go"); got != c.want {
+			t.Errorf("IsRunnableTest(%q, %q) = %v, want %v", c.kind, c.name, got, c.want)
+		}
+	}
+}

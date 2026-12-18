@@ -845,11 +845,14 @@ To find the tests for everything a change touches, use 'graphlume impact'.`,
 				}
 			}
 			if dispatched > 0 {
-				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge, %d through a method %s implements, the rest by convention.\n",
+				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge of medium confidence or better, %d through a method %s implements, the rest by a weaker link or by convention.\n",
 					len(runnable), countProven(runnable), dispatched, rep.Target.Name)
 			} else {
-				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge, the rest by convention.\n",
+				fmt.Fprintf(out, "\n%d test(s) to run; %d reached through a recorded call edge of medium confidence or better, the rest by a weaker link or by convention.\n",
 					len(runnable), countProven(runnable))
+			}
+			if weak := countWeakOnly(runnable); weak > 0 {
+				fmt.Fprintf(out, "%d of them rest only on low-confidence evidence (a call bound by name alone, a loose name match or the sibling file): candidates, not coverage.\n", weak)
 			}
 			if len(helpers) > 0 {
 				names := make([]string, 0, len(helpers))
@@ -999,7 +1002,18 @@ func splitRunnableCLI(all []tests.TestHit) (runnable, helpers []tests.TestHit) {
 func countProven(hits []tests.TestHit) int {
 	n := 0
 	for _, t := range hits {
-		if t.Strongest == tests.SignalGraph {
+		if t.Proven() {
+			n++
+		}
+	}
+	return n
+}
+
+// countWeakOnly counts the tests no signal supports above low confidence.
+func countWeakOnly(hits []tests.TestHit) int {
+	n := 0
+	for _, t := range hits {
+		if t.WeakOnly() {
 			n++
 		}
 	}
