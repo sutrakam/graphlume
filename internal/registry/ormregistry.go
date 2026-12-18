@@ -173,6 +173,10 @@ const (
 	// has no import that says where the class lives, so the name is all
 	// there is, and a name no model declares is not reported at all.
 	ormGuessModule = "?"
+	// A guess may carry a hint after the marker: `?app\models\` is a PHP
+	// class whose `use` states its namespace. The hint picks among the
+	// declarations of that name; one it matches none of is still bound by
+	// name, and a name no model declares is still not reported.
 	// ormFallbackPrefix precedes the table the ORM's naming convention
 	// gives a type the source states is an entity (`JpaRepository<OrderItem,
 	// Long>`), used when no file here declares that entity.
@@ -200,17 +204,18 @@ func (idx ormModelIndex) resolve(module, class, from, family string) (table, how
 	if strings.HasPrefix(module, ormFallbackPrefix) {
 		fallback, module = module[len(ormFallbackPrefix):], ""
 	}
-	named := module != "" && module != ormGuessModule
-	if !named {
-		module = ""
+	hint := ""
+	if strings.HasPrefix(module, ormGuessModule) {
+		hint, module = module[len(ormGuessModule):], ""
 	}
+	named := module != ""
 	var cands []ormModelDecl
 	for _, c := range idx[ormSimpleName(class)] {
 		if family == "" || c.family == family {
 			cands = append(cands, c)
 		}
 	}
-	if family == "activerecord" && !named && railsApp(from) {
+	if family == "activerecord" && hint == "" && !named && railsApp(from) {
 		// A constant in a Rails application autoloads from app/models; a
 		// class of that name elsewhere (lib/, a script) is not that model.
 		var models []ormModelDecl
@@ -220,6 +225,25 @@ func (idx ormModelIndex) resolve(module, class, from, family string) (table, how
 			}
 		}
 		cands = models
+	}
+	if hint != "" {
+		// A PHP namespace: PSR-4 puts the class in a file named after it
+		// under the namespace's directory, below whatever directory the
+		// root namespace maps to (`App\` -> app/ or src/). The namespace
+		// spelled out as directories first (App\ -> app/), then below any
+		// directory.
+		for _, root := range []bool{true, false} {
+			var byNS []ormModelDecl
+			for _, c := range cands {
+				if phpNamespaceFile(c.path, hint, class, root) {
+					byNS = append(byNS, c)
+				}
+			}
+			if len(byNS) > 0 {
+				cands = byNS
+				break
+			}
+		}
 	}
 	if len(cands) == 0 {
 		if fallback != "" {
@@ -346,4 +370,18 @@ func (p packageImporters) imports(module, from, pkg string) bool {
 // railsApp reports whether a file sits in a Rails application's app/ tree.
 func railsApp(from string) bool {
 	return strings.Contains("/"+strings.ToLower(from), "/app/")
+}
+
+// phpNamespaceFile reports whether the file at p is where PSR-4 puts class
+// in namespace ns (`app\models\`): app/Models/Article.php when root, else
+// <any dir>/Models/Article.php, the root namespace's own directory being any
+// (Symfony maps App\ to src/).
+func phpNamespaceFile(p, ns, class string, root bool) bool {
+	p = strings.ToLower(p)
+	parts := strings.Split(strings.Trim(strings.ToLower(ns), `\`), `\`)
+	if !root {
+		parts = parts[1:]
+	}
+	want := strings.Join(append(parts, strings.ToLower(ormSimpleName(class))), "/") + ".php"
+	return p == want || strings.HasSuffix(p, "/"+want)
 }

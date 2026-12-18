@@ -120,19 +120,27 @@ func TestORMModelResolutionByFamilyAndCertainty(t *testing.T) {
 }
 
 // TestORMModelResolutionByHint: what the using file says beyond the class's
-// name. A Rails constant used in the application binds only to a model
-// under app/models.
+// name. A PHP `use` names the namespace, and PSR-4 the file under it; a
+// Rails constant used in the application binds only to a model under
+// app/models.
 func TestORMModelResolutionByHint(t *testing.T) {
 	idx := ormModelIndex{
 		"tag": {
 			{path: "app/Tag.php", table: "tags", family: "eloquent"},
+			{path: "app/Legacy/Tag.php", table: "legacy_tags", family: "eloquent"},
 			{path: "app/models/tag.rb", table: "rb_tags", family: "activerecord"},
 		},
+		"post":    {{path: "src/Entity/Post.php", table: "symfony_demo_post", family: "doctrine", certain: true}},
 		"article": {{path: "lib/legacy/article.rb", table: "legacy_articles", family: "activerecord"}},
 	}
 	cases := []struct {
 		module, class, from, family, want string
 	}{
+		// A PHP class imported by its namespace: PSR-4 names its file, under
+		// whatever directory the root namespace maps to.
+		{`?app\`, "tag", "app/Http/Controllers/Api/TagController.php", "eloquent", "tags"},
+		{`?app\legacy\`, "tag", "app/Http/Controllers/Api/TagController.php", "eloquent", "legacy_tags"},
+		{`?app\entity\`, "post", "src/Controller/BlogController.php", "doctrine", "symfony_demo_post"},
 		// A Rails constant binds only to a model under app/models.
 		{ormGuessModule, "tag", "app/controllers/tags_controller.rb", "activerecord", "rb_tags"},
 		{ormGuessModule, "article", "app/controllers/articles_controller.rb", "activerecord", ""},

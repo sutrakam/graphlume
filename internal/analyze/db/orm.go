@@ -109,7 +109,7 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 	case strings.HasSuffix(lower, ".rb"):
 		out = append(activeRecordStatements(path, text), railsSchemaStatements(text)...)
 	case strings.HasSuffix(lower, ".php"):
-		out = append(eloquentStatements(text), doctrineStatements(text)...)
+		out = qualifyPHPRefs(append(eloquentStatements(text), doctrineStatements(text)...), text)
 		out = append(out, laravelSchemaStatements(text)...)
 	case strings.HasSuffix(lower, ".rs"):
 		out = append(dieselStatements(text), seaORMStatements(text)...)
