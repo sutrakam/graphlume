@@ -630,6 +630,12 @@ func (r *Response) rowsWithheld() (string, bool) {
 		return fmt.Sprintf("rows %d-%d of %d are shown", p.Offset+1, p.Offset+p.Returned, p.Total), true
 	}
 	if om := r.Omitted; om != nil && om.Count > 0 {
+		if r.NextCursor == "" {
+			// No page carries the cut rows, so say how to reach them: the cut
+			// was "INCOMPLETE" with no way on (E2E D11).
+			return fmt.Sprintf("%d result(s) were cut from this answer to fit its size and no page follows; "+
+				"narrow the request or raise its budget to see them", om.Count), true
+		}
 		return fmt.Sprintf("%d result(s) were cut from this answer", om.Count), true
 	}
 	return "", false
