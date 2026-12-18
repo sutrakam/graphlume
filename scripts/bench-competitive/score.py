@@ -1,21 +1,36 @@
 #!/usr/bin/env python3
 """score.py <oracle.tsv> <tool-edges.tsv> [--scope prefix] [--min-confidence exact|high|medium|low]
 
-Precision, recall and F1 of a tool's call edges against the go/types oracle.
+Precision, recall and F1 of a tool's call edges against a compiler oracle: the
+go/types one (oracle/main.go), the TypeScript checker's (oracle-ts/oracle.mjs)
+or pyright's (oracle-py/oracle.py). The three print the same rows and are
+scored the same way.
 
 An edge is (caller file, caller bare name, callee file, callee bare name).
-Only edges whose caller AND callee files are Go files the oracle type-checked
-are scored, so a tool is not penalised for edges into languages or files the
-oracle does not cover. The oracle's edges are the static ones (the compiler
-binds the call to one function) plus, reported separately, calls through an
-interface method.
+Only edges whose caller AND callee files have an extension the oracle read,
+and one of which the oracle names, are scored, so a tool is not penalised for
+edges into languages or files the oracle does not cover.
+
+The oracle's `static` edges are the ones the compiler binds to one function
+with a body; recall is measured on those. Its other kinds are calls a tool is
+credited for and not required to report: `interface` (a member without a
+body), `new` (a constructor call, callee the class) and `dynamic` (more than
+one possible callee).
 
 False-positive rate here is FP / (FP + TP), the share of the tool's scored
 edges the compiler does not confirm (1 - precision). There is no meaningful
 true-negative count for call edges.
+
+`callee_only` scores the same edges without the caller's name: (caller file,
+callee file, callee name). Tools disagree about who the caller of a call in a
+callback, a variable initialiser or a class body is, and that disagreement is
+not about which function is called. Code outside every function has the
+caller `<module>` in the TypeScript and Python oracles; bench.py writes a
+tool's file-level caller the same way.
 """
 import argparse
 import json
+import os
 
 RANK = {"low": 0, "medium": 1, "high": 2, "exact": 3}
 
@@ -26,14 +41,17 @@ ap.add_argument("--scope", default="")
 ap.add_argument("--min-confidence")
 a = ap.parse_args()
 
-static, iface, files = set(), set(), set()
+static, optional, files, exts, kinds = set(), set(), set(), set(), {}
 for line in open(a.oracle):
     cf, cn, df, dn, kind = line.rstrip("\n").split("\t")
     if not cf.startswith(a.scope):
         continue
     files.add(cf)
     files.add(df)
-    (static if kind == "static" else iface).add((cf, cn, df, dn))
+    exts.add(os.path.splitext(cf)[1])
+    exts.add(os.path.splitext(df)[1])
+    kinds[kind] = kinds.get(kind, 0) + 1
+    (static if kind == "static" else optional).add((cf, cn, df, dn))
 
 tool, dropped = set(), 0
 for line in open(a.tool):
@@ -44,7 +62,7 @@ for line in open(a.tool):
     conf = p[4] if len(p) > 4 else ""
     if a.min_confidence and RANK.get(conf, -1) < RANK[a.min_confidence]:
         continue
-    if not cf.startswith(a.scope) or not cf.endswith(".go") or not df.endswith(".go"):
+    if not cf.startswith(a.scope) or os.path.splitext(cf)[1] not in exts or os.path.splitext(df)[1] not in exts:
         dropped += 1
         continue
     if cf not in files and df not in files:
@@ -52,18 +70,32 @@ for line in open(a.tool):
         continue
     tool.add((cf, cn, df, dn))
 
-truth = static | iface
-tp = len(tool & truth)
-fp = len(tool - truth)
-fn_static = len(static - tool)
-prec = tp / (tp + fp) if tool else 0.0
-rec_static = len(tool & static) / len(static) if static else 0.0
+
+def prf(tool, static, optional):
+    truth = static | optional
+    tp = len(tool & truth)
+    fp = len(tool - truth)
+    prec = tp / (tp + fp) if tool else 0.0
+    rec = len(tool & static) / len(static) if static else 0.0
+    f1 = 2 * prec * rec / (prec + rec) if prec + rec else 0.0
+    return tp, fp, prec, rec, f1
+
+
+def calls(edges):
+    return {(cf, df, dn) for cf, _, df, dn in edges}
+
+
+tp, fp, prec, rec_static, f1 = prf(tool, static, optional)
+truth = static | optional
 rec_all = tp / len(truth) if truth else 0.0
-f1 = 2 * prec * rec_static / (prec + rec_static) if prec + rec_static else 0.0
+ctp, cfp, cprec, crec, cf1 = prf(calls(tool), calls(static), calls(optional))
 print(json.dumps({
-    "oracle_static_edges": len(static), "oracle_interface_edges": len(iface),
+    "oracle_static_edges": len(static), "oracle_interface_edges": len(optional),
+    "oracle_edges_by_kind": kinds,
     "tool_edges_scored": len(tool), "tool_edges_out_of_scope": dropped,
-    "tp": tp, "fp": fp, "fn_static": fn_static,
+    "tp": tp, "fp": fp, "fn_static": len(static - tool),
     "precision": round(prec, 4), "recall_static": round(rec_static, 4), "recall_static_plus_interface": round(rec_all, 4),
     "f1": round(f1, 4), "false_positive_rate": round(1 - prec, 4) if tool else None,
+    "callee_only": {"oracle_static": len(calls(static)), "tool_scored": len(calls(tool)), "tp": ctp, "fp": cfp,
+                    "precision": round(cprec, 4), "recall_static": round(crec, 4), "f1": round(cf1, 4)},
 }))

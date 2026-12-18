@@ -6,6 +6,7 @@
     bench.py query   [--tools a,b] [--repos x,y]   suites 3 and 5: MCP latency and response size
     bench.py schema                                suite 5: tools/list size per server
     bench.py edges   [--tools a,b] [--repos x,y]   suite 4: dump each tool's call edges as TSV
+    bench.py oracle  [--repos x,y]                 suite 4: the compiler's call edges for a repository
     bench.py crosslayer [--tools a,b]              suite 4: hand-verified cross-layer questions
 
 Everything lives under $BENCH_ROOT (default /tmp/graphlume-competitive-bench):
@@ -544,6 +545,11 @@ def ro_rows(db, sql):
         shutil.rmtree(d, ignore_errors=True)
 
 
+# The caller of code outside every function, as the TypeScript and Python
+# oracles write it. A tool's file-level caller is written the same way.
+MODULE = "<module>"
+
+
 def bare(name):
     return re.split(r"[.:#/]", (name or "").replace("::", "."))[-1].strip("()* ")
 
@@ -557,7 +563,7 @@ def edges_of(tool, copy, env):
     """Yields (caller_file, caller_name, callee_file, callee_name, confidence)."""
     if tool == "graphlume":
         return ro_rows(copy + "/.graphlume/index.db", """
-            SELECT sf.path, s.name, df.path, d.name, e.confidence
+            SELECT sf.path, CASE WHEN s.kind = 'file' THEN '<module>' ELSE s.name END, df.path, d.name, e.confidence
               FROM edges e JOIN edge_kinds k ON k.id = e.kind_id
               JOIN symbols s ON s.id = e.src_id JOIN files sf ON sf.id = s.file_id
               JOIN symbols d ON d.id = e.dst_id JOIN files df ON df.id = d.file_id
@@ -622,9 +628,75 @@ def suite_edges(tools, repos):
             path = "%s/results/edges/%s-%s.tsv" % (ROOT, tool.replace("+", "-"), repo)
             with open(path, "w") as f:
                 for a, b, c, d, conf in rows:
-                    f.write("%s\t%s\t%s\t%s\t%s\n" % ((a or "").lstrip("./"), bare(b), (c or "").lstrip("./"),
-                                                   bare(d), conf if conf is not None else ""))
+                    f.write("%s\t%s\t%s\t%s\t%s\n" % ((a or "").lstrip("./"), b if b == MODULE else bare(b),
+                                                   (c or "").lstrip("./"), bare(d), conf if conf is not None else ""))
             print("edges %-18s %-12s %d call edges -> %s" % (tool, repo, len(rows), path), flush=True)
+
+
+# ---- suite 4: the compilers' call edges ----------------------------------------
+
+# Which compiler is asked about which repository: go/types (oracle/main.go),
+# the TypeScript checker (oracle-ts/oracle.mjs), pyright (oracle-py/oracle.py).
+ORACLE = {"gitleaks": "go", "prometheus": "go", "trpc": "ts", "fastapi": "py"}
+HERE = os.path.dirname(os.path.abspath(__file__))
+PNPM = T + "/pnpm/node_modules/pnpm/bin/pnpm.mjs"
+# The checker binds a call on a value a dependency returns only when the
+# dependency's types are installed. A repository's own install, with no
+# scripts run, in a copy the tools under test never see.
+ORACLE_DEPS = {"trpc": ["node", PNPM, "install", "--ignore-scripts", "--store-dir", T + "/pnpm-store",
+                        "--filter", "./packages/*"]}
+ORACLE_CAP = int(os.environ.get("BENCH_ORACLE_CAP", "3600"))
+
+
+def oracle_cmd(lang, copy):
+    if lang == "go":
+        return [ROOT + "/bin/oracle", "-dir", copy]
+    if lang == "ts":
+        return ["node", "--max-old-space-size=8192", HERE + "/oracle-ts/oracle.mjs", "--dir", copy,
+                "--ts", T + "/ts-oracle/node_modules/typescript"]
+    return [ROOT + "/venvs/py-oracle/bin/python", HERE + "/oracle-py/oracle.py", "--dir", copy,
+            "--langserver", T + "/py-oracle/node_modules/pyright/langserver.index.js",
+            "--python", ROOT + "/venvs/py-oracle/bin/python"]
+
+
+def suite_oracle(_tools, repos):
+    """Writes results/edges/oracle-<repo>.tsv. The copy under work/oracle/ is
+    kept between runs: it holds the dependencies ORACLE_DEPS installed."""
+    os.makedirs(ROOT + "/results/edges", exist_ok=True)
+    for repo in [r for r in repos if r in ORACLE]:
+        lang = ORACLE[repo]
+        copy = "%s/work/oracle/%s" % (ROOT, repo)
+        if not os.path.isdir(copy):
+            os.makedirs(os.path.dirname(copy), exist_ok=True)
+            subprocess.run(["cp", "-R", "%s/repos/%s" % (ROOT, repo), copy], check=True)
+        copy = os.path.realpath(copy)
+        env = env_for("oracle", copy)
+        env.update(GOMODCACHE=ROOT + "/gomod", GOPATH=ROOT + "/gopath", npm_config_cache=T + "/npmcache",
+                   XDG_CACHE_HOME=ROOT + "/home/.cache", XDG_DATA_HOME=ROOT + "/home/.local/share",
+                   XDG_STATE_HOME=ROOT + "/home/.local/state", COREPACK_HOME=T + "/corepack")
+        log = "%s/logs/oracle-%s.log" % (ROOT, repo)
+        if repo in ORACLE_DEPS and not os.path.isdir(copy + "/node_modules"):
+            with open(log, "ab") as lf:
+                if subprocess.run(ORACLE_DEPS[repo], cwd=copy, env=env, stdout=lf, stderr=lf).returncode != 0:
+                    print("oracle %-12s dependencies not installed (see %s): calls on their values will be unbound"
+                          % (repo, log), flush=True)
+        path = "%s/results/edges/oracle-%s.tsv" % (ROOT, repo)
+        t = time.perf_counter()
+        with open(path + ".tmp", "wb") as out:
+            try:
+                p = subprocess.run(oracle_cmd(lang, copy), cwd=copy, env=env, stdout=out, stderr=subprocess.PIPE,
+                                   timeout=ORACLE_CAP)
+            except subprocess.TimeoutExpired:
+                print("oracle %-12s TIMEOUT(>%ds)" % (repo, ORACLE_CAP), flush=True)
+                continue
+        with open(log, "ab") as lf:
+            lf.write(p.stderr)
+        summary = p.stderr.decode(errors="replace").strip().split("\n")[-1]
+        if p.returncode != 0:
+            print("oracle %-12s ERROR(exit %d) %s" % (repo, p.returncode, summary[:200]), flush=True)
+            continue
+        os.replace(path + ".tmp", path)
+        print("oracle %-12s %s %.0fs -> %s\n  %s" % (repo, lang, time.perf_counter() - t, path, summary), flush=True)
 
 
 # ---- suite 4b: cross-layer questions ------------------------------------------
@@ -693,7 +765,7 @@ def suite_crosslayer(tools, repos):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("suite", choices=["cold", "incr", "query", "schema", "edges", "crosslayer"])
+    ap.add_argument("suite", choices=["cold", "incr", "query", "schema", "edges", "oracle", "crosslayer"])
     ap.add_argument("--tools")
     ap.add_argument("--repos")
     a = ap.parse_args()
@@ -704,7 +776,7 @@ def main():
     tools = a.tools.split(",") if a.tools else default_tools.get(a.suite, TOOLS)
     repos = a.repos.split(",") if a.repos else (list(EXT) if a.suite == "incr" else REPOS)
     {"cold": suite_cold, "incr": suite_incr, "query": suite_query, "edges": suite_edges,
-     "crosslayer": suite_crosslayer}.get(
+     "oracle": suite_oracle, "crosslayer": suite_crosslayer}.get(
         a.suite, lambda *_: suite_schema())(tools, repos)
 
 

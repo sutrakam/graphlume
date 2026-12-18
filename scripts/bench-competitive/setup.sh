@@ -1,8 +1,9 @@
 #!/bin/sh
 # Sets up the competitive benchmark under $BENCH_ROOT (default
 # /tmp/graphlume-competitive-bench): pinned clones of the five corpus
-# repositories, GraphLume built from this checkout, the go/types oracle, and
-# the five competitor tools in isolated prefixes. Nothing is written to the
+# repositories, GraphLume built from this checkout, the go/types oracle, the
+# compilers the TypeScript and Python oracles ask, and the five competitor
+# tools in isolated prefixes. Nothing is written to the
 # GraphLume working tree or to the real home directory.
 #
 # Versions are pinned to the ones the last report measured. To benchmark newer
@@ -78,6 +79,24 @@ export UV_TOOL_DIR=$T/uvtools UV_TOOL_BIN_DIR=$T/uvbin UV_PYTHON_INSTALL_DIR=$T/
 # 5. repowise 0.64.1
 "$T/uv/uv" tool install --force --python 3.12 repowise==0.64.1 >"$R/logs/install-repowise.log" 2>&1 \
     || echo "repowise: install failed, see $R/logs/install-repowise.log" >&2
+
+# The TypeScript and Python oracles ask a compiler, so each needs one: the
+# typescript package, pyright, and an environment holding fastapi's own
+# dependencies, without which pyright cannot bind a call on a value one of
+# them returns. pnpm is what `bench.py oracle` installs trpc's dependencies
+# with, into its own copy of the repository. Versions are the ones the last
+# oracle run used.
+mkdir -p "$T/ts-oracle" "$T/py-oracle" "$T/pnpm" "$R/venvs"
+(cd "$T/ts-oracle" && npm install --prefix . --no-audit --no-fund --cache "$T/npmcache" typescript@5.9.3 >"$R/logs/install-ts-oracle.log" 2>&1) \
+    || echo "typescript: install failed, see $R/logs/install-ts-oracle.log" >&2
+(cd "$T/py-oracle" && npm install --prefix . --no-audit --no-fund --cache "$T/npmcache" pyright@1.1.414 >"$R/logs/install-py-oracle.log" 2>&1) \
+    || echo "pyright: install failed, see $R/logs/install-py-oracle.log" >&2
+(cd "$T/pnpm" && npm install --prefix . --no-audit --no-fund --cache "$T/npmcache" pnpm@12.4.1 >"$R/logs/install-pnpm.log" 2>&1) \
+    || echo "pnpm: install failed, see $R/logs/install-pnpm.log" >&2
+{ "$T/uv/uv" venv --python 3.12 "$R/venvs/py-oracle" && "$T/uv/uv" pip install --python "$R/venvs/py-oracle/bin/python" \
+    starlette==1.10.0 anyio==4.16.0 pydantic==2.14.4 typing-extensions==4.16.0 typing-inspection==0.4.5 \
+    annotated-doc==0.0.7 opentelemetry-api==1.46.2 httpx==0.29.0 pytest==9.2.0 sqlmodel==0.0.51; } >>"$R/logs/install-py-oracle.log" 2>&1 \
+    || echo "py-oracle environment: install failed, see $R/logs/install-py-oracle.log" >&2
 
 [ "$(uname -s)" = Darwin ] && xattr -dr com.apple.quarantine "$T/cbm" "$T/codegraph" "$T/uv" 2>/dev/null || true
 
