@@ -707,7 +707,7 @@ func (p *genericParser) parseFile(ctx context.Context, path string, src []byte) 
 	return p.parseFileAsIs(ctx, path, src)
 }
 
-func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []byte) (*Result, error) {
+func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []byte) (out *Result, outErr error) {
 	res := &Result{Language: p.entry.Name, Status: StatusOK}
 
 	if len(src) == 0 {
@@ -833,6 +833,30 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	if done {
 		return doneResult(res, cerr)
 	}
+	// Every step below reads a tree built from a file this project did not
+	// write. Most have a barrier of their own; one that has none, or code
+	// between them, must still cost this file and not the indexing run, so
+	// the whole extraction has one here: the panic is counted, the file is
+	// recorded failed with the panic as its error, and the trees still held
+	// go back to the pool (Release is a no-op on nil or a released tree).
+	var mp *maskedParse
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		RecoveredPanics.Add(1)
+		tree.Release()
+		if mp != nil {
+			mp.tree.Release()
+		}
+		out, outErr = &Result{
+			Language: p.entry.Name,
+			Status:   StatusFailed,
+			Reason:   model.ParseReasonUnspecified,
+			Err:      fmt.Errorf("extraction panicked: %v", r),
+		}, nil
+	}()
 	// C, C++, Objective-C and C#: a declaration written behind a macro the
 	// grammar does not know, or cut apart by a conditional-compilation group,
 	// is retried once with the macros masked and the groups resolved, and the
@@ -840,7 +864,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 	// answer is every file with nothing to mask and every file that parsed
 	// cleanly. The two masks share that one retry.
 	origSrc := src
-	mp := by.retryMaskedWithin(ctx, tree, stop, src, tags, probe)
+	mp = by.retryMaskedWithin(ctx, tree, stop, src, tags, probe)
 	outran := probe < ceil && stop.early && stop.reason == ts.ParseStopTimeout
 	if mp == nil && outran && ctx.Err() == nil {
 		// The first parse ran out of its shorter allowance and no mask
