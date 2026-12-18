@@ -214,6 +214,17 @@ type shWalker struct {
 	// callee (`let mut set = Set::empty();` written twice in a test) state the
 	// same thing, and are not a disagreement.
 	producerKeys map[uint32]string
+
+	// zigLiterals maps the name start of a Zig decl-literal call
+	// (`var eds: std.ArrayList(T) = try .initCapacity(a, n)`) to the type the
+	// declaration states: the call is a member of that type.
+	zigLiterals map[uint32]string
+
+	// zigUnsure holds, per scope, the Zig names some declaration there gives
+	// no type: blocks are not scopes here, so `const ty = f() orelse ...` in
+	// one switch prong and `const ty: InternPool.Index = ...` in another are
+	// one name of one function, and the stated type is not every ty's.
+	zigUnsure map[int]map[string]bool
 }
 
 type shFlags uint8
@@ -338,6 +349,9 @@ func (p *genericParser) analyzeShapes(tree *ts.Tree, src []byte, tags []ts.Tag) 
 					sh.reassigns = true
 					facts.calls[at] = sh
 				}
+			}
+			if typ, ok := w.zigLiterals[at]; ok {
+				facts.calls[at] = callShape{kind: model.ReceiverType, receiver: typ}
 			}
 			if shadowLanguages[p.entry.Name] && facts.calls[at].kind == model.ReceiverBare &&
 				shadowedByLocal(p.entry.Name, byRange, p.lang, src, at, tag.NameRange.EndByte, tag.Name) {
@@ -1308,6 +1322,9 @@ func (w *shWalker) declare(n *ts.Node, scope int, isField bool) {
 	}
 	if w.language == "dart" {
 		w.declareDart(n, scope)
+		return
+	}
+	if w.language == "zig" && w.declareZig(n, scope) {
 		return
 	}
 	if w.field(n, "parameters") != nil || w.field(n, "body") != nil {
@@ -2393,6 +2410,151 @@ func (w *shWalker) declareDart(n *ts.Node, scope int) {
 	}
 	w.declareDartNames(n, scope)
 }
+
+// declareZig binds a Zig `var`/`const` or parameter to the type it states:
+// `var eds: std.ArrayList(T) = ...` and `list: *std.ArrayList(u8)` are values of
+// std.ArrayList, so `eds.append(x)` is a call into the standard library and
+// not of a repository method that happens to be named append. Without a stated
+// type, a value made by a call on a `std.` path (`std.ArrayList(u8).init(a)`)
+// is a standard-library value too. A declaration that states neither is left
+// to the general reading (false), which links it to the call that made it. The
+// name is the first identifier, the type follows `:` and the value `=`.
+//
+// Measured on zigtools/zls: `eds.appendAssumeCapacity(...)` (src/diff.zig:49)
+// was bound to Completions.appendAssumeCapacity, and `stack.pop()`
+// (src/features/selection_range.zig:54) to the repository's Stack.pop at
+// medium, both on a std.ArrayList declared a few lines up.
+func (w *shWalker) declareZig(n *ts.Node, scope int) bool {
+	switch n.Type(w.lang) {
+	case "variable_declaration", "parameter":
+	default:
+		return false
+	}
+	var name, typeNode, value *ts.Node
+	after := ""
+	for _, c := range n.Children() {
+		if c == nil {
+			continue
+		}
+		if !c.IsNamed() {
+			switch t := strings.TrimSpace(w.text(c)); t {
+			case ":", "=":
+				after = t
+			}
+			continue
+		}
+		switch {
+		case name == nil && c.Type(w.lang) == "identifier" && after == "":
+			name = c
+		case after == ":" && typeNode == nil:
+			typeNode = c
+		case after == "=" && value == nil:
+			value = c
+		}
+	}
+	if name == nil || (value != nil && strings.HasPrefix(strings.TrimSpace(w.text(value)), "@import")) {
+		return false
+	}
+	if _, done := w.declared[name.StartByte()]; done {
+		return true
+	}
+	typ := ""
+	if typeNode != nil {
+		typ = zigTypeName(w.text(typeNode))
+	} else if value != nil {
+		typ = w.zigMadeByStd(value)
+	}
+	target := w.bindingScope(scope, false)
+	text := w.text(name)
+	if w.zigUnsure == nil {
+		w.zigUnsure = map[int]map[string]bool{}
+	}
+	if w.zigUnsure[target] == nil {
+		w.zigUnsure[target] = map[string]bool{}
+	}
+	decls := w.scopes[target].decls
+	prev, typed := decls[text]
+	typed = typed && prev.typ != ""
+	if typ == "" || w.zigUnsure[target][text] || (typed && prev.typ != typ) {
+		// No type stated and none made by std, or a name the function
+		// declares more than one way: the general reading, which links a
+		// local to the call it was initialised from, and no stated type.
+		w.zigUnsure[target][text] = true
+		if typed {
+			delete(decls, text)
+		}
+		return false
+	}
+	w.declared[name.StartByte()] = struct{}{}
+	w.bind(target, text, typ)
+	if value == nil {
+		return true
+	}
+	// `= try .initCapacity(a, n)` and `= .empty`: a decl literal, resolved in
+	// the declared type.
+	v := value
+	if v.Type(w.lang) == "try_expression" && v.NamedChildCount() == 1 {
+		v = v.NamedChild(0)
+	}
+	if v.Type(w.lang) != "call_expression" || v.NamedChildCount() == 0 {
+		return true
+	}
+	fn := v.NamedChild(0)
+	if fn.Type(w.lang) != "field_expression" || fn.NamedChildCount() != 1 || !strings.HasPrefix(strings.TrimSpace(w.text(fn)), ".") {
+		return true
+	}
+	if w.zigLiterals == nil {
+		w.zigLiterals = map[uint32]string{}
+	}
+	w.zigLiterals[fn.NamedChild(0).StartByte()] = typ
+	return true
+}
+
+// zigTypeName is the type a Zig type expression names, without the pointer,
+// optional and const in front and the arguments of a type function after:
+// `*const std.ArrayList(u8)` is std.ArrayList. "" for anything else (a slice,
+// an array, an error union, an anonymous container).
+func zigTypeName(text string) string {
+	t := strings.TrimSpace(text)
+	for changed := true; changed; {
+		changed = false
+		for _, p := range []string{"*", "?", "const ", "volatile "} {
+			if strings.HasPrefix(t, p) {
+				t, changed = strings.TrimSpace(t[len(p):]), true
+			}
+		}
+	}
+	if i := strings.IndexByte(t, '('); i > 0 && strings.HasSuffix(t, ")") {
+		t = t[:i]
+	}
+	for _, r := range t {
+		if !(r == '.' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return ""
+		}
+	}
+	if t == "" || t[0] == '.' || strings.HasSuffix(t, ".") {
+		return ""
+	}
+	return t
+}
+
+// zigMadeByStd is the standard-library type a value is made by, for a value
+// that is a call on a `std.` path (`std.ArrayList(u8).init(a)`,
+// `std.StringHashMap(V).init(a)`, `try std.fs.cwd().openFile(p, .{})`): the
+// path up to its first call. "" for anything else. Whatever such a call
+// returns is a value of the standard library, never of the repository.
+func zigMadeByStd(text string) string {
+	t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "try "))
+	if !strings.HasPrefix(t, "std.") {
+		return ""
+	}
+	if i := strings.IndexByte(t, '('); i > 0 {
+		t = t[:i]
+	}
+	return zigTypeName(t)
+}
+
+func (w *shWalker) zigMadeByStd(value *ts.Node) string { return zigMadeByStd(w.text(value)) }
 
 // declareDartParameters declares the parameters of the signature written
 // before a Dart function body in the body's scope. The grammar makes the
