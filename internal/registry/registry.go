@@ -614,15 +614,27 @@ type Counts struct {
 	Headings int64
 }
 
+// countRunSQL counts a run's rows from indexes alone.
+//
+// The two symbol figures are one pass over idx_symbols_fold, which holds kind
+// and leaves out kind 'file': `kind <> 'file'` is written as the index's own
+// condition so the planner may use it. Asked as `kind NOT IN ('file',
+// 'heading')` and `kind = 'heading'` they were two passes over
+// idx_symbols_name with a read of the table row for every symbol of the run,
+// to learn its kind: 45 ms of the 48 ms this statement took on a 30,000
+// symbol index, and nearly all of what `overview` cost.
+var countRunSQL = `
+	SELECT (SELECT count(*) FROM files   WHERE index_run_id = ?1),
+	       s.n - s.headings,
+	       (SELECT count(*) FROM edges_v WHERE index_run_id = ?1),
+	       (SELECT count(*) FROM files   WHERE index_run_id = ?1 AND ` + model.SQLParseAbandoned("") + `),
+	       s.headings
+	  FROM (SELECT count(*) AS n, COALESCE(sum(kind = 'heading'), 0) AS headings
+	          FROM symbols WHERE index_run_id = ?1 AND kind <> 'file') s`
+
 func countRun(ctx context.Context, q queryer, runID int64) (Counts, error) {
 	var c Counts
-	err := q.QueryRowContext(ctx, `
-		SELECT (SELECT count(*) FROM files   WHERE index_run_id = ?),
-		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind NOT IN ('file', 'heading')),
-		       (SELECT count(*) FROM edges_v   WHERE index_run_id = ?),
-		       (SELECT count(*) FROM files   WHERE index_run_id = ? AND `+model.SQLParseAbandoned("")+`),
-		       (SELECT count(*) FROM symbols WHERE index_run_id = ? AND kind = 'heading')`,
-		runID, runID, runID, runID, runID).
+	err := q.QueryRowContext(ctx, countRunSQL, runID).
 		Scan(&c.Files, &c.Symbols, &c.Edges, &c.ParseFailures, &c.Headings)
 	if err != nil {
 		return c, fmt.Errorf("registry: count run %d: %w", runID, err)

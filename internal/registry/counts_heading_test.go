@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -50,5 +51,40 @@ func TestCountsLeaveHeadingsOutOfSymbols(t *testing.T) {
 	secs, err := r.DocSections(ctx, run.ID, mid)
 	if err != nil || len(secs) != 1 || secs[0].Name != "Install" {
 		t.Fatalf("DocSections = %+v, %v", secs, err)
+	}
+}
+
+// TestCountsReadNoSymbolRows: `overview` asks for a run's counts on every
+// call. The symbol figures used to read the table row of every symbol of the
+// run, twice, to learn its kind. They are answered from an index that holds
+// the kind, and no step of the statement reads the symbols table.
+func TestCountsReadNoSymbolRows(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRegistry(t)
+	rows, err := r.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+countRunSQL, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	steps := 0
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(detail, "symbols") {
+			continue
+		}
+		steps++
+		if !strings.Contains(detail, "COVERING INDEX idx_symbols_fold") {
+			t.Errorf("the symbol counts read table rows: %s", detail)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if steps != 1 {
+		t.Errorf("%d steps over symbols, want one pass", steps)
 	}
 }
