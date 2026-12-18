@@ -621,3 +621,37 @@ func TestInstallListShowsShortNames(t *testing.T) {
 		t.Fatalf("json list incomplete: %s", buf.String())
 	}
 }
+
+// CLI end-to-end C2: a config 'install --create' made was left behind as
+// "{}" by clean --agents. A file with nothing else in it goes; one with
+// other content keeps it.
+func TestCleanAgentsRemovesTheFileInstallCreated(t *testing.T) {
+	home, root := isolateHome(t), t.TempDir()
+	if _, err := installClients(home, root, testSpec, true, false, true, []string{"claude-code"}); err != nil {
+		t.Fatal(err)
+	}
+	created := filepath.Join(root, ".mcp.json")
+	if _, err := os.Stat(created); err != nil {
+		t.Fatalf("install --create made no %s: %v", created, err)
+	}
+	other := filepath.Join(root, ".cursor", "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte(`{"mcpServers":{"other":{"command":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installClients(home, root, testSpec, false, false, true, []string{"cursor"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cleanAgentConfigs(home, root, false); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(created); err == nil {
+		t.Errorf("clean left %s behind: %q", created, b)
+	}
+	b, err := os.ReadFile(other)
+	if err != nil || !strings.Contains(string(b), `"other"`) || strings.Contains(string(b), "graphlume") {
+		t.Errorf("the config with other servers was not kept as it was: %v\n%s", err, b)
+	}
+}

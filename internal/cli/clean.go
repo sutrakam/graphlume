@@ -741,6 +741,9 @@ func cleanAgentConfigs(home, root string, dryRun bool) ([]string, error) {
 				if dryRun {
 					return nil
 				}
+				if emptyConfigDocument(b) {
+					return removeIfPresent(c.Hook.Path)
+				}
 				return writeFileAtomic(c.Hook.Path, b)
 			})
 		if err == nil && changed {

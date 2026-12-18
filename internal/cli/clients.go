@@ -847,11 +847,33 @@ func unmergeContinueYAML(existing []byte, name string) ([]byte, bool, error) {
 // writeUnmerged stores the result of unmergeClientConfig: the file is
 // rewritten, or deleted for a client whose file only holds GraphLume.
 func writeUnmerged(c mcpClient, unmerged []byte) error {
-	if c.Format == fmtContinueYAML {
-		if err := os.Remove(c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
+	// A config left with nothing in it once GraphLume's entry is out held
+	// only that entry, as one 'install --create' made does: it goes, rather
+	// than staying behind as "{}" (CLI end-to-end C2).
+	if c.Format == fmtContinueYAML || emptyConfigDocument(unmerged) {
+		return removeIfPresent(c.Path)
 	}
 	return writeFileAtomic(c.Path, unmerged)
+}
+
+// emptyConfigDocument reports a config with nothing in it: blank, or a JSON
+// object with no members. A file holding comments only is not empty.
+func emptyConfigDocument(b []byte) bool {
+	t := bytes.TrimSpace(b)
+	if len(t) == 0 {
+		return true
+	}
+	if t[0] != '{' {
+		return false
+	}
+	var m map[string]json.RawMessage
+	return json.Unmarshal(t, &m) == nil && len(m) == 0
+}
+
+// removeIfPresent removes path; one already gone is not an error.
+func removeIfPresent(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
