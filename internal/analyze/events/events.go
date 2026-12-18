@@ -871,6 +871,9 @@ func Extract(filePath string, src []byte) []EventBinding {
 		}
 	}
 
+	if usesKafka {
+		bindings = append(bindings, kafkaConstantTopics(lines, lowerLines)...)
+	}
 	return dedupeBindings(bindings)
 }
 
