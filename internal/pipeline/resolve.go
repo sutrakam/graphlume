@@ -373,7 +373,12 @@ func Resolve(
 	// the deferred drain so the total covers both passes.
 	stats.Edges = int64(written)
 	if st := cands.Stats(); st.Truncated > 0 {
-		slog.Debug("candidate cache truncated names", "candidate_names_truncated", st.Truncated)
+		// Said where the pass's other figures are, not only in a debug log: a
+		// name cut at the window is a name whose references the index could
+		// not weigh in full (infer.Stats.CapTruncated).
+		stats.TruncatedNames = int64(st.Truncated)
+		slog.Debug("candidate cache truncated names", "candidate_names_truncated", st.Truncated,
+			"references_refused", stats.CapTruncated)
 	}
 
 	if !opts.SkipRunWide {

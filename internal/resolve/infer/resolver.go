@@ -174,6 +174,17 @@ type Stats struct {
 	// is what narrowByReceiver and this saved together. See guided.go.
 	CapGuided int64
 
+	// CapTruncated counts the references whose name has more definitions than
+	// the candidate source reads for one name (registry.DefaultPerNameLimit),
+	// and whose first answer was therefore made from a cut list and taken
+	// back. Those the guided look then bound are in CapGuided; the rest are
+	// ambiguous. Non-zero means the graph is missing edges for those names.
+	CapTruncated int64
+
+	// TruncatedNames counts the distinct names whose definitions were cut at
+	// that limit. Set by the caller that owns the candidate source.
+	TruncatedNames int64
+
 	// CrossLanguageDropped counts candidates refused because the two languages
 	// share no module system. Reported so the exclusion is visible rather than
 	// silent — the same reason CapDropped exists.
@@ -595,6 +606,9 @@ func (r *Resolver) ResolveFile(
 	if err != nil {
 		return nil, nil, fmt.Errorf("candidates for %s: %w", fr.Path, err)
 	}
+	// The names whose list the source cut at its window, noted before anything
+	// is added to them: see cutNames.
+	cut := r.cutNames(symbols)
 	if err := r.widenTruncated(ctx, fr, symbols); err != nil {
 		return nil, nil, fmt.Errorf("widen candidates for %s: %w", fr.Path, err)
 	}
@@ -1100,7 +1114,30 @@ func (r *Resolver) ResolveFile(
 	for _, ref := range fr.Refs {
 		stats.References++
 		snap, nOut, nDeferred := *stats, len(outcomes), len(r.deferred)
+		var undo cutUndo
+		if cut[ref.Name] {
+			undo = snapshotCut(stats, len(edges), produced, producedOwner, ref)
+		}
 		resolveRef(ref)
+
+		// A name the source cut at its window was weighed over an arbitrary
+		// part of its definitions: the one the reference means may be among
+		// the rows that were never read, so a binding made from that list, or
+		// a verdict that nothing in the repository matches, is not one the
+		// index can stand behind. It is taken back and the reference recorded
+		// as ambiguous; the guided look below, which reads the name's
+		// definitions in the files the source points at rather than from the
+		// cut list, is the only thing that may still bind it. A reference
+		// shown to leave the repository, or ignored, was not decided by the
+		// list and stands.
+		if cut[ref.Name] && len(outcomes) == nOut+1 && decidedFromList(outcomes[nOut]) {
+			outcomes = outcomes[:nOut]
+			edges = edges[:undo.edges]
+			r.deferred = r.deferred[:nDeferred]
+			undo.restore(stats, snap, produced, producedOwner, ref)
+			stats.CapTruncated++
+			ambiguous(ref)
+		}
 
 		// A reference the rules refused, whose name is over the cap, is looked at
 		// again with the candidates the source points to. See guided.go. Only an
@@ -1138,6 +1175,7 @@ func (r *Resolver) ResolveFile(
 		byConf := stats.ByConfidence
 		*stats = snap
 		stats.ByConfidence = byConf
+		stats.CapTruncated = first.CapTruncated
 
 		saved := make(map[string][]registry.SymbolIndexEntry, len(ov))
 		for name, cs := range ov {

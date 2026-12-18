@@ -363,9 +363,17 @@ func (r *Resolver) drainChunk(
 		return err
 	}
 
+	cut := r.cutNames(symbols)
 	for _, d := range chunk {
 		cands := symbols[d.name]
 		if len(cands) == 0 {
+			continue
+		}
+		if cut[d.name] {
+			// The member's definitions were cut at the source's window, so the
+			// ancestor that declares it may be among the rows never read, and
+			// a nearer override with it. Pass one's outcome stands.
+			stats.CapTruncated++
 			continue
 		}
 		var best candidate

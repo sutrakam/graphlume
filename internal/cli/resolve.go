@@ -400,6 +400,11 @@ servers that evaluate project build files).`,
 					// infer.Stats.
 					"cap_exceeded": stats.CapExceeded,
 					"cap_dropped":  stats.CapDropped,
+					// Names with more definitions than are read for one name,
+					// and the references whose first answer, made from the
+					// cut list, was taken back (infer.Stats.CapTruncated).
+					"cap_truncated_names": stats.TruncatedNames,
+					"cap_truncated":       stats.CapTruncated,
 					// binding_rate is the published coverage number, and the
 					// only rate emitted here (capability.CoverageFloor says
 					// why). ResolutionStats.Rate is deliberately absent: two
@@ -484,6 +489,9 @@ servers that evaluate project build files).`,
 						fmt.Fprintf(out, " (%d more exceeded it and the receiver narrowed them to a binding)", rescued)
 					}
 					fmt.Fprintln(out)
+				}
+				if note := truncationNote(stats); note != "" {
+					fmt.Fprintf(out, "    %s\n", note)
 				}
 				fmt.Fprintf(out, "  Unresolved:  %d  (no definition of that name is indexed: code outside this\n", rs.Unresolved)
 				fmt.Fprintf(out, "               repository, or code in it that the index did not extract)\n")

@@ -191,6 +191,9 @@ func (s resolveSummary) renderBinding(out io.Writer) {
 		}
 		figureLine(out, "  "+ansiYellow+"▲"+ansiReset+" Ambiguous:", FormatInt(rs.Ambiguous), note, summaryValueEnd)
 	}
+	if note := truncationNote(s.Pass); note != "" {
+		fmt.Fprintf(out, "    %s%s\n", treeConnector(0, 1), dimText(note))
+	}
 	if rs.Unresolved > 0 {
 		note := ""
 		if s.External > 0 {
@@ -496,4 +499,22 @@ func andList(xs []string) string {
 		return xs[0]
 	}
 	return strings.Join(xs[:len(xs)-1], ", ") + " and " + xs[len(xs)-1]
+}
+
+// truncationNote says that some names have more definitions than resolution
+// reads for one name, and what that cost: the references whose first answer
+// was made from the cut list and taken back, and how many of those the files
+// the source points at still bound. Empty when no name was cut.
+func truncationNote(st infer.Stats) string {
+	if st.TruncatedNames == 0 && st.CapTruncated == 0 {
+		return ""
+	}
+	note := fmt.Sprintf("%s %s more than %s definitions, so only the first %s were read",
+		FormatInt(st.TruncatedNames), noun(st.TruncatedNames, "name has", "names have"),
+		FormatInt(registry.DefaultPerNameLimit), FormatInt(registry.DefaultPerNameLimit))
+	if st.CapTruncated > 0 {
+		note += fmt.Sprintf("; %s %s decided from a cut list and not kept",
+			FormatInt(st.CapTruncated), noun(st.CapTruncated, "reference was", "references were"))
+	}
+	return note
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/registry"
+	"github.com/sutrakam/graphlume/pkg/model"
 )
 
 // PrefixCandidates is the optional port that reads a name's definitions under
@@ -103,4 +104,83 @@ func (r *Resolver) widenTruncated(ctx context.Context, fr registry.FileRefs, sym
 		symbols[n] = merged
 	}
 	return nil
+}
+
+// cutNames is the names in symbols whose candidate list the source cut at its
+// per-name window: the list holds the first rows of the name in candidate
+// order and says nothing of the rest. Nil when the source never cuts.
+func (r *Resolver) cutNames(symbols map[string][]registry.SymbolIndexEntry) map[string]bool {
+	if r.guide == nil {
+		return nil
+	}
+	lim := r.guide.PerNameLimit()
+	if lim <= 0 {
+		return nil
+	}
+	var cut map[string]bool
+	for n, cs := range symbols {
+		if len(cs) >= lim {
+			if cut == nil {
+				cut = map[string]bool{}
+			}
+			cut[n] = true
+		}
+	}
+	return cut
+}
+
+// decidedFromList reports whether an outcome is one the candidate list
+// decided: a binding, or a reference that matched nothing without being shown
+// to leave the repository.
+func decidedFromList(o registry.RefOutcome) bool {
+	switch o.Resolution {
+	case registry.ResolutionResolved:
+		return true
+	case registry.ResolutionUnresolved:
+		return !o.External
+	}
+	return false
+}
+
+// cutUndo is what one reference's first pass may change besides its outcome,
+// held so a binding made from a cut list can be taken back whole.
+type cutUndo struct {
+	edges        int
+	byConfidence map[model.Confidence]int64
+	produced     candidate
+	hadProduced  bool
+	owner        model.Confidence
+	hadOwner     bool
+}
+
+func snapshotCut(stats *Stats, edges int, produced producedBy, owner map[[2]int]model.Confidence, ref registry.Reference) cutUndo {
+	u := cutUndo{edges: edges}
+	if stats.ByConfidence != nil {
+		u.byConfidence = make(map[model.Confidence]int64, len(stats.ByConfidence))
+		for k, v := range stats.ByConfidence {
+			u.byConfidence[k] = v
+		}
+	}
+	at := [2]int{ref.Line, ref.Col}
+	u.produced, u.hadProduced = produced[at]
+	u.owner, u.hadOwner = owner[at]
+	return u
+}
+
+// restore puts the counters and the per-call records back as they were before
+// the reference was looked at.
+func (u cutUndo) restore(stats *Stats, snap Stats, produced producedBy, owner map[[2]int]model.Confidence, ref registry.Reference) {
+	*stats = snap
+	stats.ByConfidence = u.byConfidence
+	at := [2]int{ref.Line, ref.Col}
+	if u.hadProduced {
+		produced[at] = u.produced
+	} else {
+		delete(produced, at)
+	}
+	if u.hadOwner {
+		owner[at] = u.owner
+	} else {
+		delete(owner, at)
+	}
 }

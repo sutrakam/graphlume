@@ -107,7 +107,10 @@ type CandidateCache struct {
 	// that alias. Read once on first use. See MarkedImports.
 	markedImports map[string]map[string][]string
 
-	hits, misses, evictions, truncated int
+	hits, misses, evictions int
+	// cutNames is the names whose rows stopped at perName, each once however
+	// often eviction made the cache read it again.
+	cutNames map[string]struct{}
 }
 
 // cacheEntry is one name's candidates, held so the LRU list can find its map
@@ -374,11 +377,12 @@ func (c *CandidateCache) fetch(ctx context.Context, names []string) (map[string]
 		if err := c.scanCandidates(rows, out); err != nil {
 			return nil, err
 		}
-		cut := map[string]bool{}
 		for _, n := range chunk {
-			if !cut[n] && len(out[n]) >= c.perName {
-				cut[n] = true
-				c.truncated++
+			if len(out[n]) >= c.perName {
+				if c.cutNames == nil {
+					c.cutNames = map[string]struct{}{}
+				}
+				c.cutNames[n] = struct{}{}
 			}
 		}
 	}
@@ -447,6 +451,6 @@ func (c *CandidateCache) Stats() CandidateStats {
 		Rows:      c.rows,
 		Paths:     len(c.paths),
 		Kinds:     len(c.kinds),
-		Truncated: c.truncated,
+		Truncated: len(c.cutNames),
 	}
 }
