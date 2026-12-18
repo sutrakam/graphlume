@@ -104,6 +104,14 @@ func ExpressRouters(src []byte) JSRouters {
 		}
 	}
 	out.Mounts = append(out.Mounts, helperMounts(lines)...)
+	// A route call the formatter wrapped, or one chained on another
+	// (`Router().get(...)\n  .post(...)`), is on a line the scan above
+	// does not see.
+	for line, recv := range expressCallReceivers(string(src)) {
+		if _, seen := out.Receivers[line]; !seen {
+			out.Receivers[line] = recv
+		}
+	}
 	// In-file prefixes, applied in source order so a chain declared top-down
 	// composes: app.use('/api', api); api.use('/v1', v1).
 	for _, m := range out.Mounts {

@@ -1282,7 +1282,6 @@ func extractDjango(lines []string) []Route {
 
 var (
 	expressRouteStart = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*\.\s*(get|post|put|patch|delete|all)\s*\(`)
-	expressPath       = relazy.New(`\b[a-zA-Z_$][\w$]*\s*\.\s*(?:get|post|put|patch|delete|all)\s*\(\s*['"` + "`" + `]([^'"` + "`" + `]*)['"` + "`" + `]\s*,`)
 	expressIdent      = relazy.New(`^[a-zA-Z_$][\w.$]*$`)
 	expressUse        = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*\.\s*use\s*\(\s*(?:['"` + "`" + `][^'"` + "`" + `]*['"` + "`" + `]\s*,\s*)?([a-zA-Z_$][\w$]*)\s*\)`)
 )
@@ -1300,97 +1299,6 @@ var expressClientReceivers = map[string]bool{
 	"axios": true, "http": true, "https": true, "got": true, "superagent": true,
 	"request": true, "ky": true, "fetch": true, "$http": true, "httpClient": true,
 	"HttpClient": true, "needle": true, "undici": true,
-}
-
-// expressClientDecl finds a variable bound to an HTTP client instance:
-// `const api = axios.create(...)`, `const c = got.extend(...)`.
-var expressClientDecl = relazy.New(`\b([a-zA-Z_$][\w$]*)\s*=\s*(?:await\s+)?(?:axios|got|ky|superagent)\s*\.\s*(?:create|extend|agent)\s*\(`)
-
-func extractExpress(lines []string) []Route {
-	var out []Route
-	// Mounts within the file, with any middleware between the path and the
-	// router: app.use('/api', auth, api).
-	src := strings.Join(lines, "\n")
-	mountPrefixes := ExpressRouters([]byte(src)).Prefixes
-	var appMiddlewares []string
-	clients := map[string]bool{}
-	for _, m := range expressClientDecl.FindAllStringSubmatch(src, -1) {
-		clients[m[1]] = true
-	}
-
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") {
-			continue
-		}
-		if um := expressUse.FindStringSubmatch(trimmed); um != nil {
-			mw := um[2]
-			if mw != "" && !expressNoiseReceivers[mw] && expressIdent.MatchString(mw) {
-				appMiddlewares = append(appMiddlewares, lastIdent(mw))
-			}
-		}
-		sm := expressRouteStart.FindStringSubmatch(trimmed)
-		if sm == nil {
-			continue
-		}
-		receiver := sm[1]
-		if expressNoiseReceivers[receiver] || expressClientReceivers[receiver] || clients[receiver] {
-			continue
-		}
-		verb := strings.ToUpper(sm[2])
-		if verb == "ALL" {
-			verb = "" // every method; reported as ANY
-		} else if !httpMethods[verb] {
-			continue
-		}
-
-		fullCall, _ := readBalancedParen(lines, i, 25)
-		pm := expressPath.FindStringSubmatch(fullCall)
-		if pm == nil {
-			continue
-		}
-		path := pm[1]
-		if strings.Contains(path, "://") {
-			continue // a URL is something this code requests, never a route it serves
-		}
-		if pfx, ok := mountPrefixes[receiver]; ok && pfx != "" {
-			path = joinRoutePath(pfx, path)
-		}
-		handler, routeMws := expressHandlerAndMiddlewares(fullCall[len(pm[0]):])
-		mws := append(append([]string{}, appMiddlewares...), routeMws...)
-
-		out = append(out, Route{
-			Method: verb, Path: path, Handler: handler,
-			Middlewares: mws,
-			Framework:   FrameworkExpress, Line: i + 1,
-			Confidence: model.ConfidenceHigh,
-		})
-	}
-	return out
-}
-
-func expressHandlerAndMiddlewares(rest string) (string, []string) {
-	rest = strings.TrimSpace(rest)
-	if idx := strings.LastIndex(rest, ")"); idx >= 0 {
-		rest = rest[:idx]
-	}
-	parts := strings.Split(rest, ",")
-	var idents []string
-	for _, p := range parts {
-		part := strings.TrimSpace(p)
-		if part != "" && expressIdent.MatchString(part) {
-			idents = append(idents, lastIdent(part))
-		}
-	}
-	if len(idents) == 0 {
-		return "", nil
-	}
-	handler := idents[len(idents)-1]
-	var mws []string
-	if len(idents) > 1 {
-		mws = idents[:len(idents)-1]
-	}
-	return handler, mws
 }
 
 // ---------------------------------------------------------------- NestJS

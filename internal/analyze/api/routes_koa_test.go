@@ -43,7 +43,11 @@ router.del('/:id', remove);
 router.delete('/:id', remove);
 export default router;
 `
-	wantFacts(t, Extract("src/orders.ts", []byte(exported)), "5 DELETE /orders/:id koa medium remove")
+	// `router.del` is koa-router's spelling of DELETE: both lines declare
+	// the route (the analysis collapses the duplicate by signature).
+	wantFacts(t, Extract("src/orders.ts", []byte(exported)),
+		"4 DELETE /orders/:id koa medium remove",
+		"5 DELETE /orders/:id koa medium remove")
 	// Without the Koa import the same calls stay Express routes, reported once.
 	plain := strings.Replace(koaSrc, "require('@koa/router')", "require('./router')", 1)
 	for _, r := range Extract("src/users.js", []byte(plain)) {
