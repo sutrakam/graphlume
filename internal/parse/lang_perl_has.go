@@ -57,7 +57,7 @@ func perlHasNames(st *ts.Node, lang *ts.Language, src []byte) []perlWord {
 		return nil
 	}
 	first := call.NamedChild(1)
-	if first.Type(lang) == "list_expression" || first.Type(lang) == "parenthesized_expression" {
+	if first.Type(lang) == "list_expression" {
 		if first.NamedChildCount() == 0 {
 			return nil
 		}
