@@ -289,6 +289,7 @@ type Resolver struct {
 	// esBarrels is every ECMAScript file's re-export rows, keyed by its path
 	// without extension, read on the first file that needs them. See esbarrel.go.
 	esBarrels       map[string]registry.FileDirectives
+	esBarrelsLower  map[string]string
 	esBarrelsLoaded bool
 
 	// importGraphs is each transitive language's import rows, read on first use.

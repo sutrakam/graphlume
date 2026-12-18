@@ -1769,6 +1769,14 @@ func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefin
 		return ambiguousCall, true
 	}
 	if len(beneath) > 0 {
+		// The module's own `export *` rows name the file a name comes from
+		// when several files beneath it define it (zod's v4 index reaches
+		// classic/schemas.ts, not mini/schemas.ts, though both are beneath).
+		if group := reexportedFrom(m, beneath); len(group) > 0 {
+			if cand, ok := callableFirst(c, group, ruleReExports); ok {
+				return bound(cand), true
+			}
+		}
 		if cand, ok := callableFirst(c, beneath, ruleReExports); ok {
 			return bound(cand), true
 		}
