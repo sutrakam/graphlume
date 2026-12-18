@@ -560,6 +560,10 @@ type SymbolIndexEntry struct {
 	// object the repository does not define. See model.Symbol.Alias.
 	Alias bool
 
+	// AddsMethod is true for a Julia method added to another module's
+	// function. See model.Symbol.AddsMethod.
+	AddsMethod bool
+
 	// Line and Col are where the definition starts. With FilePath they order
 	// a name's candidates (CandidateBefore), so that the order does not
 	// depend on ids. Filled by the CandidateCache; zero where a caller built
@@ -618,6 +622,7 @@ func (e *SymbolIndexEntry) setFlags(flags int) {
 	e.Fixture = flags&model.SymbolFlagFixture != 0
 	e.Callable = flags&model.SymbolFlagCallable != 0
 	e.Alias = flags&model.SymbolFlagAlias != 0
+	e.AddsMethod = flags&model.SymbolFlagAddsMethod != 0
 }
 
 // LoadSymbolIndex returns every symbol in a run, keyed by name.

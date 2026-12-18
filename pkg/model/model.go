@@ -403,6 +403,13 @@ type Symbol struct {
 	// a statement about which function runs. Bit 256 of symbols.flags.
 	Alias bool `json:"alias,omitempty"`
 
+	// AddsMethod is true for a Julia method written on another module's function
+	// (`function Base.length(itr::T)`, `Base.show(io, x::T) = ...`): one method
+	// among the many of a function the repository does not own, so a call of
+	// the name runs it only for the argument types it is written for. Bit 512
+	// of symbols.flags.
+	AddsMethod bool `json:"adds_method,omitempty"`
+
 	// Deprecated is true for a definition its author marked deprecated: a Go
 	// `Deprecated:` doc paragraph, `@Deprecated`, JSDoc/TSDoc `@deprecated`,
 	// C# `[Obsolete]`, Rust `#[deprecated]`, Python `warnings.deprecated`.
@@ -647,6 +654,9 @@ const (
 	// SymbolFlagAlias: a JavaScript or TypeScript name destructured from an
 	// object the repository does not define (see Symbol.Alias).
 	SymbolFlagAlias = 256
+	// SymbolFlagAddsMethod: a Julia method added to another module's function
+	// (see Symbol.AddsMethod).
+	SymbolFlagAddsMethod = 512
 )
 
 // RefKindFixture is the reference kind of a pytest fixture use: a parameter
@@ -684,6 +694,9 @@ func (s Symbol) Flags() int {
 	}
 	if s.Alias {
 		f |= SymbolFlagAlias
+	}
+	if s.AddsMethod {
+		f |= SymbolFlagAddsMethod
 	}
 	return f
 }

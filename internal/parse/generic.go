@@ -1086,6 +1086,7 @@ func (p *genericParser) parseFileAsIs(ctx context.Context, path string, src []by
 			sym.Fixture = f&model.SymbolFlagFixture != 0
 			sym.Callable = f&model.SymbolFlagCallable != 0
 			sym.Alias = f&model.SymbolFlagAlias != 0
+			sym.AddsMethod = f&model.SymbolFlagAddsMethod != 0
 			if docLines == nil {
 				docLines = bytes.Split(src, []byte("\n"))
 			}

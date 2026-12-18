@@ -248,6 +248,9 @@ const Shared = "14"
 // values, a variable tail or a C# extension method's `this` records the range
 // of argument counts it allows instead of no count (parse/arity_langs.go,
 // generic.go countParams).
+// julia 1: a method written on another module's function (`function
+// Base.length(itr::T)`) carries model.SymbolFlagAddsMethod (parse/lang_julia.go
+// juliaQualifiedName).
 // zig 1: a local or parameter whose declaration states a type (`var eds:
 // std.ArrayList(T)`, `out: *std.ArrayList(u8)`), or is made by a call on a
 // `std.` path, types the calls made on it, and a decl literal (`= try
@@ -258,7 +261,7 @@ const Shared = "14"
 // under one of them is read again once and keeps no rows from that grammar.
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 4, "python": 4, "typescript": 7, "c_sharp": 7, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 7, "cuda": 1, "hlsl": 1, "php": 3, "scala": 4, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 5, "c": 5, "lua": 2, "bash": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5, "zig": 1,
+	"kotlin": 5, "c": 5, "lua": 2, "bash": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5, "zig": 1, "julia": 1,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

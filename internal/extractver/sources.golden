@@ -1,4 +1,4 @@
-dd17e1e34dae99ea7bc69ac74cdce14fd6c946a8d98f98d1c709a4410c5b1dcd
+cef1731d70302f0c048a3c9496d3529483468dfd0bac5831798af255960ae5a4
 shared 14
 apex 2
 bash 1
@@ -19,6 +19,7 @@ hlsl 1
 java 4
 javascript 5
 jq 1
+julia 1
 kotlin 5
 lua 2
 nim 1

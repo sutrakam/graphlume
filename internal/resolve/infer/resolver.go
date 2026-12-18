@@ -685,6 +685,15 @@ func (r *Resolver) ResolveFile(
 				best.reason += " (an initialiser in an extension of a core type, which has its own)"
 			}
 		}
+		if best.entry.AddsMethod && best.confidence == model.ConfidenceHigh {
+			// A Julia method on another module's function
+			// (model.Symbol.AddsMethod): the call runs it only when the
+			// arguments are of the types it is written for, which the name
+			// does not say. On DataFrames.jl every `length(v)` in the package
+			// was bound high to `Base.length(itr::PartitionIterator{...})`.
+			best.confidence = model.ConfidenceMedium
+			best.reason += " (a method this repository adds to another module's function; the arguments decide whether it runs)"
+		}
 		if best.entry.Alias && best.confidence == model.ConfidenceHigh {
 			// A destructured alias (model.Symbol.Alias): the call reaches the
 			// declaration, and through it a value the index cannot see.
