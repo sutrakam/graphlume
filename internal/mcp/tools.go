@@ -902,7 +902,7 @@ func (s *Server) getProjectOverview(ctx context.Context, req *sdk.CallToolReques
 			"%d Markdown headings are indexed for search and not counted as symbols.", counts.Headings))
 	}
 
-	if eps, err := s.deps.Registry.EndpointReport(ctx, runID); err == nil && len(eps) > 0 {
+	if eps, err := s.endpointReport(ctx, runID); err == nil && len(eps) > 0 {
 		liveCount := 0
 		var samples []string
 		for _, e := range eps {

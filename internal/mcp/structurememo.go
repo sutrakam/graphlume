@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"strings"
 	"sync"
 
 	"github.com/sutrakam/graphlume/internal/capability"
@@ -104,13 +105,26 @@ type structureErr struct {
 func (e structureErr) Error() string { return e.step + ": " + e.err.Error() }
 func (e structureErr) Unwrap() error { return e.err }
 
-// endpointMemo keeps the endpoint report of the current run. The report is a
-// scan of every route the index recorded (about half a second on a large
-// index) and the list is read a page at a time, so without it every page of
-// one list paid for the whole scan again.
+// endpointMemo keeps the endpoint report of the current index state. The
+// report is a scan of every symbol of the run for its routes (60 ms on
+// 30,000 symbols, about half a second on a large index). The endpoints list
+// is read a page at a time, and explore and overview read the whole report
+// to find one definition's routes or to count them, so without the memo each
+// page and each explore call paid for the whole scan again: it was 93% of an
+// explore call.
+//
+// The key is the index state (indexVersion: the run and its mutation
+// sequence), not the run alone. An incremental update rewrites the run in
+// place under the same id, and a report kept for the run would go on listing
+// the routes of files that have since changed.
 type endpointKey struct {
 	srv   *Server
 	runID int64
+}
+
+type endpointStateKey struct {
+	srv     *Server
+	version string
 }
 
 type endpointEntry struct {
@@ -121,17 +135,22 @@ type endpointEntry struct {
 
 var (
 	endpointMu   sync.Mutex
-	endpointMemo = map[endpointKey]*endpointEntry{}
+	endpointMemo = map[endpointStateKey]*endpointEntry{}
 )
 
-// endpointReport is Registry.EndpointReport for the run, read once. Callers
-// must not modify the slice it returns.
+// endpointReport is Registry.EndpointReport for the run as it stands, read
+// once per index state. Callers must not modify the slice it returns. When
+// the state cannot be read the report is read from the index and not kept.
 func (s *Server) endpointReport(ctx context.Context, runID int64) ([]registry.Endpoint, error) {
-	key := endpointKey{srv: s, runID: runID}
+	version := s.indexVersion(ctx, runID)
+	if version == "" || strings.HasSuffix(version, "/unread") {
+		return s.deps.Registry.EndpointReport(ctx, runID)
+	}
+	key := endpointStateKey{srv: s, version: version}
 	endpointMu.Lock()
 	e := endpointMemo[key]
 	if e == nil {
-		// one run per server at a time: drop the entries of older runs
+		// one index state per server at a time: drop the entries of older ones
 		for k := range endpointMemo {
 			if k.srv == s {
 				delete(endpointMemo, k)

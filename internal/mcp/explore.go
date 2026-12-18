@@ -220,7 +220,7 @@ func (s *Server) exploreSymbol(ctx context.Context, req *sdk.CallToolRequest, ar
 	// edge from the route is what says so; the file and line only identify a
 	// route declared inside the definition itself (an inline handler).
 	served := 0
-	if endpoints, err := s.deps.Registry.EndpointReport(ctx, runID); err != nil {
+	if endpoints, err := s.endpointReport(ctx, runID); err != nil {
 		resp.Notes = append(resp.Notes, fmt.Sprintf("endpoints unavailable: %v", err))
 	} else {
 		for _, ep := range endpoints {
