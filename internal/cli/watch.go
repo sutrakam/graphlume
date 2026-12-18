@@ -457,11 +457,7 @@ func watchLoopOpts(ctx context.Context, g *Global, debounce time.Duration, out, 
 		start := time.Now()
 		log.Info("large change; rebuilding the index", "why", why, "changed", bulk.Changed, "files", bulk.Files)
 		err = bulkReindex(ctx, lockPath, watchLockWait, wg.Config().Freshness.Fair(), func() error {
-			reCmd := &cobra.Command{}
-			reCmd.SetContext(ctx)
-			reCmd.SetOut(io.Discard)
-			reCmd.SetErr(io.Discard)
-			return runIndex(reCmd, wg, 0, false, "", nil)
+			return rebuildAndResolve(ctx, wg)
 		})
 		if err != nil {
 			return pipeline.IncrementalStats{}, err
@@ -728,13 +724,26 @@ func rebuildDamagedIndex(ctx context.Context, g *Global, dbPath, lockPath string
 			return nil
 		}
 		healed = true
-		reCmd := &cobra.Command{}
-		reCmd.SetContext(ctx)
-		reCmd.SetOut(io.Discard)
-		reCmd.SetErr(io.Discard)
-		return runIndex(reCmd, g, 0, false, "", nil)
+		return rebuildAndResolve(ctx, g)
 	})
 	return healed, err
+}
+
+// rebuildAndResolve is a watcher's full rebuild, under the index lock its
+// caller holds: the index pass and then the resolve pass `graphlume index`
+// runs after its own rebuild. A rebuild alone publishes a revision whose
+// references are all unbound, with no edge a compiler proved, and the
+// one-file updates that follow only bind what they touch. Nothing is printed:
+// under `serve --watch` stdout is the MCP transport.
+func rebuildAndResolve(ctx context.Context, g *Global) error {
+	reCmd := &cobra.Command{}
+	reCmd.SetContext(ctx)
+	reCmd.SetOut(io.Discard)
+	reCmd.SetErr(io.Discard)
+	if err := runIndex(reCmd, g, 0, false, "", nil); err != nil {
+		return err
+	}
+	return resolveAfterRebuild(reCmd, g)
 }
 
 // bulkReindex runs a full index pass under the index's write lock. Without
