@@ -1799,6 +1799,16 @@ func (p *genericParser) tagTree(tree *ts.Tree, src []byte) (tags []ts.Tag, imple
 	if add := treeTagAdders[p.entry.Name]; add != nil {
 		tags = add(tree.RootNode(), p.lang, src, tags)
 	}
+	if add := treeSupertypeAdders[p.entry.Name]; add != nil {
+		more, by := add(tree.RootNode(), p.lang, src)
+		tags = append(tags, more...)
+		for at, t := range by {
+			if implementers == nil {
+				implementers = map[uint32]string{}
+			}
+			implementers[at] = t
+		}
+	}
 	return tags, implementers, nil
 }
 

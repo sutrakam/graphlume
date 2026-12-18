@@ -70,8 +70,27 @@ func TestResolvedTierHeritageEdges(t *testing.T) {
 			want:  []string{"IMPLEMENTS a.ex:ClsC -> a.ex:BehB"},
 		},
 		"haskell": {
-			files: map[string]string{"A.hs": "module A where\nclass SuperS a where\n  sup :: a -> Int\nclass SuperS a => SubS a where\n  sub :: a -> Int\n"},
-			want:  []string{"EXTENDS A.hs:SubS -> A.hs:SuperS"},
+			files: map[string]string{"A.hs": "module A where\nclass SuperS a where\n  sup :: a -> Int\nclass SuperS a => SubS a where\n  sub :: a -> Int\ndata TypT = TypT\ninstance SuperS TypT where\n  sup _ = 1\ninstance SuperS [a] where\n  sup _ = 2\n"},
+			want:  []string{"EXTENDS A.hs:SubS -> A.hs:SuperS", "IMPLEMENTS A.hs:TypT -> A.hs:SuperS"},
+		},
+		"erlang": {
+			files: map[string]string{
+				"src/beh_b.erl": "-module(beh_b).\n-callback run() -> ok.\n",
+				"src/cls_c.erl": "-module(cls_c).\n-behaviour(beh_b).\n-export([run/0]).\nrun() -> ok.\n",
+			},
+			want: []string{"IMPLEMENTS src/cls_c.erl:cls_c -> src/beh_b.erl:beh_b"},
+		},
+		"perl": {
+			files: map[string]string{"lib/A.pm": "package BaseB;\nsub new { 1 }\npackage MixM;\nsub mix { 1 }\npackage ClsC;\nuse parent -norequire, 'BaseB';\nour @ISA = ('MixM');\nsub run { 1 }\npackage ClsD;\nuse Mojo::Base 'BaseB', -signatures;\n1;\n"},
+			want: []string{"EXTENDS lib/A.pm:ClsC -> lib/A.pm:BaseB", "EXTENDS lib/A.pm:ClsC -> lib/A.pm:MixM", "EXTENDS lib/A.pm:ClsD -> lib/A.pm:BaseB"},
+		},
+		"r": {
+			files: map[string]string{"R/a.R": "setClass(\"BaseB\", representation(x = \"numeric\"))\nsetClass(\"ClsC\", contains = \"BaseB\")\nsetClass(\"ClsD\", contains = c(\"BaseB\"))\nGenG <- R6Class(\"GenG\", public = list())\nSubS <- R6::R6Class(\"SubS\", inherit = GenG)\n"},
+			want: []string{"EXTENDS R/a.R:ClsC -> R/a.R:BaseB", "EXTENDS R/a.R:ClsD -> R/a.R:BaseB", "EXTENDS R/a.R:SubS -> R/a.R:GenG"},
+		},
+		"clojure": {
+			files: map[string]string{"src/a/core.clj": "(ns a.core)\n(defprotocol Greet (hello [this]))\n(defrecord Person [name] Greet (hello [this] name))\n"},
+			want:  []string{"IMPLEMENTS src/a/core.clj:Person -> src/a/core.clj:Greet"},
 		},
 	}
 	for name, tc := range cases {

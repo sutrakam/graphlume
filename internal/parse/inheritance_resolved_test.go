@@ -199,6 +199,54 @@ instance Show a => ClsC (Maybe a) where
 `,
 			want: []string{"EXTENDS:Eq", "EXTENDS:Show", "EXTENDS:SuperS"},
 		},
+		{
+			// An instance for a named type says that type implements the class.
+			name: "haskell_instances",
+			file: "a.hs",
+			src:  "module ModN where\nclass ClsC a where\n  sigM :: a -> Int\ndata TypT = TypT\ninstance ClsC TypT where\n  sigM _ = 1\ninstance Show a => ClsC [a] where\n  sigM _ = 2\n",
+			want: []string{"IMPLEMENTS:ClsC"},
+		},
+		{
+			name: "erlang_behaviour",
+			file: "cls_c.erl",
+			src:  "-module(cls_c).\n-behaviour(gen_server).\n-behavior(beh_b).\n-export([init/1]).\ninit(X) -> {ok, X}.\n",
+			want: []string{"IMPLEMENTS:gen_server", "IMPLEMENTS:beh_b"},
+		},
+		{
+			// Every way a Perl package names a parent; an option names none,
+			// and code of main (before any package) is no package's.
+			name: "perl_parents",
+			file: "a.pm",
+			src: `use parent 'Nobody';
+package ClsC;
+use parent -norequire, 'BaseB', 'MixM';
+use base qw(BaseB
+  Ns::OtherB);
+our @ISA = ('BaseB');
+@ISA = qw(MixM);
+push @ISA, 'BaseB';
+use strict;
+package ClsD {
+  use Mojo::Base 'BaseB', -signatures;
+  use Mojo::Base -base;
+}
+`,
+			want: []string{"EXTENDS:BaseB", "EXTENDS:MixM", "EXTENDS:BaseB", "EXTENDS:Ns::OtherB", "EXTENDS:BaseB", "EXTENDS:MixM", "EXTENDS:BaseB", "EXTENDS:BaseB"},
+		},
+		{
+			name: "r_contains_and_inherit",
+			file: "a.R",
+			src:  "setClass(\"ClsC\", contains = \"BaseB\")\nsetClass(\"ClsD\", representation(x = \"numeric\"), contains = c(\"BaseB\", \"MixM\"))\nSubS <- R6::R6Class(\"SubS\", inherit = GenG)\nSubT <- R6Class(\"SubT\", inherit = GenG, public = list())\nsetClass(\"Plain\")\n",
+			want: []string{"EXTENDS:BaseB", "EXTENDS:BaseB", "EXTENDS:MixM", "EXTENDS:GenG", "EXTENDS:GenG"},
+		},
+		{
+			// The bare symbols after a record's fields are what it implements;
+			// the method bodies are lists.
+			name: "clojure_record_protocols",
+			file: "a.clj",
+			src:  "(ns a.core)\n(defrecord Person [name] Greet (hello [this] name) Other (x [this] 1))\n(deftype Robot [id] Greet (hello [this] id))\n(defn f [a] a)\n",
+			want: []string{"IMPLEMENTS:Greet", "IMPLEMENTS:Other", "IMPLEMENTS:Greet"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

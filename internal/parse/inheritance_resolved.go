@@ -119,12 +119,38 @@ func init() {
 (call (identifier) @_k (arguments . (alias) @name @reference.implementation) (#eq? @_k "defimpl"))
 `
 
+	// R: an S4 class names its parents in `contains`, one string or a c() of
+	// them (`setClass("D", contains = c("A", "B"))`), and an R6 class its
+	// parent generator in `inherit` (`R6Class("Dog", inherit = Animal)`).
+	// The reference sits inside the call that defines the class.
+	inheritanceQueries["r"] = `
+(call function: (identifier) @_c arguments: (arguments (argument (identifier) @_k (string (string_content) @name @reference.extends)))
+  (#any-of? @_c "setClass" "setRefClass") (#eq? @_k "contains"))
+(call function: (identifier) @_c arguments: (arguments (argument (identifier) @_k (call function: (identifier) @_v arguments: (arguments (argument (string (string_content) @name @reference.extends))))))
+  (#any-of? @_c "setClass" "setRefClass") (#eq? @_k "contains") (#eq? @_v "c"))
+(call function: [(identifier) @_c (namespace_operator (identifier) (identifier) @_c)] arguments: (arguments (argument (identifier) @_k (identifier) @name @reference.extends))
+  (#eq? @_c "R6Class") (#eq? @_k "inherit"))
+`
+
+	// Clojure: a record or a type lists the protocols and interfaces it
+	// implements after its fields (`(defrecord Person [name] Greet (hello
+	// [this] name))`): each bare symbol after the field vector. The reference
+	// sits inside the form that defines the record.
+	inheritanceQueries["clojure"] = `
+(list_lit . (sym_lit (sym_name) @_k) . (sym_lit) . (vec_lit) (sym_lit (sym_name) @name @reference.implementation)
+  (#any-of? @_k "defrecord" "deftype"))
+`
+
 	// Haskell: the context of a class declaration names its superclasses
 	// (`class (Eq a, Show a) => Ord a`). An instance's context constrains a
-	// type variable and is not a supertype.
+	// type variable and is not a supertype; the instance itself, `instance Show2
+	// T`, says that T implements the class, and is recorded as a reference
+	// declared for T. An instance for a type the repository cannot name (`[a]`,
+	// `Maybe a`) has no type to start from.
 	inheritanceQueries["haskell"] = `
 (class (context (apply . (name) @name @reference.extends)))
 (class (context (tuple (apply . (name) @name @reference.extends))))
 (class (context (parens (apply . (name) @name @reference.extends))))
+(instance (name) @name @reference.implementation (type_patterns . (name) @implementer))
 `
 }
