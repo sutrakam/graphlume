@@ -79,7 +79,14 @@ import (
 // redacted before it is cut, so a credential the limit cuts through is
 // replaced whole. Rows written before can hold the first bytes of one, in
 // any language, and only reading the file again removes them.
-const Shared = "14"
+//
+// 15: the SQL analyser no longer reports a common table expression's name, a
+// table function, the argument after FROM in EXTRACT, SUBSTRING, TRIM and
+// OVERLAY, the operand of IS DISTINCT FROM, DUAL, or a word inside a
+// dollar-quoted or escape string or a MySQL `#` comment as a table. SQL is
+// read from string literals in every language, so rows written before can
+// hold such a table anywhere, and only reading the file again removes it.
+const Shared = "15"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).

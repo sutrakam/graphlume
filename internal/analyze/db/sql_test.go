@@ -123,7 +123,10 @@ func TestParseClassifiesAccessMode(t *testing.T) {
 			sql:    "WITH recent AS (SELECT id FROM transactions) SELECT * FROM recent JOIN transaction_events e ON e.transaction_id = recent.id",
 			verb:   "SELECT",
 			access: AccessRead,
-			tables: []string{"transactions", "recent", "transaction_events"},
+			// `recent` is the statement's own expression, not a table: this
+			// list named it until the false tables were removed
+			// (sql_falsetables_test.go).
+			tables: []string{"transactions", "transaction_events"},
 		},
 	}
 
