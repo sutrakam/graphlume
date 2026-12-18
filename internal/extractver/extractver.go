@@ -83,9 +83,9 @@ import (
 // 15: tables and dispatch in many languages at once: Rails schema, Laravel and
 // knex migrations, Alembic, SQLModel and Room declare their tables; a dbt
 // model declares its table and reads its refs, and a seed declares its table;
-// a Django model or TypeORM entity queried from another file is staged as a
-// reference to the class; a serializer is no Django model; PHP, C# and
-// Elixir record the types a container injects; mediator, job and event
+// a Django, TypeORM, Eloquent, Doctrine, EF Core, Ecto or Rails model
+// queried from another file is staged as a reference to the model; a
+// serializer is no Django model; PHP, C# and Elixir record the types a container injects; mediator, job and event
 // dispatch sites and topics named through constants are read. Every file is
 // re-read once.
 const Shared = "15"
