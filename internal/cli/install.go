@@ -385,6 +385,14 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 			continue
 		}
 
+		// A file its owner made read-only is a decision about it: install
+		// replaced it anyway, through a rename that kept the 0444 mode.
+		if fi, err := os.Stat(c.Path); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o200 == 0 {
+			results = append(results, installResult{Client: c.Name, Path: c.Path, Action: "manual",
+				Note: "the file is read-only; make it writable to let install edit it, or add the entry by hand"})
+			continue
+		}
+
 		// A project config is a file of the repository, which can commit it
 		// as a link out of the checkout: neither read nor written then.
 		if isProjectScoped(c, root) {
