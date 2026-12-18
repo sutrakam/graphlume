@@ -735,7 +735,7 @@ func Incremental(
 			if len(facts.Analysis.Accesses) > 0 {
 				tableTouched = true
 			}
-			if len(facts.Analysis.ConfigReads) > 0 {
+			if len(facts.Analysis.ConfigReads) > 0 || len(facts.Infra.Reads) > 0 {
 				configTouched = true
 			}
 			for _, s := range facts.Analysis.Symbols {
@@ -1777,8 +1777,12 @@ func writeIncrementalAnalysis(
 			SrcID: byFQN[a.SrcSymbolFQN], Line: a.Line, Certain: a.Certain,
 		})
 	}
-	usages := make([]registry.ConfigUsage, 0, len(res.ConfigReads))
-	for _, u := range res.ConfigReads {
+	configReads := res.ConfigReads
+	if manifestReads := infraConfigReads(facts.Infra); len(manifestReads) > 0 {
+		configReads = append(append([]analyze.ConfigRead(nil), configReads...), manifestReads...)
+	}
+	usages := make([]registry.ConfigUsage, 0, len(configReads))
+	for _, u := range configReads {
 		usages = append(usages, registry.ConfigUsage{
 			Key: u.Key, Mechanism: u.Mechanism,
 			SrcID: byFQN[u.SrcSymbolFQN], Line: u.Line,

@@ -77,6 +77,7 @@
 package infra
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -303,6 +304,64 @@ type File struct {
 	Units    []Unit    `json:"units,omitempty"`
 	KeySets  []KeySet  `json:"key_sets,omitempty"`
 	Problems []Problem `json:"problems,omitempty"`
+	// Reads are the places this manifest refers to a configuration key by
+	// name: a Terraform `var.x`, a Helm `.Values.a.b`.
+	Reads []KeyRead `json:"reads,omitempty"`
+}
+
+// KeyRead is one reference to a configuration key from inside a manifest.
+//
+// A NAME and a line, like EnvKey, and for the same reason no value: the
+// reference `var.db_password` names the setting and carries nothing it holds.
+type KeyRead struct {
+	// Name is the key as its declaration spells it: `enable_nat_gateway` for
+	// `var.enable_nat_gateway`, `local.azs`, `output.vpc_id`, `frontend.name`
+	// for `.Values.frontend.name`.
+	Name string `json:"name"`
+	Line int    `json:"line"`
+	// Mechanism is one of the Mechanism constants.
+	Mechanism string `json:"mechanism"`
+	// Block is the Terraform address of the top-level block the reference sits
+	// in (`aws_nat_gateway.this`, `module.vpc`, `output.vpc_id`, `local.azs`),
+	// which is the name the HCL parser gives that block. Empty elsewhere.
+	Block string `json:"block,omitempty"`
+	// EnvName is the container environment variable whose value the reference
+	// supplies, when a Helm template writes it under `- name: ENV`. Empty
+	// otherwise.
+	EnvName string `json:"env_name,omitempty"`
+}
+
+// How a manifest referred to a key. The two that end in " derived" cross a
+// directory boundary by name (a module call's argument to the child module's
+// variable, a module's output read from the caller), which the registry rates
+// medium; the others name a key of their own module or chart.
+const (
+	MechanismTerraformVar          = "terraform-var"
+	MechanismTerraformLocal        = "terraform-local"
+	MechanismTerraformModuleArg    = "terraform-module-arg derived"
+	MechanismTerraformModuleOutput = "terraform-module-output derived"
+	MechanismHelmValues            = "helm-values"
+)
+
+// maxReads bounds the references one file contributes.
+const maxReads = 5000
+
+// addRead records one reference, once per (name, line, mechanism).
+func (f *File) addRead(seen map[string]struct{}, r KeyRead) {
+	if len(f.Reads) >= maxReads {
+		return
+	}
+	name, ok := cleanName(r.Name)
+	if !ok || IsRedacted(name) {
+		return
+	}
+	r.Name = name
+	k := r.Name + "\x00" + r.Mechanism + "\x00" + strconv.Itoa(r.Line)
+	if _, dup := seen[k]; dup {
+		return
+	}
+	seen[k] = struct{}{}
+	f.Reads = append(f.Reads, r)
 }
 
 // Bounds. Every one of these is a correctness bound as much as a safety one:
