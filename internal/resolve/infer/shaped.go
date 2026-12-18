@@ -106,6 +106,7 @@ var (
 const (
 	ruleEnclosingScope    = "defined in the enclosing scope"
 	ruleSameFile          = "defined in the same file"
+	ruleDeclaredGlobal    = "a global declared in a declaration file, the only one of that name"
 	ruleNamespace         = "defined in a file that declares the namespace the call names"
 	ruleSameFileSeveral   = "several definitions in the same file"
 	ruleSameFileOtherType = "the only method of this name in the file; which object receives the call is decided at run time"
@@ -1558,6 +1559,25 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 		}
 	}
 
+	if esLanguage(c.spec.Name) && len(c.fr.Imports) > 0 {
+		// A file that imports or exports is a module, and a module sees
+		// another file's names only through what it imports: a top-level
+		// function of another module is local to it, exported or not. What
+		// is left is a global, declared in a declaration file. mocha's
+		// `before(...)` in a test that requires express is the test
+		// runner's global, not the `exports.before` of an example app.
+		var global []registry.SymbolIndexEntry
+		for _, s := range reach {
+			if s.FileID == c.fr.FileID || isDeclarationFile(s.FilePath) {
+				global = append(global, s)
+			}
+		}
+		reach = global
+		if len(reach) == 1 && isDeclarationFile(reach[0].FilePath) {
+			return bound(candidate{reach[0], model.ConfidenceMedium, ruleDeclaredGlobal})
+		}
+	}
+
 	// Past the import, what a bare name denotes is a name in scope. A method
 	// or accessor written in an object literal is a property of that object,
 	// not a name: `vary(this.res, field)` inside `vary (field) {}` is the
@@ -1659,6 +1679,12 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 		return d
 	}
 	return ambiguousCall
+}
+
+// isDeclarationFile reports a TypeScript declaration file (`.d.ts`,
+// `.d.mts`, `.d.cts`), where `declare function f` declares a global.
+func isDeclarationFile(p string) bool {
+	return strings.HasSuffix(p, ".d.ts") || strings.HasSuffix(p, ".d.mts") || strings.HasSuffix(p, ".d.cts")
 }
 
 // reachableByName reports whether a definition the call's file does not reach

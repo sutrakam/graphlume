@@ -53,6 +53,7 @@ const (
 	ReasonMacroSameFile
 	ReasonModuleOutput
 	ReasonSiblingMethod
+	ReasonDeclaredGlobal
 )
 
 // reasonTable maps the stable head of each reason text to its rule.
@@ -105,6 +106,7 @@ var reasonTable = []struct {
 	{"macro defined in the same file", ReasonMacroSameFile, "macro_same_file"},
 	{"the output of the module whose source the block names", ReasonModuleOutput, "module_output"},
 	{ruleSiblingMethod, ReasonSiblingMethod, "sibling_method"},
+	{ruleDeclaredGlobal, ReasonDeclaredGlobal, "declared_global"},
 }
 
 // ClassifyReason returns the rule a stored reason text came from, or
