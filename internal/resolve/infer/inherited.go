@@ -167,6 +167,12 @@ type deferredRef struct {
 	// binding to emit.
 	named      string
 	overriders []string
+
+	// classFile is, for a static reference, the file that declares the
+	// receiver's class. A class may extend one of its own name from another
+	// module (flask's `class Blueprint(SansioBlueprint)`), and the walk, which
+	// goes by name, tells the two apart by file.
+	classFile string
 }
 
 // deferInherited parks a reference pass one refused, if ancestry could
@@ -263,6 +269,7 @@ func (r *Resolver) deferStatic(
 		static:      true,
 		fallback:    fallback,
 		hasFallback: hasFallback,
+		classFile:   sr.filePath,
 	}
 	d.srcID, d.hasSrc = callerAt(fr, ref.Line, ref.Col)
 	r.park(d)
@@ -629,6 +636,12 @@ func inheritedBinding(
 	var declaration candidate
 	haveDeclaration := false
 
+	// selfNamed is set when the receiver's class extends a class of its own
+	// name declared elsewhere: `class Blueprint(SansioBlueprint)`, whose base
+	// is sansio's Blueprint. A type cannot extend itself, so at depth 1 that
+	// name is the parent, not a cycle; its members outside the class's own
+	// file are the parent's.
+	selfNamed := false
 	for depth := 1; depth <= MaxAncestryDepth && len(frontier) > 0; depth++ {
 		var next []string
 		for _, t := range frontier {
@@ -638,6 +651,10 @@ func inheritedBinding(
 				}
 				key := p
 				if _, dup := seen[key]; dup {
+					if depth == 1 && key == d.receiver && d.static && d.classFile != "" && !selfNamed {
+						selfNamed = true
+						next = append(next, p)
+					}
 					continue
 				}
 				seen[key] = struct{}{}
@@ -667,6 +684,10 @@ func inheritedBinding(
 					// for one, and never the base class's own helper.
 					continue
 				}
+				if selfNamed && depth == 1 && anc == d.receiver && c.FilePath == d.classFile {
+					// The class's own member, not its namesake parent's.
+					continue
+				}
 				if !ancestorOwns(d, anc, c) || containsID(owners, c.ID) {
 					// Deduplicated by symbol id: one definition matched through
 					// two ancestor names (or through both the qualified-name and
@@ -675,6 +696,23 @@ func inheritedBinding(
 				}
 				owners = append(owners, c)
 				ownerNames = append(ownerNames, anc)
+			}
+		}
+
+		// The namesake parent is a direct base; the other supertypes the name
+		// answers at this depth may be its own bases, which the walk by name
+		// cannot place. Where it defines the member, it is the one reached.
+		if selfNamed && depth == 1 {
+			var direct []registry.SymbolIndexEntry
+			var directNames []string
+			for i, o := range owners {
+				if ownerNames[i] == d.receiver {
+					direct = append(direct, o)
+					directNames = append(directNames, ownerNames[i])
+				}
+			}
+			if len(direct) > 0 {
+				owners, ownerNames = direct, directNames
 			}
 		}
 
