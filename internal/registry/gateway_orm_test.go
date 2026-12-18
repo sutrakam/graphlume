@@ -121,8 +121,10 @@ func TestORMModelResolutionByFamilyAndCertainty(t *testing.T) {
 
 // TestORMModelResolutionByHint: what the using file says beyond the class's
 // name. A PHP `use` names the namespace, and PSR-4 the file under it; an
-// Elixir alias names the schema's full module; a Rails constant used in the application binds only to a model under
-// app/models.
+// Elixir alias names the schema's full module; an EF Core DbSet is known by
+// its property's name, and one two contexts map to different tables is
+// refused; a Rails constant used in the application binds only to a model
+// under app/models.
 func TestORMModelResolutionByHint(t *testing.T) {
 	idx := ormModelIndex{
 		"tag": {
@@ -136,6 +138,11 @@ func TestORMModelResolutionByHint(t *testing.T) {
 			{path: "lib/real_world/blog/comment.ex", table: "comments", family: "ecto", certain: true, qual: "realworld.blog.comment"},
 			{path: "lib/real_world/forum/comment.ex", table: "forum_comments", family: "ecto", certain: true, qual: "realworld.forum.comment"},
 		},
+		"articlefavorites": {{path: "src/Infrastructure/ConduitContext.cs", table: "articlefavorites", family: "efcore"}},
+		"orders": {
+			{path: "src/A/AContext.cs", table: "orders", family: "efcore"},
+			{path: "src/B/BContext.cs", table: "orders_b", family: "efcore"},
+		},
 	}
 	cases := []struct {
 		module, class, from, family, want string
@@ -148,6 +155,10 @@ func TestORMModelResolutionByHint(t *testing.T) {
 		// An Elixir alias's full module picks that schema.
 		{ormGuessModule, "realworld.forum.comment", "lib/real_world/forum.ex", "ecto", "forum_comments"},
 		{ormGuessModule, "realworld.blog.comment", "lib/real_world/forum.ex", "ecto", "comments"},
+		// An EF Core DbSet property; one two contexts disagree on is refused.
+		{ormGuessModule, "articlefavorites", "src/Features/Add.cs", "efcore", "articlefavorites"},
+		{ormGuessModule, "orders", "src/Features/Add.cs", "efcore", ""},
+		{ormGuessModule, "people", "src/Features/Add.cs", "efcore", ""},
 		// A Rails constant binds only to a model under app/models.
 		{ormGuessModule, "tag", "app/controllers/tags_controller.rb", "activerecord", "rb_tags"},
 		{ormGuessModule, "article", "app/controllers/articles_controller.rb", "activerecord", ""},

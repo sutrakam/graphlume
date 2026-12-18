@@ -32,7 +32,7 @@ var efMethods = ormMethods{
 
 func efCoreStatements(src string) []ORMStatement {
 	if !ormGated(src, "Microsoft.EntityFrameworkCore", "DbContext") {
-		return efContextSites(src, nil)
+		return efContextSites(src, nil, false)
 	}
 	lines := strings.Split(src, "\n")
 	named := map[string]string{} // entity -> stated table
@@ -68,7 +68,7 @@ func efCoreStatements(src string) []ORMStatement {
 		local[e.receiver] = true
 	}
 	out := append(ormDeclarations("efcore", ents), ormSites("efcore", lines, ents, efMethods)...)
-	return append(out, efContextSites(src, local)...)
+	return append(out, efContextSites(src, local, true)...)
 }
 
 // efContextNames are what a DbContext is called when the file does not show
@@ -83,14 +83,16 @@ var efContextNames = []string{"context", "_context", "db", "_db", "dbContext", "
 // name and bound to the table the context's own file declares for it. The
 // chain may continue on following lines (`context\n.Articles\n.Where`).
 // `context.Set<Article>()` names the entity; it is staged with the DbSet
-// naming convention's table, the pluralised entity name.
-func efContextSites(src string, local map[string]bool) []ORMStatement {
+// naming convention's table, the pluralised entity name. A file that
+// imports EF Core (efCore) may use a conventional name with no context type
+// in sight (a field declared in a partial class or a base class).
+func efContextSites(src string, local map[string]bool, efCore bool) []ORMStatement {
 	recv := map[string]bool{}
 	for _, m := range efContext.FindAllStringSubmatch(src, -1) {
 		recv[m[1]] = true
 		recv["_"+m[1]] = true
 	}
-	if len(recv) == 0 {
+	if len(recv) == 0 && !efCore {
 		return nil
 	}
 	for _, n := range efContextNames {
