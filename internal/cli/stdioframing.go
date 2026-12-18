@@ -50,6 +50,9 @@ type stdioSession struct {
 	out     io.Writer
 	pending map[string]struct{}
 	idle    *sync.Cond
+	// negotiated is the protocol version the client's initialize asked
+	// for, as the SDK negotiates it; "" before initialize.
+	negotiated string
 }
 
 // drainTimeout bounds how long end of input waits for unanswered requests.
@@ -227,6 +230,11 @@ func splitMessages(line []byte) []json.RawMessage {
 
 // admit decides what to do with one valid-JSON line: it reports whether the
 // line goes on to the SDK, having answered it here when it does not.
+//
+// Everything the SDK's decoder would return as a read error is answered
+// here, because the SDK ends the session on any read error: a version tag
+// other than "2.0", an id that is not a string, number or null, and a batch
+// once the negotiated protocol version no longer allows batches.
 func (s *stdioSession) admit(line []byte) bool {
 	if len(line) == 0 || line[0] != '[' && line[0] != '{' {
 		s.reply(nil, -32600, "Invalid Request: a message is a JSON object or a batch of them")
@@ -238,27 +246,131 @@ func (s *stdioSession) admit(line []byte) bool {
 			s.reply(nil, -32600, "Invalid Request: empty batch")
 			return false
 		}
+		if v := s.protocolVersion(); v >= batchlessProtocolVersion {
+			s.reply(nil, -32600, "Invalid Request: JSON-RPC batching is not supported in protocol version "+v+"; send one message per line")
+			return false
+		}
+		seen := make(map[string]bool, len(msgs))
+		for _, m := range msgs {
+			env, problem := decodeEnvelope(m)
+			if problem == "" && env.isCall() {
+				if seen[string(env.ID)] {
+					problem = "duplicate id " + string(env.ID) + " in one batch"
+				}
+				seen[string(env.ID)] = true
+			}
+			if problem != "" {
+				s.reply(nil, -32600, "Invalid Request: batch element: "+problem)
+				return false
+			}
+		}
 		for _, m := range msgs {
 			s.trackRequest(m)
 		}
 		return true
 	}
-	var m struct {
-		ID     json.RawMessage `json:"id"`
-		Method *string         `json:"method"`
-		Result json.RawMessage `json:"result"`
-		Error  json.RawMessage `json:"error"`
-	}
-	if err := json.Unmarshal(line, &m); err != nil {
-		s.reply(nil, -32600, "Invalid Request")
+	m, problem := decodeEnvelope(line)
+	if problem != "" {
+		s.reply(m.replyID(), -32600, "Invalid Request: "+problem)
 		return false
 	}
-	if m.Method == nil && len(m.Result) == 0 && len(m.Error) == 0 {
-		s.reply(m.ID, -32600, "Invalid Request: no method")
-		return false
+	if m.Method != nil && *m.Method == "initialize" {
+		s.noteInitialize(m.Params)
 	}
 	s.trackRequest(line)
 	return true
+}
+
+// batchlessProtocolVersion is the first MCP protocol version without
+// JSON-RPC batches.
+const batchlessProtocolVersion = "2025-06-18"
+
+// batchProtocolVersions are the versions before it that the SDK negotiates
+// as asked; any other version asked for is answered with a newer one.
+var batchProtocolVersions = map[string]bool{"2025-03-26": true, "2024-11-05": true}
+
+// noteInitialize records the protocol version an initialize request asks
+// for, as the version the SDK will negotiate.
+func (s *stdioSession) noteInitialize(params json.RawMessage) {
+	var p struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	_ = json.Unmarshal(params, &p)
+	v := p.ProtocolVersion
+	if !batchProtocolVersions[v] && v < batchlessProtocolVersion {
+		v = batchlessProtocolVersion // negotiated up to a supported version
+	}
+	s.mu.Lock()
+	if s.negotiated == "" {
+		s.negotiated = v
+	}
+	s.mu.Unlock()
+}
+
+func (s *stdioSession) protocolVersion() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.negotiated
+}
+
+// envelope is the JSON-RPC part of one message.
+type envelope struct {
+	Version *string         `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  *string         `json:"method"`
+	Params  json.RawMessage `json:"params"`
+	Result  json.RawMessage `json:"result"`
+	Error   json.RawMessage `json:"error"`
+	idOK    bool
+}
+
+func (e envelope) isCall() bool { return e.Method != nil && len(e.ID) > 0 && string(e.ID) != "null" }
+
+// replyID is the id an error answer carries: the message's own when it is a
+// valid id, null otherwise.
+func (e envelope) replyID() json.RawMessage {
+	if e.idOK {
+		return e.ID
+	}
+	return nil
+}
+
+// decodeEnvelope reads one message's envelope and names what makes it an
+// invalid request, or returns "".
+func decodeEnvelope(msg []byte) (envelope, string) {
+	var e envelope
+	if len(msg) == 0 || msg[0] != '{' {
+		return e, "a message is a JSON object"
+	}
+	if err := json.Unmarshal(msg, &e); err != nil {
+		return e, "a member has the wrong type"
+	}
+	e.idOK = validID(e.ID)
+	switch {
+	case !e.idOK:
+		return e, "an id is a string, a number or null"
+	case e.Version == nil || *e.Version != "2.0":
+		return e, `"jsonrpc" must be "2.0"`
+	case e.Method == nil && len(e.Result) == 0 && len(e.Error) == 0:
+		return e, "no method"
+	}
+	return e, ""
+}
+
+// validID reports whether raw is an id the SDK decodes: absent, null, a
+// string or a number.
+func validID(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return true
+	}
+	switch raw[0] {
+	case '"':
+		return true
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return true
+	}
+	return false
 }
 
 func (s *stdioSession) trackRequest(msg []byte) {
