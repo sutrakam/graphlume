@@ -170,6 +170,14 @@ default* below.
 - The walker opens files through the repository root, skips a `.gitignore` linked outside it, and never blocks on a FIFO. Download errors name their kind; an offline loopback model mirror is allowed.
 - Managed Node is installed and used in one pass, including in place of a Node older than 18; `provision: never` holds for packs, `--from` bundles and setup; a failed install exits non-zero; installs stage in their own folders; `doctor --offline` and `--verify-toolchains` report real gaps. A network request the ledger cannot record is still not sent; one to this machine only warns.
 - `impact` in a project outside Git no longer answers every question as a lower bound: an index with no commit to compare is not an index behind HEAD. A fully bound answer whose calls sit at module top level keeps `exact`. The working-tree caveat on every MCP answer is 85 bytes shorter, and `context` states the candidates it left out for relevance in one note, not one sentence each.
+- `--at <rev>` and every other git command GraphLume runs no longer fire the repository's git hooks (`post-checkout`, `reference-transaction` and others, from `.git/hooks` or `core.hooksPath`).
+- A credential in a Markdown heading is redacted in the heading's name, as in the file text; it was stored and printed by `symbol`, `query`, `outline`, `mentions` and `export`.
+- `policy check`, `ci check --fail-on violations` and `arch --fail-on` exit 3 when the index was built at another commit than the one they judge, and `pr-impact` gives no `APPROVE` then; they passed a violating commit the index had not seen.
+- `scip import` refuses GraphLume's own `export --format scip`, whose references are heuristic edges; they came back as `exact`.
+- `index` no longer adds the schema comment to `.graphlume.yml` (only an explicit `init` does), and the comment keeps a byte order mark first and the file's mode.
+- `audit verify` reports lines removed from the end of the live log (the writer keeps a signed head record, `audit.jsonl.head`) and an unchained line written after chained ones.
+- A git listing that does not answer fails the walk instead of dropping the tracked files `.gitignore` covers, which an incremental index then deleted (seen after a SIGKILL during `index --full`); `watch` reads that list again on each update, so a file `.gitignore` newly covers stays indexed.
+- `status` reports an index every reader refuses (not built on this machine) as `UNTRUSTED` with the reason; `index` reads the first page of every table before calling the index up to date, so a damaged table is reported; `hook freshness` gives up at its deadline on an open, silent standard input.
 
 ### Self-hosting and security documentation
 

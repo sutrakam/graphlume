@@ -5696,9 +5696,11 @@ writes its relationships in as `exact`/`compiler` facts. Nothing is ever
 downgraded, so importing a stale index cannot weaken the graph, and importing
 the same index twice is a no-op.
 
-The index is taken on your word. `scip import` does not check which tool wrote
-the file or that it describes the source on disk; naming the file is your
-statement that it does, and its relationships are marked `exact` on that basis.
+The index is taken on your word. `scip import` does not check that the file
+describes the source on disk; naming the file is your statement that it does,
+and its relationships are marked `exact` on that basis. The one producer it
+refuses is GraphLume's own `export --format scip`: its references are
+GraphLume's heuristic edges, not a compiler's.
 The text output ends with a note saying so and `--json` carries
 `"verified": false`. Import only an index you or your CI built from this
 commit. `resolve` never imports an `index.scip` it finds in the repository, and
@@ -6574,6 +6576,13 @@ one) and its confidence, followed by a summary. **Exit status** is 0 when no
 error-severity rule is violated (and, with a plain message, when the repository
 has no `policy:` block), 2 when one is, and 1 when the check itself could not
 run.
+
+The rules read the committed index, so it must be built at `--head`. When it
+was built at another commit (the change under review is not in it),
+`policy check`, `ci check --fail-on violations` and `arch --fail-on` refuse with
+**exit 3** and name the commit it was built at, and `pr-impact` gives no
+`APPROVE`: its verdict is `REVIEW`, with the reason. Run `graphlume index` at
+the head commit first.
 
 `--format sarif` writes SARIF 2.1.0 for GitHub code scanning. Each rule type is
 a SARIF rule with a stable id (`graphlume.policy.max-blast-radius`,
