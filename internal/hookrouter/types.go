@@ -30,6 +30,11 @@ type Input struct {
 	PermissionMode string         `json:"permission_mode"`
 	ToolName       string         `json:"tool_name"`
 	ToolInput      map[string]any `json:"tool_input"`
+	// Partial marks a ToolInput that may lack keys the call has (the resident
+	// hook of an earlier install passes a fixed few). Claude Code replaces the
+	// whole input with the one a hook returns, so no Bash command is rewritten
+	// from a partial one: its timeout and run_in_background would be dropped.
+	Partial bool `json:"-"`
 }
 
 // Output is what the hook answers; nothing is written for a passthrough.

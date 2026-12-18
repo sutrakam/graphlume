@@ -690,3 +690,19 @@ func TestRouterNeverWrapsGL(t *testing.T) {
 		}
 	}
 }
+
+// A hook that passes only part of a Bash input (the resident hook of an
+// earlier install) gets no rewritten command: the input handed back would
+// replace the whole input and drop the call's timeout and run_in_background.
+func TestBashIsNotRewrittenFromAPartialInput(t *testing.T) {
+	r := router(t, &fakeIndex{}, Rules{})
+	whole := bash("go test ./...")
+	if got, _ := routed(t, r, whole); got == "" {
+		t.Fatal("the whole input was not wrapped")
+	}
+	partial := whole
+	partial.Partial = true
+	if got, route := routed(t, r, partial); got != "" || route != hookledger.RoutePassthrough {
+		t.Errorf("a partial input was rewritten to %q (route %s)", got, route)
+	}
+}

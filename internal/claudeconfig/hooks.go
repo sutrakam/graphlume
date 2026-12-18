@@ -222,14 +222,25 @@ func SetHookFor(matcher string) func([]byte) ([]byte, error) {
 	}
 }
 
+// HookMCPKeys marks an mcp_tool entry that passes every key of a Bash, Read
+// and Grep input the router reads or must hand back. An entry without it (an
+// earlier install) passes only part of a Bash input, so the server rewrites no
+// command for it: Claude Code replaces the whole input with the one returned.
+const HookMCPKeys = "2"
+
 // hookMCPEntry is the mcp_tool form: each field the router reads, by ${path}
 // substitution from the hook input.
 func hookMCPEntry() string {
 	return fmt.Sprintf(`{"matcher": %q, "hooks": [{"type": "mcp_tool", "server": %q, "tool": %q, "input": {`+
 		`"tool_name": "${tool_name}", "cwd": "${cwd}", "session_id": "${session_id}", `+
 		`"file_path": "${tool_input.file_path}", "pattern": "${tool_input.pattern}", "path": "${tool_input.path}", `+
-		`"command": "${tool_input.command}", "offset": "${tool_input.offset}", "limit": "${tool_input.limit}"}, `+
-		`"timeout": %d}]}`, HookMatcher, HookMCPServer, HookMCPTool, HookTimeout)
+		`"command": "${tool_input.command}", "offset": "${tool_input.offset}", "limit": "${tool_input.limit}", `+
+		`"pages": "${tool_input.pages}", "glob": "${tool_input.glob}", "type": "${tool_input.type}", `+
+		`"output_mode": "${tool_input.output_mode}", "multiline": "${tool_input.multiline}", `+
+		`"description": "${tool_input.description}", "timeout": "${tool_input.timeout}", `+
+		`"run_in_background": "${tool_input.run_in_background}", `+
+		`"dangerouslyDisableSandbox": "${tool_input.dangerouslyDisableSandbox}", "keys": %q}, `+
+		`"timeout": %d}]}`, HookMatcher, HookMCPServer, HookMCPTool, HookMCPKeys, HookTimeout)
 }
 
 // SetHookMCP returns data with GraphLume's PreToolUse hook in its mcp_tool

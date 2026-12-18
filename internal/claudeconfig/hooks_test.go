@@ -178,6 +178,14 @@ func TestSetHookMCPReplacesTheCommandHook(t *testing.T) {
 	if recorders != 1 {
 		t.Errorf("the post-tool recorder was lost or doubled: %+v", post)
 	}
+	for _, key := range []string{"timeout", "run_in_background", "description", "glob", "output_mode", "pages"} {
+		if !bytes.Contains(out, []byte(`"${tool_input.`+key+`}"`)) {
+			t.Errorf("the entry does not pass %s, so a rewritten input would drop it", key)
+		}
+	}
+	if !bytes.Contains(out, []byte(`"keys": "`+HookMCPKeys+`"`)) {
+		t.Error("the entry does not say which keys it passes")
+	}
 	if !bytes.Contains(out, []byte(`"${tool_input.file_path}"`)) || !bytes.Contains(out, []byte(`"server": "graphlume"`)) {
 		t.Errorf("entry missing fields:\n%s", out)
 	}

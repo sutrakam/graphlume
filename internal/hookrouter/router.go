@@ -164,7 +164,7 @@ func (r *Router) now() time.Time {
 
 func (r *Router) bash(in Input, cmd string) (*Output, string) {
 	pass := hookledger.RoutePassthrough
-	if len(cmd) > maxCommand {
+	if len(cmd) > maxCommand || in.Partial {
 		return nil, pass
 	}
 	// A background command's output is read while it runs; the wrapper has

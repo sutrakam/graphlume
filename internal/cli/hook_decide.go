@@ -21,6 +21,22 @@ func decidePreTool(ctx context.Context, g *Global, in hookrouter.Input, hashes *
 	return answer
 }
 
+// residentPreTool is the hook_pre_tool tool's decision for one call. It is
+// the command hook's decision, kept in the same ledger: without its rows the
+// resident form had no second-Read rule (every whole-file Read of a long file
+// was narrowed again) and no Write interlock (nothing said a Read was
+// narrowed). The row is written before the answer goes out, within the command
+// hook's bound, so the session's next call finds it.
+func residentPreTool(ctx context.Context, g *Global, in hookrouter.Input, hashes *hashcache.Cache, served string) []byte {
+	answer, root, row, record := decidePreToolRecord(ctx, g, in, hashes, served)
+	if record && root != "" {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), preToolTimes(ctx).record)
+		defer cancel()
+		hookledger.Record(rctx, root, row)
+	}
+	return answer
+}
+
 // decidePreToolRecord is decidePreTool with the ledger row to record.
 //
 // The command hook runs as the user, in the user's directory, so it finds the
