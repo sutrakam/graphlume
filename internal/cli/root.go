@@ -426,6 +426,7 @@ func newRoot(g *Global) *cobra.Command {
 	}
 	wireAt(root, g)
 	rejectUnknownCompletionShell(root)
+	refuseStrayArgs(root)
 	registerCompletions(root)
 	applyCommandGroups(root)
 	addActivity(root, g)
@@ -690,6 +691,24 @@ func configTolerant(cmd *cobra.Command) bool {
 		return true
 	}
 	return false
+}
+
+// refuseStrayArgs gives every runnable command that declares no Args
+// cobra.NoArgs. Without a validator cobra accepted anything: `index a b c`
+// exited 0 ("is up to date"), likewise status, resolve, doctor, init and 25
+// more, so a mistyped flag value or a stray path was silently dropped. The
+// root itself is left alone: cobra answers an unknown command there.
+func refuseStrayArgs(root *cobra.Command) {
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c != root && c.Args == nil && (c.RunE != nil || c.Run != nil) {
+			c.Args = cobra.NoArgs
+		}
+		for _, k := range c.Commands() {
+			walk(k)
+		}
+	}
+	walk(root)
 }
 
 // textOnlyOutput marks a command whose output is text only. --json is a
