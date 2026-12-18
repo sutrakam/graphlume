@@ -852,12 +852,12 @@ var (
 	pyDecoratorStart  = relazy.New(`^@\s*([\w.]+)\.\s*(get|post|put|patch|delete|route|api_route)\s*\(`)
 	pyRouterDecl      = relazy.New(`\b(\w+)\s*=\s*(?:fastapi\.)?APIRouter\([^)]*\bprefix\s*=\s*['"]([^'"]*)['"]`)
 	pyBlueprintDecl   = relazy.New(`\b(\w+)\s*=\s*(?:flask\.)?Blueprint\([^)]*\burl_prefix\s*=\s*['"]([^'"]*)['"]`)
-	pyRouterCallStart = relazy.New(`\b(?:APIRouter|Blueprint|include_router|register_blueprint)\s*\(`)
+	pyRouterCallStart = relazy.New(`\b(?:APIRouter|Blueprint|include_router|register_blueprint|mount)\s*\(`)
 	pyIncludeRouter   = relazy.New(`\b(\w+)\.(?:include_router|register_blueprint)\(\s*(\w+)[^)]*\b(?:url_)?prefix\s*=\s*['"]([^'"]*)['"]`)
 	// methods= takes any iterable: a list, a tuple (`('POST',)`) or a set.
 	pyMethodsArg = relazy.New(`methods\s*=\s*(?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})`)
-	pyFuncDecl        = relazy.New(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
-	pyDepends         = relazy.New(`Depends\(\s*([\w.]+)\s*\)`)
+	pyFuncDecl   = relazy.New(`^\s*(?:async\s+)?def\s+(\w+)\s*\(`)
+	pyDepends    = relazy.New(`Depends\(\s*([\w.]+)\s*\)`)
 	// Python spells a string with either quote, and Flask code commonly uses
 	// single ones: @app.route('/x') was read as having no path at all.
 	pyQuoted = relazy.New(`"([^"]*)"|'([^']*)'`)
@@ -878,6 +878,12 @@ func pyFirstQuoted(s string) (string, bool) {
 // pyRouterPrefixes is the prefix every router variable in one file carries:
 // its own APIRouter(prefix=) or Blueprint(url_prefix=), and the prefix of any
 // include_router or register_blueprint in the same file that mounts it.
+// pyAppMount is `app.mount("/p", child)` with the child a variable: a
+// StaticFiles(...) or other application built in place is not a router of
+// this file, and a path that does not start with "/" (a requests session's
+// `mount("https://", adapter)`) is not a route prefix.
+var pyAppMount = relazy.New(`^(\w+)\.mount\s*\(\s*(?:path\s*=\s*)?["'](/[^"']*)["']\s*,\s*(?:app\s*=\s*)?([A-Za-z_][\w.]*)\s*[,)]`)
+
 func pyRouterPrefixes(lines []string) map[string]string {
 	routerPrefixes := make(map[string]string)
 	for i, l := range lines {
@@ -897,6 +903,12 @@ func pyRouterPrefixes(lines []string) map[string]string {
 			parent := im[1]
 			child := im[2]
 			pfx := im[3]
+			routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
+		}
+		if im := pyAppMount.FindStringSubmatch(t); im != nil {
+			// app.mount("/subapi", subapi): a FastAPI or Starlette
+			// sub-application serves its routes below the path.
+			parent, pfx, child := im[1], im[2], im[3]
 			routerPrefixes[child] = joinRoutePath(joinRoutePath(routerPrefixes[parent], pfx), routerPrefixes[child])
 		}
 	}
