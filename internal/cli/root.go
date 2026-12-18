@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 	"github.com/sutrakam/graphlume/internal/binname"
 	"github.com/sutrakam/graphlume/internal/capability"
 	"github.com/sutrakam/graphlume/internal/config"
@@ -612,6 +613,13 @@ func (g *Global) setup(cmd *cobra.Command) error {
 	if shouldRefuseBroadRoot(cmd) {
 		if err := refuseBroadRoot(abs); err != nil {
 			return err
+		}
+		// A bare repository has no work tree: indexing it read the hook
+		// samples, HEAD, config and object files as source and wrote
+		// .graphlume inside the git directory.
+		if acquiregit.IsBareRepository(abs) {
+			return exitRefused(fmt.Errorf("%s is a bare git repository: it has no work tree, so there is nothing to index. "+
+				"Clone it, or add a work tree with 'git worktree add', and run this there", abs))
 		}
 	}
 
