@@ -49,3 +49,36 @@ class ArticleController {
 		}
 	}
 }
+
+// TestCSharpRegistrationsAreTypeUses pins the types a .NET container
+// registration names: both arguments of AddScoped<TService, TImpl>, the one of
+// a factory form, AddHostedService<T> and AddDbContext<T>, and a constructor's
+// parameter types, which is where the container injects.
+func TestCSharpRegistrationsAreTypeUses(t *testing.T) {
+	src := `class Startup {
+  void Register(IServiceCollection services) {
+    services.AddScoped<IOrderStore, SqlOrderStore>();
+    services.AddSingleton<IClock>(sp => new SystemClock());
+    services.AddTransient<Billing.IInvoicer, Billing.Invoicer>();
+    services.AddHostedService<Sweeper>();
+    builder.Services.AddDbContext<TodoDb>();
+    var name = "IGhost, Ghost";
+  }
+}
+class OrderHandler(IOrderStore store, IClock? clock, ILogger<OrderHandler> log) { }
+`
+	got := typeUses(t, "c_sharp", "src/Startup.cs", src)
+	for name, line := range map[string]int{
+		"SqlOrderStore": 3, "IClock": 11, "IInvoicer": 5, "Invoicer": 5, "Sweeper": 6, "TodoDb": 7,
+		"IOrderStore": 11, "ILogger": 11, "OrderHandler": 11,
+	} {
+		if got[name] != line {
+			t.Errorf("%s is a type use on line %d, got line %d (all: %v)", name, line, got[name], got)
+		}
+	}
+	for _, name := range []string{"IGhost", "Ghost", "SystemClock"} {
+		if _, ok := got[name]; ok {
+			t.Errorf("%s is no type use", name)
+		}
+	}
+}
