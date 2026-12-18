@@ -24,6 +24,7 @@ import "strings"
 // guard is a no-op for them.
 var keywordNames = map[string]map[string]bool{
 	"c": keywordSet("if else for while do switch case return goto break continue default sizeof"),
+	"objc": keywordSet("if else for while do switch case return goto break continue default sizeof"),
 	"cpp": keywordSet("if else for while do switch case return goto break continue default sizeof " +
 		"try catch throw new delete namespace template typename"),
 	"c_sharp": keywordSet("if else for foreach while do switch case return goto break continue default " +

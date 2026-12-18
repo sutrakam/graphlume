@@ -1775,6 +1775,13 @@ func (p *genericParser) tagTree(tree *ts.Tree, src []byte) (tags []ts.Tag, imple
 			}
 			tag.NameRange = tag.Range
 		}
+		if p.entry.Name == "objc" && strings.HasPrefix(tag.Kind, "definition.") && isKeywordName("objc", tag.Name) {
+			// `if (x) {` read as a function in a region the parser could not
+			// read. Dropped here and not only when symbols are made, so that a
+			// conditional mask whose parse still holds one is not refused for
+			// it (maskGuard): the plain parse holds it too.
+			continue
+		}
 		if implementer != "" {
 			if isImplTypeParameter(p.lang, impl, implementer, src) {
 				// `impl<T: Bound> Trait for T` names no single type.
