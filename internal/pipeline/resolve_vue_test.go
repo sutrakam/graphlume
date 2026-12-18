@@ -35,6 +35,8 @@ func TestVueResolution(t *testing.T) {
 		{"src/components/CartView.vue:CartView", "src/components/Chip.vue:Chip", high},
 		// A function a component's script exports, imported by a .ts module.
 		{"src/composables/useTotals.ts:useTotals", "src/components/PriceTag.vue:fmt", high},
+		// The template's handler (@click="checkout") is a call by the component.
+		{"src/components/CartView.vue:CartView", "src/components/CartView.vue:checkout", high},
 	}
 	forbid := []want{
 		{Src: "src/components/CartView.vue", Dst: "src/lib/legacy.ts"},
