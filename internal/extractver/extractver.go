@@ -205,6 +205,9 @@ const Shared = "14"
 // level's, and a bare call of a local holding a standard-library member or a
 // call's result is dropped; a table built inside a function that the file
 // declares functions on is a variable (parse/lang_lua_closures.go).
+// bash 1: `\. file` (a `.` with the alias lookup escaped) is recorded as an
+// import of the file, including where the grammar joins that line to the
+// command before it (parse/queries.go).
 // lua 2: `local function f` and `local f = ...` are flagged private: a local
 // of the chunk, which no other file names bare (parse/private.go).
 // dart 1: a parameter of a method or function, function-typed ones included
@@ -246,7 +249,7 @@ const Shared = "14"
 // under one of them is read again once and keeps no rows from that grammar.
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 4, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5, "lua": 2, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
+	"kotlin": 4, "c": 5, "lua": 2, "bash": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

@@ -139,6 +139,7 @@ default* below.
 - A Lua `local function f` (or `local f = ...`) is read as local to its file, and a bare call in another file no longer binds to it: luarocks' spec/build_spec.lua `write_file(...)`, a local alias of `test_env.write_file`, was bound at medium to spec/util/git_repo.lua's own local `write_file` because that file is required.
 - A Ruby bare call bound to the one method of its name in the file, on a type the call is not written in, is `medium`, not `high`: the object it is sent to is decided at run time. On sinatra 369 edges took this rule at `high`, and `status` in `Sinatra::Response#drop_body?` (Rack's `Response#status`) was bound to `Sinatra::Helpers#status`.
 - A call through `super()` (or `self`) in a class that extends a class of its own name from another module (flask's `class Blueprint(SansioBlueprint)`) reaches that parent: the inheritance walk goes by name and skipped the parent as already seen, so `super().__init__()` was bound at `high` to the grandparent, `Scaffold.__init__`.
+- A shell script that sources a file as `\. file` (nvm's tests write `\. ../../nvm.sh`) records the import, so the test is linked to the script it sources; the escaped `.` was read as a command of its own name, and after the first such line the grammar folded the rest into the command before.
 
 ### Evidence files and overlapping pull requests
 - `verify --evidence <file>` and `pr-impact --evidence <file>` write the edges

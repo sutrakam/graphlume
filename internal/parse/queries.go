@@ -1008,13 +1008,21 @@ var importQueries = map[string]string{
 	// concatenation), because which spellings name a file of the repository is a
 	// question about text that bashImport (lang_bash.go) answers.
 	//
+	// `\. file` is `.` with the alias lookup escaped (nvm's tests write it
+	// so), and the same command. The grammar joins a line that starts with
+	// `\` to the command on the line before, so after the first such line
+	// `\.` and its path arrive as two more words of that command; the second
+	// pattern reads them there.
+	//
 	// bats's `load helper` names a file beside the test too. The command name is
 	// captured as the alias so that bashImport can tell the two apart (and keeps
 	// `load` only in a .bats file, where it is not some script's own function);
 	// it is cleared there, because an alias would read as a module qualifier.
 	"bash": `
 (command (command_name (word) @alias) . [(word) (string) (raw_string) (concatenation)] @path
-  (#any-of? @alias "source" "." "load"))
+  (#any-of? @alias "source" "." "\\." "load"))
+(command (word) @alias . [(word) (string) (raw_string) (concatenation)] @path
+  (#match? @alias "^\\s*\\\\[.]$"))
 `,
 
 	// R: `source("x.R")` and `sys.source("x.R", env)` name a file; `library(pkg)`,

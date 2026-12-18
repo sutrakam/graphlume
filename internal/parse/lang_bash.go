@@ -37,7 +37,7 @@ import (
 func init() {
 	registerDefinitions("bash", `
 (command name: (command_name (word) @name) @reference.call
-  (#not-any-of? @name "source" "." "load"))
+  (#not-any-of? @name "source" "." "\\." "load"))
 ; A function handed to a command that runs it: bats's "run fetch x", "time fn",
 ; "trap cleanup EXIT". The tag is the word alone, so the call is bare.
 (command (command_name (word) @_r) . (word) @name @reference.call
