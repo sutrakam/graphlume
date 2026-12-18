@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -406,13 +408,21 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 		from = `table_accesses a JOIN files f ON f.id = a.file_id`
 	}
 	args := append([]any{runID}, wargs...)
+	// An access through an ORM model declared in another file is stored as a
+	// reference to the model (model.EntityRef) and counted under the table
+	// it was bound to, with that table's literal accesses: grouped by the
+	// stored text it was one more "table" per importing module, and the
+	// table itself showed none of its reads. The rows are grouped as stored
+	// (the plan keeps idx_access_run_table) and merged by name below.
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT a.table_name,
 		       COALESCE(a.bound_symbol_id, 0),
 		       SUM(CASE WHEN a.access IN ('READ','READ_WRITE') THEN 1 ELSE 0 END),
 		       SUM(CASE WHEN a.access IN ('WRITE','READ_WRITE') THEN 1 ELSE 0 END),
 		       COUNT(*),
-		       SUM(CASE WHEN a.certain = 0 THEN 1 ELSE 0 END)
+		       SUM(CASE WHEN a.certain = 0 THEN 1 ELSE 0 END),
+		       CASE WHEN a.table_name GLOB '`+model.EntityRefPrefix+`*'
+		            THEN COALESCE((SELECT lower(t.name) FROM symbols t WHERE t.id = a.bound_symbol_id), '') ELSE '' END
 		  FROM `+from+`
 		 WHERE a.index_run_id = ?`+where+`
 		 GROUP BY a.table_name, a.bound_symbol_id
@@ -423,17 +433,46 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 	defer func() { _ = rows.Close() }()
 
 	var out []TableUsage
+	at := map[string]int{}
+	merged := false
 	for rows.Next() {
 		var u TableUsage
 		var boundID sql.NullInt64
-		if err := rows.Scan(&u.Table, &boundID, &u.Readers, &u.Writers, &u.Accesses, &u.Uncertain); err != nil {
+		var boundName string
+		if err := rows.Scan(&u.Table, &boundID, &u.Readers, &u.Writers, &u.Accesses, &u.Uncertain, &boundName); err != nil {
 			return nil, err
 		}
 		if boundID.Valid && boundID.Int64 > 0 {
 			u.SymbolID = boundID.Int64
 			u.Declared = true
 		}
+		if _, class, ok := model.ParseEntityRef(u.Table); ok {
+			if boundName != "" {
+				u.Table = boundName
+			} else {
+				// Not bound: no file here declares the model's table.
+				u.Table = strings.ToLower(class) + " (ORM model; no table declared for it here)"
+			}
+		}
+		key := u.Table + "\x00" + strconv.FormatInt(u.SymbolID, 10)
+		if i, ok := at[key]; ok {
+			out[i].Readers += u.Readers
+			out[i].Writers += u.Writers
+			out[i].Accesses += u.Accesses
+			out[i].Uncertain += u.Uncertain
+			merged = true
+			continue
+		}
+		at[key] = len(out)
 		out = append(out, u)
+	}
+	if merged {
+		sort.SliceStable(out, func(i, j int) bool {
+			if out[i].Accesses != out[j].Accesses {
+				return out[i].Accesses > out[j].Accesses
+			}
+			return out[i].Table < out[j].Table
+		})
 	}
 	return out, rows.Err()
 }
