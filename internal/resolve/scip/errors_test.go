@@ -317,3 +317,20 @@ func TestSkipLeavesOutChangedDocuments(t *testing.T) {
 		t.Fatalf("skipped %q (%d), emitted %v", skipped, st.DocumentsSkipped, emitted)
 	}
 }
+
+// CLI end-to-end CFG-2: importing GraphLume's own `export --format scip`
+// stored 267 of the index's heuristic edges as exact compiler edges.
+func TestSelfExportIsRefused(t *testing.T) {
+	md := metadata("file:///graphlume-export")
+	md.ToolInfo = &scippb.ToolInfo{Name: SelfExportTool, Version: "dev"}
+	emitted := 0
+	_, err := New(Options{RepoRoot: "/build/repo", KnownPaths: knownPaths()}).Ingest(context.Background(),
+		bytes.NewReader(indexBytes(t, md, serviceDoc())),
+		func(context.Context, *FileFacts) error { emitted++; return nil })
+	if !errors.Is(err, ErrSelfExport) {
+		t.Fatalf("want ErrSelfExport, got %v", err)
+	}
+	if emitted != 0 {
+		t.Fatalf("%d documents emitted from a self export", emitted)
+	}
+}

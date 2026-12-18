@@ -43,3 +43,11 @@ func TestForFormatRejectsUnknown(t *testing.T) {
 		t.Fatal("ForFormat(\"parquet\") = nil error, want an error naming the supported formats")
 	}
 }
+
+// scip.SelfExportTool, which scip import refuses, must name what this
+// package's SCIP export writes (CLI end-to-end CFG-2).
+func TestSCIPToolNameIsTheOneImportRefuses(t *testing.T) {
+	if SCIPToolName != "graphlume-export" {
+		t.Fatalf("SCIPToolName = %q; keep internal/resolve/scip.SelfExportTool equal to it", SCIPToolName)
+	}
+}

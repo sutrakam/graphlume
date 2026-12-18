@@ -2034,9 +2034,11 @@ writes its relationships in as `exact`/`compiler` facts. Nothing is ever
 downgraded, so importing a stale index cannot weaken the graph, and importing
 the same index twice is a no-op.
 
-The index is taken on your word. `scip import` does not check which tool wrote
-the file or that it describes the source on disk; naming the file is your
-statement that it does, and its relationships are marked `exact` on that basis.
+The index is taken on your word. `scip import` does not check that the file
+describes the source on disk; naming the file is your statement that it does,
+and its relationships are marked `exact` on that basis. The one producer it
+refuses is GraphLume's own `export --format scip`: its references are
+GraphLume's heuristic edges, not a compiler's.
 The text output ends with a note saying so and `--json` carries
 `"verified": false`. Import only an index you or your CI built from this
 commit. `resolve` never imports an `index.scip` it finds in the repository, and
