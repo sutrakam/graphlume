@@ -26,8 +26,11 @@ var doctrineMethods = ormMethods{
 }
 
 func doctrineStatements(src string) []ORMStatement {
-	if !strings.Contains(src, `Doctrine\ORM`) {
+	if !strings.Contains(src, `Doctrine\`) {
 		return nil
+	}
+	if !strings.Contains(src, `Doctrine\ORM`) {
+		return doctrineCrossFile(src, nil)
 	}
 	lines := strings.Split(src, "\n")
 	var ents []ormEntity
@@ -72,5 +75,5 @@ func doctrineStatements(src string) []ORMStatement {
 			}
 		}
 	}
-	return out
+	return append(out, doctrineCrossFile(src, byName)...)
 }
