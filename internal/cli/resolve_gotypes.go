@@ -89,7 +89,7 @@ func renderGoTypes(out io.Writer, mode config.AccuracyMode, o pipeline.GoTypesOu
 		fmt.Fprintf(out, "    NOT IMPORTED: %v\n", o.Err)
 		return
 	}
-	fmt.Fprintf(out, "    proven:    %d call(s) and %d construction(s); %d edge(s) raised from heuristic to exact, %d new\n",
+	fmt.Fprintf(out, "    proven:    %d call site(s) and %d construction(s), one edge per caller and callee; %d edge(s) raised from heuristic to exact, %d new\n",
 		c.Calls, c.Constructs, o.Import.Edges.Upgraded, o.Import.Edges.Inserted)
 	if n := o.Import.Contradicted; n > 0 {
 		fmt.Fprintf(out, "    withdrawn: %d heuristic call edge(s) the compiler proves false (it resolved the same call to something else)\n", n)

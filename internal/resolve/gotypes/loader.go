@@ -846,7 +846,10 @@ func (l *loader) checkVariant(j *job, u *unit, v variant, ov *override, extract 
 		if flags.stubbed {
 			u.stubbed = true
 		}
-		sk.n.FilesChecked += len(files)
+		// The files this variant reports, not every file it checked: the
+		// in-package test variant re-checks the package's own files, and
+		// counting them again printed more files than the repository holds.
+		sk.n.FilesChecked += len(reportFiles)
 	}
 	if extract && pkg != nil {
 		x := &extractor{l: l, s: sk, info: info, pkg: pkg}
