@@ -297,7 +297,9 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 	if len(patches) > 1 {
 		resp.Summary = fmt.Sprintf("Patch of %d files: %d definition(s) changed, %d caller(s) broken by name and arity.",
 			len(patches), changed, broken)
-		resp.Notes = append(resp.Notes, summaries...)
+		for _, sm := range summaries {
+			resp.Notes = append(resp.Notes, reportLines(sm)...)
+		}
 	} else if len(summaries) > 0 {
 		resp.Summary = strings.Join(summaries, "; ")
 	}
@@ -329,6 +331,7 @@ func (s *Server) analyzePatch(ctx stdctx.Context, req *sdk.CallToolRequest, args
 				"type-checked with and without the patch; %d error(s) are new with it.", len(errs)))
 		}
 	}
+	resp.splitSummaryLines()
 	return s.reply(ctx, req, resp)
 }
 

@@ -284,7 +284,8 @@ func analyzePatch(
 	safe := len(impactedCallers) == 0 && incomplete == ""
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Speculative Dry-Run for %s (%s):\n", normPath, parser.Language())
+	// The verdict shares the first line, which is the answer's summary.
+	fmt.Fprintf(&b, "Speculative Dry-Run for %s (%s): ", normPath, parser.Language())
 	if safe {
 		fmt.Fprintf(&b, "✓ SAFE: 0 broken callers. %d symbol changes detected.\n", len(diffs))
 	} else if len(impactedCallers) == 0 {
