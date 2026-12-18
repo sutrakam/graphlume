@@ -162,7 +162,10 @@ type Pin struct {
 
 	// DockerEntry is the argv prefix inside the image, before this package's
 	// own arguments. Kept as data because it is the thing most likely to change
-	// when the image is rebuilt.
+	// when the image is rebuilt. For the npm-channel indexers the image is
+	// plain Node and this is the entry point of NPMPackage at Version, which
+	// a container that does not see the repository installs once
+	// (dockerNodeCommand).
 	DockerEntry []string
 
 	// ReleaseURL and ReleaseSHA256 locate and verify a standalone single-binary
@@ -236,7 +239,7 @@ var fixedPins = []Pin{
 		},
 		Image:       "node",
 		ImageDigest: "sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb",
-		DockerEntry: []string{"npx", "-y", "@sourcegraph/scip-typescript@0.3.14"},
+		DockerEntry: []string{"scip-typescript"},
 	},
 	{
 		Indexer:       SCIPPython,
@@ -249,7 +252,7 @@ var fixedPins = []Pin{
 		TarballSHA256: "2fbf424f75d83bcc2815d37e3fba55272a1456f957c60a3fdbeaa93fcb015653",
 		Image:         "node",
 		ImageDigest:   "sha256:e13726ca604184d7a91fcacab1fc09eefd642dc28e79ac34e85540dd93b78cfb",
-		DockerEntry:   []string{"npx", "-y", "@sourcegraph/scip-python@0.6.8"},
+		DockerEntry:   []string{"scip-python"},
 	},
 	{
 		// scip-dotnet is a .NET tool: a NuGet package that `dotnet tool install`

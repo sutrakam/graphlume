@@ -793,11 +793,26 @@ without a `tsconfig.json` is indexed with a tsconfig GraphLume infers and writes
 to the output mount; scip-typescript's own `--infer-tsconfig`, which writes into
 the project, is never used in a container, and if the inferred tsconfig cannot
 be written the project is not indexed and the run reports why. Their image is plain
-Node, and the pinned indexer package is fetched by `npx` on the first run into
-GraphLume's own npm cache (`node-cache`, mode 0700, beside the toolchain
-directory, mounted at `/npm-cache`). Once a run of that exact pinned package
-has succeeded, every later run has `--network=none` and reads only the cache;
-a new pin is fetched online once. Every indexer container is bounded by
+Node, so the pinned indexer package has to be fetched once, and a cloned
+repository must not decide where from: npm reads a `.npmrc` from its working
+directory (registry, scoped registries, proxy, CA file, `script-shell`,
+`node-options`), and `npx` runs a copy of the package it finds in that
+directory's `node_modules` in place of the pinned one. So no container has the
+network and the repository together. The fetch is its own container: it has the
+network and GraphLume's own directory (`node-cache`, mode 0700, beside the
+toolchain directory, mounted at `/npm-cache`), the repository is not mounted,
+and it runs `npm install` of the exact pinned version from
+`https://registry.npmjs.org/`, named on the command line, without install
+scripts, in a directory GraphLume has just emptied. The container that reads
+the repository always has `--network=none`, starts the installed package
+directly (neither `npx` nor `npm` runs there), and has `/npm-cache` read-only,
+so what runs on one repository cannot change what runs on the next. If the
+fetch fails the repository is not opened in a container. Once that exact pin is
+installed no later run fetches; a new pin is fetched once. The fetch is one
+line in the network ledger. It trusts the npm registry over TLS for the pinned
+version and its dependencies: the tarball digests GraphLume records are checked
+when it installs an indexer on the host, not in this container. Every indexer
+container is bounded by
 `--memory` and `--cpus` from `accuracy.indexers.container_memory` (default
 `4g`) and `accuracy.indexers.container_cpus` (default `2`), user config only.
 

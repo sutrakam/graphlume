@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/childenv"
@@ -218,10 +219,21 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 		defer cmd.cleanup()
 	}
 
-	res, runErr := e.Runner.Run(ctx, cmd)
-	recordErr(e.Audit, ActionIndex, AuditRecord{
-		Indexer: inst.Indexer, Language: p.Language, Result: res,
-	}, runErr)
+	var res Result
+	var runErr error
+	fetched := true
+	if cmd.fetch != nil {
+		// The pinned package is fetched by a container that does not see
+		// the repository. Without it there is nothing to run on the
+		// repository, so a failed fetch is the result of this run.
+		res, fetched, runErr = e.fetchNodePackage(ctx, inst, p, cmd.fetch)
+	}
+	if fetched {
+		res, runErr = e.Runner.Run(ctx, cmd)
+		recordErr(e.Audit, ActionIndex, AuditRecord{
+			Indexer: inst.Indexer, Language: p.Language, Result: res,
+		}, runErr)
+	}
 	work := filepath.Join(outDir, slugFor(p))
 	for attempt := 0; attempt < 3; attempt++ {
 		retry, ok := fallbackCommand(inst, e.kindFor(p.Language), cmd, res, runErr, work, repoRoot)
@@ -237,11 +249,6 @@ func (e *Executor) Run(ctx context.Context, inst Installed, p Project, repoRoot,
 
 	if inst.Indexer == SCIPJava && e.kindFor(p.Language) == RunnerDocker && e.ContainerWorkcopy && runErr == nil && res.ExitCode == 0 && !JVMHomeWarmed() {
 		_ = MarkJVMHomeWarmed()
-	}
-	if cmd.warmMarker != "" && runErr == nil && res.ExitCode == 0 {
-		// The pinned package is in the npm cache now: the next run of this
-		// indexer needs no network.
-		_ = os.WriteFile(cmd.warmMarker, nil, 0o600)
 	}
 
 	ex := Execution{
@@ -778,6 +785,22 @@ func dirExists(path string) bool {
 }
 
 // dockerNodeCommand builds the container invocation for Node-based indexers (scip-python, scip-typescript).
+//
+// The image is plain Node, so the pinned indexer package has to be fetched
+// once. npm takes its configuration from the working directory: a project
+// .npmrc there names the registry (and scoped registries, a proxy, a CA file,
+// script-shell, node-options), and `npx` runs a copy of the package found in
+// that directory's node_modules in place of the pinned one. A cloned
+// repository must decide neither, so there are two containers and no single
+// one has both the network and the repository:
+//
+//   - the fetch (Command.fetch, only until the package is installed): network
+//     on, GraphLume's own cache directory mounted, the repository not mounted,
+//     working directory and HOME a directory GraphLume has just made empty;
+//   - the index run (the Command returned): the repository read-only,
+//     --network=none always, the installed package's own entry point started
+//     directly (no npx, no npm), and the cache directory read-only, so what
+//     runs on one repository cannot change what runs on the next.
 func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, outDir, indexPath string) (Command, error) {
 	docker, err := e.Runner.LookPath(string(ToolDocker))
 	if err != nil {
@@ -788,6 +811,12 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		return Command{}, errs.New(errs.KindInvalid, "indexer.Run",
 			"docker runner requires a pinned image digest")
 	}
+	pin, ok := PinFor(languageOf(inst.Indexer))
+	if !ok || pin.NPMPackage == "" || pin.Version == "" || pin.Binary == "" {
+		return Command{}, errs.New(errs.KindInternal, "indexer.Run",
+			"no pinned npm package for indexer "+string(inst.Indexer))
+	}
+	spec := pin.NPMPackage + "@" + pin.Version
 
 	const workMount, outMount = "/work", "/out"
 	workdir := workMount
@@ -795,16 +824,39 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		workdir = workMount + "/" + rel
 	}
 
+	// GraphLume's own cache directory holds npm's download cache and, under
+	// tools/, one installed copy of each pinned package. Without a user cache
+	// directory it is made beside the output and lasts for this run only.
+	cache := NodeCacheDir()
+	if cache == "" || safefile.MkdirPrivate(cache) != nil {
+		cache = filepath.Join(outDir, "node-cache")
+		if err := os.MkdirAll(cache, 0o700); err != nil {
+			return Command{}, errs.Wrap(errs.KindInternal, "indexer.Run",
+				fmt.Errorf("creating the indexer package directory: %w", err))
+		}
+	}
+	tool := nodeToolName(spec)
+	toolMount := nodeCacheMount + "/tools/" + tool
+	fetch := &nodeFetch{
+		spec:      spec,
+		dir:       filepath.Join(cache, "tools", tool),
+		installed: filepath.Join(cache, "tools", tool, "node_modules", filepath.FromSlash(pin.NPMPackage), "package.json"),
+		marker:    filepath.Join(cache, nodeWarmedMarker([]string{"npx", "-y", spec})),
+	}
+
 	// The checkout is read-only: scip-typescript and scip-python only read
 	// it, and every file GraphLume writes for them (an inferred tsconfig, the
 	// index) goes to the output mount. scip-typescript's --infer-tsconfig,
-	// which writes into the project, is never used here (see below). No capabilities, no privilege
-	// escalation, bounded memory and CPU.
+	// which writes into the project, is never used here (see below). No
+	// network, no capabilities, no privilege escalation, bounded memory and
+	// CPU.
 	args := []string{
 		"run", "--rm",
 		"-v", repoRoot + ":" + workMount + ":ro",
 		"-v", outDir + ":" + outMount,
+		"-v", cache + ":" + nodeCacheMount + ":ro",
 		"-w", workdir,
+		"--network=none",
 		"--cap-drop=ALL", "--security-opt=no-new-privileges",
 	}
 	args = append(args, e.containerLimits()...)
@@ -815,25 +867,11 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 	if e.NodeHeapMB > 0 {
 		args = append(args, "-e", fmt.Sprintf("NODE_OPTIONS=--max-old-space-size=%d", e.NodeHeapMB))
 	}
+	// Nothing below starts npm. Should the indexer ever do so, it finds the
+	// cache and is told not to reach for a registry.
+	args = append(args, "-e", "npm_config_cache="+nodeCacheMount, "-e", "npm_config_offline=true")
 
-	// The image is plain Node, so npx fetches the pinned package on the
-	// first run. It is fetched into GraphLume's own npm cache, mounted here;
-	// once one run of this package has succeeded the cache holds it, and
-	// every later run has no network at all and reads only the cache.
-	entry := inst.DockerEntryOr("npx")
-	var warmMarker string
-	if cache := NodeCacheDir(); cache != "" && safefile.MkdirPrivate(cache) == nil {
-		args = append(args, "-v", cache+":"+nodeCacheMount, "-e", "npm_config_cache="+nodeCacheMount)
-		marker := filepath.Join(cache, nodeWarmedMarker(entry))
-		if _, err := os.Stat(marker); err == nil {
-			args = append(args, "--network=none", "-e", "npm_config_offline=true")
-		} else {
-			warmMarker = marker
-		}
-	}
-
-	args = append(args, inst.Image)
-	args = append(args, entry...)
+	args = append(args, inst.Image, toolMount+"/node_modules/.bin/"+pin.Binary)
 
 	outIndex := outMount + "/" + filepath.Base(indexPath)
 	switch p.Language {
@@ -861,15 +899,131 @@ func (e *Executor) dockerNodeCommand(inst Installed, p Project, rel, repoRoot, o
 		args = append(args, "--environment", "[]")
 	}
 
-	return Command{Path: docker, Args: args, Env: os.Environ(), warmMarker: warmMarker}, nil
+	// The docker CLI's own environment (DOCKER_HOST, DOCKER_CONFIG); neither
+	// container gets any of it beyond the -e values listed.
+	env := os.Environ()
+	cmd := Command{Path: docker, Args: args, Env: env}
+	if !fetch.done() {
+		fetch.cmd = e.nodeFetchCommand(docker, inst.Image, cache, toolMount, spec)
+		fetch.cmd.Env = env
+		cmd.fetch = fetch
+	}
+	return cmd, nil
 }
 
-// nodeCacheMount is where the npm cache is mounted in a Node indexer
-// container.
+// nodeRegistry is the one registry the pinned Node indexer packages are
+// fetched from in a container. It is given on the command line, which npm
+// ranks above every configuration file.
+const nodeRegistry = "https://registry.npmjs.org/"
+
+// nodeFetch is the one-time fetch of a pinned Node indexer package into
+// GraphLume's cache directory, by a container that does not see the
+// repository.
+type nodeFetch struct {
+	// cmd is the container that installs the package.
+	cmd Command
+	// spec is the pinned package, name@version.
+	spec string
+	// dir is the host directory the package is installed under. It is
+	// emptied before the fetch.
+	dir string
+	// installed is a file of the installed package: proof on the host that
+	// the fetch produced it.
+	installed string
+	// marker records one successful fetch of this exact pin.
+	marker string
+}
+
+// done reports whether this exact pin was fetched before and is still there.
+func (f *nodeFetch) done() bool {
+	if _, err := os.Stat(f.marker); err != nil {
+		return false
+	}
+	_, err := os.Stat(f.installed)
+	return err == nil
+}
+
+// nodeFetchCommand builds the container that installs spec under toolMount.
+// It has the network and GraphLume's cache directory, and nothing of the
+// repository: no mount, and a working directory and HOME that Executor.Run
+// empties first, so npm finds no project or user .npmrc and no node_modules.
+// Install scripts are not run.
+func (e *Executor) nodeFetchCommand(docker, image, cache, toolMount, spec string) Command {
+	args := []string{
+		"run", "--rm",
+		"-v", cache + ":" + nodeCacheMount,
+		"-w", toolMount,
+		"--cap-drop=ALL", "--security-opt=no-new-privileges",
+	}
+	args = append(args, e.containerLimits()...)
+	if uid := currentUser(); uid != "" {
+		args = append(args, "-u", uid)
+	}
+	args = append(args,
+		"-e", "HOME="+toolMount,
+		"-e", "npm_config_cache="+nodeCacheMount,
+		"-e", "npm_config_update_notifier=false",
+		image,
+		"npm", "install",
+		"--prefix", toolMount,
+		"--registry="+nodeRegistry,
+		"--ignore-scripts", "--no-audit", "--no-fund", "--loglevel", "error",
+		spec,
+	)
+	return Command{Path: docker, Args: args}
+}
+
+// nodeFetchMu keeps two projects of one language from installing the same
+// package into the same directory at once.
+var nodeFetchMu sync.Mutex
+
+// fetchNodePackage runs f and reports whether the package is now installed.
+// When it is not, the result and error are the fetch's, and are what the
+// index run reports.
+func (e *Executor) fetchNodePackage(ctx context.Context, inst Installed, p Project, f *nodeFetch) (Result, bool, error) {
+	nodeFetchMu.Lock()
+	defer nodeFetchMu.Unlock()
+	if f.done() {
+		// Another project's run fetched it while this one waited.
+		return Result{}, true, nil
+	}
+	_ = os.Remove(f.marker)
+	// An empty directory: no .npmrc and no node_modules from anything that
+	// ran before, and nothing left of a fetch that stopped half way.
+	if err := os.RemoveAll(f.dir); err != nil {
+		return Result{}, false, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("emptying the indexer package directory: %w", err))
+	}
+	if err := os.MkdirAll(f.dir, 0o700); err != nil {
+		return Result{}, false, errs.Wrap(errs.KindInternal, "indexer.Run", fmt.Errorf("creating the indexer package directory: %w", err))
+	}
+	if err := recordFetch("indexer.Run", ToolDocker, urlHost(nodeRegistry, ""), f.spec); err != nil {
+		return Result{}, false, err
+	}
+	cmd := f.cmd
+	cmd.Timeout = e.timeout()
+	res, runErr := e.Runner.Run(ctx, cmd)
+	recordErr(e.Audit, ActionProvision, AuditRecord{
+		Indexer: inst.Indexer, Language: p.Language, Tool: ToolDocker, Result: res,
+	}, runErr)
+	if runErr != nil || res.ExitCode != 0 {
+		return res, false, runErr
+	}
+	if _, err := os.Stat(f.installed); err != nil {
+		return res, false, errs.New(errs.KindUnsupported, "indexer.Run",
+			"npm install "+f.spec+" reported success but did not install the package")
+	}
+	// The pinned package is installed: the next run needs no fetch.
+	_ = os.WriteFile(f.marker, nil, 0o600)
+	return res, true, nil
+}
+
+// nodeCacheMount is where GraphLume's cache directory is mounted in a Node
+// indexer container.
 const nodeCacheMount = "/npm-cache"
 
-// NodeCacheDir is the npm cache the Node indexer containers share, beside
-// the toolchain directory, or "" when there is no user cache directory.
+// NodeCacheDir is the directory the Node indexer containers share, beside
+// the toolchain directory, or "" when there is no user cache directory. It
+// holds npm's download cache and the installed pinned packages (tools/).
 func NodeCacheDir() string {
 	tc := ToolchainsDir()
 	if tc == "" {
@@ -879,11 +1033,15 @@ func NodeCacheDir() string {
 }
 
 // nodeWarmedMarker names the file, in NodeCacheDir, that records one
-// successful run of the container entry: the cache then holds that exact
-// pinned package. A new pin has a new name, so it is fetched online once.
+// successful fetch of the container entry: the directory then holds that
+// exact pinned package. A new pin has a new name, so it is fetched once.
 func nodeWarmedMarker(entry []string) string {
-	name := strings.NewReplacer("/", "_", "@", "_", " ", "_", ":", "_", "\\", "_").Replace(strings.Join(entry, " "))
-	return ".graphlume-warmed-" + name
+	return ".graphlume-warmed-" + nodeToolName(strings.Join(entry, " "))
+}
+
+// nodeToolName turns a package spec into one path element.
+func nodeToolName(s string) string {
+	return strings.NewReplacer("/", "_", "@", "_", " ", "_", ":", "_", "\\", "_").Replace(s)
 }
 
 // findPythonVenv locates a virtual environment for projectDir, checking

@@ -41,11 +41,18 @@ func TestNodeRunnerArgsAreConfined(t *testing.T) {
 		t.Run(string(tc.ix), func(t *testing.T) {
 			e := nodeRunnerFixture(t)
 			first := nodeRunnerArgs(t, e, tc.ix, tc.lang)
-			if first.warmMarker == "" {
-				t.Fatal("first run records no warm marker")
+			if first.fetch == nil {
+				t.Fatal("first run fetches nothing")
 			}
-			if err := os.WriteFile(first.warmMarker, nil, 0o600); err != nil {
+			// What a successful fetch leaves: the installed package and
+			// the marker for this pin.
+			if err := os.MkdirAll(filepath.Dir(first.fetch.installed), 0o700); err != nil {
 				t.Fatal(err)
+			}
+			for _, f := range []string{first.fetch.installed, first.fetch.marker} {
+				if err := os.WriteFile(f, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			cmd := nodeRunnerArgs(t, e, tc.ix, tc.lang)
 			for _, want := range []string{"--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
@@ -54,27 +61,50 @@ func TestNodeRunnerArgsAreConfined(t *testing.T) {
 					t.Errorf("missing %s in %v", want, cmd.Args)
 				}
 			}
-			if cmd.warmMarker != "" {
-				t.Errorf("a warmed run still records a marker: %s", cmd.warmMarker)
+			if cmd.fetch != nil {
+				t.Errorf("a warmed run still fetches: %v", cmd.fetch.cmd.Args)
 			}
 		})
 	}
 }
 
-// TestNodeRunnerFirstRunFillsTheCacheOnline checks the one run that may use
-// the network: the first, which fetches the pinned package into GraphLume's
-// own npm cache. Everything else is confined already.
+// TestNodeRunnerFirstRunFillsTheCacheOnline checks the one container that may
+// use the network: the fetch of the pinned package into GraphLume's own
+// directory, which does not see the repository. The index run that follows
+// is offline already and can only read that directory.
 func TestNodeRunnerFirstRunFillsTheCacheOnline(t *testing.T) {
 	e := nodeRunnerFixture(t)
 	e.ContainerMemory, e.ContainerCPUs = "6g", "3"
 	cmd := nodeRunnerArgs(t, e, SCIPTypeScript, LangTypeScript)
-	if slices.Contains(cmd.Args, "--network=none") {
-		t.Fatalf("offline before the cache was filled: %v", cmd.Args)
+	if cmd.fetch == nil {
+		t.Fatal("nothing fetches the pinned package before the first run")
 	}
-	joined := strings.Join(cmd.Args, " ")
-	for _, want := range []string{"--cap-drop=ALL", "--memory=6g", "--cpus=3", "/repo:/work:ro", NodeCacheDir() + ":/npm-cache", "npm_config_cache=/npm-cache"} {
+	fetch := cmd.fetch.cmd.Args
+	if slices.Contains(fetch, "--network=none") {
+		t.Fatalf("the fetch has no network: %v", fetch)
+	}
+	joined := strings.Join(fetch, " ")
+	for _, want := range []string{"--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=6g", "--cpus=3",
+		"-v " + NodeCacheDir() + ":/npm-cache ", "npm_config_cache=/npm-cache",
+		"npm install --prefix /npm-cache/tools/_sourcegraph_scip-typescript_0.3.14 --registry=https://registry.npmjs.org/ --ignore-scripts",
+		" @sourcegraph/scip-typescript@0.3.14"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %s in %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "/repo") || strings.Contains(joined, "/work") {
+		t.Errorf("the fetch sees the repository: %s", joined)
+	}
+	if wd, home := flagValue(fetch, "-w"), "HOME=/npm-cache/tools/_sourcegraph_scip-typescript_0.3.14"; wd != "/npm-cache/tools/_sourcegraph_scip-typescript_0.3.14" || !slices.Contains(fetch, home) {
+		t.Errorf("the fetch does not work in its own empty directory: -w %s, %v", wd, fetch)
+	}
+
+	run := strings.Join(cmd.Args, " ")
+	for _, want := range []string{"--network=none", "--cap-drop=ALL", "--memory=6g", "--cpus=3", "/repo:/work:ro",
+		NodeCacheDir() + ":/npm-cache:ro", "npm_config_offline=true",
+		"node@sha256:abc /npm-cache/tools/_sourcegraph_scip-typescript_0.3.14/node_modules/.bin/scip-typescript index"} {
+		if !strings.Contains(run, want) {
+			t.Errorf("missing %s in %s", want, run)
 		}
 	}
 	if fi, err := os.Stat(NodeCacheDir()); err != nil || fi.Mode().Perm()&0o077 != 0 {

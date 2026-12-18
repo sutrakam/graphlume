@@ -102,10 +102,10 @@ type Command struct {
 	// work copy of the repository).
 	cleanup func()
 
-	// warmMarker, when set, is written by Executor.Run once this command
-	// succeeds: the run filled the Node indexer cache, so later runs go
-	// without network (dockerNodeCommand).
-	warmMarker string
+	// fetch, when set, is run by Executor.Run before this command: it puts
+	// the pinned Node indexer package where this command runs it from
+	// (dockerNodeCommand). This command is not started if it fails.
+	fetch *nodeFetch
 }
 
 // Argv returns the full argument vector, for audit records and error messages.
