@@ -17,6 +17,7 @@ import (
 type Lock struct {
 	file *os.File
 	path string
+	held bool // recorded for Held until Unlock
 }
 
 // TryLock attempts to acquire an exclusive, non-blocking lock on path on Windows.
@@ -71,13 +72,18 @@ func lockOpened(f *os.File, path string) (*Lock, error) {
 		}
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
-	return &Lock{file: f, path: path}, nil
+	noteHeld(path)
+	return &Lock{file: f, path: path, held: true}, nil
 }
 
 // Unlock releases the lock and closes the lockfile descriptor.
 func (l *Lock) Unlock() error {
 	if l == nil || l.file == nil {
 		return nil
+	}
+	if l.held {
+		l.held = false
+		noteReleased(l.path)
 	}
 	defer func() { _ = l.file.Close() }()
 	var ol windows.Overlapped

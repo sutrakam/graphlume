@@ -19,7 +19,9 @@ import (
 // asserted at the single point where the database is opened.
 //
 // Migrate is idempotent and checksum-verified, so this is a no-op once the
-// index is current.
+// index is current. An index that does have migrations pending is upgraded
+// as `graphlume migrate` upgrades it: under the index lock, after a copy of
+// it is made (migrateOpened).
 //
 // The index must be this machine's (indextrust.go). One an earlier GraphLume
 // built here is checked and stamped after its schema is brought up to date.
@@ -47,7 +49,7 @@ func openWritable(ctx stdctx.Context, g *Global, path string) (*store.DB, error)
 			}
 		}
 	}
-	applied, err := store.Migrate(ctx, db.Writer(), time.Now().Unix)
+	applied, err := migrateOpened(ctx, db, path)
 	if err != nil {
 		_ = db.Close()
 		return nil, err
