@@ -60,6 +60,11 @@ output.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			root := g.Config().RepoRoot
+			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "markdown", "md", "sarif", "json":
+			default:
+				return exitUsage(fmt.Errorf("ci check: --format %q: want markdown, sarif or json", format))
+			}
 
 			repo, err := acquiregit.Open(root)
 			if err != nil {

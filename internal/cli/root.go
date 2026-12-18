@@ -286,6 +286,9 @@ func newRoot(g *Global) *cobra.Command {
 			if err := checkAtFlag(cmd, g); err != nil {
 				return err
 			}
+			if err := refuseEmptyRevisionFlags(cmd); err != nil {
+				return err
+			}
 			return g.setup(cmd)
 		},
 	}

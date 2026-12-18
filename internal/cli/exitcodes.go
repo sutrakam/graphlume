@@ -3,6 +3,9 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
 
 	"github.com/sutrakam/graphlume/internal/capability"
 )
@@ -83,4 +86,26 @@ func checkExitCodesFlag(v string) error {
 		return nil
 	}
 	return fmt.Errorf("%w: --exit-codes must be %q or empty, got %q", errInvalidArgument, exitCodesLegacy, v)
+}
+
+// revisionFlags are the flags that name a git revision. Given empty, as
+// --base= is when a CI job's $BASE is unset, each one fell back to its
+// default (main, or HEAD), so ci check and pr-impact compared main with
+// itself and said APPROVE. A revision flag given at all must name one.
+var revisionFlags = []string{"base", "head"}
+
+// refuseEmptyRevisionFlags is a usage error for a revision flag set to an
+// empty or blank value.
+func refuseEmptyRevisionFlags(cmd *cobra.Command) error {
+	for _, name := range revisionFlags {
+		f := cmd.Flags().Lookup(name)
+		if f == nil || !f.Changed || f.Value.Type() != "string" {
+			continue
+		}
+		if strings.TrimSpace(f.Value.String()) == "" {
+			return exitUsage(fmt.Errorf("%w: --%s was given an empty value; name a revision, or leave the flag out for its default",
+				errInvalidArgument, name))
+		}
+	}
+	return nil
 }
