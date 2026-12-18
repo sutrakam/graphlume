@@ -105,7 +105,12 @@ func newWorkspaceListCmd(g *Global) *cobra.Command {
 
 			out := cmd.OutOrStdout()
 			if g.JSON {
-				return emitJSON(out, reg)
+				// The registry carries its own file-format version under
+				// schema_version, the key emitJSON stamps with the output's:
+				// passed as it is, the document held the key twice.
+				return emitJSON(out, workspaceListJSON{
+					RegistrySchemaVersion: reg.SchemaVersion, UpdatedAt: reg.UpdatedAt, Projects: reg.Projects,
+				})
 			}
 
 			if len(reg.Projects) == 0 {
@@ -350,4 +355,12 @@ func runningCommandsByRoot() map[string][]string {
 		out[root] = append(out[root], e.Command)
 	}
 	return out
+}
+
+// workspaceListJSON is `workspace list --json`: the global registry, with its
+// file-format version under its own name.
+type workspaceListJSON struct {
+	RegistrySchemaVersion int                      `json:"registry_schema_version"`
+	UpdatedAt             string                   `json:"updated_at"`
+	Projects              []multirepo.ProjectEntry `json:"projects"`
 }
