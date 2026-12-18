@@ -579,6 +579,10 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	if _, err := bindRTKHooks(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind rtk hooks: %w", err)
 	}
+	// An AndroidManifest instantiates the classes it declares.
+	if _, err := bindAndroidManifests(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind android manifests: %w", err)
+	}
 
 	merged, err := reg.UnifyEventSymbols(ctx, runID)
 	if err != nil {
