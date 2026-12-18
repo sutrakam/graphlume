@@ -498,13 +498,15 @@ func looksTemplated(src []byte) bool { return strings.Contains(string(src), "{{"
 // everywhere — and Redact rather than Detect because these are structured
 // strings. `/app --token=ghp_…` keeps its shape and loses its token, which is
 // the half a reader needs and the half they must not have.
+//
+// Redacted before it is cut: a token the field limit cuts through no longer
+// looks like one, and its first bytes would be kept.
 func safe(s string) string {
-	s = clip(strings.TrimSpace(s), maxFieldBytes)
+	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
 	}
-	out, _ := security.Redact(s)
-	return out
+	return clip(security.RedactCut(s, maxFieldBytes), maxFieldBytes)
 }
 
 // cleanName normalises a key or identifier and reports whether it is usable.

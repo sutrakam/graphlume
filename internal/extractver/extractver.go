@@ -74,7 +74,12 @@ import (
 // tagged calls change in many languages at once (C++ reads qualified template
 // arguments, F# reads member constraint calls, Go explicit instantiations and
 // D qualified calls take new shapes). Every file is re-read once.
-const Shared = "13"
+//
+// 14: a signature, doc comment or rationale comment longer than its limit is
+// redacted before it is cut, so a credential the limit cuts through is
+// replaced whole. Rows written before can hold the first bytes of one, in
+// any language, and only reading the file again removes them.
+const Shared = "14"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).

@@ -13,6 +13,9 @@ import (
 const (
 	maxSignatureBytes = 240
 	maxSignatureLines = 6
+	// cutRedactLookahead is how far past a length or line limit the text is
+	// read to redact a credential the limit cuts through (redactcut.go).
+	cutRedactLookahead = 4096
 )
 
 // hasSignature reports the kinds whose declaration text is worth keeping:
@@ -30,6 +33,11 @@ func hasSignature(k model.EntityKind) bool {
 // body opener ('{' or ';' outside brackets, or the end of a line once the
 // brackets are balanced), on one line, without a trailing ':' or "=>".
 // Annotations and decorators on earlier lines are not included.
+//
+// A declaration the length or line limit ends early is redacted here, with
+// the text after the limit in view, so a credential the limit cuts through
+// is replaced whole instead of leaving its first bytes. A declaration that
+// fits is returned as written; the write path redacts it.
 func declarationSignature(src []byte, nameStart int) string {
 	if nameStart < 0 || nameStart >= len(src) {
 		return ""
@@ -37,8 +45,14 @@ func declarationSignature(src []byte, nameStart int) string {
 	start := bytes.LastIndexByte(src[:nameStart], '\n') + 1
 	var b strings.Builder
 	depth, lines := 0, 1
+	limited := false // a limit ended the scan, not the declaration's end
+	i := start
 scan:
-	for i := start; i < len(src) && b.Len() < maxSignatureBytes; i++ {
+	for ; i < len(src); i++ {
+		if b.Len() >= maxSignatureBytes {
+			limited = true
+			break
+		}
 		c := src[i]
 		switch c {
 		case '(', '[':
@@ -56,6 +70,7 @@ scan:
 				break scan
 			}
 			if lines++; lines > maxSignatureLines {
+				limited = true
 				break scan
 			}
 			c = ' '
@@ -65,6 +80,9 @@ scan:
 		b.WriteByte(c)
 	}
 	s := strings.Join(strings.Fields(b.String()), " ")
+	if limited {
+		s = redactCutSignature(s, b.String(), src[i:])
+	}
 	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(s, "=>"), ":"))
 	if len(s) > maxSignatureBytes {
 		s = s[:maxSignatureBytes]

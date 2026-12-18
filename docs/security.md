@@ -891,6 +891,14 @@ and docs redacted again under the current rules, in one transaction, and the
 new version recorded; after that the check is one read. A read-only open never
 rewrites.
 
+Text that is kept to a length limit is redacted before it is cut. A symbol's
+signature (240 bytes), its doc comment and rationale comment (300 characters
+each), a field of the infrastructure report (400 bytes) and a dependency's
+declaration in `deps.db` (200 characters) are each a piece of longer text,
+and a credential the limit cuts through would no longer look like one. The
+credential is found in the longer text and replaced whole by its placeholder;
+for a signature that means reading up to 4096 bytes past the limit.
+
 Redaction runs **unconditionally**, and there is no setting that suggests
 otherwise: neither repository config nor the resolved `Config` has a
 `redact_secrets` field. A field no code path consults to decide whether to

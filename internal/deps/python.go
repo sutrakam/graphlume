@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	manifest "github.com/sutrakam/graphlume/internal/analyze/deps"
 	"github.com/sutrakam/graphlume/internal/capability/supplychain"
@@ -544,11 +543,7 @@ func docstringBelow(lines []string, start int) string {
 			t = strings.TrimSpace(lines[i+1])
 		}
 		t = strings.TrimSpace(strings.TrimSuffix(t, q))
-		if utf8.RuneCountInString(t) > maxDeclChars {
-			t = string([]rune(t)[:maxDeclChars-1]) + "…"
-		}
-		clean, _ := security.Redact(t)
-		return clean
+		return clipDecl(t)
 	}
 	return ""
 }

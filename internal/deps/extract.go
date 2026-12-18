@@ -234,11 +234,23 @@ func declaration(lines []string, start int, kind model.EntityKind, hash bool) st
 	sig := strings.Join(parts, " ")
 	sig = strings.NewReplacer("( ", "(", " )", ")", ", )", ")", " ,", ",", "[ ", "[", " ]", "]").Replace(sig)
 	sig = strings.TrimSpace(sig)
-	if utf8.RuneCountInString(sig) > maxDeclChars {
-		sig = string([]rune(sig)[:maxDeclChars-1]) + "…"
+	return clipDecl(sig)
+}
+
+// clipDecl is s with its secrets redacted, cut to maxDeclChars characters
+// with an ellipsis when it is longer. It is redacted before it is cut: a
+// secret the cut goes through no longer looks like one, and its first
+// characters would be kept.
+func clipDecl(s string) string {
+	if utf8.RuneCountInString(s) <= maxDeclChars {
+		clean, _ := security.Redact(s)
+		return clean
 	}
-	clean, _ := security.Redact(sig)
-	return clean
+	clean := security.RedactCutRunes(s, maxDeclChars-1)
+	if utf8.RuneCountInString(clean) > maxDeclChars-1 {
+		clean = string([]rune(clean)[:maxDeclChars-1])
+	}
+	return clean + "…"
 }
 
 // stripBlockComments removes /* */ comments, which may span lines (a JSDoc
@@ -380,11 +392,7 @@ func docAbove(lines []string, start int) string {
 		if l == "" {
 			continue
 		}
-		if utf8.RuneCountInString(l) > maxDeclChars {
-			l = string([]rune(l)[:maxDeclChars-1]) + "…"
-		}
-		clean, _ := security.Redact(l)
-		return clean
+		return clipDecl(l)
 	}
 	return ""
 }

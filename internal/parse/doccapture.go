@@ -3,7 +3,6 @@ package parse
 import (
 	"bytes"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/sutrakam/graphlume/pkg/model"
 )
@@ -19,7 +18,8 @@ const maxDocScanLines = 200
 // documents the declaration whose range starts on startLine (1-based) and whose
 // name sits on nameLine, collapsed to one line and cut to maxDocChars. It
 // returns "" when the declaration has none. Redaction happens where the symbol
-// is written, not here.
+// is written, not here, except for a paragraph that is cut: that is redacted
+// before the cut (redactcut.go).
 func leadingDoc(lang string, lines [][]byte, startLine, nameLine int) string {
 	if startLine < 1 || startLine > len(lines) {
 		return ""
@@ -190,10 +190,7 @@ func firstParagraph(raw []string) string {
 	}
 	s := strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
 	s = strings.ToValidUTF8(s, "")
-	if utf8.RuneCountInString(s) > maxDocChars {
-		s = string([]rune(s)[:maxDocChars])
-	}
-	return s
+	return cutRunesRedacted(s, maxDocChars)
 }
 
 // rationaleMarkers open a comment that records why code is the way it is.
@@ -256,9 +253,7 @@ func attachRationale(lang string, lines [][]byte, syms []model.Symbol) {
 	}
 	for i, notes := range found {
 		s := strings.ToValidUTF8(strings.Join(notes, " "), "")
-		if utf8.RuneCountInString(s) > maxRationaleChars {
-			s = string([]rune(s)[:maxRationaleChars])
-		}
+		s = cutRunesRedacted(s, maxRationaleChars)
 		if syms[i].Doc != "" {
 			s = syms[i].Doc + " " + s
 		}
