@@ -239,12 +239,15 @@ const Shared = "14"
 // (parse/shape.go).
 // objc 5: a message written over several lines carries its arity
 // (parse/generic.go).
+// swift 1, dart 2: the supertypes a declaration lists are references, so a
+// class, struct, enum, actor, protocol, extension, mixin or extension type
+// extends or implements what it names (parse/inheritance_more.go).
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 4, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
+	"kotlin": 4, "c": 5, "lua": 1, "dart": 2, "swift": 1, "elixir": 1, "haskell": 3, "objc": 5,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
