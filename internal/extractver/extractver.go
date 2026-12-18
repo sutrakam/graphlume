@@ -79,7 +79,15 @@ import (
 // redacted before it is cut, so a credential the limit cuts through is
 // replaced whole. Rows written before can hold the first bytes of one, in
 // any language, and only reading the file again removes them.
-const Shared = "14"
+//
+// 15: configuration reads are recognised in Ruby, PHP, Elixir, C#, Rust,
+// Kotlin and Prisma schemas, through same-file wrappers, pydantic settings
+// fields and zod env schemas, and as placeholders in configuration values;
+// Python settings modules declare their upper-case constants; Terraform
+// var./local./module. references and Helm .Values are reads of the key they
+// name. Config usage rows change in many languages, so every file is re-read
+// once.
+const Shared = "15"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).

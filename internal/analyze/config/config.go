@@ -18,9 +18,20 @@
 // # What is covered
 //
 // .env files, YAML, JSON, TOML and Java .properties for DECLARATIONS; and
-// environment-variable and config-lookup calls in Go, Java, Python, JavaScript
-// and TypeScript for USAGE. Between them they answer the two questions that
+// environment-variable and config-lookup calls in Go, Java, Kotlin, Python,
+// JavaScript, TypeScript, Ruby, PHP, Elixir, C# and Rust for USAGE (usage.go
+// lists every pattern). Between them they answer the two questions that
 // matter: what can be configured, and what reads it.
+//
+// One kind of usage sits inside a configuration file: a placeholder such as
+// `${database}` in a .properties value, `%env(DATABASE_URL)%` in a Symfony
+// YAML value or `<%= ENV["K"] %>` in a Rails one names ANOTHER key that the
+// value is built from. Finding it means a pattern is run over the text after
+// the delimiter. What that changes, stated exactly: the text is matched, and
+// only the placeholder's captured NAME leaves the function, after the same
+// name check every other key passes and only if no credential detector fires
+// on it. No other byte of a value is returned, stored or logged, and Usage
+// still has no field that could hold one.
 //
 // NOT covered: Kubernetes manifests, Helm values, Terraform and CI definitions,
 // all listed in spec §24. Each is a schema of its own, and a YAML scanner that
@@ -59,6 +70,11 @@ type Usage struct {
 	// so a report can distinguish a process environment variable from an
 	// application setting.
 	Mechanism string
+	// Derived is true when the key was not written out at the read: it was
+	// built from a field or constant name, cut out of a longer path, or passed
+	// through a wrapper. A caller reports such a read below the confidence of
+	// one whose key is a literal at the call site.
+	Derived bool
 }
 
 // secretNamePatterns identify a key whose name says it holds a credential.
@@ -508,116 +524,6 @@ func plausibleKey(name string) bool {
 		}
 	}
 	return true
-}
-
-// ---------------------------------------------------------------- usage
-
-var usagePatterns = []struct {
-	mechanism string
-	re        *regexp.Regexp
-}{
-	// Go
-	{"env", regexp.MustCompile(`os\.(?:Getenv|LookupEnv)\(\s*"([^"]+)"`)},
-	{"viper", regexp.MustCompile(`viper\.\w+\(\s*"([^"]+)"`)},
-	// Java / Spring
-	{"spring-value", regexp.MustCompile(`@Value\s*\(\s*"\$\{([^:}]+)`)},
-	{"env", regexp.MustCompile(`System\.getenv\(\s*"([^"]+)"`)},
-	{"spring-property", regexp.MustCompile(`(?:getProperty|getRequiredProperty)\(\s*"([^"]+)"`)},
-	// Python
-	{"env", regexp.MustCompile(`os\.environ(?:\.get)?\s*[\[(]\s*["']([^"']+)["']`)},
-	{"env", regexp.MustCompile(`os\.getenv\(\s*["']([^"']+)["']`)},
-	// JavaScript / TypeScript
-	{"env", regexp.MustCompile(`process\.env\.([A-Za-z_][A-Za-z0-9_]*)`)},
-	{"env", regexp.MustCompile(`process\.env\[\s*["']([^"']+)["']`)},
-	// Generic application config lookup, deliberately last so a more specific
-	// mechanism claims the line first.
-	{"config", regexp.MustCompile(`(?:^|[^\w.])config\.(?:Get\w*|get)\(\s*["']([^"']+)["']`)},
-}
-
-// Usages finds configuration reads in one source file.
-func Usages(path string, src []byte) []Usage {
-	if len(src) == 0 || len(src) > maxConfigBytes*4 {
-		return nil
-	}
-	if formatOf(path) != "" || !sourceLike(path) {
-		// A configuration file declares; it does not read. Scanning one for
-		// usage patterns would report a `.env` line as its own consumer.
-		return nil
-	}
-
-	var out []Usage
-	seen := make(map[string]struct{})
-	for i, line := range strings.Split(string(src), "\n") {
-		line = stripLineComment(line)
-		for _, p := range usagePatterns {
-			for _, m := range p.re.FindAllStringSubmatch(line, -1) {
-				name := strings.TrimSpace(m[1])
-				if name == "" || !plausibleKey(name) {
-					continue
-				}
-				key := name + "\x00" + itoa(i+1)
-				if _, dup := seen[key]; dup {
-					continue
-				}
-				seen[key] = struct{}{}
-				out = append(out, Usage{Name: name, Line: i + 1, Mechanism: p.mechanism})
-			}
-		}
-	}
-	return out
-}
-
-// stripLineComment removes a trailing line comment, tracking quotes so that a
-// marker inside a string literal is left alone.
-//
-// A comment is documentation, not a call site. The scanner is line-based and
-// regex-driven, so without this it reads code that is explicitly not running:
-// on a real Go service, a comment describing `os.Getenv("...", "10000")-style`
-// defaulting was reported as a configuration read, attributed to a line that
-// executes nothing.
-//
-// Only the unambiguous markers are handled — `//` and `#`. A `--` comment is
-// SQL's, and this scanner only ever sees source files.
-func stripLineComment(line string) string {
-	var inSingle, inDouble, inBack bool
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		switch {
-		case inSingle:
-			if c == '\'' && (i == 0 || line[i-1] != '\\') {
-				inSingle = false
-			}
-		case inDouble:
-			if c == '"' && (i == 0 || line[i-1] != '\\') {
-				inDouble = false
-			}
-		case inBack:
-			if c == '`' {
-				inBack = false
-			}
-		case c == '\'':
-			inSingle = true
-		case c == '"':
-			inDouble = true
-		case c == '`':
-			inBack = true
-		case c == '#':
-			return line[:i]
-		case c == '/' && i+1 < len(line) && line[i+1] == '/':
-			return line[:i]
-		}
-	}
-	return line
-}
-
-func sourceLike(path string) bool {
-	for _, ext := range []string{".go", ".java", ".py", ".js", ".ts", ".tsx",
-		".jsx", ".mjs", ".kt", ".rb", ".rs", ".cs"} {
-		if strings.HasSuffix(path, ext) {
-			return true
-		}
-	}
-	return false
 }
 
 func itoa(n int) string {
