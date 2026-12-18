@@ -239,11 +239,13 @@ type Server struct {
 	// Bounds a server starts with from the package defaults. A test shortens
 	// them on its own server rather than on the package, so it can run in
 	// parallel with the others.
-	lexicalBudget     time.Duration // defaultLexicalBudget
-	lexical           lexicalCache  // files the lexical scan read, see lexical_cache.go
-	lexicalMaxMatches int           // defaultLexicalMaxMatches
-	handoffGitBudget  time.Duration // defaultHandoffGitBudget; Deps.HandoffGitBudget replaces it
-	toolTimeout       time.Duration // defaultToolTimeout
+	lexicalBudget     time.Duration    // defaultLexicalBudget
+	lexical           lexicalCache     // files the lexical scan read, see lexical_cache.go
+	indexed           indexedPathCache // the index's file list per index state, see callers_lexical.go
+	lexicalMaxMatches int              // defaultLexicalMaxMatches
+	lexicalKnownEdges int              // lexicalKnownEdges; lower in tests
+	handoffGitBudget  time.Duration    // defaultHandoffGitBudget; Deps.HandoffGitBudget replaces it
+	toolTimeout       time.Duration    // defaultToolTimeout
 
 	// exploreEdgePageHook is a test seam for injecting EdgePage errors in explore.
 	exploreEdgePageHook func(ctx context.Context, runID, symID int64, incoming bool, limit, offset int, filter registry.EdgeFilter) ([]registry.EdgeHit, int, error)
@@ -503,6 +505,7 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		limits:            limits,
 		lexicalBudget:     defaultLexicalBudget,
 		lexicalMaxMatches: defaultLexicalMaxMatches,
+		lexicalKnownEdges: lexicalKnownEdges,
 		handoffGitBudget:  defaultHandoffGitBudget,
 		toolTimeout:       defaultToolTimeout,
 		assembler:         assembler,

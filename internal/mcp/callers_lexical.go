@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/proofcache"
@@ -18,7 +19,8 @@ import (
 const (
 	defaultLexicalBudget     = 500 * time.Millisecond
 	defaultLexicalMaxMatches = 200
-	// lexicalKnownEdges bounds the recorded edges read for one file.
+	// lexicalKnownEdges bounds the recorded edges one read returns: all of a
+	// target's, or one file's when the target has more than that.
 	lexicalKnownEdges = 100000
 )
 
@@ -80,7 +82,7 @@ func (s *Server) lexicalCallers(ctx context.Context, resp *Response, runID int64
 	if fam == nil {
 		return
 	}
-	files, err := s.deps.Registry.Files(ctx, runID)
+	files, err := s.indexFileList(ctx, runID)
 	if err != nil {
 		return
 	}
@@ -111,17 +113,53 @@ func (s *Server) lexicalCallers(ctx context.Context, resp *Response, runID int64
 	if shared, ok := ctx.Value(lexicalDeadlineKey{}).(time.Time); ok && shared.Before(deadline) {
 		deadline = shared
 	}
-	// knownIn reads, once per file, the lines of that file the index holds an
-	// edge into the target for, of any kind: a recorded reference is not a
-	// missed call. ok is false when the read failed.
-	knownCache := map[string]map[int]bool{}
+	// knownIn is the lines of a file the index holds an edge into the target
+	// for, of any kind: a recorded reference is not a missed call. ok is
+	// false when the read failed.
+	//
+	// The edges are read once, on the first line that needs them, and split
+	// by file: one read per file was a count and a page query for each file
+	// that mentions the name, 6 ms of a 27 ms answer. A target with more
+	// edges than one read returns keeps the read per file.
+	var (
+		all        map[string]map[int]bool
+		allLoaded  bool
+		perFile    bool
+		knownCache = map[string]map[int]bool{}
+	)
 	knownIn := func(p string) (map[int]bool, bool) {
+		if !allLoaded {
+			allLoaded = true
+			edges, total, eerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, s.lexicalKnownEdges, 0, registry.EdgeFilter{})
+			switch {
+			case eerr != nil:
+				return nil, false
+			case total > len(edges):
+				perFile = true
+			default:
+				all = map[string]map[int]bool{}
+				for _, e := range edges {
+					k := all[e.EvidenceFile]
+					if k == nil {
+						k = map[int]bool{}
+						all[e.EvidenceFile] = k
+					}
+					k[e.EvidenceLine] = true
+				}
+			}
+		}
+		if !perFile {
+			if all == nil {
+				return nil, false
+			}
+			return all[p], true
+		}
 		if k, done := knownCache[p]; done {
 			return k, k != nil
 		}
 		// One read of the file's edges into the target; no file holds more
 		// call sites of one symbol than this.
-		edges, _, eerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, lexicalKnownEdges, 0, registry.EdgeFilter{Within: p})
+		edges, _, eerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, s.lexicalKnownEdges, 0, registry.EdgeFilter{Within: p})
 		if eerr != nil {
 			knownCache[p] = nil
 			return nil, false
@@ -152,7 +190,7 @@ scan:
 			break
 		}
 		f := e.file
-		if !e.ok || f.isSecretBearing() {
+		if !e.ok || e.secret {
 			continue
 		}
 		scanned++
@@ -243,4 +281,50 @@ func isDeclarationHead(head string) bool {
 		}
 	}
 	return false
+}
+
+// indexedPath is a file of the index as the lexical scan needs it.
+type indexedPath struct {
+	Path     string
+	Language string
+}
+
+// indexedPathCache keeps the path and language of every file of one index
+// state. The lexical scan of callers read the whole files table for it on
+// every call; the list changes only when the index does.
+type indexedPathCache struct {
+	mu      sync.Mutex
+	version string
+	paths   []indexedPath
+}
+
+// indexFileList lists the run's files, from memory while the index state
+// (run and mutation sequence, indexVersion) is the one they were read at. A
+// state that cannot be read is never cached.
+func (s *Server) indexFileList(ctx context.Context, runID int64) ([]indexedPath, error) {
+	version := s.indexVersion(ctx, runID)
+	cacheable := version != "" && !strings.HasSuffix(version, "/unread")
+	if cacheable {
+		s.indexed.mu.Lock()
+		if s.indexed.version == version {
+			paths := s.indexed.paths
+			s.indexed.mu.Unlock()
+			return paths, nil
+		}
+		s.indexed.mu.Unlock()
+	}
+	files, err := s.deps.Registry.Files(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]indexedPath, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, indexedPath{Path: f.Path, Language: f.Language})
+	}
+	if cacheable {
+		s.indexed.mu.Lock()
+		s.indexed.version, s.indexed.paths = version, paths
+		s.indexed.mu.Unlock()
+	}
+	return paths, nil
 }

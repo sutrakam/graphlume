@@ -3,7 +3,9 @@ package mcp
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,13 +20,20 @@ const (
 	lexicalCacheMaxBytes = 64 << 20
 	// lexicalReaders is how many files a scan reads at once.
 	lexicalReaders = 8
+	// lexicalCheckBatch is how many cached files a reader checks against
+	// the disk before taking more.
+	lexicalCheckBatch = 64
 )
 
 type lexicalEntry struct {
-	file  repoFile
-	ok    bool // the file was read; false keeps a refusal from being retried each scan
-	size  int64
-	mtime time.Time
+	file repoFile
+	ok   bool // the file was read; false keeps a refusal from being retried each scan
+	// secret is file.isSecretBearing(), which depends on the file's names
+	// alone: worked out when the file is read, not on each scan of it (3 ms
+	// of a callers answer over 1,244 files).
+	secret bool
+	size   int64
+	mtime  time.Time
 }
 
 // lexicalCache holds files the lexical scan read, each through readRepoFile,
@@ -78,22 +87,60 @@ func (c *lexicalCache) put(rel string, e lexicalEntry) {
 func (s *Server) lexicalFiles(paths []string, deadline time.Time) map[string]lexicalEntry {
 	root := s.deps.Config.RepoRoot
 	out := make(map[string]lexicalEntry, len(paths))
-	var missing []string
-	for _, p := range paths {
-		if e, ok := s.lexical.get(root, p); ok {
-			out[p] = e
-		} else {
-			missing = append(missing, p)
-		}
-	}
-	if len(missing) == 0 {
-		return out
-	}
 	var (
 		mu   sync.Mutex
 		wg   sync.WaitGroup
 		next int
 	)
+	// Each cached file is checked against the disk (lexicalCache.get), one
+	// lstat a file. In sequence that was 5 ms of every callers answer on
+	// 1,300 files, so the readers share it.
+	var missing []string
+	if len(paths) < lexicalCheckBatch*2 {
+		for _, p := range paths {
+			if e, ok := s.lexical.get(root, p); ok {
+				out[p] = e
+			} else {
+				missing = append(missing, p)
+			}
+		}
+	} else {
+		var at atomic.Int64
+		for w := 0; w < lexicalReaders; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				hit := make(map[string]lexicalEntry)
+				var miss []string
+				for {
+					lo := int(at.Add(lexicalCheckBatch)) - lexicalCheckBatch
+					if lo >= len(paths) {
+						break
+					}
+					for _, p := range paths[lo:min(lo+lexicalCheckBatch, len(paths))] {
+						if e, ok := s.lexical.get(root, p); ok {
+							hit[p] = e
+						} else {
+							miss = append(miss, p)
+						}
+					}
+				}
+				mu.Lock()
+				for p, e := range hit {
+					out[p] = e
+				}
+				missing = append(missing, miss...)
+				mu.Unlock()
+			}()
+		}
+		wg.Wait()
+		// In the order given, so a scan cut short by its budget reads the
+		// same files first on every call.
+		sort.Strings(missing)
+	}
+	if len(missing) == 0 {
+		return out
+	}
 	for w := 0; w < min(lexicalReaders, len(missing)); w++ {
 		wg.Add(1)
 		go func() {
@@ -113,7 +160,7 @@ func (s *Server) lexicalFiles(paths []string, deadline time.Time) map[string]lex
 				// stamp older than the content, and the next scan re-reads.
 				fi, serr := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
 				if f, err := s.readRepoFile(p); err == nil {
-					e.file, e.ok = f, true
+					e.file, e.ok, e.secret = f, true, f.isSecretBearing()
 				}
 				if serr == nil && fi.Mode().IsRegular() {
 					e.size, e.mtime = fi.Size(), fi.ModTime()

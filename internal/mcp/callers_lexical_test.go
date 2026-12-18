@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -170,5 +172,158 @@ func TestCallersLexicalCacheSeesAnEdit(t *testing.T) {
 	}
 	if got := fs.srv.lexicalFiles(paths, deadline)["caller.go"]; got.ok {
 		t.Errorf("a link leading outside the repository was served: %q", got.file.Src)
+	}
+}
+
+// manyCallerFiles is Render called from n files: in each, line 4 is a call
+// the index recorded and line 5 one it did not.
+func manyCallerFiles(t *testing.T, n int) (root string, seed func(*indexBuilder)) {
+	t.Helper()
+	root = lexicalRepo(t, "package p\n")
+	for i := 0; i < n; i++ {
+		src := "package p\n\nfunc F" + strconv.Itoa(i) + "() {\n\tRender()\n\tRender()\n}\n"
+		if err := os.WriteFile(filepath.Join(root, "f"+strconv.Itoa(i)+".go"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root, func(b *indexBuilder) {
+		lexicalIndex(b)
+		for i := 0; i < n; i++ {
+			path, name := "f"+strconv.Itoa(i)+".go", "F"+strconv.Itoa(i)
+			b.file(path, "go", 6, fn(name, 3, 6))
+			b.call(symKey(path, name, 3), symKey("lib.go", "Render", 3), "Render", "", path, 4, model.ConfidenceHigh)
+		}
+	}
+}
+
+// The recorded edges into the target are read once and split by file, and a
+// target with more edges than one read returns falls back to a read per
+// file. Either way the candidates are exactly the lines with no edge.
+func TestCallersLexicalKnownEdgesAcrossFiles(t *testing.T) {
+	parallelTest(t)
+	const n = 6
+	root, seed := manyCallerFiles(t, n)
+	for _, tc := range []struct {
+		name  string
+		limit int
+	}{{"one read", lexicalKnownEdges}, {"a read per file", 3}} {
+		fs := serverFor(t, seed, withRepoRoot(root))
+		fs.srv.lexicalKnownEdges = tc.limit
+		_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render"})
+		got := map[string]bool{}
+		for _, c := range wireResponse(t, res).LexicalCandidates {
+			got[c.Path+":"+strconv.Itoa(c.Line)] = true
+		}
+		if len(got) != n {
+			t.Errorf("%s: %d candidates, want %d (line 5 of each file): %v", tc.name, len(got), n, got)
+		}
+		for i := 0; i < n; i++ {
+			if !got["f"+strconv.Itoa(i)+".go:5"] {
+				t.Errorf("%s: f%d.go:5 has no edge and is not a candidate: %v", tc.name, i, got)
+			}
+		}
+	}
+}
+
+// The scan's file list is read from the index once per index state: a second
+// call reads it from memory, and a file removed from the index is gone from
+// the next call's list.
+func TestCallersLexicalFileListFollowsTheIndex(t *testing.T) {
+	parallelTest(t)
+	root, seed := manyCallerFiles(t, 3)
+	fs := serverFor(t, seed, withRepoRoot(root))
+	ctx := context.Background()
+	run, err := fs.reg.CurrentRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := fs.srv.indexFileList(ctx, run.ID)
+	if err != nil || len(first) != 6 {
+		t.Fatalf("file list: %v %v", first, err)
+	}
+	again, _ := fs.srv.indexFileList(ctx, run.ID)
+	if &again[0] != &first[0] {
+		t.Error("the list was read from the index again though the index did not change")
+	}
+	if err := fs.reg.DeleteFile(ctx, run.ID, "f1.go", registry.AllowCommittedRun()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := fs.srv.indexFileList(ctx, run.ID)
+	if err != nil || len(after) != 5 {
+		t.Fatalf("after the index dropped a file the list has %d files, want 5 (%v)", len(after), err)
+	}
+	for _, f := range after {
+		if f.Path == "f1.go" {
+			t.Error("a file the index no longer holds is still listed")
+		}
+	}
+	_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render"})
+	for _, c := range wireResponse(t, res).LexicalCandidates {
+		if c.Path == "f1.go" {
+			t.Errorf("the scan read a file the index dropped: %+v", c)
+		}
+	}
+}
+
+// Enough files that the readers share the check of what is cached: every
+// file comes back, none is read twice, and an edit to one is seen.
+func TestLexicalFilesChecksManyFiles(t *testing.T) {
+	parallelTest(t)
+	const n = lexicalCheckBatch*3 + 7
+	root, seed := manyCallerFiles(t, n)
+	fs := serverFor(t, seed, withRepoRoot(root))
+	paths := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		paths = append(paths, "f"+strconv.Itoa(i)+".go")
+	}
+	deadline := time.Now().Add(time.Minute)
+	reads := func() int {
+		fs.srv.lexical.mu.Lock()
+		defer fs.srv.lexical.mu.Unlock()
+		return fs.srv.lexical.reads
+	}
+	if got := fs.srv.lexicalFiles(paths, deadline); len(got) != n || reads() != n {
+		t.Fatalf("first scan: %d files returned, %d read, want %d of each", len(got), reads(), n)
+	}
+	got := fs.srv.lexicalFiles(paths, deadline)
+	if len(got) != n || reads() != n {
+		t.Fatalf("second scan: %d files returned, %d read in all; want %d and none read again", len(got), reads(), n)
+	}
+	for _, p := range paths {
+		if e := got[p]; !e.ok || !strings.Contains(string(e.file.Src), "Render()") {
+			t.Fatalf("%s came back wrong: %+v", p, e)
+		}
+	}
+	edited := filepath.Join(root, "f100.go")
+	if err := os.WriteFile(edited, []byte("package p\n\n// edited, and longer than it was before the edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got = fs.srv.lexicalFiles(paths, deadline)
+	if reads() != n+1 || strings.Contains(string(got["f100.go"].file.Src), "Render()") {
+		t.Errorf("after one edit %d files were read in all (want %d) and f100.go reads %q", reads(), n+1, got["f100.go"].file.Src)
+	}
+}
+
+// A file whose name marks it as secret-bearing is never scanned, on the scan
+// that reads it or on a later one that takes it from memory.
+func TestCallersLexicalSkipsSecretBearingFilesEveryScan(t *testing.T) {
+	parallelTest(t)
+	root := lexicalRepo(t, "package p\n\nfunc Other() {\n\tRender()\n}\n")
+	if err := os.WriteFile(filepath.Join(root, "server.pem.go"), []byte("package p\n\nfunc K() {\n\tRender()\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs := serverFor(t, func(b *indexBuilder) {
+		lexicalIndex(b)
+		b.file("server.pem.go", "go", 6)
+	}, withRepoRoot(root))
+	if e := fs.srv.lexicalFiles([]string{"server.pem.go", "caller.go"}, time.Now().Add(time.Minute)); !e["server.pem.go"].secret || e["caller.go"].secret {
+		t.Fatalf("secret marks: server.pem.go=%v caller.go=%v", e["server.pem.go"].secret, e["caller.go"].secret)
+	}
+	for scan := 1; scan <= 2; scan++ {
+		_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render"})
+		cands := wireResponse(t, res).LexicalCandidates
+		if len(cands) != 1 || cands[0].Path != "caller.go" {
+			t.Errorf("scan %d: candidates %+v, want caller.go:4 alone", scan, cands)
+		}
 	}
 }
