@@ -1118,8 +1118,19 @@ const OversizedScanMaxBytes int64 = 16 << 20
 // Java bin/ holds are binary and skipped as such.
 func DefaultBuildOutputExcludes() []string {
 	return []string{
-		"**/node_modules/**", "**/target/**", "**/build/**", "**/dist/**",
-		"**/obj/**", "**/out/**", "**/venv/**", "**/.venv/**",
+		"**/target/**", "**/build/**", "**/dist/**", "**/obj/**", "**/out/**",
+	}
+}
+
+// DefaultDependencyExcludes returns the any-depth globs for directories that
+// are never a repository's own source: installed dependencies, virtual
+// environments, bytecode caches and IDE build products. Unlike the
+// build-output names (a build/ or out/ directory is often source), these
+// apply whether or not git tracks files in them, so committing a
+// node_modules tree does not make GraphLume index it, as the guide promises.
+func DefaultDependencyExcludes() []string {
+	return []string{
+		"**/node_modules/**", "**/venv/**", "**/.venv/**",
 		"**/__pycache__/**", "**/Pods/**", "**/DerivedData/**",
 	}
 }
@@ -1189,6 +1200,7 @@ func (c Config) UIIdleExitDuration() time.Duration {
 // builds, prompting rather than downloading, minimal tool surface.
 func Defaults() Config {
 	exclude := []string{".git/**", "vendor/**"}
+	exclude = append(exclude, DefaultDependencyExcludes()...)
 	exclude = append(exclude, DefaultBuildOutputExcludes()...)
 	exclude = append(exclude, "coverage/**", ".graphlume/**", "**/*.min.js", "**/*.lock", "**/testdata/**")
 	// Lockfiles, minified stylesheets, source maps and bundles are generated.

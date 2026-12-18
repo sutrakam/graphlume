@@ -53,3 +53,39 @@ func TestGitExcludeFilesAreHonoured(t *testing.T) {
 		}
 	}
 }
+
+// CLI end-to-end IN-D5: a committed node_modules (or Pods, __pycache__) tree
+// was indexed, though the guide says a repository can never make GraphLume
+// index node_modules. A tracked build/ stays source, as before.
+func TestTrackedDependencyDirsAreNotIndexed(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not on PATH")
+	}
+	root := t.TempDir()
+	files := map[string]string{
+		"a.go":                  "package a\n",
+		"node_modules/pkg/f.js": "module.exports = 1\n",
+		"Pods/x/p.m":            "int p;\n",
+		"__pycache__/m.py":      "x = 1\n",
+		"build/gen.go":          "package build\n",
+	}
+	writeTree(t, root, files)
+	args := [][]string{{"init", "-q"}, {"config", "user.email", "t@example.com"}, {"config", "user.name", "T"}, {"add", "-f", "."}, {"commit", "-qm", "init"}}
+	for _, a := range args {
+		if out, err := exec.Command(realGit, append([]string{"-C", root}, a...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", a, err, out)
+		}
+	}
+	got := indexedPaths(walkTree(t, root, config.Defaults()))
+	for _, p := range []string{"node_modules/pkg/f.js", "Pods/x/p.m", "__pycache__/m.py"} {
+		if slices.Contains(got, p) {
+			t.Errorf("%s is indexed: %v", p, got)
+		}
+	}
+	for _, p := range []string{"a.go", "build/gen.go"} {
+		if !slices.Contains(got, p) {
+			t.Errorf("%s is missing: %v", p, got)
+		}
+	}
+}

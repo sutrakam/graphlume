@@ -2051,7 +2051,11 @@ Defaults, from `config.Defaults()`:
 One asymmetry to understand: `index.include` **replaces** the default when
 non-empty; `index.exclude` **appends** to it. That is the point — a repository
 can add exclusions but can never un-exclude `.git` or `node_modules`. Negated
-exclude patterns (`!...`) are discarded rather than honoured.
+exclude patterns (`!...`) are discarded rather than honoured. Dependency and
+cache directories (`node_modules`, `venv`, `.venv`, `__pycache__`, `Pods`,
+`DerivedData`) are left out at any depth even when git tracks files in them;
+the build-output names (`target`, `build`, `dist`, `obj`, `out`) are left out
+only where git tracks no file, since such a directory is often source.
 
 A repository can also lower your limits but never raise them. `context.max_files`,
 `max_symbols`, `max_lines` and `max_graph_depth` may also be set in your user
