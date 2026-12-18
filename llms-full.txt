@@ -6174,8 +6174,15 @@ never read is either dead configuration or a lookup this scan cannot see.
 
 **Values are never read.** Not masked, not truncated — never read at all. Keys
 whose *name* indicates a credential are labelled sensitive, which requires
-reading nothing. Declarations come from `.env`, YAML, JSON, TOML and
-`.properties`; Kubernetes, Helm, Terraform and CI definitions are not read.
+reading nothing. Declarations come from `.env`, YAML, JSON, TOML,
+`.properties`, container environments, Terraform variables and Helm values.
+Reads come from environment and config lookups in Go, Java, Kotlin, Python,
+JavaScript, TypeScript, Ruby, PHP, Elixir, C#, Rust and Prisma schemas
+(including a same-file wrapper such as `mustMapEnv(&x, "NAME")`, pydantic
+`BaseSettings` fields and zod schemas parsed from `process.env`), from
+Terraform `var.`, `local.` and `module.` references, and from Helm
+`.Values` references. A key declared in several files is one key: every
+declaration and every reader is listed.
 
 ```
 $ graphlume config
