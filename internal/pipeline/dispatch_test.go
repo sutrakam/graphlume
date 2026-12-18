@@ -1,0 +1,88 @@
+package pipeline
+
+import (
+	"context"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/sutrakam/graphlume/pkg/model"
+)
+
+// dispatchEdges indexes testdata/dispatch/<fixture> and returns the call
+// edges the dispatch pass wrote, as "caller -> handler's FQN".
+func dispatchEdges(t *testing.T, fixture string) []string {
+	t.Helper()
+	ctx := context.Background()
+	root, err := filepath.Abs(filepath.Join("testdata", "dispatch", fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, runID, _ := indexTree(t, root, filepath.Join(t.TempDir(), "index.db"))
+	st, err := BindDispatch(ctx, reg, runID)
+	if err != nil {
+		t.Fatalf("BindDispatch: %v", err)
+	}
+	// Running it again adds nothing and removes nothing.
+	again, err := BindDispatch(ctx, reg, runID)
+	if err != nil {
+		t.Fatalf("BindDispatch (second run): %v", err)
+	}
+	if again.Edges != 0 || again.Removed != 0 || again.Bound != st.Bound {
+		t.Errorf("second run changed the graph: first %+v, second %+v", st, again)
+	}
+	syms, err := reg.Symbols(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[int64]model.Symbol{}
+	for _, s := range syms {
+		byID[s.ID] = s
+	}
+	edges, err := reg.Edges(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range edges {
+		if e.Kind != model.EdgeCalls || !strings.HasPrefix(e.Evidence.Detail, "dispatch: ") {
+			continue
+		}
+		if e.Confidence != model.ConfidenceMedium {
+			t.Errorf("dispatch edge %s -> %s is %s; a framework's naming rule is medium",
+				byID[e.SrcID].Name, byID[e.DstID].FQN, e.Confidence)
+		}
+		if e.Evidence.Source != model.SourceSourceCode || e.Evidence.FilePath == "" || e.Evidence.Range.Start.Line == 0 {
+			t.Errorf("dispatch edge carries no usable provenance: %+v", e.Evidence)
+		}
+		out = append(out, byID[e.SrcID].Name+" -> "+byID[e.DstID].FQN)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func checkDispatch(t *testing.T, fixture string, want []string) {
+	t.Helper()
+	got := dispatchEdges(t, fixture)
+	sort.Strings(want)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("%s dispatch edges:\n got:\n  %s\nwant:\n  %s", fixture,
+			strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// TestDispatchMediatR: `mediator.Send(new Add.Command(..))` reaches the Handle
+// of the class implementing IRequestHandler<Add.Command, ..>. Two features
+// each nest a Command in a class called Add: each controller reaches its own
+// feature's handler. A notification reaches every handler of it. Send on
+// something that is not a mediator reaches nothing.
+func TestDispatchMediatR(t *testing.T) {
+	checkDispatch(t, "mediatr", []string{
+		"FavoriteAdd -> Features/Favorites/Add.cs:Add.Handler.Handle",
+		"FavoriteFromBody -> Features/Favorites/Add.cs:Add.Handler.Handle",
+		"Follow -> Features/Followers/Add.cs:Add.Handler.Handle",
+		"Announce -> Features/Favorites/FavoriteAdded.cs:AuditFavorite.Handle",
+		"Announce -> Features/Favorites/FavoriteAdded.cs:EmailFavorite.Handle",
+	})
+}
