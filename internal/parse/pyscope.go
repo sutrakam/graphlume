@@ -348,6 +348,10 @@ func (w *pyWalker) visit(n *ts.Node, scope *pyScope, depth int) {
 		return
 	case "call":
 		w.recordCall(n, scope)
+	case "decorator":
+		if expr := n.NamedChild(0); expr != nil && w.typeOf(expr) != "call" {
+			w.recordCallOf(expr, expr, scope)
+		}
 	case "import_from_statement":
 		w.recordMembers(n)
 	}
@@ -661,7 +665,13 @@ func (w *pyWalker) isLocalValue(name string, scope *pyScope) bool {
 // recordCall notes what a call was made on, and whether it is a call through a
 // local value.
 func (w *pyWalker) recordCall(call *ts.Node, scope *pyScope) {
-	fn := w.field(call, "function")
+	w.recordCallOf(call, w.field(call, "function"), scope)
+}
+
+// recordCallOf is recordCall for a call whose site is call and whose callee
+// expression is fn. A decorator written without parentheses (`@functools.cache`)
+// is a call whose site and callee are the one expression (lang_decorator_refs.go).
+func (w *pyWalker) recordCallOf(call, fn *ts.Node, scope *pyScope) {
 	if fn == nil {
 		return
 	}

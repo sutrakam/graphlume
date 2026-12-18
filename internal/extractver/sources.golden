@@ -1,10 +1,10 @@
-49f96632717d02b5ba44a8a937ea1061c796a0fd9864260f55ab7649d098baad
+9660469494f5cdd840fa1290bf29c19e3a4d76f109b0e32b6cedae2f3b07bc26
 shared 15
 apex 2
 astro 1
 bash 2
 c 6
-c_sharp 7
+c_sharp 8
 caddy 1
 clojure 1
 cpp 7
@@ -23,11 +23,11 @@ gomod 1
 graphql 1
 haskell 5
 hlsl 2
-java 4
-javascript 5
+java 5
+javascript 6
 jq 1
 julia 1
-kotlin 5
+kotlin 6
 lua 2
 matlab 1
 nim 1
@@ -36,14 +36,14 @@ ocaml 1
 perl 2
 php 4
 powershell 1
-python 4
+python 5
 r 1
 ruby 3
 rust 4
 scala 4
 svelte 1
 swift 2
-tsx 7
-typescript 8
+tsx 8
+typescript 9
 vue 1
 zig 1

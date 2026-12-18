@@ -2806,8 +2806,9 @@ func callerFrom(fr registry.FileRefs, id int64, ok bool) (int64, bool) {
 func edgeKindFor(refKind string) model.EdgeKind {
 	switch {
 	case strings.Contains(refKind, ".capture"):
-		// An Elixir capture `&f/1` names a function without calling it
-		// (parse/lang_elixir_arity.go).
+		// An Elixir capture `&f/1`, a Java method reference `A::f` and a
+		// Kotlin callable reference `::f` name a function without calling it
+		// (parse/lang_elixir_arity.go, parse/lang_decorator_refs.go).
 		return model.EdgeReferences
 	case strings.Contains(refKind, "call"):
 		return model.EdgeCalls
