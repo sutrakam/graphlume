@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -64,7 +65,11 @@ value is used; a repository with no .graphlume.yml is valid.`,
 // tagConfigSchema puts the yaml-language-server schema comment at the top of
 // an existing .graphlume.yml so editors validate and complete it. A project
 // with no such file gets none (init does not create one), and a file that
-// already names a schema is left alone.
+// already names a schema is left alone. Only an explicit init tags the file:
+// the init that index runs to create a missing index must not edit a file the
+// repository tracks (it dirtied the tree it had just indexed). A file without
+// the owner's write bit is left as it is, the file keeps its mode, and a UTF-8
+// byte order mark stays first, ahead of the comment.
 func tagConfigSchema(root string) error {
 	path := filepath.Join(root, config.RepoConfigName)
 	b, found, err := config.ReadRepoConfig(path)
@@ -77,5 +82,15 @@ func tagConfigSchema(root string) error {
 	if strings.Contains(string(b), "yaml-language-server:") {
 		return nil
 	}
-	return writeFileAtomicMode(path, append([]byte(config.SchemaComment+"\n"), b...), 0o644)
+	fi, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o200 == 0 {
+		return nil
+	}
+	const bom = "\xef\xbb\xbf"
+	body := strings.TrimPrefix(string(b), bom)
+	lead := string(b[:len(b)-len(body)])
+	return writeFileAtomicMode(path, []byte(lead+config.SchemaComment+"\n"+body), fi.Mode().Perm())
 }

@@ -677,7 +677,9 @@ func newInitCmd(g *Global) *cobra.Command {
 				}
 			}
 
-			if err := tagConfigSchema(cfg.RepoRoot); err != nil {
+			if creatingForIndex(ctx) {
+				// index created this index: the user's files stay as they are.
+			} else if err := tagConfigSchema(cfg.RepoRoot); err != nil {
 				g.Log().Warn("add the schema comment to "+config.RepoConfigName, "error", err)
 			}
 

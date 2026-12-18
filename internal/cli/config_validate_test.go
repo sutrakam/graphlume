@@ -65,3 +65,56 @@ func TestConfigValidateRefusesAnOversizeConfig(t *testing.T) {
 		t.Error("oversize config was modified")
 	}
 }
+
+// CLI end-to-end CFG-3: index (which runs init to create a missing index)
+// rewrote the tracked .graphlume.yml, and with a byte order mark the rewrite
+// put the comment ahead of it, so every later index exited 3.
+func TestIndexLeavesTheRepositoryConfigAlone(t *testing.T) {
+	root := isolate(t)
+	file := filepath.Join(root, ".graphlume.yml")
+	body := []byte("\xef\xbb\xbfindex:\n  exclude: [\"x/**\"]\n")
+	if err := os.WriteFile(file, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "m.go"), []byte("package m\nfunc A() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, root, "index", "-q"); err != nil {
+		t.Fatalf("index: %v\n%s", err, out)
+	}
+	if b, _ := os.ReadFile(file); string(b) != string(body) {
+		t.Fatalf("index rewrote .graphlume.yml: %q", b)
+	}
+	if out, err := run(t, root, "index", "-q"); err != nil {
+		t.Fatalf("second index: %v\n%s", err, out)
+	}
+}
+
+func TestSchemaTagKeepsTheByteOrderMarkAndMode(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, ".graphlume.yml")
+	if err := os.WriteFile(file, []byte("\xef\xbb\xbfproject:\n  name: demo\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := tagConfigSchema(root); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(file)
+	if !strings.HasPrefix(string(b), "\xef\xbb\xbf# yaml-language-server: $schema=") || !strings.HasSuffix(string(b), "\nproject:\n  name: demo\n") {
+		t.Errorf("config = %q", b)
+	}
+	if fi, _ := os.Stat(file); fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode = %v, want 0640", fi.Mode().Perm())
+	}
+	ro := t.TempDir()
+	rofile := filepath.Join(ro, ".graphlume.yml")
+	if err := os.WriteFile(rofile, []byte("project:\n  name: demo\n"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := tagConfigSchema(ro); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(rofile); string(b) != "project:\n  name: demo\n" {
+		t.Errorf("a read-only config was rewritten: %q", b)
+	}
+}

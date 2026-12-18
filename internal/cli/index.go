@@ -1124,11 +1124,24 @@ func createMissingIndex(cmd *cobra.Command, g *Global) error {
 		initCmd.SetOut(cmd.ErrOrStderr())
 		initCmd.SetErr(cmd.ErrOrStderr())
 	}
-	initCmd.SetContext(cmd.Context())
+	initCmd.SetContext(withCreatingForIndex(cmd.Context()))
 	if err := initCmd.Execute(); err != nil {
 		return fmt.Errorf("no index at %s and creating one failed: %w", g.DBPath(), err)
 	}
 	return nil
+}
+
+// creatingForIndexKey marks the context of the init that createMissingIndex
+// runs, so init leaves the user's files alone (no schema comment).
+type creatingForIndexKey struct{}
+
+func withCreatingForIndex(ctx context.Context) context.Context {
+	return context.WithValue(ctx, creatingForIndexKey{}, true)
+}
+
+func creatingForIndex(ctx context.Context) bool {
+	v, _ := ctx.Value(creatingForIndexKey{}).(bool)
+	return v
 }
 
 // defaultExpectedFiles sizes the planner statistics seeded before a first
