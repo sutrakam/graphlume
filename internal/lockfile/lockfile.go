@@ -10,6 +10,7 @@ package lockfile
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 )
 
@@ -37,4 +38,14 @@ func Within(ctx context.Context, path string, d time.Duration) (*Lock, error) {
 		case <-time.After(pollEvery):
 		}
 	}
+}
+
+// File is the locked file itself, open for reading and writing, for a caller
+// whose lock file is also its data: one open then both locks and writes it.
+// It is closed by Unlock; the caller must not close it.
+func (l *Lock) File() *os.File {
+	if l == nil {
+		return nil
+	}
+	return l.file
 }

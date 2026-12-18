@@ -2,10 +2,10 @@ package indexer
 
 import (
 	"path"
-	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"github.com/sutrakam/graphlume/internal/security"
 )
 
@@ -18,11 +18,11 @@ const DefaultMaxFoldModules = 200
 const maxBuildFileBytes = 1 << 20
 
 var (
-	mavenModuleRe  = regexp.MustCompile(`<module>\s*([^<]+?)\s*</module>`)
-	gradleIncludeR = regexp.MustCompile(`(?m)^\s*include\b(.*)$`)
-	quotedRe       = regexp.MustCompile(`['"]([^'"]+)['"]`)
-	slnProjectRe   = regexp.MustCompile(`(?m)^Project\([^)]*\)\s*=\s*"[^"]*"\s*,\s*"([^"]+)"`)
-	slnxProjectRe  = regexp.MustCompile(`<Project\s+[^>]*Path="([^"]+)"`)
+	mavenModuleRe  = relazy.New(`<module>\s*([^<]+?)\s*</module>`)
+	gradleIncludeR = relazy.New(`(?m)^\s*include\b(.*)$`)
+	quotedRe       = relazy.New(`['"]([^'"]+)['"]`)
+	slnProjectRe   = relazy.New(`(?m)^Project\([^)]*\)\s*=\s*"[^"]*"\s*,\s*"([^"]+)"`)
+	slnxProjectRe  = relazy.New(`<Project\s+[^>]*Path="([^"]+)"`)
 )
 
 // readBuildFile is the build file at rel (slash-separated, relative to
@@ -87,7 +87,7 @@ func foldBuildRoots(repoRoot string, projects []Project, max int) []Project {
 		case LangCSharp:
 			var dirs []string
 			for _, m := range p.Markers {
-				var re *regexp.Regexp
+				var re *relazy.Regexp
 				switch {
 				case strings.HasSuffix(m, ".slnx"):
 					re = slnxProjectRe

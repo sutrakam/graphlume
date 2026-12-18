@@ -4,12 +4,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"github.com/sutrakam/graphlume/internal/security"
 )
 
@@ -40,7 +40,7 @@ func maxJDKForGradle(major, minor int) int {
 	return best
 }
 
-var gradleDistribution = regexp.MustCompile(`gradle-(\d+)\.(\d+)(?:\.\d+)?(?:-[a-z0-9]+)?-(?:bin|all)\.zip`)
+var gradleDistribution = relazy.New(`gradle-(\d+)\.(\d+)(?:\.\d+)?(?:-[a-z0-9]+)?-(?:bin|all)\.zip`)
 
 // gradleWrapperVersion reads the Gradle release the project's wrapper pins.
 func gradleWrapperVersion(projectDir string) (major, minor int, ok bool) {

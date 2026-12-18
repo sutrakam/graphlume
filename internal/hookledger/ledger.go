@@ -127,13 +127,25 @@ func Open(ctx context.Context, root string) (*Ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Ledger{db: db}, nil
+	l := &Ledger{db: db}
+	// What the hook spooled comes first, so the ledger reads in the order
+	// things happened (spool.go).
+	l.drain(ctx, root)
+	return l, nil
 }
 
 // OpenReadOnly opens an existing ledger; a missing one is fs.ErrNotExist.
 func OpenReadOnly(ctx context.Context, root string) (*Ledger, error) {
 	if err := safe(root); err != nil {
 		return nil, err
+	}
+	if spoolPending(root) {
+		// Rows the hook spooled are part of what a reader asks about. Moving
+		// them needs a writable handle; when that fails (a read-only
+		// checkout) the reader sees the ledger without them.
+		if l, err := Open(ctx, root); err == nil {
+			_ = l.Close()
+		}
 	}
 	db, err := store.OpenHooksDBReadOnly(ctx, Path(root))
 	if err != nil {
@@ -178,17 +190,28 @@ func Record(ctx context.Context, root string, r Row) {
 		return
 	}
 	defer func() { _ = l.Close() }()
+	_ = l.apply(ctx, r)
+}
+
+// apply writes what one decision leaves behind: its hook_rewrites row, and
+// the session rows that go with it. The first error is returned; the rows
+// after a failed one are still attempted, as Record always did.
+func (l *Ledger) apply(ctx context.Context, r Row) error {
 	if r.WriteDenied {
-		_ = l.AddWriteDeny(ctx, r.Session, r.Time, r.Hash)
-		return
+		return l.AddWriteDeny(ctx, r.Session, r.Time, r.Hash)
 	}
-	_ = l.Add(ctx, r)
+	err := l.Add(ctx, r)
 	if r.Search {
-		_ = l.AddSearch(ctx, r.Session, r.Time, SearchKindSearch)
+		if e := l.AddSearch(ctx, r.Session, r.Time, SearchKindSearch); err == nil {
+			err = e
+		}
 	}
 	if r.Tool == "Read" && r.Rewritten {
-		_ = l.AddRead(ctx, ReadRow{Session: r.Session, Time: r.Time, Hash: r.Hash, Ranged: true, Rewritten: true})
+		if e := l.AddRead(ctx, ReadRow{Session: r.Session, Time: r.Time, Hash: r.Hash, Ranged: true, Rewritten: true}); err == nil {
+			err = e
+		}
 	}
+	return err
 }
 
 // Since returns the rows written at or after t, oldest first.

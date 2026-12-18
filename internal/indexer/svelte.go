@@ -6,14 +6,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
+	"github.com/sutrakam/graphlume/internal/relazy"
 	"github.com/sutrakam/graphlume/internal/security"
 )
 
 var (
-	scriptTagRegex = regexp.MustCompile(`(?is)<script\b[^>]*>(.*?)</script>`)
+	scriptTagRegex = relazy.New(`(?is)<script\b[^>]*>(.*?)</script>`)
 )
 
 // SvelteShadow handles converting .svelte component files into TypeScript shadow
