@@ -1,2 +1,3 @@
 internal/registry/answers.go:665 idx_edges_evidence
 internal/registry/answers.go:665 idx_refs_name_binding
+internal/registry/references.go:1670 idx_edges_evidence
