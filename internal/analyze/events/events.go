@@ -301,7 +301,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 	currentCtx := ""
 	// A task or workflow decorator names the definition that follows it, so
 	// the binding waits for that definition's line and name.
-	pendingCelery, pendingCeleryName := false, ""
+	pendingCelery, pendingCeleryName, pendingCeleryLine := false, "", 0
 	pendingTemporal, pendingTemporalName := false, ""
 
 	for i, line := range lines {
@@ -328,9 +328,13 @@ func Extract(filePath string, src []byte) []EventBinding {
 			if pendingCelery && currentFunc != "" {
 				// task.delay() names the function and send_task("x") the
 				// registered name; the task consumes both.
-				bindings = append(bindings, celeryConsume(currentFunc, currentFunc, lineNum))
+				// The topic node sits on the decorator's line, not the
+				// function's: a task and its function share a name, and two
+				// definitions of one name on one line cannot be told apart
+				// by path and line.
+				bindings = append(bindings, celeryConsume(currentFunc, currentFunc, pendingCeleryLine))
 				if pendingCeleryName != "" && pendingCeleryName != currentFunc {
-					bindings = append(bindings, celeryConsume(pendingCeleryName, currentFunc, lineNum))
+					bindings = append(bindings, celeryConsume(pendingCeleryName, currentFunc, pendingCeleryLine))
 				}
 				pendingCelery, pendingCeleryName = false, ""
 			}
@@ -718,7 +722,7 @@ func Extract(filePath string, src []byte) []EventBinding {
 		// 7. Celery task queues (Python)
 		if usesCelery && ext == ".py" {
 			if m := reCeleryTaskDec.FindStringSubmatch(trimmed); len(m) > 0 {
-				pendingCelery, pendingCeleryName = true, ""
+				pendingCelery, pendingCeleryName, pendingCeleryLine = true, "", lineNum
 				if len(m) > 2 && m[2] != "" {
 					if nm := reCeleryTaskName.FindStringSubmatch(m[2]); len(nm) > 1 {
 						pendingCeleryName = nm[1]
