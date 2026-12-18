@@ -46,6 +46,11 @@ func Path() string {
 // may append to cmd.Env.
 func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	full := globalOptions(dir)
+	if !readsHooksPath[subcommand(args)] {
+		// No hook the repository names runs: worktree add, checkout and the
+		// like fire post-checkout, reference-transaction and others.
+		full = append(full, "-c", "core.hooksPath="+os.DevNull)
+	}
 	if mayRunFilters(args) {
 		for _, name := range filterDrivers(ctx, dir) {
 			for _, k := range filterKeys {
@@ -78,6 +83,27 @@ func globalOptions(dir string) []string {
 // separate git run that lists the drivers, which doubled the cost of every
 // such query.
 var objectOnly = map[string]bool{"rev-parse": true, "merge-base": true, "cat-file": true}
+
+// readsHooksPath are the subcommands that may be asked where the hooks live
+// (rev-parse --git-path hooks, config core.hooksPath) and never run a hook,
+// so the override that disables hooks must not change their answer.
+var readsHooksPath = map[string]bool{"rev-parse": true, "config": true}
+
+// subcommand returns the git subcommand in args, after any global options,
+// or "" when there is none.
+func subcommand(args []string) string {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if args[i] == "-c" || args[i] == "-C" {
+			i++ // the option's value
+		}
+		i++
+	}
+	if i >= len(args) {
+		return ""
+	}
+	return args[i]
+}
 
 // mayRunFilters reports whether git with args could run a filter driver: true
 // unless the subcommand is in objectOnly. cat-file counts only without

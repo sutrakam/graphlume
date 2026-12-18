@@ -233,3 +233,51 @@ func containsRun(args, run []string) bool {
 	}
 	return false
 }
+
+// A git run that checks out a tree (git worktree add, as --at does) runs no
+// hook the repository names, from .git/hooks or core.hooksPath; asking where
+// the hooks live still honours core.hooksPath.
+func TestGitexecRunsNoRepositoryHook(t *testing.T) {
+	dir := hermeticGit(t)
+	writeFile(t, filepath.Join(dir, "a.go"), "package a\n// two\n")
+	plainGit(t, dir, "commit", "-q", "-am", "two")
+	scripts := t.TempDir()
+	var markers []string
+	for _, hooks := range []string{filepath.Join(dir, ".git", "hooks"), filepath.Join(dir, ".githooks")} {
+		if err := os.MkdirAll(hooks, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"post-checkout", "reference-transaction", "post-index-change"} {
+			m := filepath.Join(scripts, filepath.Base(hooks)+"-"+name)
+			markers = append(markers, m)
+			plantMarker(t, hooks, name, m)
+		}
+	}
+	for _, hooksPath := range []string{"", ".githooks"} {
+		if hooksPath != "" {
+			plainGit(t, dir, "config", "core.hooksPath", hooksPath)
+		}
+		tree := filepath.Join(t.TempDir(), "tree")
+		if out, err := Command(context.Background(), dir, "worktree", "add", "--detach", "--quiet", tree, "HEAD~1").CombinedOutput(); err != nil {
+			t.Fatalf("worktree add: %v\n%s", err, out)
+		}
+		if out, err := Command(context.Background(), dir, "worktree", "remove", "--force", tree).CombinedOutput(); err != nil {
+			t.Fatalf("worktree remove: %v\n%s", err, out)
+		}
+		for _, m := range markers {
+			if exists(m) {
+				t.Fatalf("core.hooksPath=%q: hook %s ran through gitexec", hooksPath, filepath.Base(m))
+			}
+		}
+	}
+	// Control: plain git runs the planted hook, so the check above can fail.
+	tree := filepath.Join(t.TempDir(), "tree")
+	plainGit(t, dir, "worktree", "add", "--detach", "--quiet", tree, "HEAD~1")
+	if !exists(filepath.Join(scripts, ".githooks-post-checkout")) {
+		t.Fatal("control: plain git did not run the planted post-checkout hook")
+	}
+	out, err := Command(context.Background(), dir, "rev-parse", "--git-path", "hooks").Output()
+	if err != nil || strings.TrimSpace(string(out)) != ".githooks" {
+		t.Fatalf("rev-parse --git-path hooks = %q, %v; want .githooks", out, err)
+	}
+}
