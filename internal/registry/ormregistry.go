@@ -57,6 +57,9 @@ type ormModelDecl struct {
 	path, table string
 	family      string
 	certain     bool
+	// qual is the model's full name as its symbol states it, lower-cased
+	// (`realworld.blog.comment` for an Elixir schema module).
+	qual string
 }
 
 // ormModelIndex maps a lowercased model name to every declaration of it.
@@ -144,7 +147,7 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 			continue
 		}
 		k := ormSimpleName(name)
-		out[k] = append(out[k], ormModelDecl{path: p, table: table, family: family, certain: certain != 0})
+		out[k] = append(out[k], ormModelDecl{path: p, table: table, family: family, certain: certain != 0, qual: strings.ToLower(name)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -213,6 +216,19 @@ func (idx ormModelIndex) resolve(module, class, from, family string) (table, how
 	for _, c := range idx[ormSimpleName(class)] {
 		if family == "" || c.family == family {
 			cands = append(cands, c)
+		}
+	}
+	if strings.ContainsAny(class, ".:\\") {
+		// A qualified name (an Elixir alias's full module): the declaration
+		// of that very module, when one is declared under that name.
+		var same []ormModelDecl
+		for _, c := range cands {
+			if c.qual == strings.ToLower(class) {
+				same = append(same, c)
+			}
+		}
+		if len(same) > 0 {
+			cands = same
 		}
 	}
 	if family == "activerecord" && hint == "" && !named && railsApp(from) {

@@ -33,10 +33,19 @@ var (
 	ectoDefLine   = relazy.New(`^\s*defp?\s`)
 )
 
-// ectoModuleRef stages a schema module by its last segment, which is how an
-// alias spells it.
-func ectoModuleRef(mod string) string {
-	return EntityRef(ormGuess, mod[strings.LastIndex(mod, ".")+1:])
+// ectoModuleRef stages a schema module by its full name, through the file's
+// aliases (`alias RealWorld.Blog.{Article, Comment}`): the registry matches
+// it by its last segment, and by the full name where two schemas share one.
+func ectoModuleRef(mod string, aliases map[string]string) string {
+	if full, ok := aliases[mod]; ok {
+		mod = full
+	} else if i := strings.IndexByte(mod, '.'); i > 0 {
+		// `Blog.Comment` through `alias RealWorld.Blog`.
+		if full, ok := aliases[mod[:i]]; ok {
+			mod = full + mod[i:]
+		}
+	}
+	return EntityRef(ormGuess, mod)
 }
 
 func ectoStatements(src string) []ORMStatement {
@@ -44,6 +53,7 @@ func ectoStatements(src string) []ORMStatement {
 		return nil
 	}
 	lines := strings.Split(src, "\n")
+	aliases := ectoAliases(lines)
 	schemas := map[string]string{}
 	module := ""
 	var out []ORMStatement
@@ -75,7 +85,7 @@ func ectoStatements(src string) []ORMStatement {
 			if !ok {
 				// A schema module declared in its own file, queried from a
 				// context module: staged by the module's name.
-				table = ectoModuleRef(m[1])
+				table = ectoModuleRef(m[1], aliases)
 			}
 			if st, ok := emit("ecto", "ecto.from", AccessRead, i+1, true, table); ok {
 				out = append(out, st)
@@ -90,7 +100,7 @@ func ectoStatements(src string) []ORMStatement {
 			if t, ok := schemas[mod[strings.LastIndex(mod, ".")+1:]]; ok {
 				return t
 			}
-			return ectoModuleRef(mod)
+			return ectoModuleRef(mod, aliases)
 		}
 		for _, m := range ectoRepoRead.FindAllStringSubmatch(l, -1) {
 			if st, ok := emit("ecto", "ecto."+strings.TrimRight(m[1], "!?"), AccessRead, i+1, true, table(m[2])); ok {

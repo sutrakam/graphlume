@@ -14,11 +14,14 @@ import (
 // more, the reference carries it: a PHP `use` gives the class's namespace
 // (staged as the module "?<namespace>", still a guess, so a class no file
 // declares is not reported) and its real name under an alias (`use
-// App\Models\Article as Post`). The registry prefers the declaration the
-// hint points at and falls back to the name alone when it points at none.
+// App\Models\Article as Post`); an Elixir alias gives the schema's full
+// module name. The registry prefers the declaration the hint points at and
+// falls back to the name alone when it points at none.
 
 var (
-	phpUse = relazy.New(`(?m)^\s*use\s+\\?([A-Za-z_][\w\\]*)\\(\w+)(?:\s+as\s+(\w+))?\s*;`)
+	phpUse         = relazy.New(`(?m)^\s*use\s+\\?([A-Za-z_][\w\\]*)\\(\w+)(?:\s+as\s+(\w+))?\s*;`)
+	ectoAliasGroup = relazy.New(`^alias\s+([\w.]+)\.\{([^}]*)\}`)
+	ectoAliasOne   = relazy.New(`^alias\s+([\w.]+)(?:\s*,\s*as:\s*(\w+))?\s*$`)
 )
 
 // phpUses maps each class name a PHP file's `use` statements bring into
@@ -53,6 +56,31 @@ func qualifyPHPRefs(out []ORMStatement, src string) []ORMStatement {
 			if u, ok := uses[class]; ok {
 				out[i].Tables[j] = EntityRef(ormGuess+u[0], u[1])
 			}
+		}
+	}
+	return out
+}
+
+// ectoAliases reads `alias A.B.{C, D}`, `alias A.B.C` and `alias A.B.C, as:
+// E` into local name -> full module name.
+func ectoAliases(lines []string) map[string]string {
+	out := map[string]string{}
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if m := ectoAliasGroup.FindStringSubmatch(t); m != nil {
+			for _, n := range strings.Split(m[2], ",") {
+				if n = strings.TrimSpace(n); n != "" {
+					out[n] = m[1] + "." + n
+				}
+			}
+			continue
+		}
+		if m := ectoAliasOne.FindStringSubmatch(t); m != nil {
+			local := m[1][strings.LastIndex(m[1], ".")+1:]
+			if m[2] != "" {
+				local = m[2]
+			}
+			out[local] = m[1]
 		}
 	}
 	return out

@@ -120,8 +120,8 @@ func TestORMModelResolutionByFamilyAndCertainty(t *testing.T) {
 }
 
 // TestORMModelResolutionByHint: what the using file says beyond the class's
-// name. A PHP `use` names the namespace, and PSR-4 the file under it; a
-// Rails constant used in the application binds only to a model under
+// name. A PHP `use` names the namespace, and PSR-4 the file under it; an
+// Elixir alias names the schema's full module; a Rails constant used in the application binds only to a model under
 // app/models.
 func TestORMModelResolutionByHint(t *testing.T) {
 	idx := ormModelIndex{
@@ -132,6 +132,10 @@ func TestORMModelResolutionByHint(t *testing.T) {
 		},
 		"post":    {{path: "src/Entity/Post.php", table: "symfony_demo_post", family: "doctrine", certain: true}},
 		"article": {{path: "lib/legacy/article.rb", table: "legacy_articles", family: "activerecord"}},
+		"comment": {
+			{path: "lib/real_world/blog/comment.ex", table: "comments", family: "ecto", certain: true, qual: "realworld.blog.comment"},
+			{path: "lib/real_world/forum/comment.ex", table: "forum_comments", family: "ecto", certain: true, qual: "realworld.forum.comment"},
+		},
 	}
 	cases := []struct {
 		module, class, from, family, want string
@@ -141,6 +145,9 @@ func TestORMModelResolutionByHint(t *testing.T) {
 		{`?app\`, "tag", "app/Http/Controllers/Api/TagController.php", "eloquent", "tags"},
 		{`?app\legacy\`, "tag", "app/Http/Controllers/Api/TagController.php", "eloquent", "legacy_tags"},
 		{`?app\entity\`, "post", "src/Controller/BlogController.php", "doctrine", "symfony_demo_post"},
+		// An Elixir alias's full module picks that schema.
+		{ormGuessModule, "realworld.forum.comment", "lib/real_world/forum.ex", "ecto", "forum_comments"},
+		{ormGuessModule, "realworld.blog.comment", "lib/real_world/forum.ex", "ecto", "comments"},
 		// A Rails constant binds only to a model under app/models.
 		{ormGuessModule, "tag", "app/controllers/tags_controller.rb", "activerecord", "rb_tags"},
 		{ormGuessModule, "article", "app/controllers/articles_controller.rb", "activerecord", ""},
