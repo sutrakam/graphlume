@@ -162,3 +162,14 @@ func TestDispatchNestCQRS(t *testing.T) {
 		"execute -> src/users/user-created.handler.ts:UserCreatedHandler.handle",
 	})
 }
+
+// TestDispatchCelery: `task.delay()` and `task.apply_async()` in one module
+// run the task function another module decorates. `timer.delay(5)` names no
+// task and reaches nothing.
+func TestDispatchCelery(t *testing.T) {
+	checkDispatch(t, "celery", []string{
+		"index -> app/tasks.py:send_email",
+		"later -> app/tasks.py:send_email",
+		"start -> app/tasks.py:long_task",
+	})
+}
