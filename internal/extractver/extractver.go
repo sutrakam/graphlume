@@ -239,12 +239,17 @@ const Shared = "14"
 // (parse/shape.go).
 // objc 5: a message written over several lines carries its arity
 // (parse/generic.go).
+// typescript 8, tsx 7, javascript 6, go 7, c_sharp 7, kotlin 5, rust 4: route
+// readers read call expressions (api/callscan.go): an HTTP client request is
+// no route, a route handler written as a function literal gets a symbol of its
+// own, and wrapped Axum, Actix builder, minimal-API Map, Fastify plugin, chi
+// With and koa-router del routes are read.
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 4, "typescript": 7, "c_sharp": 6, "tsx": 6,
-	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
-	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
+var perLanguage = map[string]int{"gomod": 1, "go": 7, "java": 3, "python": 4, "typescript": 8, "c_sharp": 7, "tsx": 7,
+	"javascript": 6, "rust": 4, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 3, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 3,
+	"kotlin": 5, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.
