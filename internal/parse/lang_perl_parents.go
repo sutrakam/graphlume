@@ -111,7 +111,7 @@ func perlParentWords(st *ts.Node, lang *ts.Language, src []byte) []perlWord {
 	collect = func(n *ts.Node) {
 		switch n.Type(lang) {
 		case "string_content", "autoquoted_bareword":
-			out = append(out, perlWordsIn(n, src)...)
+			out = append(out, perlWordsIn(n, src, perlParentName)...)
 			return
 		case "array", "variable_declaration", "package":
 			return
@@ -134,10 +134,10 @@ func perlIsISA(n *ts.Node, lang *ts.Language, src []byte) bool {
 	return n.Type(lang) == "array" && strings.TrimSpace(n.Text(src)) == "@ISA"
 }
 
-// perlWordsIn splits a string's text into the package names it holds, each
-// with its own range: `qw(Animal Pet)` is two. A word that is not a package
-// name (an option such as `-norequire`) is left out.
-func perlWordsIn(n *ts.Node, src []byte) []perlWord {
+// perlWordsIn splits a string's text into the words it holds that keep
+// accepts, each with its own range: `qw(Animal Pet)` is two. A word keep
+// refuses (an option such as `-norequire`) is left out.
+func perlWordsIn(n *ts.Node, src []byte, keep func(string) bool) []perlWord {
 	start := int(n.StartByte())
 	text := n.Text(src)
 	var out []perlWord
@@ -149,7 +149,7 @@ func perlWordsIn(n *ts.Node, src []byte) []perlWord {
 		for j < len(text) && text[j] != ' ' && text[j] != '\t' && text[j] != '\n' && text[j] != '\r' {
 			j++
 		}
-		if w := text[i:j]; j > i && perlParentName(w) {
+		if w := text[i:j]; j > i && keep(w) {
 			from, to := start+i, start+j
 			out = append(out, perlWord{text: w, at: ts.Range{StartByte: uint32(from), EndByte: uint32(to), StartPoint: pointAt(src, from), EndPoint: pointAt(src, to)}}) //nolint:gosec // G115: offsets inside a parsed source
 		}

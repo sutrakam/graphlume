@@ -254,3 +254,24 @@ package ClsD {
 		})
 	}
 }
+
+// A Moose or Mojo attribute is an accessor method of its package.
+func TestPerlHasDeclaresAccessors(t *testing.T) {
+	res := parse(t, "Cart.pm", `package Shop::Cart;
+use Mojo::Base -base;
+has name => 'x';
+has [qw(a b)] => sub { 1 };
+has 'age';
+has(size => (is => 'ro'));
+has '+inherited';
+sub total { my $self = shift; $self->name; }
+1;
+`)
+	var got []string
+	for _, s := range res.Symbols {
+		if s.Kind == "method" {
+			got = append(got, s.FQN)
+		}
+	}
+	wantList(t, "accessors", got, []string{"Cart.pm:Shop::Cart.name", "Cart.pm:Shop::Cart.a", "Cart.pm:Shop::Cart.b", "Cart.pm:Shop::Cart.age", "Cart.pm:Shop::Cart.size"})
+}
