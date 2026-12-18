@@ -1363,9 +1363,10 @@ func (s *Server) dedup(req *sdk.CallToolRequest, r *Response, fresh freshArg) in
 	}
 	if fresh.Fresh {
 		l.servedFresh(s.deps.Config.ProjectName, r)
+		l.deliverStable(s.deps.Config.ProjectName, r, false)
 		return 0
 	}
-	return l.apply(s.deps.Config.ProjectName, r)
+	return l.apply(s.deps.Config.ProjectName, r) + l.deliverStable(s.deps.Config.ProjectName, r, true)
 }
 
 // conversationLedger is the ledger of the conversation req belongs to, or nil

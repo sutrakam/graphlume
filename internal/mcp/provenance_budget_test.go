@@ -66,3 +66,48 @@ func TestExclusionNotesSayOneCutOffOnce(t *testing.T) {
 		t.Errorf("grouping saved too little: %d bytes before, %d after", before, after)
 	}
 }
+
+// TestExclusionNotesSayASharedReasonOnce: candidates left out for the same
+// reason are one note that states it once and still names each of them, with
+// the score of one dropped for the token budget and the file of a name that
+// occurs twice. A reason only one candidate has keeps its own note.
+func TestExclusionNotesSayASharedReasonOnce(t *testing.T) {
+	quota := "the pack already names 3 tests from this file; run the file for the rest"
+	budget := func(score float64) string {
+		return fmt.Sprintf("relevant (%.2f) but dropped to stay inside the ~1000-token budget", score)
+	}
+	in := []devctx.Exclusion{
+		{Name: "test_a", Path: "tests/test_x.py", Reason: quota},
+		{Name: "app", Path: "docs_src/a/main.py", Reason: budget(1.25)},
+		{Name: "test_b", Path: "tests/test_x.py", Reason: quota},
+		{Name: "Lonely", Reason: "generated code"},
+		{Name: "app", Path: "docs_src/b/main.py", Reason: budget(1.37)},
+		{Name: "PUT /items/{item_id}", Path: "docs_src/b/main.py", Reason: budget(1.63)},
+		{Name: "test_c", Path: "tests/test_x.py", Reason: quota},
+	}
+	got := exclusionNotes(in)
+	want := []string{
+		"Excluded 3 candidates, each because " + quota + ": test_a; test_b; test_c",
+		"Excluded 3 candidates, each because it is relevant but dropped to stay inside the ~1000-token budget (relevance follows each name): " +
+			"app in docs_src/a/main.py 1.25; app in docs_src/b/main.py 1.37; PUT /items/{item_id} 1.63",
+		"Excluded Lonely: generated code",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d notes, want %d: %q", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("note %d:\n got %q\nwant %q", i, got[i], want[i])
+		}
+	}
+	before, after := 0, 0
+	for _, ex := range in {
+		before += len("Excluded " + ex.Name + ": " + ex.Reason)
+	}
+	for _, n := range got {
+		after += len(n)
+	}
+	if after*10 > before*7 {
+		t.Errorf("grouping saved too little: %d bytes before, %d after", before, after)
+	}
+}

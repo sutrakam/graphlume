@@ -174,6 +174,81 @@ type sessionLedger struct {
 	withheld int64
 	evicted  int64
 	saved    int64
+
+	// stable is what of the stable block (StableContext) this conversation
+	// holds, per project.
+	stable map[string]*stableSent
+}
+
+// stableSent is the stable block's lines a conversation was sent for one
+// project, at one state of the index. The block is derived from the index,
+// so another revision starts again.
+type stableSent struct {
+	revision int64
+	version  string
+	// lines maps a line to the call that last sent it. A line sent more than
+	// maxCallsRetained calls ago is sent again, as an excerpt that old is:
+	// by then the conversation has probably been compacted.
+	lines map[string]int64
+}
+
+// stableSentLimit bounds the lines remembered per project. A block carries
+// at most stableDoNotReadLimit files and a handful of advisories, so this is
+// many answers' worth; past it the memory is dropped and the next block is
+// sent whole, which is the safe direction.
+const stableSentLimit = 512
+
+// deliverStable is deliver for the stable block: the files not to read and
+// the hotspot advisories are the same lines on every context answer in a
+// repository, about 900 bytes each time. Lines this conversation was already
+// sent at this index state are counted in the text, not repeated; the rest
+// are sent and remembered. With mayWithhold false (fresh: true) everything is
+// sent and remembered. It returns the rendered bytes the answer lost.
+func (l *sessionLedger) deliverStable(project string, r *Response, mayWithhold bool) int {
+	if l == nil || r == nil || r.Stable == nil {
+		return 0
+	}
+	lines := stableLines(r.Stable)
+	if len(lines) == 0 {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stable == nil {
+		l.stable = map[string]*stableSent{}
+	}
+	sent := l.stable[project]
+	if sent == nil || sent.revision != r.IndexRevision || sent.version != r.indexVersion || len(sent.lines) > stableSentLimit {
+		if len(l.stable) >= maxProjectsPerSession {
+			l.stable = map[string]*stableSent{}
+		}
+		sent = &stableSent{revision: r.IndexRevision, version: r.indexVersion, lines: map[string]int64{}}
+		l.stable[project] = sent
+	}
+	var held map[string]bool
+	for _, ln := range lines {
+		if at, ok := sent.lines[ln]; ok && mayWithhold && l.calls-at <= maxCallsRetained {
+			if held == nil {
+				held = map[string]bool{}
+			}
+			held[ln] = true
+		}
+	}
+	saved := 0
+	if len(held) > 0 {
+		saved = len(r.Stable.render(nil)) - len(r.Stable.render(held))
+	}
+	if saved <= 0 {
+		// Sent whole: the pointer line would cost more than it saves.
+		held, saved = nil, 0
+	}
+	for _, ln := range lines {
+		if !held[ln] {
+			sent.lines[ln] = l.calls
+		}
+	}
+	r.stableHeld = held
+	return saved
 }
 
 func newSessionLedger() *sessionLedger {

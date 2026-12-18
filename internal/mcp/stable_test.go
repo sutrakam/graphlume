@@ -267,3 +267,118 @@ func TestStableBlockUnderPathScope(t *testing.T) {
 		t.Errorf("do_not_read_total %d counts files outside the paths", sc.DoNotReadTotal)
 	}
 }
+
+// The stable block's lines are the same on every context answer in a
+// repository. A conversation is sent each of them once: a later answer's text
+// counts the lines it already holds and says how to get them again, the
+// structured copy still carries the whole block, and fresh: true resends it.
+func TestStableBlockIsSentOncePerSession(t *testing.T) {
+	parallelTest(t)
+	fs := newFullServer(t, seedScope)
+	args := map[string]any{"task": "change how entry calls middle"}
+	const line = "do_not_read: api/billing.pb.go"
+
+	first := callTool(t, fs.sess, "context", args)
+	text := resultText(first)
+	if !strings.Contains(text, line) || strings.Contains(text, "stable_context_held:") {
+		t.Fatalf("the first answer does not carry the block whole:\n%s", text)
+	}
+	whole := structured(t, first.StructuredContent).Stable
+	if whole == nil {
+		t.Fatal("no stable block")
+	}
+
+	second := callTool(t, fs.sess, "context", args)
+	text = resultText(second)
+	if strings.Contains(text, line) || strings.Contains(text, "<tier1_repo_invariants>") {
+		t.Errorf("the second answer repeats a line this session holds:\n%s", text)
+	}
+	n := len(stableLines(whole))
+	for _, want := range []string{
+		"stable_context: prefix_sha256=" + whole.PrefixSHA256 + "\n",
+		fmt.Sprintf("stable_context_held: %d line(s) of this block were sent earlier in this session and still hold", n),
+		"fresh: true resends them",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the second answer does not say %q:\n%s", want, text)
+		}
+	}
+	if again := structured(t, second.StructuredContent).Stable; again == nil || again.Text != whole.Text {
+		t.Errorf("the structured copy lost the block: %+v", again)
+	}
+
+	args["fresh"] = true
+	fresh := resultText(callTool(t, fs.sess, "context", args))
+	if !strings.Contains(fresh, line) || strings.Contains(fresh, "stable_context_held:") {
+		t.Errorf("fresh: true does not resend the block:\n%s", fresh)
+	}
+
+	// Another conversation holds nothing.
+	other := newFullServer(t, seedScope)
+	if text := resultText(callTool(t, other.sess, "context", map[string]any{"task": "change how entry calls middle"})); !strings.Contains(text, line) {
+		t.Errorf("a new session was not sent the block:\n%s", text)
+	}
+}
+
+// A block with lines the session holds and lines it does not sends the new
+// ones under their tier, and a line last sent longer ago than the call window
+// is sent again.
+func TestStableBlockSendsOnlyNewLines(t *testing.T) {
+	block := func(deny []string, adv ...string) *Response {
+		cls := make([]slice.FileClassification, 0, len(deny))
+		for _, d := range deny {
+			cls = append(cls, slice.FileClassification{FilePath: d, Kind: "oversized", Reason: "size:>250KB"})
+		}
+		return &Response{Summary: "s", IndexRevision: 1, Stable: newStableContext(cls, len(cls), adv)}
+	}
+	held := []string{"docs/img/deployment/a.svg", "docs/img/deployment/b.svg", "docs/img/tutorial/package.svg", "docs/release-notes.md"}
+	l := newSessionLedger()
+	a := block(held)
+	l.deliver("p", a, true)
+	if saved := l.deliverStable("p", a, true); saved != 0 || a.stableHeld != nil {
+		t.Fatalf("a first block was withheld: %d %v", saved, a.stableHeld)
+	}
+	b := block(append(append([]string(nil), held...), "c.svg"), "hotspot: x.go changed 40 times")
+	l.deliver("p", b, true)
+	saved := l.deliverStable("p", b, true)
+	text := b.Stable.render(b.stableHeld)
+	if saved != len(b.Stable.render(nil))-len(text) || saved <= 0 {
+		t.Errorf("saved %d, the text lost %d", saved, len(b.Stable.render(nil))-len(text))
+	}
+	for _, want := range []string{"<tier1_repo_invariants>\n", "c.svg", "</tier1_repo_invariants>\n", "<tier2_structure>\nhotspot: x.go changed 40 times\n</tier2_structure>\n", "stable_context_held: 4 line(s)"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "a.svg") || strings.Contains(text, "release-notes") {
+		t.Errorf("held lines were repeated:\n%s", text)
+	}
+
+	// Two short lines cost less than saying they were held: sent whole.
+	short := newSessionLedger()
+	for i := 0; i < 2; i++ {
+		r := block([]string{"a", "b"})
+		short.deliver("p", r, true)
+		if short.deliverStable("p", r, true) != 0 || r.stableHeld != nil {
+			t.Errorf("call %d: a block shorter than its pointer was withheld", i)
+		}
+	}
+
+	// Another index revision starts again: the block is derived from it.
+	c := block(held)
+	c.IndexRevision = 2
+	l.deliver("p", c, true)
+	if l.deliverStable("p", c, true) != 0 {
+		t.Error("lines sent at another revision were withheld")
+	}
+
+	// Past the call window the lines are sent again.
+	for i := 0; i <= maxCallsRetained; i++ {
+		l.deliver("p", &Response{}, true)
+	}
+	d := block(held)
+	d.IndexRevision = 2
+	if l.deliverStable("p", d, true) != 0 || d.stableHeld != nil {
+		t.Error("lines older than the call window were withheld")
+	}
+}

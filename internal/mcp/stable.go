@@ -67,12 +67,61 @@ func newStableContext(dnr []slice.FileClassification, total int, advisories []st
 	return sc
 }
 
-// render is the block as it appears in an answer's text.
-func (sc *StableContext) render() string {
+// render is the block as it appears in an answer's text. held are the lines
+// of it this conversation was already sent (sessionLedger.deliverStable):
+// they are counted, not repeated. The hash is of the whole block either way.
+func (sc *StableContext) render(held map[string]bool) string {
 	if sc == nil || sc.Text == "" {
 		return ""
 	}
-	return "stable_context: prefix_sha256=" + sc.PrefixSHA256 + "\n" + sc.Text
+	head := "stable_context: prefix_sha256=" + sc.PrefixSHA256
+	if len(held) == 0 {
+		return head + "\n" + sc.Text
+	}
+	var b strings.Builder
+	open, n := "", 0
+	for _, ln := range strings.Split(strings.TrimSuffix(sc.Text, "\n"), "\n") {
+		switch {
+		case strings.HasPrefix(ln, "</"):
+			// A tier with nothing new in it is not opened, so not closed.
+			if open == "" {
+				b.WriteString(ln + "\n")
+			}
+			open = ""
+		case strings.HasPrefix(ln, "<"):
+			open = ln
+		case held[ln]:
+			n++
+		default:
+			if open != "" {
+				b.WriteString(open + "\n")
+				open = ""
+			}
+			b.WriteString(ln + "\n")
+		}
+	}
+	return head + "\n" + b.String() + stableHeldLine(n)
+}
+
+// stableHeldLine says what the block left out and how to get it back: an
+// agent whose conversation was compacted no longer holds the earlier copy.
+func stableHeldLine(n int) string {
+	return fmt.Sprintf("stable_context_held: %d line(s) of this block were sent earlier in this session and still hold; "+
+		"they are not repeated (fresh: true resends them)\n", n)
+}
+
+// stableLines are the statements of a block: its lines without the tier tags.
+func stableLines(sc *StableContext) []string {
+	if sc == nil {
+		return nil
+	}
+	var out []string
+	for _, ln := range strings.Split(sc.Text, "\n") {
+		if ln != "" && !strings.HasPrefix(ln, "<") {
+			out = append(out, ln)
+		}
+	}
+	return out
 }
 
 // stableCache keeps the repository-wide do_not_read files per index state,

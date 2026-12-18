@@ -1064,7 +1064,7 @@ func formatHandoffCapsule(c *HandoffCapsule, budgetTokens int) string {
 	header := func(extra []string) string {
 		var b strings.Builder
 		b.WriteString("# Session handoff\n")
-		b.WriteString(c.Stable.render())
+		b.WriteString(c.Stable.render(nil))
 		if c.Goal != "" {
 			// The goal is caller text: it gets at most an eighth of the
 			// budget, so it can never push the capsule's lists out.

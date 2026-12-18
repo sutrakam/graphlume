@@ -1415,6 +1415,15 @@ withheld. Nothing is withheld unless it saves more than the note costs. If the
 agent no longer holds the earlier copy, for example after its conversation was
 compacted, the same call with `fresh: true` serves everything in full.
 
+The stable block of a `context` answer is treated the same way, line by
+line: a `do_not_read` or hotspot line this session was already sent, at the
+same index revision, is not repeated in the text. The block then holds only
+its new lines, and `stable_context_held: N line(s) of this block were sent
+earlier in this session and still hold` counts the rest. The
+`prefix_sha256` is of the whole block, and the structured answer always
+carries all of it. `fresh: true` resends it, and so does the 33rd call after
+a line was last sent.
+
 A stateless HTTP server (`serve --http --stateless`) has no session to
 remember, so it never withholds anything; neither do the REST API and
 `graphlume tool call`.

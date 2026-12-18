@@ -333,6 +333,11 @@ type Response struct {
 	// handoff when there is anything in it.
 	Stable *StableContext `json:"stable_context,omitempty"`
 
+	// stableHeld are the lines of Stable this conversation already holds,
+	// which the text counts and does not repeat. The structured copy
+	// carries the whole block.
+	stableHeld map[string]bool
+
 	// Contract is the compact task contract prompt returns when asked
 	// (contract: true), for `graphlume verify --contract`.
 	Contract *compile.Contract `json:"contract,omitempty"`
@@ -1395,7 +1400,7 @@ func renderCounts(counts map[string]int) string {
 // boundary, inside SYSTEM METADATA — never in SOURCE EVIDENCE.
 func (r *Response) metadataExtras() string {
 	var b strings.Builder
-	b.WriteString(r.Stable.render())
+	b.WriteString(r.Stable.render(r.stableHeld))
 
 	b.WriteString(renderProvenance(r.Provenance))
 

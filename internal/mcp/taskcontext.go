@@ -4,6 +4,7 @@ import (
 	stdctx "context"
 	"fmt"
 	"hash/fnv"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,6 +59,20 @@ type taskContextArgs struct {
 	View string `json:"view,omitempty" jsonschema:"'signatures' (or 'outline') adds pruned signatures and docstrings; 'bodies' adds full item source."`
 
 	Seeds []string `json:"seeds,omitempty" jsonschema:"Up to 10 symbols to start the walk from, whatever the task says: ids, names or qualified names such as 'billing.Process'. A name with several definitions is refused with its candidates: re-send the id or a qualified name."`
+}
+
+// budgetDropRE is the reason of an item dropped to fit the token budget
+// (devctx: "relevant (0.85) but dropped to stay inside the ~1000-token
+// budget"): the same sentence for each but for the score.
+var budgetDropRE = regexp.MustCompile(`^relevant \(([0-9.]+)\) (but dropped to stay inside .+)$`)
+
+// sharedReason is the part of an exclusion's reason that others may share,
+// and the score it gave, if any.
+func sharedReason(reason string) (shared, score string) {
+	if m := budgetDropRE.FindStringSubmatch(reason); m != nil {
+		return "it is relevant " + m[2] + " (relevance follows each name)", m[1]
+	}
+	return reason, ""
 }
 
 // maxContextSeeds bounds how many explicit seeds one call resolves.
@@ -604,15 +619,61 @@ func observedKey(h map[int64]float64) string {
 // alone share one cut-off and one sentence, so two or more of them are one
 // note naming each with its score and how it was reached: the sentence was
 // repeated per candidate before, about 170 bytes each, to say one thing.
+//
+// The same holds for a reason several candidates share word for word (the
+// tests past a file's quota) or but for their score (the items dropped to fit
+// the token budget): one note states the reason and names each candidate, in
+// the order they were excluded, with its score where the reason gave one. A
+// name that occurs twice in such a note is followed by its file, since "app"
+// six times names nothing.
 func exclusionNotes(excluded []devctx.Exclusion) []string {
 	var notes []string
 	var low []devctx.Exclusion
+	type group struct {
+		reason  string // the shared sentence, without a score
+		members []devctx.Exclusion
+		scores  []string
+		note    int // index in notes
+	}
+	var groups []*group
+	byReason := map[string]*group{}
 	for _, ex := range excluded {
 		if ex.BelowFloor {
 			low = append(low, ex)
 			continue
 		}
-		notes = append(notes, fmt.Sprintf("Excluded %s: %s", ex.Name, ex.Reason))
+		reason, score := sharedReason(ex.Reason)
+		g := byReason[reason]
+		if g == nil {
+			g = &group{reason: reason, note: len(notes)}
+			byReason[reason] = g
+			groups = append(groups, g)
+			notes = append(notes, "")
+		}
+		g.members = append(g.members, ex)
+		g.scores = append(g.scores, score)
+	}
+	for _, g := range groups {
+		if len(g.members) == 1 {
+			notes[g.note] = fmt.Sprintf("Excluded %s: %s", g.members[0].Name, g.members[0].Reason)
+			continue
+		}
+		seen := map[string]int{}
+		for _, ex := range g.members {
+			seen[ex.Name]++
+		}
+		parts := make([]string, 0, len(g.members))
+		for i, ex := range g.members {
+			part := ex.Name
+			if seen[ex.Name] > 1 && ex.Path != "" {
+				part += " in " + ex.Path
+			}
+			if g.scores[i] != "" {
+				part += " " + g.scores[i]
+			}
+			parts = append(parts, part)
+		}
+		notes[g.note] = fmt.Sprintf("Excluded %d candidates, each because %s: %s", len(g.members), g.reason, strings.Join(parts, "; "))
 	}
 	switch len(low) {
 	case 0:
