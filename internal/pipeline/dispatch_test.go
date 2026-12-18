@@ -86,3 +86,19 @@ func TestDispatchMediatR(t *testing.T) {
 		"Announce -> Features/Favorites/FavoriteAdded.cs:EmailFavorite.Handle",
 	})
 }
+
+// TestDispatchLaravel: `dispatch(new Job)` and `Job::dispatch()` reach the
+// job's handle; `event(new E)` and `E::dispatch()` reach the handle of every
+// listener type-hinted with E. The job is named through the file's `use`, so
+// a second SendWelcome in another namespace is not reached, and a class the
+// repository does not declare reaches nothing.
+func TestDispatchLaravel(t *testing.T) {
+	checkDispatch(t, "laravel", []string{
+		"register -> app/Jobs/SendWelcome.php:SendWelcome.handle",
+		"registerStatic -> app/Jobs/SendWelcome.php:SendWelcome.handle",
+		"ship -> app/Listeners/SendShipmentNotification.php:SendShipmentNotification.handle",
+		"ship -> app/Listeners/UpdateStock.php:UpdateStock.handle",
+		"shipStatic -> app/Listeners/SendShipmentNotification.php:SendShipmentNotification.handle",
+		"shipStatic -> app/Listeners/UpdateStock.php:UpdateStock.handle",
+	})
+}
