@@ -2915,6 +2915,13 @@ error-severity rule is violated (and, with a plain message, when the repository
 has no `policy:` block), 2 when one is, and 1 when the check itself could not
 run.
 
+The rules read the committed index, so it must be built at `--head`. When it
+was built at another commit (the change under review is not in it),
+`policy check`, `ci check --fail-on violations` and `arch --fail-on` refuse with
+**exit 3** and name the commit it was built at, and `pr-impact` gives no
+`APPROVE`: its verdict is `REVIEW`, with the reason. Run `graphlume index` at
+the head commit first.
+
 `--format sarif` writes SARIF 2.1.0 for GitHub code scanning. Each rule type is
 a SARIF rule with a stable id (`graphlume.policy.max-blast-radius`,
 `.no-new-cycles`, `.architecture`, `.contracts`, `.max-out-degree`,

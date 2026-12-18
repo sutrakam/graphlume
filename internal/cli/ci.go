@@ -81,6 +81,14 @@ output.`,
 				return err
 			}
 			defer s.close()
+			if why, err := indexBehindHead(ctx, s, repo.ResolveRevision, head); err != nil {
+				return fmt.Errorf("ci check: %w", err)
+			} else if why != "" {
+				if failOnViolations {
+					return refuseStaleGate("ci check", why)
+				}
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Note: %s; the report below judges code the index has not seen.\n", why)
+			}
 
 			diffRep, err := analyzeDiff(ctx, g, s, repo, base, head, impact.DefaultMinConfidence)
 			if err != nil {

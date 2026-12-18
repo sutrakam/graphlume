@@ -96,6 +96,13 @@ func runArch(cmd *cobra.Command, g *Global) error {
 	defer s.close()
 
 	cfg := g.Config()
+	if failOn != "" {
+		if why, err := indexBehindHead(ctx, s, headResolver(cfg.RepoRoot), "HEAD"); err != nil {
+			return err
+		} else if why != "" {
+			return refuseStaleGate("arch --fail-on", why)
+		}
+	}
 	rep, err := architecture.Check(ctx, s.reg, s.runID, cfg.Architecture, min)
 	if errors.Is(err, architecture.ErrNoModel) {
 		out := cmd.OutOrStdout()

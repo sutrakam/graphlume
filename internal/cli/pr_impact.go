@@ -234,6 +234,18 @@ func prVerdict(ctx context.Context, g *Global, s *session, repo *acquiregit.Repo
 		Config: cfg, ChangedFiles: rep.ChangedFiles,
 		ApproximateImpact: approximateImpact(rep), DownstreamRepos: downstream,
 	}
+	if in.ApproximateImpact == "" {
+		// An index at the base is a sound start for the blast radius, but the
+		// policy and architecture rules below read the index's graph, which
+		// holds none of the change's own edges: no APPROVE on that.
+		why, err := indexBehindHead(ctx, s, repo.ResolveRevision, head)
+		if err != nil {
+			return report.Verdict{}, nil, nil, err
+		}
+		if why != "" {
+			in.ApproximateImpact = why + ", so the rules were judged on the code before this change"
+		}
+	}
 
 	var pol *report.PolicyResult
 	if !g.Config().Policy.Empty() {
