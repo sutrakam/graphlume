@@ -64,9 +64,13 @@ func TestABareLuaCallNeverReachesAnotherFilesLocalFunction(t *testing.T) {
 	idx := map[string][]registry.SymbolIndexEntry{"write_file": {other}}
 	fr := registry.FileRefs{
 		FileID: 1, Path: caller, Language: "lua",
+		Imports: []registry.Import{
+			{Path: "spec.util.test_env", Alias: "test_env", Line: 1},
+			{Path: "spec.util.git_repo", Alias: "git_repo", Line: 7},
+		},
 		Refs: []registry.Reference{callRef(1, "write_file", model.ReceiverBare, "", 468)},
 	}
-	files := []string{caller, "spec/util/git_repo.lua"}
+	files := []string{caller, "spec/util/git_repo.lua", "spec/util/test_env.lua"}
 	_, outs, _ := resolveOne(t, New(idx, Options{Layout: NewLayout(files, nil)}), fr)
 	if outs[1].Resolution == registry.ResolutionResolved {
 		t.Errorf("write_file(): %+v, want no binding to another file's local function", outs[1])

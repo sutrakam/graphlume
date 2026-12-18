@@ -74,6 +74,10 @@ var privateDefNodes = map[string]map[string]bool{
 	// Objective-C marks nothing private; what it reads is a `+` method
 	// (objcClassMethod), declared or defined.
 	"objc": {"method_definition": true, "method_declaration": true},
+	// `local function f()` and `local f = function`: the name is a local of
+	// the chunk (or of the function it is written in), which another file
+	// never sees by that name.
+	"lua": {"function_declaration": true, "variable_declaration": true},
 }
 
 // definitionFlags returns, keyed by the start byte of a definition's name, the
@@ -223,6 +227,32 @@ func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
 		return false
 	case "d":
 		return dPrivate(def, p.lang, src)
+	case "lua":
+		return luaLocal(def.Text(src), name.Text(src))
+	}
+	return false
+}
+
+// luaLocal reports whether a Lua declaration makes name a local:
+// `local function name` or `local name = ...` (also `local a, name = ...`).
+// A function in a table field of a local table (`local M = { f = function }`)
+// is reached through M and is not itself a local.
+func luaLocal(def, name string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(def), "local")
+	if !ok || rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
+		return false
+	}
+	rest = strings.TrimSpace(rest)
+	if fn, ok := strings.CutPrefix(rest, "function"); ok && (fn == "" || fn[0] == ' ' || fn[0] == '\t') {
+		head := strings.TrimSpace(fn)
+		return strings.HasPrefix(head, name) && (len(head) == len(name) || strings.IndexByte(" \t(", head[len(name)]) >= 0)
+	}
+	names, _, _ := strings.Cut(rest, "=")
+	for _, n := range strings.Split(names, ",") {
+		n, _, _ = strings.Cut(strings.TrimSpace(n), "<") // Lua 5.4 attributes: local x <const> = ...
+		if strings.TrimSpace(n) == name {
+			return true
+		}
 	}
 	return false
 }

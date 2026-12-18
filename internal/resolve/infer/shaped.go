@@ -1109,6 +1109,12 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 		if _, isMember := memberOwner(s); isMember {
 			continue
 		}
+		if s.Private && s.Language == "lua" && s.FileID != c.fr.FileID {
+			// `local function f` is a local of its own chunk: no other
+			// file calls it by its bare name (a module hands it out
+			// through a table, and that call has a receiver).
+			continue
+		}
 		reach = append(reach, s)
 		if s.FileID == c.fr.FileID && !c.spec.isObjectMember(s) {
 			local = append(local, s)
