@@ -17,6 +17,11 @@ import (
 // run: an entry that cannot be applied is left out and reported in the
 // stats' Invalid, as answers report it (registry.DeclaredNotes).
 func BindDeclared(ctx context.Context, reg *registry.Registry, runID int64, root string) (registry.DeclaredStats, error) {
+	// Framework dispatch edges first: a dispute in links.yml hides one of
+	// those as it hides any other inferred edge.
+	if _, err := BindDispatch(ctx, reg, runID); err != nil {
+		return registry.DeclaredStats{}, err
+	}
 	if root == "" {
 		return registry.DeclaredStats{}, nil
 	}
