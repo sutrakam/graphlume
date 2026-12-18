@@ -26,7 +26,104 @@ var (
 	laravelStr      = relazy.New(`^['"]([^'"]*)['"]$`)
 	laravelWords    = relazy.New(`['"](\w+)['"]`)
 	laravelOnlyOpt  = relazy.New(`->(only|except)\s*\(\s*(\[[^\]]*\]|['"]\w+['"])`)
+	laravelOnlyCall = relazy.New(`->(?:only|except)\s*\(`)
+	laravelOptKey   = relazy.New(`^['"](\w+)['"]\s*=>\s*(.*)$`)
+	laravelOptPair  = relazy.New(`^['"]([\w./{}-]+)['"]\s*=>\s*['"](\w+)['"]$`)
 )
+
+// laravelResourceController reads the controller argument of
+// Route::resource: 'CommentController', 'Api\\CommentController' or
+// CommentController::class, as the class's short name.
+func laravelResourceController(arg string) string {
+	arg = strings.TrimSpace(arg)
+	if m := laravelClassLit.FindStringSubmatch(arg); m != nil {
+		return m[1]
+	}
+	if m := laravelStr.FindStringSubmatch(arg); m != nil && !strings.ContainsAny(m[1], "@ ") {
+		c := m[1]
+		if i := strings.LastIndex(c, "\\"); i >= 0 {
+			c = c[i+1:]
+		}
+		if c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// laravelResourceOptions reads Route::resource's options array:
+// ['only' => [...]], ['except' => [...]], ['parameters' => ['x' => 'y']].
+// ok is false when the argument is not a literal array or an option that
+// changes the routes is not literal.
+func laravelResourceOptions(arg string) (only, except map[string]bool, params map[string]string, ok bool) {
+	arg = strings.TrimSpace(arg)
+	var body string
+	switch {
+	case strings.HasPrefix(arg, "[") && strings.HasSuffix(arg, "]"):
+		body = arg[1 : len(arg)-1]
+	case strings.HasPrefix(arg, "array(") && strings.HasSuffix(arg, ")"):
+		body = arg[len("array(") : len(arg)-1]
+	default:
+		return nil, nil, nil, false
+	}
+	params = map[string]string{}
+	words := func(v string) (map[string]bool, bool) {
+		v = strings.TrimSpace(v)
+		if m := laravelStr.FindStringSubmatch(v); m != nil {
+			return map[string]bool{m[1]: true}, true
+		}
+		var inner string
+		switch {
+		case strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]"):
+			inner = v[1 : len(v)-1]
+		case strings.HasPrefix(v, "array(") && strings.HasSuffix(v, ")"):
+			inner = v[len("array(") : len(v)-1]
+		default:
+			return nil, false
+		}
+		set := map[string]bool{}
+		for _, it := range splitTopLevel(inner) {
+			m := laravelStr.FindStringSubmatch(it)
+			if m == nil {
+				return nil, false
+			}
+			set[m[1]] = true
+		}
+		return set, true
+	}
+	for _, kv := range splitTopLevel(body) {
+		m := laravelOptKey.FindStringSubmatch(kv)
+		if m == nil {
+			return nil, nil, nil, false
+		}
+		switch m[1] {
+		case "only", "except":
+			set, good := words(m[2])
+			if !good {
+				return nil, nil, nil, false
+			}
+			if m[1] == "only" {
+				only = set
+			} else {
+				except = set
+			}
+		case "parameters":
+			v := strings.TrimSpace(m[2])
+			if !strings.HasPrefix(v, "[") || !strings.HasSuffix(v, "]") {
+				return nil, nil, nil, false
+			}
+			for _, it := range splitTopLevel(v[1 : len(v)-1]) {
+				pm := laravelOptPair.FindStringSubmatch(it)
+				if pm == nil {
+					return nil, nil, nil, false
+				}
+				params[pm[1]] = pm[2]
+			}
+		}
+		// names, middleware, as, where: they do not change which routes exist.
+	}
+	return only, except, params, true
+}
 
 func isLaravelRoutesFile(p string) bool {
 	return strings.HasSuffix(p, ".php") && (strings.HasPrefix(p, "routes/") || strings.Contains(p, "/routes/"))
@@ -269,20 +366,41 @@ func laravelRoutes(verb string, args []string, after, prefix, groupCtrl string, 
 		if name == "" {
 			return nil
 		}
-		recv, _ := laravelHandler(args[len(args)-1], "")
-		if len(args) < 2 {
-			recv = ""
+		// The controller is the second argument; the third, when given, is
+		// the options array.
+		recv := ""
+		if len(args) >= 2 {
+			recv = laravelResourceController(args[1])
+		}
+		var only, except map[string]bool
+		params := map[string]string{}
+		if len(args) >= 3 {
+			var ok bool
+			only, except, params, ok = laravelResourceOptions(args[2])
+			if !ok {
+				// Options this reader cannot read declare a set of actions
+				// it cannot know: emitting all seven would invent routes.
+				return nil
+			}
 		}
 		// Dotted names nest: photos.comments is /photos/{photo}/comments.
 		segs := strings.Split(name, ".")
+		param := func(seg string) string {
+			// The parameter is named after the last path segment:
+			// 'articles/{article}/comments' takes {comment}.
+			name := seg[strings.LastIndex(seg, "/")+1:]
+			if p, ok := params[name]; ok {
+				return "{" + p + "}"
+			}
+			return "{" + railsSingular(name) + "}"
+		}
 		base := prefix
 		for _, s := range segs[:len(segs)-1] {
-			base = webJoin(base, s+"/{"+railsSingular(s)+"}")
+			base = webJoin(base, s+"/"+param(s))
 		}
 		last := segs[len(segs)-1]
 		base = webJoin(base, last)
-		param := "{" + railsSingular(last) + "}"
-		var only, except map[string]bool
+		lastParam := param(last)
 		for _, m := range laravelOnlyOpt.FindAllStringSubmatch(after, -1) {
 			set := map[string]bool{}
 			for _, w := range laravelWords.FindAllStringSubmatch(m[2], -1) {
@@ -294,6 +412,9 @@ func laravelRoutes(verb string, args []string, after, prefix, groupCtrl string, 
 				except = set
 			}
 		}
+		if laravelOnlyCall.MatchString(after) && laravelOnlyOpt.FindStringIndex(after) == nil {
+			return nil // ->only($actions): not a literal list
+		}
 		var out []Route
 		for _, a := range laravelResourceActions {
 			if verb == "apiResource" && !a.api {
@@ -302,7 +423,7 @@ func laravelRoutes(verb string, args []string, after, prefix, groupCtrl string, 
 			if only != nil && !only[a.action] || except != nil && except[a.action] {
 				continue
 			}
-			out = append(out, mk(a.method, base+strings.ReplaceAll(a.suffix, "{p}", param), recv, a.action))
+			out = append(out, mk(a.method, base+strings.ReplaceAll(a.suffix, "{p}", lastParam), recv, a.action))
 		}
 		return out
 	case "match":
