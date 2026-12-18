@@ -323,6 +323,9 @@ func NewWalker(root string, cfg config.Config, opts ...Option) (*Walker, error) 
 		w.trackedSourceDirs = dirs
 	}
 
+	if err := langdetect.CheckLanguages(cfg.Languages); err != nil {
+		return nil, fmt.Errorf("walker: %w", err)
+	}
 	overrides := make([]langdetect.Override, 0, len(cfg.LanguageOverrides))
 	for _, o := range cfg.LanguageOverrides {
 		ov := langdetect.Override{Pattern: o.Pattern, Language: o.Language}

@@ -2180,6 +2180,7 @@ someone wrote this paragraph.
 **Not consulted:**
 
 - `languages` is parsed, validated and stored, and no shipped code path reads it.
+  A name no grammar exists for is refused by `config validate` and by `index`.
   Language selection today follows from what the parsers recognise in the files
   discovery finds, not from this list.
 - The `context.*` limits do **not** reach the MCP server. `graphlume serve` builds

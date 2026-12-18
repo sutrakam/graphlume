@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/langdetect"
 )
 
 // newConfigValidateCmd checks .graphlume.yml against the config schema and
@@ -48,6 +49,8 @@ value is used; a repository with no .graphlume.yml is valid.`,
 			// it is a problem here too, however clean the schema check is.
 			if g.configErr != nil {
 				issues = append(issues, config.ConfigIssue{Message: g.configErr.Error()})
+			} else if err := langdetect.CheckLanguages(g.Config().Languages); err != nil {
+				issues = append(issues, config.ConfigIssue{Key: "languages", Message: err.Error()})
 			}
 			if g.JSON {
 				if issues == nil {

@@ -201,6 +201,25 @@ func New(overrides []Override) (*Detector, error) {
 	return d, nil
 }
 
+// CheckLanguages refuses a top-level `languages:` list that names a language
+// no grammar exists for. The list is not consulted yet, but the guide promises
+// it is validated, and a misspelt name accepted today is one that silently
+// does nothing once the list is read.
+func CheckLanguages(names []string) error {
+	var errs []error
+	for _, n := range names {
+		if strings.EqualFold(strings.TrimSpace(n), NoLanguage) {
+			errs = append(errs, fmt.Errorf("languages: %q is not a language", n))
+			continue
+		}
+		if _, ok := resolveLanguage(n); !ok {
+			errs = append(errs, fmt.Errorf(
+				"languages: %q names no language GraphLume has a grammar for; `graphlume languages --verbose` lists them", n))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // resolveLanguage maps a name a person would write to a grammar name.
 func resolveLanguage(name string) (string, bool) {
 	name = strings.TrimSpace(name)
