@@ -6615,7 +6615,12 @@ SARIF run; without a `policy:` block the output is unchanged. When the policy ha
 an `architecture:` rule, its severity decides whether architecture violations
 fail the build, so `severity: warning` there stops `--fail-on violations` from
 failing on them. A violation that rests on a `low` edge never fails the build
-and is never a SARIF `error`: it is in the report, as a warning or a note.
+and is never a SARIF `error`: it is in the report, as a warning or a note. That
+holds for every rule and for `min_confidence: low`, which widens what a rule
+reports and not what fails: a `forbid_edge` dependency, a package cycle or a
+deprecated call recorded only by a `low` edge is a warning, and
+`max_out_degree` and `max_blast_radius` fail only when the bound is exceeded by
+`medium` or better edges alone.
 
 `--format json` (or `--json` without `--format`) prints one document:
 `impact`, the diff's whole blast radius (`base_rev`, `head_rev`,

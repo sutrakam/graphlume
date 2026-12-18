@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 
 	"github.com/sutrakam/graphlume/internal/capability/architecture"
 	"github.com/sutrakam/graphlume/internal/capability/impact"
@@ -151,7 +152,13 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 			return res, fmt.Errorf("max_blast_radius: %w", err)
 		}
 		res.Evaluated = append(res.Evaluated, policy.RuleMaxBlastRadius)
-		res.Violations = append(res.Violations, blastRadius(*r, d, floor)...)
+		vs := blastRadius(*r, d, floor)
+		if floor == model.ConfidenceLow && len(vs) > 0 {
+			// The report read at low holds every dependant, so the count at
+			// medium is the same report filtered.
+			vs = standDownOnLow(vs, blastRadius(*r, d, model.ConfidenceMedium), blastKey)
+		}
+		res.Violations = append(res.Violations, vs...)
 	}
 
 	// The architecture and contracts rules read an index through their
@@ -230,6 +237,15 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		if err != nil {
 			return res, fmt.Errorf("max_out_degree: %w", err)
 		}
+		if r.MinConfidence == string(model.ConfidenceLow) && len(vs) > 0 {
+			atMedium := *r
+			atMedium.MinConfidence = string(model.ConfidenceMedium)
+			firm, err := gs.maxOutDegree(atMedium)
+			if err != nil {
+				return res, fmt.Errorf("max_out_degree: %w", err)
+			}
+			vs = standDownOnLow(vs, firm, fanoutKey)
+		}
 		res.Violations = append(res.Violations, vs...)
 	}
 
@@ -267,12 +283,70 @@ func Evaluate(ctx context.Context, env Env) (Result, error) {
 		res.Violations = append(res.Violations, depVs...)
 	}
 
+	neverFailOnLow(res.Violations)
 	sort.SliceStable(res.Violations, func(i, j int) bool {
 		// Errors first, so the ones that fail the build are read first; the
 		// sort is stable, so rule order and each rule's own order survive.
 		return res.Violations[i].Severity == policy.SeverityError && res.Violations[j].Severity != policy.SeverityError
 	})
 	return res, nil
+}
+
+// lowEdgeNote is what a violation says when it is reported and does not fail.
+const lowEdgeNote = " (low confidence: reported, does not fail)"
+
+// neverFailOnLow holds the gate's invariant for every rule: a violation that
+// rests on a `low` edge is a guess the index itself would not act on, so it
+// is reported as a warning, whatever severity the rule has and whatever
+// min_confidence it asked for. min_confidence: low still decides what is
+// reported; it cannot make a guess fail a build. The two counting rules are
+// handled where they run (standDownOnLow): their Confidence is the floor they
+// counted at, not that of an edge they rest on.
+func neverFailOnLow(vs []Violation) {
+	for i := range vs {
+		v := &vs[i]
+		if v.Severity != policy.SeverityError || v.Confidence != string(model.ConfidenceLow) ||
+			v.Rule == policy.RuleMaxOutDegree || v.Rule == policy.RuleMaxBlastRadius {
+			continue
+		}
+		v.Severity = policy.SeverityWarning
+		v.Message += lowEdgeNote
+	}
+}
+
+// standDownOnLow is neverFailOnLow for a rule that counts edges. counted are
+// its violations with `low` edges counted, firm the ones that hold with
+// medium or better alone. A bound that is exceeded only when guesses are
+// counted is reported as a warning and says so.
+func standDownOnLow(counted, firm []Violation, key func(Violation) string) []Violation {
+	holds := make(map[string]bool, len(firm))
+	for _, v := range firm {
+		holds[key(v)] = true
+	}
+	for i := range counted {
+		v := &counted[i]
+		if v.Severity != policy.SeverityError || holds[key(*v)] {
+			continue
+		}
+		v.Severity = policy.SeverityWarning
+		v.Message += " (over the bound only when low-confidence edges are counted: reported, does not fail)"
+	}
+	return counted
+}
+
+// fanoutKey names the definition a max_out_degree violation is about: its
+// place, and its name as the message leads with it.
+func fanoutKey(v Violation) string {
+	name, _, _ := strings.Cut(v.Message, " has ")
+	return fmt.Sprintf("%s:%d:%s", v.Path, v.Line, name)
+}
+
+// blastKey tells the two bounds of max_blast_radius apart.
+func blastKey(v Violation) string {
+	if strings.Contains(v.Message, " symbols at risk") {
+		return "symbols"
+	}
+	return "files"
 }
 
 // archViolations turns architecture findings into policy violations at the

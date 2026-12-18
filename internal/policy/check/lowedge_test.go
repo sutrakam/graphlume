@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sutrakam/graphlume/internal/capability/architecture"
+	"github.com/sutrakam/graphlume/internal/capability/impact"
 	"github.com/sutrakam/graphlume/internal/engine"
 	"github.com/sutrakam/graphlume/internal/multirepo"
 	"github.com/sutrakam/graphlume/internal/policy"
@@ -141,5 +142,110 @@ func TestContractFindingAtMediumOrBetterKeepsTheRuleSeverity(t *testing.T) {
 		if !res.Failed() || res.Violations[0].Severity != policy.SeverityError {
 			t.Errorf("%s contract finding: severity %s, want error", conf, res.Violations[0].Severity)
 		}
+	}
+}
+
+// twoPackages is api/h.go Handle -> store/s.go Save (and Other), with the
+// edges given as (src, dst, confidence).
+func twoPackages(edges ...[3]any) fakeFanoutReg {
+	reg := fakeFanoutReg{
+		files: []model.File{{ID: 1, Path: "api/h.go"}, {ID: 2, Path: "store/s.go"}},
+		symbols: []model.Symbol{
+			{ID: 10, FileID: 1, Name: "Handle", Range: model.Range{Start: model.Position{Line: 5}}},
+			{ID: 20, FileID: 2, Name: "Save", Range: model.Range{Start: model.Position{Line: 3}}},
+			{ID: 21, FileID: 2, Name: "Other", Range: model.Range{Start: model.Position{Line: 9}}},
+		},
+	}
+	path := map[int64]string{10: "api/h.go", 20: "store/s.go", 21: "store/s.go"}
+	for i, e := range edges {
+		src, dst := int64(e[0].(int)), int64(e[1].(int))
+		reg.edges = append(reg.edges, model.Edge{SrcID: src, DstID: dst, Kind: model.EdgeCalls,
+			Confidence: e[2].(model.Confidence),
+			Evidence:   model.Evidence{FilePath: path[src], Range: model.Range{Start: model.Position{Line: 6 + i}}}})
+	}
+	return reg
+}
+
+// forbid_edge with min_confidence: low reports the dependency a low edge
+// records and does not fail the check on it. It failed the build with an
+// ERROR while the SARIF for the same finding was a note.
+func TestForbidEdgeAtMinConfidenceLowNeverFailsOnALowEdge(t *testing.T) {
+	p := policy.Policy{ForbidEdge: []policy.ForbidEdge{{From: "api/**", To: "store/**", MinConfidence: "low"}}}
+	for _, on := range []bool{true, false} {
+		func() {
+			defer engine.SwapEdgeCorrectness(on)()
+			res := evaluate(t, twoPackages([3]any{10, 20, model.ConfidenceLow}), p)
+			if len(res.Violations) != 1 {
+				t.Fatalf("switch %v: %d violations, want the low edge reported", on, len(res.Violations))
+			}
+			v := res.Violations[0]
+			if v.Severity != policy.SeverityWarning || v.Confidence != "low" || !strings.Contains(v.Message, "does not fail") {
+				t.Errorf("switch %v: %s at %q: %q, want a warning at low that says it does not fail", on, v.Severity, v.Confidence, v.Message)
+			}
+			if res.Failed() {
+				t.Errorf("switch %v: a low edge fails the policy check", on)
+			}
+		}()
+	}
+	// The same dependency on a medium edge still fails: the floor stands a
+	// guess down, nothing more.
+	res := evaluate(t, twoPackages([3]any{10, 20, model.ConfidenceMedium}), p)
+	if !res.Failed() || len(res.Violations) != 1 || res.Violations[0].Severity != policy.SeverityError {
+		t.Fatalf("a medium edge must fail forbid_edge: %+v", res.Violations)
+	}
+}
+
+// A package cycle closed only by a low edge is reported and does not fail.
+func TestPackageCycleThroughALowEdgeNeverFails(t *testing.T) {
+	p := policy.Policy{Acyclic: &policy.AcyclicPackages{MinConfidence: "low"}}
+	res := evaluate(t, twoPackages([3]any{10, 20, model.ConfidenceHigh}, [3]any{20, 10, model.ConfidenceLow}), p)
+	if len(res.Violations) != 1 || res.Violations[0].Severity != policy.SeverityWarning || res.Failed() {
+		t.Fatalf("a cycle through a low edge: %+v, want one warning", res.Violations)
+	}
+	res = evaluate(t, twoPackages([3]any{10, 20, model.ConfidenceHigh}, [3]any{20, 10, model.ConfidenceMedium}), p)
+	if !res.Failed() {
+		t.Fatalf("a cycle on medium edges must fail: %+v", res.Violations)
+	}
+}
+
+// max_out_degree over its limit only when low edges are counted is reported
+// and does not fail; over it on medium edges alone, it fails.
+func TestOutDegreeOverTheLimitOnlyByLowEdgesNeverFails(t *testing.T) {
+	p := policy.Policy{MaxOutDegree: &policy.MaxOutDegree{Limit: 1, MinConfidence: "low"}}
+	res := evaluate(t, twoPackages([3]any{10, 20, model.ConfidenceHigh}, [3]any{10, 21, model.ConfidenceLow}), p)
+	if len(res.Violations) != 1 || res.Violations[0].Severity != policy.SeverityWarning || res.Failed() ||
+		!strings.Contains(res.Violations[0].Message, "only when low-confidence edges are counted") {
+		t.Fatalf("fan-out over the limit by a low edge: %+v, want one warning that says why", res.Violations)
+	}
+	res = evaluate(t, twoPackages([3]any{10, 20, model.ConfidenceHigh}, [3]any{10, 21, model.ConfidenceMedium}), p)
+	if !res.Failed() {
+		t.Fatalf("fan-out over the limit on medium edges must fail: %+v", res.Violations)
+	}
+}
+
+// max_blast_radius over its bound only when low dependants are counted is
+// reported and does not fail.
+func TestBlastRadiusOverTheBoundOnlyByLowDependantsNeverFails(t *testing.T) {
+	one := 1
+	r := policy.MaxBlastRadius{Symbols: &one, MinConfidence: "low"}
+	d := impact.DiffReport{Impacted: []impact.Impacted{
+		impacted(1, "a.go", model.ConfidenceHigh), impacted(2, "b.go", model.ConfidenceLow),
+	}}
+	env := Env{Policy: policy.Policy{MaxBlastRadius: &r},
+		Diff: func(context.Context, model.Confidence) (impact.DiffReport, error) { return d, nil }}
+	res, err := Evaluate(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Violations) != 1 || res.Violations[0].Severity != policy.SeverityWarning || res.Failed() {
+		t.Fatalf("blast radius over the bound by a low dependant: %+v, want one warning", res.Violations)
+	}
+	d.Impacted[1] = impacted(2, "b.go", model.ConfidenceMedium)
+	res, err = Evaluate(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Failed() {
+		t.Fatalf("blast radius over the bound on medium dependants must fail: %+v", res.Violations)
 	}
 }
