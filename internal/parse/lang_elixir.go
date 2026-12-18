@@ -61,6 +61,11 @@ func init() {
 	}
 
 	var q strings.Builder
+	// A module passed to a macro or a function by name (`action_fallback
+	// MyWeb.FallbackController`, `plug Auth.Pipeline, handler: MyWeb.Errors`)
+	// is a use of that module (reference.type): the framework calls into it,
+	// and no call names it. The directives that import a module are not such
+	// a use; they are import rows.
 	// Calls: `f(x)` (and `f x`), `Mod.f(x)` and `__MODULE__.f(x)`. A macro of the
 	// language that only opens a construct (`def`, `alias`, `if`) is not a call
 	// of anything the repository defines, and neither is the head of a clause
@@ -70,6 +75,13 @@ func init() {
   (#not-any-of? @name ` + elixirForms + `)
 (call (dot left: (alias) right: (identifier) @name)) @reference.call
 (call (dot left: (identifier) @_m right: (identifier) @name) (#eq? @_m "__MODULE__")) @reference.call
+
+(call (identifier) @_w (arguments (alias) @name @reference.type)
+  (#not-any-of? @_w ` + elixirForms + `))
+(call (identifier) @_w (arguments (keywords (pair value: (alias) @name @reference.type)))
+  (#not-any-of? @_w ` + elixirForms + `))
+(call (identifier) @_w (arguments (list (keywords (pair value: (alias) @name @reference.type))))
+  (#not-any-of? @_w ` + elixirForms + `))
 
 (call (identifier) @_head (arguments . (alias) @name) (#eq? @_head "defmodule")) @definition.module
 (call (identifier) @_head (arguments . (alias) @name) (#eq? @_head "defprotocol")) @definition.interface

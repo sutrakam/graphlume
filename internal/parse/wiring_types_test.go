@@ -82,3 +82,32 @@ class OrderHandler(IOrderStore store, IClock? clock, ILogger<OrderHandler> log) 
 		}
 	}
 }
+
+// TestElixirModuleArgumentsAreTypeUses pins a module passed by name to a macro
+// or a function: the framework calls into it and no call names it. A directive
+// that imports a module, and the module a defmodule declares, are not uses.
+func TestElixirModuleArgumentsAreTypeUses(t *testing.T) {
+	src := `defmodule ShopWeb.CartController do
+  use ShopWeb, :controller
+  alias Shop.Cart
+  import Plug.Conn
+  action_fallback(ShopWeb.FallbackController)
+  plug Shop.Auth.Pipeline, handler: ShopWeb.AuthErrors
+  plug(:scrub when action in [:create])
+  def index(conn, _), do: Cart.list(conn)
+end
+`
+	got := typeUses(t, "elixir", "lib/shop_web/cart_controller.ex", src)
+	for name, line := range map[string]int{
+		"ShopWeb.FallbackController": 5, "Shop.Auth.Pipeline": 6, "ShopWeb.AuthErrors": 6,
+	} {
+		if got[name] != line {
+			t.Errorf("%s is a module passed by name on line %d, got line %d (all: %v)", name, line, got[name], got)
+		}
+	}
+	for _, name := range []string{"ShopWeb", "Shop.Cart", "Plug.Conn", "ShopWeb.CartController", "Cart"} {
+		if _, ok := got[name]; ok {
+			t.Errorf("%s is no module passed by name", name)
+		}
+	}
+}
