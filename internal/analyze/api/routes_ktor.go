@@ -77,5 +77,29 @@ func extractKtor(lines []string) []Route {
 			frames = frames[:len(frames)-1]
 		}
 	}
+	ktorHandlerSpans(lines, out)
 	return out
+}
+
+// ktorHandlerSpans gives each route the line span of its trailing lambda,
+// the handler: a Ktor handler has no name, and without its span nothing the
+// lambda calls is attributed to the route.
+func ktorHandlerSpans(lines []string, routes []Route) {
+	if len(routes) == 0 {
+		return
+	}
+	v := newCodeView(strings.Join(lines, "\n"), scanKotlin)
+	byLine := map[int]scanCall{}
+	for _, c := range v.allCalls() {
+		if c.BlockOpen >= 0 && c.RecvStart == c.NameStart {
+			if _, verb := expressVerbs[c.Name]; verb {
+				byLine[v.line(c.NameStart)] = c
+			}
+		}
+	}
+	for k := range routes {
+		if c, ok := byLine[routes[k].Line]; ok {
+			routes[k].InlineStart, routes[k].InlineEnd = v.line(c.BlockOpen), v.line(c.BlockClose)
+		}
+	}
 }
