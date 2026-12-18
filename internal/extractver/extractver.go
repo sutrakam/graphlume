@@ -79,7 +79,16 @@ import (
 // redacted before it is cut, so a credential the limit cuts through is
 // replaced whole. Rows written before can hold the first bytes of one, in
 // any language, and only reading the file again removes them.
-const Shared = "14"
+//
+// 15: tables and dispatch in many languages at once: Rails schema, Laravel and
+// knex migrations, Alembic, SQLModel and Room declare their tables; a dbt
+// model declares its table and reads its refs, and a seed declares its table;
+// a Django model or TypeORM entity queried from another file is staged as a
+// reference to the class; a serializer is no Django model; PHP, C# and
+// Elixir record the types a container injects; mediator, job and event
+// dispatch sites and topics named through constants are read. Every file is
+// re-read once.
+const Shared = "15"
 
 // perLanguage is each language's own version; a language not listed is 0.
 // Keys are the language names files are stored with (model.File.Language).
