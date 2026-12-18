@@ -245,3 +245,33 @@ func TestZigFunctionLocalTypes(t *testing.T) {
 	}
 	wantList(t, "symbols", got, []string{"function make", "class Local", "field y", "method twice", "class E", "constant a", "constant b"})
 }
+
+// A module function assigned inside a file-level do or if block, or under a
+// string key, is a function; the same assignment inside a function body
+// assigns to a field that exists and declares nothing.
+func TestLuaFileLevelFieldFunctions(t *testing.T) {
+	res := parse(t, "m.lua", `local M = {}
+do
+  M.c = function() end
+end
+if jit then
+  M.d = function() end
+elseif ffi then
+  M.e = function() end
+else
+  if x then M.f = function() end end
+end
+M["g"] = function() end
+function M.setup(self)
+  if self then
+    self.callback = function() end
+  end
+end
+return M
+`)
+	var got []string
+	for _, s := range res.Symbols {
+		got = append(got, string(s.Kind)+" "+s.Name)
+	}
+	wantList(t, "symbols", got, []string{"variable M", "function c", "function d", "function e", "function f", "function g", "function setup"})
+}
