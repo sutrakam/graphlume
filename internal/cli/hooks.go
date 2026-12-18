@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -140,6 +141,8 @@ func newHooksInstallCmd(g *Global) *cobra.Command {
 			root := g.Config().RepoRoot
 			if binary == "" {
 				binary = resolveOwnBinary(root)
+			} else if err := checkHookBinary(binary); err != nil {
+				return err
 			}
 			st, err := InstallCommitHook(root, binary)
 			if err != nil {
@@ -903,4 +906,24 @@ func isStableShimPath(exe, home string) bool {
 		}
 	}
 	return false
+}
+
+// checkHookBinary refuses a --binary that names no program: the hooks test
+// it with 'command -v' and do nothing when it fails, so a typo installed
+// hooks that never ran, and install said "Installed".
+func checkHookBinary(binary string) error {
+	if strings.ContainsRune(binary, '/') || strings.ContainsRune(binary, filepath.Separator) {
+		fi, err := os.Stat(binary)
+		if err != nil {
+			return exitUsage(fmt.Errorf("%w: --binary %s: %v", errInvalidArgument, binary, err))
+		}
+		if fi.IsDir() || (runtime.GOOS != "windows" && fi.Mode().Perm()&0o111 == 0) {
+			return exitUsage(fmt.Errorf("%w: --binary %s is not an executable file", errInvalidArgument, binary))
+		}
+		return nil
+	}
+	if _, err := exec.LookPath(binary); err != nil {
+		return exitUsage(fmt.Errorf("%w: --binary %s: no such program on PATH", errInvalidArgument, binary))
+	}
+	return nil
 }
