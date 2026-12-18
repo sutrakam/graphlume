@@ -248,10 +248,14 @@ const Shared = "14"
 // takes a tuple or a set, FastAPI app.mount prefixes a sub-application
 // (analyze/api).
 //
+// python 6: a DRF viewset whose class is in another file than its urlconf
+// yields no routes from the urlconf alone (MountPythonRouters derives them
+// from the class), and class bases written over several lines are read.
+//
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
-var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 5, "typescript": 7, "c_sharp": 6, "tsx": 6,
+var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 3, "python": 6, "typescript": 7, "c_sharp": 6, "tsx": 6,
 	"javascript": 5, "rust": 3, "cpp": 6, "cuda": 1, "hlsl": 1, "php": 4, "scala": 3, "crystal": 1, "apex": 2, "d": 1, "ruby": 4,
 	"kotlin": 4, "c": 5, "lua": 1, "dart": 1, "elixir": 1, "haskell": 3, "objc": 5,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}

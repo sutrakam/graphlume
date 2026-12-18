@@ -60,9 +60,9 @@ end
 		}
 	}
 	want := map[string]model.Confidence{
-		"GET /api/articles/:slug":                  model.ConfidenceHigh,
+		"GET /api/articles/:slug":                   model.ConfidenceHigh,
 		"POST /api/articles/:article_slug/favorite": model.ConfidenceMedium,
-		"GET /activity":                            model.ConfidenceHigh,
+		"GET /activity":                             model.ConfidenceHigh,
 	}
 	for sig, c := range want {
 		if got[sig] != c {

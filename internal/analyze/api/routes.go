@@ -1235,6 +1235,10 @@ var (
 // isDjangoURLConf: Django registers routes in a module conventionally named
 // urls.py. `path` is also pathlib's constructor and an ordinary word, so the
 // extractor runs only where Django itself looks.
+// IsDjangoURLConf reports whether a file is a Django urlconf: urls.py, or a
+// module named *_urls.py.
+func IsDjangoURLConf(p string) bool { return isDjangoURLConf(p) }
+
 func isDjangoURLConf(p string) bool {
 	base := p
 	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
