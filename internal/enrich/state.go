@@ -40,9 +40,11 @@ func (p Phase) Terminal() bool { return p == PhaseDone || p == PhaseFailed || p 
 type Step struct {
 	Project string `json:"project"`
 	Indexer string `json:"indexer"`
-	Status  string `json:"status"` // queued, running, done, reused, skipped, failed
-	Code    string `json:"code,omitempty"`
-	Detail  string `json:"detail,omitempty"`
+	// queued, running, done, reused, degraded (it ran, and under a tenth of
+	// its definitions matched the index), skipped, failed
+	Status string `json:"status"`
+	Code   string `json:"code,omitempty"`
+	Detail string `json:"detail,omitempty"`
 	// Diagnostic is the indexer's own first lines when it failed: "exited
 	// 1" alone is a dead end, and the cause is usually in what it printed.
 	Diagnostic []string `json:"diagnostic,omitempty"`
@@ -192,7 +194,7 @@ func (s State) Interrupted() bool { return !s.Phase.Terminal() && s.PID > 0 && !
 func (s State) Done() (done, total int) {
 	for _, st := range s.Steps {
 		switch st.Status {
-		case "done", "reused", "skipped", "failed":
+		case "done", "reused", "degraded", "skipped", "failed":
 			done++
 		}
 	}

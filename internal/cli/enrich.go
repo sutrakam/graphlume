@@ -415,6 +415,9 @@ func enrichLocked(ctx stdctx.Context, g *Global, out io.Writer, opts enrichOptio
 					st.SymbolsUnmatched = cs.Import.SymbolsUnmatched
 					st.RelationsUnresolved = cs.Import.RelationsUnresolved
 					st.EdgesWritten = cs.Import.Edges.Inserted + cs.Import.Edges.Upgraded
+					if why := cs.Degraded(); why != "" && (st.Status == "done" || st.Status == "reused") {
+						st.Status, st.Code, st.Detail = "degraded", "low_match", why
+					}
 				})
 			}
 			if cs.Skipped != "" {
