@@ -40,6 +40,13 @@ var compilerIndexers = []struct {
 func compilerIndexerFor(grammar string) string {
 	for _, ci := range compilerIndexers {
 		if proofcache.LanguageFamily(string(ci.lang))[grammar] {
+			if ci.lang == indexer.LangJava {
+				// scip-java reads Java, Kotlin and Scala by running the
+				// repository's own build, which GraphLume does only when
+				// allowed: without it these languages are heuristic only,
+				// typed tier or not.
+				return ci.name + " (runs the repository's build; --allow-repo-build)"
+			}
 			return ci.name
 		}
 	}
