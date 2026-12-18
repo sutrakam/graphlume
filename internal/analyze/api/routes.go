@@ -763,6 +763,7 @@ func extractGo(lines []string) []Route {
 		// Every registration on the line: echo's `e.GET(..); e.DELETE(..)`
 		// is two routes.
 		registered := false
+		trimmed, withMws := goStripWith(trimmed)
 		for _, m := range goRouterVerb.FindAllStringSubmatch(trimmed, -1) {
 			verb := strings.ToUpper(m[2])
 			routePath := m[3]
@@ -788,6 +789,7 @@ func extractGo(lines []string) []Route {
 			if active, ok := routerMiddlewares[m[1]]; ok {
 				mws = append([]string{}, active...)
 			}
+			mws = append(mws, withMws...)
 			recv, sel := goHandlerReceiver(lines, i, m[4])
 			out = append(out, Route{
 				Method: verb, Path: routePath, Handler: lastIdent(m[4]),
@@ -856,7 +858,7 @@ func extractGo(lines []string) []Route {
 			out = append(out, r)
 		}
 	}
-	return out
+	return goInlineHandlers(lines, out)
 }
 
 // ---------------------------------------------------------------- Python
