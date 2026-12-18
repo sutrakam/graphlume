@@ -1484,13 +1484,16 @@ func (r *Resolver) bareOnOtherType(c call, stats *Stats) decision {
 	if len(methods) == 0 {
 		return unresolvedCall
 	}
-	// Both rules below read as guesses and measured as better than that on
-	// sinatra: 24 right of 25 each, which is the `high` floor with room. The
-	// file's own definitions and its `require` lines are evidence about what a
-	// block will be evaluated against, and in Ruby they are most of the
-	// evidence there is.
+	// Both rules below are guesses about the object a call is sent to, and
+	// that object is decided at run time: the file's own definitions and its
+	// `require` lines are evidence about what a block will be evaluated
+	// against, and in Ruby they are most of the evidence there is, but they
+	// are not a binding a reader can act on unchecked. sinatra
+	// lib/sinatra/base.rb:213, `status` in Sinatra::Response#drop_body?, is
+	// Rack::Response#status, and the one `def status` of the file is
+	// Sinatra::Helpers'. 369 edges of sinatra took this rule at `high`.
 	if len(here) == 1 {
-		return bound(candidate{here[0], model.ConfidenceHigh, ruleSameFileOtherType})
+		return bound(candidate{here[0], model.ConfidenceMedium, ruleSameFileOtherType})
 	}
 	if len(methods) > c.spec.MaxCandidates {
 		return ambiguousCall
