@@ -450,3 +450,30 @@ func BenchmarkResolveFile(b *testing.B) {
 		}
 	}
 }
+
+// TestEnclosingAtTellsSameLineDefinitionsApart: two definitions whole on one
+// line are told apart by column, in either order they arrive in; a line with
+// one such definition is answered as enclosing answers it.
+func TestEnclosingAtTellsSameLineDefinitionsApart(t *testing.T) {
+	outer := registry.EnclosingSymbol{ID: 1, StartLine: 3, EndLine: 3, StartCol: 4, EndCol: 118}
+	inner := registry.EnclosingSymbol{ID: 2, StartLine: 3, EndLine: 3, StartCol: 19, EndCol: 50}
+	for _, symbols := range [][]registry.EnclosingSymbol{{outer, inner}, {inner, outer}} {
+		for col, want := range map[int]int64{30: 2, 76: 1, 107: 1} {
+			if got, ok := enclosingAt(symbols, 3, col); !ok || got != want {
+				t.Errorf("enclosingAt(3:%d) over %v = %d,%v; want %d", col, symbols, got, ok, want)
+			}
+		}
+	}
+	// One definition on the line: its line span decides, whatever the column,
+	// as it does for a definition that records only its name's columns.
+	alone := []registry.EnclosingSymbol{{ID: 7, StartLine: 3, EndLine: 3, StartCol: 6, EndCol: 7}}
+	if got, ok := enclosingAt(alone, 3, 40); !ok || got != 7 {
+		t.Errorf("enclosingAt(3:40) with one definition on the line = %d,%v; want 7", got, ok)
+	}
+	// A symbol with no columns, last on the line, stands for the line: an
+	// endpoint made for an rpc is the source of what the rpc names.
+	standing := []registry.EnclosingSymbol{outer, inner, {ID: 9, StartLine: 3, EndLine: 3}}
+	if got, ok := enclosingAt(standing, 3, 30); !ok || got != 9 {
+		t.Errorf("enclosingAt(3:30) under a symbol with no columns = %d,%v; want 9", got, ok)
+	}
+}

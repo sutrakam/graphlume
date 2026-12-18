@@ -48,12 +48,27 @@ type EnclosingSymbol struct {
 
 // FileSymbols returns a file's symbols ordered by position, for enclosure
 // lookups during resolution.
+//
+// The order is total, and the same for any two indexes of one file. A caller
+// keeps the LAST symbol that holds a line, so between two that start and end
+// on the same lines the order decides which one a call is attributed to. A
+// symbol with no columns comes after those that have them: it is one an
+// analyser made to stand for the line (an endpoint for an rpc, a deployment
+// unit for a provider block), and it is the source of what the line refers
+// to, as it already was against a definition that runs on past the line.
+// Among those with columns the one that starts further right (the inner of
+// two on one line) comes later, then kind and qualified name, which a
+// re-index does not change. The id is last and only separates rows that are
+// otherwise the same row. Lines alone left the tie to the sorter, whose
+// answer changed with how many rows the file had and the order they were
+// written in, so an index from scratch and a refresh of the same tree named
+// different callers.
 func (r *Registry) FileSymbols(ctx context.Context, fileID int64) ([]EnclosingSymbol, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, name, start_line, end_line, fqn, kind, start_col, end_col, flags
 		  FROM symbols
 		 WHERE file_id = ?
-		 ORDER BY start_line, end_line DESC`, fileID)
+		 ORDER BY start_line, end_line DESC, end_col = 0, start_col, end_col DESC, kind, fqn, id`, fileID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: file symbols %d: %w", fileID, err)
 	}

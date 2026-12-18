@@ -198,7 +198,7 @@ func (r *Resolver) deferInherited(
 		line:     ref.Line,
 		col:      ref.Col,
 	}
-	d.srcID, d.hasSrc = callerOf(fr, ref.Line)
+	d.srcID, d.hasSrc = callerAt(fr, ref.Line, ref.Col)
 	r.park(d)
 	stats.Deferred++
 }
@@ -264,7 +264,7 @@ func (r *Resolver) deferStatic(
 		fallback:    fallback,
 		hasFallback: hasFallback,
 	}
-	d.srcID, d.hasSrc = callerOf(fr, ref.Line)
+	d.srcID, d.hasSrc = callerAt(fr, ref.Line, ref.Col)
 	r.park(d)
 	stats.Deferred++
 	return true

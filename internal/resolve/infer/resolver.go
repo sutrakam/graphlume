@@ -711,7 +711,7 @@ func (r *Resolver) ResolveFile(
 		// attributed to the file's synthetic caller, which `resolve` creates
 		// for exactly those files; a file without one yields no edge, and the
 		// resolution is still recorded.
-		src, ok := callerOf(fr, ref.Line)
+		src, ok := callerAt(fr, ref.Line, ref.Col)
 		if kind := edgeKindFor(ref.Kind); kind == model.EdgeExtends || kind == model.EdgeImplements {
 			// A supertype belongs to the type whose header names it, which on
 			// a one-line class is not the last method on the line.
@@ -2676,6 +2676,45 @@ func enclosing(symbols []registry.EnclosingSymbol, line int) (int64, bool) {
 	return best, found
 }
 
+// enclosingAt is enclosing for a position: where two or more definitions sit
+// whole on the position's line (`void Local() { int Add() => 1; Add(); }`, two
+// functions side by side in minified code), the line cannot tell them apart
+// and the columns do. Of those whose columns hold the position, the one that
+// starts furthest right is the answer, whatever order they arrive in. A line
+// with fewer than two such definitions, a position none of them holds, and a
+// line whose last symbol records no columns (one an analyser made to stand
+// for the line) are answered as enclosing answers them.
+func enclosingAt(symbols []registry.EnclosingSymbol, line, col int) (int64, bool) {
+	var best int64
+	var inCol registry.EnclosingSymbol
+	var found, held, bestOnLine bool
+	onLine := 0
+	for _, s := range symbols {
+		if s.StartLine > line {
+			break
+		}
+		end := s.EndLine
+		if end == 0 {
+			end = s.StartLine
+		}
+		if line > end {
+			continue
+		}
+		best, found = s.ID, true
+		bestOnLine = s.StartLine == line && s.EndLine == line && s.EndCol > 0 && s.Kind != registry.FileCallerKind
+		if bestOnLine {
+			onLine++
+			if s.StartCol <= col && col <= s.EndCol && (!held || s.StartCol >= inCol.StartCol) {
+				inCol, held = s, true
+			}
+		}
+	}
+	if bestOnLine && onLine >= 2 && held {
+		return inCol.ID, true
+	}
+	return best, found
+}
+
 // headerOwner finds the symbol whose span contains a position, by line and
 // column: of those that do, the one that starts last. `class A extends B {
 // void m() {} void k() {} }` on one line holds A, m and k by line alone, and
@@ -2739,7 +2778,19 @@ func unreachablePrivate(c registry.SymbolIndexEntry, from string, pasted map[str
 // function a line is written in (the owner of `self`, the scope of a local)
 // keeps using enclosing, because a file is neither.
 func callerOf(fr registry.FileRefs, line int) (int64, bool) {
-	if id, ok := enclosing(fr.Symbols, line); ok {
+	id, ok := enclosing(fr.Symbols, line)
+	return callerFrom(fr, id, ok)
+}
+
+// callerAt is callerOf for a reference whose column is known, which settles
+// the caller on a line several definitions share (enclosingAt).
+func callerAt(fr registry.FileRefs, line, col int) (int64, bool) {
+	id, ok := enclosingAt(fr.Symbols, line, col)
+	return callerFrom(fr, id, ok)
+}
+
+func callerFrom(fr registry.FileRefs, id int64, ok bool) (int64, bool) {
+	if ok {
 		if outer, local := localClassFunction(fr, id); local {
 			return outer, true
 		}
