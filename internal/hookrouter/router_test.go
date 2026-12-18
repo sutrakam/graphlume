@@ -357,7 +357,7 @@ func TestReadGuard(t *testing.T) {
 		// The Read runs, narrowed to the lines before the first definition, so
 		// Claude Code counts the file as read; the outline comes with it.
 		if out.Hook.Decision != "" || out.Hook.Input["offset"] != 1 || out.Hook.Input["limit"] != 11 || row.Route != hookledger.RouteRead ||
-			!row.Rewritten || row.Raw != int64(c.file.Bytes)*int64(c.file.Lines-11)/int64(c.file.Lines) || row.Compressed != int64(len(out.Hook.Context)) {
+			!row.Rewritten || row.Raw != keptOut(c.file, 11) || row.Raw <= 0 || row.Raw >= int64(c.file.Bytes) || row.Compressed != int64(len(out.Hook.Context)) {
 			t.Errorf("%s: %+v %+v", c.name, out, row)
 		}
 		for _, want := range []string{"12-80  function  func Charge(amount int) error", "82-90  method  Refund", "offset", "limit",
@@ -704,5 +704,45 @@ func TestBashIsNotRewrittenFromAPartialInput(t *testing.T) {
 	partial.Partial = true
 	if got, route := routed(t, r, partial); got != "" || route != hookledger.RoutePassthrough {
 		t.Errorf("a partial input was rewritten to %q (route %s)", got, route)
+	}
+}
+
+// TOK F6: what the Read guard says it kept out is never more than the Read
+// would have returned. Claude Code's Read returns the first 2,000 lines of a
+// file, and only a short refusal for a file over 256 KB or one whose first
+// lines pass 25,000 tokens; the row used to hold the whole of any file up to
+// 4 MB, less the head.
+func TestReadGuardCreditsNoMoreThanTheReadWouldReturn(t *testing.T) {
+	file := func(lines, bytes int) *hookindex.File {
+		f := longFile(lines)
+		f.Bytes = bytes
+		return f
+	}
+	for _, c := range []struct {
+		name string
+		file *hookindex.File
+		// returned is what the whole-file Read would have put in the context.
+		returned int64
+	}{
+		{"short of every limit", file(900, 36_000), 36_000},
+		{"more than 2,000 lines", file(10_000, 200_000), 40_000},
+		{"over the size Claude Code reads", file(9_000, 300_000), 0},
+		{"first 2,000 lines over the token limit", file(3_000, 240_000), 0},
+		{"as large as the hook reads", file(90_000, hookindex.MaxFileBytes), 0},
+	} {
+		r := router(t, &fakeIndex{files: map[string]*hookindex.File{"big.go": c.file}}, Rules{})
+		out, row, _ := r.Dispatch(context.Background(), read())
+		if out == nil || out.Hook.Input == nil {
+			t.Fatalf("%s: the Read was not narrowed: %+v", c.name, out)
+		}
+		if got := hookledger.ReadReturn(int64(c.file.Bytes), c.file.Lines); got != c.returned {
+			t.Errorf("%s: ReadReturn = %d, want %d", c.name, got, c.returned)
+		}
+		if row.Raw < 0 || row.Raw > c.returned {
+			t.Errorf("%s: the row says %d bytes were kept out; the Read would have returned %d", c.name, row.Raw, c.returned)
+		}
+		if c.returned > 0 && row.Raw == 0 {
+			t.Errorf("%s: nothing credited though the Read would have returned %d bytes", c.name, c.returned)
+		}
 	}
 }

@@ -40,6 +40,34 @@ type ReadRow struct {
 	Rewritten bool   // the hook narrowed a whole-file Read to a range
 }
 
+// What a whole-file Read by Claude Code can return, which bounds what the Read
+// guard can have kept out: the first ReadMaxLines lines; nothing but a short
+// refusal for a file over ReadMaxFile bytes, or one whose first lines come to
+// more than ReadMaxBytes (25,000 tokens at the ledger's 4 bytes a token).
+const (
+	ReadMaxLines = 2000
+	ReadMaxFile  = 256 << 10
+	ReadMaxBytes = 25000 * 4
+)
+
+// ReadReturn is the bytes a whole-file Read of a file of size bytes in lines
+// lines would have returned: all of it, its first ReadMaxLines lines (taken
+// as their share of the bytes), or 0 when Claude Code refuses the Read for
+// its size.
+func ReadReturn(size int64, lines int) int64 {
+	if size <= 0 || lines <= 0 || size > ReadMaxFile {
+		return 0
+	}
+	got := size
+	if lines > ReadMaxLines {
+		got = size * ReadMaxLines / int64(lines)
+	}
+	if got > ReadMaxBytes {
+		return 0
+	}
+	return got
+}
+
 // FileKey is how the ledger names the file a Read or a Write is of: the
 // SHA-256 of its absolute path, cleaned, with the links of the part that
 // exists resolved. base is the directory a relative path is taken from (the

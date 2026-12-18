@@ -110,3 +110,25 @@ func FocusHits(raw json.RawMessage) []Hit {
 	walk(v, 0)
 	return out
 }
+
+// ReadResponseBytes is the size of the file text a Read's tool_response
+// holds: the content of its file object, or the response when it is one
+// string. The ledger counts a Read guard's saving in file bytes, so what a
+// later Read returned is counted in them too; the response as JSON is longer
+// by its escapes and its other fields. A shape this does not know is counted
+// whole, which can only make the reported saving smaller.
+func ReadResponseBytes(raw json.RawMessage) int64 {
+	var obj struct {
+		File *struct {
+			Content *string `json:"content"`
+		} `json:"file"`
+	}
+	if json.Unmarshal(raw, &obj) == nil && obj.File != nil && obj.File.Content != nil {
+		return int64(len(*obj.File.Content))
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return int64(len(text))
+	}
+	return int64(len(raw))
+}

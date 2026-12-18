@@ -346,7 +346,7 @@ type fileContentIndex interface {
 }
 
 // read answers a whole-file Read of a long indexed file with its outline. The
-// second value is the size of the file not read.
+// second value is what that kept out of the context (keptOut).
 func (r *Router) read(ctx context.Context, in Input, p, key string) (*Output, int64, bool) {
 	if !r.Config.ReadGuard || given(in.ToolInput, "offset") || given(in.ToolInput, "limit") || given(in.ToolInput, "pages") || readWhole(p) {
 		return nil, 0, false
@@ -407,8 +407,7 @@ func (r *Router) read(ctx context.Context, in Input, p, key string) (*Output, in
 			start, end := max(1, s.Start-rewriteMargin), min(f.Lines, s.End+rewriteMargin)
 			note := fmt.Sprintf("GraphLume narrowed this Read to lines %d-%d of %d of %s, around %s %s, which the session's last GraphLume answer named. The file was not read in full.",
 				start, end, f.Lines, oneLine(f.Path, 300), s.Kind, oneLine(s.Name, 160))
-			skipped := int64(f.Bytes) * int64(f.Lines-(end-start+1)) / int64(f.Lines)
-			return narrow(in.ToolInput, start, end, note), skipped, true
+			return narrow(in.ToolInput, start, end, note), keptOut(f, end-start+1), true
 		}
 		reason = targetLine(s) + reason
 	}
@@ -421,8 +420,17 @@ func (r *Router) read(ctx context.Context, in Input, p, key string) (*Output, in
 	// Not a deny: a Read Claude Code does not run leaves the file unread to
 	// it, and its Edit then refuses the file. The Read runs, narrowed to the
 	// lines before the first definition, and the outline comes with it.
-	skipped := int64(f.Bytes) * int64(f.Lines-head) / int64(f.Lines)
-	return narrow(in.ToolInput, 1, head, reason), skipped, true
+	return narrow(in.ToolInput, 1, head, reason), keptOut(f, head), true
+}
+
+// keptOut is what narrowing a whole-file Read of f to shown lines kept out of
+// the context: what the Read would have returned (hookledger.ReadReturn: not
+// the file past its 2,000th line, and nothing of a file Claude Code refuses
+// for its size), less the lines that were read. Never less than nothing, and
+// so never more than the file or the Read.
+func keptOut(f *hookindex.File, shown int) int64 {
+	size := int64(f.Bytes)
+	return max(0, hookledger.ReadReturn(size, f.Lines)-size*int64(min(shown, f.Lines))/int64(f.Lines))
 }
 
 // maxHead is the most lines the Read of a long file is narrowed to when it is

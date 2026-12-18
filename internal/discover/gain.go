@@ -68,7 +68,7 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 	g := Gain{
 		Days: days, Since: since.UTC().Format(time.RFC3339), ByDay: []Day{},
 		Wrap:     Line{Basis: "measured: what the command printed, and what was shown"},
-		Read:     Line{Basis: "upper bound: the whole file, less the outline; the parts read afterwards are not subtracted"},
+		Read:     Line{Basis: "upper bound: what the Read would have returned (at most its first 2,000 lines), less the lines read and the outline; the parts read afterwards are not subtracted"},
 		Grep:     Line{Basis: "estimate: the files, or the lines when asked for, the search would have printed, less the answer; nothing for an answer followed by the search"},
 		Estimate: "bytes / 4",
 	}
@@ -117,12 +117,16 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 		if l == nil {
 			continue
 		}
+		raw := r.Raw
+		if l == &g.Read {
+			raw = readRaw(r)
+		}
 		l.Events++
-		l.Raw += r.Raw
+		l.Raw += raw
 		l.Compressed += r.Compressed
 		d := day(r.Time)
 		d.Events++
-		d.Saved += r.Raw - r.Compressed
+		d.Saved += raw - r.Compressed
 	}
 	for _, l := range []*Line{&g.Wrap, &g.Read, &g.Grep} {
 		l.Saved = (l.Raw - l.Compressed) / 4
@@ -163,9 +167,24 @@ func searchedAnyway(rows []hookledger.Row) map[int]bool {
 	return out
 }
 
+// readRaw is what a Read guard row kept out, bounded by what one Read can
+// return (hookledger.ReadMaxBytes): a row written before the router knew that
+// bound holds the whole of a file of any size.
+func readRaw(r hookledger.Row) int64 {
+	return min(max(r.Raw, 0), hookledger.ReadMaxBytes)
+}
+
 // SumNet is Sum with the Read guard's figure made net: from each file it
 // answered for, it subtracts what the same session then read of that file
 // (the PostToolUse recorder's rows). With no read rows it is Sum.
+//
+// Two bounds keep the figure inside what the guard can have done. The Read
+// the hook narrowed is itself recorded when it runs, and its lines are
+// already out of the row's Raw, so it is not a follow-up. And the follow-ups
+// of one file subtract at most what the guard kept out of that file: reading
+// a part twice costs what it costs with or without the guard. So a file's
+// net saving is never more than the Read would have returned, and never less
+// than the outline it was shown.
 func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since time.Time) Gain {
 	g := Sum(rows, days, since)
 	if len(reads) == 0 {
@@ -173,6 +192,7 @@ func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since t
 	}
 	type key struct{ session, hash string }
 	first := map[key]time.Time{}
+	left := map[key]int64{} // what follow-ups can still subtract
 	for _, r := range rows {
 		if r.ExitCode != nil || r.Route != hookledger.RouteRead {
 			continue
@@ -181,23 +201,45 @@ func SumNet(rows []hookledger.Row, reads []hookledger.ReadRow, days int, since t
 		if t, ok := first[k]; !ok || r.Time.Before(t) {
 			first[k] = r.Time
 		}
+		left[k] += readRaw(r)
 	}
 	byDay := map[string]int{}
 	for i, d := range g.ByDay {
 		byDay[d.Date] = i
 	}
+	narrowed := map[key]bool{} // the hook narrowed a Read that has not been seen to run
 	for _, rd := range reads {
-		t, ok := first[key{rd.Session, rd.Hash}]
-		if rd.Rewritten || !ok || rd.Time.Before(t) {
+		k := key{rd.Session, rd.Hash}
+		if rd.Rewritten {
+			// The hook's own note of a narrowing (ranged), or of a Write it
+			// denied (not ranged).
+			if rd.Ranged {
+				narrowed[k] = true
+			}
 			continue
 		}
-		g.Read.FollowUp += rd.Bytes
+		t, ok := first[k]
+		if !ok || rd.Time.Before(t) {
+			continue
+		}
+		if narrowed[k] {
+			narrowed[k] = false
+			if rd.Ranged {
+				continue // the narrowed Read itself
+			}
+		}
+		n := min(rd.Bytes, left[k])
+		if n <= 0 {
+			continue
+		}
+		left[k] -= n
+		g.Read.FollowUp += n
 		if i, ok := byDay[rd.Time.Local().Format("2006-01-02")]; ok {
-			g.ByDay[i].Saved -= rd.Bytes / 4
+			g.ByDay[i].Saved -= n / 4
 		}
 	}
 	g.Read.Saved = (g.Read.Raw - g.Read.Compressed - g.Read.FollowUp) / 4
-	g.Read.Basis = "net: the whole file, less the outline, less what the session read of that file afterwards"
+	g.Read.Basis = "net: what the Read would have returned (at most its first 2,000 lines), less the lines read and the outline, less what the session read of that file afterwards"
 	g.TotalShown += g.Read.FollowUp
 	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
 	return g
