@@ -43,3 +43,31 @@ class TagViewSet(ModelViewSet):
 		"12 django.model DDL articles_tag",
 	})
 }
+
+// A model is queried in views.py and serializers.py, not in models.py. The
+// use is staged as a reference to the imported class, for the whole-run
+// pass to bind to the table models.py declares. A name imported from a
+// module that is not a models module (a renderer) and a lower-case receiver
+// (boto3's s3.objects) are not models.
+func TestORMDjangoUsesInAnotherFileAreStaged(t *testing.T) {
+	src := `from rest_framework import generics
+from .models import Article, Comment as C
+from conduit.apps.profiles.models import Profile
+from .renderers import ArticleJSONRenderer
+
+
+class ArticleViewSet(generics.ListAPIView):
+    queryset = Article.objects.select_related('author', 'author__user')
+
+    def create(self, request):
+        profile = Profile.objects.get(user=request.user)
+        C.objects.create(author=profile)
+        ArticleJSONRenderer.objects.filter(x=1)
+        s3.objects.filter(Prefix="a")
+`
+	checkSummary(t, "conduit/apps/articles/views.py", src, []string{
+		"8 django.select_related READ @entity:.models:article certain",
+		"11 django.get READ @entity:conduit.apps.profiles.models:profile certain",
+		"12 django.create WRITE @entity:.models:comment certain",
+	})
+}

@@ -633,7 +633,9 @@ type ormModelIndex map[string][]ormModelDecl
 
 // ormModels reads the run's ORM model declarations: the classes whose body
 // states a table, joined to the declaration statement the extractor staged on
-// the class's own lines.
+// the class's own lines. The verbs are the extractors' declarations of a model
+// class that another file names by import: a SQLAlchemy or SQLModel model, a
+// Django model, a TypeORM entity, a Room entity.
 func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT lower(s.name), f.path, lower(ta.table_name), s.start_line
@@ -641,7 +643,8 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 		  JOIN files f ON f.id = ta.file_id
 		  JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id
 		       AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line
-		 WHERE ta.index_run_id = ? AND ta.verb = 'sqlalchemy.__tablename__'
+		 WHERE ta.index_run_id = ?
+		   AND ta.verb IN ('sqlalchemy.__tablename__', 'sqlmodel.model', 'django.model', 'typeorm.entity', 'room.Entity')
 		 ORDER BY f.path, ta.start_line, s.start_line DESC`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("registry: read ORM models: %w", err)
@@ -732,8 +735,11 @@ func (idx ormModelIndex) resolve(module, class, from string) (table, how string)
 	want := moduleFiles(module, from)
 	var byImport []ormModelDecl
 	for _, c := range cands {
+		// The staged module was lower-cased with the table names it travels
+		// with, so a path is matched without regard to case.
+		p := strings.ToLower(c.path)
 		for _, w := range want {
-			if c.path == w || strings.HasSuffix(c.path, "/"+w) {
+			if p == w || strings.HasSuffix(p, "/"+w) {
 				byImport = append(byImport, c)
 				break
 			}
@@ -775,6 +781,10 @@ func (idx ormModelIndex) resolve(module, class, from string) (table, how string)
 // relative to the repository root for an absolute import (matched as a path
 // suffix) and resolved against the importing file for a relative one.
 func moduleFiles(module, from string) []string {
+	from = strings.ToLower(from)
+	if strings.Contains(module, "/") {
+		return jsModuleFiles(module, from)
+	}
 	rel := strings.TrimLeft(module, ".")
 	dots := len(module) - len(rel)
 	parts := strings.ReplaceAll(rel, ".", "/")
@@ -793,6 +803,26 @@ func moduleFiles(module, from string) []string {
 		return nil
 	}
 	return []string{base + ".py", base + "/__init__.py"}
+}
+
+// jsModuleFiles is moduleFiles for a JavaScript or TypeScript specifier:
+// `./user.entity` against the importing file's directory, `src/user/x` (a
+// path alias or a base-URL import) matched as a path suffix.
+func jsModuleFiles(module, from string) []string {
+	base := module
+	if strings.HasPrefix(module, "./") || strings.HasPrefix(module, "../") {
+		base = path.Join(path.Dir(from), module)
+	} else {
+		base = strings.TrimPrefix(strings.TrimPrefix(module, "@/"), "~/")
+	}
+	if base == "" || base == "." || strings.HasPrefix(base, "../") {
+		return nil
+	}
+	var out []string
+	for _, ext := range []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"} {
+		out = append(out, base+ext, base+"/index"+ext)
+	}
+	return out
 }
 
 // commonDirDepth counts the leading directories two paths share.

@@ -25,6 +25,11 @@ func TestORMModelResolution(t *testing.T) {
 			{path: "backend/python/user-service/app/domain/models.py", table: "users"},
 			{path: "backend/python/task-service/app/domain/models.py", table: "task_users"},
 		},
+		"userentity": {
+			{path: "src/User/user.entity.ts", table: "user"},
+			{path: "other/pkg/user.entity.ts", table: "users_other"},
+		},
+		"localtask": {{path: "app/src/main/java/a/data/LocalTask.kt", table: "task"}},
 		"order": {
 			{path: "svc/a/models.py", table: "orders"},
 			{path: "svc/b/models.py", table: "orders_b"},
@@ -44,6 +49,13 @@ func TestORMModelResolution(t *testing.T) {
 		{"models", "Order", "svc/c/x.py", ""},
 		// A class nothing maps to a table.
 		{"app.domain.models", "Widget", "backend/python/user-service/app/x.py", ""},
+		// A TypeORM entity imported by a relative specifier; the staged
+		// module and class arrive lower-cased.
+		{"./user.entity", "userentity", "src/user/User.service.ts", "user"},
+		{"../user/user.entity", "UserEntity", "src/profile/profile.service.ts", "user"},
+		{"src/user/user.entity", "UserEntity", "src/profile/profile.service.ts", "user"},
+		// A Room entity, staged with no module: matched by name.
+		{"", "LocalTask", "app/src/main/java/a/TaskDao.kt", "task"},
 	}
 	for _, c := range cases {
 		if got, _ := idx.resolve(c.module, c.class, c.from); got != c.want {
