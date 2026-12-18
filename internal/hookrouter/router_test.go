@@ -465,6 +465,7 @@ func grepFor(pattern string, kv ...any) Input {
 func TestGrepGuard(t *testing.T) {
 	ix := &fakeIndex{syms: map[string][]hookindex.Symbol{"ChargeCard": {{Name: "ChargeCard", Kind: "function", Path: "billing/charge.go",
 		Start: 4, End: 9, TotalCallers: 3, Callers: []hookindex.Caller{{Name: "RefundCard", Path: "billing/refund.go", Line: 7, Confidence: "exact"}}}}}}
+	// denied is "answered": the search runs with the answer added (TOK F5).
 	for _, c := range []struct {
 		name   string
 		in     Input
@@ -475,7 +476,7 @@ func TestGrepGuard(t *testing.T) {
 		{"at the root", grepFor("ChargeCard", "path", "."), true},
 		{"not a symbol", grepFor("NothingCalledThis"), false},
 		{"a regex", grepFor("Charge.*"), false},
-		{"the documented way out", grepFor(`\bChargeCard\b`), false},
+		{"between word boundaries", grepFor(`\bChargeCard\b`), false},
 		{"two words", grepFor("func ChargeCard"), false},
 		{"alternation", grepFor("ChargeCard|RefundCard"), false},
 		{"qualified", grepFor("billing.ChargeCard"), false},
@@ -497,9 +498,9 @@ func TestGrepGuard(t *testing.T) {
 		if out == nil {
 			continue
 		}
-		for _, want := range []string{"billing/charge.go:4", "called at billing/refund.go:7 by RefundCard [exact]", "and 2 more callers", `\bChargeCard\b`, "unresolved, not unused"} {
-			if out.Hook.Decision != "deny" || row.Route != hookledger.RouteGrep || !strings.Contains(out.Hook.Reason, want) {
-				t.Errorf("%s: lacks %q:\n%s", c.name, want, out.Hook.Reason)
+		for _, want := range []string{"billing/charge.go:4", "called at billing/refund.go:7 by RefundCard [exact]", "and 2 more callers", "runs as asked", "unresolved, not unused"} {
+			if out.Hook.Decision != "" || out.Hook.Input != nil || row.Route != hookledger.RouteGrep || !strings.Contains(out.Hook.Context, want) {
+				t.Errorf("%s: lacks %q:\n%+v", c.name, want, out.Hook)
 			}
 		}
 	}
@@ -670,12 +671,12 @@ func TestHookEvidenceNeutralised(t *testing.T) {
 		t.Fatal("grep was not answered")
 	}
 	for _, tok := range tokens {
-		if strings.Contains(out.Hook.Reason, tok) {
-			t.Errorf("grep answer kept %q:\n%s", tok, out.Hook.Reason)
+		if strings.Contains(out.Hook.Context, tok) {
+			t.Errorf("grep answer kept %q:\n%s", tok, out.Hook.Context)
 		}
 	}
-	if !strings.Contains(out.Hook.Reason, "billing/refund.go:7") {
-		t.Errorf("the answer lost its rows:\n%s", out.Hook.Reason)
+	if !strings.Contains(out.Hook.Context, "billing/refund.go:7") {
+		t.Errorf("the answer lost its rows:\n%s", out.Hook.Context)
 	}
 }
 

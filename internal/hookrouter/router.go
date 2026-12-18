@@ -412,7 +412,7 @@ func (r *Router) read(ctx context.Context, in Input, p, key string) (*Output, in
 		reason = targetLine(s) + reason
 	}
 	if r.enriching() {
-		return r.answer(enrichOutline(f)), 0, false
+		return added(enrichOutline(f)), 0, false
 	}
 	if len(reason) >= f.Bytes {
 		return nil, 0, false
@@ -562,9 +562,18 @@ func searchedName(pattern string) string {
 	return pattern
 }
 
-// grep answers a search for one indexed name with its definitions and callers.
-// A search narrowed to part of the repository, by case or across lines asks
-// something else.
+// grep adds the index's answer to a search of the whole project for one
+// indexed name: its definitions and callers. A search narrowed to part of the
+// repository, by case or across lines asks something else, and gets nothing.
+//
+// The search runs as asked. It used to be denied with the answer as the
+// reason, which told an agent that wanted the text (a comment, a string, a
+// config key, a call the index did not resolve) to ask again as \bName\b: a
+// second tool call for the same question, and the answer's own callers list
+// is no proof that the text has no other mention. A search acts on nothing
+// stale or partial by running, so nothing is gained by refusing it; the
+// answer is context added to it, as it is to a grep run through the shell.
+// The second value is what the answer kept out of the context: nothing.
 func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, int64) {
 	if !r.Config.GrepGuard || !identifier.MatchString(pattern) {
 		return nil, 0
@@ -577,8 +586,7 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 	if given(in.ToolInput, "glob") || given(in.ToolInput, "type") {
 		return nil, 0
 	}
-	mode, _ := in.ToolInput["output_mode"].(string)
-	if mode == "count" {
+	if mode, _ := in.ToolInput["output_mode"].(string); mode == "count" {
 		return nil, 0
 	}
 	if p, _ := in.ToolInput["path"].(string); p != "" {
@@ -590,46 +598,29 @@ func (r *Router) grep(ctx context.Context, in Input, pattern string) (*Output, i
 			return nil, 0
 		}
 	}
-	text, printed, ok := r.lookupAnswer(ctx, pattern, fmt.Sprintf("GraphLume: %s is an indexed definition, so here is where it is defined and called. "+
-		callersCaveat+"To search the text instead (comments, strings, config), use the pattern \\b%s\\b.\n", pattern, pattern), false)
+	text, ok := r.lookupAnswer(ctx, pattern, fmt.Sprintf("GraphLume: %s is an indexed definition; the index has where it is defined and called. "+
+		"Your search runs as asked; this is only added to it. "+callersCaveat+"\n", pattern), false)
 	if !ok {
 		return nil, 0
 	}
-	// Claude Code's Grep prints the files that match unless it is asked for
-	// the lines.
-	raw := printed.files
-	if mode == "content" {
-		raw = printed.lines
-	}
-	if r.enriching() {
-		raw = 0 // the search still runs: nothing was saved
-	}
-	return r.answer(text), raw
+	return added(text), 0
 }
 
 // callersCaveat says what a list of callers from the index can and cannot say.
 const callersCaveat = "Callers are what the index resolved when it was built: none listed means unresolved, not unused; only 'exact' is compiler-proven; a file added or edited since to call it is not in the list. "
 
-// searchOutput estimates what a search for a name would have printed, from
-// the sites the index knows (each definition and each of its callers): a line
-// for each when the search prints lines, a path for each when it prints the
-// files that match. The callers' paths are not all read, so each site is
-// taken to be as long as its definition's path, and to be in a file of its
-// own: several in one file print one path, which makes files an upper bound.
-type searchOutput struct{ lines, files int64 }
-
 // lookupAnswer is the index's answer for one name under head: its
-// definitions and their callers, and what the search would have printed.
-// counts puts each definition's number of callers on its line. ok is false
-// when the index is not there, fails, or does not know the name.
-func (r *Router) lookupAnswer(ctx context.Context, pattern, head string, counts bool) (text string, raw searchOutput, ok bool) {
+// definitions and their callers. counts puts each definition's number of
+// callers on its line. ok is false when the index is not there, fails, or
+// does not know the name.
+func (r *Router) lookupAnswer(ctx context.Context, pattern, head string, counts bool) (text string, ok bool) {
 	ix := r.index(ctx)
 	if ix == nil {
-		return "", raw, false
+		return "", false
 	}
 	syms, total, err := ix.Lookup(ctx, pattern, maxDefinitions, maxCallers)
 	if err != nil || len(syms) == 0 {
-		return "", raw, false
+		return "", false
 	}
 	var b strings.Builder
 	b.WriteString(head)
@@ -648,9 +639,6 @@ func (r *Router) lookupAnswer(ctx context.Context, pattern, head string, counts 
 			count = fmt.Sprintf(", %d callers", s.TotalCallers)
 		}
 		put(untrusted.Text(fmt.Sprintf("%s:%d  %s %s (to line %d%s)\n", oneLine(s.Path, 300), s.Start, oneLine(s.Kind, 40), oneLine(s.Name, 160), s.End, count)))
-		sites := int64(1 + s.TotalCallers)
-		raw.lines += sites * int64(len(s.Path)+80)
-		raw.files += sites * int64(len(s.Path)+1)
 		for _, c := range s.Callers {
 			put(untrusted.Text(fmt.Sprintf("  called at %s:%d by %s [%s]\n", oneLine(c.Path, 300), c.Line, oneLine(c.Name, 120), oneLine(c.Confidence, 20))))
 		}
@@ -664,7 +652,7 @@ func (r *Router) lookupAnswer(ctx context.Context, pattern, head string, counts 
 	if full {
 		b.WriteString(cutMark)
 	}
-	return b.String(), raw, true
+	return b.String(), true
 }
 
 // Class says how a command would be treated.

@@ -69,7 +69,7 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 		Days: days, Since: since.UTC().Format(time.RFC3339), ByDay: []Day{},
 		Wrap:     Line{Basis: "measured: what the command printed, and what was shown"},
 		Read:     Line{Basis: "upper bound: what the Read would have returned (at most its first 2,000 lines), less the lines read and the outline; the parts read afterwards are not subtracted"},
-		Grep:     Line{Basis: "estimate: the files, or the lines when asked for, the search would have printed, less the answer; nothing for an answer followed by the search"},
+		Grep:     Line{Basis: "the answer is added to a search that runs, so it kept nothing out and its size counts as shown; a row from when the search was denied is an estimate of what it would have printed, and nothing when the search followed"},
 		Estimate: "bytes / 4",
 	}
 	at := map[string]int{}

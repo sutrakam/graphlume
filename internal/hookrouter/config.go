@@ -35,7 +35,7 @@ type Config struct {
 
 // Read rewrite modes (pipeline.toml read_rewrite).
 const (
-	// RewriteOff: a long whole-file Read is denied with the outline.
+	// RewriteOff: a long whole-file Read is answered with the outline.
 	RewriteOff = "off"
 	// RewriteTargeted: when the session's last GraphLume answer named a
 	// definition in the file, the Read is narrowed to it instead. Experimental:
@@ -80,14 +80,16 @@ read_guard_min_lines = %d
 # has been read in full. "off" (the default) keeps the outline.
 read_rewrite = "%s"
 
-# A Grep for one exact indexed identifier is answered from the index.
+# A Grep for one exact indexed identifier runs as asked, with its definitions
+# and callers from the index added to it.
 grep_guard_enabled = %t
 
-# How an answer reaches the agent. "deny" (the default) replaces the call with
-# the answer. "enrich" lets the call run and adds the answer to its result
-# (Grep, Glob and Read of an indexed file), with a reminder after 3, 6, 12 ...
-# searches without a GraphLume call and a note on a Read of a file that was
-# only partly parsed. Nothing is denied in this mode.
+# How a Read of a long indexed file is answered. "deny" (the default; the name
+# is older than what it does) runs the Read narrowed to its first lines, with
+# the outline. "enrich" runs it as asked and adds the outline, answers a Glob
+# for an indexed name too, and notes a Read of a file that was only partly
+# parsed. In both, a search gets a reminder after 3, 6, 12 ... searches
+# without a GraphLume call, and no call is denied for what the index knows.
 hook_mode = "%s"
 
 # Commands (by leading words) run under 'graphlume hook wrap'.

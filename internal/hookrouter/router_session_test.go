@@ -86,41 +86,75 @@ func TestNoSessionNoLedger(t *testing.T) {
 	}
 }
 
-// TOK F2: what a Grep answered by the guard would have printed depends on
-// what it asked for. Claude Code's Grep prints the matching files unless
-// output_mode is "content", so the saving kept in the ledger is measured
-// against a path per site there, and against a line per site only for a
-// search that asked for lines.
-func TestGrepGuardRawIsWhatTheSearchWouldHavePrinted(t *testing.T) {
+// TOK F5: a search for an indexed name is never denied. A deny answered the
+// question the index can answer and told an agent that wanted the text to ask
+// again, which is a second tool call; the search acts on nothing stale by
+// running. So in every output mode it runs as asked: no decision, no changed
+// input, the definitions and callers as added context, and a row that says
+// nothing was kept out.
+func TestGrepForAnIndexedNameRunsWithTheAnswerAdded(t *testing.T) {
 	sym := hookindex.Symbol{Name: "ChargeCard", Kind: "function", Path: "billing/charge.go", Start: 4, End: 9, TotalCallers: 9}
-	grepIn := func(mode string) Input {
-		in := Input{SessionID: "s1", ToolName: "Grep", ToolInput: map[string]any{"pattern": "ChargeCard"}}
-		if mode != "" {
-			in.ToolInput["output_mode"] = mode
-		}
-		return in
-	}
-	sites := int64(1 + sym.TotalCallers)
-	path := int64(len(sym.Path))
-	for mode, want := range map[string]int64{
-		"":                   sites * (path + 1),
-		"files_with_matches": sites * (path + 1),
-		"content":            sites * (path + 80),
-	} {
-		r := router(t, &fakeIndex{syms: map[string][]hookindex.Symbol{"ChargeCard": {sym}}}, Rules{})
-		out, row, record := r.Dispatch(context.Background(), grepIn(mode))
-		if out == nil || out.Hook.Decision != "deny" || !record || row.Route != hookledger.RouteGrep {
-			t.Fatalf("%q: not answered: %+v %+v", mode, out, row)
-		}
-		if row.Raw != want {
-			t.Errorf("output_mode %q: raw %d, want %d", mode, row.Raw, want)
+	for _, hookMode := range []string{ModeDeny, ModeEnrich} {
+		for _, mode := range []string{"", "files_with_matches", "content"} {
+			in := Input{SessionID: "s1", ToolName: "Grep", ToolInput: map[string]any{"pattern": "ChargeCard"}}
+			if mode != "" {
+				in.ToolInput["output_mode"] = mode
+			}
+			r := router(t, &fakeIndex{syms: map[string][]hookindex.Symbol{"ChargeCard": {sym}}}, Rules{})
+			r.Config.HookMode = hookMode
+			out, row, record := r.Dispatch(context.Background(), in)
+			if out == nil || !record || row.Route != hookledger.RouteGrep {
+				t.Fatalf("%s, output_mode %q: not answered: %+v %+v", hookMode, mode, out, row)
+			}
+			if h := out.Hook; h.Decision != "" || h.Reason != "" || h.Input != nil {
+				t.Errorf("%s, output_mode %q: the search does not run as asked: %+v", hookMode, mode, h)
+			}
+			for _, want := range []string{"billing/charge.go:4", "runs as asked", "SOURCE EVIDENCE"} {
+				if !strings.Contains(out.Hook.Context, want) {
+					t.Errorf("%s, output_mode %q: the added context lacks %q:\n%s", hookMode, mode, want, out.Hook.Context)
+				}
+			}
+			if strings.Contains(out.Hook.Context, `\b`) {
+				t.Errorf("%s, output_mode %q: the answer still sends the agent to a second search:\n%s", hookMode, mode, out.Hook.Context)
+			}
+			if row.Raw != 0 || row.Compressed != int64(len(out.Hook.Context)) {
+				t.Errorf("%s, output_mode %q: raw %d compressed %d; the search ran, so nothing was kept out and the context (%d bytes) was shown",
+					hookMode, mode, row.Raw, row.Compressed, len(out.Hook.Context))
+			}
 		}
 	}
 }
 
-// TOK F2: the text search the guard's answer names, and the same search
-// narrowed so the guard lets it by, are kept under the name's hash, so the
-// ledger shows that the search ran after the answer.
+// The denies that remain are guards, not answers: a Write of a file the
+// session saw only in part (the interlock), and a Read of command output that
+// is not a redacted log. Nothing the index knows denies a call.
+func TestOnlyTheGuardsDeny(t *testing.T) {
+	ix := &fakeIndex{
+		files: map[string]*hookindex.File{"big.go": longFile(900)},
+		syms:  map[string][]hookindex.Symbol{"ChargeCard": {{Name: "ChargeCard", Kind: "function", Path: "billing/charge.go", Start: 4, End: 9}}},
+	}
+	for _, hookMode := range []string{ModeDeny, ModeEnrich} {
+		r := router(t, ix, Rules{})
+		r.Config.HookMode = hookMode
+		for name, in := range map[string]Input{
+			"Read of a long file":      read(),
+			"Grep for an indexed name": {SessionID: "s1", ToolName: "Grep", ToolInput: map[string]any{"pattern": "ChargeCard"}},
+			"Glob for an indexed name": {SessionID: "s1", ToolName: "Glob", ToolInput: map[string]any{"pattern": "**/ChargeCard*.go"}},
+			"grep through the shell":   bash("grep -rn ChargeCard ."),
+			"rg through the shell":     bash("rg ChargeCard"),
+			"a wrapped command":        bash("go test ./..."),
+		} {
+			if out, _, _ := r.Dispatch(context.Background(), in); out != nil && out.Hook.Decision != "" {
+				t.Errorf("%s, %s: decided %q: %s", hookMode, name, out.Hook.Decision, out.Hook.Reason)
+			}
+		}
+	}
+}
+
+// TOK F2: the text search the guard's answer used to name, and the same
+// search narrowed so the guard lets it by, are kept under the name's hash, so
+// a ledger from when the guard denied shows that the search ran after the
+// answer.
 func TestTextSearchForAnAnsweredNameIsKeptUnderTheName(t *testing.T) {
 	r := router(t, &fakeIndex{syms: map[string][]hookindex.Symbol{"ChargeCard": {{Name: "ChargeCard", Kind: "function", Path: "a.go", Start: 1, End: 2}}}}, Rules{})
 	name := hookledger.Hash("ChargeCard")
