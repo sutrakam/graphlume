@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -82,7 +83,28 @@ type walGuard struct {
 	// mu serialises the guard's checkpoint with checkpointWAL, so a caller's
 	// TRUNCATE (short busy wait) is not turned away by the guard's own RESTART.
 	mu sync.Mutex
+	// defeats counts the checkpoints in a row that readers defeated, the
+	// guard's and BeginWrite's backstop's alike, and holdUntil (Unix
+	// nanoseconds) is when either may try again: a checkpoint holds the
+	// write lock for walGuardBusy while it waits, whoever runs it.
+	defeats   atomic.Int64
+	holdUntil atomic.Int64
+	// checkpoints counts the checkpoints the guard and the backstop ran.
+	checkpoints atomic.Int64
 }
+
+// note records how a checkpoint ended: a defeat holds the next one off for
+// walGuardPause, a success clears that.
+func (g *walGuard) note(ok bool) {
+	if ok {
+		g.defeats.Store(0)
+		g.holdUntil.Store(0)
+		return
+	}
+	g.holdUntil.Store(time.Now().Add(walGuardPause(int(g.defeats.Add(1)))).UnixNano())
+}
+
+func (g *walGuard) heldOff() bool { return time.Now().UnixNano() < g.holdUntil.Load() }
 
 // startWALGuard sets d.guard and then starts it. The guard's goroutine reads
 // d.guard (checkpointWAL serialises on it), so the field is written before the
@@ -106,15 +128,14 @@ func (g *walGuard) run() {
 	defer close(g.done)
 	t := time.NewTicker(walGuardInterval)
 	defer t.Stop()
-	defeats := 0
 	for {
 		select {
 		case <-g.quit:
 			return
 		case <-t.C:
 		}
-		// An open write pass holds the write transaction the RESTART would
-		// need; the pass's own end checkpoints (CheckpointPassive).
+		// An open write pass holds the write transaction the checkpoint
+		// would need; the pass's own end checkpoints (CheckpointPassive).
 		if g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
 			continue
 		}
@@ -125,33 +146,19 @@ func (g *walGuard) run() {
 		if fi.Size() < WALGuardThresholdBytes {
 			// Idle: no write for idleCheckpointAfter and a log left behind.
 			// A TRUNCATE that readers turn away leaves the checkpoint
-			// pending: it is retried on the same backoff as a RESTART, so an
-			// oversized log (past JournalSizeLimitBytes) is not forgotten.
+			// pending: it is retried on the same backoff, so an oversized
+			// log (past JournalSizeLimitBytes) is not forgotten.
 			if fi.Size() == 0 || time.Since(fi.ModTime()) < idleCheckpointAfter {
-				defeats = 0
+				g.note(true)
 				continue
 			}
-			if g.idleTruncate() {
-				defeats = 0
-				continue
-			}
-			defeats++
-			select {
-			case <-g.quit:
-				return
-			case <-time.After(walGuardPause(defeats)):
+			if !g.heldOff() {
+				g.note(g.idleTruncate())
 			}
 			continue
 		}
-		if g.restart() {
-			defeats = 0
-			continue
-		}
-		defeats++
-		select {
-		case <-g.quit:
-			return
-		case <-time.After(walGuardPause(defeats)):
+		if !g.heldOff() {
+			g.restart()
 		}
 	}
 }
@@ -165,11 +172,14 @@ func (g *walGuard) idleTruncate() bool {
 	return err != nil || res == "truncate"
 }
 
-// restart runs one RESTART checkpoint; false when readers defeated it.
+// restart runs one checkpoint that resets the log; false when readers
+// defeated it.
 func (g *walGuard) restart() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.restartLocked()
+	ok := g.restartLocked()
+	g.note(ok)
+	return ok
 }
 
 // beforeWrite is BeginWrite's backstop: past walWriterLimitBytes it runs one
@@ -178,6 +188,12 @@ func (g *walGuard) restart() bool {
 // off, an open write pass) or its lock is held (a compaction or a caller's
 // checkpoint is already resetting the log). A RESTART that readers defeat
 // still lets the write go ahead; it only cost the writer the busy wait.
+//
+// That wait is walGuardBusy, and a reader that holds its snapshot (a long
+// query, an open cursor) defeats every RESTART for as long as it lives, so
+// after a defeat the backstop holds off as the guard does (walGuardPause):
+// without that, every write past the limit waited two seconds for a
+// checkpoint that could not succeed (30 writes, 61 s).
 func (g *walGuard) beforeWrite() {
 	if g == nil || g.db.autocheckpointOff.Load() || (g.db.hub != nil && g.db.hub.current() != nil) {
 		return
@@ -185,14 +201,28 @@ func (g *walGuard) beforeWrite() {
 	if fi, err := os.Stat(g.db.path + "-wal"); err != nil || fi.Size() < walWriterLimitBytes {
 		return
 	}
-	if !g.mu.TryLock() {
+	if g.heldOff() || !g.mu.TryLock() {
 		return
 	}
 	defer g.mu.Unlock()
-	g.restartLocked()
+	if g.heldOff() {
+		return
+	}
+	g.note(g.restartLocked())
 }
 
+// restartLocked checkpoints the whole log and truncates the file.
+//
+// TRUNCATE, not RESTART: both wait for the same thing (every frame copied
+// and no reader left in the log), but RESTART leaves the file the size it
+// was, and the guard judges the log by the size of its file. A log that had
+// once reached the threshold (one transaction of 16 MiB does it, with no
+// reader involved) therefore read as over it from then on, and the guard
+// took the write lock and checkpointed on every tick, 200 times a second,
+// until the index had been idle for idleCheckpointAfter: 60 to 83
+// checkpoints during 50 small writes, measured.
 func (g *walGuard) restartLocked() bool {
+	g.checkpoints.Add(1)
 	ctx, cancel := context.WithTimeout(context.Background(), walGuardBusy+5*time.Second)
 	defer cancel()
 	conn, err := g.db.Writer().Conn(ctx)
@@ -207,7 +237,7 @@ func (g *walGuard) restartLocked() bool {
 		_, _ = conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout = %d", g.db.busyMillis))
 	}()
 	var busy, logPages, done int
-	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(RESTART)").Scan(&busy, &logPages, &done)
+	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logPages, &done)
 	return err == nil && busy == 0
 }
 
