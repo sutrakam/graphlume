@@ -29,8 +29,9 @@ and what the Read and Grep guards answered in place of a file or a search.
 The wrapped commands are measured. The Read guard's figure is net of what the
 session read of the same file afterwards when the PostToolUse recorder is
 registered ('init --claude'), and an upper bound otherwise; the Grep guard's is
-an estimate; each
-line says which. Tokens are bytes / 4. GraphLume's MCP answers, when an audit log
+an estimate of what the search would have printed (the matching files, or the
+lines when it asked for lines), and an answer the session followed with the
+same search as text counts as shown, with nothing saved; each line says which. Tokens are bytes / 4. GraphLume's MCP answers, when an audit log
 records them, are listed but not added: what an agent would otherwise have read is
 not known. The prompt cache is not here either: its figures are Claude Code's, and
 'graphlume statusline' shows them without storing them.
@@ -110,7 +111,7 @@ func mcpUsage(root string, since time.Time) *discover.MCP {
 
 func renderGain(out io.Writer, root string, s discover.Gain) error {
 	_, _ = fmt.Fprintf(out, "GraphLume gain: %s, last %d days\n\n", root, s.Days)
-	if s.Wrap.Events+s.Read.Events+s.Grep.Events == 0 {
+	if s.Wrap.Events+s.Read.Events+s.Grep.Events+s.Grep.SearchedAnyway == 0 {
 		_, _ = fmt.Fprintf(out, "Nothing saved yet: %s tool calls seen, all passed through.\n", humanCount(s.Decisions))
 		if s.Decisions == 0 {
 			_, _ = fmt.Fprintln(out, "Register the hook with: graphlume init --claude")
@@ -130,6 +131,10 @@ func renderGain(out io.Writer, root string, s discover.Gain) error {
 		}
 		_, _ = fmt.Fprintf(out, "\n%s of %s tool calls seen passed through; %s wrapped commands failed, %s raw logs saved.\n",
 			humanCount(s.Passed), humanCount(s.Decisions), humanCount(s.Failed), humanCount(s.Logs))
+		if s.Grep.SearchedAnyway > 0 {
+			_, _ = fmt.Fprintf(out, "%s Grep guard answers were followed by the same search as text: they are counted as shown, with nothing saved.\n",
+				humanCount(s.Grep.SearchedAnyway))
+		}
 	}
 	if s.MCP != nil {
 		_, _ = fmt.Fprintf(out, "MCP (not added): %s calls, %s of them skeletons, answered %s; the indexed files they named are %s in all, the most that could have been read instead.\n",

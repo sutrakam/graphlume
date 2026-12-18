@@ -921,7 +921,11 @@ prompts or contents. Nothing is stored or sent.
 `graphlume gain [--days 7] [--json]` adds up `.graphlume/hooks.db`. Wrapped
 commands are measured (what they printed, what was shown). The Read guard is an
 upper bound (the parts read afterwards are not subtracted), the Grep guard an
-estimate; each line carries its basis. A source can be negative: a short failure
+estimate of what the search would have printed: the matching files, or the
+matching lines when the search asked for them. A Grep answer the same session
+followed with the search as text (`\bName\b`, or the name with a `glob`, `type`
+or `count`) is not an event and saves nothing: its answer is counted as shown
+and it is reported as `searched_anyway`. Each line carries its basis. A source can be negative: a short failure
 shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
 answers are listed, from `.graphlume/audit.jsonl`, and not added.
 

@@ -20,6 +20,11 @@ type Line struct {
 	// FollowUp is what the same session read of the same file after the
 	// guard answered (Read guard only; 0 when the recorder kept no reads).
 	FollowUp int64 `json:"follow_up_read_bytes,omitempty"`
+	// SearchedAnyway is the answers the same session followed with the text
+	// search for the same name (Grep guard only). They are not Events and
+	// nothing of theirs is in Raw: the search ran, so nothing was kept out.
+	// What they showed is in Compressed.
+	SearchedAnyway int64 `json:"searched_anyway,omitempty"`
 }
 
 // Day is one local calendar day.
@@ -64,11 +69,22 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 		Days: days, Since: since.UTC().Format(time.RFC3339), ByDay: []Day{},
 		Wrap:     Line{Basis: "measured: what the command printed, and what was shown"},
 		Read:     Line{Basis: "upper bound: the whole file, less the outline; the parts read afterwards are not subtracted"},
-		Grep:     Line{Basis: "estimate: a line for each definition and caller, less the answer"},
+		Grep:     Line{Basis: "estimate: the files, or the lines when asked for, the search would have printed, less the answer; nothing for an answer followed by the search"},
 		Estimate: "bytes / 4",
 	}
 	at := map[string]int{}
-	for _, r := range rows {
+	day := func(t time.Time) *Day {
+		d := t.Local().Format("2006-01-02")
+		i, ok := at[d]
+		if !ok {
+			i = len(g.ByDay)
+			at[d] = i
+			g.ByDay = append(g.ByDay, Day{Date: d})
+		}
+		return &g.ByDay[i]
+	}
+	searched := searchedAnyway(rows)
+	for i, r := range rows {
 		var l *Line
 		switch {
 		case r.ExitCode != nil:
@@ -85,6 +101,14 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 			case hookledger.RouteRead:
 				l = &g.Read
 			case hookledger.RouteGrep:
+				if searched[i] {
+					// Answered, and then searched: the answer was shown and
+					// nothing was kept out.
+					g.Grep.SearchedAnyway++
+					g.Grep.Compressed += r.Compressed
+					day(r.Time).Saved -= r.Compressed
+					continue
+				}
 				l = &g.Grep
 			case hookledger.RoutePassthrough:
 				g.Passed++
@@ -96,15 +120,9 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 		l.Events++
 		l.Raw += r.Raw
 		l.Compressed += r.Compressed
-		day := r.Time.Local().Format("2006-01-02")
-		i, ok := at[day]
-		if !ok {
-			i = len(g.ByDay)
-			at[day] = i
-			g.ByDay = append(g.ByDay, Day{Date: day})
-		}
-		g.ByDay[i].Events++
-		g.ByDay[i].Saved += r.Raw - r.Compressed
+		d := day(r.Time)
+		d.Events++
+		d.Saved += r.Raw - r.Compressed
 	}
 	for _, l := range []*Line{&g.Wrap, &g.Read, &g.Grep} {
 		l.Saved = (l.Raw - l.Compressed) / 4
@@ -117,6 +135,32 @@ func Sum(rows []hookledger.Row, days int, since time.Time) Gain {
 	// From the bytes, so the total is not short by each line's rounding.
 	g.TotalSaved = (g.TotalRaw - g.TotalShown) / 4
 	return g
+}
+
+// searchedAnyway marks the rows of a Grep the guard answered whose session
+// later ran a Grep for the same name that went through: the text search the
+// answer names, or the same search narrowed (the router keeps both under the
+// name's hash). A row with no session is linked to nothing.
+func searchedAnyway(rows []hookledger.Row) map[int]bool {
+	type key struct{ session, hash string }
+	later := map[key]bool{}
+	out := map[int]bool{}
+	for i := len(rows) - 1; i >= 0; i-- {
+		r := rows[i]
+		if r.ExitCode != nil || r.Tool != "Grep" || r.Session == "" {
+			continue
+		}
+		k := key{r.Session, r.Hash}
+		switch r.Route {
+		case hookledger.RoutePassthrough:
+			later[k] = true
+		case hookledger.RouteGrep:
+			if later[k] {
+				out[i] = true
+			}
+		}
+	}
+	return out
 }
 
 // SumNet is Sum with the Read guard's figure made net: from each file it
