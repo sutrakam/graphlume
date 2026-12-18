@@ -720,7 +720,8 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		var adv string
 		switch {
 		case !plan.JavaNetwork:
-			adv = "the Java container has no network, so a build that has to download anything fails; " +
+			adv = "the Java build container has no network (its JDK is fetched apart, without the repository), " +
+				"so a build that has to download dependencies or a wrapper's distribution fails; " +
 				"accuracy.indexers.java_network: true in your user config gives it one " +
 				"(with container_workcopy: true the downloads are kept, and later runs need none)"
 		case !plan.JavaOffline:

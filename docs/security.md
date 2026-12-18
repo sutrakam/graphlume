@@ -796,6 +796,34 @@ turned off again, or `java_offline` can drop the network by itself once one
 online run has filled the cache. The memory and CPU limits below apply to it
 as to every indexer container.
 
+The image holds no JDK the build runs on: its `scip-java` script asks coursier
+for JDK 21, then 17. With `--network=none` that could not work on a machine
+that had never built, so the JDKs are fetched apart, as the Node packages
+below are. One container for each release runs the image's own
+`coursier java --jvm <release>`: it has the network and GraphLume's own
+directory (`jvm-tools`, mode 0700, beside the toolchain directory), no mount
+of the repository, and a working directory GraphLume has just emptied. The
+build container gets that directory's coursier cache read-only, with
+`COURSIER_MODE=offline`, and still has `--network=none`, so no container has
+the network and the repository together and one repository's build cannot
+change the JDK the next one runs on. The fetch is one line in the network
+ledger, is refused under `GRAPHLUME_OFFLINE` and `allow_network_downloads:
+false` (no container starts, and the run says the JDKs are not cached), and
+is not repeated once it has succeeded for that image. If it fails the
+repository is not opened in a container. It trusts coursier's JVM index and
+the JDK vendor over TLS; GraphLume holds no checksum of a JDK.
+
+What cannot be fetched apart is whatever only the repository names: its
+dependencies and build plugins, the Gradle or Maven distribution a wrapper
+(`gradlew`, `mvnw`) asks for, and a JVM named in its `lsif-java.json`.
+Fetching those means reading the repository's build, so they stay behind
+`java_network`, which you set knowing it puts a network beside that
+repository. A container given the network by `java_network` is not given
+the `jvm-tools` cache at all and fetches its own JDK as before; a repository
+with an `lsif-java.json` is not given it either, and with no network its
+build fails as before; a `container_workcopy` home that an earlier online
+run already put a JDK in goes on using that one.
+
 The scip-typescript and scip-python containers (the docker runner) only read
 the checkout, so they are given it read-only (`:ro`), with
 `--cap-drop=ALL` and `--security-opt=no-new-privileges`. A TypeScript project
@@ -818,7 +846,10 @@ the repository always has `--network=none`, starts the installed package
 directly (neither `npx` nor `npm` runs there), and has `/npm-cache` read-only,
 so what runs on one repository cannot change what runs on the next. If the
 fetch fails the repository is not opened in a container. Once that exact pin is
-installed no later run fetches; a new pin is fetched once. The fetch is one
+installed no later run fetches; a new pin is fetched once. Under
+`GRAPHLUME_OFFLINE` or `allow_network_downloads: false` the fetch container
+is not started: the run reports that the package is not cached and how to
+allow one fetch. The fetch is one
 line in the network ledger. It trusts the npm registry over TLS for the pinned
 version and its dependencies: the tarball digests GraphLume records are checked
 when it installs an indexer on the host, not in this container. Every indexer
