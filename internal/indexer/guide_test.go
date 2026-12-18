@@ -177,7 +177,14 @@ func TestSetupItemsJavaDocker(t *testing.T) {
 		return items[0]
 	}
 
-	running := only(t, SetupItems(javaPlan(true), SetupEnv{GOOS: "darwin", LookPath: lookPath("docker")}))
+	// With Docker running the offer can be taken, and the yes to the build
+	// is a second question that waits for it.
+	both := SetupItems(javaPlan(true), SetupEnv{GOOS: "darwin", LookPath: lookPath("docker")})
+	if len(both) != 2 || both[1].Kind != SetupBuildConsent || both[1].After != "container:java" || both[1].DefaultYes ||
+		!strings.Contains(both[1].Question, "in a container") {
+		t.Fatalf("want the container offer, then the build consent that waits for it, got: %+v", both)
+	}
+	running := only(t, both[:1])
 	if running.Kind != SetupContainer || running.Install == nil || !running.DefaultYes ||
 		!strings.Contains(running.Question, "Index Java in a container") {
 		t.Errorf("with Docker running: %+v", running)

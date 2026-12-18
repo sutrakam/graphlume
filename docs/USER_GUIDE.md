@@ -2227,7 +2227,8 @@ accuracy:
     npm_install: native         # native | npm | npm-ci. How npm-distributed indexers are installed
     managed_node: false         # bool. Let GraphLume download its own pinned Node for the indexers
     container_workcopy: false   # bool. Run a containerised build on a disposable copy of the repository
-    java_offline: false         # bool. Containerised Java build with no network, from a warmed cache
+    java_network: false         # bool. Give the containerised Java build a network (default: --network=none)
+    java_offline: false         # bool. With java_network: no network again once one build has filled the cache
     vue_mirrors: beside         # beside | shadow. Where .vue mirrors are written
     streaming_proof: false      # bool. Apply each project's proof as soon as it is imported
     declined: []                # []string. Setup offers you said no to in `graphlume init`
@@ -2312,10 +2313,11 @@ index:
 | `accuracy.mode` | `auto` | `fast`: tree-sitter only. `auto`: compiler-backed where a toolchain exists. `exact`: compiler-backed everywhere, fails loudly otherwise |
 | `accuracy.indexers.provision` | `prompt` | `never`: download nothing. `prompt`: ask before each download. `auto`: download without asking, checksums still verified |
 | `accuracy.indexers.runner` | `native` | `native` or `docker`, for every language |
-| `accuracy.indexers.repo_builds` | unset | Written by `graphlume init` when you agree to index Java by running a repository's Maven or Gradle build: asked once per repository, then `resolve` runs scip-java there without `--allow-repo-build`. The answer records the repository's identity (root commit, origin, directory inode); a different repository at the same path is asked again. User config only; a repository cannot grant itself this |
-| `accuracy.indexers.containers` | unset | `java`, `typescript` or `python`: these run in a container and the rest keep `runner`. `graphlume init` adds `java` when you accept the offer, since scip-java is installed only as a container image |
+| `accuracy.indexers.repo_builds` | unset | Written by `graphlume init` when you agree to index Java by running a repository's Maven or Gradle build: asked once per repository, then `resolve` runs scip-java there, natively or in a container, without `--allow-repo-build`. The answer records the repository's identity (root commit, origin, directory inode); a different repository at the same path is asked again. User config only; a repository cannot grant itself this |
+| `accuracy.indexers.containers` | unset | `java`, `typescript` or `python`: these run in a container and the rest keep `runner`. `graphlume init` adds `java` when you accept the offer. Java in a container still asks for the per-repository build consent (`repo_builds`) |
 | `accuracy.indexers.languages` | unset | Restrict which languages get compiler-backed indexing |
 | `accuracy.indexers.timeout` | `10m` | Bounds one indexer subprocess. Applied to the resolved config; an unparseable duration falls back to the default |
+| `accuracy.indexers.java_network` | `false` | Gives the containerised Java build a network. Off, the container runs with `--network=none` and Maven or Gradle resolve offline, so a build whose dependencies are not already cached fails. Turn it on for the runs that have to download; with `container_workcopy: true` the downloads are kept and later runs work without it. User config only |
 | `accuracy.indexers.mount_local_artifacts` | `false` | Lets a containerised build read and write your `~/.m2`. Off by default: it hands an untrusted repository's build one directory of your machine |
 | `accuracy.calibrated_tiers` | `false` | Gives each resolver edge the tier its rule measured against compiler truth in this release's calibration table instead of the rule's built-in tier. Compiler-proved edges never change. Turning it on can move edges between `high`, `medium` and `low`, so `--min-confidence` answers can change. User config only |
 | `accuracy.indexers.max_parallel` | half the CPUs, at least 2 and at most 4 (1 on a one-CPU machine) | How many compiler indexers run at the same time during `resolve`. Above 1, installs still happen one at a time and results keep plan order. Each scip-typescript or scip-python run holds its own Node heap, so raise this only with memory to spare |

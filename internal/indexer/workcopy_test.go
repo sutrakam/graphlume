@@ -109,7 +109,9 @@ func TestDockerJavaUnderPodmanUsesAnOverlay(t *testing.T) {
 	}
 }
 
-func TestDockerJavaWithoutWorkcopyIsUnchanged(t *testing.T) {
+// Without container_workcopy the container keeps its writable root and its
+// throwaway home, but the checkout is still not what is mounted.
+func TestDockerJavaWithoutWorkcopyKeepsTheCheckoutOut(t *testing.T) {
 	e, repo, out := dockerJavaFixture(t, false)
 	e.ContainerWorkcopy = false
 	p := Project{Language: LangJava, Dir: ".", Markers: []string{"pom.xml"}}
@@ -117,7 +119,10 @@ func TestDockerJavaWithoutWorkcopyIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(cmd.Args, repo+":/work") || slices.Contains(cmd.Args, "--read-only") {
-		t.Fatalf("default changed: %v", cmd.Args)
+	if cmd.cleanup != nil {
+		defer cmd.cleanup()
+	}
+	if slices.Contains(cmd.Args, repo+":/work") || slices.Contains(cmd.Args, "--read-only") || slices.Contains(cmd.Args, "HOME=/jvm-home") {
+		t.Fatalf("args = %v", cmd.Args)
 	}
 }

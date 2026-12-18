@@ -435,3 +435,28 @@ func TestW6IndexerKeysValidate(t *testing.T) {
 		t.Fatalf("vue_mirrors: elsewhere accepted: %v", err)
 	}
 }
+
+// java_network gives a containerised build a network: off by default, set
+// only by the user config, never by the repository being indexed.
+func TestJavaNetworkIsOffByDefaultAndUserOnly(t *testing.T) {
+	if Defaults().IndexerJavaNetwork {
+		t.Fatal("java_network is on by default")
+	}
+	home := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", home)
+	writeFile(t, filepath.Join(home, "config.yml"), "accuracy:\n  indexers:\n    java_network: true\n")
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.IndexerJavaNetwork {
+		t.Fatal("java_network in the user config was not applied")
+	}
+
+	repo := t.TempDir()
+	t.Setenv("GRAPHLUME_CONFIG_HOME", t.TempDir())
+	writeFile(t, filepath.Join(repo, RepoConfigName), "accuracy:\n  indexers:\n    java_network: true\n")
+	if cfg, err = Load(repo); err == nil && cfg.IndexerJavaNetwork {
+		t.Fatal("SECURITY: repo config gave the container build a network")
+	}
+}

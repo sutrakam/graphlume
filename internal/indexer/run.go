@@ -70,6 +70,10 @@ type Executor struct {
 	ContainerWorkcopy bool
 	// JavaOffline is config accuracy.indexers.java_offline.
 	JavaOffline bool
+	// JavaNetwork is config accuracy.indexers.java_network: the user's
+	// opt-in to a network for the containerised Java build. Off, the
+	// container runs with --network=none.
+	JavaNetwork bool
 	// NoDownloads is set when GRAPHLUME_OFFLINE or a restriction forbids
 	// network downloads. scip-go then runs the Go command with GOPROXY=off,
 	// so loading packages reads the module cache and never fetches a module.
@@ -575,13 +579,16 @@ func (e *Executor) command(inst Installed, p Project, rel, projectDir, repoRoot,
 // the developer's home directory. That property is only real if the flags below
 // hold, which is why each is spelled out rather than inherited from a helper:
 //
-//   - The repository is mounted read-write, because Maven and Gradle write
-//     target/ and .gradle/ and fail without it. This is the one concession, and
-//     it is bounded to the repository the user asked to index.
+//   - The checkout is never a writable mount. Maven and Gradle write target/,
+//     build/ and .gradle/ beside the sources and fail on a read-only tree, so
+//     the build is given a disposable copy (Maven's is made by Run, Gradle's
+//     here), or under podman an overlay whose writes are discarded.
 //   - The output directory is a separate mount, so the index cannot be written
 //     into the tree.
 //   - --rm leaves nothing behind, and the image is always referenced by digest.
 //   - No --privileged, no docker socket, no --network host.
+//   - --network=none unless the user config asks for a network
+//     (java_network): a build nobody has read does not get to reach out.
 //   - The container runs as the invoking uid so the .scip file is readable
 //     afterwards and is not left root-owned in the user's temp directory.
 func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, outDir, indexPath string) (Command, error) {
@@ -605,20 +612,21 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 
 	repoMount := repoRoot + ":" + workMount
 	var cleanup func()
-	if e.ContainerWorkcopy {
-		// A Maven run already built on a copy under outDir (Run); a copy of
-		// that copy would only cost time.
-		if !pathWithin(outDir, repoRoot) {
-			if isPodman(e.Runner, docker) {
-				repoMount = repoRoot + ":" + workMount + ":O"
-			} else {
-				copyDir, done, err := makeWorkCopy(repoRoot)
-				if err != nil {
-					return Command{}, errs.Wrap(errs.KindUnsupported, "indexer.Run", fmt.Errorf("copy the repository for the container build: %w", err))
-				}
-				repoMount, cleanup = copyDir+":"+workMount, done
+	// A Maven run already built on a copy under outDir (Run); a copy of
+	// that copy would only cost time. Anything else is the checkout, which
+	// the build must not be able to write.
+	if !pathWithin(outDir, repoRoot) {
+		if isPodman(e.Runner, docker) {
+			repoMount = repoRoot + ":" + workMount + ":O"
+		} else {
+			copyDir, done, err := makeWorkCopy(repoRoot)
+			if err != nil {
+				return Command{}, errs.Wrap(errs.KindUnsupported, "indexer.Run", fmt.Errorf("copy the repository for the container build: %w", err))
 			}
+			repoMount, cleanup = copyDir+":"+workMount, done
 		}
+	}
+	if e.ContainerWorkcopy {
 		// SemanticDB lands in the output directory (javaArgs); it is not
 		// needed once the index is written.
 		hostTR := filepath.Join(outDir, slugFor(p)+"-targetroot")
@@ -630,25 +638,26 @@ func (e *Executor) dockerJavaCommand(inst Installed, p Project, rel, repoRoot, o
 			}
 		}
 	}
-	offline := e.ContainerWorkcopy && e.JavaOffline && JVMHomeWarmed()
+	// No network unless the user config asks for one. With java_offline as
+	// well, the network is used only until one build has filled the
+	// persistent cache (container_workcopy).
+	offline := !e.JavaNetwork || (e.ContainerWorkcopy && e.JavaOffline && JVMHomeWarmed())
 	args := []string{
 		"run", "--rm",
 		"-v", repoMount,
 		"-v", outDir + ":" + outMount,
 		"-w", workdir,
 	}
-	// Java keeps its own rules: the repository's build runs in this
-	// container and has to fetch its dependencies, so --network=none comes
-	// only once an online run has warmed the cache (java_offline), and the
-	// rest of the confinement comes with container_workcopy. The memory and
-	// CPU limits apply always.
+	// The repository's build runs in this container. The memory and CPU
+	// limits apply always; the read-only root, dropped capabilities and
+	// persistent cache come with container_workcopy.
 	args = append(args, e.containerLimits()...)
 	if e.ContainerWorkcopy {
 		args = append(args, "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=4096",
 			"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=2g")
-		if strings.HasSuffix(repoMount, ":O") {
-			args = append(args, "--userns=keep-id")
-		}
+	}
+	if strings.HasSuffix(repoMount, ":O") {
+		args = append(args, "--userns=keep-id")
 	}
 	if offline {
 		args = append(args, "--network=none")

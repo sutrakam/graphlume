@@ -62,7 +62,7 @@ For the other languages (accuracy auto or exact), resolve runs the compiler
 indexer already installed for each project, as 'graphlume indexers list'
 shows it: scip-typescript, scip-python, scip-clang (C and C++, needs a
 compile_commands.json), rust-analyzer (a single Cargo package) and scip-java
-where the plan allows it. Java without Docker, C/C++ and Rust execute code the
+where the plan allows it. Java (in a container too), C/C++ and Rust execute code the
 repository chooses, so they run only with --allow-repo-build, which only your
 command line sets. When a language with many files has no
 indexer installed, resolve says so and prints the command; it never installs. It installs nothing and runs nothing the plan marks blocked. Each index is
@@ -577,7 +577,7 @@ servers that evaluate project build files).`,
 	cmd.Flags().StringVar(&accuracy, "accuracy", "",
 		"override the accuracy mode for this run: fast|auto|exact (fast skips the Go type check)")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false,
-		"let the compiler pass run indexers that execute code the repository chooses: Java without Docker (Maven, Gradle), C/C++ (the compilers named in compile_commands.json) and Rust (cargo build scripts and macros)")
+		"let the compiler pass run indexers that execute code the repository chooses: Java (Maven, Gradle, natively or in a container), C/C++ (the compilers named in compile_commands.json) and Rust (cargo build scripts and macros)")
 	cmd.Flags().BoolVar(&noSCIP, "no-scip", false, "skip the check for an index.scip in the project root or .graphlume/ (one found there is reported, never imported)")
 	cmd.Flags().BoolVar(&foreground, "foreground", false, "run the compiler indexers before returning, even at a terminal (they otherwise finish in the background; see graphlume enrich)")
 	cmd.Flags().BoolVar(&withLSP, "lsp", false, "run configured language servers (LSP) to resolve ambiguous references")

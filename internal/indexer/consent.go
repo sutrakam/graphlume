@@ -44,17 +44,12 @@ func repoBuildForbidden(r security.Restrictions, lang Language) error {
 }
 
 // needsBuildConsent reports whether running lang's indexer under runner
-// executes repository code and so must have consent. Rust is not listed: it
+// executes repository code and so must have consent. Java needs it under the
+// container runner as well: the container keeps the build off the host, but
+// Maven or Gradle still run what the repository wrote. Rust is not listed: it
 // runs with build scripts and macros off unless consent is given.
-func needsBuildConsent(lang Language, runner string) bool {
-	switch lang {
-	case LangCPP, LangCSharp:
-		return true
-	case LangJava:
-		return runner != RunnerDocker
-	default:
-		return false
-	}
+func needsBuildConsent(lang Language, _ string) bool {
+	return runsRepoBuild(lang)
 }
 
 // buildConsentFrom is the per-language consent the user config records for

@@ -40,10 +40,10 @@ func TestRunConsentIsPerLanguage(t *testing.T) {
 	}
 }
 
-func TestDockerJavaNeedsNoConsent(t *testing.T) {
+func TestDockerJavaNeedsConsent(t *testing.T) {
 	e := &Executor{RunnerKind: RunnerDocker}
-	if needsBuildConsent(LangJava, e.kindFor(LangJava)) {
-		t.Error("Java in a container runs no build on the host; it must not need consent")
+	if !needsBuildConsent(LangJava, e.kindFor(LangJava)) {
+		t.Error("Java in a container still runs the repository's build; it must need consent")
 	}
 	if needsBuildConsent(LangGo, RunnerNative) || needsBuildConsent(LangRust, RunnerNative) {
 		t.Error("Go and Rust (safe mode) run nothing the repository wrote")

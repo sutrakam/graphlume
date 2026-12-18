@@ -311,10 +311,13 @@ func TestJavaNeedsAnExplicitBuildOptIn(t *testing.T) {
 		t.Fatalf("java ran without an opt-in: %+v", plan.Steps)
 	}
 	reason := plan.BlockedSteps()[0].Reason
-	for _, want := range []string{"arbitrary code", "docker"} {
+	for _, want := range []string{"arbitrary code", "--allow-repo-build"} {
 		if !strings.Contains(reason, want) {
 			t.Errorf("reason %q does not mention %q", reason, want)
 		}
+	}
+	if strings.Contains(reason, "docker") || strings.Contains(reason, "container") {
+		t.Errorf("reason %q offers a container as a way to skip the opt-in", reason)
 	}
 
 	plan, err = NewPlanWith(context.Background(), root, testConfig(root, config.AccuracyAuto),

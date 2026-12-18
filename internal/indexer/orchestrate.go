@@ -49,18 +49,17 @@ type Options struct {
 	AssumeYes bool
 
 	// AllowRepoBuild authorises indexers that execute the repository's own
-	// build system on the host.
+	// build system.
 	//
-	// Today that is scip-java under the native runner: indexing a Maven or
-	// Gradle project means running Maven or Gradle, and their plugins and build
-	// scripts are arbitrary code by design. There is no version of that which is
-	// safe on an unread repository, so it is off by default and Java projects
-	// are reported as blocked with the reason spelled out. Under the docker
-	// runner the flag is unnecessary — the build runs in a container — which is
-	// the honest recommendation to give a user who hits this. A restriction
-	// layer that sets allow_repo_build: false beats this flag, and it
-	// refuses the docker runner's Java build as well; the plan and the
-	// Executor both apply it, whatever the caller passes here.
+	// For scip-java, indexing a Maven or Gradle project means running Maven
+	// or Gradle, and their plugins and build scripts are arbitrary code by
+	// design. There is no version of that which is safe on an unread
+	// repository, so it is off by default and Java projects are reported as
+	// blocked with the reason spelled out. The docker runner needs it too:
+	// the container keeps the build off the host, not the repository's code
+	// out of the build. A restriction layer that sets allow_repo_build:
+	// false beats this flag under either runner; the plan and the Executor
+	// both apply it, whatever the caller passes here.
 	AllowRepoBuild bool
 
 	// OnStepStart is called when an individual indexer begins running.
@@ -238,6 +237,9 @@ type Plan struct {
 	ManagedNode       bool
 	ContainerWorkcopy bool
 	JavaOffline       bool
+	// JavaNetwork is accuracy.indexers.java_network: the containerised Java
+	// build has a network. Off, it runs with --network=none.
+	JavaNetwork bool
 	// ManagedNodeBin is the bin directory of the managed Node that stands in
 	// for the system one, or "" when none is used.
 	ManagedNodeBin string
@@ -412,6 +414,7 @@ func NewPlanWith(ctx context.Context, repoRoot string, cfg config.Config, opts O
 		ManagedNode:         cfg.IndexerManagedNode,
 		ContainerWorkcopy:   cfg.IndexerContainerWorkcopy,
 		JavaOffline:         cfg.IndexerJavaOffline,
+		JavaNetwork:         cfg.IndexerJavaNetwork,
 		NodeHeapMB:          cfg.IndexerNodeHeapMB,
 		PassEnv:             cfg.IndexerPassEnv,
 		ContainerMemory:     cfg.IndexerContainerMemory,
@@ -692,33 +695,35 @@ func planStep(ctx context.Context, p Project, plan Plan, cfg config.Config,
 		return step
 	}
 
-	if p.Language == LangJava {
+	if p.Language == LangJava && !allowedFor(plan, cfg, opts, LangJava) {
+		step.Blocked = true
 		if plan.RunnerFor(LangJava) == RunnerDocker {
 			// The container keeps the build off the host, but Maven or Gradle
-			// still run the repository's build scripts and plugins in it, so a
-			// layer that forbids repository builds forbids this one too. Not a
-			// consent question: no answer lifts it.
-			if by := repoBuildForbiddenBy(plan, cfg); by != "" {
-				step.Blocked = true
-				step.Reason = "indexing Java runs the repository's own Maven or Gradle build, in a container here, " +
-					"which still executes code from the repository; " + by +
-					" forbids repository builds (allow_repo_build: false), so it is not run"
-				return step
-			}
-		} else if !allowedFor(plan, cfg, opts, LangJava) {
-			step.Blocked = true
+			// still run the repository's build scripts and plugins in it, so
+			// it needs the same yes as the native build, and a layer that
+			// forbids repository builds forbids this one too.
+			step.Reason = buildBlockReason(plan, cfg, "indexing Java runs the repository's own Maven or Gradle build, in a container here, "+
+				"which still executes code from the repository",
+				"`graphlume init` asks once for this repository, or resolve with --allow-repo-build")
+		} else {
 			step.Reason = buildBlockReason(plan, cfg, "indexing Java runs the repository's own Maven or Gradle build, which executes "+
 				"arbitrary code from the repository",
-				"`graphlume init` asks once for this repository, "+
-					"or resolve with --allow-repo-build, or run Java in a docker container (accuracy.indexers.containers)")
-			step.NeedsBuildConsent = true
-			return step
+				"`graphlume init` asks once for this repository, or resolve with --allow-repo-build")
 		}
+		// Not a consent question while a layer forbids builds: no answer
+		// lifts that.
+		step.NeedsBuildConsent = repoBuildForbiddenBy(plan, cfg) == ""
+		return step
 	}
 
-	if p.Language == LangJava && plan.RunnerFor(LangJava) == RunnerDocker && plan.JavaOffline {
+	if p.Language == LangJava && plan.RunnerFor(LangJava) == RunnerDocker {
 		var adv string
 		switch {
+		case !plan.JavaNetwork:
+			adv = "the Java container has no network, so a build that has to download anything fails; " +
+				"accuracy.indexers.java_network: true in your user config gives it one " +
+				"(with container_workcopy: true the downloads are kept, and later runs need none)"
+		case !plan.JavaOffline:
 		case !plan.ContainerWorkcopy:
 			adv = "java_offline needs container_workcopy: true (the offline build uses its persistent cache); running online"
 		case !JVMHomeWarmed():
@@ -1001,6 +1006,7 @@ func Execute(ctx context.Context, plan Plan, opts Options) (res Results, err err
 		MountLocalArtifacts: plan.MountLocalArtifacts,
 		ContainerWorkcopy:   plan.ContainerWorkcopy,
 		JavaOffline:         plan.JavaOffline,
+		JavaNetwork:         plan.JavaNetwork,
 		NodeHeapMB:          plan.NodeHeapMB,
 		PassEnv:             plan.PassEnv,
 		ContainerMemory:     plan.ContainerMemory,

@@ -36,6 +36,7 @@ type planJSON struct {
 	ManagedNode         bool            `json:"managed_node"`
 	ContainerWorkcopy   bool            `json:"container_workcopy"`
 	JavaOffline         bool            `json:"java_offline"`
+	JavaNetwork         bool            `json:"java_network"`
 	ManagedNodeBin      string          `json:"managed_node_bin"`
 	// Sources counts source files per language for languages whose code can
 	// exist without a project marker.
@@ -117,6 +118,7 @@ func newPlanJSON(plan indexer.Plan, rows []listRow) planJSON {
 		ManagedNode:         plan.ManagedNode,
 		ContainerWorkcopy:   plan.ContainerWorkcopy,
 		JavaOffline:         plan.JavaOffline,
+		JavaNetwork:         plan.JavaNetwork,
 		ManagedNodeBin:      plan.ManagedNodeBin,
 		Sources:             map[string]int{},
 		Note:                plan.Note,

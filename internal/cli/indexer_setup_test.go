@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -560,5 +561,88 @@ func TestSetupJavaFailedInstallLeavesConfigAlone(t *testing.T) {
 	after, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
 	if !bytes.Equal(before, after) {
 		t.Fatalf("a failed container install changed the user config:\nbefore:\n%s\nafter:\n%s\n%s", before, after, out)
+	}
+}
+
+// Java that already runs in a container is still asked for the yes to the
+// repository's build: the question says the build runs in a container,
+// defaults to no, and only its yes is recorded as build consent.
+func TestSetupJavaInAContainerAsksForTheBuild(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		consent     bool
+	}{
+		{"no", "n\n", false},
+		{"left at its default", "\n", false},
+		{"yes", "y\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSetupHarness(t, true)
+			bin := os.Getenv("PATH")
+			if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho 27.0.0\n"), 0o700); err != nil { //nolint:gosec // test stand-in executable
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(h.cfgPath, []byte("accuracy:\n  indexers:\n    containers: [java]\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"pom.xml": "<project/>\n", "src/main/java/A.java": "class A {}\n"})
+			out := h.run(dir, tc.input, false, false)
+			mustContain(t, out, "Maven build with scip-java, in a container?", "java_network")
+			cfgText, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+			if got := strings.Contains(string(cfgText), "repo_builds:"); got != tc.consent {
+				t.Fatalf("build consent recorded = %v, want %v:\n%s\n%s", got, tc.consent, cfgText, out)
+			}
+		})
+	}
+}
+
+// Taking the Java container offer is not the yes to the build: that question
+// follows it in the same run, and is not asked when the offer is declined.
+// The two offers are the ones a machine with Docker and no JDK gets.
+func TestSetupJavaContainerOfferIsFollowedByTheBuildQuestion(t *testing.T) {
+	for _, tc := range []struct {
+		name, input          string
+		asked, container, ok bool
+	}{
+		{"container yes, build no", "y\nn\n", true, true, false},
+		{"container yes, build yes", "y\ny\n", true, true, true},
+		{"container no", "n\ny\n", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSetupHarness(t, true)
+			root := t.TempDir()
+			plan := indexer.Plan{
+				RepoRoot:  root,
+				Runner:    indexer.RunnerNative,
+				Toolchain: indexer.Toolchain{Tools: map[indexer.Tool]indexer.ToolStatus{indexer.ToolDocker: {Tool: indexer.ToolDocker, Present: true}}},
+				Steps: []indexer.Step{{
+					Project:      indexer.Project{Language: indexer.LangJava, Dir: ".", Markers: []string{"pom.xml"}},
+					MissingTools: []indexer.Tool{indexer.ToolJava, indexer.ToolMaven},
+					Blocked:      true,
+					Reason:       "java, mvn are not installed",
+				}},
+			}
+			items := indexer.SetupItems(plan, indexer.SetupEnv{GOOS: "darwin", LookPath: h.runner.LookPath})
+			if len(items) != 2 {
+				t.Fatalf("items = %+v, want the container offer and the build question", items)
+			}
+			cfg := config.Config{RepoRoot: root}
+			var out bytes.Buffer
+			s := &guidedSetup{ctx: context.Background(), g: &Global{cfg: cfg}, cfg: cfg, out: &out,
+				in: bufio.NewReader(strings.NewReader(tc.input)), interactive: true, run: h.runner, configPath: h.cfgPath,
+				declined: map[string]bool{}, again: map[string]bool{}, present: map[string]bool{}}
+			s.walk(items)
+			if got := strings.Contains(out.String(), "Maven build with scip-java, in a container?"); got != tc.asked {
+				t.Fatalf("build question asked = %v, want %v:\n%s", got, tc.asked, out.String())
+			}
+			cfgText, _ := os.ReadFile(h.cfgPath) //nolint:gosec // test temp path
+			if got := strings.Contains(string(cfgText), "containers:"); got != tc.container {
+				t.Fatalf("container recorded = %v, want %v:\n%s\n%s", got, tc.container, cfgText, out.String())
+			}
+			if got := strings.Contains(string(cfgText), "repo_builds:"); got != tc.ok {
+				t.Fatalf("build consent recorded = %v, want %v:\n%s\n%s", got, tc.ok, cfgText, out.String())
+			}
+		})
 	}
 }

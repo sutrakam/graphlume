@@ -508,6 +508,10 @@ type UserConfig struct {
 			// JavaOffline runs the containerised Java build with no network,
 			// from a cache a previous online run warmed. USER CONFIG ONLY.
 			JavaOffline bool `yaml:"java_offline"`
+			// JavaNetwork gives the containerised Java build a network, so
+			// Maven or Gradle can download dependencies. Off by default: the
+			// container runs with --network=none. USER CONFIG ONLY.
+			JavaNetwork bool `yaml:"java_network"`
 			// VueMirrors is where .vue mirrors are written: beside or shadow.
 			VueMirrors string `yaml:"vue_mirrors"`
 			// StreamingProof applies each project's compiler proof as soon as
@@ -930,6 +934,7 @@ type Config struct {
 	IndexerManagedNode       bool
 	IndexerContainerWorkcopy bool
 	IndexerJavaOffline       bool
+	IndexerJavaNetwork       bool
 	IndexerVueMirrors        string
 	IndexerStreamingProof    bool
 
@@ -1599,6 +1604,7 @@ func applyUser(cfg *Config, uc UserConfig) {
 	cfg.IndexerManagedNode = uc.Accuracy.Indexers.ManagedNode
 	cfg.IndexerContainerWorkcopy = uc.Accuracy.Indexers.ContainerWorkcopy
 	cfg.IndexerJavaOffline = uc.Accuracy.Indexers.JavaOffline
+	cfg.IndexerJavaNetwork = uc.Accuracy.Indexers.JavaNetwork
 	cfg.IndexerStreamingProof = uc.Accuracy.Indexers.StreamingProof
 	cfg.IndexerDeclined = append([]string(nil), uc.Accuracy.Indexers.Declined...)
 	if uc.PromptGrounding.Enabled != nil {

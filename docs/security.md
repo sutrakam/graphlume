@@ -759,7 +759,7 @@ names a key this build does not know, or holds a malformed digest or host is
 | `allow_repo_build: false` | no repository's own build runs, on the host or in a container: `--allow-repo-build` is ignored with a warning, a build agreed to in the user config (`accuracy.indexers.repo_builds`) is not run, and `init` does not offer one. That covers Java (Maven or Gradle, natively and under the docker runner or `accuracy.indexers.containers`: the container keeps the build off the host, but the repository's build scripts and plugins still run in it), C# (MSBuild and NuGet restore) and C/C++ (the compilers in `compile_commands.json`); each is reported as blocked, naming the layer that forbids it, and its files keep their tree-sitter index. Rust is still indexed, with build scripts and procedural macros off and cargo offline. The indexing plan and the step that runs an indexer both apply the key themselves, so no caller can get past it by passing the flag |
 
 Without `allow_repo_build: false`, a repository build runs only once you
-have agreed to it: C/C++, C# and native Java need `--allow-repo-build` or
+have agreed to it: C/C++, C# and Java need `--allow-repo-build` or
 the per-repository, per-language answer `init` records in
 `accuracy.indexers.repo_builds`. That answer records the repository's
 identity as well as its path: the root commit, the normalised origin URL and
@@ -767,20 +767,24 @@ the root directory's inode (a repository with no commits or no origin is
 identified by inode and path). A different repository later put at the same
 path, or an answer recorded by an older build without an identity, allows
 nothing: `init` asks again, a run that cannot ask refuses, and `doctor`
-reports it under "repo build consent". Java under the docker runner
-(`accuracy.indexers.runner: docker`, or `java` in
-`accuracy.indexers.containers`) does not ask that per-repository question:
-choosing the container is the opt-in, for every repository. Maven or Gradle
-then run the repository's build scripts and plugins inside the container.
-The container is given the checkout (a disposable copy for Maven, or for
-any build under `container_workcopy`; otherwise Gradle writes to the
-checkout itself), GraphLume's own output and build-cache directories, and
-`~/.m2` only under `mount_local_artifacts`; not the rest of the host, and it has network access unless `java_offline` with
-`container_workcopy` is set and its first, online run has filled the cache.
-Java keeps this exception because Maven and Gradle fetch the build's
-dependencies inside the container, and only a run that has done so once can
-go offline. The memory and CPU limits below apply to it as to every indexer
-container.
+reports it under "repo build consent".
+
+Java under the docker runner (`accuracy.indexers.runner: docker`, or `java`
+in `accuracy.indexers.containers`) needs the same answer. The container keeps
+the build off the host, but Maven or Gradle still run the repository's build
+scripts and plugins inside it, so nothing is started until you have agreed
+for that repository. The container is never given the checkout to write to:
+the build runs on a disposable copy of it (under podman, on an overlay whose
+writes are discarded). It is also given GraphLume's own output directory,
+the build-cache directory under `container_workcopy`, and `~/.m2` only under
+`mount_local_artifacts`; not the rest of the host. It has no network
+(`--network=none`, with Maven and Gradle told to resolve offline) unless
+`accuracy.indexers.java_network: true` is set in the user config. A build
+whose dependencies are not already in the cache needs that setting; with
+`container_workcopy` the downloads are kept between runs, so it can be
+turned off again, or `java_offline` can drop the network by itself once one
+online run has filled the cache. The memory and CPU limits below apply to it
+as to every indexer container.
 
 The scip-typescript and scip-python containers (the docker runner) only read
 the checkout, so they are given it read-only (`:ro`), with

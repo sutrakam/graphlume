@@ -72,7 +72,7 @@ func makeWorkCopy(src string) (string, func(), error) {
 			}
 			total += fi.Size()
 			if total > maxWorkCopyBytes {
-				return fmt.Errorf("repository is larger than %d bytes; set container_workcopy: false to build on the checkout", int64(maxWorkCopyBytes))
+				return fmt.Errorf("repository is larger than %d bytes, too large to copy for a container build", int64(maxWorkCopyBytes))
 			}
 			return copyRegularFile(p, target, fi.Mode().Perm())
 		}

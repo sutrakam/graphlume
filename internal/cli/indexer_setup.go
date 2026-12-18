@@ -559,6 +559,8 @@ func (s *guidedSetup) carryOut(it indexer.SetupItem) error {
 		// This run's resolve reads the configuration already loaded.
 		s.g.cfg.IndexerContainers = append(s.g.cfg.IndexerContainers, lang)
 		s.printf("    %s runs in a container from now on (accuracy.indexers.containers in %s).\n", it.Language, s.configPath)
+		// The question that follows it (the build consent) can be asked now.
+		s.present[it.Key] = true
 		return nil
 	case indexer.SetupIndexer:
 		return s.provision(it)

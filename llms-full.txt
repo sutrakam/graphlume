@@ -4643,7 +4643,7 @@ which does not exist until every file has been parsed.
 | `--workers N` | Go packages type-checked at once (default `GRAPHLUME_GOTYPES_WORKERS`, else the CPUs); the machine memory budget may hold it lower |
 | `--memory-limit SIZE` | soft heap limit for this run, such as `1GiB`, or `off`; a limit above the machine memory budget, from the flag or `GRAPHLUME_MEMORY_LIMIT`, is refused with `ErrOverBudget` |
 | `--accuracy fast\|auto\|exact` | override the configured accuracy mode for this run; `fast` skips the Go type check and the compiler indexers below |
-| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` without Docker (Maven, Gradle; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does. Java in a container needs no consent, but a policy with `allow_repo_build: false` refuses it too, since Maven or Gradle still runs the repository's build inside the container |
+| `--allow-repo-build` | let the compiler pass run indexers that execute code the repository chooses: `scip-java` (Maven, Gradle, natively or in a container; `graphlume init` asks once per repository instead), `scip-clang` (the compilers and flags in `compile_commands.json`) and `rust-analyzer` (cargo build scripts and procedural macros). Refused by default; only your command line sets it, `resolve` never does. Java in a container needs it as well, since Maven or Gradle still runs the repository's build inside the container, and a policy with `allow_repo_build: false` refuses it whatever the flag says |
 
 Resolution itself never produces `exact`; that is reserved for compiler-backed
 data and is enforced in Go, in a SQL `CHECK`, and again at commit time.
@@ -5472,7 +5472,8 @@ and the `installed_*` fields, `needs_provision`, `provision_refused`,
 `reason`, `advisory`, `notes`, `excluded`), `unplanned` (languages with source
 files and no project), `sources`, `build_consent`, `ci_proved`, the
 `node_heap_mb`, `max_parallel`, `allow_repo_build`, `npm_install`,
-`managed_node`, `container_workcopy`, `java_offline`, `mount_local_artifacts`
+`managed_node`, `container_workcopy`, `java_offline`, `java_network`,
+`mount_local_artifacts`
 and `managed_node_bin` settings, and `note`. Empty lists are `[]`.
 
 ```
@@ -5526,7 +5527,7 @@ installing, and an indexer with no recorded digest is never fetched at all.
 | `--from FILE` | install from a toolchain pack written by `indexers bundle`, for a machine with no network (see below) |
 | `--ask-again` | forget the setup offers you declined during `init` (`accuracy.indexers.declined` in your user config), so `init` asks again; installs nothing |
 | `--out-dir DIR` | write the `.scip` files into `DIR` (created if absent, must be empty) instead of a temporary directory, so a script knows where to find them |
-| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default; prefer running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers). A policy with `allow_repo_build: false` refuses the container build as well |
+| `--allow-repo-build` | permit running code the repository chooses (Java's Maven or Gradle build, C/C++ via `compile_commands.json`, Rust's cargo build scripts and macros). Refused by default. Running Java in a container (`accuracy.indexers.containers: [java]`, which `graphlume init` offers) keeps the build off this machine and still needs this yes. A policy with `allow_repo_build: false` refuses the container build as well |
 
 `indexers pins` prints one tab-separated line per indexer this build may
 install, with five fields: name, version, channel, the reference it installs,

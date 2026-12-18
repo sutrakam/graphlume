@@ -14,7 +14,7 @@ func TestJavaOfflineNeedsAWarmedHome(t *testing.T) {
 		t.Skip("uid")
 	}
 	e, repo, out := dockerJavaFixture(t, false)
-	e.JavaOffline = true
+	e.JavaNetwork, e.JavaOffline = true, true
 	p := Project{Language: LangJava, Dir: ".", Markers: []string{"pom.xml"}}
 	build := func() []string {
 		cmd, err := e.dockerJavaCommand(Installed{Indexer: SCIPJava, Image: "img@sha256:x"}, p, "", repo, out, filepath.Join(out, "java.scip"))

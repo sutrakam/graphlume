@@ -98,8 +98,8 @@ type SetupItem struct {
 	// Install is set for SetupIndexer.
 	Install *Install
 
-	// After names the Key of a toolchain this offer depends on: it is made
-	// only once that toolchain is present.
+	// After names the Key of a toolchain or an earlier offer this one
+	// depends on: it is made only once that is present or was carried out.
 	After string
 
 	// PathAdd is a directory to put on PATH for this run, before the
@@ -195,17 +195,17 @@ var toolchainOffers = map[Tool]toolchainOffer{
 		name: "a JDK (java)", brew: []string{"brew", "install", "--cask", "temurin"},
 		url: "https://adoptium.net", size: "about 190 MB download, about 330 MB installed",
 		admin: true,
-		note:  "Java is then indexed only with --allow-repo-build, because scip-java runs the project's own Maven or Gradle build, or with accuracy.indexers.runner: docker.",
+		note:  "Java is then indexed only with --allow-repo-build, because scip-java runs the project's own Maven or Gradle build.",
 	},
 	ToolMaven: {
 		name: "Maven (mvn)", brew: []string{"brew", "install", "maven"},
 		url: "https://maven.apache.org/download.cgi", size: "about 10 MB, plus a JDK",
-		note: "Java is then indexed only with --allow-repo-build, because scip-java runs the project's own Maven build, or with accuracy.indexers.runner: docker.",
+		note: "Java is then indexed only with --allow-repo-build, because scip-java runs the project's own Maven build.",
 	},
 	ToolGradle: {
 		name: "Gradle", brew: []string{"brew", "install", "gradle"},
 		url: "https://gradle.org/install/", size: "about 140 MB, plus a JDK",
-		note: "Java is then indexed only with --allow-repo-build, because scip-java runs the project's own Gradle build, or with accuracy.indexers.runner: docker.",
+		note: "Java is then indexed only with --allow-repo-build, because scip-java runs the project's own Gradle build.",
 	},
 	ToolGo: {
 		name: "Go (go)", brew: []string{"brew", "install", "go"},
@@ -225,6 +225,9 @@ func javaItem(plan Plan, s Step, env SetupEnv) SetupItem {
 	tool := "Maven"
 	if b := javaBuildTool(s.Project); b == "gradle" {
 		tool = "Gradle"
+	}
+	if plan.RunnerFor(LangJava) == RunnerDocker {
+		return javaContainerBuildItem(plan, s, tool)
 	}
 	in := Install{Indexer: pin.Indexer, Language: LangJava, Ref: pin.Ref(), Source: pin.Source(), Pin: pin}
 	where := "your JDK"
@@ -246,6 +249,37 @@ func javaItem(plan Plan, s Step, env SetupEnv) SetupItem {
 		Notes: []string{
 			"It runs the build as building the project would: its plugins and build scripts run on this machine. Say yes only for code you trust.",
 			"It runs on " + where + "; no container and no new JDK.",
+			"Asked once for this repository: the answer is kept in your user config (accuracy.indexers.repo_builds).",
+		},
+		DefaultYes: false,
+	}
+}
+
+// javaContainerBuildItem asks for the yes to run this repository's Maven or
+// Gradle build in the container Java is indexed in. The container keeps the
+// build off this machine; it does not make the build's code trusted.
+func javaContainerBuildItem(plan Plan, s Step, tool string) SetupItem {
+	pin := s.Pin
+	if pin.Image == "" {
+		pin, _ = PinFor(LangJava)
+	}
+	source := "the image's registry, pulled by Docker and checked against the pinned digest"
+	in := Install{Indexer: pin.Indexer, Language: LangJava, Ref: pin.Image + "@" + pin.ImageDigest, Source: source, Pin: pin}
+	return SetupItem{
+		Key:      "build:java:" + s.Project.Dir,
+		Kind:     SetupBuildConsent,
+		Language: LanguageLabel(LangJava),
+		Question: fmt.Sprintf("Index Java by running this repository's %s build with scip-java, in a container?", tool),
+		Missing:  "your yes to run this repository's " + tool + " build in a container: scip-java indexes Java by compiling it",
+		Download: pin.Image + " (pinned by digest)",
+		Source:   source,
+		Size:     "about 1.8 GB download, once",
+		Manual:   "graphlume resolve --allow-repo-build",
+		Install:  &in,
+		Dir:      plan.RepoRoot,
+		Notes: []string{
+			"The build's plugins and build scripts run inside the container, on a copy of the repository. Say yes only for code you trust.",
+			"The container has no network unless accuracy.indexers.java_network: true is set in your user config; a build that downloads its dependencies needs it.",
 			"Asked once for this repository: the answer is kept in your user config (accuracy.indexers.repo_builds).",
 		},
 		DefaultYes: false,
@@ -585,9 +619,21 @@ func setupItems(plan Plan, env SetupEnv, noDownloads bool) []SetupItem {
 		if s.Project.Language == LangGo {
 			continue
 		}
-		if s.Project.Language == LangJava && s.Blocked && plan.RunnerFor(LangJava) != RunnerDocker &&
+		if s.Project.Language == LangJava && s.Blocked && (plan.RunnerFor(LangJava) != RunnerDocker || s.NeedsBuildConsent) &&
 			!strings.HasPrefix(s.Reason, "Android") {
-			add(javaItem(plan, s, env))
+			it := javaItem(plan, s, env)
+			add(it)
+			if it.Kind == SetupContainer && it.Install != nil {
+				// Taking the container is not the yes to the build: that
+				// question follows, once Java runs in the container.
+				tool := "Maven"
+				if javaBuildTool(s.Project) == "gradle" {
+					tool = "Gradle"
+				}
+				consent := javaContainerBuildItem(plan, s, tool)
+				consent.After = it.Key
+				add(consent)
+			}
 			continue
 		}
 		lang := s.Project.Language
