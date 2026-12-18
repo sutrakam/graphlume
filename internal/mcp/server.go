@@ -234,6 +234,7 @@ type Server struct {
 	// them on its own server rather than on the package, so it can run in
 	// parallel with the others.
 	lexicalBudget     time.Duration // defaultLexicalBudget
+	lexical           lexicalCache  // files the lexical scan read, see lexical_cache.go
 	lexicalMaxMatches int           // defaultLexicalMaxMatches
 	handoffGitBudget  time.Duration // defaultHandoffGitBudget; Deps.HandoffGitBudget replaces it
 	toolTimeout       time.Duration // defaultToolTimeout
@@ -774,6 +775,14 @@ func profileTools(p config.MCPProfile) map[string]bool {
 		return set(minimal)
 	}
 }
+
+// projectArgDescription and rootArgDescription describe the two arguments
+// every tool takes. They are repeated per tool in tools/list, so they are one
+// sentence each (TestSharedArgDescriptionsStayShort).
+const (
+	projectArgDescription = "Project to answer for: a served repository's id, or an opened folder's path or name. Omit for the default."
+	rootArgDescription    = "Checkout to answer from: the path of a registered repository or linked worktree. Omit for this repository."
+)
 
 // compactOutputSchema is the output schema every tool advertises.
 //
@@ -1659,9 +1668,10 @@ func addProjectArg[In any](t *sdk.Tool) {
 	}
 	schema.Properties[projectArg] = &jsonschema.Schema{
 		Type: "string",
-		Description: "Which project to answer for. On a server that serves several repositories, a served repository's id " +
-			"(omit it for the repository of the endpoint you are connected to); when the client opened several folders, " +
-			"a root's path or its folder name (omit it for the first indexed root). The estate tool's action 'roots' lists them.",
+		// Every tool carries this argument, so its description is paid once
+		// per tool in tools/list: the long form was 2.9 KB of the default
+		// profile's 25 KB.
+		Description: projectArgDescription,
 	}
 	t.InputSchema = schema
 }

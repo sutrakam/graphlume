@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"sort"
@@ -17,6 +18,8 @@ import (
 const (
 	defaultLexicalBudget     = 500 * time.Millisecond
 	defaultLexicalMaxMatches = 200
+	// lexicalKnownEdges bounds the recorded edges read for one file.
+	lexicalKnownEdges = 100000
 )
 
 // LexicalCandidate is a line that reads like a call of the target but that the
@@ -116,23 +119,17 @@ func (s *Server) lexicalCallers(ctx context.Context, resp *Response, runID int64
 		if k, done := knownCache[p]; done {
 			return k, k != nil
 		}
-		filter := registry.EdgeFilter{Within: p}
-		_, n, cerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, 1, 0, filter)
-		if cerr != nil {
+		// One read of the file's edges into the target; no file holds more
+		// call sites of one symbol than this.
+		edges, _, eerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, lexicalKnownEdges, 0, registry.EdgeFilter{Within: p})
+		if eerr != nil {
 			knownCache[p] = nil
 			return nil, false
 		}
 		k := map[int]bool{}
-		if n > 0 {
-			edges, _, eerr := s.deps.Registry.EdgePage(ctx, runID, target.ID, true, n, 0, filter)
-			if eerr != nil {
-				knownCache[p] = nil
-				return nil, false
-			}
-			for _, e := range edges {
-				if e.EvidenceFile == p {
-					k[e.EvidenceLine] = true
-				}
+		for _, e := range edges {
+			if e.EvidenceFile == p {
+				k[e.EvidenceLine] = true
 			}
 		}
 		knownCache[p] = k
@@ -141,17 +138,29 @@ func (s *Server) lexicalCallers(ctx context.Context, resp *Response, runID int64
 
 	var found []LexicalCandidate
 	scanned, stopped := 0, ""
+	name := []byte(target.Name)
+	sources := s.lexicalFiles(paths, deadline)
 scan:
 	for _, p := range paths {
 		if !time.Now().Before(deadline) {
 			stopped = "after the time budget"
 			break
 		}
-		f, rerr := s.readRepoFile(p)
-		if rerr != nil || f.isSecretBearing() {
+		e, read := sources[p]
+		if !read {
+			stopped = "after the time budget"
+			break
+		}
+		f := e.file
+		if !e.ok || f.isSecretBearing() {
 			continue
 		}
 		scanned++
+		// Most files do not hold the name at all: one search of the bytes
+		// spares splitting them into lines.
+		if !bytes.Contains(f.Src, name) {
+			continue
+		}
 		for i, line := range strings.Split(string(f.Src), "\n") {
 			n := i + 1
 			if p == target.FilePath && n == target.StartLine {

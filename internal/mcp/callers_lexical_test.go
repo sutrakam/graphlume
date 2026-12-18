@@ -120,3 +120,55 @@ func TestCallersEtagFollowsLexicalCandidates(t *testing.T) {
 		t.Fatalf("not_modified answered although the lexical candidates changed:\n%s", text)
 	}
 }
+
+// The scan keeps the files it read: a second callers call reads none from
+// disk. Reading every file again took the whole 500 ms budget on each call.
+func TestCallersLexicalScanKeepsFilesRead(t *testing.T) {
+	parallelTest(t)
+	root := lexicalRepo(t, "package p\n\nfunc Other() {\n\tRender()\n}\n")
+	fs := serverFor(t, lexicalIndex, withRepoRoot(root))
+	scan := func() (candidates, reads int) {
+		_, res := answer(t, fs.sess, "callers", map[string]any{"name": "Render"})
+		fs.srv.lexical.mu.Lock()
+		defer fs.srv.lexical.mu.Unlock()
+		return len(wireResponse(t, res).LexicalCandidates), fs.srv.lexical.reads
+	}
+	n1, r1 := scan()
+	if n1 != 1 || r1 != 2 {
+		t.Fatalf("first scan: %d candidates from %d files read, want 1 from lib.go and caller.go", n1, r1)
+	}
+	if n2, r2 := scan(); n2 != 1 || r2 != r1 {
+		t.Errorf("second scan: %d candidates, %d files read in all; want the same answer with none read again", n2, r2)
+	}
+}
+
+// A kept file is not served once the file on disk differs: an edit is seen
+// by the next scan, and a link put in a file's place is read through the
+// contained reader, never from the cache.
+func TestCallersLexicalCacheSeesAnEdit(t *testing.T) {
+	root := lexicalRepo(t, "package p\n\nfunc Other() {\n\tRender()\n}\n")
+	fs := serverFor(t, lexicalIndex, withRepoRoot(root))
+	deadline := time.Now().Add(time.Minute)
+	paths := []string{"caller.go"}
+	first := fs.srv.lexicalFiles(paths, deadline)["caller.go"]
+	if !first.ok || !strings.Contains(string(first.file.Src), "Render()") {
+		t.Fatalf("first read: %+v", first)
+	}
+	if err := os.WriteFile(filepath.Join(root, "caller.go"), []byte("package p\n\nfunc Other() {}\n// longer than before\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := fs.srv.lexicalFiles(paths, deadline)["caller.go"]; strings.Contains(string(got.file.Src), "Render()") {
+		t.Error("the cache served the file as it was before the edit")
+	}
+	outside := filepath.Join(t.TempDir(), "secret.go")
+	if err := os.WriteFile(outside, []byte("package p\n// Render() outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(root, "caller.go"))
+	if err := os.Symlink(outside, filepath.Join(root, "caller.go")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if got := fs.srv.lexicalFiles(paths, deadline)["caller.go"]; got.ok {
+		t.Errorf("a link leading outside the repository was served: %q", got.file.Src)
+	}
+}
