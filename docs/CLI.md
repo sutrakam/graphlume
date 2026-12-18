@@ -973,7 +973,7 @@ which does not exist until every file has been parsed.
 | Flag | Effect |
 |---|---|
 | `--min-confidence high\|medium\|low` | drop bindings weaker than this instead of recording them |
-| `--no-scip` | do not look for an `index.scip` in the project root or `.graphlume/` (one found there is reported, never imported) |
+| `--no-scip` | skip the check for an `index.scip` in the project root or `.graphlume/` (one found there is reported, never imported) |
 | `--re-resolve` | reset every binding that is not compiler-proved and resolve all references again; `--json` adds `heuristic_references_reset` and `heuristic_edges_dropped` |
 | `--lsp` | also run the language servers configured for the project to resolve references the heuristics left ambiguous |
 | `--foreground` | run the compiler indexers before returning, even at a terminal, instead of leaving them to a background [`enrich`](#enrich) |

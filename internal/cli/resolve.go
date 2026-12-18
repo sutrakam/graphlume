@@ -578,7 +578,7 @@ servers that evaluate project build files).`,
 		"override the accuracy mode for this run: fast|auto|exact (fast skips the Go type check)")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false,
 		"let the compiler pass run indexers that execute code the repository chooses: Java without Docker (Maven, Gradle), C/C++ (the compilers named in compile_commands.json) and Rust (cargo build scripts and macros)")
-	cmd.Flags().BoolVar(&noSCIP, "no-scip", false, "do not look for an index.scip in the project root or .graphlume/ (one found there is reported, never imported)")
+	cmd.Flags().BoolVar(&noSCIP, "no-scip", false, "skip the check for an index.scip in the project root or .graphlume/ (one found there is reported, never imported)")
 	cmd.Flags().BoolVar(&foreground, "foreground", false, "run the compiler indexers before returning, even at a terminal (they otherwise finish in the background; see graphlume enrich)")
 	cmd.Flags().BoolVar(&withLSP, "lsp", false, "run configured language servers (LSP) to resolve ambiguous references")
 	cmd.Flags().BoolVar(&reResolve, "re-resolve", false, "reset non-compiler bindings and re-resolve all references")
