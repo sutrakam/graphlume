@@ -2003,10 +2003,16 @@ func (p *genericParser) extractCounts(
 		if name == "" || line == 0 || list == nil {
 			continue
 		}
-		if p.entry.Name == "objc" && list.Type(p.lang) == "message_expression" {
-			// A message's reference is recorded where the send begins, at its
-			// bracket, and a long send puts its selector on the next line.
-			line = int(list.StartPoint().Row) + 1
+		if p.entry.Name == "objc" {
+			if list.Type(p.lang) == "message_expression" {
+				// A message's reference is recorded where the send begins, at its
+				// bracket, and a long send puts its selector on the next line.
+				line = int(list.StartPoint().Row) + 1
+			}
+			// The tag is named by the whole selector (objcSelectorNames).
+			if sel, ok := objcSelector(list, p.lang, src); ok {
+				name = sel
+			}
 		}
 		n := p.arity.count(list, p.lang, src)
 		k := callSite{line: line, name: name}

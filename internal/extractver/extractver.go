@@ -269,12 +269,15 @@ const Shared = "15"
 // never recorded, so a conditional mask whose parse read one is no longer
 // refused for it (parse/generic.go, parse/keywords.go); an availability macro
 // at the end of a property, method or typedef is masked (parse/cmacro.go).
+// objc 8: a method and a message are named by the whole selector,
+// `URLSession:task:didCompleteWithError:`, not its first part
+// (parse/lang_objc.go).
 // caddy 1, disassembly 1, jq 1, nim 1: these four grammars are no longer part
 // of GraphLume (internal/grammarset), so a file an earlier build recorded
 // under one of them is read again once and keeps no rows from that grammar.
 var perLanguage = map[string]int{"gomod": 1, "go": 6, "java": 4, "python": 4, "typescript": 8, "c_sharp": 7, "tsx": 7,
 	"javascript": 5, "rust": 4, "cpp": 7, "cuda": 2, "hlsl": 2, "php": 4, "scala": 4, "crystal": 2, "apex": 2, "d": 2, "ruby": 3,
-	"kotlin": 5, "c": 6, "lua": 1, "dart": 3, "swift": 2, "bash": 1, "vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "julia": 1, "matlab": 1, "ocaml": 1, "powershell": 1, "elixir": 2, "haskell": 4, "objc": 7,
+	"kotlin": 5, "c": 6, "lua": 1, "dart": 3, "swift": 2, "bash": 1, "vue": 1, "svelte": 1, "astro": 1, "fortran": 1, "fsharp": 1, "gdscript": 1, "graphql": 1, "julia": 1, "matlab": 1, "ocaml": 1, "powershell": 1, "elixir": 2, "haskell": 4, "objc": 8,
 	"caddy": 1, "disassembly": 1, "jq": 1, "nim": 1}
 
 // Of is the extractor version for a language: Shared, a dot, its own number.

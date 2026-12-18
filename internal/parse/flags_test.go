@@ -72,10 +72,10 @@ func TestObjCRecordsClassMethods(t *testing.T) {
 `)
 	got := flagsOf(res)
 	for k, want := range map[string]string{
-		"JSONFromModel:2":  "s",
-		"JSONFromModel:3":  "",
-		"JSONFromModel:7":  "s",
-		"JSONFromModel:10": "",
+		"JSONFromModel::2":  "s",
+		"JSONFromModel::3":  "",
+		"JSONFromModel::7":  "s",
+		"JSONFromModel::10": "",
 	} {
 		if g, ok := got[k]; !ok || g != want {
 			t.Errorf("%s: flags %q (present %v), want %q; all %v", k, g, ok, want, got)

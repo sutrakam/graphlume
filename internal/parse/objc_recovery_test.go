@@ -77,12 +77,12 @@ func TestObjCRecoversDefinitionsAroundConditionalsAndAvailabilityMacros(t *testi
 	}
 	wantList(t, "definitions", defList(res), []string{
 		"1 class AFURLSessionManagerTaskDelegate",
-		"2 method initWithTask",
+		"2 method initWithTask:",
 		"4 field sessionTaskMetrics",
 		"6 field completionHandler",
 		"9 class AFURLSessionManagerTaskDelegate",
-		"11 method initWithTask",
-		"28 method tasksForKeyPath",
-		"50 method URLSession",
+		"11 method initWithTask:",
+		"28 method tasksForKeyPath:",
+		"50 method URLSession:task:didFinishCollectingMetrics:",
 	})
 }

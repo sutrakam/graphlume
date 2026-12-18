@@ -15,12 +15,12 @@ import (
 // declaration (the parameter names too) as a method and finds no classes. The
 // call references it provided are kept.
 //
-// A method is named by its first selector part: `scaleBy:animated:` is
-// recorded as `scaleBy`, the only part that is a node of its own.
-//
-// A message send is a call, named by the same first selector part: [view scaleBy:2
-// animated:YES] is a reference to `scaleBy`. A selector's later parts are not part
-// of the name on either side, so `add:` and `add:to:` of one class are one name.
+// A method is named by its whole selector, as the runtime names it:
+// `- (void)scaleBy:(float)f animated:(BOOL)a` is `scaleBy:animated:`, `- (void)
+// reset` is `reset` and `- (void)take:(id)a :(id)b` is `take::`. A message send
+// is a call named the same way: [view scaleBy:2 animated:YES] is a reference to
+// `scaleBy:animated:`. So `add:` and `add:to:` of one class are two names, and a
+// message reaches only the method whose selector it spells (objcSelector).
 //
 // A category (`@interface Shape (Printing)`) and a class extension
 // (`@interface Shape ()`) have the same tree as a class with a superclass:
@@ -96,6 +96,7 @@ func init() {
 
 func init() {
 	registerImportFix("objc", objcImport)
+	treeTagAdders["objc"] = objcSelectorNames
 
 	// A method's parameters and a message's arguments are its selector's parts:
 	// `+ make:(id)a with:(int)b` takes two and `[A make:1 with:2]` passes two,
@@ -188,4 +189,79 @@ func objcImport(filePath string, imp Import) []Import {
 		out = append(out, rooted)
 	}
 	return out
+}
+
+// objcSelectorNames renames the method definitions and declarations and the
+// message sends the query tagged by their first selector part to their whole
+// selector (objcSelector). The tag's range is the method or the message.
+func objcSelectorNames(root *ts.Node, lang *ts.Language, src []byte, tags []ts.Tag) []ts.Tag {
+	for i := range tags {
+		t := &tags[i]
+		if t.Kind != "definition.method" && t.Kind != "reference.call" {
+			continue
+		}
+		n := root.NamedDescendantForByteRange(t.Range.StartByte, t.Range.EndByte)
+		for n != nil && n.StartByte() == t.Range.StartByte && n.EndByte() == t.Range.EndByte {
+			if sel, ok := objcSelector(n, lang, src); ok {
+				t.Name = sel
+				break
+			}
+			n = n.Parent()
+		}
+	}
+	return tags
+}
+
+// objcSelector is the whole selector of a method declaration or definition, or
+// of a message send: each keyword part followed by its colon, `URLSession:
+// task:didCompleteWithError:`, or the single word of a selector that takes
+// nothing, `reset`. A parameter with no keyword (`take:(id)a :(id)b`) adds its
+// colon alone. ok is false for any other node.
+func objcSelector(n *ts.Node, lang *ts.Language, src []byte) (string, bool) {
+	var b strings.Builder
+	switch n.Type(lang) {
+	case "method_definition", "method_declaration":
+		// A keyword part is the identifier in front of a parameter. A word after
+		// the last parameter is a macro the grammar read as an identifier
+		// (`initWithName:(NSString *)n NS_DESIGNATED_INITIALIZER;`), and the
+		// first word alone names a method that takes nothing.
+		first, pending, params := "", "", 0
+		for _, kid := range n.Children() {
+			if kid == nil {
+				continue
+			}
+			switch kid.Type(lang) {
+			case "identifier":
+				if first == "" {
+					first = kid.Text(src)
+				}
+				pending = kid.Text(src)
+			case "method_parameter":
+				b.WriteString(pending)
+				b.WriteByte(':')
+				pending = ""
+				params++
+			}
+		}
+		if params == 0 {
+			b.WriteString(first)
+		}
+	case "message_expression":
+		for i, kid := range n.Children() {
+			if kid == nil {
+				continue
+			}
+			if kid.Type(lang) == ":" {
+				b.WriteByte(':')
+			} else if n.FieldNameForChild(i, lang) == "method" {
+				b.WriteString(kid.Text(src))
+			}
+		}
+	default:
+		return "", false
+	}
+	if b.Len() == 0 {
+		return "", false
+	}
+	return b.String(), true
 }

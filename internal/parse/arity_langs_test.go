@@ -395,8 +395,8 @@ fn run() {
 }
 
 // Objective-C: a method's count is the parts of its selector that take a
-// value, on both sides. `make:` and `make:with:` are both named `make`; a
-// variadic method is not counted.
+// value, on both sides. `make:` and `make:with:` are two names; a variadic
+// method is not counted.
 func TestObjCArity(t *testing.T) {
 	res := parseAs(t, "objc", "A.m", `@interface A : NSObject
 + (id)make:(id)a;
@@ -418,6 +418,6 @@ func TestObjCArity(t *testing.T) {
 @end
 `)
 	checkArity(t, res,
-		map[string]string{"make": "1,2,1,2", "plain": "0,0", "format": "?,?"},
-		map[string]string{"make": "2,1,2", "plain": "0", "format": "1"})
+		map[string]string{"make:": "1,1", "make:with:": "2,2", "plain": "0,0", "format:": "?,?"},
+		map[string]string{"make:": "1", "make:with:": "2,2", "plain": "0", "format:": "1"})
 }
