@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sutrakam/graphlume/internal/download"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // nodeFetchCases are the two Node indexers the docker runner starts.
@@ -202,5 +205,78 @@ func TestNodeContainerFailedFetchIndexesNothing(t *testing.T) {
 				t.Errorf("a failed fetch left a warm marker: %v", m)
 			}
 		})
+	}
+}
+
+// TestNodeContainerFetchObeysTheOfflineSettings: the fetch of the pinned
+// indexer package is a download. Under GRAPHLUME_OFFLINE, or a restriction
+// that sets allow_network_downloads: false, no container starts at all (the
+// fetch has the network; the index run has nothing to run), and the run says
+// the package is not cached and how to allow the fetch. Once the package is
+// cached the same settings index with no network.
+func TestNodeContainerFetchObeysTheOfflineSettings(t *testing.T) {
+	const image = "node@sha256:abc"
+	settings := map[string]struct {
+		set  func(t *testing.T, e *Executor)
+		want []string
+	}{
+		"GRAPHLUME_OFFLINE": {
+			set:  func(t *testing.T, _ *Executor) { t.Setenv(download.OfflineEnv, "1") },
+			want: []string{"is not in GraphLume's cache", "unset " + download.OfflineEnv},
+		},
+		"allow_network_downloads: false": {
+			set: func(_ *testing.T, e *Executor) {
+				e.Restrictions = security.Restrictions{DownloadsForbiddenBy: "the user configuration"}
+			},
+			want: []string{"is not in GraphLume's cache", "the user configuration sets " + security.KeyAllowNetworkDownloads + ": false", "allow downloads"},
+		},
+	}
+	for name, setting := range settings {
+		for _, tc := range nodeFetchCases {
+			t.Run(name+"/"+string(tc.ix), func(t *testing.T) {
+				e, fr := nodeRunnerFixture(t), newFakeRunner("docker")
+				e.Runner = fr
+				repo, out := hostileNodeRepo(t), t.TempDir()
+				fakeNodeDocker(t, fr, out, 0)
+				p := Project{Language: tc.lang, Dir: ".", Markers: []string{tc.marker}}
+				inst := Installed{Indexer: tc.ix, Image: image}
+
+				// The package is cached by a run that may fetch.
+				warm := &Executor{Runner: fr, RunnerKind: RunnerDocker}
+				setting.set(t, e)
+
+				_, err := e.Run(context.Background(), inst, p, repo, out)
+				if err == nil {
+					t.Fatal("a run that may not fetch, with nothing cached, reported success")
+				}
+				if n := len(fr.calls()); n != 0 {
+					t.Fatalf("%d containers started though downloads are forbidden:\n%s", n, strings.Join(fr.argvs(), "\n"))
+				}
+				for _, want := range setting.want {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("the error does not say %q: %v", want, err)
+					}
+				}
+
+				if name == "GRAPHLUME_OFFLINE" {
+					t.Setenv(download.OfflineEnv, "")
+				}
+				if _, err := warm.Run(context.Background(), inst, p, repo, out); err != nil {
+					t.Fatalf("the run that fetches: %v", err)
+				}
+				if name == "GRAPHLUME_OFFLINE" {
+					t.Setenv(download.OfflineEnv, "1")
+				}
+				before := len(fr.calls())
+				if _, err := e.Run(context.Background(), inst, p, repo, out); err != nil {
+					t.Fatalf("with the package cached, the offline run failed: %v", err)
+				}
+				for _, c := range fr.calls()[before:] {
+					if flags, _ := containerArgv(t, c.Args, image); !slices.Contains(flags, "--network=none") {
+						t.Errorf("an offline run started a container with the network: %s", strings.Join(c.Argv(), " "))
+					}
+				}
+			})
+		}
 	}
 }

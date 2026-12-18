@@ -987,6 +987,12 @@ func (e *Executor) fetchNodePackage(ctx context.Context, inst Installed, p Proje
 		// Another project's run fetched it while this one waited.
 		return Result{}, true, nil
 	}
+	// The fetch is a download like any other: GRAPHLUME_OFFLINE and
+	// allow_network_downloads: false forbid it, and then no container with a
+	// network starts. Checked before anything of an earlier fetch is removed.
+	if err := e.nodeFetchForbidden(f.spec); err != nil {
+		return Result{}, false, err
+	}
 	_ = os.Remove(f.marker)
 	// An empty directory: no .npmrc and no node_modules from anything that
 	// ran before, and nothing left of a fetch that stopped half way.
@@ -1015,6 +1021,31 @@ func (e *Executor) fetchNodePackage(ctx context.Context, inst Installed, p Proje
 	// The pinned package is installed: the next run needs no fetch.
 	_ = os.WriteFile(f.marker, nil, 0o600)
 	return res, true, nil
+}
+
+// nodeFetchForbidden is the reason the pinned package spec may not be fetched
+// now, nil when it may: the environment's offline switch, or a restriction
+// (allow_network_downloads: false) from any layer. It says that the package
+// is not cached and how the fetch is allowed.
+func (e *Executor) nodeFetchForbidden(spec string) error {
+	if download.Offline() {
+		return errs.Wrap(errs.KindUnsupported, "indexer.Run",
+			fmt.Errorf("%w: the indexer package %s is not in GraphLume's cache (%s) and will not be fetched; "+
+				"unset %s for one run to fetch it, after which runs need no network",
+				download.ErrOffline, spec, NodeCacheDir(), download.OfflineEnv))
+	}
+	if by := e.Restrictions.DownloadsForbiddenBy; by != "" {
+		return errs.Wrap(errs.KindUnsupported, "indexer.Run",
+			fmt.Errorf("%w: %s sets %s: false, so the indexer package %s is not in GraphLume's cache (%s) and will not be fetched; "+
+				"allow downloads for one run to fetch it, after which runs need no network",
+				security.ErrRestricted, by, security.KeyAllowNetworkDownloads, spec, NodeCacheDir()))
+	}
+	if e.NoDownloads {
+		return errs.Wrap(errs.KindUnsupported, "indexer.Run",
+			fmt.Errorf("%w: the indexer package %s is not in GraphLume's cache (%s) and will not be fetched",
+				download.ErrOffline, spec, NodeCacheDir()))
+	}
+	return nil
 }
 
 // nodeCacheMount is where GraphLume's cache directory is mounted in a Node
