@@ -188,7 +188,7 @@ func TestIndexRoutesFilesByContentNotByExtensionAlone(t *testing.T) {
 	}
 
 	// The point of routing correctly is what the grammar then finds.
-	if f := files["ios/SBJsonParser.m"]; !hasSymbol(f, "method objectWithData") {
+	if f := files["ios/SBJsonParser.m"]; !hasSymbol(f, "method objectWithData:") {
 		t.Errorf("the Objective-C grammar was reached but found no method: %v", f.symbols)
 	}
 	if f := files["storage/env.h"]; !hasSymbol(f, "class Env") {
@@ -234,7 +234,7 @@ func TestIncrementalReindexKeepsTheDetectedLanguage(t *testing.T) {
 				path, i.language, i.detectedBy, f.language, f.detectedBy)
 		}
 	}
-	if f := inc["ios/SBJsonParser.m"]; f.language != "objc" || !hasSymbol(f, "method objectWithString") {
+	if f := inc["ios/SBJsonParser.m"]; f.language != "objc" || !hasSymbol(f, "method objectWithString:") {
 		t.Errorf("after an edit the file is %q with %v; want objc with the new method", f.language, f.symbols)
 	}
 
