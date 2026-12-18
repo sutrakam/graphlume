@@ -56,10 +56,10 @@ end
 
 func TestSinatraRoutes(t *testing.T) {
 	wantFacts(t, Extract("app.rb", []byte(sinatraClassicSrc)),
-		"4 GET /health sinatra high",
-		"8 POST /orders sinatra high",
-		"16 GET /api/v1/users/:id sinatra high",
-		"19 DELETE /api/v1/users/:id sinatra high",
+		"4 GET /health sinatra high GET /health block",
+		"8 POST /orders sinatra high POST /orders block",
+		"16 GET /api/v1/users/:id sinatra high GET /api/v1/users/:id block",
+		"19 DELETE /api/v1/users/:id sinatra high DELETE /api/v1/users/:id block",
 	)
 	modular := `require 'sinatra/base'
 
@@ -69,7 +69,7 @@ class Api < Sinatra::Base
   end
 end
 `
-	wantFacts(t, Extract("lib/api.rb", []byte(modular)), "4 GET /ping sinatra medium")
+	wantFacts(t, Extract("lib/api.rb", []byte(modular)), "4 GET /ping sinatra medium GET /ping block")
 	// The same text with no Sinatra require is somebody's DSL, not a route table.
 	plain := strings.Replace(strings.Replace(sinatraClassicSrc, "require 'sinatra'\n", "require 'json'\n", 1),
 		"require 'sinatra/namespace'\n", "require 'set'\n", 1)
