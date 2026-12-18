@@ -1,8 +1,10 @@
 package parse
 
 import (
-	"github.com/sutrakam/graphlume/internal/relazy"
 	"strings"
+
+	"github.com/sutrakam/graphlume/internal/relazy"
+	"github.com/sutrakam/graphlume/internal/security"
 )
 
 // Markdown. What the index holds, see fixtures/langs/markdown/expected.tsv:
@@ -37,10 +39,20 @@ var (
 // closing sequence of # characters, links reduced to their text, emphasis
 // markers and code-span backticks removed, runs of white space (a setext
 // heading may span lines) collapsed to one space.
+//
+// A heading is free text, so it can hold a credential ("## Rotate ghp_...
+// now"). The name is redacted as file text is, with Redact's placeholder:
+// otherwise the credential was stored in symbols.name and printed by every
+// command that lists a symbol, while the stored file text was redacted.
 func markdownHeadingName(text string) string {
 	text = strings.TrimSpace(text)
 	text = markdownClosingHashes.ReplaceAllString(text, "")
 	text = markdownLink.ReplaceAllString(text, "$1")
 	text = markdownEmphasis.ReplaceAllString(text, "$1$2")
-	return strings.TrimSpace(markdownSpaces.ReplaceAllString(text, " "))
+	text = strings.TrimSpace(markdownSpaces.ReplaceAllString(text, " "))
+	if text == "" {
+		return text
+	}
+	redacted, _ := security.Redact(text)
+	return redacted
 }
