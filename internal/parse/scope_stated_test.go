@@ -65,6 +65,8 @@ class A {
 		"reference.call short recv=m/value args=0",
 		"reference.call.new Order recv=/bare args=?",
 		"reference.call.new Repo recv=/bare args=?",
+		// A parameter's type is a use of the type (wiring_types_test.go).
+		"reference.type Money recv=/ args=?",
 	})
 }
 

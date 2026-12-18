@@ -90,5 +90,10 @@ class A {
 		"reference.call go recv=this.loose/path args=0",
 		"reference.call read recv=Stream/type args=0",
 		"reference.call tell recv=CachingStream/type args=0",
+		// A property's type is a use of the type (wiring_types_test.go).
+		"reference.type Bar recv=/ args=?",
+		"reference.type CachingStream recv=/ args=?",
+		"reference.type Foo recv=/ args=?",
+		"reference.type Stream recv=/ args=?",
 	})
 }
