@@ -187,7 +187,6 @@ type Walker struct {
 	// build-output excludes do not drop these dirs: build output is untracked.
 	trackedSourceDirs map[string]bool
 
-
 	// detector decides each file's language. It carries the repository's
 	// index.language_overrides, which is why it belongs to the walker rather
 	// than being a package-level function: the same file can be a different
