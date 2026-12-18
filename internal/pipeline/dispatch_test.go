@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -114,4 +115,39 @@ func TestDispatchRubyJobs(t *testing.T) {
 		"crunch -> app/workers/hard_worker.rb:HardWorker.perform",
 		"nightly -> app/jobs/billing/report_job.rb:Billing.ReportJob.perform",
 	})
+}
+
+// TestDispatchSpringEvents: publishEvent(new OrderPlaced(..)) reaches every
+// @EventListener method taking com.shop.orders.OrderPlaced, by parameter or
+// by the annotation's class. The listener of com.shop.legacy.OrderPlaced, a
+// different class of the same name, is not reached.
+func TestDispatchSpringEvents(t *testing.T) {
+	checkDispatch(t, "spring", []string{
+		"place -> src/main/java/com/shop/audit/AuditListener.java:AuditListener.onOrder",
+		"place -> src/main/java/com/shop/audit/MailListener.java:MailListener.sendMail",
+		"placeLater -> src/main/java/com/shop/audit/AuditListener.java:AuditListener.onOrder",
+		"placeLater -> src/main/java/com/shop/audit/MailListener.java:MailListener.sendMail",
+	})
+}
+
+// TestDispatchEdgesAreTakenBack: an edge an earlier pass wrote is removed
+// when the pairing no longer holds. Read as a single-handler broker, the two
+// listeners of one event are a tie nothing breaks, so the four edges go.
+func TestDispatchEdgesAreTakenBack(t *testing.T) {
+	ctx := context.Background()
+	root, err := filepath.Abs(filepath.Join("testdata", "dispatch", "spring"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, runID, _ := indexTree(t, root, filepath.Join(t.TempDir(), "index.db"))
+	fan := []registry.DispatchBroker{{Name: "spring-event", Label: "Spring application event", FanOut: true}}
+	st, err := reg.BindDispatch(ctx, runID, fan)
+	if err != nil || st.Edges != 4 || st.Bound != 2 {
+		t.Fatalf("fan-out: %+v, %v; want 4 edges from 2 sites", st, err)
+	}
+	fan[0].FanOut = false
+	st, err = reg.BindDispatch(ctx, runID, fan)
+	if err != nil || st.Removed != 4 || st.Edges != 0 || st.Ambiguous != 2 {
+		t.Fatalf("single handler: %+v, %v; want the 4 edges removed and 2 ambiguous sites", st, err)
+	}
 }
