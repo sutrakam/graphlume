@@ -189,3 +189,42 @@ function g() { assign({}, {}); listKeys({}); now(); join('a'); run(); fmt() }
 		}
 	}
 }
+
+// TestScriptModuleSingletons pins the shared instance a module hands to other
+// files: `const db = knex(cfg); module.exports = db` and `const prisma =
+// global.prisma || new PrismaClient(); export default prisma` each define the
+// name, so a lookup of it reaches the module and not a manifest key. A
+// constant re-exporting what it required, a literal or object literal, and
+// one no export names, define nothing.
+func TestScriptModuleSingletons(t *testing.T) {
+	cases := []struct {
+		language, file, src string
+		want, absent        []string
+	}{
+		{"javascript", "src/lib/db.js", "const knex = require(\"knex\")\nconst knexfile = require(\"../../knexfile\")\nconst db = knex(knexfile)\nconst unused = make()\n\nmodule.exports = db\n",
+			[]string{"db"}, []string{"knex", "knexfile", "unused"}},
+		{"typescript", "src/prisma/prisma-client.ts", "import { PrismaClient } from '@prisma/client';\nconst prisma = global.prisma || new PrismaClient();\nconst other = new PrismaClient();\nexport default prisma;\n",
+			[]string{"prisma"}, []string{"other", "PrismaClient"}},
+		{"javascript", "src/pool.js", "const pg = require('pg')\nconst pool = new pg.Pool()\nconst cache = new Map()\nconst again = require('./x')\nconst table = { a: 1 }\nconst limit = 5\nmodule.exports = { pool, cache: cache, again, table, limit }\nexports.extra = pool\n",
+			[]string{"pool", "cache"}, []string{"pg", "again", "table", "limit"}},
+		{"javascript", "src/svc.js", "const svc = createService()\nmodule.exports.svc = svc\n",
+			[]string{"svc"}, nil},
+	}
+	for _, c := range cases {
+		res := parseScript(t, c.language, c.file, c.src)
+		got := map[string]string{}
+		for _, s := range res.Symbols {
+			got[s.Name] = string(s.Kind)
+		}
+		for _, name := range c.want {
+			if got[name] != "constant" {
+				t.Errorf("%s: %s is a module singleton and defines a constant, got %q (all: %v)", c.file, name, got[name], got)
+			}
+		}
+		for _, name := range c.absent {
+			if k, ok := got[name]; ok {
+				t.Errorf("%s: %s is no definition, got %q", c.file, name, k)
+			}
+		}
+	}
+}
