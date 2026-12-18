@@ -9,7 +9,7 @@ import (
 
 // protoCallFixture declares one rpc in several .proto files (path -> content
 // hash) and one gRPC client call of it.
-func protoCallFixture(t *testing.T, r *Registry, protos map[string]string) (int64, map[int64]bool) {
+func protoCallFixture(t *testing.T, r *Registry, protos map[string]string, svcBody ...int64) (int64, map[int64]bool) {
 	t.Helper()
 	ctx := context.Background()
 	run, err := r.BeginRun(ctx, "fast", "")
@@ -29,6 +29,15 @@ func protoCallFixture(t *testing.T, r *Registry, protos map[string]string) (int6
 		fileID, err := w.AddFile(ctx, &model.File{Path: path, Language: "proto", ContentHash: hash})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if len(svcBody) > 0 {
+			svc := model.Symbol{Kind: model.KindInterface, Name: "ProductCatalogService", FQN: path + ":ProductCatalogService",
+				FileID: fileID, Range: model.Range{Start: model.Position{Line: 11}, End: model.Position{Line: 14}},
+				BodyHash: svcBody[0], Confidence: model.ConfidenceHigh, Source: model.SourceSourceCode}
+			if _, err := w.AddSymbol(ctx, &svc); err != nil {
+				t.Fatal(err)
+			}
+			svcBody = svcBody[1:]
 		}
 		sig := "RPC /ProductCatalogService/GetProduct"
 		sym := model.Symbol{Kind: model.KindEndpoint, Name: sig, FQN: path + "#" + sig, FileID: fileID,
@@ -112,5 +121,33 @@ func TestGRPCCallStaysAmbiguousAcrossDifferentProtos(t *testing.T) {
 	}
 	if n := len(consumesEdges(t, r, runID)); n != 0 {
 		t.Fatalf("got %d CONSUMES edges, want 0", n)
+	}
+}
+
+// Copies that differ outside the service (one adds a go_package option) but
+// declare the service identically bind too, one tier lower: the package could
+// differ.
+func TestGRPCCallBindsToCopiesWithIdenticalService(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRegistry(t)
+	runID, _ := protoCallFixture(t, r, map[string]string{
+		"src/cartservice/protos/demo.proto": "one",
+		"src/checkoutservice/demo.proto":    "two",
+	}, 42, 42)
+	st, err := r.BindClientCalls(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Bound != 1 || st.Ambiguous != 0 {
+		t.Fatalf("stats = %+v, want the call bound", st)
+	}
+	edges := consumesEdges(t, r, runID)
+	if len(edges) != 2 {
+		t.Fatalf("got %d CONSUMES edges, want 2", len(edges))
+	}
+	for _, e := range edges {
+		if e.Confidence != model.ConfidenceMedium {
+			t.Errorf("edge confidence = %s, want medium", e.Confidence)
+		}
 	}
 }

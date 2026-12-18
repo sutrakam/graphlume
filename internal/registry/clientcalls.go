@@ -320,21 +320,33 @@ type routeCandidate struct {
 	method string   // lowercased, "" means ANY
 	segs   []string // canonical path segments, "*" for a parameter
 	hash   string   // the declaring file's content hash
+	fileID int64
+	// svc is the body hash of the service declaration a .proto rpc sits
+	// in, "" for any other endpoint.
+	svc     string
+	svcName string // the service of a gRPC endpoint, as declared
 }
 
 // protoCopies reports whether candidates that all match one call are the same
-// rpc declared in byte-identical .proto files, and returns their ids. Copies
-// of one contract are one answer, not several; two proto files that differ in
-// any byte may declare different packages or messages, and stay ambiguous.
-func protoCopies(cands []routeCandidate) ([]int64, bool) {
-	ids := make([]int64, 0, len(cands))
+// rpc declared in copies of one proto file, and returns their ids. Copies of
+// one contract are one answer, not several. same is true when the files are
+// byte-identical; otherwise every copy declares a service whose text is
+// identical (the files differ elsewhere, a go_package option, a comment), which
+// is weaker evidence, since the package could differ.
+func protoCopies(cands []routeCandidate) (ids []int64, same, ok bool) {
+	same, svc := true, true
 	for _, c := range cands {
-		if c.method != "rpc" || !strings.HasSuffix(c.file, ".proto") || c.hash == "" || c.hash != cands[0].hash {
-			return nil, false
+		if c.method != "rpc" || !strings.HasSuffix(c.file, ".proto") {
+			return nil, false, false
 		}
+		same = same && c.hash != "" && c.hash == cands[0].hash
+		svc = svc && c.svc != "" && c.svc == cands[0].svc
 		ids = append(ids, c.id)
 	}
-	return ids, true
+	if !same && !svc {
+		return nil, false, false
+	}
+	return ids, same, true
 }
 
 // endpointRoutes loads the run's endpoint nodes in a stable order.
@@ -344,7 +356,7 @@ func protoCopies(cands []routeCandidate) ([]int64, bool) {
 // api.Route.Signature produced when the node was written.
 func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCandidate, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name, f.path, COALESCE(f.content_hash, '')
+		SELECT s.id, s.name, f.path, COALESCE(f.content_hash, ''), s.file_id
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind = ?
@@ -359,7 +371,8 @@ func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCand
 	for rows.Next() {
 		var id int64
 		var name, file, hash string
-		if err := rows.Scan(&id, &name, &file, &hash); err != nil {
+		var fileID int64
+		if err := rows.Scan(&id, &name, &file, &hash, &fileID); err != nil {
 			return nil, err
 		}
 		method, path := splitSignature(name)
@@ -369,9 +382,68 @@ func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCand
 			method: canonMethod(method),
 			segs:   canonSegments(path),
 			hash:   hash,
+			fileID: fileID,
 		})
+		if svc, ok := grpcService(name); ok {
+			out[len(out)-1].svcName = svc
+		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, r.protoServiceHashes(ctx, runID, out)
+}
+
+// protoServiceHashes fills each .proto rpc candidate's svc with the body hash
+// of the service declaration it belongs to, so copies of one service in files
+// that differ elsewhere can be told apart from different services.
+func (r *Registry) protoServiceHashes(ctx context.Context, runID int64, routes []routeCandidate) error {
+	type key struct {
+		file int64
+		svc  string
+	}
+	want := map[key][]int{}
+	names := map[string]bool{}
+	for i, rt := range routes {
+		if rt.method != "rpc" || !strings.HasSuffix(rt.file, ".proto") || rt.svcName == "" {
+			continue
+		}
+		k := key{rt.fileID, rt.svcName}
+		want[k] = append(want[k], i)
+		names[rt.svcName] = true
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	list := make([]any, 0, len(names)+2)
+	list = append(list, runID, string(model.KindInterface))
+	marks := make([]string, 0, len(names))
+	for n := range names {
+		list = append(list, n)
+		marks = append(marks, "?")
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT file_id, name, COALESCE(CAST(body_hash AS TEXT), '')
+		  FROM symbols
+		 WHERE index_run_id = ? AND kind = ? AND name IN (`+strings.Join(marks, ",")+`)`, list...)
+	if err != nil {
+		return fmt.Errorf("registry: read proto services: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var fileID int64
+		var name, hash string
+		if err := rows.Scan(&fileID, &name, &hash); err != nil {
+			return err
+		}
+		if hash == "0" {
+			continue // not computed
+		}
+		for _, i := range want[key{fileID, name}] {
+			routes[i].svc = hash
+		}
+	}
+	return rows.Err()
 }
 
 // splitSignature separates "GET /api/orders/{id}" into verb and path.
@@ -555,15 +627,20 @@ func matchCall(
 		}
 	}
 	if len(exact) > 1 {
-		if ids, ok := protoCopies(exact); ok {
+		if ids, same, ok := protoCopies(exact); ok {
 			// One rpc of one contract, vendored into several services'
 			// directories: the call consumes that contract wherever it is
 			// declared, so it binds to every copy rather than to none.
-			return callMatch{
+			m := callMatch{
 				bound: true, endpointID: ids[0], copies: ids[1:],
 				confidence: conf,
 				detail:     "literal path match; the same rpc is declared in " + strconv.Itoa(len(ids)) + " identical proto files",
 			}
+			if !same {
+				m.confidence = demote(conf)
+				m.detail = "literal path match; the rpc's service is declared identically in " + strconv.Itoa(len(ids)) + " proto files"
+			}
+			return m
 		}
 		return callMatch{ambiguous: true}
 	}
