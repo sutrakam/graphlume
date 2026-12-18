@@ -468,3 +468,54 @@ func TestScriptAliasesReadsPathsAndWorkspaceNames(t *testing.T) {
 		t.Error("no root, no aliases")
 	}
 }
+
+// zod's package.json names its source files under a condition of its own
+// ("@zod/source", in tsconfig customConditions), and its files import the
+// package by its own name: `import * as z from "zod/v4"` inside packages/zod.
+// The standard conditions name build output (./v4/index.js) that a checkout
+// does not have, so the subpath was dropped and the import read as external.
+func TestScriptAliasesFollowACustomConditionAndASelfReference(t *testing.T) {
+	root := writeFiles(t, t.TempDir(), map[string]string{
+		"packages/zod/package.json": `{"name": "zod", "exports": {
+			".": {"@zod/source": "./src/index.ts", "types": "./index.d.cts", "import": "./index.js"},
+			"./v4": {"@zod/source": "./src/v4/index.ts", "types": "./v4/index.d.cts", "import": "./v4/index.js"}}}`,
+		"packages/zod/tsconfig.json":                       `{"compilerOptions": {"customConditions": ["@zod/source"]}}`,
+		"packages/zod/src/index.ts":                        "export * from './v4/index.js'\n",
+		"packages/zod/src/v4/index.ts":                     "export * from './classic/index.js'\n",
+		"packages/zod/src/v4/classic/tests/string.test.ts": "import * as z from 'zod/v4'\n",
+	})
+	files := []string{"packages/zod/package.json", "packages/zod/tsconfig.json", "packages/zod/src/index.ts",
+		"packages/zod/src/v4/index.ts", "packages/zod/src/v4/classic/tests/string.test.ts"}
+	got := ScriptAliases(root, files)
+	find := func(project, pattern string) []string {
+		for _, a := range got {
+			if a.Project == project && a.Pattern == pattern {
+				return a.Targets
+			}
+		}
+		return nil
+	}
+	if g := find("packages/zod", "zod/v4"); !reflect.DeepEqual(g, []string{"packages/zod/src/v4/index.ts"}) {
+		t.Errorf("zod/v4 inside zod: %v (aliases %+v)", g, got)
+	}
+	if g := find("packages/zod", "zod"); !reflect.DeepEqual(g, []string{"packages/zod/src/index.ts"}) {
+		t.Errorf("zod inside zod: %v", g)
+	}
+	// Only what exports names: no folder fallback for a self-reference.
+	if g := find("packages/zod", "zod/*"); g != nil {
+		t.Errorf("zod/* inside zod: %v, want none", g)
+	}
+}
+
+// A package without "exports" cannot import itself by name.
+func TestScriptAliasesNoSelfReferenceWithoutExports(t *testing.T) {
+	root := writeFiles(t, t.TempDir(), map[string]string{
+		"package.json": `{"name": "lib", "main": "./src/index.ts"}`,
+		"src/index.ts": "export const a = 1\n",
+	})
+	for _, a := range ScriptAliases(root, []string{"package.json", "src/index.ts"}) {
+		if a.Pattern == "lib" {
+			t.Errorf("self-reference without exports: %+v", a)
+		}
+	}
+}

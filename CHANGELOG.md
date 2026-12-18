@@ -132,6 +132,7 @@ default* below.
 - A name written `package.Name` or `package.Owner.member` (`registry.FuzzyScore`, `com.pay.repository.TransactionRepository`) finds the definition in `symbol` and every command that takes a name: the package is matched against the directories the file sits in. It found nothing before, because a qualified name holds the owners but not the package.
 - A lookup by name lists production definitions before tests, test fakes and mocks (`fakeRegistry`, `mocks/`, `*_mock.go`) and fixture and test-data trees, then exported first and by path, in `symbol` (exact, qualified and fuzzy), in the candidates a tool lists for an ambiguous name, and in every command that resolves a name. Nothing is filtered out.
 - `symbol match=fuzzy` and the "did you mean" behind a lookup that found nothing are about 15 times faster on a large index (1.5 s to 0.1 s on 58,000 definitions): the run's names are read once, from a covering index (migration 0048), instead of once per trigram from every symbol row.
+- A TypeScript package that imports itself by its own name (`import * as z from "zod/v4"` inside zod) is followed to its source: a package with `exports` maps its own name and subpaths for the files beneath it, and an export condition of the project's own (tsconfig `customConditions`, such as zod's `@zod/source`) that names a TypeScript file is read before the standard ones, which name build output a checkout does not have.
 
 ### Evidence files and overlapping pull requests
 - `verify --evidence <file>` and `pr-impact --evidence <file>` write the edges
