@@ -55,7 +55,15 @@ const (
 
 // enrichLockRetries is how many times importing waits indexLockWait for the
 // index lock before giving up for this pass; a var for tests.
-var enrichLockRetries = 4
+//
+// Sixty waits of thirty seconds is the half hour a detached enrichment also
+// waits for a background slot. The import follows indexer runs that took
+// minutes, and what it waits behind is usually the index of the same
+// repository: four waits (two minutes) gave up behind any cold index of a
+// large one, and the proof stayed unimported, the graph heuristic, until
+// someone ran resolve again. A holder that dies lets go of the lock, and a
+// stop or Ctrl-C ends the wait at once.
+var enrichLockRetries = 60
 
 // enrichBeforeUnlock, when set, runs after each enrichment and before
 // enrich.lock is let go; a test seam.

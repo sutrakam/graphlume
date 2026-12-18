@@ -494,7 +494,7 @@ Measurement switches (all off by default, all read once per process):
 | `GRAPHLUME_CRASHPOINT=list:<file>` or `<site>\|<when>\|<n>` | list every write-transaction boundary, or exit 86 at one |
 | `GRAPHLUME_READER_WATCHDOG=1` or `<duration>` | log any read held open past 30 s (or the duration) to `.graphlume/logs/reader-watchdog.log`, with its stack |
 | `GRAPHLUME_SQL_CAPTURE=<dir>` | record every `INDEXED BY` statement run |
-| `GRAPHLUME_ENRICH_LOCK_RETRIES=<n>` | how many times enrichment waits for the index lock |
+| `GRAPHLUME_ENRICH_LOCK_RETRIES=<n>` | how many times enrichment waits 30 s for the index lock before its import gives up (default 60, half an hour) |
 
 `graphlume doctor --baseline` writes a baseline from these and `--trace-file`;
 `--compare-to` fails a CI job on a regression. `scripts/bench/baseline.sh` drives them
