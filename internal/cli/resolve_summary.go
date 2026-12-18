@@ -248,9 +248,6 @@ func (s resolveSummary) exactSource() string {
 	if s.Mode != config.AccuracyFast && s.GoTypes.Ran && s.GoTypes.Err == nil {
 		add("go/types")
 	}
-	if s.SCIP.found() && s.SCIP.Err == nil {
-		add("SCIP")
-	}
 	if s.ShowCompilers {
 		for _, st := range s.Compilers.Steps {
 			if st.Skipped == "" && st.Err == nil {
@@ -382,16 +379,12 @@ func (s resolveSummary) renderGroundTruth(out io.Writer, ui *UI) {
 
 func (s resolveSummary) renderSCIP(out io.Writer, ui *UI) {
 	o := s.SCIP
-	switch {
-	case !o.found():
-	case o.Err != nil:
-		fmt.Fprintf(out, "  %s✘%s SCIP index:  %s found but not imported: %v\n", ansiRed, ansiReset, o.Path, o.Err)
-		summaryHint(out, ui, "      ", "Re-import", "graphlume scip import "+shellQuote(o.Path))
-	default:
-		fmt.Fprintf(out, "  %s✔%s SCIP (%s):  imported %s\n", ansiGreen, ansiReset, o.Tool, o.Path)
-		fmt.Fprintf(out, "%s edges upgraded to exact · %s calls promoted\n",
-			alignFigure("    └── Compiler upgrades:", FormatInt(int64(o.Upgraded)), summaryCompilerEnd), FormatInt(int64(o.Promoted)))
+	if !o.found() {
+		return
 	}
+	fmt.Fprintf(out, "  %s✘%s SCIP index:  %s found but NOT imported: %s\n", ansiRed, ansiReset, o.Path, o.Reason)
+	fmt.Fprintf(out, "      it came with the repository, so nothing shows a compiler produced it from this source; no edge was changed\n")
+	summaryHint(out, ui, "      ", "Import it on your say-so", "graphlume scip import "+shellQuote(o.Path))
 }
 
 func (s resolveSummary) renderLSP(out io.Writer) {

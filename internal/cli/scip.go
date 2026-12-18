@@ -79,6 +79,15 @@ emits, so on a real Go repository most of the index's symbols legitimately have
 no counterpart. Only a very low match RATE suggests the index and the working
 tree have diverged, and the command says so when it does.
 
+THE INDEX IS TAKEN ON YOUR WORD. This command does not check which tool wrote
+the file or that it describes the source on disk: naming the file is your
+statement that it does, and its relationships are marked 'exact' on that
+basis. Import only an index you or your CI built from this commit. For that
+reason 'graphlume resolve' never imports an index.scip it finds inside the
+repository; it reports the file and leaves the graph alone. The indexes resolve
+does import are the ones its own indexer runs keep in the user cache directory,
+and 'graphlume scip pull' checks where a CI artifact came from.
+
 PATHS ARE THE USUAL FAILURE. An index built in a container records paths like
 /build/repo/src/Main.java. GraphLume reconciles those against its own file list
 and reports how many documents matched. If that count is zero, pass --path-prefix
@@ -201,6 +210,7 @@ Index first, resolve second, import third:
 					Unresolved:       res.RelationsUnresolved,
 					FileAnchored:     res.FileAnchored,
 					DurationMS:       elapsed.Milliseconds(),
+					Verified:         false,
 				})
 			}
 
@@ -208,6 +218,7 @@ Index first, resolve second, import third:
 			fmt.Fprint(out, res.Summary())
 			fmt.Fprintf(out, "duration: %v\n", elapsed.Round(time.Millisecond))
 			renderImportGuidance(out, res)
+			fmt.Fprintln(out, scipImportUnverifiedNote)
 			return nil
 		},
 	}
@@ -240,7 +251,14 @@ type scipImportReport struct {
 	Unresolved       int    `json:"relations_unresolved"`
 	FileAnchored     int64  `json:"file_anchored"`
 	DurationMS       int64  `json:"duration_ms"`
+	// Verified is always false: the file was imported because the user named
+	// it, and nothing here checked its producer or the source it describes.
+	Verified bool `json:"verified"`
 }
+
+// scipImportUnverifiedNote ends the text output of every 'scip import'.
+const scipImportUnverifiedNote = "note: this index was not verified: it was imported because you named it, " +
+	"without checking which tool wrote it or that it describes the source on disk"
 
 // guidanceSamples bounds how many examples each note prints. Five is enough to
 // see a shared prefix — the thing that makes a path problem diagnosable — and

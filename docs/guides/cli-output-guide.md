@@ -306,8 +306,10 @@ Resolved payment-platform (revision 4)
   written in this pass, not the total.
 
 **Useful flags:** `--min-confidence high|medium|low` drops weaker bindings;
-`--no-scip` skips auto-import of an `index.scip` found in the project root or
-`.graphlume/`.
+`--no-scip` skips the look for an `index.scip` in the project root or
+`.graphlume/`. One found there is reported as `found but NOT imported:
+unverified` and never imported; name it to `graphlume scip import` if you built
+it yourself.
 
 ### `graphlume status`
 

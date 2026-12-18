@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,8 +16,6 @@ import (
 	"github.com/sutrakam/graphlume/internal/phasetrace"
 	"github.com/sutrakam/graphlume/internal/pipeline"
 	"github.com/sutrakam/graphlume/internal/registry"
-	"github.com/sutrakam/graphlume/internal/resolve/scip"
-	"github.com/sutrakam/graphlume/internal/resolve/scipimport"
 	"github.com/sutrakam/graphlume/pkg/model"
 
 	"github.com/spf13/cobra"
@@ -220,15 +217,13 @@ servers that evaluate project build files).`,
 				ui.Success("Linked %d database queries and %d configuration keys", access.Bound, cfgUse.Bound)
 			}
 
-			// SCIP auto-discovery: an index.scip in the project root or .graphlume/
-			// upgrades heuristic edges to 'exact'. The outcome is always reported,
-			// including failure, because a skipped upgrade is otherwise
-			// indistinguishable from "no SCIP index was present".
+			// An index.scip in the project root or .graphlume/ is reported and
+			// never imported: it came with the repository, and exact is for
+			// what a compiler run of ours proved. Saying so matters, because
+			// a silent skip reads as "no SCIP index was present".
 			scipOut := scipAutoOutcome{}
 			if !noSCIP {
-				stopSCIP := busy(cmd.OutOrStdout(), g, "Checking for a SCIP index to import")
-				scipOut = autoImportSCIP(ctx, g, reg, run.ID, cfg.RepoRoot)
-				stopSCIP()
+				scipOut = findRepoSCIP(g, cfg.RepoRoot)
 			}
 
 			// The compiler pass for Go, built in: the standard library's own
@@ -583,7 +578,7 @@ servers that evaluate project build files).`,
 		"override the accuracy mode for this run: fast|auto|exact (fast skips the Go type check)")
 	cmd.Flags().BoolVar(&allowBuild, "allow-repo-build", false,
 		"let the compiler pass run indexers that execute code the repository chooses: Java without Docker (Maven, Gradle), C/C++ (the compilers named in compile_commands.json) and Rust (cargo build scripts and macros)")
-	cmd.Flags().BoolVar(&noSCIP, "no-scip", false, "do not import an index.scip found in the project root or .graphlume/")
+	cmd.Flags().BoolVar(&noSCIP, "no-scip", false, "do not look for an index.scip in the project root or .graphlume/ (one found there is reported, never imported)")
 	cmd.Flags().BoolVar(&foreground, "foreground", false, "run the compiler indexers before returning, even at a terminal (they otherwise finish in the background; see graphlume enrich)")
 	cmd.Flags().BoolVar(&withLSP, "lsp", false, "run configured language servers (LSP) to resolve ambiguous references")
 	cmd.Flags().BoolVar(&reResolve, "re-resolve", false, "reset non-compiler bindings and re-resolve all references")
@@ -591,14 +586,16 @@ servers that evaluate project build files).`,
 	return cmd
 }
 
-// scipAutoOutcome records what SCIP auto-discovery did, so resolve can say so
-// in both its text and JSON output instead of only in the log.
+// scipUnverified is the reason resolve gives for not importing an index it
+// found inside the repository.
+const scipUnverified = "unverified"
+
+// scipAutoOutcome records what resolve found when it looked for an index.scip
+// in the repository, so both its text and JSON output can say so. Such an
+// index is never imported: Reason says why.
 type scipAutoOutcome struct {
-	Path     string
-	Tool     string
-	Upgraded int
-	Promoted int
-	Err      error
+	Path   string
+	Reason string
 }
 
 func (o scipAutoOutcome) found() bool { return o.Path != "" }
@@ -607,58 +604,47 @@ func (o scipAutoOutcome) json() map[string]any {
 	if !o.found() {
 		return map[string]any{"found": false}
 	}
-	m := map[string]any{"found": true, "path": o.Path}
-	if o.Err != nil {
-		m["error"] = o.Err.Error()
-		return m
+	return map[string]any{
+		"found":    true,
+		"path":     o.Path,
+		"imported": false,
+		"reason":   o.Reason,
+		"detail": "an index.scip inside the repository is not imported by resolve: nothing shows that a compiler " +
+			"produced it from the source on disk. No edge was changed. 'graphlume scip import <file>' imports it on your say-so",
 	}
-	m["tool"], m["edges_upgraded"], m["calls_promoted"] = o.Tool, o.Upgraded, o.Promoted
-	return m
 }
 
 func (o scipAutoOutcome) render(out io.Writer) {
-	switch {
-	case !o.found():
+	if !o.found() {
 		return
-	case o.Err != nil:
-		fmt.Fprintf(out, "  SCIP:        %s found but NOT imported: %v\n", o.Path, o.Err)
-		fmt.Fprintf(out, "    edges were not upgraded to exact; fix the index or run 'graphlume scip import %s'\n", o.Path)
-	default:
-		fmt.Fprintf(out, "  SCIP:        imported %s (%s): %d edge(s) upgraded to exact, %d call(s) promoted\n",
-			o.Path, o.Tool, o.Upgraded, o.Promoted)
 	}
+	fmt.Fprintf(out, "  SCIP:        %s found but NOT imported: %s\n", o.Path, o.Reason)
+	fmt.Fprintf(out, "    it came with the repository, so nothing shows a compiler produced it from this source; no edge was changed.\n")
+	fmt.Fprintf(out, "    If you built it yourself and trust it: graphlume scip import %s\n", o.Path)
 }
 
-// autoImportSCIP imports the first non-empty index.scip it finds under
-// repoRoot. A failed import is returned in the outcome, never swallowed, and
-// does not fail resolve: the heuristic graph it just built is still valid.
-func autoImportSCIP(ctx context.Context, g *Global, reg *registry.Registry, runID int64, repoRoot string) scipAutoOutcome {
+// findRepoSCIP reports the first non-empty index.scip under repoRoot and
+// imports nothing from it.
+//
+// A file in the repository is supplied by whoever wrote the repository. It
+// says nothing about which tool wrote it or which source it describes, and a
+// record placed beside it could be supplied the same way, so no check made on
+// the repository's own contents can turn it into compiler proof. The indexes
+// resolve does import are the ones its own indexer runs leave in the user
+// cache directory (pipeline.RunCompilerIndexers), keyed by the source they
+// read and checked against a recorded SHA-256. Importing a file the user
+// names is 'graphlume scip import'.
+func findRepoSCIP(g *Global, repoRoot string) scipAutoOutcome {
 	for _, candidate := range []string{
 		filepath.Join(repoRoot, "index.scip"),
-		filepath.Join(repoRoot, ".graphlume", "index.scip"),
+		filepath.Join(repoRoot, IndexDir, "index.scip"),
 	} {
-		fi, err := os.Stat(candidate)
+		fi, err := os.Lstat(candidate)
 		if err != nil || fi.IsDir() || fi.Size() == 0 {
 			continue
 		}
-		g.Log().Info("auto-discovered SCIP index; importing compiler ground truth", "path", candidate)
-		imp := scipimport.NewImporter(reg, runID, scip.Options{
-			RepoRoot: repoRoot,
-			MaxBytes: scip.DefaultMaxBytes,
-		})
-		res, err := imp.Import(ctx, candidate)
-		if err != nil {
-			g.Log().Warn("scip auto-import failed", "path", candidate, "error", err)
-			return scipAutoOutcome{Path: candidate, Err: fmt.Errorf("import %s: %w", candidate, err)}
-		}
-		g.Log().Info("scip auto-import complete",
-			"tool", res.Ingest.Tool.String(),
-			"edges_upgraded", res.Edges.Upgraded,
-			"calls_promoted", res.Promote.Promoted)
-		return scipAutoOutcome{
-			Path: candidate, Tool: res.Ingest.Tool.String(),
-			Upgraded: res.Edges.Upgraded, Promoted: res.Promote.Promoted,
-		}
+		g.Log().Warn("SCIP index found in the repository was not imported", "path", candidate, "reason", scipUnverified)
+		return scipAutoOutcome{Path: candidate, Reason: scipUnverified}
 	}
 	return scipAutoOutcome{}
 }

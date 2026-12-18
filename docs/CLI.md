@@ -973,7 +973,7 @@ which does not exist until every file has been parsed.
 | Flag | Effect |
 |---|---|
 | `--min-confidence high\|medium\|low` | drop bindings weaker than this instead of recording them |
-| `--no-scip` | do not import an `index.scip` found in the project root or `.graphlume/` |
+| `--no-scip` | do not look for an `index.scip` in the project root or `.graphlume/` (one found there is reported, never imported) |
 | `--re-resolve` | reset every binding that is not compiler-proved and resolve all references again; `--json` adds `heuristic_references_reset` and `heuristic_edges_dropped` |
 | `--lsp` | also run the language servers configured for the project to resolve references the heuristics left ambiguous |
 | `--foreground` | run the compiler indexers before returning, even at a terminal, instead of leaving them to a background [`enrich`](#enrich) |
@@ -1017,7 +1017,7 @@ from your user configuration and never from the repository; `resolve` installs
 and downloads nothing, so an indexer that is not installed is reported as not
 run; a step the plan marks blocked (Java without an allowed build) does not run;
 Go is left to the type check, which is why a `scip-go` index is never produced
-here, and if you put one in `index.scip` and the type check disagrees about a
+here, and if you import one with `scip import` and the type check disagrees about a
 call, the type check's answer is kept and the other edge is withdrawn. A Python
 project nested in another is read by the run of the one above it. Each tool's
 output is kept in the user cache directory (`<cache>/graphlume/scip/<repository key>/`, or `GRAPHLUME_SCIP_CACHE_DIR` when set; `graphlume clean` removes it; one `.scip` file per project) and every
@@ -1082,10 +1082,16 @@ time; `status` prints one line per language saying whether its graph is
 compiler-checked and by what.
 
 If
-an `index.scip` sits in the project root or `.graphlume/`, `resolve` imports it
-afterwards (as `scip import` would) and prints a `SCIP:` line with the edges
-upgraded, or, when the import fails, the path and the reason. A failed import
-does not fail `resolve`. JSON output carries the same under `scip`.
+an `index.scip` sits in the project root or `.graphlume/`, `resolve` does not
+import it. A file inside the repository comes from whoever wrote the
+repository: nothing shows which tool produced it or which source it describes,
+so it cannot stand as compiler proof. `resolve` prints a `SCIP:` line saying the
+file was `found but NOT imported: unverified`, changes no edge and does not
+fail; JSON output carries `found`, `path`, `imported: false` and
+`reason: "unverified"` under `scip`. `--no-scip` skips the look. The indexes
+`resolve` does import are the ones its own indexer runs keep in the user cache
+directory, each checked against its recorded SHA-256. To import an index you
+built yourself, name it: `graphlume scip import index.scip`.
 
 ```
 $ graphlume resolve
@@ -2022,6 +2028,14 @@ model.
 writes its relationships in as `exact`/`compiler` facts. Nothing is ever
 downgraded, so importing a stale index cannot weaken the graph, and importing
 the same index twice is a no-op.
+
+The index is taken on your word. `scip import` does not check which tool wrote
+the file or that it describes the source on disk; naming the file is your
+statement that it does, and its relationships are marked `exact` on that basis.
+The text output ends with a note saying so and `--json` carries
+`"verified": false`. Import only an index you or your CI built from this
+commit. `resolve` never imports an `index.scip` it finds in the repository, and
+[`scip pull`](#scip-pull) checks where a CI artifact came from.
 
 | Flag | Effect |
 |---|---|
