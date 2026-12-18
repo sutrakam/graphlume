@@ -183,6 +183,27 @@ type reportRun struct {
 	accept []int
 }
 
+// repoRelative is a command's message with the repository's absolute root
+// written as a path relative to it. A report command names files by their
+// absolute path ("nothing in /home/me/src/app/.graphlume/index.db was
+// indexed at that ref"), and an answer must not disclose where the
+// repository, and so the user's home, is (E2E D18).
+func (s *Server) repoRelative(msg string) string {
+	root := strings.TrimRight(s.deps.Config.RepoRoot, "/")
+	if root == "" || !filepath.IsAbs(root) {
+		return msg
+	}
+	roots := []string{root}
+	if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
+		roots = append(roots, real) // /tmp is /private/tmp on macOS
+	}
+	for _, r := range roots {
+		msg = strings.ReplaceAll(msg, r+"/", "")
+		msg = strings.ReplaceAll(msg, r, ".")
+	}
+	return msg
+}
+
 // runReport runs a report and shapes it as a tool answer.
 func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr reportRun) (*sdk.CallToolResult, *reportOut, error) {
 	runID, status, err := s.currentRun(ctx)
@@ -209,13 +230,13 @@ func (s *Server) runReport(ctx context.Context, req *sdk.CallToolRequest, rr rep
 	if err != nil {
 		return failAs[reportOut](failEvidence("report_failed",
 			"The command could not produce this report. The evidence says why; fix the arguments or the repository's configuration and ask again.",
-			"the report command failed; its message is under SOURCE EVIDENCE", err.Error()))
+			"the report command failed; its message is under SOURCE EVIDENCE", s.repoRelative(err.Error())))
 	}
 	if out.ExitCode != 0 && !containsInt(rr.accept, out.ExitCode) {
 		return failAs[reportOut](failEvidence("report_failed",
 			"The command exited without a report.",
 			"the report command exited without a report; its output is under SOURCE EVIDENCE",
-			clipRunes(strings.TrimSpace(string(out.Stdout)), 300),
+			clipRunes(s.repoRelative(strings.TrimSpace(string(out.Stdout))), 300),
 			fmt.Sprintf("exit_status: %d", out.ExitCode)))
 	}
 	raw := bytes.TrimSpace(out.Stdout)
