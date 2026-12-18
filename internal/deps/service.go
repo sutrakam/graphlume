@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/capability/supplychain"
+	"github.com/sutrakam/graphlume/internal/errs"
 )
 
 // ServiceOptions configures a Service.
@@ -126,7 +127,10 @@ func (s *Service) Lookup(ctx context.Context, req Request) (Answer, error) {
 	var a Answer
 	keys := requestKeys(req)
 	if len(keys) == 0 {
-		return a, fmt.Errorf("%q is not a package import in any ecosystem deps.db reads (go, npm, pypi)", req.Package)
+		// The caller's mistake, not a fault: invalid_argument, not internal
+		// (E2E D17).
+		return a, errs.New(errs.KindInvalid, "dependency",
+			fmt.Sprintf("%q is not a package import in any ecosystem deps.db reads (go, npm, pypi)", req.Package))
 	}
 	a.Ecosystem, a.Package = keys[0].Ecosystem, keys[0].ImportPath
 	a.Result.Status = StatusNotIndexed

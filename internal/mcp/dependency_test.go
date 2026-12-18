@@ -198,3 +198,15 @@ func TestDependencySignaturesStayOutOfAShortDeadline(t *testing.T) {
 		t.Fatalf("with time to spare: want New and Charge.Capture once each, got %+v", resp.Items)
 	}
 }
+
+// A package that is not an import in any ecosystem deps.db reads is the
+// caller's mistake: invalid_argument, not internal (E2E D17).
+func TestDependencyRefusesANonImportAsInvalid(t *testing.T) {
+	parallelTest(t)
+	root, _ := depsRepo(t)
+	fs := newFullServer(t, seedStripeCaller, withRepoRoot(root))
+	text, res := answer(t, fs.sess, "dependency", map[string]any{"package": "net/http"})
+	if !res.IsError || !strings.Contains(text, "error_code: invalid_argument") || strings.Contains(text, "error_code: internal") {
+		t.Fatalf("net/http:\n%s", text)
+	}
+}
