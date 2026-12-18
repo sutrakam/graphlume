@@ -476,8 +476,14 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		if err != nil {
 			return fmt.Errorf("mount express routers: %w", err)
 		}
+		csMounts, err := MountASPNetConventions(ctx, reg, runID)
+		if err != nil {
+			return fmt.Errorf("mount asp.net conventions: %w", err)
+		}
 		mounts = pyMounts
-		mounts.Mounts += jsMounts.Mounts
+		mounts.Mounts += jsMounts.Mounts + csMounts.Mounts
+		mounts.Renamed += csMounts.Renamed
+		mounts.Ambiguous += csMounts.Ambiguous
 		mounts.Renamed += jsMounts.Renamed
 		mounts.Ambiguous += jsMounts.Ambiguous
 	}

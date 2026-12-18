@@ -73,7 +73,7 @@ func TestRustModulePathHandlerBinds(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
-		"src/app/drivers/routes.rs": "use actix_web::web;\nuse actix_web::web::get;\n\npub fn api(cfg: &mut web::ServiceConfig) {\n    cfg.service(\n        web::scope(\"/api\")\n            .service(web::scope(\"/tags\").route(\"\", get().to(app::features::tag::controllers::index)))\n            .service(web::scope(\"/users\").route(\"\", get().to(app::features::user::controllers::index))),\n    );\n}\n",
+		"src/app/drivers/routes.rs":            "use actix_web::web;\nuse actix_web::web::get;\n\npub fn api(cfg: &mut web::ServiceConfig) {\n    cfg.service(\n        web::scope(\"/api\")\n            .service(web::scope(\"/tags\").route(\"\", get().to(app::features::tag::controllers::index)))\n            .service(web::scope(\"/users\").route(\"\", get().to(app::features::user::controllers::index))),\n    );\n}\n",
 		"src/app/features/tag/controllers.rs":  "pub async fn index() -> String {\n    String::new()\n}\n",
 		"src/app/features/user/controllers.rs": "pub async fn index() -> String {\n    String::new()\n}\n",
 	})
