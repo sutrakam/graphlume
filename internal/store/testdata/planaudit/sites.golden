@@ -33,6 +33,8 @@ internal/registry/questionsignals.go:58 idx_edges_src
 internal/registry/references.go:250 idx_refs_bound_sites
 internal/registry/reresolve.go:330 idx_refs_run_receiver
 internal/registry/reresolve.go:339 idx_refs_run_receiver
+internal/registry/reresolve.go:632 idx_edges_evidence
+internal/registry/reresolve.go:636 idx_edges_evidence_path
 internal/registry/runstats.go:281 idx_edges_dst
 internal/registry/segments.go:78 idx_refs_run_receiver
 internal/registry/structure.go:114 idx_edges_dst

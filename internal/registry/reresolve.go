@@ -584,31 +584,61 @@ func resetFilesTx(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []int64)
 // references of the given files (nil: every file of the run), and returns how
 // many went. The references themselves are left to the caller.
 func resetResolutions(ctx context.Context, tx *sql.Tx, runID int64, fileIDs []int64) (int, error) {
-	args := []any{runID}
-	filter := `f.index_run_id = ?`
+	n := -1
 	if fileIDs != nil {
-		filter += ` AND f.id IN (` + placeholders(len(fileIDs)) + `)`
+		n = len(fileIDs)
+	}
+	var args []any
+	for range 2 {
+		args = append(args, runID)
 		for _, id := range fileIDs {
 			args = append(args, id)
 		}
 	}
-	q := `
-		DELETE FROM edges WHERE id IN (
-		  SELECT e.id FROM files f
-		    JOIN edges_v e ON e.index_run_id = f.index_run_id AND e.evidence_file = f.path
-		   WHERE ` + filter + `
-		     AND e.source <> 'compiler' AND e.kind IN (` + resolverEdgeKinds + `)
+	res, err := tx.ExecContext(ctx, resetResolutionsSQL(n), args...)
+	if err != nil {
+		return 0, fmt.Errorf("registry: reset resolutions: edges: %w", err)
+	}
+	deleted, _ := res.RowsAffected()
+	return int(deleted), nil
+}
+
+// resetResolutionsSQL is the statement resetResolutions runs for n files
+// (n < 0: every file of the run). Its parameters are the run and the file
+// ids, twice over.
+//
+// An edge is found from its file: by the file's id, or by its path for an
+// edge written while the run held no file of that path (store.EdgeAtFile),
+// each through its own index, with the join order fixed. Matching the view's
+// evidence_file, which is computed per row, read every edge of the run for
+// each chunk of files: 54 to 250 ms a chunk on a run of 121,000 edges, where
+// this reads the chunk's own edges in about 1 ms.
+//
+// The compiler's edges are left by source_id, which the schema ties to
+// confidence 'exact' (store.SourceCompilerID).
+func resetResolutionsSQL(n int) string {
+	files := `f.index_run_id = ?`
+	if n >= 0 {
+		files += ` AND f.id IN (` + placeholders(n) + `)`
+	}
+	const decided = `
+		     AND e.source_id <> ` + compilerSourceID + `
+		     AND e.kind_id IN (SELECT id FROM edge_kinds WHERE name IN (` + resolverEdgeKinds + `))
 		     AND EXISTS (
 		         SELECT 1 FROM symbol_references sr
 		          WHERE sr.file_id = f.id AND sr.start_line = e.evidence_line
 		            AND sr.resolved_symbol_id = e.dst_id
-		            AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler'))`
-	res, err := tx.ExecContext(ctx, q, args...)
-	if err != nil {
-		return 0, fmt.Errorf("registry: reset resolutions: edges: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+		            AND sr.resolution = 'resolved' AND sr.resolution_source <> 'compiler')`
+	return `
+		DELETE FROM edges WHERE id IN (
+		  SELECT e.id FROM files f
+		   CROSS JOIN edges e INDEXED BY idx_edges_evidence ON e.evidence_file_id = f.id
+		   WHERE ` + files + ` AND e.index_run_id = f.index_run_id` + decided + `
+		  UNION ALL
+		  SELECT e.id FROM files f
+		   CROSS JOIN edges e INDEXED BY idx_edges_evidence_path
+		      ON e.evidence_path = f.path AND e.index_run_id = f.index_run_id
+		   WHERE ` + files + decided + `)`
 }
 
 func (r *Registry) fileIDs(ctx context.Context, q string, args ...any) ([]int64, error) {
