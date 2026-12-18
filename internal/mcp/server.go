@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -216,6 +218,11 @@ type Deps struct {
 // Server wraps the SDK server with GraphLume's tool set.
 type Server struct {
 	sdk *sdk.Server
+
+	// indexFileSeen is set once an answer found the index file on disk;
+	// indexGoneClause speaks only after that, so a server whose index is
+	// kept elsewhere is never told it was deleted.
+	indexFileSeen atomic.Bool
 
 	// jobs holds the async index jobs; see jobs.go.
 	jobs *jobTable
@@ -1231,6 +1238,7 @@ func (s *Server) respond(ctx context.Context, req *sdk.CallToolRequest, r *Respo
 		}
 	}
 	s.rebuildingClause(r)
+	s.indexGoneClause(r)
 	if r.IndexRevision > 0 && r.indexVersion == "" {
 		r.indexVersion = s.indexVersion(ctx, r.IndexRevision)
 	}
@@ -1772,6 +1780,30 @@ func annotationsFor(name string) *sdk.ToolAnnotations {
 	}
 	destructive := false
 	return &sdk.ToolAnnotations{Title: title, ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: &closed}
+}
+
+// indexGoneClause makes the answer open UNRELIABLE while the index file is
+// gone from disk. The server still reads the file it opened, which nothing
+// updates any more, and answered "status: ready, freshness: current" from it
+// (E2E D8). Once another process writes a new index the server follows it,
+// and the file is there again.
+func (s *Server) indexGoneClause(r *Response) {
+	if s.deps.MetaDir == "" || r.IndexRevision == 0 {
+		return
+	}
+	_, err := os.Stat(filepath.Join(s.deps.MetaDir, "index.db"))
+	if err == nil {
+		s.indexFileSeen.Store(true)
+	}
+	if !errors.Is(err, fs.ErrNotExist) || !s.indexFileSeen.Load() {
+		return
+	}
+	clause := "the index file was deleted from disk while this server was running, so this answer is from the copy it " +
+		"still holds open, which no edit or index run updates; run `graphlume index` to build a new one"
+	if r.staleClause != "" {
+		clause += "; " + r.staleClause
+	}
+	r.staleClause = clause
 }
 
 // rebuildingClause makes the answer open UNRELIABLE while the index is being
