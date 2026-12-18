@@ -916,10 +916,11 @@ rather than parse English.
 $ graphlume config
 No configuration keys found.
 
-Declarations are read from .env, YAML, JSON, TOML and .properties files; usage
-from os.Getenv, @Value, process.env and similar lookups. Kubernetes, Helm,
-Terraform and CI definitions are not read — that is a coverage limit, not a
-finding about your code.
+Declarations are read from .env, YAML, JSON, TOML and .properties files,
+container environments, Terraform variables and Helm values; usage from
+environment and config lookups in source and from Terraform and Helm
+references. A key assembled at run time is not seen — that is a coverage limit,
+not a finding about your code.
 ```
 
 ```

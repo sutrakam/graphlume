@@ -89,8 +89,9 @@ Kubernetes, Helm, Terraform and CI definitions are NOT read.`,
 			if len(keys) == 0 {
 				fmt.Fprintln(out, "No configuration keys found.")
 				fmt.Fprintln(out, "\nDeclarations are read from .env, YAML, JSON, TOML and "+
-					".properties files; usage from os.Getenv, @Value, process.env and similar "+
-					"lookups. Kubernetes, Helm, Terraform and CI definitions are not read — "+
+					".properties files, container environments, Terraform variables and Helm "+
+					"values; usage from environment and config lookups in source and from "+
+					"Terraform and Helm references. A key assembled at run time is not seen — "+
 					"that is a coverage limit, not a finding about your code.")
 				return nil
 			}
