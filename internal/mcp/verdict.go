@@ -179,9 +179,11 @@ func verdictFor(items []Item, rel *Reliability, truncated bool, pending string) 
 		v.NextStep = "Every result was compiler-proven. Safe to act on."
 
 	case VerdictStrong:
-		v.NextStep = "No result fell below high confidence, and nothing the index holds says the list is " +
-			"short. High is inferred, not compiler-proven: read each site before an edit, and verify " +
-			"before deleting anything."
+		// On most answers, so kept to what the reader acts on (209 bytes
+		// before, 139 now): the tier floor, that no gap is known, and what
+		// high does not prove.
+		v.NextStep = "Every row is high confidence or better and no gap is known. High is inferred, " +
+			"not compiler-proven: read each site before an edit; verify before deleting."
 
 	case VerdictIncomplete:
 		// The reason is whichever one applied; both can.

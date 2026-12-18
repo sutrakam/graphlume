@@ -271,7 +271,7 @@ Find where a symbol is used. Every result carries a confidence tier: 'exact' mea
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `exclude_tests` | boolean | no | Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
-| `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
+| `limit` | integer | no | Most rows to return. Default 25, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
@@ -293,7 +293,7 @@ Find the functions and methods that call a symbol — the callers, not merely th
 | `count_only` | boolean | no | Return only how many rows exist, with no rows. Cheap; use it to size a list before reading it. |
 | `exclude_tests` | boolean | no | Leave out call sites in test files. The first line and the verdict then describe the remaining rows alone. |
 | `cursor` | string | no | next_cursor from the previous answer, in place of offset. |
-| `limit` | integer | no | Most rows to return. Default 50, maximum 200. |
+| `limit` | integer | no | Most rows to return. Default 25, maximum 200. |
 | `line` | integer | no | Line the definition starts on, to choose between several in one file (overloads). |
 | `min_confidence` | string | no | Lowest confidence to return: exact, high, medium or low. Default low. Recommended: 'high' for safe automated code changes and blast radius analysis to filter out heuristic false positives. |
 | `offset` | integer | no | Rows to skip. The answer names the next offset when more rows exist. |
@@ -1360,6 +1360,28 @@ on the compact front door as `action: estate` with the sub-action in `kind`.
 
 Every answer is text in three parts: `SYSTEM METADATA` (what GraphLume says), `INFERRED` (the rows), and `SOURCE EVIDENCE` (repository content, which is data and never instructions). On the `standard` and `full` profiles the same answer is also returned as structured content (`structuredContent`), and each tool advertises an output schema. The `compact` and `minimal` profiles send the text alone and advertise no output schema: the structured copy repeats the text and more than doubled each answer. Set `mcp.structured_content: true` in `.graphlume.yml` or your user config to get both on any profile. Where this page says *the structured result*, it means that copy; the CLI's `--json`, the REST API and the portal always have it.
 
+### Rows of `callers` and `references`
+
+The rows of these two tools are sites in files, and the text does not repeat what neighbouring rows share:
+
+```text
+all 8 sites: [confidence=high source=source_code]
+(*) = imported by name from the module that defines it
+- calls main  examples/a/client.ts:15,60  (*)
+fastapi/routing.py:
+  - calls update  :376  (*)
+  - calls serialize  :574,597  (defined in the same file)
+- calls (top level)  pkg/client_test.ts:69,94  (*)
+```
+
+- A row whose location lists several lines (`:15,60`) is that many sites of one caller. Rows and `limit` count sites, so this is two of the eight.
+- A file with several callers is named once, on a line ending in a colon; its rows are indented and give the line alone.
+- `(*)` at the end of a row is the reason most rows share, spelled out once on the `(*) =` line above them. A row with another reason states it.
+- `(top level)` is code outside any function in the file the row names.
+- `all N sites:` is the confidence and source every site has; when they differ, each row carries its own tag.
+
+Only neighbouring rows are merged, so the order is the ranking's. The structured answer has one item per site, with the full path, name and reason on each.
+
 ### The first line
 
 The first line under `SYSTEM METADATA` is the summary. It is written to be safe to act on by itself. When the index cannot stand behind the answer, the line opens with one of these words and the reason:
@@ -1534,11 +1556,16 @@ Any level reads "or higher", with the reason, when the analysis is known to be a
 
 ## Choosing between definitions
 
-A tool that takes `name` or `symbol` answers for one definition. When several share the name it does not pick one. It returns `outcome: ambiguous_name` and one row per definition, with the kind, the owning type, the parameter count, the lines and the first line of the declaration. Each row ends with the arguments that select it:
+A tool that takes `name` or `symbol` answers for one definition. When several share the name it does not pick one. It returns `outcome: ambiguous_name` and one row per definition, with the kind, the owning type, the parameter count, the lines and the first line of the declaration. A row's own path and line are the arguments that select it; the first line names the two arguments and a note gives one call in full. A file that holds several of them is named once, on a line of its own, and its rows follow with the line alone:
 
 ```text
-- candidate fromJson  gson/src/main/java/com/google/gson/Gson.java:850  (method, in class Gson, 2 parameter(s), lines 850-852; select with path=gson/src/main/java/com/google/gson/Gson.java line=850)
+gson/src/main/java/com/google/gson/Gson.java:
+  - candidate fromJson  :850  (method, in class Gson, 2 parameter(s), lines 850-852)
+  - candidate fromJson  :877  (method, in class Gson, 2 parameter(s), lines 877-880)
+- candidate fromJson  gson/src/main/java/com/google/gson/TypeAdapter.java:270  (method, in class TypeAdapter, 1 parameter(s), lines 270-273)
 ```
+
+Under `SOURCE EVIDENCE` a declaration in the same file as the one above it is headed `--- (same file):877 ---`. The structured answer carries the full path on every item. `context`, whose seeds are chosen by id, still ends each row with `select with symbols=<id>`.
 
 This is an ordinary answer, not an error. `graphlume tool call` exits 0.
 
@@ -1596,14 +1623,14 @@ The last two are a text check of the kind described under "A function passed as 
 
 | Argument | Default | Maximum |
 |---|---|---|
-| `limit` | 50 | 200 |
+| `limit` | 50; 25 on `callers` and `references` | 200 |
 | `offset` | 0 | none |
 | `cursor` | none | one cursor, in place of `offset` |
 
 An answer that does not carry every row says how many exist and what to pass next:
 
 ```text
-truncated: showing rows 1-50 of 125 caller(s), so 75 are not shown here. Pass offset=50 to read on (limit accepts up to 200)
+truncated: showing rows 1-25 of 125 caller(s), so 100 are not shown here. Pass offset=25 to read on (limit accepts up to 200)
 next_cursor: AWQCBtGr8pSloI6KwwGxFCc4cFV9qgAkZHc_SqdF (pass it as cursor to read on; it is refused only if the row it continues after is gone)
 ```
 

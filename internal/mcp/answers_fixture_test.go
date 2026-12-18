@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -254,12 +255,20 @@ func rowCount(text string) int {
 			inRows = true
 		case strings.HasPrefix(line, "=== "):
 			inRows = false
-		case inRows && strings.HasPrefix(line, "- "):
+		case inRows && strings.HasPrefix(strings.TrimLeft(line, " "), "- "):
+			// A callers or references row under a file line is indented, and
+			// one row can stand for several sites: "path:15,60".
 			n++
+			if m := siteLinesRE.FindString(line); m != "" {
+				n += strings.Count(m, ",")
+			}
 		}
 	}
 	return n
 }
+
+// siteLinesRE matches the line list of a row that stands for several sites.
+var siteLinesRE = regexp.MustCompile(`:\d+(,\d+)+(  |$)`)
 
 // wellBound adds enough bound references in lang that its binding rate clears
 // the coverage floor, so a test about something else is not also a test of the

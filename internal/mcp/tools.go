@@ -1391,6 +1391,15 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 	if note := floorNote(minConf, dropped); note != "" {
 		resp.Notes = append(resp.Notes, note)
 	}
+	// One definition is shown with its body, up to the excerpt limit. Several
+	// are several candidates for the one the caller meant, and the first line
+	// says to pass a path and line to see one: each is shown by its opening
+	// lines, enough to tell them apart, so five namesakes do not cost five
+	// bodies (they were 18 KB of the benchmark's 50 KB of definition answers).
+	excerptLines := 0
+	if len(shown) > 1 {
+		excerptLines = namesakeExcerptLines
+	}
 	for _, sym := range shown {
 		resp.Items = append(resp.Items, Item{
 			Kind:       sym.Kind,
@@ -1407,7 +1416,7 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 			// file, which is the one outcome this server exists to prevent.
 			// Served from the index rather than the filesystem, so what the
 			// agent reads is what GraphLume analysed.
-			Excerpt: s.symbolExcerpt(ctx, runID, sym),
+			Excerpt: s.symbolExcerptLines(ctx, runID, sym, excerptLines),
 		})
 		if it, ok := s.markedItem(ctx, runID, sym); ok {
 			resp.Items = append(resp.Items, it)
@@ -1440,12 +1449,30 @@ func (s *Server) getSymbol(ctx context.Context, req *sdk.CallToolRequest, args s
 // isError would teach the agent the toolset is broken over a condition it can
 // neither see nor fix. See the isError policy in server.go.
 func (s *Server) symbolExcerpt(ctx context.Context, runID int64, sym registry.SymbolHit) string {
+	return s.symbolExcerptLines(ctx, runID, sym, 0)
+}
+
+// namesakeExcerptLines is how many lines of each definition are shown when
+// several share the name asked for.
+const namesakeExcerptLines = 8
+
+// symbolExcerptLines is symbolExcerpt held to at most maxLines lines; zero
+// means the server's excerpt limit alone. A definition longer than what is
+// shown ends with the same truncation mark Bound writes.
+func (s *Server) symbolExcerptLines(ctx context.Context, runID int64, sym registry.SymbolHit, maxLines int) string {
 	lines := sym.EndLine - sym.StartLine + 1
 	if lines < 1 {
 		lines = 1
 	}
 	if s.limits.MaxExcerptLines > 0 {
 		lines = min(lines, s.limits.MaxExcerptLines)
+	}
+	if maxLines > 0 && lines > maxLines {
+		text, err := s.deps.Registry.FileExcerpt(ctx, runID, sym.FilePath, sym.StartLine, maxLines)
+		if err != nil || text == "" {
+			return ""
+		}
+		return strings.TrimRight(text, "\n") + "\n… (truncated)"
 	}
 	text, err := s.deps.Registry.FileExcerpt(ctx, runID, sym.FilePath, sym.StartLine, lines)
 	if err != nil {
@@ -1512,7 +1539,7 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 	if err != nil {
 		return failFrom(err, "%v", err)
 	}
-	page, err := s.page(args.pageArg, label+"(s)")
+	page, err := s.pageOf(args.pageArg, label+"(s)", siteListDefaultRows)
 	if err != nil {
 		return pageFailure(err)
 	}
@@ -1526,6 +1553,7 @@ func (s *Server) relationshipQueryOf(ctx context.Context, req *sdk.CallToolReque
 		return shortCircuit, lookup.Resp, nil
 	}
 	resp, target, runID := lookup.Resp, lookup.Target, lookup.RunID
+	resp.groupSites = true
 
 	// The TOTAL, not the number of rows in this answer: "how many callers" is
 	// the question, and the first line must answer it even when the rows are a

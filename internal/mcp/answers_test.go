@@ -436,12 +436,15 @@ func TestAnAmbiguousNameIsAnAnswerNotAnInternalError(t *testing.T) {
 			if !strings.Contains(text, "outcome: "+outcomeAmbiguous) {
 				t.Errorf("no outcome line:\n%s", text)
 			}
-			// Each candidate once, told apart, with the arguments that select it.
+			// Each candidate once, told apart, at the path and line that
+			// select it: the file named once for its rows, and the arguments
+			// spelled out once, in the note's example, under this tool's own
+			// parameter names.
 			for _, want := range []string{
-				fmt.Sprintf("select with %s=src/Gson.java %s=10", st.pathParam, st.lineParam),
-				fmt.Sprintf("select with %s=src/Gson.java %s=20", st.pathParam, st.lineParam),
-				fmt.Sprintf("select with %s=src/Gson.java %s=30", st.pathParam, st.lineParam),
-				fmt.Sprintf("select with %s=src/Adapter.java %s=10", st.pathParam, st.lineParam),
+				"\nsrc/Gson.java:\n", "  :10  (", "  :20  (", "  :30  (",
+				"- candidate fromJson  src/Adapter.java:10  (",
+				fmt.Sprintf("%s=src/Adapter.java %s=10", st.pathParam, st.lineParam),
+				fmt.Sprintf("Pass the %s and %s of one row below", st.pathParam, st.lineParam),
 				"in class Gson", "in class Adapter", "3 parameter(s)", "1 parameter(s)",
 			} {
 				if !strings.Contains(text, want) {
@@ -450,6 +453,9 @@ func TestAnAmbiguousNameIsAnAnswerNotAnInternalError(t *testing.T) {
 			}
 			if n := rowCount(text); n != 4 {
 				t.Errorf("%d candidate rows, want 4", n)
+			}
+			if strings.Contains(text, "select with") {
+				t.Errorf("a row repeats its own path and line as arguments:\n%s", text)
 			}
 			if _, urged := containsAny(text, goAheadWords); urged {
 				t.Errorf("a list of candidates was graded as if it were the answer:\n%s", text)
@@ -706,17 +712,17 @@ func TestListToolsSayHowManyRowsExistAndHowToReadOn(t *testing.T) {
 	fs := serverFor(t, manyCallers)
 
 	text, _ := answer(t, fs.sess, "callers", map[string]any{"name": "cn"})
-	if n := rowCount(text); n != 50 {
-		t.Errorf("default page carries %d rows, want 50", n)
+	if n := rowCount(text); n != siteListDefaultRows {
+		t.Errorf("default page carries %d rows, want %d", n, siteListDefaultRows)
 	}
 	first := firstLine(text)
-	if !strings.HasPrefix(first, leadIncomplete+" — rows 1-50 of 180 are shown. ") ||
+	if !strings.HasPrefix(first, leadIncomplete+" — rows 1-25 of 180 are shown. ") ||
 		!strings.Contains(first, "180 caller(s) of cn (ui/cn.go:5)") {
 		t.Errorf("first line does not give the total and say rows were cut: %q", first)
 	}
 	for _, want := range []string{
-		"showing rows 1-50 of 180 caller(s), so 130 are not shown here",
-		"Pass offset=50 to read on", "limit accepts up to 200",
+		"showing rows 1-25 of 180 caller(s), so 155 are not shown here",
+		"Pass offset=25 to read on", "limit accepts up to 200",
 		"verdict: incomplete",
 	} {
 		if !strings.Contains(text, want) {
@@ -1240,7 +1246,7 @@ func TestToolsCountMode(t *testing.T) {
 	}
 	// The same call without the flag still pages.
 	full, _ := answer(t, fs.sess, "callers", map[string]any{"name": "cn"})
-	if n := rowCount(full); n != 50 {
-		t.Errorf("default page carries %d rows, want 50", n)
+	if n := rowCount(full); n != siteListDefaultRows {
+		t.Errorf("default page carries %d rows, want %d", n, siteListDefaultRows)
 	}
 }

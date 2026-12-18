@@ -20,12 +20,14 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/internal/capability/redirect"
 	"github.com/sutrakam/graphlume/internal/capability/tests"
 	"github.com/sutrakam/graphlume/internal/capability/tracelookup"
 	"github.com/sutrakam/graphlume/internal/compile"
+	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/security"
 	"github.com/sutrakam/graphlume/internal/verify"
 )
@@ -266,6 +268,12 @@ type Response struct {
 	// budget, at MaxBytesForTokens, rather than the whole answer by the
 	// server's default (see byteBudget). Zero means no override.
 	maxBytes int
+
+	// groupSites is set by a tool whose rows are sites in files (callers,
+	// references): the text names a file once for the rows in it and writes
+	// one row for a caller's several lines (see writeSiteRows). The items, the
+	// paging and the structured answer are unchanged.
+	groupSites bool
 
 	// wholeExcerpt is set by a tool whose one item IS the answer (skeleton,
 	// outline): its excerpt is bounded by the response's total size, not by
@@ -1618,6 +1626,10 @@ func evidenceBlockLen(it Item) int {
 	return n
 }
 
+// sameFileHeading stands for the path in an evidence heading whose block is in
+// the same file, at the same content hash, as the block above it.
+const sameFileHeading = "(same file)"
+
 // contentHashShown is how much of a content hash an evidence heading shows:
 // enough to tell two versions of a file apart, the whole of it in the JSON.
 const contentHashShown = 16
@@ -1773,64 +1785,47 @@ func (r *Response) RenderText() string {
 		// the verdict above them already says the same thing; a mixed answer
 		// still tags each row, since there the tag is what tells them apart.
 		shared := sharedTag(r.Items)
-		if shared != "" {
+		switch {
+		case shared != "" && r.groupSites:
+			// A grouped row can stand for several sites, so count sites.
+			fmt.Fprintf(&b, "all %d sites: %s\n", len(r.Items), shared)
+		case shared != "":
 			fmt.Fprintf(&b, "all %d rows: %s\n", len(r.Items), shared)
 		}
-		for _, it := range r.Items {
-			b.WriteString("-")
-			if it.Kind != "" {
-				fmt.Fprintf(&b, " %s", singleLine(it.Kind))
+		if r.groupSites {
+			writeSiteRows(&b, r.Items, shared != "")
+		} else {
+			for _, it := range r.Items {
+				writeRow(&b, "- ", it, rowPathFull, "", shared != "")
 			}
-			if it.Name != "" {
-				fmt.Fprintf(&b, " %s", singleLine(it.Name))
-			}
-			if it.Path != "" {
-				fmt.Fprintf(&b, "  %s", singleLine(it.Path))
-				if it.Line > 0 {
-					fmt.Fprintf(&b, ":%d", it.Line)
-					if it.EndLine > it.Line {
-						fmt.Fprintf(&b, "-%d", it.EndLine)
-					}
-				}
-			}
-			if it.Confidence != "" && shared == "" {
-				fmt.Fprintf(&b, "  [confidence=%s", singleLine(it.Confidence))
-				if it.Source != "" {
-					fmt.Fprintf(&b, " source=%s", singleLine(it.Source))
-				}
-				b.WriteString("]")
-			}
-			if it.DiscoveryMode != "" {
-				fmt.Fprintf(&b, "  [discovery_mode=%s]", singleLine(it.DiscoveryMode))
-			}
-			if it.NoteState != "" {
-				fmt.Fprintf(&b, "  [note_state=%s]", singleLine(it.NoteState))
-			}
-			if it.Why != "" {
-				fmt.Fprintf(&b, "  (%s)", singleLine(it.Why))
-			}
-			// The back-reference stands where the excerpt would have been
-			// announced, on the metadata side of the trust boundary.
-			if it.Elided != "" {
-				fmt.Fprintf(&b, "  [%s]", singleLine(it.Elided))
-			}
-			b.WriteString("\n")
 		}
 	}
 
 	if hasContent {
 		b.WriteString("\n=== " + sectionEvidence + " ===\n")
 		b.WriteString(untrustedPreamble + "\n")
+		// In an answer whose rows are grouped by file (groupSites), a block in
+		// the same file as the block before it, at the same content hash, says
+		// "(same file)" for the path and does not repeat the hash: a list of
+		// namesakes in generated files spent 95 bytes a block on a path the
+		// reader was just given. Other answers keep the full heading; the
+		// portal's pack screen reads them.
+		prevPath, prevHash, first := "", "", true
 		for _, it := range r.Items {
 			if it.Excerpt == "" {
 				continue
 			}
-			fmt.Fprintf(&b, "\n--- %s", singleLine(it.Path))
-			if it.Line > 0 {
-				fmt.Fprintf(&b, ":%d", it.Line)
+			if r.groupSites && !first && it.Path != "" && it.Line > 0 && it.Path == prevPath && it.ContentHash == prevHash {
+				fmt.Fprintf(&b, "\n--- %s:%d ---\n", sameFileHeading, it.Line)
+			} else {
+				fmt.Fprintf(&b, "\n--- %s", singleLine(it.Path))
+				if it.Line > 0 {
+					fmt.Fprintf(&b, ":%d", it.Line)
+				}
+				b.WriteString(hashTag(it.ContentHash))
+				b.WriteString(" ---\n")
 			}
-			b.WriteString(hashTag(it.ContentHash))
-			b.WriteString(" ---\n")
+			prevPath, prevHash, first = it.Path, it.ContentHash, false
 			excerpt := evidenceText(it.Excerpt)
 			b.WriteString(excerpt)
 			if !strings.HasSuffix(excerpt, "\n") {
@@ -1864,4 +1859,193 @@ func sharedTag(items []Item) string {
 		t += " source=" + singleLine(items[0].Source)
 	}
 	return "[" + t + "]"
+}
+
+// How a row names where it is: the path and line, or the line alone under a
+// line that already named the file.
+const (
+	rowPathFull = iota
+	rowLineOnly
+)
+
+// writeRow writes one INFERRED row. lines, when set, replaces the item's own
+// line with a list ("18,60"): the lines of the sites the row stands for.
+// tagShared leaves the confidence tag out, because one line above the rows
+// already said it for all of them.
+func writeRow(b *strings.Builder, lead string, it Item, pathMode int, lines string, tagShared bool) {
+	writeRowWhy(b, lead, it, pathMode, lines, tagShared, false, "")
+}
+
+// writeRowWhy is writeRow for a grouped answer (sites): the caller's name is
+// shortened where the row names its file, and a reason equal to commonWhy,
+// which a line above the rows spelled out once, is printed as its mark.
+func writeRowWhy(b *strings.Builder, lead string, it Item, pathMode int, lines string, tagShared, sites bool, commonWhy string) {
+	b.WriteString(strings.TrimSuffix(lead, " "))
+	if it.Kind != "" {
+		fmt.Fprintf(b, " %s", singleLine(it.Kind))
+	}
+	if name := siteName(it, sites); name != "" {
+		fmt.Fprintf(b, " %s", singleLine(name))
+	}
+	if it.Path != "" {
+		b.WriteString("  ")
+		if pathMode == rowPathFull {
+			b.WriteString(singleLine(it.Path))
+		}
+		switch {
+		case lines != "":
+			b.WriteString(":" + lines)
+		case it.Line > 0:
+			fmt.Fprintf(b, ":%d", it.Line)
+			if it.EndLine > it.Line {
+				fmt.Fprintf(b, "-%d", it.EndLine)
+			}
+		}
+	}
+	if it.Confidence != "" && !tagShared {
+		fmt.Fprintf(b, "  [confidence=%s", singleLine(it.Confidence))
+		if it.Source != "" {
+			fmt.Fprintf(b, " source=%s", singleLine(it.Source))
+		}
+		b.WriteString("]")
+	}
+	if it.DiscoveryMode != "" {
+		fmt.Fprintf(b, "  [discovery_mode=%s]", singleLine(it.DiscoveryMode))
+	}
+	if it.NoteState != "" {
+		fmt.Fprintf(b, "  [note_state=%s]", singleLine(it.NoteState))
+	}
+	switch {
+	case it.Why == "":
+	case commonWhy != "" && it.Why == commonWhy:
+		b.WriteString("  " + commonWhyMark)
+	default:
+		fmt.Fprintf(b, "  (%s)", singleLine(it.Why))
+	}
+	// The back-reference stands where the excerpt would have been
+	// announced, on the metadata side of the trust boundary.
+	if it.Elided != "" {
+		fmt.Fprintf(b, "  [%s]", singleLine(it.Elided))
+	}
+	b.WriteString("\n")
+}
+
+// commonWhyMark stands, at the end of a row, for the reason most rows share,
+// which one line above the rows gives in full.
+const commonWhyMark = "(*)"
+
+// commonWhyMinRows is how many rows must share a reason before it is said
+// once: below it the line that spells the reason out costs more than it saves.
+const commonWhyMinRows = 5
+
+// commonWhy is the reason the most rows of a grouped answer give for their
+// binding, when at least commonWhyMinRows give it; empty otherwise. In the
+// benchmark's callers answers one sentence ("imported by name from a package
+// that re-exports it") ended 24 of 25 rows and was 40% of each.
+func commonWhy(items []Item) string {
+	counts := map[string]int{}
+	best, bestN := "", 0
+	for _, it := range items {
+		if it.Why == "" {
+			continue
+		}
+		counts[it.Why]++
+		// The first to reach a count wins a tie, so the choice is stable.
+		if counts[it.Why] > bestN {
+			best, bestN = it.Why, counts[it.Why]
+		}
+	}
+	if bestN < commonWhyMinRows || len(best) <= len(commonWhyMark) {
+		return ""
+	}
+	return best
+}
+
+// siteName is the name a grouped row prints. Code outside any function is
+// recorded as "(top level of <path>)"; in a row that names the same path it
+// is "(top level)", since the path beside it says of what.
+func siteName(it Item, sites bool) string {
+	if sites && it.Path != "" && it.Name == registry.FileCallerName(it.Path) {
+		return "(top level)"
+	}
+	return it.Name
+}
+
+// sameSite reports whether two rows differ in their line alone, so that one
+// row listing both lines says everything the two said.
+func sameSite(a, b Item) bool {
+	return a.Kind == b.Kind && a.Name == b.Name && a.Path == b.Path && a.Path != "" &&
+		a.Line > 0 && b.Line > 0 && a.EndLine <= a.Line && b.EndLine <= b.Line &&
+		a.Confidence == b.Confidence && a.Source == b.Source &&
+		a.DiscoveryMode == b.DiscoveryMode && a.NoteState == b.NoteState &&
+		a.Why == b.Why && a.Elided == b.Elided
+}
+
+// writeSiteRows writes the rows of a callers or references answer without
+// repeating what neighbouring rows share.
+//
+// Measured on the benchmark's callers answers, a row was about 130 bytes of
+// which the path was 45 and the caller's name, when the caller is a test
+// file's top level, the same path again. So:
+//
+//   - consecutive rows that differ only in their line become one row with the
+//     lines listed: "- calls main  src/client.ts:15,60  (...)";
+//   - a file with several such rows is named once, on a line of its own ending
+//     in a colon, and its rows follow indented with the line alone;
+//   - "(top level of <path>)" is "(top level)", since the row names that path;
+//   - the reason most rows share is spelled out once above them and marked
+//     "(*)" on each (see commonWhy).
+//
+// Only NEIGHBOURS are merged, so the rows keep the order they were ranked in,
+// and nothing is dropped: every line of every item is printed. The text is
+// never longer than one row per item would be (the file line is used only
+// where it saves bytes), so the size model that bounds an answer, which
+// charges one row per item, still bounds this.
+func writeSiteRows(b *strings.Builder, items []Item, tagShared bool) {
+	why := commonWhy(items)
+	if why != "" {
+		fmt.Fprintf(b, "%s = %s\n", commonWhyMark, singleLine(why))
+	}
+	type row struct {
+		it    Item
+		lines string
+		n     int
+	}
+	for i := 0; i < len(items); {
+		// The run of items in one file.
+		j := i + 1
+		for j < len(items) && items[i].Path != "" && items[j].Path == items[i].Path {
+			j++
+		}
+		var rows []row
+		for k := i; k < j; k++ {
+			if n := len(rows); n > 0 && sameSite(rows[n-1].it, items[k]) {
+				rows[n-1].lines += "," + strconv.Itoa(items[k].Line)
+				rows[n-1].n++
+				continue
+			}
+			rows = append(rows, row{it: items[k], n: 1})
+		}
+		for r := range rows {
+			if rows[r].n > 1 {
+				rows[r].lines = strconv.Itoa(rows[r].it.Line) + rows[r].lines
+			} else {
+				rows[r].lines = ""
+			}
+		}
+		path := singleLine(items[i].Path)
+		// Naming the file once costs its line and two bytes of indent a row;
+		// it saves the path on every row.
+		if k := len(rows); k >= 2 && (k-1)*len(path) >= 2*k+2 {
+			b.WriteString(path + ":\n")
+			for _, r := range rows {
+				writeRowWhy(b, "  - ", r.it, rowLineOnly, r.lines, tagShared, true, why)
+			}
+		} else {
+			for _, r := range rows {
+				writeRowWhy(b, "- ", r.it, rowPathFull, r.lines, tagShared, true, why)
+			}
+		}
+		i = j
+	}
 }

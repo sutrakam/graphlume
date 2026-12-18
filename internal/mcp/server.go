@@ -845,6 +845,9 @@ func addTool[In, Out any](s *Server, allowed map[string]bool, t *sdk.Tool, h sdk
 	if s.deps.RootRouter != nil && derived {
 		addRootArg[In](t)
 	}
+	if d, ok := siteListLimitDescriptions[t.Name]; ok {
+		describeArg[In](t, "limit", d)
+	}
 	if s.deps.declareArgs {
 		names := inputArgNames[In]()
 		if sc, ok := t.InputSchema.(*jsonschema.Schema); ok && sc != nil {
@@ -1704,6 +1707,42 @@ func addProjectArg[In any](t *sdk.Tool) {
 		Description: projectArgDescription,
 	}
 	t.InputSchema = schema
+}
+
+// siteListLimitDescriptions is what `limit` says on the tools whose default
+// page is siteListDefaultRows. The argument type is shared with every list
+// tool, whose default is the server's, so these two state their own.
+var siteListLimitDescriptions = map[string]string{
+	"callers":    "Most rows to return. Default 25, maximum 200.",
+	"references": "Most rows to return. Default 25, maximum 200.",
+}
+
+// describeArg replaces the description of one argument in a tool's input
+// schema, deriving the schema from In first when the tool has none yet (the
+// same derivation the SDK would do, as addProjectArg does it).
+func describeArg[In any](t *sdk.Tool, arg, description string) {
+	sc, _ := t.InputSchema.(*jsonschema.Schema)
+	if t.InputSchema == nil {
+		rt := reflect.TypeFor[In]()
+		if rt.Kind() == reflect.Pointer {
+			rt = rt.Elem()
+		}
+		if rt.Kind() != reflect.Struct {
+			return
+		}
+		derived, err := jsonschema.ForType(rt, &jsonschema.ForOptions{})
+		if err != nil || derived == nil || derived.Type != "object" {
+			return
+		}
+		sc = derived
+	}
+	if sc == nil {
+		return
+	}
+	if p, ok := sc.Properties[arg]; ok && p != nil {
+		p.Description = description
+		t.InputSchema = sc
+	}
 }
 
 // writingTools are the tools that change the repository. Every other tool

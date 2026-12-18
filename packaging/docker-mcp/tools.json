@@ -21,7 +21,7 @@
       {
         "name": "limit",
         "type": "integer",
-        "desc": "Most rows to return. Default 50, maximum 200."
+        "desc": "Most rows to return. Default 25, maximum 200."
       },
       {
         "name": "line",
@@ -231,7 +231,7 @@
       {
         "name": "limit",
         "type": "integer",
-        "desc": "Most rows to return. Default 50, maximum 200."
+        "desc": "Most rows to return. Default 25, maximum 200."
       },
       {
         "name": "line",

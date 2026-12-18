@@ -66,12 +66,30 @@ type pageArg struct {
 // A cursor is opened here, because the rows are read from its offset; it is
 // checked against the index and the question in reply, which knows both.
 func (s *Server) page(a pageArg, noun string) (*Page, error) {
+	return s.pageOf(a, noun, 0)
+}
+
+// siteListDefaultRows is how many rows callers and references return when the
+// caller names no limit.
+//
+// Half the general default. Measured over the benchmark's 25 callers
+// questions, the rows past the 25th were 36% of the row bytes, in the answers
+// an agent most often reads only the head of; the first line still gives the
+// total, and next_cursor (or limit, up to the maximum) reads the rest.
+const siteListDefaultRows = 25
+
+// pageOf is page with the tool's own default for an omitted limit; zero means
+// the server's (Limits.MaxItems). A server built with a smaller cap keeps it.
+func (s *Server) pageOf(a pageArg, noun string, defaultRows int) (*Page, error) {
 	if a.Limit < 0 || a.Offset < 0 {
 		return nil, fmt.Errorf("limit and offset must not be negative (got limit=%d offset=%d)", a.Limit, a.Offset)
 	}
 	limit := a.Limit
 	if limit == 0 {
 		limit = s.limits.MaxItems
+		if defaultRows > 0 && defaultRows < limit {
+			limit = defaultRows
+		}
 	}
 	limit = min(limit, s.maxPage())
 	p := &Page{Offset: a.Offset, Limit: limit, noun: noun, max: s.maxPage(), takesCursor: true, countOnly: a.CountOnly,
@@ -625,15 +643,26 @@ func (s *Server) disambiguate(ctx context.Context, req *sdk.CallToolRequest, run
 		shown = shown[:maxCandidateRows]
 	}
 	for _, c := range shown {
+		why := describeCandidate(c)
+		if q.ByID {
+			// The id is nowhere else in the row. A path and line are: the
+			// row's own location, which the first line and the note say to
+			// pass, so "select with path=... line=..." repeated it on every
+			// row (80 of a candidate row's 190 bytes, measured).
+			why += "; select with " + selectorArgs(q, c)
+		}
 		resp.Items = append(resp.Items, Item{
 			Kind: "candidate", Name: c.Name, FQN: c.FQN, Path: c.FilePath, Line: c.StartLine,
 			// No Confidence: these are definitions to choose between, not
 			// relationships, and a tier here would be graded into a verdict
 			// about an analysis that did not run.
-			Why:     describeCandidate(c) + "; select with " + selectorArgs(q, c),
+			Why:     why,
 			Excerpt: s.declarationLine(ctx, runID, c),
 		})
 	}
+	// Namesakes cluster in files (generated stubs, overloads): name each file
+	// once.
+	resp.groupSites = !q.ByID
 
 	if q.ByID {
 		if len(shown) > 0 {

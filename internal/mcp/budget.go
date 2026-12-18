@@ -124,7 +124,18 @@ func (r *Response) cutToBudget(tokens int) bool {
 	if fits(len(all)) {
 		return false
 	}
-	keep := sort.Search(len(all), func(n int) bool { return !fits(n + 1) })
+	var keep int
+	if r.groupSites {
+		// Grouped rows are not monotonic in size: the row that makes five
+		// share a reason, or two share a file, can make the text shorter. A
+		// binary search over such a predicate still returns a count that
+		// fits, but not always the largest, so count down instead. A page is
+		// 200 rows at most and a render is microseconds.
+		for keep = len(all) - 1; keep > 0 && !fits(keep); keep-- {
+		}
+	} else {
+		keep = sort.Search(len(all), func(n int) bool { return !fits(n + 1) })
+	}
 	r.Items = all[:keep]
 	// A paged answer continues after the last row kept, not the last row
 	// before the cut: the cursor and next offset follow what was returned.
