@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -436,8 +437,18 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 		from = `table_accesses a JOIN files f ON f.id = a.file_id`
 	}
 	args := append([]any{runID}, wargs...)
+	// The canonical name of each declared table, by symbol: an access is
+	// listed under the table it was bound to.
+	declared, err := r.tableSymbols(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[int64]string, len(declared))
+	for name, id := range declared {
+		names[id] = name
+	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT COALESCE((SELECT lower(t.name) FROM symbols t WHERE t.id = a.bound_symbol_id), a.table_name) AS shown,
+		SELECT a.table_name,
 		       COALESCE(a.bound_symbol_id, 0),
 		       SUM(CASE WHEN a.access IN ('READ','READ_WRITE') THEN 1 ELSE 0 END),
 		       SUM(CASE WHEN a.access IN ('WRITE','READ_WRITE') THEN 1 ELSE 0 END),
@@ -445,28 +456,55 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 		       SUM(CASE WHEN a.certain = 0 THEN 1 ELSE 0 END)
 		  FROM `+from+`
 		 WHERE a.index_run_id = ?`+where+`
-		   AND NOT (a.bound_symbol_id IS NULL AND a.table_name GLOB '`+model.EntityRefPrefix+`*')
-		 GROUP BY shown, a.bound_symbol_id
-		 ORDER BY COUNT(*) DESC, shown`, args...)
+		 GROUP BY a.table_name, a.bound_symbol_id
+		 ORDER BY COUNT(*) DESC, a.table_name`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: table usage: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	var out []TableUsage
+	at := map[int64]int{} // bound table symbol -> its row in out
+	merged := false
 	for rows.Next() {
 		var u TableUsage
 		var boundID sql.NullInt64
 		if err := rows.Scan(&u.Table, &boundID, &u.Readers, &u.Writers, &u.Accesses, &u.Uncertain); err != nil {
 			return nil, err
 		}
+		_, _, isRef := model.ParseEntityRef(u.Table)
 		if boundID.Valid && boundID.Int64 > 0 {
 			u.SymbolID = boundID.Int64
 			u.Declared = true
+			if name, ok := names[boundID.Int64]; ok {
+				u.Table = name
+			}
+			if i, seen := at[u.SymbolID]; seen {
+				out[i].Readers += u.Readers
+				out[i].Writers += u.Writers
+				out[i].Accesses += u.Accesses
+				out[i].Uncertain += u.Uncertain
+				merged = true
+				continue
+			}
+			at[u.SymbolID] = len(out)
+		} else if isRef {
+			continue
 		}
 		out = append(out, u)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if merged {
+		sort.SliceStable(out, func(a, b int) bool {
+			if out[a].Accesses != out[b].Accesses {
+				return out[a].Accesses > out[b].Accesses
+			}
+			return out[a].Table < out[b].Table
+		})
+	}
+	return out, nil
 }
 
 // Endpoints lists the run's HTTP endpoints with the handler each exposes.

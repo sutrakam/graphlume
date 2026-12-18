@@ -61,10 +61,16 @@ func tableEdges(t *testing.T, fixture string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	listed := map[string]bool{}
 	for _, u := range usage {
 		if strings.HasPrefix(u.Table, model.EntityRefPrefix) {
 			t.Errorf("the table report lists a model reference as a table: %q", u.Table)
 		}
+		// A table reached through its model and by its own name is one row.
+		if u.Declared && listed[u.Table] {
+			t.Errorf("the table report lists %q twice", u.Table)
+		}
+		listed[u.Table] = listed[u.Table] || u.Declared
 	}
 	return out
 }
