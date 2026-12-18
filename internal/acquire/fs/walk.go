@@ -187,11 +187,6 @@ type Walker struct {
 	// build-output excludes do not drop these dirs: build output is untracked.
 	trackedSourceDirs map[string]bool
 
-	// trackedIgnored is what git tracks that the ignore rules exclude, read
-	// once when the first rule excludes anything. See tracked.go.
-	trackedIgnoredOnce sync.Once
-	trackedIgnored     *trackedIgnored
-	trackedIgnoredErr  error
 
 	// detector decides each file's language. It carries the repository's
 	// index.language_overrides, which is why it belongs to the walker rather
@@ -590,6 +585,15 @@ type walkState struct {
 	// callback fails.
 	emitMu sync.Mutex
 	stop   context.CancelFunc
+
+	// trackedIgnored is what git tracks that the ignore rules exclude, read
+	// once per walk when the first rule excludes anything (tracked.go). Per
+	// walk, not per walker: watch keeps one walker across updates, and a set
+	// read before .gitignore grew a line dropped the tracked files it newly
+	// covered.
+	trackedIgnoredOnce sync.Once
+	trackedIgnored     *trackedIgnored
+	trackedIgnoredErr  error
 }
 
 func (st *walkState) fail(err error) {
@@ -751,7 +755,7 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 				if p.own {
 					continue
 				}
-				kept, err := st.w.trackedIgnoredFiles()
+				kept, err := st.trackedIgnoredFiles()
 				if err != nil {
 					st.fail(err)
 					return
@@ -778,7 +782,7 @@ func (st *walkState) walkDir(dir, rel string, rules ruleSet) {
 			if p.own {
 				continue
 			}
-			kept, err := st.w.trackedIgnoredFiles()
+			kept, err := st.trackedIgnoredFiles()
 			if err != nil {
 				st.fail(err)
 				return

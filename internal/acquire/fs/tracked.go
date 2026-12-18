@@ -49,9 +49,9 @@ func ownRuleExcludes(p *pattern) bool { return p != nil && p.own }
 
 // trackedIgnoredFiles reads the set once; it is empty for a tree git does not
 // track. The error is git not answering (see gitList).
-func (w *Walker) trackedIgnoredFiles() (*trackedIgnored, error) {
-	w.trackedIgnoredOnce.Do(func() { w.trackedIgnored, w.trackedIgnoredErr = loadTrackedIgnored(w.root) })
-	return w.trackedIgnored, w.trackedIgnoredErr
+func (st *walkState) trackedIgnoredFiles() (*trackedIgnored, error) {
+	st.trackedIgnoredOnce.Do(func() { st.trackedIgnored, st.trackedIgnoredErr = loadTrackedIgnored(st.w.root) })
+	return st.trackedIgnored, st.trackedIgnoredErr
 }
 
 func loadTrackedIgnored(root string) (*trackedIgnored, error) {

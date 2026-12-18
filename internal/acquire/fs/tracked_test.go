@@ -82,3 +82,49 @@ func TestTrackedIgnoredListingThatHangsFailsTheWalk(t *testing.T) {
 		}
 	})
 }
+
+// CLI end-to-end W1: watch keeps one walker across updates. With report/
+// added to .gitignore (its files still tracked), the second walk of that
+// walker dropped report/, because the set of tracked, ignored files was the
+// one read by the first walk.
+func TestTrackedIgnoredIsReadAgainByEachWalk(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not on PATH")
+	}
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		".gitignore":     ".gitleaks.toml\n",
+		".gitleaks.toml": "title = \"x\"\n",
+		"a.go":           "package a\n",
+		"report/r.go":    "package report\n",
+	})
+	for _, args := range [][]string{
+		{"init", "-q"}, {"config", "user.email", "t@example.com"}, {"config", "user.name", "T"},
+		{"add", ".gitignore", "a.go", "report/r.go"}, {"add", "-f", ".gitleaks.toml"}, {"commit", "-qm", "init"},
+	} {
+		if out, err := exec.Command(realGit, append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	w, err := NewWalker(root, config.Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	walk := func() []string {
+		got, err := w.Walk(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return indexedPaths(got)
+	}
+	if got := walk(); !slices.Contains(got, "report/r.go") || !slices.Contains(got, ".gitleaks.toml") {
+		t.Fatalf("first walk: %v", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".gitleaks.toml\nreport/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := walk(); !slices.Contains(got, "report/r.go") {
+		t.Errorf("after report/ was added to .gitignore the same walker dropped the tracked report/r.go: %v", got)
+	}
+}
