@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: 8559c307e49b2c88
+# source-fingerprint: b84c86169641e4ea
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -841,31 +841,6 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4)) SELECT e.src
 
 ### graph.(*Graph).readFileEdges
 WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
-  COMPOUND QUERY
-  LEFT-MOST SUBQUERY
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 2
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 2
-  SEARCH e USING INDEX idx_edges_src (src_id=?)
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 12
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-  UNION ALL
-  SEARCH ds USING INTEGER PRIMARY KEY (rowid=?)
-  LIST SUBQUERY 4
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  REUSE LIST SUBQUERY 4
-  SEARCH e USING INDEX idx_edges_dst (dst_id=?)
-  LIST SUBQUERY 5
-  SEARCH symbols USING COVERING INDEX idx_symbols_file (file_id=?)
-  CREATE BLOOM FILTER
-  SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
-  CORRELATED SCALAR SUBQUERY 8
-  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
-
-### graph.(*Graph).readFileEdges
-WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6,?7,?8,?9)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
@@ -2131,7 +2106,7 @@ SELECT f.path, f.language, f.size_bytes, (SELECT COUNT(*) FROM symbols s WHERE s
   SEARCH sr USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).FileSymbols
-SELECT id, name, start_line, end_line, fqn, kind, start_col, end_col, flags FROM symbols WHERE file_id = ? ORDER BY start_line, end_line DESC
+SELECT id, name, start_line, end_line, fqn, kind, start_col, end_col, flags FROM symbols WHERE file_id = ? ORDER BY start_line, end_line DESC, end_col = 0, start_col, end_col DESC, kind, fqn, id
   SEARCH symbols USING INDEX idx_symbols_file (file_id=?)
   USE TEMP B-TREE FOR ORDER BY
 
@@ -2802,6 +2777,14 @@ SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.signature, ''), COA
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
+### registry.(*Registry).PythonFilesMatching
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND f.path LIKE '%.py' ORDER BY f.path
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
 ### registry.(*Registry).PythonMountFiles
 SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? ORDER BY f.path
   SCAN files_fts VIRTUAL TABLE INDEX 0:M3
@@ -2953,6 +2936,10 @@ UPDATE index_runs SET status = ?, parse_failures = ? WHERE id = ? AND status IN 
 UPDATE invariants SET status = 'rejected', updated_at = ? WHERE id = ?
   SEARCH invariants USING INDEX sqlite_autoindex_invariants_1 (id=?)
 
+### registry.(*Registry).ReplaceDependencyEdges
+DELETE FROM edges WHERE index_run_id = ? AND detail LIKE ?
+  SEARCH edges USING INDEX edges_identity (index_run_id=?)
+
 ### registry.(*Registry).ReplaceDerivedEndpoints
 DELETE FROM symbols WHERE index_run_id = ? AND kind = ? AND instr(fqn, ?) > 0
   SEARCH symbols USING INDEX idx_symbols_fqn (index_run_id=?)
@@ -3093,6 +3080,47 @@ SELECT DISTINCT name FROM symbols NOT INDEXED WHERE index_run_id = ? AND kind = 
 ### registry.(*Registry).RunLayout
 SELECT path FROM files WHERE index_run_id = ? ORDER BY path
   SEARCH files USING COVERING INDEX sqlite_autoindex_files_1 (index_run_id=?)
+
+### registry.(*Registry).RunsWith
+SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 0, 0 FROM edges_v e JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.detail LIKE ?3 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), ep.name, 0, 0 FROM edges_v h JOIN symbols ep ON ep.id = h.src_id AND ep.kind = ?5 JOIN edges_v e ON e.src_id = ep.id AND e.kind = ?6 AND e.index_run_id = ?1 AND (e.detail LIKE ?3 OR e.detail = 'middleware') JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE h.index_run_id = ?1 AND h.dst_id = ?2 AND h.kind = ?6 AND COALESCE(h.detail, '') NOT LIKE ?3 AND COALESCE(h.detail, '') <> 'middleware' AND d.id <> ?2 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT d.name, d.kind, f.path, d.start_line, e.confidence, e.source, COALESCE(e.detail, ''), '', 1, 0 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN files f ON f.id = d.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 UNION ALL SELECT c.name, c.kind, f.path, c.start_line, e.confidence, e.source, COALESCE(e.detail, ''), d.name, 1, 1 FROM edges_v e JOIN symbols me ON me.id = e.src_id AND me.kind IN (?7, ?8) JOIN symbols d ON d.id = e.dst_id JOIN symbols c ON c.index_run_id = ?1 AND c.fqn = d.fqn || '.__call__' JOIN files f ON f.id = c.file_id WHERE e.index_run_id = ?1 AND e.src_id = ?2 AND e.kind = ?9 AND CASE e.confidence WHEN 'exact' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ?4 LIMIT ?10
+  COMPOUND QUERY
+  LEFT-MOST SUBQUERY
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  SEARCH d USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 24
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  UNION ALL
+  SEARCH e USING INDEX edges_identity (index_run_id=?)
+  CORRELATED SCALAR SUBQUERY 18
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH ep USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH d USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=? AND dst_id=?)
+  CORRELATED SCALAR SUBQUERY 14
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 20
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  UNION ALL
+  SEARCH me USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  CORRELATED SCALAR SUBQUERY 10
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH d USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 12
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+  UNION ALL
+  SEARCH me USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH e USING INDEX edges_identity (index_run_id=? AND src_id=?)
+  CORRELATED SCALAR SUBQUERY 6
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH d USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH c USING INDEX idx_symbols_fqn (index_run_id=? AND fqn=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 8
+  SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
 
 ### registry.(*Registry).RuntimeRoutes
 SELECT s.id, s.name, s.fqn, f.path, s.start_line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.doc = ? ORDER BY f.path, s.start_line, s.id
