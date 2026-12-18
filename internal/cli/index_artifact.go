@@ -24,6 +24,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	acquiregit "github.com/sutrakam/graphlume/internal/acquire/git"
 	"github.com/sutrakam/graphlume/internal/download"
 	"github.com/sutrakam/graphlume/internal/gitexec"
 	"github.com/sutrakam/graphlume/internal/indexer"
@@ -618,7 +619,7 @@ func pullIndexArtifact(cmd *cobra.Command, g *Global, opt pullOptions) (*pullRep
 			shortSHA(m.Commit), shortSHA(artCommit))
 	}
 	candidate := filepath.Join(extractDir, indexArtifactDB)
-	counts, err := admitIndexCandidate(cmd, candidate, m)
+	counts, err := admitIndexCandidate(cmd, g.Config().RepoRoot, candidate, m)
 	if err != nil {
 		return nil, err
 	}
@@ -771,7 +772,7 @@ func importIndexDir(cmd *cobra.Command, g *Global, dir string, force bool) (*imp
 		return nil, err
 	}
 	candidate := filepath.Join(stage, indexArtifactDB)
-	counts, err := admitIndexCandidate(cmd, candidate, m)
+	counts, err := admitIndexCandidate(cmd, g.Config().RepoRoot, candidate, m)
 	if err != nil {
 		return nil, err
 	}
@@ -1271,6 +1272,13 @@ func verifyIndexCandidate(cmd *cobra.Command, path string, m *indexManifest) (re
 	if err != nil {
 		return zero, err
 	}
+	// The manifest's checksum covers index.db only, so its commit is a claim
+	// the database itself must back: an edited commit installed another
+	// revision's index under a name it does not hold.
+	if run.GitRevision != "" && m.Commit != "" && !sameCommit(run.GitRevision, m.Commit) {
+		return zero, fmt.Errorf("refusing the artifact: the manifest says commit %s but the index was built at %s",
+			shortSHA(m.Commit), shortSHA(run.GitRevision))
+	}
 	if counts.Files != m.Files || counts.Symbols != m.Symbols || counts.Edges != m.Edges {
 		return zero, fmt.Errorf("refusing the artifact: the manifest says %d files, %d symbols, %d edges but the database holds %d, %d, %d",
 			m.Files, m.Symbols, m.Edges, counts.Files, counts.Symbols, counts.Edges)
@@ -1299,10 +1307,13 @@ func verifyIndexCandidate(cmd *cobra.Command, path string, m *indexManifest) (re
 // and the stored file text redacted as every local write redacts them.
 // Nothing is installed when any step fails, and the current index is not
 // touched.
-func admitIndexCandidate(cmd *cobra.Command, path string, m *indexManifest) (registry.Counts, error) {
+func admitIndexCandidate(cmd *cobra.Command, root, path string, m *indexManifest) (registry.Counts, error) {
 	counts, err := verifyIndexCandidate(cmd, path, m)
 	if err != nil {
 		return counts, err
+	}
+	if err := checkArtifactCommitHere(cmd.Context(), root, m.Commit); err != nil {
+		return registry.Counts{}, err
 	}
 	if err := redactCandidateSymbolText(cmd.Context(), path); err != nil {
 		return registry.Counts{}, fmt.Errorf("the downloaded index could not be redacted, so it was not installed: %w", err)
@@ -1311,6 +1322,39 @@ func admitIndexCandidate(cmd *cobra.Command, path string, m *indexManifest) (reg
 		return registry.Counts{}, fmt.Errorf("the downloaded index could not be redacted, so it was not installed: %w", err)
 	}
 	return counts, nil
+}
+
+// checkArtifactCommitHere refuses an index whose commit this repository
+// does not hold. Every check before it is about the file; this one is about
+// the checkout: another repository's snapshot passed them all, was installed
+// as READY, and answered 'symbol' with that repository's code. A project
+// that is not a git repository has nothing to check against.
+func checkArtifactCommitHere(ctx context.Context, root, commit string) error {
+	if commit == "" {
+		return nil
+	}
+	repo, err := acquiregit.Open(root)
+	if err != nil || !repo.IsRepo() {
+		return nil
+	}
+	if _, err := repo.ResolveRevision(ctx, commit); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		return fmt.Errorf("refusing the artifact: it describes commit %s, which this repository does not hold. "+
+			"It is another repository's index, or one built at a commit not fetched here yet "+
+			"(fetch it, then try again); run 'graphlume index' to build locally", shortSHA(commit))
+	}
+	return nil
+}
+
+// sameCommit compares two commit ids, either of which may be abbreviated.
+func sameCommit(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return len(a) >= 7 && strings.HasPrefix(b, a)
 }
 
 // maxStoredPathExamples bounds how many offending paths a refusal quotes.

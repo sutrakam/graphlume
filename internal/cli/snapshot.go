@@ -304,7 +304,7 @@ func pullSnapshot(cmd *cobra.Command, g *Global, from, sha string, force bool) (
 		return nil, err
 	}
 	candidate := filepath.Join(extractDir, indexArtifactDB)
-	counts, err := admitIndexCandidate(cmd, candidate, m)
+	counts, err := admitIndexCandidate(cmd, g.Config().RepoRoot, candidate, m)
 	if err != nil {
 		return nil, err
 	}
