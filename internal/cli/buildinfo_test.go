@@ -55,6 +55,9 @@ func TestBuildsWithDifferentTagsPrintDifferentVersions(t *testing.T) {
 		{"embedmodel,cgo_parser", []string{"cgo_parser", "embedmodel"}},
 		{"cgo_parser,embedmodel,cgo_parser", []string{"cgo_parser", "embedmodel"}},
 		{"otel graphlume_nootlp", []string{"graphlume_nootlp", "otel"}},
+		// The tags that choose the grammars are in every build and are not shown.
+		{"grammar_subset,gotreesitter_no_copyleft,grammar_subset_go,grammar_subset_c_sharp", nil},
+		{"grammar_subset,gotreesitter_no_copyleft,grammar_subset_go,embedmodel,cgo_parser", []string{"cgo_parser", "embedmodel"}},
 	}
 	lines := map[string]string{}
 	for _, c := range cases {

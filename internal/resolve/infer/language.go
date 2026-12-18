@@ -8,7 +8,7 @@ import (
 
 // # LanguageSpec — the binding constraint, made declarative
 //
-// GraphLume PARSES 206 grammars and RESOLVES four. The gap is not a missing
+// GraphLume PARSES 202 grammars and RESOLVES four. The gap is not a missing
 // algorithm; it is that everything resolution knows about a language was
 // scattered through the resolver as switches on a language name:
 //
@@ -1476,19 +1476,6 @@ func NewSpecs() *Specs {
 	})
 	crystal.ProximityIsEvidence = false
 	add(crystal)
-	// Nim. A module is a file, reached by `import a/b` and nothing else, and only the
-	// names it exports (`proc f*()`) are visible to its importers. A neighbour is no
-	// more in scope than any other file (ProximityIsEvidence off), and what a name
-	// reaches is filemodules.go's. Testament's tests are `t*.nim` under `tests/`, and
-	// unittest's `test_*.nim` and `*_test.nim`.
-	nim := scopeSpec("nim", []string{"nim"}, TestFiles{
-		Suffixes: []string{"_test.nim", "_tests.nim"},
-		Prefixes: []string{"test_"},
-		Dirs:     []string{"tests", "test"},
-	})
-	nim.ProximityIsEvidence = false
-	nim.MemberSeparators = sepDefault
-	add(nim)
 	// D. A module is a file, reached by `import a.b;`, and what a name reaches is
 	// what the file declares, what its class declares or what an import brings in
 	// (filemodules.go): a neighbour is no more in scope than any other file. Tests

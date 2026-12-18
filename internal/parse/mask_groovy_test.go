@@ -4,12 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 func groovyParser(t *testing.T) *genericParser {
 	t.Helper()
-	entry := grammars.DetectLanguageByName("groovy")
+	entry := grammarset.DetectLanguageByName("groovy")
 	if entry == nil {
 		t.Skip("no Groovy grammar")
 	}

@@ -38,6 +38,9 @@ ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
 # embedmodel compiles in the semantic model, which
 # scripts/release/build-model.sh must have put in internal/semantic/builtin.
+# The build adds GO_TAGS to the tags scripts/grammar-tags.sh prints, which
+# choose the grammars the binary links (internal/grammarset) and keep the
+# copyleft ones (caddy, disassembly, jq, nim) out of it.
 ARG GO_TAGS=""
 
 WORKDIR /src
@@ -48,7 +51,7 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     pkg=github.com/sutrakam/graphlume/internal/cli && \
-    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -tags "${GO_TAGS}" -trimpath \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -tags "$(sh scripts/grammar-tags.sh)${GO_TAGS:+,${GO_TAGS}}" -trimpath \
       -ldflags "-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${COMMIT} -X ${pkg}.BuildTime=${BUILD_TIME}" \
       -o /out/graphlume ./cmd/graphlume
 

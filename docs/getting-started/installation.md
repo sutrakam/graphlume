@@ -82,6 +82,8 @@ go install github.com/sutrakam/graphlume/cmd/graphlume@latest
 ```
 *Compiles the pure-Go binary with embedded Tree-sitter parsers and local SQLite, and puts it in `$(go env GOPATH)/bin`. Installed at a release tag (`@v1.1.0`, or `@latest`, which resolves to one), `graphlume version` reports that tag, read from the module version Go records in the binary; the commit and build time are stamped only by the release build, so they read `none` and `unknown`. A build from a checkout between tags reports `dev`.*
 
+*A `go install` build is for your own machine. `go install` cannot pass the build tags that choose the grammar set, so the binary it makes embeds every grammar table the parser library carries, including four GraphLume does not ship or load because their repositories are under a copyleft licence (caddy, disassembly and jq GPL-3.0; nim MPL-2.0). Release binaries do not contain them. To build one like a release, clone the repository and run `make build`.*
+
 ---
 
 ## 4. Precompiled Release Binaries

@@ -15,6 +15,8 @@ import (
 
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // The grammar contract: what the extractors ask of a
@@ -55,7 +57,7 @@ func languageQueries(entry grammars.LangEntry) map[string]string {
 // only node types and fields the bundled grammar has.
 func TestEveryQueryCompilesForItsGrammar(t *testing.T) {
 	for _, name := range PureGoBackend().Languages() {
-		entry := grammars.DetectLanguageByName(name)
+		entry := grammarset.DetectLanguageByName(name)
 		if entry == nil {
 			t.Errorf("%s: listed by the backend but no grammar entry", name)
 			continue
@@ -72,7 +74,7 @@ func TestEveryQueryCompilesForItsGrammar(t *testing.T) {
 			if role == "component definitions" {
 				// Hosted in the TypeScript grammar (sfc.go), not the
 				// component's own.
-				if tsEntry := grammars.DetectLanguageByName("typescript"); tsEntry != nil {
+				if tsEntry := grammarset.DetectLanguageByName("typescript"); tsEntry != nil {
 					lang = tsEntry.Language()
 				}
 			}
@@ -221,7 +223,7 @@ func TestNodeTypesComparedInCodeExistInAGrammar(t *testing.T) {
 	names := map[string]map[string]bool{}
 	for _, n := range PureGoBackend().Languages() {
 		known[n] = true
-		if e := grammars.DetectLanguageByName(n); e != nil {
+		if e := grammarset.DetectLanguageByName(n); e != nil {
 			if l := e.Language(); l != nil {
 				names[n] = grammarNodeTypes(l)
 			}
@@ -332,7 +334,7 @@ func TestEveryDeclarationNodeIsExtractedOrIgnored(t *testing.T) {
 	langs := append(LanguagesInTier(TierTyped), LanguagesInTier(TierResolved)...)
 	sort.Strings(langs)
 	for _, name := range langs {
-		entry := grammars.DetectLanguageByName(name)
+		entry := grammarset.DetectLanguageByName(name)
 		if entry == nil {
 			continue
 		}

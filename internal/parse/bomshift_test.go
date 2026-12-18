@@ -7,13 +7,10 @@ import (
 
 // TestBOMDoesNotIndentLineOne: for a grammar that reads the indentation of
 // line 1, a byte order mark must not count as three columns of it. The mark
-// blanked in place made Nim end each proc at its signature and YAML read the
-// document as an error. Positions stay those of the file as written: line 1
+// blanked in place made YAML read the document as an error. Positions stay those of the file as written: line 1
 // three bytes to the right, every other line unchanged.
 func TestBOMDoesNotIndentLineOne(t *testing.T) {
 	cases := []struct{ path, src string }{
-		{"a.nim", "import ./helpers\n\nproc shout(s: string): string =\n  s\n"},
-		{"a.nim", "proc first(): int =\n  1\n"},
 		{"compose.yaml", "name: shop\nx-env: &common\n  LOG_LEVEL: info\n"},
 	}
 	for _, c := range cases {

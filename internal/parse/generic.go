@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sutrakam/graphlume/internal/grammarset"
 	"github.com/sutrakam/graphlume/internal/langdetect"
 	"github.com/sutrakam/graphlume/internal/notebook"
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -121,7 +122,7 @@ const DefaultMaxSourceBytes = 2 << 20
 // CGO backend and callers outside this package compile against it.
 const MaxSourceBytes = DefaultMaxSourceBytes
 
-// genericParser extracts symbols for any of the 206 registered grammars using
+// genericParser extracts symbols for any of the 202 registered grammars using
 // tree-sitter tags queries.
 //
 // This is the Tier-1 path: it yields definitions, references and positions for
@@ -293,7 +294,7 @@ func (r *registry) plainFor(language string) Parser {
 	if language == "" {
 		return nil
 	}
-	entry := grammars.DetectLanguageByName(language)
+	entry := grammarset.DetectLanguageByName(language)
 	if entry == nil {
 		return nil
 	}
@@ -350,14 +351,14 @@ func ParseAllowance(reg Registry, language string, srcLen int) (time.Duration, b
 // ParseAllowance implements AllowanceReporter: the size-scaled allowance (see
 // budgetBase) under the configured ceiling.
 func (r *registry) ParseAllowance(language string, srcLen int) time.Duration {
-	if entry := grammars.DetectLanguageByName(language); entry != nil {
+	if entry := grammarset.DetectLanguageByName(language); entry != nil {
 		language = entry.Name
 	}
 	return r.cfg.budget(language, srcLen)
 }
 
 func (r *registry) Languages() []string {
-	all := grammars.AllLanguages()
+	all := grammarset.AllLanguages()
 	out := make([]string, 0, len(all))
 	for _, e := range all {
 		out = append(out, e.Name)
@@ -1546,7 +1547,7 @@ func (p *genericParser) alternate() *genericParser {
 		return nil
 	}
 	p.altOnce.Do(func() {
-		blob := grammars.BlobByName(p.entry.Name)
+		blob := grammarset.BlobByName(p.entry.Name)
 		if len(blob) == 0 {
 			return
 		}

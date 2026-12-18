@@ -129,7 +129,7 @@ We built GraphLume because we were tired of watching agents flounder in vector s
 |   Source Code (.go, .ts, .py, .java, .rs, .c, etc.)                     |
 |        │                                                                |
 |        ▼ (Tree-Sitter / SCIP Indexers)                                  |
-|   AST Extraction (Pure Go, 206 grammars, zero CGO)                      |
+|   AST Extraction (Pure Go, 202 grammars, zero CGO)                      |
 |        │                                                                |
 |        ▼                                                                |
 |   Symbol & Reference Registry (SQLite relational tables)                |

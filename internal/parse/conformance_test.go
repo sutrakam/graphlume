@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // The conformance fixtures are the definition of "supported" for a language:
@@ -75,7 +75,7 @@ func parserForLanguage(language string) (Parser, error) {
 		}
 		return &sfcParser{language: language, registry: reg}, nil
 	}
-	entry := grammars.DetectLanguageByName(language)
+	entry := grammarset.DetectLanguageByName(language)
 	if entry == nil {
 		return nil, fmt.Errorf("no grammar named %q", language)
 	}
@@ -231,7 +231,7 @@ func TestNoLanguageIsRegisteredTwice(t *testing.T) {
 		t.Errorf("more than one lang_*.go file registers a query for: %v", duplicateRegistrations)
 	}
 	for _, l := range HandWrittenLanguages() {
-		if grammars.DetectLanguageByName(l) == nil {
+		if grammarset.DetectLanguageByName(l) == nil {
 			t.Errorf("a definition query is registered for %q, which is not a bundled grammar", l)
 		}
 	}

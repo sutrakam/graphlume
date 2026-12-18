@@ -1,6 +1,23 @@
 # Developer entry points. Release builds go through scripts/publish.sh.
 
-.PHONY: portal-test audit-gate race-gate bench-hot
+.PHONY: build grammar-check portal-test audit-gate race-gate bench-hot
+
+# Builds bin/graphlume the way every build of GraphLume must be made: with the
+# tags scripts/grammar-tags.sh prints. They choose the tree-sitter grammars the
+# binary links (internal/grammarset/grammars.tsv); without them the parser
+# library embeds every grammar it carries, four copyleft ones among them
+# (caddy, disassembly, jq, nim). GO_TAGS adds tags, for example
+# `make build GO_TAGS=embedmodel`.
+comma := ,
+GO_TAGS ?=
+build:
+	CGO_ENABLED=0 go build -tags "$$(scripts/grammar-tags.sh)$(if $(GO_TAGS),$(comma)$(GO_TAGS))" -o bin/graphlume ./cmd/graphlume
+
+# Builds as `make build` does, then checks the grammar set under those tags and
+# that the binary holds none of the grammars GraphLume does not ship.
+grammar-check: build
+	GRAPHLUME_REQUIRE_RELEASE_GRAMMARS=1 go test -count=1 -tags "$$(scripts/grammar-tags.sh)" ./internal/grammarset/ ./scripts/release/checkgrammars/
+	go run ./scripts/release/checkgrammars bin/graphlume
 
 # Runs the portal browser tests (tests/portal). It never skips: with no Node
 # it fails with "portal browser tests not run: no Node".

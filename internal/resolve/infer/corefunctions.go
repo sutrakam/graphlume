@@ -404,16 +404,6 @@ func buildCoreFunctions() map[string]map[string]struct{} {
 		str str_to_var tan tanh type_string typeof var_to_bytes var_to_str weakref wrapf wrapi
 		assert float int len bool is_instance_of`)
 
-	// Nim: the `system` module, which every module imports. A bare call of one is the
-	// language's unless the file defines it (an overload of it, which the argument's
-	// type chooses: not read) or an import brings a repository definition of that name.
-	out["nim"] = words(`
-		abs add addr airlock assert card cast chr cmp contains copy dec declared defined del delete
-		deepCopy doAssert echo excl find getCurrentException getCurrentExceptionMsg high inc incl
-		insert isNil items len low max min new newSeq newSeqOfCap newString newStringOfCap ord pairs
-		pop pred quit readAll readFile readLine repr reset setLen shallowCopy sizeof succ swap
-		toFloat toInt typeof writeFile writeLine write zip`)
-
 	// D: object.d, which every module imports, and the std.stdio and std.conv calls
 	// that nearly every module has in scope. A bare call of one is the language's unless
 	// the file defines it or an import brings a repository definition of that name.

@@ -3,9 +3,8 @@ package multirepo
 import (
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
-
 	"github.com/sutrakam/graphlume/internal/analyze/api"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // everySpelling is one source text carrying a call and a route in each
@@ -54,7 +53,7 @@ func TestCoverageTableMatchesTheExtractors(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.file, func(t *testing.T) {
-			entry := grammars.DetectLanguage(row.file)
+			entry := grammarset.DetectLanguage(row.file)
 			if entry == nil {
 				t.Fatalf("the indexer recognises no language for %s, so the name %q in the "+
 					"coverage table can never match a member's file counts", row.file, row.language)

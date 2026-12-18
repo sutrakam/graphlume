@@ -38,7 +38,7 @@ var lineComment = map[string]string{
 	"proto": "// %s", "rescript": "// %s", "solidity": "// %s", "swift": "// %s",
 	"zig":    "// %s",
 	"python": "# %s", "ruby": "# %s", "bash": "# %s", "crystal": "# %s",
-	"elixir": "# %s", "julia": "# %s", "nim": "# %s", "perl": "# %s",
+	"elixir": "# %s", "julia": "# %s", "perl": "# %s",
 	"powershell": "# %s", "r": "# %s", "cmake": "# %s", "graphql": "# %s",
 	"hcl": "# %s", "gdscript": "# %s",
 	"clojure": "; %s", "erlang": "%% %s", "matlab": "%% %s",

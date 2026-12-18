@@ -45,7 +45,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // HeadBytes is how much of a file the content rules may look at.
@@ -210,7 +210,7 @@ func resolveLanguage(name string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
-	if e := grammars.DetectLanguageByName(name); e != nil {
+	if e := grammarset.DetectLanguageByName(name); e != nil {
 		return e.Name, true
 	}
 	// The library's alias table follows Linguist's display names and misses a
@@ -367,7 +367,7 @@ func libraryName(base string) string {
 	if g, ok := upperCaseExtensions[ext]; ok {
 		return g
 	}
-	if e := grammars.DetectLanguage(base); e != nil {
+	if e := grammarset.DetectLanguage(base); e != nil {
 		return e.Name
 	}
 	lower := strings.ToLower(ext)
@@ -375,7 +375,7 @@ func libraryName(base string) string {
 		return g
 	}
 	if lower != ext {
-		if e := grammars.DetectLanguage("x" + lower); e != nil {
+		if e := grammarset.DetectLanguage("x" + lower); e != nil {
 			return e.Name
 		}
 	}

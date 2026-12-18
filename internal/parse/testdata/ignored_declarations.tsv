@@ -127,13 +127,6 @@ javascript	using_declaration	a `using` resource declaration: a block-scoped loca
 kotlin	destructuring_declaration	binds several names from one value: a local in practice
 kotlin	multi_variable_declaration	binds several names from one value: a local in practice
 lua	implicit_variable_declaration	an assignment the grammar reads as a declaration; globals are not listed
-nim	conditional_declaration	a when block: its declarations are extracted from inside it
-nim	enum_field_declaration	an enum member: not definitions by the Nim fixture rule
-nim	field_declaration	a field: this language's fixture does not list fields (fixtures/langs/README.md leaves fields to each language)
-nim	parameter_declaration	a parameter: local to its function, not a definition
-nim	tuple_deconstruct_declaration	binds several names from one value: a local in practice
-nim	variant_declaration	a case branch of an object variant: its fields
-nim	variant_discriminator_declaration	the discriminator field of an object variant
 objc	atomic_declaration	an atomic qualifier, declares nothing
 objc	attribute_declaration	an attribute list ([[...]]) on a declaration, not a declaration
 objc	compatibility_alias_declaration	the bundled grammar reads `@compatibility_alias A B;` as an error, so there is no node to extract

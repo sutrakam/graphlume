@@ -313,8 +313,8 @@ func (r *Resolver) moduleExists(lang, module string) bool {
 	case "perl":
 		segs := strings.Split(module, "::")
 		return r.layout.HasStem(segs[len(segs)-1])
-	case "nim", "d":
-		// A module is a file, written by its path (parse.nimImport, parse.dImport).
+	case "d":
+		// A module is a file, written by its path (parse.dImport).
 		return r.layout.HasStem(path.Base(module))
 	}
 	return true

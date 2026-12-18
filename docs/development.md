@@ -11,6 +11,43 @@ go build ./... && go test -race ./...
 
 If that works you have a complete development environment.
 
+### Building a binary: the grammar tags
+
+Build the binary with `make build` (it writes `bin/graphlume`), or pass the
+same tags yourself:
+
+```bash
+go build -tags "$(scripts/grammar-tags.sh)" -o graphlume ./cmd/graphlume
+```
+
+The tags choose which tree-sitter grammars are compiled in. gotreesitter
+carries 206 and embeds all of them unless told otherwise, and four come from
+repositories under a copyleft licence: caddy, disassembly and jq (GPL-3.0) and
+nim (MPL-2.0). GraphLume is Apache-2.0 and ships none of them.
+`scripts/grammar-tags.sh` prints `grammar_subset`, `gotreesitter_no_copyleft`
+and one `grammar_subset_<name>` for each grammar in
+`internal/grammarset/grammars.tsv`, so a binary built with them holds those 202
+grammars and no other: neither the table nor the scanner of the four.
+
+- Every build that produces a binary passes them: the release workflow, the
+  container images, CI, `make build` and the scripts under `scripts/`. A new
+  build path must too. Add other tags after a comma:
+  `-tags "$(scripts/grammar-tags.sh),embedmodel"`.
+- `go build ./...`, `go vet ./...` and `go test ./...` work without the tags.
+  `internal/grammarset`, the one package that asks gotreesitter which languages
+  exist, never returns the four, so an untagged build behaves like a tagged
+  one; but its binary still embeds their tables, so do not distribute it.
+- `make grammar-check` builds, runs the grammar tests under the tags and runs
+  `scripts/release/checkgrammars` on the binary, which fails if it finds the
+  table, the scanner or the loader of any of the four. The release runs the
+  same check on every binary it built.
+- `graphlume version` does not list these tags: every build carries them.
+- To add a grammar gotreesitter has gained, read its entry in that module's
+  `licenses/grammars.json`, add a line to `grammars.tsv` and regenerate
+  `THIRD_PARTY.md` (`graphlume licenses`). `internal/grammarset`'s tests fail
+  until a new grammar is either listed or excluded, and on a listed grammar
+  whose licence is not permissive.
+
 The zero-CGO constraint is not a stylistic preference — it is a promise that `go
 install` works on every platform and that contributors need no toolchain beyond
 Go. It shapes the dependency list:
@@ -18,7 +55,7 @@ Go. It shapes the dependency list:
 | Dependency | Role | Why this one |
 |---|---|---|
 | `modernc.org/sqlite` | Storage | Pure-Go SQLite. FTS5 is enabled via a codegen flag but **undocumented**, so a guarantee test pins it per platform |
-| `github.com/odvcencio/gotreesitter` | Parsing | 206 grammars, no C runtime |
+| `github.com/odvcencio/gotreesitter` | Parsing | 202 of its grammars, no C runtime |
 | `github.com/go-git/go-git/v5` | History | In-process git, so no `git` binary is required; when one is present, it is used only to speed up long history walks |
 | `github.com/scip-code/scip/bindings/go/scip` | Compiler-backed resolution | SCIP index ingestion |
 | `google.golang.org/protobuf` | SCIP wire format | SCIP indexes are protobuf; pulled in by the above |
@@ -600,7 +637,7 @@ The highest-value contribution, and deliberately well-bounded.
 
 | Tier | Delivers | Where |
 |---|---|---|
-| 1 | Symbols, imports, outline | Free for the grammars that infer a usable query; 115 of the 206 grammars have a definition query, and 91 have none (text-searchable only) |
+| 1 | Symbols, imports, outline | Free for the grammars that infer a usable query; 114 of the 202 grammars have a definition query, and 88 have none (text-searchable only) |
 | 1b | A definition query of its own for the language, replacing or adding to the inferred one | `internal/parse/lang_<language>.go`, with a fixture in `fixtures/langs/<language>/` |
 | 2 | Cross-file resolution + confidence | `internal/resolve/infer` — but see below |
 | 3 | Framework awareness (routes, ORM, config keys) | `internal/analyze/{api,db,config,deps}` |
@@ -657,7 +694,7 @@ elsewhere in these docs:
 
 ```bash
 # Build a binary to test against
-CGO_ENABLED=0 go build -o /tmp/graphlume ./cmd/graphlume
+CGO_ENABLED=0 go build -tags "$(scripts/grammar-tags.sh)" -o /tmp/graphlume ./cmd/graphlume
 
 # Index a fixture end to end
 cd fixtures/payment-platform && /tmp/graphlume init && /tmp/graphlume index --digest

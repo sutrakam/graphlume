@@ -30,6 +30,8 @@ import (
 
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // MaxTargets is the most functions one location may hold. A location past it
@@ -93,7 +95,7 @@ func loadLanguage(grammar string) (*ts.Language, error) {
 	if l, ok := langCache[grammar]; ok {
 		return l, nil
 	}
-	l, err := grammars.LoadLanguage(grammar, grammars.BlobByName(grammar))
+	l, err := grammars.LoadLanguage(grammar, grammarset.BlobByName(grammar))
 	if err != nil {
 		return nil, err
 	}

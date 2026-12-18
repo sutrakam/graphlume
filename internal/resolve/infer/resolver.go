@@ -271,7 +271,7 @@ type Resolver struct {
 	reexportLoaded bool
 
 	// reachGraphs is the same, per language, for the module languages whose
-	// imports are directives (Nim's `export`, D's `public import`); see filemodules.go.
+	// imports are directives (D's `public import`); see filemodules.go.
 	reachGraphs map[string]*reexportGraph
 	reachMemo   map[string][]string
 
@@ -2670,11 +2670,10 @@ func headerOwner(symbols []registry.EnclosingSymbol, line, col int) (int64, bool
 // (its own translation unit), as does a C++ one, and anything in an unnamed namespace;
 // and a Clojure `defn-` is reachable from its own
 // namespace, which is a file. A name another file's `extern` declaration or
-// `:refer` writes is a different definition, or none; no call reaches it. A Nim
-// name without the export marker and a D name marked `private` belong to their
-// module, which is the file, and a Crystal `private` method or type is the file's
-// (or the type's) own.
-var fileLocalPrivate = map[string]bool{"c": true, "cpp": true, "clojure": true, "nim": true, "d": true, "crystal": true}
+// `:refer` writes is a different definition, or none; no call reaches it. A D
+// name marked `private` belongs to its module, which is the file, and a Crystal
+// `private` method or type is the file's (or the type's) own.
+var fileLocalPrivate = map[string]bool{"c": true, "cpp": true, "clojure": true, "d": true, "crystal": true}
 
 // unreachablePrivate reports whether a call in file `from` cannot reach the
 // candidate because it is private to another file. A definition in a header

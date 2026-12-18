@@ -43,8 +43,8 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     pkg=github.com/sutrakam/graphlume/internal/cli && \
-    CGO_ENABLED=0 go build -trimpath -o /out/host/graphlume ./cmd/graphlume && \
-    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -tags "${GO_TAGS}" -trimpath \
+    CGO_ENABLED=0 go build -tags "$(sh scripts/grammar-tags.sh)" -trimpath -o /out/host/graphlume ./cmd/graphlume && \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -tags "$(sh scripts/grammar-tags.sh)${GO_TAGS:+,${GO_TAGS}}" -trimpath \
       -ldflags "-s -w -X ${pkg}.Version=${VERSION} -X ${pkg}.Commit=${COMMIT} -X ${pkg}.BuildTime=${BUILD_TIME}" \
       -o /out/graphlume ./cmd/graphlume
 

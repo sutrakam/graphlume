@@ -40,7 +40,7 @@ jobs:
           cache: true
 
       - name: Build GraphLume
-        run: go build -trimpath -ldflags="-s -w" -o ./bin/graphlume ./cmd/graphlume
+        run: go build -tags "$(scripts/grammar-tags.sh)" -trimpath -ldflags="-s -w" -o ./bin/graphlume ./cmd/graphlume
 
       - name: Index and Resolve
         run: |

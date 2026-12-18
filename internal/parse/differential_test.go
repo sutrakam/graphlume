@@ -37,9 +37,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/grammarset"
 	"github.com/sutrakam/graphlume/pkg/model"
-
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // The thresholds, and why the gates are asymmetric.
@@ -499,7 +498,7 @@ func buildCorpus(t *testing.T, cgo Backend) []corpusFile {
 			if err != nil || info.IsDir() {
 				return err
 			}
-			entry := grammars.DetectLanguage(path)
+			entry := grammarset.DetectLanguage(path)
 			if entry == nil || !cgo.Supports(entry.Name) {
 				return nil
 			}

@@ -4,14 +4,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 const fsharpStall = "module M\n\nlet f task =\n    let a = (^T: (member GetAwaiter: unit -> ^A) (task))\n    a\n\nlet g x = x\n"
 
 func fsharpParser(t *testing.T) *genericParser {
 	t.Helper()
-	entry := grammars.DetectLanguageByName("fsharp")
+	entry := grammarset.DetectLanguageByName("fsharp")
 	if entry == nil {
 		t.Skip("no F# grammar")
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter/grammars"
 
+	"github.com/sutrakam/graphlume/internal/grammarset"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -20,11 +21,11 @@ import (
 // file, under an allowance a hundred times what the parse itself needs, must
 // read whole.
 func TestFirstParseOfAGrammarIsOffTheClock(t *testing.T) {
-	entry := grammars.DetectLanguageByName("kotlin")
+	entry := grammarset.DetectLanguageByName("kotlin")
 	if entry == nil {
 		t.Fatal("no kotlin grammar")
 	}
-	lang, err := grammars.LoadLanguage(entry.Name, grammars.BlobByName(entry.Name))
+	lang, err := grammars.LoadLanguage(entry.Name, grammarset.BlobByName(entry.Name))
 	if err != nil || lang == nil {
 		t.Fatalf("load kotlin: %v", err)
 	}

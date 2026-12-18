@@ -52,6 +52,11 @@ var BuildTags = buildTags(debug.ReadBuildInfo())
 
 // buildTags returns the -tags build setting of info, split, sorted and
 // without duplicates; nil when there were none.
+//
+// The tags that choose the grammars (scripts/grammar-tags.sh: grammar_subset,
+// gotreesitter_no_copyleft and a grammar_subset_<name> for each of some two
+// hundred grammars) are left out. Every build is meant to carry them, so they
+// tell no two builds apart, and they would make the version line pages long.
 func buildTags(info *debug.BuildInfo, ok bool) []string {
 	if !ok || info == nil {
 		return nil
@@ -62,7 +67,19 @@ func buildTags(info *debug.BuildInfo, ok bool) []string {
 			raw = s.Value
 		}
 	}
-	return splitTags(raw)
+	var tags []string
+	for _, t := range splitTags(raw) {
+		if !isGrammarTag(t) {
+			tags = append(tags, t)
+		}
+	}
+	return tags
+}
+
+// isGrammarTag reports whether a build tag is one of those that choose the
+// grammars a binary links.
+func isGrammarTag(tag string) bool {
+	return tag == "gotreesitter_no_copyleft" || tag == "grammar_subset" || strings.HasPrefix(tag, "grammar_subset_")
 }
 
 // splitTags splits a -tags value (comma separated; a space separated list is

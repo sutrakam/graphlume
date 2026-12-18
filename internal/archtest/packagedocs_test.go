@@ -143,7 +143,7 @@ var packageLayers = []layer{
 	{"Domain core", "Language-independent entities. Imports nothing of the product.",
 		[]string{"pkg/model"}},
 	{"Acquire and detect", "What is in the repository and which language each file is.",
-		[]string{"internal/acquire", "internal/workspace", "internal/langdetect", "internal/notebook",
+		[]string{"internal/acquire", "internal/workspace", "internal/langdetect", "internal/grammarset", "internal/notebook",
 			"internal/sourcemap", "internal/codeowners", "internal/extractver", "internal/discover"}},
 	{"Parse and resolve", "Source text to symbols, and references to the definitions they mean.",
 		[]string{"internal/parse", "internal/parsecache", "internal/pipeline", "internal/resolve",

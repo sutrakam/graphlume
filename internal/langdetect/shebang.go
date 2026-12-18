@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // maxShebangLine bounds how much of the first line is examined. A real `#!`
@@ -90,7 +90,7 @@ func interpreterGrammar(name string) (string, bool) {
 	}
 	declaredOnce.Do(func() {
 		declaredInterps = make(map[string]string)
-		for _, e := range grammars.AllLanguages() {
+		for _, e := range grammarset.AllLanguages() {
 			for _, s := range e.Shebangs {
 				declaredShebangs = append(declaredShebangs, s)
 				if interp := shebangInterpreter([]byte(s)); interp != "" {
@@ -110,7 +110,7 @@ func interpreterGrammar(name string) (string, bool) {
 			return "", false
 		}
 	}
-	if e := grammars.DetectLanguageByShebang(line); e != nil {
+	if e := grammarset.DetectLanguageByShebang(line); e != nil {
 		return e.Name, true
 	}
 	return "", false

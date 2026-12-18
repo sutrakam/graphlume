@@ -78,7 +78,7 @@
 
     <!-- Summary -->
     <text y="132" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" fill="#64748b">
-      total             <tspan fill="#0f172a" font-weight="700">206 languages</tspan> supported local-first with zero telemetry.
+      total             <tspan fill="#0f172a" font-weight="700">202 languages</tspan> supported local-first with zero telemetry.
     </text>
   </g>
 </svg>

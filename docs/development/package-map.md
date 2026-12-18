@@ -35,6 +35,7 @@ What is in the repository and which language each file is.
 | `internal/codeowners` | Package codeowners reads a CODEOWNERS file and says who it names for a path. |
 | `internal/discover` | Package discover reads Claude Code's own transcripts of a project and says which tool calls the hook shortened, and which it could have. |
 | `internal/extractver` | Package extractver names the version of the code that turns one file into rows, per language. |
+| `internal/grammarset` | Package grammarset is the set of tree-sitter grammars GraphLume offers, and the only place the rest of GraphLume asks gotreesitter which languages exist. |
 | `internal/langdetect` | Package langdetect decides which grammar reads a file. |
 | `internal/notebook` | Package notebook reads the Python code in a Jupyter notebook (.ipynb) as a Python file whose lines are the notebook's own lines. |
 | `internal/sourcemap` | Package sourcemap reads version 3 source maps: what a code generator such as svelte2tsx writes beside its output to say which position of the original each position of the output came from. |
@@ -277,5 +278,6 @@ Programs the maintainers run; not part of the binary.
 | `scripts/gen-man` | Command gen-man writes the roff manual page of every visible graphlume command to a directory. |
 | `scripts/importpr` | Command importpr ports one commit, applied to a public export of this repository, back into a private worktree. |
 | `scripts/indexers/npm-manifest` | Command npm-manifest prints the Go literal for one npm-distributed indexer's closure, from the public registry: the top package at the pinned version, and every transitive dependency resolved to the highest plain release its range allows that was published on or before -before (default today minus 14 days, UTC), each with its SHA-512 integrity and licence. |
+| `scripts/release/checkgrammars` | Command checkgrammars fails when a built GraphLume binary contains one of the grammars GraphLume does not ship: caddy, disassembly and jq (GPL-3.0) and nim (MPL-2.0). |
 | `scripts/release/semanticmodel` | Command semanticmodel converts an upstream Model2Vec model directory (model.safetensors, tokenizer.json, config.json at a pinned commit) into a GraphLume glsm/1 asset. |
 | `scripts/schemas` | Command schemas writes the JSON Schema of each documented --json output to docs/reference/schemas and regenerates docs/reference/graphlume.schema.json from the RepoConfig struct. |

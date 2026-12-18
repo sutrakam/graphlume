@@ -79,7 +79,7 @@ yay -S graphlume-bin                  # Arch Linux (AUR)
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" ghcr.io/sutrakam/graphlume init --index
 ```
 
-- **From a checkout:** `go install ./cmd/graphlume`.
+- **From a checkout:** `make build` writes `bin/graphlume` (it passes the grammar build tags; see [development](docs/development.md)).
 - **Linux packages and Claude Desktop:** each release also carries `.deb` and `.rpm` packages (x86-64 and ARM64) and a `.mcpb` bundle for Claude Desktop.
 - **Semantic search model:** release binaries carry it, so nothing is downloaded by default.
 - **Toolchain pack:** `| sh -s -- --full` also installs the offline toolchain pack, which holds every pinned compiler indexer and Node.js for this machine (about 150 MB).
@@ -232,14 +232,14 @@ Per-agent details: [coding agents](docs/guides/coding-agents.md).
 
 ## Languages GraphLume supports
 
-206 languages in four tiers, so you know what you get for each (`graphlume languages` prints them):
+202 languages in four tiers, so you know what you get for each (`graphlume languages` prints them):
 
 | Tier | Count | What you get |
 |---|---:|---|
 | **Typed** | 13 | Definitions, imports and receiver-aware references that reach `high`: C#, C++, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Scala, TSX, TypeScript |
-| **Resolved** | 37 | Definitions and references bound across files: Swift, Dart, Elixir, Lua, Bash, Zig, Haskell, Solidity, Vue, Svelte and more |
-| **Parsed** | 66 | Definitions and search |
-| **Text only** | 90 | Full-text search |
+| **Resolved** | 36 | Definitions and references bound across files: Swift, Dart, Elixir, Lua, Bash, Zig, Haskell, Solidity, Vue, Svelte and more |
+| **Parsed** | 65 | Definitions and search |
+| **Text only** | 88 | Full-text search |
 
 Where a compiler indexer runs, edges reach `exact`:
 
@@ -397,7 +397,7 @@ Run the install script from the [Quickstart](#quickstart), then `graphlume init 
 
 ### Which languages does GraphLume support?
 
-206 languages in four tiers: 13 typed, 37 resolved, 66 parsed and 90 text only. Compiler-proven `exact` edges cover Go, TypeScript, JavaScript, Python, Java, Scala, Kotlin, C, C++, C#, Rust and Ruby. See [languages](#languages-graphlume-supports).
+202 languages in four tiers: 13 typed, 36 resolved, 65 parsed and 88 text only. Compiler-proven `exact` edges cover Go, TypeScript, JavaScript, Python, Java, Scala, Kotlin, C, C++, C#, Rust and Ruby. See [languages](#languages-graphlume-supports).
 
 ### How does GraphLume connect to my agent over MCP?
 

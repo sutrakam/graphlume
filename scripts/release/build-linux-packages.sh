@@ -33,7 +33,7 @@ for arch in amd64 arm64; do
 	gen="$dir/graphlume"
 	if ! "$gen" version >/dev/null 2>&1; then
 		gen="$work/gen-graphlume"
-		[ -x "$gen" ] || (cd "$root" && go build -o "$gen" ./cmd/graphlume)
+		[ -x "$gen" ] || (cd "$root" && go build -tags "$(scripts/grammar-tags.sh)" -o "$gen" ./cmd/graphlume)
 	fi
 	"$gen" completion bash >"$dir/completions/graphlume.bash"
 	"$gen" completion zsh >"$dir/completions/_graphlume"

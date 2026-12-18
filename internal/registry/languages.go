@@ -47,7 +47,7 @@ var languageFamilies = [][]string{
 // not source, which loses a mention and never invents one.
 var sourceLanguages = []string{
 	"go", "python", "ruby", "rust", "lua", "dart", "perl", "r", "julia", "haskell", "ocaml",
-	"zig", "nim", "clojure", "commonlisp", "bash", "powershell",
+	"zig", "clojure", "commonlisp", "bash", "powershell",
 	"javascript", "typescript", "tsx", "jsx", "vue", "svelte", "astro",
 	"c", "cpp", "objc", "cuda", "arduino",
 	"java", "kotlin", "scala", "groovy",

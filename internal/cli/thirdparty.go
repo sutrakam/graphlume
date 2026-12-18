@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/analyze/licenses"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 	"github.com/sutrakam/graphlume/internal/semantic"
 
 	"github.com/spf13/cobra"
@@ -314,7 +315,60 @@ func renderThirdParty(mods []moduleInfo) string {
 		b.WriteString("module proxy, at the exact version linked.\n\n")
 		b.WriteString(strings.Join(offers, "\n") + "\n")
 	}
+	b.WriteString(grammarsSection())
 	b.WriteString(modelWeightsSection())
+	return b.String()
+}
+
+// grammarsSection names the tree-sitter grammars a release binary links. They
+// are not Go modules: gotreesitter, one MIT module, carries the tables of some
+// two hundred grammars, each from its own repository under its own licence, so
+// the module's row above says nothing about them. Written from
+// internal/grammarset, which is also what the build tags are made from, so the
+// list here is the list compiled in. Bullets, not table rows: --check compares
+// module rows only.
+func grammarsSection() string {
+	shipped := grammarset.Shipped()
+	byLicence := map[string][]string{}
+	for _, g := range shipped {
+		byLicence[g.Licence] = append(byLicence[g.Licence], "`"+g.Name+"`")
+	}
+	licences := make([]string, 0, len(byLicence))
+	for l := range byLicence {
+		licences = append(licences, l)
+	}
+	// The licence most grammars carry first; a tie by name.
+	sort.Slice(licences, func(i, j int) bool {
+		if len(byLicence[licences[i]]) != len(byLicence[licences[j]]) {
+			return len(byLicence[licences[i]]) > len(byLicence[licences[j]])
+		}
+		return licences[i] < licences[j]
+	})
+	var left []string
+	for _, name := range grammarset.Excluded() {
+		licence, _ := grammarset.ExcludedLicence(name)
+		left = append(left, fmt.Sprintf("`%s` (%s)", name, licence))
+	}
+
+	var b strings.Builder
+	b.WriteString("\n## Tree-sitter grammars\n\n")
+	fmt.Fprintf(&b, "`github.com/odvcencio/gotreesitter` (MIT, above) carries the parse tables of %d\n", len(shipped)+len(left))
+	b.WriteString("tree-sitter grammars, each from its own repository under its own licence.\n")
+	fmt.Fprintf(&b, "Release binaries link the %d listed here and no other: every build passes the\n", len(shipped))
+	b.WriteString("tags `scripts/grammar-tags.sh` prints, and the release runs\n")
+	b.WriteString("`scripts/release/checkgrammars` on each binary. The licences are the ones\n")
+	b.WriteString("gotreesitter records in its `licenses/grammars.json`; its `THIRD_PARTY_NOTICES`\n")
+	b.WriteString("holds each grammar's copyright notice and licence text.\n\n")
+	for _, l := range licences {
+		fmt.Fprintf(&b, "- %s (%d): %s\n", l, len(byLicence[l]), strings.Join(byLicence[l], ", "))
+	}
+	b.WriteString("\nNot included, because their repositories are under a copyleft licence: ")
+	b.WriteString(strings.Join(left, ", "))
+	b.WriteString(".\nNeither the table nor the scanner of any of them is compiled into a release\n")
+	b.WriteString("binary, and GraphLume does not read those languages. A build made without the\n")
+	b.WriteString("tags above (a bare `go build`, `go install`) still embeds every table\n")
+	b.WriteString("gotreesitter carries, these among them, though GraphLume never loads them;\n")
+	b.WriteString("such a binary is a development build, not one to redistribute.\n")
 	return b.String()
 }
 

@@ -18,6 +18,8 @@ import (
 
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // Rule IDs emitted by DiffGuard.
@@ -131,7 +133,7 @@ func (e *Engine) getCompiled(lang string) (*compiledLang, error) {
 		return nil, fmt.Errorf("diffguard: read query %s: %w", qPath, err)
 	}
 	grammarName := norm
-	blob := grammars.BlobByName(grammarName)
+	blob := grammarset.BlobByName(grammarName)
 	if len(blob) == 0 {
 		return nil, fmt.Errorf("diffguard: no grammar blob for %q", grammarName)
 	}

@@ -96,6 +96,32 @@ module proxy, at the exact version linked.
 
 - `github.com/cyphar/filepath-securejoin` v0.7.0 (BSD-3-Clause AND MPL-2.0): source at https://proxy.golang.org/github.com/cyphar/filepath-securejoin/@v/v0.7.0.zip
 
+## Tree-sitter grammars
+
+`github.com/odvcencio/gotreesitter` (MIT, above) carries the parse tables of 206
+tree-sitter grammars, each from its own repository under its own licence.
+Release binaries link the 202 listed here and no other: every build passes the
+tags `scripts/grammar-tags.sh` prints, and the release runs
+`scripts/release/checkgrammars` on each binary. The licences are the ones
+gotreesitter records in its `licenses/grammars.json`; its `THIRD_PARTY_NOTICES`
+holds each grammar's copyright notice and licence text.
+
+- MIT (178): `ada`, `agda`, `angular`, `apex`, `arduino`, `asm`, `astro`, `authzed`, `awk`, `bash`, `bass`, `beancount`, `bibtex`, `bicep`, `bitbake`, `blade`, `brightscript`, `c`, `c_sharp`, `cairo`, `capnp`, `chatito`, `circom`, `cmake`, `cobol`, `comment`, `commonlisp`, `cooklang`, `corn`, `cpon`, `cpp`, `crystal`, `css`, `csv`, `cuda`, `cue`, `cylc`, `d`, `dart`, `desktop`, `devicetree`, `dhall`, `diff`, `djot`, `dockerfile`, `dot`, `doxygen`, `dtd`, `earthfile`, `ebnf`, `editorconfig`, `eds`, `eex`, `elisp`, `elixir`, `elm`, `elsa`, `embedded_template`, `enforce`, `facility`, `faust`, `foam`, `forth`, `fortran`, `fsharp`, `gdscript`, `git_config`, `git_rebase`, `gitattributes`, `gitignore`, `glsl`, `gn`, `go`, `godot_resource`, `gomod`, `graphql`, `groovy`, `hack`, `hare`, `haskell`, `haxe`, `heex`, `hlsl`, `html`, `http`, `hyprlang`, `java`, `javascript`, `jsdoc`, `json`, `json5`, `jsonnet`, `julia`, `kconfig`, `kdl`, `kotlin`, `ledger`, `less`, `linkerscript`, `liquid`, `llvm`, `lua`, `luau`, `make`, `markdown`, `markdown_inline`, `matlab`, `mermaid`, `meson`, `mojo`, `nginx`, `nickel`, `ninja`, `nix`, `norg`, `nushell`, `objc`, `ocaml`, `odin`, `org`, `pascal`, `pem`, `perl`, `php`, `powershell`, `prisma`, `properties`, `proto`, `pug`, `puppet`, `purescript`, `python`, `ql`, `r`, `racket`, `regex`, `rego`, `requirements`, `rescript`, `rst`, `ruby`, `rust`, `scala`, `scheme`, `scss`, `smithy`, `solidity`, `sparql`, `sql`, `squirrel`, `ssh_config`, `starlark`, `svelte`, `swift`, `tablegen`, `tcl`, `teal`, `templ`, `thrift`, `tlaplus`, `tmux`, `todotxt`, `toml`, `tsx`, `turtle`, `typescript`, `typst`, `uxntal`, `v`, `verilog`, `vhdl`, `vue`, `wgsl`, `wolfram`, `xml`, `yaml`, `yuck`, `zig`
+- Apache-2.0 (13): `erlang`, `fidl`, `firrtl`, `gleam`, `hcl`, `hurl`, `ini`, `jinja2`, `just`, `move`, `pkl`, `promql`, `vimdoc`
+- CC0-1.0 (3): `clojure`, `fennel`, `janet`
+- ISC (3): `prolog`, `robot`, `textproto`
+- WTFPL (2): `gitcommit`, `twig`
+- Apache-2.0 OR MIT (1): `ron`
+- Apache-2.0 WITH LLVM-exception (1): `wat`
+- Unlicense (1): `fish`
+
+Not included, because their repositories are under a copyleft licence: `caddy` (GPL-3.0), `disassembly` (GPL-3.0), `jq` (GPL-3.0), `nim` (MPL-2.0).
+Neither the table nor the scanner of any of them is compiled into a release
+binary, and GraphLume does not read those languages. A build made without the
+tags above (a bare `go build`, `go install`) still embeds every table
+gotreesitter carries, these among them, though GraphLume never loads them;
+such a binary is a development build, not one to redistribute.
+
 ## Model weights
 
 Release binaries carry this converted model (compiled in with `-tags

@@ -18,6 +18,8 @@ packaging
 !packaging/factory
 script
 scripts
+# The build asks this script for the tags that choose the grammars.
+!scripts/grammar-tags.sh
 **/node_modules
 **/*_test.go
 **/testdata

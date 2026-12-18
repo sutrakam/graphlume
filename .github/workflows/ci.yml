@@ -95,7 +95,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go build -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
+          go build -tags "$(scripts/grammar-tags.sh)" -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
           gl="$RUNNER_TEMP/graphlume"
           "$gl" init && "$gl" index && "$gl" resolve
           "$gl" compile "Add a confidence floor to impact traversal" --json > "$RUNNER_TEMP/contract.json"
@@ -275,9 +275,22 @@ jobs:
         env: { CGO_ENABLED: "0" }
         run: |
           set -euo pipefail
+          tags="$(scripts/grammar-tags.sh)"
           for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
-            GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -o /dev/null ./cmd/graphlume
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -tags "$tags" -trimpath -o /dev/null ./cmd/graphlume
           done
+      # A binary built the way the release builds one holds none of the
+      # grammars GraphLume does not ship (caddy, disassembly, jq, nim), and
+      # the parser and language detection pass under the release grammar set.
+      - name: release grammar set
+        env: { CGO_ENABLED: "0", GRAPHLUME_REQUIRE_RELEASE_GRAMMARS: "1" }
+        run: |
+          set -euo pipefail
+          tags="$(scripts/grammar-tags.sh)"
+          go vet -tags "$tags" ./internal/grammarset/ ./internal/parse/ ./internal/langdetect/
+          go test -count=1 -tags "$tags" ./internal/grammarset/ ./internal/langdetect/ ./scripts/release/checkgrammars/
+          go build -tags "$tags" -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/graphlume-release-grammars" ./cmd/graphlume
+          go run ./scripts/release/checkgrammars "$RUNNER_TEMP/graphlume-release-grammars"
       - uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
         with:
           go-version-input: "${{ env.GO_VERSION }}"
@@ -448,7 +461,7 @@ jobs:
         with: { go-version: "${{ env.GO_VERSION }}", cache-dependency-path: graphlume/go.sum }
       - name: build
         working-directory: graphlume
-        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
+        run: CGO_ENABLED=0 go build -tags "$(scripts/grammar-tags.sh)" -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
       - name: fetch ${{ matrix.name }} at its pinned revision
         env: { URL: "${{ matrix.url }}", SHA: "${{ matrix.sha }}" }
         run: |

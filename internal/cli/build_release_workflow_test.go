@@ -147,12 +147,43 @@ func TestBuildReleaseEmbedsTheModelAndShipsXz(t *testing.T) {
 			continue
 		}
 		builds++
-		if !regexp.MustCompile(`-tags (\S+,)?embedmodel\b`).MatchString(line) {
+		if !regexp.MustCompile(`-tags "?(\S+,)?embedmodel\b`).MatchString(line) {
 			t.Errorf("a release build lacks -tags embedmodel: %s", strings.TrimSpace(line))
+		}
+		// And the tags that choose the grammars: without them gotreesitter
+		// embeds every grammar it carries, the copyleft ones among them.
+		if !regexp.MustCompile(`-tags "(cgo_parser,)?\$grammar_tags,embedmodel"`).MatchString(line) {
+			t.Errorf("a release build lacks the grammar tags ($grammar_tags): %s", strings.TrimSpace(line))
 		}
 	}
 	if builds != 13 {
 		t.Errorf("found %d release go build lines after the model step, want 13", builds)
+	}
+	step := b[cross:]
+	tags := strings.Index(step, `grammar_tags="$(scripts/grammar-tags.sh)"`)
+	first := strings.Index(step, "go build")
+	check := strings.Index(step, "go run ./scripts/release/checkgrammars")
+	remove := strings.Index(step, "rm -rf dist/darwin_amd64")
+	if tags < 0 || tags > first {
+		t.Error("the cross-compile step does not set grammar_tags from scripts/grammar-tags.sh before its first build")
+	}
+	if check < 0 || check < strings.LastIndex(step, "go build") || check > remove {
+		t.Error("the cross-compile step does not run scripts/release/checkgrammars after the last build and before the binaries are removed")
+	} else {
+		checked := step[check:remove]
+		for _, m := range regexp.MustCompile(`-o (dist/\S+/graphlume(?:\.exe)?) `).FindAllStringSubmatch(step, -1) {
+			if !strings.Contains(checked, m[1]) {
+				t.Errorf("checkgrammars is not run on %s", m[1])
+			}
+		}
+		if !strings.Contains(checked, "dist/universal_mac/graphlume") {
+			t.Error("checkgrammars is not run on the universal macOS binary")
+		}
+	}
+	if gate := strings.Index(b, "- name: Check the Grammar Set"); gate < 0 || gate > cross ||
+		!strings.Contains(b[gate:cross], `GRAPHLUME_REQUIRE_RELEASE_GRAMMARS: "1"`) ||
+		!strings.Contains(b[gate:cross], `go test -count=1 -tags "$(scripts/grammar-tags.sh)" ./internal/grammarset/`) {
+		t.Error("build-release.yml does not test the grammar set under the release tags before the cross-compile step")
 	}
 	for _, want := range []string{"dist/*.tar.xz\n            dist/*.tar.gz\n            dist/*.zip"} {
 		if strings.Count(b, want) != 2 {
@@ -195,9 +226,20 @@ func TestWorkflowsBuildTheModelInsteadOfDownloadingIt(t *testing.T) {
 	}
 	for _, df := range []string{"Dockerfile", "Dockerfile.full"} {
 		d := repoFile(t, df)
-		if !strings.Contains(d, `ARG GO_TAGS=""`) || !strings.Contains(d, `GOARCH="${TARGETARCH}" go build -tags "${GO_TAGS}"`) {
-			t.Errorf("%s does not build its binary with -tags \"${GO_TAGS}\"", df)
+		if !strings.Contains(d, `ARG GO_TAGS=""`) ||
+			!strings.Contains(d, `GOARCH="${TARGETARCH}" go build -tags "$(sh scripts/grammar-tags.sh)${GO_TAGS:+,${GO_TAGS}}"`) {
+			t.Errorf("%s does not build its binary with the grammar tags and ${GO_TAGS}", df)
 		}
+		// No build in an image is made without the grammar tags.
+		for _, line := range strings.Split(d, "\n") {
+			if strings.Contains(line, "go build") && !strings.Contains(line, "scripts/grammar-tags.sh") {
+				t.Errorf("%s builds without the grammar tags: %s", df, strings.TrimSpace(line))
+			}
+		}
+	}
+	if rules := parseDockerignore(repoFile(t, ".dockerignore")); dockerignored(rules, "scripts/grammar-tags.sh") ||
+		dockerignored(rules, "internal/grammarset/grammars.tsv") {
+		t.Error(".dockerignore leaves scripts/grammar-tags.sh or internal/grammarset/grammars.tsv out of the build context")
 	}
 	for _, line := range strings.Split(repoFile(t, ".dockerignore"), "\n") {
 		l := strings.TrimSpace(line)

@@ -45,6 +45,8 @@ import (
 
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // MaxSnippetBytes bounds a snippet; a pattern is a few lines of code.
@@ -91,7 +93,7 @@ func language(lang string) (*ts.Language, error) {
 	if l, ok := langCache[lang]; ok {
 		return l, nil
 	}
-	blob := grammars.BlobByName(lang)
+	blob := grammarset.BlobByName(lang)
 	if len(blob) == 0 {
 		return nil, fmt.Errorf("pattern: no grammar for %q", lang)
 	}

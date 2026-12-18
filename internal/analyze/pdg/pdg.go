@@ -25,6 +25,8 @@ import (
 
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // DefaultBudget is the work one function may cost: one unit per syntax node
@@ -158,7 +160,7 @@ func loadLanguage(grammar string) (*ts.Language, error) {
 	if l, ok := langCache[grammar]; ok {
 		return l, nil
 	}
-	l, err := grammars.LoadLanguage(grammar, grammars.BlobByName(grammar))
+	l, err := grammars.LoadLanguage(grammar, grammarset.BlobByName(grammar))
 	if err != nil {
 		return nil, err
 	}

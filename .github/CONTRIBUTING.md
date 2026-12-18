@@ -135,7 +135,7 @@ The highest-value contribution, and deliberately well-bounded.
 
 | Tier | What it delivers | Where |
 |---|---|---|
-| 1 | Symbols, imports, outline | free — the generic path already covers 206 grammars |
+| 1 | Symbols, imports, outline | free — the generic path already covers 202 grammars |
 | 2 | Cross-file resolution + confidence | `internal/parse/lang/<lang>/` |
 | 3 | Framework awareness (routes, ORM) | same package |
 

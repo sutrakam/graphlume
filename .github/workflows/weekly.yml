@@ -108,7 +108,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go build -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
+          go build -tags "$(scripts/grammar-tags.sh)" -o "$RUNNER_TEMP/graphlume" ./cmd/graphlume
           cp -R fixtures/payment-platform "$RUNNER_TEMP/proj" && cd "$RUNNER_TEMP/proj"
           mkdir -p "$RUNNER_TEMP/out"
           gl="$RUNNER_TEMP/graphlume"; oras="$RUNNER_TEMP/oras"
@@ -155,7 +155,7 @@ jobs:
       - name: rust-analyzer component
         run: rustup component add rust-analyzer
       - name: build
-        run: go build -o "$RUNNER_TEMP/graphlume.exe" ./cmd/graphlume
+        run: go build -tags "$(scripts/grammar-tags.sh)" -o "$RUNNER_TEMP/graphlume.exe" ./cmd/graphlume
       - name: fixture repository
         run: |
           set -euo pipefail

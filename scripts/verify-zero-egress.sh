@@ -263,7 +263,7 @@ if [ -n "$full_image" ]; then
 fi
 
 mkdir -p "$work/gl" "$work/assets" "$work/out" "$work/gomod" "$work/modcache"
-(cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$work/gl/graphlume" ./cmd/graphlume)
+(cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -tags "$("$root/scripts/grammar-tags.sh")" -trimpath -o "$work/gl/graphlume" ./cmd/graphlume)
 cp "$asset" "$work/assets/"
 
 # The Go module the deps check reads, and its module cache, made here.

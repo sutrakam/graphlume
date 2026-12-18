@@ -5,9 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sutrakam/graphlume/internal/grammarset"
 	"github.com/sutrakam/graphlume/pkg/model"
-
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // The work limits scale with the length of the file (30 iterations and 52
@@ -16,7 +15,7 @@ import (
 // larger of the scaled figure and 10,000 iterations and 300,000 nodes.
 //
 // Is that floor sound? What the smallest valid input of the grammar with the
-// largest start-up cost needs was measured over all 206 bundled grammars and
+// largest start-up cost needs was measured over all 202 bundled grammars and
 // five tiny inputs each (a name, an assignment, an empty block, a newline, a
 // line of hash signs): the worst was the `just` grammar, 4,102 iterations and
 // 4,103 nodes for the six bytes `x = 1\n`; every other grammar needed under
@@ -87,7 +86,7 @@ func TestNoGrammarStopsEarlyOnATinyInput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("loads every bundled grammar")
 	}
-	for _, e := range grammars.AllLanguages() {
+	for _, e := range grammarset.AllLanguages() {
 		entry := e
 		p := newGenericParser(entry, defaultParserConfig)
 		if p.lang == nil {

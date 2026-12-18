@@ -8,7 +8,7 @@ import (
 
 // Tags-query supplements.
 //
-// gotreesitter ships 206 grammars but ZERO explicit tags queries — every query
+// gotreesitter ships some 200 grammars but ZERO explicit tags queries — every query
 // is inferred from grammar symbols at runtime. Inference is a reasonable
 // default, but its coverage is uneven, and the gaps are not cosmetic.
 //
@@ -1173,16 +1173,6 @@ var importQueries = map[string]string{
 	// (lang_d.go) reads, and each row names a module.
 	"d": `
 (import_declaration) @path
-`,
-
-	// Nim: `import a/b`, `from a import f`, `include x` and `export a`, each captured
-	// whole because what it says (a list of modules, aliases, names, an `except`)
-	// is text that nimImport (lang_nim.go) reads, and each row names a module.
-	"nim": `
-(import_statement) @path
-(import_from_statement) @path
-(include_statement) @path
-(export_statement) @path
 `,
 
 	// ReScript: `open Foo`, `include Foo` and `module X = Foo.Bar` at the top of a

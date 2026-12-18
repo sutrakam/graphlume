@@ -13,7 +13,7 @@ import (
 	"testing"
 	"text/tabwriter"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // linguistSamplesEnv names a checkout of GitHub Linguist's samples/ tree, in
@@ -46,7 +46,7 @@ func expectedGrammar(linguistName string) string {
 	if g, ok := linguistGrammar[linguistName]; ok {
 		return g
 	}
-	if e := grammars.DetectLanguageByName(linguistName); e != nil {
+	if e := grammarset.DetectLanguageByName(linguistName); e != nil {
 		return e.Name
 	}
 	return ""
@@ -119,7 +119,7 @@ func TestLinguistSamples(t *testing.T) {
 			want = ""
 		}
 		before := ""
-		if e := grammars.DetectLanguage(base); e != nil {
+		if e := grammarset.DetectLanguage(base); e != nil {
 			before = e.Name
 		}
 		got := det.Detect(rel, head, nil)

@@ -7,12 +7,14 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter/grammars"
+
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // TestDumpTree is a development aid for writing a language's definition query.
 // It is skipped unless GRAPHLUME_DUMP_FILE names a source file.
 //
-//	GRAPHLUME_DUMP_FILE=/abs/path/sample.nim GRAPHLUME_DUMP_LANG=nim \
+//	GRAPHLUME_DUMP_FILE=/abs/path/sample.cr GRAPHLUME_DUMP_LANG=crystal \
 //	    go test -count=1 -run TestDumpTree -v ./internal/parse/
 //
 // It prints three things: the syntax tree the grammar builds for the file, so
@@ -35,9 +37,9 @@ func TestDumpTree(t *testing.T) {
 
 	var entry *grammars.LangEntry
 	if name := os.Getenv("GRAPHLUME_DUMP_LANG"); name != "" {
-		entry = grammars.DetectLanguageByName(name)
+		entry = grammarset.DetectLanguageByName(name)
 	} else {
-		entry = grammars.DetectLanguage(file)
+		entry = grammarset.DetectLanguage(file)
 	}
 	if entry == nil {
 		t.Fatalf("no grammar for %s; set GRAPHLUME_DUMP_LANG to a grammar name", file)

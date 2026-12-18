@@ -9,7 +9,7 @@ Run the workflow in the public repository: GitHub-hosted runners cost nothing th
 | Channel | How users install | Release job | Secret that publishes | One-time setup |
 |---|---|---|---|---|
 | GitHub Releases | `install.sh`, `install.ps1`, direct download | `release` | (the workflow token) | none |
-| `go install` | `go install …/cmd/graphlume@latest` | none | none | none: the Go module proxy serves every tag |
+| `go install` | `go install …/cmd/graphlume@latest` | none | none | none: the Go module proxy serves every tag. Built on the user's machine without the grammar tags, so unlike a release binary it embeds every grammar table gotreesitter carries (GraphLume loads none of the four copyleft ones) |
 | Homebrew tap | `brew install sutrakam/tap/graphlume` | `homebrew` | `HOMEBREW_TAP_TOKEN` | the `sutrakam/homebrew-tap` repository |
 | npm | `npm i -g @sutrakam/graphlume` | `npm` | `NPM_TOKEN` | the `@sutrakam` npm scope |
 | Scoop | [install by manifest URL](../getting-started/installation.md#scoop) | `scoop` | `SCOOP_BUCKET_TOKEN` | the `sutrakam/scoop-bucket` repository |

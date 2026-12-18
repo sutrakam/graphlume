@@ -3,8 +3,7 @@ package parse
 import (
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
-
+	"github.com/sutrakam/graphlume/internal/grammarset"
 	"github.com/sutrakam/graphlume/pkg/model"
 )
 
@@ -12,7 +11,7 @@ import (
 // a language it calls extractable has a parser, and one it does not has none.
 // If these drift, `graphlume languages` describes a different binary.
 func TestExtractsDefinitionsMatchesTheParser(t *testing.T) {
-	for _, e := range grammars.AllLanguages() {
+	for _, e := range grammarset.AllLanguages() {
 		if isSFC(e.Name) {
 			if !ExtractsDefinitions(e.Name) {
 				t.Errorf("%s is read through its script block and should count as extractable", e.Name)
@@ -62,7 +61,7 @@ func TestAQueryThatRecordsNoDefinitionIsTextOnly(t *testing.T) {
 		t.Error("angular is missing from the text-only languages")
 	}
 
-	p := newGenericParser(*grammars.DetectLanguageByName("angular"), defaultParserConfig)
+	p := newGenericParser(*grammarset.DetectLanguageByName("angular"), defaultParserConfig)
 	res, err := p.Parse(t.Context(), "list.component.html", []byte("<button (click)=\"save()\">Save</button>\n"))
 	if err != nil {
 		t.Fatal(err)

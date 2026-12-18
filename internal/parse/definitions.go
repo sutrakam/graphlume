@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 // ExtractsDefinitions reports whether this build can produce a definition for
@@ -21,7 +21,7 @@ func ExtractsDefinitions(language string) bool {
 	if isSFC(language) {
 		return true
 	}
-	entry := grammars.DetectLanguageByName(language)
+	entry := grammarset.DetectLanguageByName(language)
 	if entry == nil {
 		return false
 	}

@@ -334,8 +334,8 @@ func (r *Resolver) resolveShaped(c call, stats *Stats) decision {
 		return r.callGDScript(c, stats)
 	}
 	if fileModuleLanguages[c.spec.Name] {
-		// Nim and D reach a name through the module (a file) that declares it: see
-		// filemodules.go. Their constructions, which are asked before the rest, are too.
+		// D reaches a name through the module (a file) that declares it: see
+		// filemodules.go. Its constructions, which are asked before the rest, are too.
 		return r.callFileModule(c, stats)
 	}
 	if d, ok := r.phpSelfConstruction(c, stats); ok {

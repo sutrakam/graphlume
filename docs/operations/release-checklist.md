@@ -134,6 +134,7 @@ These journeys download the model from a local server through `GRAPHLUME_MODEL_M
 ## What the release builds
 
 - One edition. `build-release.yml` runs `scripts/release/build-model.sh`, which rebuilds the semantic model from the pinned upstream weights and fails unless it matches the pin, then builds every binary with `-tags embedmodel`. The container images do the same (`GO_TAGS=embedmodel`). No model release (`models-v1`) is published or needed.
+- No copyleft grammar. Every binary and both container images are built with the tags `scripts/grammar-tags.sh` prints, which compile in the grammars `internal/grammarset/grammars.tsv` lists and none of caddy, disassembly, jq (GPL-3.0) or nim (MPL-2.0). `build-release.yml` tests the grammar set under those tags before it builds, and after the last build runs `scripts/release/checkgrammars` on every binary; a binary holding one of the four fails the release.
 - `graphlume_<tag>_<os>_<arch>.tar.xz` for macOS and Linux (and the `_cgo` Linux variants), `graphlume_<tag>_windows_<arch>.zip`, `graphlume-mac.zip` and `graphlume.exe`.
 - `graphlume-toolchains_<tag>_<platform>.tar.gz`, the offline toolchain pack for each platform. `install.sh --full` installs it after the binary; there is no full-edition archive, formula or manifest.
 - `SHA256SUMS` over all of them, signed with cosign, and a build-provenance attestation for each.

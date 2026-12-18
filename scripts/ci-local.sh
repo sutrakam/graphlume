@@ -171,7 +171,7 @@ GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)" GOPATH="$(go env G
 export GOMODCACHE GOCACHE GOPATH GOENV
 export HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config"
 current="end-to-end on this repository"; step "$current"
-go build -o "$gl" ./cmd/graphlume
+go build -tags "$(scripts/grammar-tags.sh)" -o "$gl" ./cmd/graphlume
 work="$tmp/self"; git worktree add --quiet --detach "$work" HEAD
 trap 'git worktree remove --force "$work" 2>/dev/null; rm -rf "$tmp"' EXIT
 (
@@ -218,8 +218,15 @@ go test -count=1 -run 'TestSwiftMaskRetryIsSkippedForAFileWithManyErrors|TestAnA
 
 current="cross-compile without CGO"; step "$current"
 for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
-  CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -o /dev/null ./cmd/graphlume
+  CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -tags "$(scripts/grammar-tags.sh)" -trimpath -o /dev/null ./cmd/graphlume
 done
+
+current="release grammar set"; step "$current"
+grammar_tags="$(scripts/grammar-tags.sh)"
+go vet -tags "$grammar_tags" ./internal/grammarset/ ./internal/parse/ ./internal/langdetect/
+GRAPHLUME_REQUIRE_RELEASE_GRAMMARS=1 go test -count=1 -tags "$grammar_tags" ./internal/grammarset/ ./internal/langdetect/ ./scripts/release/checkgrammars/
+CGO_ENABLED=0 go build -tags "$grammar_tags" -trimpath -ldflags "-s -w" -o "$tmp/graphlume-release-grammars" ./cmd/graphlume
+go run ./scripts/release/checkgrammars "$tmp/graphlume-release-grammars"
 
 current="govulncheck"; step "$current"
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...

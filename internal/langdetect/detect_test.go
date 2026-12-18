@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/sutrakam/graphlume/internal/grammarset"
 )
 
 func mustDetector(t *testing.T, overrides ...Override) *Detector {
@@ -208,7 +208,7 @@ func TestTheExtensionTableAloneGetsTheseWrong(t *testing.T) {
 		"lib.lib":    "",           // nor Faust libraries
 	} {
 		got := ""
-		if e := grammars.DetectLanguage(name); e != nil {
+		if e := grammarset.DetectLanguage(name); e != nil {
 			got = e.Name
 		}
 		if got != was {
@@ -490,7 +490,7 @@ func TestEveryRuleTargetIsARealGrammar(t *testing.T) {
 		if name == "" {
 			return
 		}
-		if e := grammars.DetectLanguageByName(name); e == nil || e.Name != name {
+		if e := grammarset.DetectLanguageByName(name); e == nil || e.Name != name {
 			t.Errorf("%s routes to %q, which is not a grammar name", where, name)
 		}
 	}
@@ -572,7 +572,7 @@ func FuzzDetect(f *testing.F) {
 		if got.Language != "" && got.Method == "" {
 			t.Errorf("a language %q with no method", got.Language)
 		}
-		if got.Language != "" && grammars.DetectLanguageByName(got.Language) == nil {
+		if got.Language != "" && grammarset.DetectLanguageByName(got.Language) == nil {
 			t.Errorf("detected %q, which no grammar has", got.Language)
 		}
 	})

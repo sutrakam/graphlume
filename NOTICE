@@ -31,6 +31,15 @@ This product depends on, but does not redistribute source from, the following:
   github.com/klauspost/compress         BSD-3-Clause
   go.opentelemetry.io/otel              Apache-2.0
 
+github.com/odvcencio/gotreesitter (MIT) carries the parse tables of tree-sitter
+grammars, each from its own repository under its own licence. Release binaries
+contain 202 of them, all under permissive licences (MIT, Apache-2.0, ISC,
+CC0-1.0, WTFPL, Unlicense); THIRD_PARTY.md lists each grammar with its licence,
+and gotreesitter's THIRD_PARTY_NOTICES holds their copyright notices and
+licence texts. Four grammars gotreesitter carries are not included in any
+release binary, because their repositories are under a copyleft licence:
+caddy, disassembly and jq (GPL-3.0) and nim (MPL-2.0).
+
 The cgo builds include a modified copy of github.com/mattn/go-pointer v0.0.1
 (internal/thirdparty/gopointer), Copyright (c) 2019 Yasuhiro Matsumoto,
 distributed under the MIT License; its full text is in

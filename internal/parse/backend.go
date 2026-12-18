@@ -12,7 +12,7 @@ package parse
 //
 // It is also the largest single-point dependency risk in the codebase. The
 // module was first published on 2026-02-20, and 3,426 of its roughly 3,500
-// commits come from one author. Every one of the 206 languages GraphLume claims
+// commits come from one author. Every one of the 202 languages GraphLume claims
 // to support degrades at once if that module stalls, and profiling showed its
 // GLR parser allocating gigabytes of node arena on real corpora (the numbers
 // are in the MaxSourceBytes comment in generic.go).
@@ -42,9 +42,8 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/sutrakam/graphlume/internal/grammarset"
 	"github.com/sutrakam/graphlume/pkg/model"
-
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // TaggedSymbol is one definition a backend found, before GraphLume attaches
@@ -73,7 +72,7 @@ type Backend interface {
 	Name() string
 
 	// Supports reports whether this backend has a grammar for lang. The
-	// pure-Go backend covers all 206 embedded grammars; the CGO backend
+	// pure-Go backend covers all 202 embedded grammars; the CGO backend
 	// covers only the languages whose grammar packages are compiled in.
 	Supports(lang string) bool
 
@@ -162,11 +161,11 @@ func PureGoBackend() Backend {
 func (b *pureGoBackend) Name() string { return "purego" }
 
 func (b *pureGoBackend) Supports(lang string) bool {
-	return grammars.DetectLanguageByName(lang) != nil
+	return grammarset.DetectLanguageByName(lang) != nil
 }
 
 func (b *pureGoBackend) Languages() []string {
-	all := grammars.AllLanguages()
+	all := grammarset.AllLanguages()
 	out := make([]string, 0, len(all))
 	for _, e := range all {
 		out = append(out, e.Name)
@@ -240,7 +239,7 @@ func (b *pureGoBackend) parserFor(lang string) (*genericParser, error) {
 	if p, ok := b.parsers[lang]; ok {
 		return p, nil
 	}
-	entry := grammars.DetectLanguageByName(lang)
+	entry := grammarset.DetectLanguageByName(lang)
 	if entry == nil {
 		return nil, fmt.Errorf("purego backend has no grammar for %q", lang)
 	}

@@ -22,7 +22,7 @@ tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 out="$tmpdir/graphlume"
 
-go build -trimpath \
+go build -tags "$(scripts/grammar-tags.sh)" -trimpath \
   -ldflags "-X ${pkg}.Version=${want} -X ${pkg}.Commit=test -X ${pkg}.BuildTime=test" \
   -o "$out" ./cmd/graphlume
 

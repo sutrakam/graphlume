@@ -23,8 +23,6 @@ import (
 //   - Crystal: the `private` keyword before a def or a type;
 //   - D: the `private` attribute, written on the declaration or as a `private:`
 //     section before it (a private name is the module's own, which is the file);
-//   - Nim: a name written without the export marker (`proc f()`, not `proc f*()`),
-//     which is the module's own;
 //   - C: `static` on a function definition, which gives it internal linkage.
 //     The same keyword on a C++ member is a different thing and is not read;
 //   - C++: `static` on a function that is not a member of a class, and any
@@ -57,11 +55,6 @@ var privateDefNodes = map[string]map[string]bool{
 	"c": {"function_definition": true},
 	"cpp": {
 		"function_definition": true, "class_specifier": true, "struct_specifier": true, "enum_specifier": true,
-	},
-	"nim": {
-		"proc_declaration": true, "func_declaration": true, "method_declaration": true, "iterator_declaration": true,
-		"template_declaration": true, "macro_declaration": true, "converter_declaration": true,
-		"type_symbol_declaration": true, "variable_declaration": true,
 	},
 	"clojure": {"list_lit": true},
 	"crystal": {"method_def": true, "class_def": true, "struct_def": true, "module_def": true, "enum_def": true},
@@ -230,15 +223,6 @@ func (p *genericParser) privateMarker(def, name *ts.Node, src []byte) bool {
 		return false
 	case "d":
 		return dPrivate(def, p.lang, src)
-	case "nim":
-		// A name carries the export marker (`proc add*`) or does not, and a name that
-		// does not is the module's own: no importer sees it.
-		for n := name; n != nil && n != def; n = n.Parent() {
-			if n.Type(p.lang) == "exported_symbol" {
-				return false
-			}
-		}
-		return true
 	}
 	return false
 }
