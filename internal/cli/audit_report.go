@@ -52,6 +52,14 @@ graphlume audit report --format json audit.jsonl`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format = strings.ToLower(strings.TrimSpace(format))
+			// The global --json asks for the json format; with an explicit
+			// --format csv it is a contradiction, not a preference.
+			if jsonFlag(cmd) {
+				if cmd.Flags().Changed("format") && format != "json" {
+					return exitUsage(fmt.Errorf("%w: --json cannot be combined with --format %s", errInvalidArgument, format))
+				}
+				format = "json"
+			}
 			if format != "csv" && format != "json" {
 				return fmt.Errorf("%w: --format %q: want csv or json", errInvalidArgument, format)
 			}

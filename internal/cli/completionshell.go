@@ -19,6 +19,8 @@ func rejectUnknownCompletionShell(root *cobra.Command) {
 		if c.Name() != "completion" {
 			continue
 		}
+		// A completion script is a shell program: there is no JSON form.
+		c.Annotations = map[string]string{textOnlyOutput: "true"}
 		c.Args = cobra.ArbitraryArgs
 		c.RunE = func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -32,6 +34,10 @@ func rejectUnknownCompletionShell(root *cobra.Command) {
 			if gen == nil {
 				continue
 			}
+			if sh.Annotations == nil {
+				sh.Annotations = map[string]string{}
+			}
+			sh.Annotations[textOnlyOutput] = "true"
 			sh.RunE = func(cmd *cobra.Command, _ []string) error {
 				noDesc, _ := cmd.Flags().GetBool("no-descriptions")
 				return gen(cmd, !noDesc)
