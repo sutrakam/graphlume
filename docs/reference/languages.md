@@ -19,15 +19,15 @@ A tier says what the parser is built to do, not how well it does it; BENCHMARKS.
 | `cpp` | typed | scip-clang | - | - |
 | `go` | typed | go/types | go-http, go-router, mcp | ent, gorm |
 | `java` | typed | scip-java | jax-rs, micronaut, play, spring, websocket | jpa |
-| `javascript` | typed | scip-typescript | expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, nuxt, remix, sveltekit, trpc, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
+| `javascript` | typed | scip-typescript | expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, nuxt, react-navigation, react-router, remix, sveltekit, trpc, vue-router, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
 | `kotlin` | typed | scip-java | jax-rs, ktor, micronaut, spring, websocket | exposed, jpa |
 | `php` | typed | none (heuristic only) | laravel, symfony | doctrine, eloquent |
 | `python` | typed | scip-python | django, fastapi, flask, mcp, websocket | django, sqlalchemy |
 | `ruby` | typed | scip-ruby | grape, rails, sinatra | activerecord |
 | `rust` | typed | rust-analyzer | rust-actix, rust-axum, rust-rocket | diesel, seaorm |
 | `scala` | typed | scip-java | play | - |
-| `tsx` | typed | scip-typescript | expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, remix, trpc, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
-| `typescript` | typed | scip-typescript | expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, nuxt, remix, sveltekit, trpc, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
+| `tsx` | typed | scip-typescript | expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, react-navigation, react-router, remix, trpc, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
+| `typescript` | typed | scip-typescript | angular-router, expo, express, fastify, graphql, hapi, hono, koa, mcp, nest, nextjs, node-http, nuxt, react-navigation, react-router, remix, sveltekit, trpc, vue-router, websocket | drizzle, knex, kysely, mongoose, prisma, sequelize, typeorm |
 | `apex` | resolved | - | - | - |
 | `astro` | resolved | - | - | - |
 | `bash` | resolved | - | - | - |
@@ -62,7 +62,7 @@ A tier says what the parser is built to do, not how well it does it; BENCHMARKS.
 | `solidity` | resolved | - | - | - |
 | `svelte` | resolved | scip-typescript | sveltekit | - |
 | `swift` | resolved | none (heuristic only) | vapor | - |
-| `vue` | resolved | scip-typescript | - | - |
+| `vue` | resolved | scip-typescript | vue-router | - |
 | `zig` | resolved | - | - | - |
 | `ada` | parsed | - | - | - |
 | `agda` | parsed | - | - | - |

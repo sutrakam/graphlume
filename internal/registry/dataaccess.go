@@ -503,7 +503,16 @@ func (r *Registry) EndpointReport(ctx context.Context, runID int64) ([]Endpoint,
 			e.HandlerOwner = owner
 		}
 		if isGuardDetail(e.Detail) && e.Handler != "" {
-			guards[e.SymbolID] = append(guards[e.SymbolID], e.Handler)
+			g := e.Handler
+			if e.Detail == UILayoutDetail && e.HandlerPath != "" {
+				// A layout is named by its file: every layout of a router is
+				// called Layout or RootLayout, and the file is what says which.
+				g += " (" + e.HandlerPath + ")"
+				if strings.HasPrefix(e.Handler, "(top level of ") {
+					g = e.HandlerPath
+				}
+			}
+			guards[e.SymbolID] = append(guards[e.SymbolID], g)
 			if _, ok := primary[e.SymbolID]; !ok {
 				held = append(held, e)
 			}

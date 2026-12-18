@@ -501,6 +501,9 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	if opts.OnHandlers != nil {
 		opts.OnHandlers(handlers)
 	}
+	if _, err := BindUIRoutes(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind ui routes: %w", err)
+	}
 
 	// FastAPI dependencies have no call site: the routes and functions they
 	// run for are linked here, where a router's dependencies can be seen from

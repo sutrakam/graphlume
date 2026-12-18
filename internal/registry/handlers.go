@@ -72,6 +72,11 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 			_ = rows.Close()
 			return st, err
 		}
+		if strings.HasPrefix(u.name, "PAGE ") {
+			// A client-side page route names a component or a file, not a
+			// function to dispatch to: pipeline.BindUIRoutes binds it.
+			continue
+		}
 		pending = append(pending, u)
 	}
 	if err := rows.Err(); err != nil {

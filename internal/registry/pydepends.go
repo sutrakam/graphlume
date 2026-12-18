@@ -16,7 +16,7 @@ const DependencyDetail = "FastAPI dependency"
 // isGuardDetail reports whether an EXPOSES edge's detail says its target runs
 // before the route's handler and is not the handler.
 func isGuardDetail(detail string) bool {
-	return detail == "middleware" || strings.HasPrefix(detail, DependencyDetail)
+	return detail == "middleware" || detail == UILayoutDetail || strings.HasPrefix(detail, DependencyDetail)
 }
 
 // PyDefinition is one definition of a file: a function, method, class or

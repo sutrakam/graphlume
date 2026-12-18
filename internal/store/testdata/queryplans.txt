@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: b84c86169641e4ea
+# source-fingerprint: c0bfdfb6e7fbe869
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -3576,6 +3576,16 @@ SELECT r.start_line, r.name, r.type_args, f.language, r.receiver FROM symbol_ref
 SELECT r.start_line, r.name, r.type_args, f.language, r.receiver FROM symbol_references r JOIN files f ON f.id = r.file_id WHERE r.index_run_id = ? AND f.path = ? AND r.start_line IN (?) AND r.kind LIKE 'reference.call%'
   SEARCH r USING INDEX idx_refs_name_binding (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+
+### registry.(*Registry).UIRouteEndpoints
+SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.signature, ''), s.confidence, EXISTS (SELECT 1 FROM edges_v x WHERE x.src_id = s.id AND x.kind = ? AND COALESCE(x.detail, '') <> ?) FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND s.name LIKE 'PAGE %' ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  CORRELATED SCALAR SUBQUERY 1
+  SEARCH e USING INDEX idx_edges_src (src_id=?)
+  CORRELATED SCALAR SUBQUERY 4
+  SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).UnboundCallSitesWithin
 SELECT s.id, sr.name, sr.receiver, f.path, sr.start_line FROM symbols s JOIN symbol_references sr ON sr.file_id = s.file_id JOIN files f ON f.id = s.file_id WHERE +s.index_run_id = ? AND sr.index_run_id = ? AND s.id IN (?) AND sr.kind LIKE '%call%' AND sr.resolution IN ('ambiguous', 'pending') AND sr.start_line BETWEEN s.start_line AND MAX(s.end_line, s.start_line) ORDER BY s.id, sr.start_line, sr.start_col, sr.id LIMIT ?

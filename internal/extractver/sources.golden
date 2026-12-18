@@ -1,4 +1,4 @@
-969dae3407e818e788ecd90669a42a5ebe07801d20a3298fc05c5943f05444d9
+835faa3200f55244ba0ea9777f5570df41f76d4fbf1a4f6014142d0fa50ea61e
 shared 14
 apex 2
 c 5
@@ -16,7 +16,7 @@ gomod 1
 haskell 3
 hlsl 1
 java 3
-javascript 5
+javascript 6
 jq 1
 kotlin 4
 lua 1
@@ -27,5 +27,5 @@ python 4
 ruby 3
 rust 3
 scala 3
-tsx 6
-typescript 7
+tsx 7
+typescript 8
