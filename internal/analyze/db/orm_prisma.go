@@ -100,6 +100,13 @@ func prismaSchemaStatements(src string) []ORMStatement {
 				tableName = strings.ToLower(toks[j+4].text)
 				mapped = true
 			}
+			// @@map(name: "custom_table_name"), the named-argument spelling.
+			if tok.text == "@" && j+6 < len(toks) && toks[j+1].text == "@" && toks[j+2].text == "map" &&
+				toks[j+3].text == "(" && toks[j+4].text == "name" && toks[j+5].text == ":" &&
+				toks[j+6].kind == tokString && prismaName(toks[j+6].text) {
+				tableName = strings.ToLower(toks[j+6].text)
+				mapped = true
+			}
 			// A field: the first token of its line, then its type on the same line.
 			if tok.kind != tokIdent || (j > 0 && toks[j-1].line == tok.line) {
 				continue
@@ -169,8 +176,23 @@ func prismaField(toks []token, at int, models map[string]bool) (ColumnDef, bool)
 // prismaClientStatements extracts Prisma Client operations in TypeScript/JavaScript.
 func prismaClientStatements(src string) []ORMStatement {
 	toks := lexBraced(src)
+	// A client another module creates and this file imports, under whatever
+	// name (`import { db } from "@/lib/db"`): the file shows no Prisma
+	// import, so each `db.post.delete(…)` is staged as a reference to the
+	// model with the module the client came from, and is a table access only
+	// if the schema declares that model (internal/registry).
+	var imported map[string]pyImport
 	if !usesPrisma(toks) {
-		return nil
+		imported = map[string]pyImport{}
+		for name, imp := range jsLocalImports(src) {
+			l := strings.ToLower(name)
+			if l == "db" || l == "database" || l == "client" || strings.Contains(l, "prisma") {
+				imported[name] = imp
+			}
+		}
+		if len(imported) == 0 {
+			return nil
+		}
 	}
 
 	var out []ORMStatement
@@ -185,7 +207,14 @@ func prismaClientStatements(src string) []ORMStatement {
 			continue
 		}
 		name := toks[i].text
-		if name != "prisma" && name != "prismaClient" && name != "db" {
+		imp, isImported := imported[name]
+		if imported != nil && !isImported {
+			continue
+		}
+		if imported == nil && name != "prisma" && name != "prismaClient" && name != "db" {
+			continue
+		}
+		if i > 0 && toks[i-1].text == "." && imported != nil {
 			continue
 		}
 
@@ -210,7 +239,11 @@ func prismaClientStatements(src string) []ORMStatement {
 			continue
 		}
 
-		if st, ok := emit("prisma", "prisma."+op, access, opLine, false, snakeCase(modelName)); ok {
+		table := snakeCase(modelName)
+		if isImported {
+			table = EntityRef(imp.module, modelName)
+		}
+		if st, ok := emit("prisma", "prisma."+op, access, opLine, false, table); ok {
 			out = append(out, st)
 		}
 	}

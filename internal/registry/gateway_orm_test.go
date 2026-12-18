@@ -58,8 +58,63 @@ func TestORMModelResolution(t *testing.T) {
 		{"", "LocalTask", "app/src/main/java/a/TaskDao.kt", "task"},
 	}
 	for _, c := range cases {
-		if got, _ := idx.resolve(c.module, c.class, c.from); got != c.want {
+		if got, _, _ := idx.resolve(c.module, c.class, c.from, ""); got != c.want {
 			t.Errorf("resolve(%s, %s, %s) = %q, want %q", c.module, c.class, c.from, got, c.want)
+		}
+	}
+}
+
+// TestORMModelResolutionByFamilyAndCertainty: a use binds only to a model of
+// its own ORM; by name alone it is as sure as the declaration when one table
+// answers to the name and the declaration states it, and one step weaker
+// when the name was derived by convention, when two classes share the name,
+// or when the file's import path matched no declaration.
+func TestORMModelResolutionByFamilyAndCertainty(t *testing.T) {
+	idx := ormModelIndex{
+		"user": {
+			{path: "app/models/user.rb", table: "users", family: "activerecord"},
+			{path: "src/main/java/app/User.java", table: "app_user", family: "jpa", certain: true},
+		},
+		"tag": {{path: "app/Tag.php", table: "tags", family: "eloquent", certain: true}},
+		"article": {
+			{path: "blog/models.py", table: "blog_article", family: "django"},
+			{path: "shop/models.py", table: "shop_items", family: "django", certain: true},
+		},
+		"report": {
+			{path: "a/report.rb", table: "reports", family: "activerecord", certain: true},
+			{path: "b/report.rb", table: "legacy_reports", family: "activerecord", certain: true},
+		},
+	}
+	cases := []struct {
+		module, class, from, family string
+		want                        string
+		weak                        bool
+	}{
+		// The same class name in two ORMs: each use reaches its own.
+		{ormGuessModule, "User", "app/controllers/users_controller.rb", "activerecord", "users", true},
+		{ormGuessModule, "User", "src/main/java/app/UserController.java", "jpa", "app_user", false},
+		// A stated table, one declaration: as sure as the declaration.
+		{ormGuessModule, "Tag", "app/Http/Controllers/TagController.php", "eloquent", "tags", false},
+		// No model of that ORM answers to the name.
+		{ormGuessModule, "Tag", "app/controllers/tags_controller.rb", "activerecord", "", false},
+		// Two models of one name: the import path decides, and a
+		// convention-derived table name is weak.
+		{".models", "Article", "blog/views.py", "django", "blog_article", true},
+		{"shop.models", "Article", "blog/views.py", "django", "shop_items", false},
+		// Two models of one name, neither nearer: refused.
+		{ormGuessModule, "Report", "c/job.rb", "activerecord", "", false},
+		// Nearer wins, and says it chose among several.
+		{ormGuessModule, "Report", "a/job.rb", "activerecord", "reports", true},
+		// An entity no file declares: the naming strategy's table, weak.
+		{ormFallbackPrefix + "order_item", "OrderItem", "src/main/java/app/OrderRepository.java", "jpa", "order_item", true},
+		// A qualified spelling is matched by its last segment.
+		{ormGuessModule, "Blog::Tag", "x.php", "eloquent", "tags", false},
+	}
+	for _, c := range cases {
+		got, how, weak := idx.resolve(c.module, c.class, c.from, c.family)
+		if got != c.want || (got != "" && weak != c.weak) {
+			t.Errorf("resolve(%q, %s, %s, %s) = %q weak=%v (%s), want %q weak=%v",
+				c.module, c.class, c.from, c.family, got, weak, how, c.want, c.weak)
 		}
 	}
 }

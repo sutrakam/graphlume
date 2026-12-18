@@ -128,6 +128,10 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 	if err != nil {
 		return st, err
 	}
+	clients, err := r.packageImporters(ctx, runID, "knex")
+	if err != nil {
+		return st, err
+	}
 
 	var (
 		bindings []accessBinding
@@ -149,23 +153,43 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 
 		// A model declared in another file: resolve it to the table that
 		// model's own file declares.
-		viaModel := ""
+		viaModel, weak := "", false
+		family := ormFamily(verb)
 		if mod, class, isRef := model.ParseEntityRef(table); isRef {
 			st.Models++
-			resolved, how := models.resolve(mod, class, filePaths[fileID])
+			resolved, how, byConvention := "", "", false
+			switch family {
+			case "knex":
+				// `db("tags")` on a name imported from another module: the
+				// table is the literal, and it counts only when that module
+				// is one that makes the knex instance.
+				if clients.imports(mod, filePaths[fileID], "knex") {
+					resolved, how = class, "knex instance imported from "+mod
+				}
+			case "prisma":
+				// `db.post.delete` on a client imported under another name:
+				// a table only when the schema declares the model.
+				if mapped := prismaTables[prismaModelKey(class)]; mapped != "" {
+					resolved, how, byConvention = mapped, "Prisma model "+class+" through a client imported from "+mod, true
+				}
+			default:
+				resolved, how, byConvention = models.resolve(mod, class, filePaths[fileID], family)
+			}
 			if resolved == "" {
 				// Counted in Models - ModelsBound, not in Unbound: it names a
 				// class, not a table another service owns.
 				bindings = append(bindings, accessBinding{id: id, boundTo: 0})
 				continue
 			}
-			table, viaModel = resolved, how
-		}
-		if strings.HasPrefix(verb, prismaVerbPrefix) && verb != prismaModelVerb {
+			table, viaModel, weak = resolved, how, byConvention
+		} else if family == "prisma" && verb != prismaModelVerb {
 			// `prisma.userProfile` names the model; the schema's @@map names its
 			// table. Without this a mapped model was two tables, the mapped one
 			// the schema declares and the model's own name every query binds to.
 			if mapped := prismaTables[prismaModelKey(table)]; mapped != "" {
+				// A typed client call on a model the schema declares is as
+				// sure as a literal table name.
+				viaModel = "Prisma model " + table + " declared in the schema"
 				table = mapped
 			}
 		}
@@ -200,11 +224,11 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 			// import path it is as sure as a literal; matched by class name
 			// alone it is one step weaker.
 			detail = verb + " (" + viaModel + ")"
-			if strings.HasPrefix(viaModel, "ORM model by name") {
+			if weak {
 				conf = model.ConfidenceMedium
 			}
 		}
-		if certain == 0 {
+		if certain == 0 && viaModel == "" {
 			// A run-time fragment. The table is real and the verb is real; what
 			// is uncertain is whether this exact statement ever executes as
 			// written, so the claim is weakened rather than dropped.
@@ -399,6 +423,12 @@ func (r *Registry) TableUsageReport(ctx context.Context, runID int64) ([]TableUs
 // by files in within, a file or a directory ("services/billing/"), the way
 // EdgeFilter.Within reads it. A table no file there touches is not listed.
 // Empty within is the whole run.
+//
+// An access is listed under the table it was bound to: a use staged as a
+// reference to an ORM model (model.EntityRef) or as a Prisma model name is
+// the mapped table's, not a second table. A reference no declared model
+// answers is a class name, not a table, and is not listed: reporting it as a
+// table "another service owns" would be an invention.
 func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, within string) ([]TableUsage, error) {
 	from := `table_accesses a`
 	where, wargs := withinColumnSQL("f.path", within)
@@ -407,7 +437,7 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 	}
 	args := append([]any{runID}, wargs...)
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT a.table_name,
+		SELECT COALESCE((SELECT lower(t.name) FROM symbols t WHERE t.id = a.bound_symbol_id), a.table_name) AS shown,
 		       COALESCE(a.bound_symbol_id, 0),
 		       SUM(CASE WHEN a.access IN ('READ','READ_WRITE') THEN 1 ELSE 0 END),
 		       SUM(CASE WHEN a.access IN ('WRITE','READ_WRITE') THEN 1 ELSE 0 END),
@@ -415,8 +445,9 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 		       SUM(CASE WHEN a.certain = 0 THEN 1 ELSE 0 END)
 		  FROM `+from+`
 		 WHERE a.index_run_id = ?`+where+`
-		 GROUP BY a.table_name, a.bound_symbol_id
-		 ORDER BY COUNT(*) DESC, a.table_name`, args...)
+		   AND NOT (a.bound_symbol_id IS NULL AND a.table_name GLOB '`+model.EntityRefPrefix+`*')
+		 GROUP BY shown, a.bound_symbol_id
+		 ORDER BY COUNT(*) DESC, shown`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("registry: table usage: %w", err)
 	}
@@ -625,51 +656,6 @@ func replaceFileAnalysisTx(
 	return nil
 }
 
-// ormModelDecl is one class that declares its table (`__tablename__`).
-type ormModelDecl struct{ path, table string }
-
-// ormModelIndex maps a lowercased class name to every declaration of it.
-type ormModelIndex map[string][]ormModelDecl
-
-// ormModels reads the run's ORM model declarations: the classes whose body
-// states a table, joined to the declaration statement the extractor staged on
-// the class's own lines. The verbs are the extractors' declarations of a model
-// class that another file names by import: a SQLAlchemy or SQLModel model, a
-// Django model, a TypeORM entity, a Room entity.
-func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT lower(s.name), f.path, lower(ta.table_name), s.start_line
-		  FROM table_accesses ta
-		  JOIN files f ON f.id = ta.file_id
-		  JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id
-		       AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line
-		 WHERE ta.index_run_id = ?
-		   AND ta.verb IN ('sqlalchemy.__tablename__', 'sqlmodel.model', 'django.model', 'typeorm.entity', 'room.Entity')
-		 ORDER BY f.path, ta.start_line, s.start_line DESC`, runID)
-	if err != nil {
-		return nil, fmt.Errorf("registry: read ORM models: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	out := ormModelIndex{}
-	seen := map[string]bool{}
-	for rows.Next() {
-		var class, p, table string
-		var line int
-		if err := rows.Scan(&class, &p, &table, &line); err != nil {
-			return nil, err
-		}
-		// One declaration per (file, table): the innermost class containing
-		// the line came first (start_line DESC).
-		key := p + "\x00" + table
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out[class] = append(out[class], ormModelDecl{path: p, table: table})
-	}
-	return out, rows.Err()
-}
-
 // prismaVerbPrefix and prismaModelVerb are the verbs internal/analyze/db stages
 // for Prisma: "prisma.<op>" for a client query, "prisma.model" for a schema
 // model declaring its table.
@@ -715,66 +701,6 @@ func (r *Registry) prismaModels(ctx context.Context, runID int64) (map[string]st
 		out[key] = table
 	}
 	return out, rows.Err()
-}
-
-// resolve finds the table an ORM model imported as `from module import class`
-// into the file at from declares. It returns "" when nothing here declares
-// that class's table, or when the candidates disagree and nothing breaks the
-// tie: an unbound access is a visible gap, a wrong table an invisible lie.
-//
-// The import path decides first (`app.domain.models` -> a file ending in
-// app/domain/models.py, `..models` relative to the importing file). Failing
-// that — a model re-exported through a package — the declaring file nearest
-// the importing one in the tree wins, and the edge is marked as matched by
-// name.
-func (idx ormModelIndex) resolve(module, class, from string) (table, how string) {
-	cands := idx[strings.ToLower(class)]
-	if len(cands) == 0 {
-		return "", ""
-	}
-	want := moduleFiles(module, from)
-	var byImport []ormModelDecl
-	for _, c := range cands {
-		// The staged module was lower-cased with the table names it travels
-		// with, so a path is matched without regard to case.
-		p := strings.ToLower(c.path)
-		for _, w := range want {
-			if p == w || strings.HasSuffix(p, "/"+w) {
-				byImport = append(byImport, c)
-				break
-			}
-		}
-	}
-	pick := func(list []ormModelDecl) string {
-		// Nearest to the importing file; a tie between different tables is
-		// refused.
-		best, bestTables := -1, map[string]bool{}
-		for _, c := range list {
-			n := commonDirDepth(c.path, from)
-			if n > best {
-				best, bestTables = n, map[string]bool{c.table: true}
-			} else if n == best {
-				bestTables[c.table] = true
-			}
-		}
-		if len(bestTables) != 1 {
-			return ""
-		}
-		for t := range bestTables {
-			return t
-		}
-		return ""
-	}
-	if len(byImport) > 0 {
-		if t := pick(byImport); t != "" {
-			return t, "ORM model " + class + " imported from " + module
-		}
-		return "", ""
-	}
-	if t := pick(cands); t != "" {
-		return t, "ORM model by name: " + class
-	}
-	return "", ""
 }
 
 // moduleFiles turns a Python module path into the files that could define it,

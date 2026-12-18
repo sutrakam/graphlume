@@ -31,6 +31,9 @@ type ormEntity struct {
 // ormMethods says which method names read, write or both.
 type ormMethods struct {
 	read, write, both map[string]bool
+	// dyn classifies a method name the ORM generates and no list can hold
+	// (ActiveRecord's find_by_<column>); nil when the ORM has none.
+	dyn func(name string) Access
 }
 
 func methodSet(names ...string) map[string]bool {
@@ -147,6 +150,17 @@ func ormClassify(chain string, ms ormMethods) (string, Access) {
 			return name, AccessReadWrite
 		case ms.read[name] && readM == "":
 			readM = name
+		case ms.dyn != nil:
+			switch ms.dyn(name) {
+			case AccessWrite:
+				return name, AccessWrite
+			case AccessReadWrite:
+				return name, AccessReadWrite
+			case AccessRead:
+				if readM == "" {
+					readM = name
+				}
+			}
 		}
 	}
 	if readM != "" {

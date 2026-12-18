@@ -71,7 +71,7 @@ var pySessionFactories = map[string]bool{
 
 func sqlAlchemyStatements(src string) []ORMStatement {
 	toks := lexIndented(src)
-	if !usesSQLAlchemy(toks) {
+	if !usesSQLAlchemy(toks) && !usesSQLAlchemyReexport(toks) {
 		return nil
 	}
 	match := matchIndex(toks)
@@ -106,6 +106,40 @@ func sqlAlchemyStatements(src string) []ORMStatement {
 		}
 	}
 	return out
+}
+
+// usesSQLAlchemyReexport reports a file that reaches SQLAlchemy through
+// names another module of the application re-exports, which is the usual
+// Flask layout: `from app.database import db, Model, Column` in a models
+// file, and `Tags.query.all()` on an imported model class in a view. The
+// evidence is an import, as it is for usesSQLAlchemy: a class that merely
+// has a `__tablename__` attribute, or a `query` method, is not enough. A
+// SQLModel file has its own reader.
+func usesSQLAlchemyReexport(toks []token) bool {
+	imports := pyImports(toks)
+	if len(imports) == 0 {
+		return false
+	}
+	for i := 0; i+1 < len(toks); i++ {
+		if toks[i].kind == tokIdent && (toks[i].text == "import" || toks[i].text == "from") &&
+			toks[i+1].text == "sqlmodel" {
+			return false
+		}
+	}
+	for _, handle := range []string{"db", "Model", "Base"} {
+		if _, ok := imports[handle]; ok {
+			return true
+		}
+	}
+	for i := 2; i < len(toks); i++ {
+		if toks[i].kind == tokIdent && toks[i].text == "query" && isPunct(toks[i-1], ".") &&
+			toks[i-2].kind == tokIdent && isTypeName(toks[i-2].text) {
+			if _, ok := imports[toks[i-2].text]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func usesSQLAlchemy(toks []token) bool {
@@ -236,6 +270,19 @@ func pyEntities(toks []token, match []int) pyEntityIndex {
 
 	for i := 0; i+1 < len(toks); i++ {
 		t := toks[i]
+
+		// Flask-SQLAlchemy Core: `tag_assoc = db.Table("tag_assoc", …)`.
+		if t.kind == tokIdent && i+5 < len(toks) && isPunct(toks[i+1], "=") &&
+			toks[i+2].kind == tokIdent && isPunct(toks[i+3], ".") &&
+			toks[i+4].kind == tokIdent && toks[i+4].text == "Table" &&
+			isPunct(toks[i+5], "(") && match[i+5] > 0 {
+			args := toks[i+6 : match[i+5]]
+			if name, ok := firstString(args); ok && isIdentifier(name) {
+				record(t.text, mapping{table: unqualify(name), certain: true}, t.line,
+					pyColumnArgs(toks, match, i+6, match[i+5]))
+			}
+			continue
+		}
 
 		// Core: `orders = Table("orders", metadata, Column("id", Integer))`.
 		if t.kind == tokIdent && i+3 < len(toks) && isPunct(toks[i+1], "=") &&

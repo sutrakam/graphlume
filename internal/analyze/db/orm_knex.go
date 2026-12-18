@@ -43,7 +43,7 @@ func knexStatements(src string) []ORMStatement {
 		if knexParam.MatchString(src) && knexSchemaRoot.MatchString(src) {
 			return knexSchemaStatements(src, nil)
 		}
-		return nil
+		return knexImportedSites(src)
 	}
 	recv := map[string]bool{"knex": true}
 	for _, m := range knexInstance.FindAllStringSubmatch(src, -1) {
@@ -125,6 +125,51 @@ func knexSchemaStatements(src string, seen map[int]bool) []ORMStatement {
 		if st, ok := emit("knex", "knex."+verb, AccessDDL, line, true, src[ix[4]:ix[5]]); ok {
 			st.Existing = !strings.HasPrefix(verb, "createTable")
 			out = append(out, st)
+		}
+	}
+	return out
+}
+
+// knexImportedSites reads `db("tags").pluck("name")` where `db` is a name
+// the file imports from another module of the repository: one module makes
+// the knex instance and every controller requires it. The table is the
+// literal; what the file cannot show is that the imported name is a knex
+// instance, so the access is staged with the module it came from and counts
+// only when that module itself imports knex (internal/registry).
+func knexImportedSites(src string) []ORMStatement {
+	imports := jsLocalImports(src)
+	if len(imports) == 0 {
+		return nil
+	}
+	lines := strings.Split(src, "\n")
+	var out []ORMStatement
+	for i, l := range lines {
+		if ormCommentLine(strings.TrimSpace(l)) {
+			continue
+		}
+		for _, ix := range knexCall.FindAllStringSubmatchIndex(l, -1) {
+			if ix[0] > 0 && (l[ix[0]-1] == '.' || isWordByte(l[ix[0]-1])) {
+				continue
+			}
+			imp, ok := imports[l[ix[2]:ix[3]]]
+			if !ok {
+				continue
+			}
+			chain := l[ix[1]:]
+			for j := i + 1; j < len(lines) && j <= i+5; j++ {
+				n := strings.TrimSpace(lines[j])
+				if !strings.HasPrefix(n, ".") {
+					break
+				}
+				chain += " " + n
+			}
+			method, access := ormClassify(chain, knexMethods)
+			if access == "" {
+				continue
+			}
+			if st, ok := emit("knex", "knex."+method, access, i+1, true, EntityRef(imp.module, l[ix[4]:ix[5]])); ok {
+				out = append(out, st)
+			}
 		}
 	}
 	return out

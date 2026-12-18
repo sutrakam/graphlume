@@ -116,13 +116,21 @@ func (r *Registry) DataTouchedBy(ctx context.Context, runID int64, symbolIDs []i
 		return nil, nil, fmt.Errorf("registry: tables touched: %w", err)
 	}
 	renamed := false
-	for i := range tables {
-		// Not bound: no file here declares the model's table.
-		if _, class, ok := model.ParseEntityRef(tables[i].Name); ok {
-			tables[i].Name = strings.ToLower(class) + " (ORM model; no table declared for it here)"
+	kept := tables[:0]
+	for _, t := range tables {
+		// Not bound: no file here declares the model's table. A receiver
+		// that was only a capitalised name (module ormGuessModule) was never
+		// known to be a model, so it is not named at all.
+		if mod, class, ok := model.ParseEntityRef(t.Name); ok {
+			if mod == ormGuessModule || strings.HasPrefix(mod, ormFallbackPrefix) {
+				continue
+			}
+			t.Name = strings.ToLower(class) + " (ORM model; no table declared for it here)"
 			renamed = true
 		}
+		kept = append(kept, t)
 	}
+	tables = kept
 	if renamed {
 		sort.SliceStable(tables, func(a, b int) bool {
 			x, y := tables[a], tables[b]
