@@ -101,6 +101,13 @@ type ResolveOptions struct {
 	// spelling-based rules.
 	RepoRoot string
 
+	// Serial keeps the whole pass on the calling goroutine: nothing is parsed
+	// ahead and every batch is written before the next file is resolved. The
+	// pass builds the same graph either way (resolve_concurrent.go); this is
+	// for the test that says so, and for a caller that must not start
+	// goroutines.
+	Serial bool
+
 	// Files, when non-nil, limits the reference loop to these files: only
 	// their pending references are bound. An incremental step that took some
 	// of the selected files sets it, so the files it left (and their pending
@@ -204,6 +211,15 @@ func Resolve(
 		layout.SetPSR4(psr4)
 	}
 
+	concurrent := concurrentResolve(ctx, reg, opts)
+	flow := callableFlow(opts.RepoRoot)
+	var ahead *flowAhead
+	if concurrent {
+		if ahead = newFlowAhead(flow); ahead != nil {
+			flow = ahead.sites
+		}
+	}
+
 	cands := registry.NewCandidateCache(reg, runID, opts.CandidateBudget, registry.DefaultPerNameLimit)
 	// The files each resolved file's imports point at, as the resolver itself
 	// computed them; written once the loop ends (registry.FileImportTargets).
@@ -212,7 +228,7 @@ func Resolve(
 		MinConfidence:    opts.MinConfidence,
 		Layout:           layout,
 		NativeBridge:     nativeBridge(opts.RepoRoot, paths),
-		CallableFlow:     callableFlow(opts.RepoRoot),
+		CallableFlow:     flow,
 		ReturnedFunction: returnedFunction(opts.RepoRoot),
 		OnImportTargets: func(fileID int64, targets []int64, wide bool) {
 			targetRows = append(targetRows, registry.FileImportTargets{FileID: fileID, Targets: targets, Wide: wide})
@@ -240,6 +256,19 @@ func Resolve(
 		held []registry.RefOutcome
 	)
 
+	// writer, while the file loop runs, takes each full batch and writes it on
+	// its own goroutine so the loop goes on resolving. It is closed, and every
+	// batch is in the table, before anything reads what the loop wrote.
+	var writer *resolveWriter
+	if concurrent {
+		writer = startResolveWriter(ctx, reg, runID)
+		defer func() {
+			if writer != nil {
+				_, _ = writer.close()
+			}
+		}()
+	}
+
 	flush := func() error {
 		if len(pending) == 0 && len(outcomes) == 0 {
 			return nil
@@ -247,13 +276,17 @@ func Resolve(
 		if opts.OnFlush != nil {
 			opts.OnFlush(len(pending), len(outcomes))
 		}
-		n, err := reg.AddResolvedEdges(ctx, runID, pending)
-		if err != nil {
-			return fmt.Errorf("write edges: %w", err)
+		if writer != nil {
+			// The writer owns the batch from here; the loop fills new buffers.
+			err := writer.submit(resolveBatch{edges: pending, outcomes: outcomes})
+			pending = make([]model.Edge, 0, batch)
+			outcomes = make([]registry.RefOutcome, 0, batch*outcomeBatchFactor)
+			return err
 		}
+		n, err := writeResolveBatch(ctx, reg, runID, resolveBatch{edges: pending, outcomes: outcomes})
 		written += n
-		if err := reg.MarkResolutions(ctx, outcomes); err != nil {
-			return fmt.Errorf("record outcomes: %w", err)
+		if err != nil {
+			return err
 		}
 		pending = pending[:0]
 		outcomes = outcomes[:0]
@@ -275,6 +308,11 @@ func Resolve(
 		// measured 31% slower than a preloaded index. Asking
 		// once per page amortises the trip across ~500 files while keeping the
 		// working set bounded by the page, not by the repository.
+		if ahead != nil {
+			// Before the warm-up below, so the first files' sites are ready
+			// by the time the loop reaches them.
+			defer ahead.start(page)()
+		}
 		if names := pageNames(resolver, page); len(names) > 0 {
 			if _, err := cands.Candidates(ctx, names); err != nil {
 				return fmt.Errorf("prefetch candidates: %w", err)
@@ -292,6 +330,16 @@ func Resolve(
 	}
 	if err := flush(); err != nil {
 		return stats, err
+	}
+	if writer != nil {
+		// The inherited-dispatch pass below reads the EXTENDS and IMPLEMENTS
+		// edges of the loop from the table: every batch must be there first.
+		n, werr := writer.close()
+		writer = nil
+		written += n
+		if werr != nil {
+			return stats, werr
+		}
 	}
 	if err := reg.SetImportTargets(ctx, runID, targetRows); err != nil {
 		return stats, err

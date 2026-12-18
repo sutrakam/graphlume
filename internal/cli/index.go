@@ -667,6 +667,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		"Committing atomic index revision...",
 	})
 	defer commitSpin.Stop()
+	endFlush := phasetrace.Begin("index", "flush the writer")
 	if err := sink.Flush(ctx); err != nil {
 		commitSpin.Finish("Index flush failed")
 		return fmt.Errorf("flush: %w", err)
@@ -675,12 +676,16 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 		commitSpin.Finish("Index writer close failed")
 		return fmt.Errorf("close writer: %w", err)
 	}
+	endFlush()
 
 	if bulk {
 		// Before publishing, so a revision a reader can see always has every
 		// index and trigger its queries and writers rely on. A failure here
 		// aborts the run, and the abort puts back whatever is still set aside.
-		if _, err := reg.RestoreDeferred(ctx); err != nil {
+		endBuild := phasetrace.Begin("index", "build the indexes")
+		_, err := reg.RestoreDeferred(ctx)
+		endBuild()
+		if err != nil {
 			commitSpin.Finish("Index build failed")
 			return fmt.Errorf("build the indexes: %w", err)
 		}
@@ -690,7 +695,9 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	// references bound and a crash between publishing and binding cannot
 	// leave a published revision unbound.
 	stopBind := busy(cmd.OutOrStdout(), g, "Binding cross-file references")
+	endBind := phasetrace.Begin("index", "bind references")
 	bound, berr := bindStaging(ctx, reg, run.ID, cfg.RepoRoot)
+	endBind()
 	stopBind()
 	if berr != nil {
 		commitSpin.Finish("Index build failed")
@@ -719,7 +726,10 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	if cfg.Storage.Publish == "flip" {
 		commitOpts = append(commitOpts, registry.WithPublishFlip())
 	}
-	if err := reg.CommitRun(ctx, run.ID, commitOpts...); err != nil {
+	endPublish := phasetrace.Begin("index", "publish the revision")
+	err = reg.CommitRun(ctx, run.ID, commitOpts...)
+	endPublish()
+	if err != nil {
 		commitSpin.Finish("Index publish failed")
 		return fmt.Errorf("publish index revision: %w", err)
 	}
@@ -755,7 +765,9 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 
 	// Publishing deleted the previous revision's rows, which is where most of
 	// an index's free pages come from.
+	endCompact := phasetrace.Begin("index", "compact")
 	reclaimed := g.compactPolicy().after(ctx, reg)
+	endCompact()
 
 	// Symbols and parse outcomes are counted from the rows just published,
 	// not from the pipeline's running tally.

@@ -827,3 +827,8 @@ func redactSymbolText(s string) string {
 	}
 	return symbolTextRedactor(s)
 }
+
+// SeparateWriter reports whether the store writes through a connection of its
+// own, so that a read on one goroutine does not wait for a write on another
+// (a file store in WAL mode; an in-memory store has one shared cache).
+func (r *Registry) SeparateWriter() bool { return r.db.SeparateWriter() }
