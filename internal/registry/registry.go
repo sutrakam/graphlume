@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/store"
@@ -65,6 +66,10 @@ type Registry struct {
 	// fps caches committed runs' fingerprints by their write position; see
 	// CatalogueFingerprint.
 	fps fingerprintCache
+
+	// reclaimFiles is the size, in files, of the next reclaim transaction
+	// (reclaim.go); 0 until the first one.
+	reclaimFiles atomic.Int64
 
 	// now is injectable so tests can control started/finished timestamps.
 	// Timestamps deliberately never feed the digest — see digest.go — but they
@@ -545,7 +550,7 @@ func (r *Registry) ReclaimAbandoned(ctx context.Context) ([]int64, error) {
 	// ReclaimRetired may not.
 	for _, id := range ids {
 		for {
-			finished, err := r.reclaimChunk(ctx, id, 512)
+			finished, err := r.reclaimStep(ctx, id)
 			if err != nil {
 				return nil, fmt.Errorf("registry: reclaim run %d: %w", id, err)
 			}

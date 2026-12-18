@@ -12,6 +12,48 @@ import (
 // lock. The chunk size adapts to stay near it.
 const reclaimTarget = 200 * time.Millisecond
 
+// A reclaim transaction starts at reclaimStartFiles files and is never
+// larger than reclaimMaxFiles.
+const (
+	reclaimStartFiles = 16
+	reclaimMaxFiles   = 8192
+)
+
+// nextReclaimFiles is the size of the chunk after one of n files that took
+// took: scaled down to the target, and at least halved, when it overran;
+// doubled when it took under a quarter of the target.
+func nextReclaimFiles(n int, took time.Duration) int {
+	switch {
+	case took > reclaimTarget:
+		m := int(float64(n) * float64(reclaimTarget) / float64(took))
+		return max(1, min(m, n/2))
+	case took < reclaimTarget/4:
+		return min(n*2, reclaimMaxFiles)
+	}
+	return n
+}
+
+// reclaimStep runs one reclaim transaction on runID, of the size the ones
+// before it settled on, and sizes the next from how long it took.
+//
+// The size is the registry's, not one call's. Every call of ReclaimRetired
+// began again at 256 files, and a caller gives it a budget of a second or
+// two at a time, so on a revision whose files carry many edges no chunk was
+// ever near the target: 1.4 to 3.4 s each on a run of 1,336 files and
+// 121,000 edges, with the write lock held throughout.
+func (r *Registry) reclaimStep(ctx context.Context, runID int64) (finished bool, err error) {
+	n := int(r.reclaimFiles.Load())
+	if n <= 0 {
+		n = reclaimStartFiles
+	}
+	t0 := time.Now()
+	finished, err = r.reclaimChunk(ctx, runID, n)
+	if err == nil {
+		r.reclaimFiles.Store(int64(nextReclaimFiles(n, time.Since(t0))))
+	}
+	return finished, err
+}
+
 // ReclaimRetired deletes runs that are neither published nor being written
 // (a run retired by a flip publish), a chunk of files per transaction, until
 // none is left or budget has passed. At least one chunk runs whatever the
@@ -19,7 +61,6 @@ const reclaimTarget = 200 * time.Millisecond
 func (r *Registry) ReclaimRetired(ctx context.Context, budget time.Duration) (done bool, err error) {
 	const pick = `SELECT id FROM index_runs WHERE committed = 0 AND status <> 'indexing' ORDER BY id LIMIT 1`
 	start := time.Now()
-	chunk := 256
 	first := true
 	for first || time.Since(start) < budget {
 		first = false
@@ -31,15 +72,8 @@ func (r *Registry) ReclaimRetired(ctx context.Context, budget time.Duration) (do
 		if err != nil {
 			return false, fmt.Errorf("registry: reclaim: pick run: %w", err)
 		}
-		t0 := time.Now()
-		if _, err := r.reclaimChunk(ctx, runID, chunk); err != nil {
+		if _, err := r.reclaimStep(ctx, runID); err != nil {
 			return false, err
-		}
-		switch took := time.Since(t0); {
-		case took > reclaimTarget && chunk > 16:
-			chunk /= 2
-		case took < reclaimTarget/4 && chunk < 8192:
-			chunk *= 2
 		}
 	}
 	var left bool

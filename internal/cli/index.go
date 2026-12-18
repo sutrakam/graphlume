@@ -723,7 +723,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	g.semanticRuntime().embed(ctx, reg, run.ID)
 
 	commitOpts := []registry.CommitOption{registry.WithRecoveredPanics(parse.RecoveredPanics.Load() - panicsBefore)}
-	if cfg.Storage.Publish == "flip" {
+	if cfg.Storage.PublishFlip() {
 		commitOpts = append(commitOpts, registry.WithPublishFlip())
 	}
 	endPublish := phasetrace.Begin("index", "publish the revision")
@@ -746,7 +746,7 @@ func runIndex(cmd *cobra.Command, g *Global, workers int, showDigest bool, accur
 	_, _ = reg.ReconcileNotes(ctx, run.ID)
 	commitSpin.Finish(fmt.Sprintf("Published revision %d", run.ID))
 
-	if cfg.Storage.Publish == "flip" {
+	if cfg.Storage.PublishFlip() {
 		// The flip left the previous revision's rows; they go in short
 		// transactions of their own.
 		stopReclaim := busy(cmd.OutOrStdout(), g, "Removing the previous revision")
