@@ -490,7 +490,9 @@ someone other than you.`,
 			}
 			runCtx, stopWatch := exitWhenParentDies(ctx, parentPollInterval)
 			defer stopWatch()
-			if err := srv.Run(runCtx, transport); err != nil {
+			// Protocol sessions only: an in-process caller owns its context.
+			srv.SDK().AddReceivingMiddleware(cancelOnShutdown(runCtx))
+			if err := runStdioSession(runCtx, func(c context.Context) error { return srv.Run(c, transport) }, sess, shutdownGrace); err != nil {
 				if errors.Is(err, context.Canceled) {
 					return nil
 				}
