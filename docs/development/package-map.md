@@ -269,6 +269,7 @@ Programs the maintainers run; not part of the binary.
 | Package | What it owns |
 | --- | --- |
 | `internal/manpages` | Package manpages writes a roff manual page for every command a user can see. |
+| `scripts/bench-competitive/oracle` | Command oracle prints the compiler-verified call edges of a Go module. |
 | `scripts/bench/agent-tokens` | agent-tokens compares what an agent reads to start a task with grep and whole-file reads against what one GraphLume answer is: `pack` for the exploration tasks, `changes view=review` for the review tasks. |
 | `scripts/bench/calibrate` | Command calibrate measures each resolution rule's precision against compiler truth and writes the release's tier table. |
 | `scripts/bench/gotypestrace` | Command gotypestrace measures where gotypes.Check spends its time on a repository: the whole check, and the part spent loading dependencies and the standard library from source, which an export-data cache would save. |
