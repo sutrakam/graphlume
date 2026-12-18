@@ -213,6 +213,12 @@ type DiffReport struct {
 	// Repo-space, like ChangedFiles.
 	VendoredFiles []string `json:"vendored_files,omitempty"`
 
+	// UntouchedDefinitionFiles are changed files the index holds definitions
+	// for, none of which the diff's changed lines fall in: a change to a
+	// comment, an import or a blank line. They seed nothing. Index-space,
+	// like Seed.IndexedPath.
+	UntouchedDefinitionFiles []string `json:"untouched_definition_files,omitempty"`
+
 	// IndexRootPrefix is the leading segment stripped from each repo-space path
 	// to reach the index's path space, or "" when the two spaces are the same.
 	//
@@ -405,6 +411,11 @@ func AnalyzeDiff(ctx context.Context, deps capability.Deps, runID int64, req Dif
 	}
 
 	seeds, unindexed, vendored := seedsFromChanges(idx, inside)
+	if rep.RevisionMatchesRange {
+		// A modified file seeds the definitions its changed lines fall in,
+		// not every definition it holds.
+		seeds, rep.UntouchedDefinitionFiles = narrowSeedsToLines(ctx, deps.Registry, runID, req, indexedRev, prefix, seeds)
+	}
 	rep.UnindexedFiles = append(unrebase(unindexed, prefix), outside...)
 	sort.Strings(rep.UnindexedFiles)
 	rep.VendoredFiles = unrebase(vendored, prefix)
@@ -413,6 +424,23 @@ func AnalyzeDiff(ctx context.Context, deps capability.Deps, runID int64, req Dif
 		rep.Unknown = append(rep.Unknown, vendoredChangesUnknown(len(rep.VendoredFiles)))
 	}
 	rep.SeedsFound = len(seeds)
+	if len(seeds) == 0 && len(rep.UntouchedDefinitionFiles) > 0 && len(rep.UnindexedFiles) == 0 {
+		// Every changed line is outside every definition the index holds for
+		// the file, so no definition changed.
+		rep.Risk = Risk{
+			Level: LevelNone,
+			Factors: []Factor{{Name: "changes_outside_definitions",
+				Detail: fmt.Sprintf("%d changed file(s), whose changed lines fall in no indexed definition", len(rep.UntouchedDefinitionFiles))}},
+			Formula:         riskFormula(),
+			Certainty:       "medium",
+			CertaintyReason: "the changed lines are outside every indexed definition (comments, imports or blank lines)",
+			LowerBound:      true,
+		}
+		if err := finishDiff(ctx, deps, runID, &rep, idx.Len(), provenance); err != nil {
+			return DiffReport{}, err
+		}
+		return rep, nil
+	}
 	if len(seeds) == 0 {
 		// Files changed, but the committed run defines no symbol in any of
 		// them. Same guard, different cause. UnindexedFiles names them, and the
