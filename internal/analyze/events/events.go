@@ -213,6 +213,12 @@ var (
 	reRedisXAdd     = relazy.New(`\.(?:xadd|XAdd)\s*\(\s*(?:ctx\s*,\s*)?(?:&redis\.XAddArgs\s*\{[^}]*?Stream\s*:\s*)?["']([^"']+)["']`)
 	reRedisXRead    = relazy.New(`\.(?:xreadgroup|xread|XReadGroup|XRead)\s*\(.*?(?:Streams\s*:\s*\[\]string\s*\{\s*|streams\s*=\s*\{\s*|\{\s*)["']([^"']+)["']`)
 
+	// A Redis list used as a queue: one side pushes, the other pops. The key
+	// is the queue's name. redis-py, go-redis, ioredis, Jedis/Lettuce and
+	// StackExchange.Redis spellings.
+	reRedisListPush = relazy.New(`\.(?:[rl]push|[RL]Push|[rl]pushx|[RL]PushX|List(?:Right|Left)Push(?:Async)?)\s*\(\s*(?:ctx\s*,\s*)?["']([^"'\s]+)["']`)
+	reRedisListPop  = relazy.New(`\.(?:b?[rl]pop|B?[RL]Pop|brpoplpush|BRPopLPush|List(?:Right|Left)Pop(?:Async)?)\s*\(\s*(?:ctx\s*,\s*)?(?:\d+\s*(?:\*\s*[\w.]+)?\s*,\s*)?\[?\s*["']([^"'\s]+)["']`)
+
 	// MQTT (paho in Go/Python/Java, mqtt.js): topics keep their / and the
 	// + and # wildcards.
 	reMQTTPublish   = relazy.New(`\.(?:publish|Publish)\s*\(\s*["']([^"'\s]+)["']`)
@@ -716,6 +722,8 @@ func Extract(filePath string, src []byte) []EventBinding {
 				ch(reRedisTopicObj, BrokerRedis, DirectionConsume, model.EdgeConsumes)
 				ch(reRedisXAdd, BrokerRedis, DirectionPublish, model.EdgePublishes)
 				ch(reRedisXRead, BrokerRedis, DirectionConsume, model.EdgeConsumes)
+				ch(reRedisListPush, BrokerRedis, DirectionPublish, model.EdgePublishes)
+				ch(reRedisListPop, BrokerRedis, DirectionConsume, model.EdgeConsumes)
 			}
 		}
 
