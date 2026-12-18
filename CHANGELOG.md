@@ -38,7 +38,7 @@ default* below.
 - SQL exports and oversized data files are no longer read (see *Changed*); set `index.include_data_dumps: true` in `.graphlume.yml` to keep indexing them.
 - Exit codes follow one convention (0 ok, 1 verdict, 2 usage, 3 operational, 4 refused); `--exit-codes legacy` restores the old ones for one release. `policy check`, `ci check` and `guard diff` now exit 1 on a violation, `verify` unverified, `vulns` stale or missing advisory data, `doctor` failures and `system` incomplete reports exit 3, `rename` and `move` refusals exit 4, usage mistakes exit 2, and any other error exits 3 (see *Exit codes* in `docs/CLI.md`).
 - CLI JSON and a few exit codes changed; see *Changed (breaking for JSON readers and scripts)* below.
-- `serve`, `install`, `init` and `setup` all use the `minimal` profile by default (`init` wrote `compact` and `setup` wrote `standard`); pass `--profile` or set `mcp.profile` to keep another.
+- `serve`, `install`, `init` and `setup` all use the `minimal` profile by default (`init` wrote `compact` and `setup` wrote `standard`); pass `--profile` or set `mcp.profile` to keep another. `init`, `setup` and `install` write the same entry for a client: without `--profile`, a client with a profile of its own gets it (Cursor `standard`; Continue, Gemini CLI, Goose, LM Studio, Windsurf and Zed `compact`) and every other entry names none, so `mcp.profile` applies. `init` and `setup` used to write `--profile minimal` into every entry.
 - `--quiet` now logs errors (it discarded every log record), `--log-level debug|info|warn|error` sets the level directly, and `--verbose` together with `--quiet`, or a `--log-level` that contradicts either, is refused with exit 2.
 
 ### Requests followed across services and data

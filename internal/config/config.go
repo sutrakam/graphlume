@@ -134,9 +134,11 @@ const (
 
 // DefaultProfile is the MCP profile used when nothing chooses one: what
 // `serve` exposes without --profile or mcp.profile, and therefore what an
-// entry written by `install` gets, and what `init` and `setup` write into an
-// agent's configuration. One constant, so the commands cannot drift apart
-// again; TestDefaultProfileAgreement (internal/cli) fails if one does.
+// entry written by `install`, `init` or `setup` gets when the user named no
+// profile and the client has none of its own (the entry then names none; see
+// entryProfile in internal/cli). One constant, so the commands cannot drift
+// apart again; TestDefaultProfileAgreement and
+// TestEveryEntryPointWritesTheSameProfile (internal/cli) fail if one does.
 //
 // minimal. Which of minimal or compact serves agents better is for a paired
 // agent evaluation to decide, not schema size.

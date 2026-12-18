@@ -321,7 +321,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 | `--no-statusline` | with `--all`, do not install GraphLume's Claude Code status line (it is installed only when Claude Code is detected and no settings file sets one; another status line is never replaced) |
 | `-y`, `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
-| `--profile PROFILE` | MCP profile to configure for agents (`minimal`, `standard`, `full`, `compact` or `frontdoor`; default `minimal`). Any other name is refused with `invalid_argument` before anything is written |
+| `--profile PROFILE` | MCP profile written into each agent's entry: `minimal`, `standard`, `full`, `compact` or `frontdoor`. Without it, a client with a profile of its own gets that one (Cursor `standard`; Continue, Gemini CLI, Goose, LM Studio, Windsurf and Zed `compact`) and every other entry names no profile, so `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal`. `init`, `setup` and `install` write the same entry for a client. Any other name is refused with `invalid_argument` before anything is written |
 | `--force` | recreate the index if it already exists. Invariants are carried into the new index, and an old index that held any is kept as `index.db.pre-force` until the next successful `index` |
 
 At a terminal, on a C# project with no .NET SDK:
@@ -369,7 +369,7 @@ indexes and resolves the project so it is queryable at once.
 | Flag | Effect |
 |---|---|
 | `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients |
-| `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full`; any other name is refused with `invalid_argument` |
+| `--profile <p>` | MCP profile written into each agent's entry: `minimal`, `standard`, `compact`, `frontdoor`, `full`. Without it, a client with a profile of its own gets that one (Cursor `standard`; Continue, Gemini CLI, Goose, LM Studio, Windsurf and Zed `compact`) and every other entry names no profile, so `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal`. `init`, `setup` and `install` write the same entry for a client. Any other name is refused with `invalid_argument` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--skills` | also install the GraphLume agent skills (explore, impact, refactor, debug, pr-review) into `.claude/skills`, `.cursor/rules` and `.factory/skills` |
 | `--subagent` | also install the read-only graphlume-explorer subagent into `.claude/agents` (an existing file is kept) |
@@ -5719,7 +5719,7 @@ each config file.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile written into each agent's entry: `minimal`, `standard`, `full`, `compact` or `frontdoor`. Without it the entry names no profile, and `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal`. Any other name is refused with `invalid_argument` |
+| `--profile PROFILE` | MCP profile written into each agent's entry: `minimal`, `standard`, `full`, `compact` or `frontdoor`. Without it, a client with a profile of its own gets that one (Cursor `standard`; Continue, Gemini CLI, Goose, LM Studio, Windsurf and Zed `compact`) and every other entry names no profile, so `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal`. `init`, `setup` and `install` write the same entry for a client. Any other name is refused with `invalid_argument` |
 | `--links` | display 1-click install deep links for Cursor, VS Code, Windsurf, and LM Studio |
 | `--dry-run` | report what would be written without writing it |
 | `--list` | list every supported agent, whether it is detected, its config file, and the manual step for agents set up by hand |

@@ -167,19 +167,7 @@ func runSetup(cmd *cobra.Command, g *Global, opts setupOptions) error {
 	var installSummary []installResult
 	home, err := os.UserHomeDir()
 	if err == nil {
-		serverArgs := []string{"--project", cfg.RepoRoot, "serve"}
-		p := config.MCPProfile(opts.profile)
-		if p.Valid() {
-			serverArgs = append(serverArgs, "--profile", opts.profile)
-		} else {
-			serverArgs = append(serverArgs, "--profile", string(config.DefaultProfile))
-		}
-		serverArgs = append(serverArgs, "--audit-log", filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"))
-		spec := agentServerSpec{
-			Name:    agentMCPName,
-			Command: "graphlume",
-			Args:    serverArgs,
-		}
+		spec := serverSpec(cfg.RepoRoot, askedProfile(cmd, opts.profile))
 		results, err := installClients(home, cfg.RepoRoot, spec, false, opts.dryRun, opts.local, opts.onlyClients)
 		if err == nil {
 			installSummary = results

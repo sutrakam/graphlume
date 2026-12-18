@@ -405,8 +405,8 @@ func installClients(home, root string, spec agentServerSpec, createAll, dryRun, 
 		// The client may rewrite its own file while it is edited here
 		// (Claude Code does, while it runs): claudeconfig.Apply checks the
 		// file did not move under the edit, redoes it once, then gives up.
-		if c.DefaultProfile != "" && specProfile(entry) == "" {
-			entry = withProfile(entry, c.DefaultProfile)
+		if p := entryProfile(c, specProfile(entry)); p != "" && specProfile(entry) == "" {
+			entry = withProfile(entry, p)
 		}
 		warning := toolLimitWarning(c, specProfile(entry))
 		var readErr, mergeErr error
@@ -644,23 +644,12 @@ it or add the GraphLume block to it.`,
 				return fmt.Errorf("resolve home directory: %w", err)
 			}
 			root := g.Config().RepoRoot
-			serverArgs := []string{
-				"--project", root,
-				"serve",
-			}
 			if profileFlag != "" {
 				if err := checkProfileFlag(profileFlag); err != nil {
 					return err
 				}
-				serverArgs = append(serverArgs, "--profile", profileFlag)
 			}
-			serverArgs = append(serverArgs, "--audit-log", filepath.Join(root, IndexDir, "audit.jsonl"))
-
-			spec := agentServerSpec{
-				Name:    agentMCPName,
-				Command: "graphlume",
-				Args:    serverArgs,
-			}
+			spec := serverSpec(root, profileFlag)
 			out := cmd.OutOrStdout()
 
 			if (g.JSON || jsonFlag(cmd)) && !list {

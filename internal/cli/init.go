@@ -190,8 +190,8 @@ func newInitCmd(g *Global) *cobra.Command {
 				return runInitDryRun(cmd.OutOrStdout(), g.JSON, initPlan{
 					root: cfg.RepoRoot, force: force, index: withIndex, agents: withAgents, rules: withRules, agentsMD: agentsMD,
 					hooks: withHooks, claude: withClaude, claudeFile: claudeFile, hookMode: hookMode, indexers: withIndexers,
-					semantic: withSemantic || (wizard && !noSemantic), profile: profileFlag,
-					localOnly: localOnly, clients: clientFlag, auditLogPath: filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"),
+					semantic: withSemantic || (wizard && !noSemantic), profile: askedProfile(cmd, profileFlag),
+					localOnly: localOnly, clients: clientFlag,
 				})
 			}
 			if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -555,23 +555,7 @@ func newInitCmd(g *Global) *cobra.Command {
 			if withAgents {
 				home, err := os.UserHomeDir()
 				if err == nil {
-					serverArgs := []string{"--project", cfg.RepoRoot, "serve"}
-					if profileFlag != "" {
-						p := config.MCPProfile(profileFlag)
-						if p.Valid() {
-							serverArgs = append(serverArgs, "--profile", profileFlag)
-						} else {
-							serverArgs = append(serverArgs, "--profile", string(config.DefaultProfile))
-						}
-					} else {
-						serverArgs = append(serverArgs, "--profile", string(config.DefaultProfile))
-					}
-					serverArgs = append(serverArgs, "--audit-log", filepath.Join(cfg.RepoRoot, IndexDir, "audit.jsonl"))
-					spec := agentServerSpec{
-						Name:    agentMCPName,
-						Command: "graphlume",
-						Args:    serverArgs,
-					}
+					spec := serverSpec(cfg.RepoRoot, askedProfile(cmd, profileFlag))
 					results, _ := installClients(home, cfg.RepoRoot, spec, false, false, localOnly, clientFlag)
 					if doc != nil {
 						doc["agents"] = results

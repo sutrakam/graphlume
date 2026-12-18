@@ -26,6 +26,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"github.com/sutrakam/graphlume/internal/claudeconfig"
 	"github.com/sutrakam/graphlume/internal/config"
 	devmcp "github.com/sutrakam/graphlume/internal/mcp"
@@ -426,6 +428,45 @@ func specProfile(spec agentServerSpec) string {
 		}
 	}
 	return ""
+}
+
+// entryProfile is the profile the entry written for client c names, and the
+// one place it is decided, whichever command writes the entry (install, init,
+// setup, and init's dry run): the profile the user asked for on the command
+// line, else the client's own (Cursor takes 40 tools from all its servers, so
+// it gets standard; a client that defers tool loading gets compact), else
+// none. An entry that names none starts `serve` with config.DefaultProfile,
+// minimal, or with mcp.profile when .graphlume.yml sets one.
+//
+// asked is "" when the user named no profile. A command whose --profile flag
+// has a default passes "" unless the flag was given (askedProfile).
+func entryProfile(c mcpClient, asked string) config.MCPProfile {
+	if asked != "" {
+		return config.MCPProfile(asked)
+	}
+	return c.DefaultProfile
+}
+
+// askedProfile is the profile named on cmd's command line, "" when --profile
+// was not given: init and setup show minimal as the flag's default, which is
+// what the user gets, not something they asked every client to be pinned to.
+func askedProfile(cmd *cobra.Command, value string) string {
+	if cmd == nil || !cmd.Flags().Changed("profile") {
+		return ""
+	}
+	return value
+}
+
+// serverSpec is the launch every command registers for the project at root:
+// the profile only when the user asked for one, so entryProfile can give each
+// client its own.
+func serverSpec(root, asked string) agentServerSpec {
+	args := []string{"--project", root, "serve"}
+	if asked != "" {
+		args = append(args, "--profile", asked)
+	}
+	args = append(args, "--audit-log", filepath.Join(root, IndexDir, "audit.jsonl"))
+	return agentServerSpec{Name: agentMCPName, Command: "graphlume", Args: args}
 }
 
 // withProfile returns spec naming profile, after `serve`.

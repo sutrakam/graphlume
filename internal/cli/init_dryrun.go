@@ -6,29 +6,26 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/sutrakam/graphlume/internal/config"
 )
 
 // initPlan is what init would do with the flags it was given. It is built
 // without touching the disk beyond reading, so init --dry-run can print it.
 type initPlan struct {
-	root         string
-	force        bool
-	index        bool
-	agents       bool
-	rules        bool
-	agentsMD     bool
-	hooks        bool
-	claude       bool
-	claudeFile   string // under .claude: settings.json, or settings.local.json with --personal
-	hookMode     string
-	indexers     bool
-	semantic     bool
-	profile      string
-	localOnly    bool
-	clients      []string
-	auditLogPath string
+	root       string
+	force      bool
+	index      bool
+	agents     bool
+	rules      bool
+	agentsMD   bool
+	hooks      bool
+	claude     bool
+	claudeFile string // under .claude: settings.json, or settings.local.json with --personal
+	hookMode   string
+	indexers   bool
+	semantic   bool
+	profile    string
+	localOnly  bool
+	clients    []string
 }
 
 // runInitDryRun prints every file init would write and every hook it would
@@ -66,12 +63,7 @@ func runInitDryRun(out io.Writer, jsonOut bool, p initPlan) error {
 	var agents []installResult
 	if p.agents {
 		if home, err := os.UserHomeDir(); err == nil {
-			profile := string(config.DefaultProfile)
-			if p.profile != "" && config.MCPProfile(p.profile).Valid() {
-				profile = p.profile
-			}
-			spec := agentServerSpec{Name: agentMCPName, Command: "graphlume",
-				Args: []string{"--project", p.root, "serve", "--profile", profile, "--audit-log", p.auditLogPath}}
+			spec := serverSpec(p.root, p.profile)
 			agents, _ = installClients(home, p.root, spec, false, true, p.localOnly, p.clients)
 		}
 	}
