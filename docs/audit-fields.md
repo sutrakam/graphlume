@@ -88,7 +88,7 @@ its record.
 | `arg_shape`, `unknown_args`, `unknown_arg_hash`, `arg_bytes` | Argument names, types and sizes, no values | `labels.arg_shape` | `api.request.data` (shape only) |
 | `arg_hash` | Salted hash of the tool and arguments | `event.hash` | `api.request.uid` |
 | `duration_ms` | Time the call took | `event.duration` (nanoseconds: multiply by 1,000,000) | `duration` |
-| `outcome` | `ok`, `tool_error`, `protocol_error` | `event.outcome` (`success` / `failure`), `event.reason` | `status`, `status_id` |
+| `outcome` | `ok`, `tool_error`, `protocol_error`, or `no_index` (the call was made before the project had an index and was answered with what to run; exported as `ok` is) | `event.outcome` (`success` / `failure`), `event.reason` | `status`, `status_id` |
 | `result_bytes`, `structured_bytes` | Size of the answer | `event.original` length; `labels.result_bytes` | `unmapped.result_bytes` |
 | `cited_files`, `cited_file_bytes` | New files the answer named | `labels.cited_files` | `unmapped.cited_files` |
 | `empty` | The answer had no rows | `labels.empty` | `unmapped.empty` |

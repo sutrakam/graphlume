@@ -103,8 +103,9 @@ type AuditEvent struct {
 	// ArgBytes is the size of the arguments as sent.
 	ArgBytes   int64 `json:"arg_bytes,omitempty"`
 	DurationMS int64 `json:"duration_ms"`
-	// Outcome is "ok", "tool_error" (the tool answered with isError) or
-	// "protocol_error" (the call never reached a handler).
+	// Outcome is "ok", "tool_error" (the tool answered with isError),
+	// "protocol_error" (the call never reached a handler) or OutcomeNoIndex
+	// (no tool ran: the project had no index yet).
 	Outcome string `json:"outcome"`
 	// ResultBytes is the size of the answer's text. StructuredBytes is the
 	// size of the structured copy of the same answer. Both are sizes only:
@@ -576,6 +577,31 @@ func (s *Server) recordUnknownTool(ss *sdk.ServerSession, name string, args json
 	}
 	ev.rawArgs = args
 	log.Record(ev)
+}
+
+// OutcomeNoIndex is the outcome of a call that no tool ran for, because the
+// project had no index when it was made: the caller was told what to run.
+const OutcomeNoIndex = "no_index"
+
+// UnansweredEvent is the audit record of a call that was answered without
+// running a tool (outcome says why, e.g. OutcomeNoIndex), with res as what
+// was sent. It names the session, client and arguments as the record of a
+// call a tool answered does, so a server that starts answering from an index
+// later carries on the same lines. The caller records it (AuditLog.Record),
+// at once or when a log exists to record it in.
+func (s *Server) UnansweredEvent(call *sdk.CallToolRequest, started time.Time, elapsed time.Duration, outcome string, res *sdk.CallToolResult) AuditEvent {
+	m := callMeasure{tool: call.Params.Name, outcome: outcome, elapsed: elapsed, started: started}
+	if res != nil {
+		for _, c := range res.Content {
+			if t, ok := c.(*sdk.TextContent); ok {
+				m.resultBytes += int64(len(t.Text))
+			}
+		}
+		if !(s.textOnly() && wireTransport(s.transportOf(call))) {
+			m.structuredBytes = structuredSize(res.StructuredContent)
+		}
+	}
+	return s.auditEvent(call, m, nil)
 }
 
 // transportOf names the front end a call arrived through.

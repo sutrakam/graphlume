@@ -560,6 +560,15 @@ arguments, so a repeated call can be spotted without recording what was asked.
 The arguments themselves are never written: the one place an event is recorded
 reduces it, so no caller can persist them.
 
+A stdio `serve` that a client starts in a project with no index yet answers
+every call with what to run. Those calls are recorded too, with outcome
+`no_index`. The log a project names is usually `.graphlume/audit.jsonl`, and
+`serve` never creates `.graphlume/`: only `graphlume init` does. So the records
+are kept in memory (4,096 at most) and written, ahead of any later line, when
+the index appears; a log whose directory already exists is written at once. A
+server that ends while the directory is still absent logs how many records it
+did not write.
+
 The salt is per user, not per process or repository: `audit.salt`, mode 0600 in
 a 0700 directory, beside the user configuration (`GRAPHLUME_CONFIG_HOME` when
 set). It is created exclusively, so concurrent servers agree on one, and it is

@@ -51,6 +51,16 @@ import (
 // Nothing is indexed implicitly and nothing is written to the project: the
 // user did not ask for either. The placeholder schema lives in a temporary
 // directory that is removed on exit.
+//
+// THE AUDIT LOG. A call made before the index exists is a call an agent made,
+// and the log is the record of those. But the log a project names is usually
+// .graphlume/audit.jsonl, and opening it would create .graphlume/ in a project
+// nobody initialised. So each such call's record (outcome no_index) is kept in
+// memory and written, oldest first and before any later line, when the log's
+// directory exists: at once when it already does (an absolute path elsewhere),
+// otherwise when the index appears, and at exit if it has appeared by then.
+// A server that ends with the directory still absent says how many records it
+// could not write.
 
 // stdinIsTerminal reports whether standard input is an interactive terminal,
 // which is how a person running `graphlume serve` by hand is told apart from
@@ -108,7 +118,29 @@ type pendingServer struct {
 	// so the answer can say so; retried no more often than retryAfter.
 	liveErr    error
 	retryAfter time.Time
+
+	// placeholder is the server that lists the tools while there is no index;
+	// it names the session and client in the record of a call made then.
+	placeholder *devmcp.Server
+	// auditing: this server keeps an audit log of its own (a flag or the
+	// environment names one, and no caller records its calls instead).
+	auditing bool
+	// unwritten are the records of calls made before the log could be
+	// opened, oldest first, at most maxUnwrittenAudit; unwrittenLost counts
+	// those past that.
+	unwritten     []devmcp.AuditEvent
+	unwrittenLost int
+	// auditLog is the log this type opened, with the file it is in and what
+	// closes it; nil until its directory exists.
+	auditLog   *devmcp.AuditLog
+	auditFile  string
+	auditClose func()
 }
+
+// maxUnwrittenAudit bounds the records kept in memory for a log that cannot
+// be opened yet. An agent told "no index" does not keep asking; a client that
+// does must not grow the server without bound.
+const maxUnwrittenAudit = 4096
 
 // openPendingAgentServer builds a tool server over an empty schema, so the
 // client can list the tools it will have, and makes every call answer with
@@ -170,7 +202,8 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 	}
 	// The server opened when an index appears is this conversation still.
 	opts.StdioSession = srv.StdioSession()
-	p := &pendingServer{g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath(), pinned: g.Project != ""}
+	p := &pendingServer{g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath(), pinned: g.Project != "", placeholder: srv,
+		auditing: !opts.NoAudit && opts.Audit == nil && auditLogPath(cfg, opts.AuditPath) != ""}
 	opts.RootsView.set(p.rootInfos)
 	srv.AddReceivingMiddleware(p.middleware)
 
@@ -187,6 +220,7 @@ func (p *pendingServer) release() {
 	p.stopDiscovery()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	defer p.closeAuditLocked()
 	if p.liveStop != nil {
 		_ = p.live.Close()
 		p.liveStop()
@@ -327,7 +361,19 @@ func (p *pendingServer) liveInvoker(call *sdk.CallToolRequest) (*devmcp.Invoker,
 	if p.liveErr != nil && time.Now().Before(p.retryAfter) {
 		return nil, p.liveErr
 	}
-	srv, stop, err := openAgentServer(p.ctx, p.g, p.opts)
+	// The index exists, so its directory does: the log can be opened without
+	// creating anything in a project nobody initialised. The calls made
+	// before go in first, and the real server records into the same log.
+	opts := p.opts
+	if p.auditing {
+		log, err := p.auditLogLocked(true)
+		if err != nil {
+			p.liveErr, p.retryAfter = err, time.Now().Add(2*time.Second)
+			return nil, err
+		}
+		opts.Audit = log
+	}
+	srv, stop, err := openAgentServer(p.ctx, p.g, opts)
 	if err != nil {
 		p.liveErr, p.retryAfter = err, time.Now().Add(2*time.Second)
 		return nil, err
@@ -674,16 +720,96 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 		}
 
 		// Let the placeholder server handle the call first, so it is counted
-		// and written to the audit log like any other, then replace its
-		// answer. A name that is not a tool stays the protocol error it is.
+		// in the session's usage, then replace its answer. A name that is not
+		// a tool stays the protocol error it is. The placeholder has no audit
+		// log (opening the project's would create .graphlume/); the call is
+		// recorded here, as answered with "no index" (auditAbsent).
+		started := time.Now()
 		if p.base {
-			return p.absent(openErr), nil // next would answer for the other project
+			return p.auditAbsent(call, started, p.absent(openErr)), nil // next would answer for the other project
 		}
 		res, err := next(ctx, method, req)
 		if err != nil {
 			return res, err
 		}
-		return p.absent(openErr), nil
+		return p.auditAbsent(call, started, p.absent(openErr)), nil
+	}
+}
+
+// auditAbsent records a call answered with "no index" and returns the answer.
+// The record is written at once when the log's directory exists, and kept in
+// memory until it does otherwise.
+func (p *pendingServer) auditAbsent(call *sdk.CallToolRequest, started time.Time, answer *sdk.CallToolResult) *sdk.CallToolResult {
+	if !p.auditing || p.placeholder == nil {
+		return answer
+	}
+	ev := p.placeholder.UnansweredEvent(call, started, time.Since(started), devmcp.OutcomeNoIndex, answer)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.unwritten) >= maxUnwrittenAudit {
+		p.unwrittenLost++
+		return answer
+	}
+	p.unwritten = append(p.unwritten, ev)
+	_, _ = p.auditLogLocked(false) // writes what is kept when the log can be opened
+	return answer
+}
+
+// auditLogLocked is the audit log of the project the server answers for now,
+// opened on first use, with every record kept in memory written to it first.
+// Unless create is set it opens nothing whose directory does not exist yet,
+// and then returns nil: the directory is the project's .graphlume, which only
+// `graphlume init` makes. p.mu is held.
+func (p *pendingServer) auditLogLocked(create bool) (*devmcp.AuditLog, error) {
+	cfg := p.g.Config()
+	path := auditLogPath(cfg, p.opts.AuditPath)
+	if path == "" {
+		return nil, nil
+	}
+	if p.auditLog != nil && p.auditFile != path {
+		// The client moved to another project, and the log is that
+		// project's. A live server may still record into the old one, so it
+		// closes with the server.
+		p.retired = append(p.retired, p.auditClose)
+		p.auditLog, p.auditClose = nil, nil
+	}
+	if p.auditLog == nil {
+		if !create {
+			if fi, err := os.Stat(filepath.Dir(path)); err != nil || !fi.IsDir() {
+				return nil, nil
+			}
+		}
+		log, closeLog, err := openAuditLog(p.g, cfg, p.opts.AuditPath, p.opts.AuditGate)
+		if err != nil || log == nil {
+			return nil, err
+		}
+		p.auditLog, p.auditFile, p.auditClose = log, path, closeLog
+	}
+	for _, ev := range p.unwritten {
+		p.auditLog.Record(ev)
+	}
+	if p.unwrittenLost > 0 {
+		p.g.Log().Warn("audit log: calls made before the index existed were not recorded, past the number kept in memory",
+			"lost", p.unwrittenLost, "kept", maxUnwrittenAudit)
+	}
+	p.unwritten, p.unwrittenLost = nil, 0
+	return p.auditLog, nil
+}
+
+// closeAuditLocked writes what can be written and closes the log. p.mu is
+// held, and every server that records into the log has been closed.
+func (p *pendingServer) closeAuditLocked() {
+	if p.auditing && len(p.unwritten) > 0 {
+		_, _ = p.auditLogLocked(false)
+	}
+	if n := len(p.unwritten) + p.unwrittenLost; n > 0 {
+		p.g.Log().Warn("audit log: calls made before the index existed were not recorded; the log's directory was never created, and this server does not create it",
+			"calls", n, "log", auditLogPath(p.g.Config(), p.opts.AuditPath))
+		p.unwritten, p.unwrittenLost = nil, 0
+	}
+	if p.auditClose != nil {
+		p.auditClose()
+		p.auditLog, p.auditClose = nil, nil
 	}
 }
 
