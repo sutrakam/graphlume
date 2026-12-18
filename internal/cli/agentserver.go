@@ -89,6 +89,9 @@ type agentServerOptions struct {
 	// stateless HTTP); see mcp.Deps.SessionMode. Empty for the front ends
 	// that are not a protocol server.
 	SessionMode devmcp.SessionMode
+	// StdioSession is the stdio session this server continues; see
+	// mcp.Deps.StdioSession. Empty starts one.
+	StdioSession string
 	// Limits overrides the tool limits; the zero value keeps the defaults.
 	// Only the line a CLI command prints above its own table sets it.
 	Limits devmcp.Limits
@@ -169,6 +172,7 @@ func openAgentServer(ctx context.Context, g *Global, opts agentServerOptions) (*
 
 		ListAllProjects:  opts.ListAllProjects,
 		SessionMode:      opts.SessionMode,
+		StdioSession:     opts.StdioSession,
 		Limits:           opts.Limits,
 		HandoffGitBudget: opts.HandoffGitBudget,
 		Roots:            opts.RootsView.depsFunc(),

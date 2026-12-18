@@ -188,6 +188,12 @@ type Deps struct {
 	// takes the transport's session as it is.
 	SessionMode SessionMode
 
+	// StdioSession is the session id of the stdio conversation this server
+	// continues: `serve` started before the project had an index hands the
+	// placeholder server's id to the one it opens when an index appears, so
+	// the audit log names one session and not two. Empty starts a session.
+	StdioSession string
+
 	// PackSemantic is the searcher context packs and prompt grounding seed
 	// from. It is nil, and they are lexical, unless the user config opts in
 	// (semantic.experimental_context): the §8 recall gate passed for the
@@ -462,7 +468,10 @@ func newServer(deps Deps, share *Server) (*Server, error) {
 		worktree = share.worktree
 	} else {
 		if deps.SessionMode == SessionModeStdio {
-			stdioSession = newStdioSessionID(time.Now())
+			stdioSession = deps.StdioSession
+			if stdioSession == "" {
+				stdioSession = newStdioSessionID(time.Now())
+			}
 		}
 		headRepo, _ = acquiregit.Open(deps.Config.RepoRoot)
 		assembler = devctx.NewAssembler()
@@ -584,6 +593,10 @@ func serverOptions(allowed map[string]bool) *sdk.ServerOptions {
 
 // Audit is the server's audit log, nil when none is kept.
 func (s *Server) Audit() *AuditLog { return s.deps.Audit }
+
+// StdioSession is this server's session id on stdio, "" on any other
+// transport.
+func (s *Server) StdioSession() string { return s.stdioSession }
 
 // Tools lists the registered tool names. For `graphlume serve --list-tools` and
 // for tests asserting a profile's surface.

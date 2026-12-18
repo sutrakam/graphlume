@@ -168,6 +168,8 @@ func openPendingAgentServer(ctx context.Context, g *Global, opts agentServerOpti
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
+	// The server opened when an index appears is this conversation still.
+	opts.StdioSession = srv.StdioSession()
 	p := &pendingServer{g: g, opts: opts, ctx: ctx, root: root, db: g.DBPath(), pinned: g.Project != ""}
 	opts.RootsView.set(p.rootInfos)
 	srv.AddReceivingMiddleware(p.middleware)
@@ -304,8 +306,14 @@ func (p *pendingServer) absent(openErr error) *sdk.CallToolResult {
 }
 
 // liveInvoker returns the real server once an index exists, opening it on the
-// first call that finds one.
-func (p *pendingServer) liveInvoker() (*devmcp.Invoker, error) {
+// first call that finds one. call is that call: its session names the client.
+//
+// On stdio this process holds one conversation, so the real server is asked
+// as that conversation: it keeps the session id the placeholder had, records
+// the calls as a protocol client's and does not send the same source twice. A
+// server that is not a stdio one (`graphlume tool`, doctor) asks single
+// questions, and stays a front end.
+func (p *pendingServer) liveInvoker(call *sdk.CallToolRequest) (*devmcp.Invoker, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.live != nil {
@@ -324,7 +332,18 @@ func (p *pendingServer) liveInvoker() (*devmcp.Invoker, error) {
 		p.liveErr, p.retryAfter = err, time.Now().Add(2*time.Second)
 		return nil, err
 	}
-	inv, err := srv.NewInvoker(p.ctx, "stdio")
+	var inv *devmcp.Invoker
+	if p.opts.SessionMode == devmcp.SessionModeStdio {
+		var client *sdk.Implementation
+		if call != nil && call.Session != nil {
+			if init := call.Session.InitializeParams(); init != nil {
+				client = init.ClientInfo
+			}
+		}
+		inv, err = srv.NewConversationInvoker(p.ctx, client)
+	} else {
+		inv, err = srv.NewInvoker(p.ctx, "stdio")
+	}
 	if err != nil {
 		stop()
 		p.liveErr, p.retryAfter = err, time.Now().Add(2*time.Second)
@@ -635,7 +654,7 @@ func (p *pendingServer) middleware(next sdk.MethodHandler) sdk.MethodHandler {
 			}
 		}
 
-		inv, openErr := p.liveInvoker()
+		inv, openErr := p.liveInvoker(call)
 		if inv != nil {
 			res, err := inv.Call(ctx, call.Params.Name, call.Params.Arguments)
 			if err != nil {

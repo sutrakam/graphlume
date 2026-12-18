@@ -92,6 +92,33 @@ func (s *Server) NewInvoker(ctx context.Context, frontEnd string) (*Invoker, err
 // tokenName. The name is fixed here, by the process, and nothing a caller
 // sends can change it.
 func (s *Server) NewInvokerAs(ctx context.Context, frontEndName, tokenName string) (*Invoker, error) {
+	fe := frontEndInfo{name: frontEndName, tokenName: tokenName}
+	return s.connectInvoker(ctx, &sdk.Implementation{Name: "graphlume-" + frontEndName, Version: Version}, &fe)
+}
+
+// NewConversationInvoker connects an in-process client that stands for ONE
+// protocol conversation, which another server of this process is holding with
+// the real client and forwards here: `serve` started before the project had an
+// index, once one exists (cli/serve_noindex.go).
+//
+// Unlike a front end's, its session is a conversation. The server remembers
+// what it sent and does not send it twice (dedup.go), and the audit log and
+// the usage counters name the call as they name a protocol client's: transport
+// "mcp", and on stdio the process's session. client is the real client's name
+// and version when the caller knows them.
+//
+// One Invoker is one conversation: a caller that holds several must open one
+// for each, or one conversation is pointed at source only another was sent.
+func (s *Server) NewConversationInvoker(ctx context.Context, client *sdk.Implementation) (*Invoker, error) {
+	if client == nil || client.Name == "" {
+		client = &sdk.Implementation{Name: "graphlume-conversation", Version: Version}
+	}
+	return s.connectInvoker(ctx, client, nil)
+}
+
+// connectInvoker opens the in-process session; fe, when set, registers it as
+// a front end's.
+func (s *Server) connectInvoker(ctx context.Context, impl *sdk.Implementation, fe *frontEndInfo) (*Invoker, error) {
 	clientT, serverT := sdk.NewInMemoryTransports()
 
 	ss, err := s.sdk.Connect(ctx, serverT, nil)
@@ -100,9 +127,11 @@ func (s *Server) NewInvokerAs(ctx context.Context, frontEndName, tokenName strin
 	}
 	// Registered before the client can send anything, so the first call is
 	// already stateless and already attributed.
-	s.frontEnds.Store(ss, frontEndInfo{name: frontEndName, tokenName: tokenName})
+	if fe != nil {
+		s.frontEnds.Store(ss, *fe)
+	}
 
-	client := sdk.NewClient(&sdk.Implementation{Name: "graphlume-" + frontEndName, Version: Version}, nil)
+	client := sdk.NewClient(impl, nil)
 	cs, err := client.Connect(ctx, clientT, nil)
 	if err != nil {
 		s.frontEnds.Delete(ss)
