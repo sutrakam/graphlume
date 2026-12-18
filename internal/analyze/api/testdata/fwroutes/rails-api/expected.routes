@@ -1,0 +1,49 @@
+ANY /sidekiq -> - [medium] config/routes.rb:58
+DELETE /api/articles/:article_slug/favorite -> FavoritesController.destroy [medium] config/routes.rb:17
+DELETE /api/articles/:slug -> ArticlesController.destroy [high] config/routes.rb:16
+DELETE /api/profiles/:profile_username/follow -> FollowsController.destroy [medium] config/routes.rb:13
+DELETE /api/users/sign_out -> SessionsController.destroy [medium] config/routes.rb:7
+GET / -> HomeController.index [high] config/routes.rb:59
+GET /:locale/about -> PagesController.about [high] config/routes.rb:46
+GET /:locale/terms -> PagesController.legal [high] config/routes.rb:47
+GET /admin -> Admin.DashboardController.index [high] config/routes.rb:32
+GET /admin/next/stats -> Admin.Second.StatsController.show [high] config/routes.rb:35
+GET /admin/reports -> Admin.ReportsController.index [high] config/routes.rb:33
+GET /api/articles -> ArticlesController.index [high] config/routes.rb:16
+GET /api/articles/:article_slug/comments -> CommentsController.index [high] config/routes.rb:3
+GET /api/articles/:slug -> ArticlesController.show [high] config/routes.rb:16
+GET /api/articles/feed -> ArticlesController.feed [high] config/routes.rb:18
+GET /api/profiles/:username -> ProfilesController.show [high] config/routes.rb:12
+GET /api/tags -> TagsController.index [high] config/routes.rb:25
+GET /api/user -> UsersController.show [medium] config/routes.rb:10
+GET /api/users/login -> SessionsController.new [medium] config/routes.rb:7
+GET /docs -> - [high] config/routes.rb:56
+GET /notes/:id -> NotesController.show [high] config/routes.rb:52
+GET /old/items/:id -> Legacy.ItemsController.show [high] config/routes.rb:40
+GET /old/search -> Legacy.ItemsController.search [high] config/routes.rb:41
+GET /photos/recent -> PhotosController.recent [medium] config/routes.rb:57
+GET /ping -> HealthController.ping [high] config/routes.rb:55
+GET /posts -> PostsController.index [high] config/routes.rb:51
+GET /posts/:post_id/notes -> NotesController.index [high] config/routes.rb:52
+PATCH /api/articles/:slug -> ArticlesController.update [high] config/routes.rb:16
+PATCH /api/user -> UsersController.update [medium] config/routes.rb:10
+POST /api/articles -> ArticlesController.create [high] config/routes.rb:16
+POST /api/articles/:article_slug/comments -> CommentsController.create [high] config/routes.rb:3
+POST /api/articles/:article_slug/favorite -> FavoritesController.create [medium] config/routes.rb:17
+POST /api/articles/:slug/publish -> ArticlesController.publish [high] config/routes.rb:20
+POST /api/profiles/:profile_username/follow -> FollowsController.create [medium] config/routes.rb:13
+POST /api/users/login -> SessionsController.create [medium] config/routes.rb:7
+POST /old/search -> Legacy.ItemsController.search [high] config/routes.rb:41
+PUT /api/articles/:slug -> ArticlesController.update [high] config/routes.rb:16
+PUT /api/user -> UsersController.update [medium] config/routes.rb:10
+# absent
+GET /api/articles/:slug/edit
+GET /api/articles/new
+GET /articles/:id
+GET /api/users/sign_in
+GET /api/users/sign_up
+POST /api/users
+GET /api/drafts
+GET /api/user/edit
+DELETE /api/tags/:id
+GET /posts/:post_id/notes/:id
