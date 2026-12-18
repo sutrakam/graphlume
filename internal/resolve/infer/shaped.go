@@ -1751,10 +1751,16 @@ func (r *Resolver) cppOneFileByArity(c call, reach []registry.SymbolIndexEntry) 
 // in exactly one file beneath it.
 func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefines, ruleReExports string) (decision, bool) {
 	var defined, beneath []registry.SymbolIndexEntry
+	// An ECMAScript module exports declarations; a method written in an
+	// object literal (`Object.assign(inst, { array() {} })`) is indexed at
+	// the file's top level but is no export of it.
+	es := esLanguage(c.spec.Name)
+	var exported []registry.SymbolIndexEntry
 	for _, s := range among {
-		if !isModuleLevel(s) {
+		if !isModuleLevel(s) || (es && s.Kind == "method") {
 			continue
 		}
+		exported = append(exported, s)
 		switch {
 		case m.contains != nil && m.contains(s):
 			defined = append(defined, s)
@@ -1782,7 +1788,7 @@ func bindInModule(c call, m module, among []registry.SymbolIndexEntry, ruleDefin
 		}
 		return ambiguousCall, true
 	}
-	if group := reexportedFrom(m, among); len(group) > 0 {
+	if group := reexportedFrom(m, exported); len(group) > 0 {
 		if cand, ok := callableFirst(c, group, ruleReExports); ok {
 			return bound(cand), true
 		}

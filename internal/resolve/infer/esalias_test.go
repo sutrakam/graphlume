@@ -55,3 +55,24 @@ func TestANamespaceAliasFollowsTheTargetsExportChain(t *testing.T) {
 	}
 }
 
+// zod's classic/schemas.ts defines `export function array(...)` and, inside
+// the ZodType constructor, an object-literal method `array() {}` that the
+// index records at the file's top level. `z.array(el)` names the export; the
+// method is no export of the module (scip-typescript withdrew 157 such edges).
+func TestANamespaceMemberIsNeverAnObjectLiteralMethod(t *testing.T) {
+	caller := "src/tests/array.test.ts"
+	schemas := "src/schemas.ts"
+	idx := map[string][]registry.SymbolIndexEntry{"array": {
+		def(20, "method", schemas, "array", 2),
+		def(21, "function", schemas, "array", 2),
+	}}
+	fr := registry.FileRefs{
+		FileID: 1, Path: caller, Language: "typescript",
+		Imports: []registry.Import{{Path: "../schemas", Line: 1}, {Path: "../schemas", Alias: "z", Line: 1}},
+		Refs:    []registry.Reference{callRef(1, "array", model.ReceiverName, "z", 5)},
+	}
+	_, outs, _ := resolveOne(t, New(idx, Options{Layout: NewLayout([]string{caller, schemas}, nil)}), fr)
+	if outs[1].SymbolID != 21 {
+		t.Fatalf("z.array(): %+v, want the exported function (21)", outs[1])
+	}
+}
