@@ -26,3 +26,19 @@ func ParseEntityRef(s string) (module, class string, ok bool) {
 	}
 	return rest[:i], rest[i+1:], true
 }
+
+// Speculative modules. An EntityRef whose module starts with "?" is a guess
+// at a model read without an import to anchor it: the binding pass keeps it
+// only when it names a model the repository declares, and drops it
+// otherwise, so a name that was never a model is no access at all.
+const (
+	// EntityModuleEFCore: the class is an EF Core DbSet property name
+	// (`context.Articles.Where(...)`).
+	EntityModuleEFCore = "?efcore"
+	// EntityModuleRails: the class is a Ruby constant that a Rails model
+	// declared under app/models would be (`Article.find(...)`).
+	EntityModuleRails = "?rails"
+)
+
+// SpeculativeEntityModule reports whether an EntityRef's module marks a guess.
+func SpeculativeEntityModule(module string) bool { return strings.HasPrefix(module, "?") }

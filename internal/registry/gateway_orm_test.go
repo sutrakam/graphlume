@@ -20,7 +20,7 @@ func TestMatchGatewayReachesOnlyTheNamedServicesRoutesUnderThePrefix(t *testing.
 }
 
 func TestORMModelResolution(t *testing.T) {
-	idx := ormModelIndex{
+	idx := ormModelIndex{byClass: map[string][]ormModelDecl{
 		"user": {
 			{path: "backend/python/user-service/app/domain/models.py", table: "users"},
 			{path: "backend/python/task-service/app/domain/models.py", table: "task_users"},
@@ -34,7 +34,12 @@ func TestORMModelResolution(t *testing.T) {
 			{path: "svc/a/models.py", table: "orders"},
 			{path: "svc/b/models.py", table: "orders_b"},
 		},
-	}
+		"tag": {
+			{path: "app/Tag.php", table: "tags"},
+			{path: "app/models/tag.rb", table: "rb_tags"},
+		},
+		"article": {{path: "lib/legacy/article.rb", table: "legacy_articles"}},
+	}, dbSets: map[string]string{"articlefavorites": "articlefavorites", "orders": ""}}
 	cases := []struct {
 		module, class, from, want string
 	}{
@@ -56,6 +61,15 @@ func TestORMModelResolution(t *testing.T) {
 		{"src/user/user.entity", "UserEntity", "src/profile/profile.service.ts", "user"},
 		// A Room entity, staged with no module: matched by name.
 		{"", "LocalTask", "app/src/main/java/a/TaskDao.kt", "task"},
+		// A PHP class imported by its namespace: PSR-4 names its file.
+		{`app\\`, "tag", "app/Http/Controllers/Api/TagController.php", "tags"},
+		// An EF Core DbSet property; one two contexts disagree on is refused.
+		{"?efcore", "articlefavorites", "src/Features/Add.cs", "articlefavorites"},
+		{"?efcore", "orders", "src/Features/Add.cs", ""},
+		{"?efcore", "people", "src/Features/Add.cs", ""},
+		// A Rails constant binds only to a model under app/models.
+		{"?rails", "tag", "app/controllers/tags_controller.rb", "rb_tags"},
+		{"?rails", "article", "app/controllers/articles_controller.rb", ""},
 	}
 	for _, c := range cases {
 		if got, _ := idx.resolve(c.module, c.class, c.from); got != c.want {

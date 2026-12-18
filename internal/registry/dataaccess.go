@@ -126,6 +126,9 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 	if err != nil {
 		return st, err
 	}
+	if models.dbSets, err = r.efDbSets(ctx, runID); err != nil {
+		return st, err
+	}
 	prismaTables, err := r.prismaModels(ctx, runID)
 	if err != nil {
 		return st, err
@@ -153,8 +156,14 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 		// model's own file declares.
 		viaModel := ""
 		if mod, class, isRef := model.ParseEntityRef(table); isRef {
-			st.Models++
 			resolved, how := models.resolve(mod, class, filePaths[fileID])
+			if resolved == "" && model.SpeculativeEntityModule(mod) {
+				// A guess at a model (a Rails constant, an EF Core property)
+				// that names none here is not an access at all.
+				bindings = append(bindings, accessBinding{id: id, boundTo: 0})
+				continue
+			}
+			st.Models++
 			if resolved == "" {
 				// Counted in Models - ModelsBound, not in Unbound: it names a
 				// class, not a table another service owns.
@@ -202,7 +211,7 @@ func (r *Registry) bindTableAccesses(ctx context.Context, runID int64, fileIDs [
 			// import path it is as sure as a literal; matched by class name
 			// alone it is one step weaker.
 			detail = verb + " (" + viaModel + ")"
-			if strings.HasPrefix(viaModel, "ORM model by name") {
+			if strings.HasPrefix(viaModel, "ORM model by name") || strings.Contains(viaModel, conventionTable) {
 				conf = model.ConfidenceMedium
 			}
 		}
@@ -446,7 +455,11 @@ func (r *Registry) TableUsageReportWithin(ctx context.Context, runID int64, with
 			u.SymbolID = boundID.Int64
 			u.Declared = true
 		}
-		if _, class, ok := model.ParseEntityRef(u.Table); ok {
+		if mod, class, ok := model.ParseEntityRef(u.Table); ok {
+			if boundName == "" && model.SpeculativeEntityModule(mod) {
+				// A guess that named no model here is no access.
+				continue
+			}
 			if boundName != "" {
 				u.Table = boundName
 			} else {
@@ -665,10 +678,23 @@ func replaceFileAnalysisTx(
 }
 
 // ormModelDecl is one class that declares its table (`__tablename__`).
-type ormModelDecl struct{ path, table string }
+// certain is false for a table named by the framework's convention (a
+// pluralised class name) rather than stated.
+type ormModelDecl struct {
+	path, table string
+	certain     bool
+}
 
-// ormModelIndex maps a lowercased class name to every declaration of it.
-type ormModelIndex map[string][]ormModelDecl
+// ormModelIndex maps a lowercased class name to every declaration of it, and
+// an EF Core DbSet property name to its table.
+type ormModelIndex struct {
+	byClass map[string][]ormModelDecl
+	dbSets  map[string]string
+}
+
+// conventionTable marks a model whose table the framework's naming
+// convention gave, which the binding states at medium.
+const conventionTable = "table named by convention"
 
 // ormModels reads the run's ORM model declarations: the classes whose body
 // states a table, joined to the declaration statement the extractor staged on
@@ -677,25 +703,27 @@ type ormModelIndex map[string][]ormModelDecl
 // Django model, a TypeORM entity, a Room entity.
 func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT lower(s.name), f.path, lower(ta.table_name), s.start_line
+		SELECT lower(s.name), f.path, lower(ta.table_name), s.start_line, ta.certain
 		  FROM table_accesses ta
 		  JOIN files f ON f.id = ta.file_id
 		  JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id
-		       AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line
+		       AND ta.start_line BETWEEN s.start_line AND s.end_line
+		       AND (s.kind = 'class' OR (s.kind = 'package' AND ta.verb = 'ecto.schema'))
 		 WHERE ta.index_run_id = ?
-		   AND ta.verb IN ('sqlalchemy.__tablename__', 'sqlmodel.model', 'django.model', 'typeorm.entity', 'room.Entity')
+		   AND ta.verb IN ('sqlalchemy.__tablename__', 'sqlmodel.model', 'django.model', 'typeorm.entity', 'room.Entity',
+		                   'eloquent.model', 'doctrine.entity', 'activerecord.model', 'ecto.schema')
 		 ORDER BY f.path, ta.start_line, s.start_line DESC`, runID)
 	if err != nil {
-		return nil, fmt.Errorf("registry: read ORM models: %w", err)
+		return ormModelIndex{}, fmt.Errorf("registry: read ORM models: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := ormModelIndex{}
+	out := ormModelIndex{byClass: map[string][]ormModelDecl{}}
 	seen := map[string]bool{}
 	for rows.Next() {
 		var class, p, table string
-		var line int
-		if err := rows.Scan(&class, &p, &table, &line); err != nil {
-			return nil, err
+		var line, certain int
+		if err := rows.Scan(&class, &p, &table, &line, &certain); err != nil {
+			return ormModelIndex{}, err
 		}
 		// One declaration per (file, table): the innermost class containing
 		// the line came first (start_line DESC).
@@ -704,7 +732,44 @@ func (r *Registry) ormModels(ctx context.Context, runID int64) (ormModelIndex, e
 			continue
 		}
 		seen[key] = true
-		out[class] = append(out[class], ormModelDecl{path: p, table: table})
+		d := ormModelDecl{path: p, table: table, certain: certain != 0}
+		out.byClass[class] = append(out.byClass[class], d)
+		if k := strings.LastIndexByte(class, '.'); k >= 0 {
+			// An Elixir module is indexed by its full name; a schema named
+			// by its last segment (`from c in Comment` with no alias) is
+			// looked up under that too, and a tie is refused as ever.
+			short := class[k+1:]
+			out.byClass[short] = append(out.byClass[short], d)
+		}
+	}
+	return out, rows.Err()
+}
+
+// efDbSets maps each EF Core DbSet property, lower-cased, to the table its
+// declaration names: the field symbol on the declaration's line. A property
+// two contexts map to different tables maps to "", refused.
+func (r *Registry) efDbSets(ctx context.Context, runID int64) (map[string]string, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT lower(s.name), lower(ta.table_name)
+		  FROM table_accesses ta
+		  JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id
+		       AND s.start_line = ta.start_line AND s.kind IN ('field', 'property')
+		 WHERE ta.index_run_id = ? AND ta.verb = 'efcore.DbSet'`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: read EF Core DbSets: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, table string
+		if err := rows.Scan(&name, &table); err != nil {
+			return nil, err
+		}
+		if prev, seen := out[name]; seen && prev != table {
+			out[name] = ""
+			continue
+		}
+		out[name] = table
 	}
 	return out, rows.Err()
 }
@@ -767,11 +832,33 @@ func (r *Registry) prismaModels(ctx context.Context, runID int64) (map[string]st
 // the importing one in the tree wins, and the edge is marked as matched by
 // name.
 func (idx ormModelIndex) resolve(module, class, from string) (table, how string) {
-	cands := idx[strings.ToLower(class)]
+	switch module {
+	case model.EntityModuleEFCore:
+		// `context.Articles.Where(...)`: the property is a DbSet of some
+		// context here. Only the property's name was read.
+		if t := idx.dbSets[strings.ToLower(class)]; t != "" {
+			return t, "EF Core DbSet " + class + ", by its property name; " + conventionTable + " or stated"
+		}
+		return "", ""
+	case model.EntityModuleRails:
+		// A Rails constant is global: by name, and only a model declared
+		// under app/models.
+		var models []ormModelDecl
+		for _, c := range idx.byClass[strings.ToLower(class)] {
+			if strings.Contains("/"+strings.ToLower(c.path), "/app/models/") {
+				models = append(models, c)
+			}
+		}
+		if t, certain := pickNearest(models, from); t != "" {
+			return t, "ORM model by name: " + class + conventionNote(certain)
+		}
+		return "", ""
+	}
+	cands := idx.byClass[strings.ToLower(class)]
 	if len(cands) == 0 {
 		return "", ""
 	}
-	want := moduleFiles(module, from)
+	want := moduleFiles(module, class, from)
 	var byImport []ormModelDecl
 	for _, c := range cands {
 		// The staged module was lower-cased with the table names it travels
@@ -784,43 +871,58 @@ func (idx ormModelIndex) resolve(module, class, from string) (table, how string)
 			}
 		}
 	}
-	pick := func(list []ormModelDecl) string {
-		// Nearest to the importing file; a tie between different tables is
-		// refused.
-		best, bestTables := -1, map[string]bool{}
-		for _, c := range list {
-			n := commonDirDepth(c.path, from)
-			if n > best {
-				best, bestTables = n, map[string]bool{c.table: true}
-			} else if n == best {
-				bestTables[c.table] = true
-			}
-		}
-		if len(bestTables) != 1 {
-			return ""
-		}
-		for t := range bestTables {
-			return t
-		}
-		return ""
-	}
 	if len(byImport) > 0 {
-		if t := pick(byImport); t != "" {
-			return t, "ORM model " + class + " imported from " + module
+		if t, certain := pickNearest(byImport, from); t != "" {
+			return t, "ORM model " + class + " imported from " + module + conventionNote(certain)
 		}
 		return "", ""
 	}
-	if t := pick(cands); t != "" {
-		return t, "ORM model by name: " + class
+	if t, certain := pickNearest(cands, from); t != "" {
+		return t, "ORM model by name: " + class + conventionNote(certain)
 	}
 	return "", ""
+}
+
+// pickNearest picks the declaration nearest to the file at from; a tie
+// between different tables is refused. certain says the table was stated.
+func pickNearest(list []ormModelDecl, from string) (string, bool) {
+	best, bestTables := -1, map[string]bool{}
+	for _, c := range list {
+		n := commonDirDepth(c.path, from)
+		if n > best {
+			best, bestTables = n, map[string]bool{}
+		}
+		if n == best {
+			bestTables[c.table] = bestTables[c.table] || c.certain
+		}
+	}
+	if len(bestTables) != 1 {
+		return "", false
+	}
+	for t, certain := range bestTables {
+		return t, certain
+	}
+	return "", false
+}
+
+func conventionNote(certain bool) string {
+	if certain {
+		return ""
+	}
+	return "; " + conventionTable
 }
 
 // moduleFiles turns a Python module path into the files that could define it,
 // relative to the repository root for an absolute import (matched as a path
 // suffix) and resolved against the importing file for a relative one.
-func moduleFiles(module, from string) []string {
+func moduleFiles(module, class, from string) []string {
 	from = strings.ToLower(from)
+	if strings.Contains(module, `\`) {
+		// A PHP namespace (`App\Models\`): PSR-4 puts the class in a file
+		// named after it under the namespace's directory.
+		base := strings.ToLower(strings.ReplaceAll(strings.Trim(module, `\`), `\`, "/"))
+		return []string{base + "/" + strings.ToLower(class) + ".php"}
+	}
 	if strings.Contains(module, "/") {
 		return jsModuleFiles(module, from)
 	}
