@@ -102,6 +102,7 @@ func ORMStatements(path string, src []byte) []ORMStatement {
 		out = append(jpaStatements(text), exposedStatements(text)...)
 	case strings.HasSuffix(lower, ".py"):
 		out = append(sqlAlchemyStatements(text), djangoStatements(path, text)...)
+		out = append(out, alembicStatements(text)...)
 	case strings.HasSuffix(lower, ".cs"):
 		out = efCoreStatements(text)
 	case strings.HasSuffix(lower, ".rb"):
@@ -158,6 +159,7 @@ func ORMFrameworks() map[string][]string {
 		"seaorm":       {"rust"},
 		"ecto":         {"elixir"},
 		"exposed":      {"kotlin"},
+		"alembic":      {"python"},
 	}
 }
 
