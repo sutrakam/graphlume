@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: b84c86169641e4ea
+# source-fingerprint: 494a2e1e3cc2edbd
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -4376,7 +4376,7 @@ SELECT s.id, f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.inde
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).endpointRoutes
-SELECT s.id, s.name, f.path FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? ORDER BY f.path, s.start_line, s.name, s.id
+SELECT s.id, s.name, f.path, COALESCE(f.content_hash, '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? ORDER BY f.path, s.start_line, s.name, s.id
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -260,17 +261,19 @@ func (r *Registry) bindClientCalls(ctx context.Context, runID int64, fileIDs []i
 			continue
 		}
 
-		edges = append(edges, model.Edge{
-			SrcID: srcID, DstID: m.endpointID,
-			Kind:       model.EdgeConsumes,
-			Confidence: m.confidence,
-			Evidence: model.Evidence{
-				FilePath: filePaths[fileID],
-				Range:    model.Range{Start: model.Position{Line: line}},
-				Source:   model.SourceSourceCode,
-				Detail:   m.detail,
-			},
-		})
+		for _, eid := range append([]int64{m.endpointID}, m.copies...) {
+			edges = append(edges, model.Edge{
+				SrcID: srcID, DstID: eid,
+				Kind:       model.EdgeConsumes,
+				Confidence: m.confidence,
+				Evidence: model.Evidence{
+					FilePath: filePaths[fileID],
+					Range:    model.Range{Start: model.Position{Line: line}},
+					Source:   model.SourceSourceCode,
+					Detail:   m.detail,
+				},
+			})
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return st, err
@@ -316,6 +319,22 @@ type routeCandidate struct {
 	file   string   // the declaring file's path, for a gateway's service filter
 	method string   // lowercased, "" means ANY
 	segs   []string // canonical path segments, "*" for a parameter
+	hash   string   // the declaring file's content hash
+}
+
+// protoCopies reports whether candidates that all match one call are the same
+// rpc declared in byte-identical .proto files, and returns their ids. Copies
+// of one contract are one answer, not several; two proto files that differ in
+// any byte may declare different packages or messages, and stay ambiguous.
+func protoCopies(cands []routeCandidate) ([]int64, bool) {
+	ids := make([]int64, 0, len(cands))
+	for _, c := range cands {
+		if c.method != "rpc" || !strings.HasSuffix(c.file, ".proto") || c.hash == "" || c.hash != cands[0].hash {
+			return nil, false
+		}
+		ids = append(ids, c.id)
+	}
+	return ids, true
 }
 
 // endpointRoutes loads the run's endpoint nodes in a stable order.
@@ -325,7 +344,7 @@ type routeCandidate struct {
 // api.Route.Signature produced when the node was written.
 func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCandidate, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT s.id, s.name, f.path
+		SELECT s.id, s.name, f.path, COALESCE(f.content_hash, '')
 		  FROM symbols s
 		  JOIN files f ON f.id = s.file_id
 		 WHERE s.index_run_id = ? AND s.kind = ?
@@ -339,8 +358,8 @@ func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCand
 	var out []routeCandidate
 	for rows.Next() {
 		var id int64
-		var name, file string
-		if err := rows.Scan(&id, &name, &file); err != nil {
+		var name, file, hash string
+		if err := rows.Scan(&id, &name, &file, &hash); err != nil {
 			return nil, err
 		}
 		method, path := splitSignature(name)
@@ -349,6 +368,7 @@ func (r *Registry) endpointRoutes(ctx context.Context, runID int64) ([]routeCand
 			file:   file,
 			method: canonMethod(method),
 			segs:   canonSegments(path),
+			hash:   hash,
 		})
 	}
 	return out, rows.Err()
@@ -461,6 +481,9 @@ type callMatch struct {
 	bound      bool
 	ambiguous  bool
 	endpointID int64
+	// copies are further endpoints the call consumes alongside endpointID:
+	// the same rpc declared in identical copies of one proto file.
+	copies     []int64
 	confidence model.Confidence
 	detail     string
 }
@@ -532,6 +555,16 @@ func matchCall(
 		}
 	}
 	if len(exact) > 1 {
+		if ids, ok := protoCopies(exact); ok {
+			// One rpc of one contract, vendored into several services'
+			// directories: the call consumes that contract wherever it is
+			// declared, so it binds to every copy rather than to none.
+			return callMatch{
+				bound: true, endpointID: ids[0], copies: ids[1:],
+				confidence: conf,
+				detail:     "literal path match; the same rpc is declared in " + strconv.Itoa(len(ids)) + " identical proto files",
+			}
+		}
 		return callMatch{ambiguous: true}
 	}
 	if len(wild) == 1 {
