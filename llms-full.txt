@@ -7333,7 +7333,7 @@ the changed thing.
 | `--base-index <path>` | the index database holding the base revision's run (default: this project's) |
 | `--changelog` | print the changes as release notes (Markdown) |
 | `--sarif <file>` | also write the BREAKING and RISKY changes to a SARIF 2.1.0 file |
-| `--fail-on <level>` | exit non-zero when a change at this level is found: `breaking` or `risky` |
+| `--fail-on <level>` | **exit 1** when a change at this level is found: `breaking` or `risky` (3 stays for a comparison that could not run, such as a missing base index) |
 
 Rules, per kind: protobuf (field-number reuse, type changes, removed messages
 and rpcs), SQL (dropped tables and columns, type changes, `NOT NULL` additions),
