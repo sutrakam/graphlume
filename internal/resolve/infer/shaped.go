@@ -1149,6 +1149,14 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 				rule = ruleEnclosingScope
 			}
 			switch {
+			case len(near) > 1 && sameNameIsSeveralDefinitions[c.spec.Name]:
+				// One qualified name declared several times in one file is
+				// several functions here: Dart has neither overloads nor
+				// prototypes, and its local functions in closures, and the
+				// members of an extension type, are written with no
+				// container in the name. The one nearest the call is the
+				// likeliest in scope; no one of them is shown to be.
+				return bound(candidate{nearestDeclaration(c.ref.Line, near), model.ConfidenceMedium, ruleSameFileSeveral + " (the nearest)"})
 			case len(near) > 1 && c.spec.Calls.Overloads:
 				// Several declarations of one name where the language has
 				// overloads are several functions, or a prototype and its
@@ -1688,6 +1696,33 @@ func (r *Resolver) bareByName(c call, reach []registry.SymbolIndexEntry, stats *
 		return d
 	}
 	return ambiguousCall
+}
+
+// sameNameIsSeveralDefinitions are the languages where one qualified name
+// declared more than once in a file is several definitions, never a prototype
+// and its body or the signatures of one overloaded function. pkgs/http2
+// test/client_test.dart has 18 local functions `clientFun` in separate test
+// closures, and `clientFun()` at :329 was bound at high to the first (:53);
+// the one in scope is :302.
+var sameNameIsSeveralDefinitions = map[string]bool{"dart": true}
+
+// nearestDeclaration is the declaration whose line is nearest to line, the
+// earlier one on a tie (a local function is declared before it is called).
+func nearestDeclaration(line int, cs []registry.SymbolIndexEntry) registry.SymbolIndexEntry {
+	best := cs[0]
+	dist := func(s registry.SymbolIndexEntry) int {
+		d := line - s.Line
+		if d < 0 {
+			return -d*2 + 1
+		}
+		return d * 2
+	}
+	for _, s := range cs[1:] {
+		if dist(s) < dist(best) || (dist(s) == dist(best) && registry.CandidateBefore(s, best)) {
+			best = s
+		}
+	}
+	return best
 }
 
 // isDeclarationFile reports a TypeScript declaration file (`.d.ts`,

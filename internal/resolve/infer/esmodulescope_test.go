@@ -76,3 +76,29 @@ func TestABareLuaCallNeverReachesAnotherFilesLocalFunction(t *testing.T) {
 		t.Errorf("write_file(): %+v, want no binding to another file's local function", outs[1])
 	}
 }
+
+// pkgs/http2 test/client_test.dart: 18 local functions `clientFun`, one per
+// test closure, share one qualified name. `clientFun()` at :329 was bound at
+// high to the first (:53); the one in scope is :302.
+func TestADartNameDefinedSeveralTimesInTheFileIsNeverHigh(t *testing.T) {
+	file := "pkgs/http2/test/client_test.dart"
+	var defs []registry.SymbolIndexEntry
+	for i, line := range []int{53, 120, 302, 400} {
+		d := def(int64(i+1), "function", file, "clientFun", 1)
+		d.Line = line
+		defs = append(defs, d)
+	}
+	fr := registry.FileRefs{
+		FileID: 1, Path: file, Language: "dart",
+		Refs: []registry.Reference{callRef(1, "clientFun", model.ReceiverBare, "", 329)},
+	}
+	edges, outs, _ := resolveOne(t, New(map[string][]registry.SymbolIndexEntry{"clientFun": defs}, Options{}), fr)
+	if outs[1].SymbolID != 3 {
+		t.Errorf("clientFun(): %+v, want the nearest declaration (:302, id 3)", outs[1])
+	}
+	for _, e := range edges {
+		if e.Confidence == model.ConfidenceHigh {
+			t.Errorf("edge %+v at high: four definitions of the name are visible", e)
+		}
+	}
+}

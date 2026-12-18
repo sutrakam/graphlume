@@ -140,6 +140,7 @@ default* below.
 - A Ruby bare call bound to the one method of its name in the file, on a type the call is not written in, is `medium`, not `high`: the object it is sent to is decided at run time. On sinatra 369 edges took this rule at `high`, and `status` in `Sinatra::Response#drop_body?` (Rack's `Response#status`) was bound to `Sinatra::Helpers#status`.
 - A call through `super()` (or `self`) in a class that extends a class of its own name from another module (flask's `class Blueprint(SansioBlueprint)`) reaches that parent: the inheritance walk goes by name and skipped the parent as already seen, so `super().__init__()` was bound at `high` to the grandparent, `Scaffold.__init__`.
 - A shell script that sources a file as `\. file` (nvm's tests write `\. ../../nvm.sh`) records the import, so the test is linked to the script it sources; the escaped `.` was read as a command of its own name, and after the first such line the grammar folded the rest into the command before.
+- A Dart name declared more than once in one file (local functions of one name in separate test closures, members of an `extension type`, which carry no container in their name) is several definitions: a bare call binds to the nearest at `medium`, not to the first at `high`. On dart-lang/http 331 `high` edges were of this kind; `clientFun()` at pkgs/http2/test/client_test.dart:329 went to the first of 18 (:53), not the one in scope (:302).
 
 ### Evidence files and overlapping pull requests
 - `verify --evidence <file>` and `pr-impact --evidence <file>` write the edges
