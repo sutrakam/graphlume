@@ -724,9 +724,12 @@ func nullHash(h int64) any {
 // Called only after a pass completes successfully. Stamping a run that failed
 // part-way would claim the current build's rules for files the current build
 // never touched.
+//
+// A run that already carries the stamp is not written: a pass that changed
+// nothing must leave no write behind it (MarkMutatedSince).
 func (r *Registry) StampProducer(ctx context.Context, runID int64, version string) error {
 	_, err := r.db.ExecWrite(ctx,
-		`UPDATE index_runs SET producer_version = ? WHERE id = ?`, version, runID)
+		`UPDATE index_runs SET producer_version = ?1 WHERE id = ?2 AND producer_version IS NOT ?1`, version, runID)
 	if err != nil {
 		return fmt.Errorf("registry: stamp producer on run %d: %w", runID, err)
 	}

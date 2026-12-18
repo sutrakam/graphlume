@@ -470,7 +470,11 @@ func Incremental(
 	opts IncrementalOptions,
 ) (retStats IncrementalStats, retErr error) {
 	var stats IncrementalStats
-	defer reg.MarkMutated(ctx, runID)
+	// The sequence moves when the pass wrote something, the rollups and
+	// figures its deferred steps write included; a pass with nothing to
+	// apply leaves it, and every view keyed on it, alone.
+	mark := reg.WriteMark(ctx)
+	defer func() { reg.MarkMutatedSince(ctx, runID, mark) }()
 
 	// Panics recovered while this pass parses are added to the run's count.
 	// The counter is process-wide, so the pass records its own difference.
@@ -1238,7 +1242,31 @@ func Refresh(
 	walker *fs.Walker,
 	opts RefreshOptions,
 ) (IncrementalStats, error) {
-	defer reg.MarkMutated(ctx, runID)
+	mark := reg.WriteMark(ctx)
+	stats, anchor, finished, err := refresh(ctx, reg, runID, walker, opts)
+	// Before the run's times are stamped: they are written by every pass
+	// that finishes, and a pass that changed nothing else must not move the
+	// sequence for them (registry.MarkMutatedSince).
+	reg.MarkMutatedSince(ctx, runID, mark)
+	if err != nil || !finished {
+		return stats, err
+	}
+	if err := reg.MarkUpdated(ctx, runID, anchor); err != nil {
+		return stats, err
+	}
+	return stats, nil
+}
+
+// refresh is Refresh up to the stamp of the run's times: finished reports a
+// pass that brought the run up to date, whose times the caller stamps with
+// anchor (registry.MarkUpdated).
+func refresh(
+	ctx context.Context,
+	reg *registry.Registry,
+	runID int64,
+	walker *fs.Walker,
+	opts RefreshOptions,
+) (_ IncrementalStats, anchor int64, finished bool, _ error) {
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -1250,12 +1278,12 @@ func Refresh(
 	// writes its own rows, and the backfill runs only while there are none.
 	backfilled, err := reg.BackfillDefinitionText(ctx, runID)
 	if err != nil {
-		return IncrementalStats{}, err
+		return IncrementalStats{}, 0, false, err
 	}
 
 	run, err := reg.Run(ctx, runID)
 	if err != nil {
-		return IncrementalStats{}, fmt.Errorf("read run %d: %w", runID, err)
+		return IncrementalStats{}, 0, false, fmt.Errorf("read run %d: %w", runID, err)
 	}
 	restamped := false
 	if opts.RunningAs != "" && run.ProducerVersion != opts.RunningAs {
@@ -1264,20 +1292,20 @@ func Refresh(
 		// commit, so the queue (drained in slices below and by later passes)
 		// is the record of what the new build has not bound yet.
 		if err := reg.RestampAndQueueAll(ctx, runID, opts.RunningAs); err != nil {
-			return IncrementalStats{}, err
+			return IncrementalStats{}, 0, false, err
 		}
 		restamped = true
 	}
 
 	// The verification anchor the pass leaves on the run; see Switch for
 	// why a switch keeps the old one.
-	anchor := started
+	anchor = started
 	var changes []FileChange
 	files := 0
 	switched := false
 	if !restamped && !opts.Rehash {
 		if changes, files, switched, err = switchChanges(ctx, reg, runID, walker, opts.Switch); err != nil {
-			return IncrementalStats{}, err
+			return IncrementalStats{}, 0, false, err
 		}
 	}
 	if switched {
@@ -1287,7 +1315,7 @@ func Refresh(
 		changes, err = DiffWith(ctx, reg, runID, walker, opts.RunningAs, DiffOptions{Rehash: opts.Rehash})
 		endDiff()
 		if err != nil {
-			return IncrementalStats{}, fmt.Errorf("diff working tree: %w", err)
+			return IncrementalStats{}, 0, false, fmt.Errorf("diff working tree: %w", err)
 		}
 		files = len(changes)
 	}
@@ -1300,7 +1328,7 @@ func Refresh(
 			cachedSwitch := switched && work < opts.switchThreshold(files) &&
 				sampleCached(walker, opts.Parsers, opts.ParseCache, changes)
 			if !cachedSwitch {
-				return IncrementalStats{}, &ErrBulkChange{Changed: work, Files: files, Threshold: n}
+				return IncrementalStats{}, 0, false, &ErrBulkChange{Changed: work, Files: files, Threshold: n}
 			}
 		}
 	}
@@ -1318,7 +1346,7 @@ func Refresh(
 	}
 	stats.DefinitionsBackfilled = int64(backfilled)
 	if err != nil {
-		return stats, err
+		return stats, 0, false, err
 	}
 	endAfter := phasetrace.Begin("update", "queue, run figures and stamps")
 	defer endAfter()
@@ -1326,7 +1354,7 @@ func Refresh(
 		// Files an earlier pass replaced and died before re-resolving.
 		n, err := recoverQueuedChanges(ctx, reg, runID, incOpts)
 		if err != nil {
-			return stats, err
+			return stats, 0, false, err
 		}
 		stats.ReResolved += int64(n)
 	}
@@ -1337,7 +1365,7 @@ func Refresh(
 		// drain leaves a stamped run that no later pass sees as a build
 		// change. With nothing queued or owed this reads the queue and stops.
 		if _, err := drainResolveBacklog(ctx, reg, runID, incOpts, 0, began); err != nil {
-			return stats, err
+			return stats, 0, false, err
 		}
 	}
 	if stats.Remaining == 0 && opts.ResolveCap > 0 {
@@ -1346,7 +1374,7 @@ func Refresh(
 		// (the edit refresher's check) leaves a queue another writer holds.
 		left, err := drainResolveBacklog(ctx, reg, runID, incOpts, opts.Budget, began)
 		if err != nil {
-			return stats, err
+			return stats, 0, false, err
 		}
 		stats.Remaining += int64(left)
 	}
@@ -1359,25 +1387,25 @@ func Refresh(
 		// not move past them. See registry.MarkUpdated.
 		if stats.Added+stats.Modified+stats.Deleted > 0 {
 			if err := reg.RefreshRunHealth(ctx, runID); err != nil {
-				return stats, err
+				return stats, 0, false, err
 			}
 			if err := reg.RefreshRunStats(ctx, runID); err != nil {
-				return stats, err
+				return stats, 0, false, err
 			}
 		}
-		return stats, nil
+		return stats, 0, false, nil
 	}
 	// The run's own status was written when it was first published. Files have
 	// just been rewritten in place, so recompute it from what the run holds
 	// now; see registry.RefreshRunHealth for the case that made this matter.
 	if stats.Added+stats.Modified+stats.Deleted > 0 {
 		if err := reg.RefreshRunHealth(ctx, runID); err != nil {
-			return stats, err
+			return stats, 0, false, err
 		}
 		// And the binding figures every relationship answer opens with, which
 		// the pass above changed. See registry.RefreshRunStats.
 		if err := reg.RefreshRunStats(ctx, runID); err != nil {
-			return stats, err
+			return stats, 0, false, err
 		}
 		// Notes about symbols the pass removed are stamped orphaned (and
 		// deleted past the retention); a changed symbol's notes read as stale
@@ -1388,12 +1416,9 @@ func Refresh(
 	// Skipping this would turn the build-crossing rule into a permanent
 	// penalty: the differ treats a version mismatch as "everything is dirty".
 	if err := reg.StampProducer(ctx, runID, opts.RunningAs); err != nil {
-		return stats, err
+		return stats, 0, false, err
 	}
-	if err := reg.MarkUpdated(ctx, runID, anchor); err != nil {
-		return stats, err
-	}
-	return stats, nil
+	return stats, anchor, true, nil
 }
 
 // planVanished records in plan a file the diff found modified and that was
