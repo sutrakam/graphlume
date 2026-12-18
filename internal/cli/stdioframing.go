@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -179,12 +180,6 @@ func fallbackExtractID(data []byte) (string, bool) {
 	return "", false
 }
 
-func (s *stdioSession) track(id json.RawMessage) {
-	s.mu.Lock()
-	s.pending[string(id)] = struct{}{}
-	s.mu.Unlock()
-}
-
 // waitIdle blocks until every tracked request has been answered, or the
 // timeout passes.
 func (s *stdioSession) waitIdle(timeout time.Duration) {
@@ -202,7 +197,11 @@ func (s *stdioSession) waitIdle(timeout time.Duration) {
 	s.mu.Unlock()
 }
 
-// reply writes one JSON-RPC error response.
+// reply writes one JSON-RPC error response for a message the filter refused.
+//
+// It is written past the pending bookkeeping: a refused message was never
+// tracked, and its id may be that of a request still in flight (a duplicate),
+// whose own answer must still be waited for.
 func (s *stdioSession) reply(id json.RawMessage, code int, message string) {
 	if len(id) == 0 {
 		id = json.RawMessage("null")
@@ -212,7 +211,9 @@ func (s *stdioSession) reply(id json.RawMessage, code int, message string) {
 		"id":      id,
 		"error":   map[string]any{"code": code, "message": message},
 	})
-	_, _ = sessionWriter{s}.Write(append(b, '\n'))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _ = s.out.Write(append(b, '\n'))
 }
 
 // splitMessages returns the messages in one line: itself, or the elements of
@@ -250,6 +251,7 @@ func (s *stdioSession) admit(line []byte) bool {
 			s.reply(nil, -32600, "Invalid Request: JSON-RPC batching is not supported in protocol version "+v+"; send one message per line")
 			return false
 		}
+		var calls []json.RawMessage
 		seen := make(map[string]bool, len(msgs))
 		for _, m := range msgs {
 			env, problem := decodeEnvelope(m)
@@ -258,14 +260,16 @@ func (s *stdioSession) admit(line []byte) bool {
 					problem = "duplicate id " + string(env.ID) + " in one batch"
 				}
 				seen[string(env.ID)] = true
+				calls = append(calls, env.ID)
 			}
 			if problem != "" {
 				s.reply(nil, -32600, "Invalid Request: batch element: "+problem)
 				return false
 			}
 		}
-		for _, m := range msgs {
-			s.trackRequest(m)
+		if dup := s.claim(calls...); dup != nil {
+			s.reply(nil, -32600, "Invalid Request: batch element: id "+string(dup)+" is already in use by a request still in flight")
+			return false
 		}
 		return true
 	}
@@ -274,11 +278,36 @@ func (s *stdioSession) admit(line []byte) bool {
 		s.reply(m.replyID(), -32600, "Invalid Request: "+problem)
 		return false
 	}
+	if m.isCall() {
+		if dup := s.claim(m.ID); dup != nil {
+			s.reply(m.ID, -32600, "Invalid Request: id "+string(dup)+" is already in use by a request still in flight; wait for its answer or use another id")
+			return false
+		}
+	}
 	if m.Method != nil && *m.Method == "initialize" {
 		s.noteInitialize(m.Params)
 	}
-	s.trackRequest(line)
 	return true
+}
+
+// claim records ids as requests in flight, all or none: when one is already
+// in flight it returns that id and records nothing. A second request with an
+// in-flight id would get one answer between the two (E2E D10).
+func (s *stdioSession) claim(ids ...json.RawMessage) json.RawMessage {
+	if len(ids) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if _, busy := s.pending[string(id)]; busy {
+			return id
+		}
+	}
+	for _, id := range ids {
+		s.pending[string(id)] = struct{}{}
+	}
+	return nil
 }
 
 // batchlessProtocolVersion is the first MCP protocol version without
@@ -353,8 +382,27 @@ func decodeEnvelope(msg []byte) (envelope, string) {
 		return e, `"jsonrpc" must be "2.0"`
 	case e.Method == nil && len(e.Result) == 0 && len(e.Error) == 0:
 		return e, "no method"
+	case !intID(e.ID):
+		// The SDK holds a number id as an int64: 1.5 was answered as 1 and
+		// 2^70 as 2^63-1, so the client never saw its own id again (E2E D10).
+		return e, "a number id is a whole number from -2^63 to 2^63-1, written without a fraction or exponent"
+	case e.Method != nil && string(bytes.TrimSpace(e.ID)) == "null":
+		// The SDK takes a request with id null for a notification and never
+		// answers it (E2E D10).
+		return e, "a request id is not null; leave the id out to send a notification"
 	}
 	return e, ""
+}
+
+// intID reports whether a number id is one the SDK echoes back unchanged: a
+// canonical int64. Ids that are not numbers pass.
+func intID(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] == '"' || string(raw) == "null" {
+		return true
+	}
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	return err == nil && strconv.FormatInt(n, 10) == string(raw)
 }
 
 // validID reports whether raw is an id the SDK decodes: absent, null, a
@@ -371,16 +419,6 @@ func validID(raw json.RawMessage) bool {
 		return true
 	}
 	return false
-}
-
-func (s *stdioSession) trackRequest(msg []byte) {
-	var r struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-	}
-	if json.Unmarshal(msg, &r) == nil && len(r.ID) > 0 && string(r.ID) != "null" && r.Method != "" {
-		s.track(r.ID)
-	}
 }
 
 // newJSONLineFilter wraps r, passing through only lines that are syntactically

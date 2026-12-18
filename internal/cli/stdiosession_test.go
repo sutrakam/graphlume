@@ -160,6 +160,13 @@ func TestSessionAnswersFramesTheSDKDecoderRefuses(t *testing.T) {
 		{"no version", "", `{"id":52,"method":"tools/call"}` + "\n", "52"},
 		{"bad element in an allowed batch", "2025-03-26", `[{"jsonrpc":"1.0","id":7,"method":"ping"}]` + "\n", "null"},
 		{"duplicate ids in an allowed batch", "2025-03-26", `[{"jsonrpc":"2.0","id":7,"method":"ping"},{"jsonrpc":"2.0","id":7,"method":"ping"}]` + "\n", "null"},
+		// E2E D10: ids the SDK would alter or drop are refused, echoing the
+		// client's own id so it can match the answer.
+		{"fractional id", "", `{"jsonrpc":"2.0","id":1.5,"method":"ping"}` + "\n", "1.5"},
+		{"id beyond int64", "", `{"jsonrpc":"2.0","id":1180591620717411303424,"method":"ping"}` + "\n", "1180591620717411303424"},
+		{"exponent id", "", `{"jsonrpc":"2.0","id":1e2,"method":"ping"}` + "\n", "1e2"},
+		{"negative zero id", "", `{"jsonrpc":"2.0","id":-0,"method":"ping"}` + "\n", "-0"},
+		{"null id on a request", "", `{"jsonrpc":"2.0","id":null,"method":"ping"}` + "\n", "null"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -180,6 +187,45 @@ func TestSessionAnswersFramesTheSDKDecoderRefuses(t *testing.T) {
 			t.Errorf("replies %+v passed %q", r, passed)
 		}
 	})
+}
+
+// A second request with an id still in flight is refused with that id, and
+// the refusal does not count as the first request's answer (E2E D10).
+func TestSessionRefusesAnIDStillInFlight(t *testing.T) {
+	parallelTest(t)
+	var out lockedBuf
+	sess := newStdioSession(&out)
+	const req = `{"jsonrpc":"2.0","id":7,"method":"ping"}`
+	if !sess.admit([]byte(req)) {
+		t.Fatal("the first request was refused")
+	}
+	if sess.admit([]byte(req)) {
+		t.Fatal("a second request with an id in flight reached the SDK")
+	}
+	var r rpcErr
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out.String())), &r); err != nil || r.Error.Code != -32600 || string(r.ID) != "7" {
+		t.Fatalf("want one -32600 reply with id 7, got %q", out.String())
+	}
+	sess.mu.Lock()
+	_, still := sess.pending["7"]
+	sess.mu.Unlock()
+	if !still {
+		t.Fatal("the refusal was taken for the answer to the request in flight")
+	}
+	_, _ = sess.Writer().Write([]byte(`{"jsonrpc":"2.0","id":7,"result":{}}` + "\n"))
+	if !sess.admit([]byte(req)) {
+		t.Fatal("the id was not free again once its request was answered")
+	}
+	// A batch that reuses an id in flight is refused whole, and claims nothing.
+	sess2 := newStdioSession(io.Discard)
+	sess2.negotiated = "2025-03-26"
+	sess2.admit([]byte(req))
+	if sess2.admit([]byte(`[{"jsonrpc":"2.0","id":8,"method":"ping"},` + req + `]`)) {
+		t.Fatal("a batch reusing an id in flight reached the SDK")
+	}
+	if _, claimed := sess2.pending["8"]; claimed {
+		t.Fatal("a refused batch claimed its other ids")
+	}
 }
 
 // The version an initialize asks for is the one the SDK negotiates when it
