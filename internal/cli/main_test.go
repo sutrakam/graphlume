@@ -151,6 +151,10 @@ func TestMain(m *testing.M) {
 	lowerPriority = func() {}
 	machineBudget = func() (governor.Budget, error) { return governor.Budget{}, nil }
 	historyWalkBudget = testHistoryWalkBudget
+	// A refresher's check runs inside the call, to its end: the tests read
+	// the outcome of the check they started, however slow the machine is.
+	// editrefresh_wait_test.go sets the wait it judges.
+	refreshAnswerWait = 0
 	// Mains power and no thermal pressure, whatever the machine running the
 	// tests reports; watch_power_test.go supplies its own readings.
 	systemPower = func() power.Source {

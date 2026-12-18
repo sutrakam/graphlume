@@ -21,6 +21,7 @@ import (
 	"github.com/sutrakam/graphlume/internal/extractver"
 	"github.com/sutrakam/graphlume/internal/langdetect"
 	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/phasetrace"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
 	"github.com/sutrakam/graphlume/internal/security"
@@ -560,13 +561,16 @@ func Incremental(
 	var plan *reresolvePlan
 	routeTouched := false
 	if opts.Resolve {
+		endPlan := phasetrace.Begin("update", "plan re-resolution")
 		var err error
 		if plan, err = planReresolveFor(ctx, reg, runID, changes, opts.Engine); err != nil {
+			endPlan()
 			return stats, fmt.Errorf("plan re-resolution: %w", err)
 		}
 		// Read before the files are replaced: the old text is part of the
 		// answer (a removed include_router moves routes too).
 		routeTouched = routeMountTouched(ctx, reg, runID, walker.Root(), changes)
+		endPlan()
 	}
 
 	if opts.Engine.V2() {
@@ -630,6 +634,7 @@ func Incremental(
 	ownChanges := false
 	ahead := startParseAhead(ctx, walker, parsers, changes, opts.Workers)
 	defer ahead.stop()
+	endWrite := phasetrace.Begin("update", "parse and write changed files")
 	for i, ch := range changes {
 		if err := ctx.Err(); err != nil {
 			return stats, err
@@ -876,6 +881,7 @@ func Incremental(
 	if err := reg.RestatFiles(ctx, runID, touched); err != nil {
 		return stats, err
 	}
+	endWrite()
 	if afterApplyForTest != nil {
 		afterApplyForTest(ctx, reg, runID)
 	}
@@ -891,7 +897,9 @@ func Incremental(
 			return stats, fmt.Errorf("read the resolve queue: %w", err)
 		}
 		lim := resolveLimit{backlog: backlog, owed: owed, cap: opts.ResolveCap, take: opts.ResolveCap > 0, root: opts.Root}
+		endResolve := phasetrace.Begin("update", "re-resolve references")
 		paths, err := reresolveIncremental(ctx, reg, runID, plan, routeTouched, lim)
+		endResolve()
 		if err != nil {
 			return stats, fmt.Errorf("incremental resolve: %w", err)
 		}
@@ -994,10 +1002,14 @@ func Incremental(
 					}
 				}
 			}
+			endProof := phasetrace.Begin("update", "restore compiler proof")
 			r := RestoreCompilerProof(ctx, reg, runID, opts.Root, owed)
+			endProof()
 			stats.CompilerProofRestored = int64(r.Restored)
 			stats.CompilerProofProjects = int64(r.Projects)
 		}
+		endBind := phasetrace.Begin("update", "bind tables, configuration and declared edges")
+		defer endBind()
 		var changedIDs []int64
 		if opts.Engine.V2() && (!declTables || !declConfig) {
 			changedIDs = plan.changedFileIDs(ctx, reg, runID)
@@ -1271,7 +1283,10 @@ func Refresh(
 	if switched {
 		anchor = run.StartedUnix
 	} else {
-		if changes, err = DiffWith(ctx, reg, runID, walker, opts.RunningAs, DiffOptions{Rehash: opts.Rehash}); err != nil {
+		endDiff := phasetrace.Begin("update", "compare the working tree")
+		changes, err = DiffWith(ctx, reg, runID, walker, opts.RunningAs, DiffOptions{Rehash: opts.Rehash})
+		endDiff()
+		if err != nil {
 			return IncrementalStats{}, fmt.Errorf("diff working tree: %w", err)
 		}
 		files = len(changes)
@@ -1305,6 +1320,8 @@ func Refresh(
 	if err != nil {
 		return stats, err
 	}
+	endAfter := phasetrace.Begin("update", "queue, run figures and stamps")
+	defer endAfter()
 	if stats.Remaining == 0 {
 		// Files an earlier pass replaced and died before re-resolving.
 		n, err := recoverQueuedChanges(ctx, reg, runID, incOpts)

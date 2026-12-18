@@ -12,6 +12,7 @@ import (
 
 	"github.com/sutrakam/graphlume/internal/acquire/fs"
 	"github.com/sutrakam/graphlume/internal/parse"
+	"github.com/sutrakam/graphlume/internal/phasetrace"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
 	"github.com/sutrakam/graphlume/internal/store"
@@ -676,7 +677,10 @@ var afterGoTypesForTest func()
 // an earlier pass changed are not kept.
 func settleOwedChecked(ctx context.Context, reg *registry.Registry, runID int64, root string, session *gotypes.Session, gv GoVariants, owed registry.ResolveOwed, goFiles []string, wide ResolveOptions) (typed bool, sessionHits int, err error) {
 	if owed.Binders || owed.GoMounts || owed.RouteMounts {
-		if err := RunWideBinders(ctx, reg, runID, withMounts(wide, owed)); err != nil {
+		endBinders := phasetrace.Begin("update", "run-wide binders")
+		err := RunWideBinders(ctx, reg, runID, withMounts(wide, owed))
+		endBinders()
+		if err != nil {
 			return false, 0, fmt.Errorf("run-wide binders: %w", err)
 		}
 	}
@@ -689,7 +693,9 @@ func settleOwedChecked(ctx context.Context, reg *registry.Registry, runID int64,
 				afterGoTypesForTest()
 			}
 		}
+		endMounts := phasetrace.Begin("update", "Go router mounts")
 		_, _ = MountGoRouters(ctx, reg, runID)
+		endMounts()
 	}
 	return typed, sessionHits, nil
 }

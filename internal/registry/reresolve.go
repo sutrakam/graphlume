@@ -159,17 +159,17 @@ func (r *Registry) HeuristicInheritance(ctx context.Context, runID int64, paths 
 	var out []InheritancePair
 	for start := 0; start < len(paths); start += idChunk {
 		chunk := paths[start:min(start+idChunk, len(paths))]
-		args := []any{runID}
-		for _, p := range chunk {
-			args = append(args, p)
-		}
-		args = append(args, runID)
-		for _, p := range chunk {
-			args = append(args, p)
-		}
-		args = append(args, runID)
-		for _, p := range chunk {
-			args = append(args, p)
+		// The edges evidenced in the files are found by the file's id, or by
+		// its path for an edge written while the run held no such file
+		// (store.EdgeAtFile), each through its index. Matching the view's
+		// evidence_file, which is computed per row, read every edge of the
+		// run: 0.4 s a call on a run of 120,000 edges, three calls an update.
+		var args []any
+		for range 4 {
+			args = append(args, runID)
+			for _, p := range chunk {
+				args = append(args, p)
+			}
 		}
 		in := placeholders(len(chunk))
 		rows, err := r.db.QueryContext(ctx, `
@@ -178,7 +178,11 @@ func (r *Registry) HeuristicInheritance(ctx context.Context, runID int64, paths 
 			  JOIN symbols s ON s.id = e.src_id
 			  JOIN symbols d ON d.id = e.dst_id
 			 WHERE e.id IN (
-			       SELECT id FROM edges_v WHERE index_run_id = ? AND evidence_file IN (`+in+`)
+			       SELECT e0.id FROM files f JOIN edges e0 ON e0.evidence_file_id = f.id
+			        WHERE f.index_run_id = ? AND f.path IN (`+in+`) AND e0.index_run_id = f.index_run_id
+			       UNION
+			       SELECT e1.id FROM edges e1
+			        WHERE e1.index_run_id = ? AND e1.evidence_path IN (`+in+`) AND e1.evidence_file_id IS NULL
 			       UNION
 			       SELECT e2.id FROM files f JOIN symbols x ON x.file_id = f.id
 			         JOIN edges_v e2 ON e2.src_id = x.id

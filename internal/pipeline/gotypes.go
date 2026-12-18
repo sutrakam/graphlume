@@ -9,11 +9,13 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sutrakam/graphlume/internal/analyze/api"
 	"github.com/sutrakam/graphlume/internal/config"
+	"github.com/sutrakam/graphlume/internal/phasetrace"
 	"github.com/sutrakam/graphlume/internal/registry"
 	"github.com/sutrakam/graphlume/internal/resolve/gotypes"
 	"github.com/sutrakam/graphlume/internal/resolve/scip"
@@ -102,11 +104,13 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 		out.Reason = "no Go files indexed"
 		return out
 	}
+	endCheck := phasetrace.Begin("go/types", "type-check packages", "files", strconv.Itoa(len(goFiles)))
 	res, err := gotypes.Check(ctx, gotypes.Options{
 		Root: opts.Root, Files: goFiles, Env: opts.Env,
 		Timeout: opts.Timeout, MemoryLimit: opts.MemoryLimit, Session: opts.Session,
 		Workers: opts.Workers, ExtraGOOS: opts.GOOS, ExtraTags: opts.Tags,
 	})
+	endCheck()
 	if err != nil {
 		out.Err = err
 		return out
@@ -141,7 +145,9 @@ func CheckGoTypes(ctx context.Context, reg *registry.Registry, runID int64, opts
 	for i, f := range facts {
 		sites[i] = scipimport.CallSite{Path: f.Path, Line: f.Line, Col: f.Col, CallLine: f.CallLine, CallCol: f.CallCol, Name: f.Name, Known: f.Known, DstFQN: f.DstFQN, External: f.External}
 	}
+	endImport := phasetrace.Begin("go/types", "import what the compiler proved", "call_sites", strconv.Itoa(len(sites)))
 	out.Import, out.Err = imp.ImportFacts(ctx, res.FileFacts(), sites, gotypes.Tool, gotypes.Detail)
+	endImport()
 	return out
 }
 

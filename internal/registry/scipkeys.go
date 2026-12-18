@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -14,7 +15,9 @@ type SCIPKey struct {
 
 // RecordSCIPKeys stores, for each pair, the definition's file and stable key.
 // A definition with no stable key (written before keys existed and not yet
-// backfilled, or derived) is skipped.
+// backfilled, or derived) is skipped, and a pair already stored as it would
+// be written is left alone: a type check after an edit records every
+// definition of the packages it loads, nearly all of them unchanged.
 func (r *Registry) RecordSCIPKeys(ctx context.Context, runID int64, keys []SCIPKey) error {
 	if len(keys) == 0 {
 		return nil
@@ -24,22 +27,42 @@ func (r *Registry) RecordSCIPKeys(ctx context.Context, runID int64, keys []SCIPK
 		return fmt.Errorf("registry: record scip keys: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// One statement per chunk, the pairs in order, so that of two pairs for
+	// one symbol the later still wins, as it did written one at a time.
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO scip_symbol_keys (index_run_id, scip_symbol, path, stable_key)
-		SELECT ?, ?, f.path, s.stable_key FROM symbols s JOIN files f ON f.id = s.file_id
-		 WHERE s.id = ? AND s.stable_key IS NOT NULL
-		ON CONFLICT (index_run_id, scip_symbol) DO UPDATE SET path = excluded.path, stable_key = excluded.stable_key`)
+		SELECT ?1, j.value ->> 0, f.path, s.stable_key
+		  FROM json_each(?2) AS j
+		  JOIN symbols s ON s.id = j.value ->> 1
+		  JOIN files f ON f.id = s.file_id
+		 WHERE s.stable_key IS NOT NULL
+		 ORDER BY j.key
+		ON CONFLICT (index_run_id, scip_symbol) DO UPDATE SET path = excluded.path, stable_key = excluded.stable_key
+		 WHERE path IS NOT excluded.path OR stable_key IS NOT excluded.stable_key`)
 	if err != nil {
 		return fmt.Errorf("registry: record scip keys: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
-	for _, k := range keys {
-		if _, err := stmt.ExecContext(ctx, runID, k.Symbol, k.SymbolID); err != nil {
-			return fmt.Errorf("registry: record scip key %q: %w", k.Symbol, err)
+	for len(keys) > 0 {
+		n := min(len(keys), scipKeysChunk)
+		pairs := make([][2]any, n)
+		for i, k := range keys[:n] {
+			pairs[i] = [2]any{k.Symbol, k.SymbolID}
+		}
+		keys = keys[n:]
+		list, err := json.Marshal(pairs)
+		if err != nil {
+			return fmt.Errorf("registry: record scip keys: %w", err)
+		}
+		if _, err := stmt.ExecContext(ctx, runID, string(list)); err != nil {
+			return fmt.Errorf("registry: record scip keys: %w", err)
 		}
 	}
 	return tx.Commit()
 }
+
+// scipKeysChunk is how many pairs one statement of RecordSCIPKeys carries.
+const scipKeysChunk = 2000
 
 // SCIPKeyLookup maps each recorded compiler symbol to the definition that now
 // holds its stable key in the run.

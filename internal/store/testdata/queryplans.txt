@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: a0323fa3cdefd37d
+# source-fingerprint: 8559c307e49b2c88
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -865,7 +865,7 @@ WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5)) SELECT e.
   SEARCH k USING INTEGER PRIMARY KEY (rowid=?)
 
 ### graph.(*Graph).readFileEdges
-WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
+WITH cs(id) AS (SELECT id FROM symbols WHERE file_id IN (?2,?3,?4,?5,?6,?7,?8,?9)) SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.src_id IN (SELECT id FROM cs) UNION ALL SELECT e.src_id, e.dst_id, e.kind, e.confidence, ss.file_id, ds.file_id FROM edges_v e JOIN symbols ss ON ss.id = e.src_id JOIN symbols ds ON ds.id = e.dst_id WHERE +e.index_run_id = ?1 AND e.dst_id IN (SELECT id FROM cs) AND e.src_id NOT IN (SELECT id FROM cs)
   COMPOUND QUERY
   LEFT-MOST SUBQUERY
   SEARCH ss USING INTEGER PRIMARY KEY (rowid=?)
@@ -2887,9 +2887,11 @@ UPDATE llm_notes SET orphaned_at = NULL WHERE symbol_key = ? AND orphaned_at IS 
   SEARCH llm_notes USING PRIMARY KEY (symbol_key=?)
 
 ### registry.(*Registry).RecordSCIPKeys
-INSERT INTO scip_symbol_keys (index_run_id, scip_symbol, path, stable_key) SELECT ?, ?, f.path, s.stable_key FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.id = ? AND s.stable_key IS NOT NULL ON CONFLICT (index_run_id, scip_symbol) DO UPDATE SET path = excluded.path, stable_key = excluded.stable_key
+INSERT INTO scip_symbol_keys (index_run_id, scip_symbol, path, stable_key) SELECT ?1, j.value ->> 0, f.path, s.stable_key FROM json_each(?2) AS j JOIN symbols s ON s.id = j.value ->> 1 JOIN files f ON f.id = s.file_id WHERE s.stable_key IS NOT NULL ORDER BY j.key ON CONFLICT (index_run_id, scip_symbol) DO UPDATE SET path = excluded.path, stable_key = excluded.stable_key WHERE path IS NOT excluded.path OR stable_key IS NOT excluded.stable_key
+  SCAN j VIRTUAL TABLE INDEX 1:
   SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).ReferenceEdgeTiers
 SELECT confidence, count(*) FROM edges_v WHERE index_run_id = ? AND kind IN (?) GROUP BY confidence ORDER BY confidence

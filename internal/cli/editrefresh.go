@@ -87,14 +87,22 @@ type editRefresher struct {
 	embedReg  atomic.Pointer[registry.Registry]
 
 	// async is freshness.async_refresh: checks run on queue, off the call.
-	async   bool
-	queue   *sched.Queue
-	asyncMu sync.Mutex // guards queue, queueClosed, asyncOut, asyncBusy
+	async bool
+	// answerWait is how long a call waits for its check without
+	// freshness.async_refresh; past it the check goes on off the call. Zero
+	// or less runs the check inside the call, to its end.
+	answerWait time.Duration
+	queue      *sched.Queue
+	asyncMu    sync.Mutex // guards queue, queueClosed, asyncOut, asyncBusy
 	// queueClosed is set by Close: ensureQueue hands out only a closed queue.
 	queueClosed bool
-	asyncOut    devmcp.RefreshOutcome                      // the last finished check, Refreshed not yet handed out
-	asyncBusy   bool                                       // a check is queued or running
-	checkHook   func(stdctx.Context) devmcp.RefreshOutcome // test seam replacing checkNow
+	asyncOut    devmcp.RefreshOutcome // the last finished check, Refreshed not yet handed out
+	asyncBusy   bool                  // a check is queued or running
+	// queued is the check on the queue that has not started (refreshWithin),
+	// and runningSince when the check now running began, zero when none is.
+	queued       *queuedCheck
+	runningSince time.Time
+	checkHook    func(stdctx.Context) devmcp.RefreshOutcome // test seam replacing checkNow
 
 	// lease is freshness.writer_lease: only the process holding it writes.
 	lease     *lease.Lease
@@ -150,6 +158,13 @@ const (
 	refreshChunk = 100
 )
 
+// refreshAnswerWait is how long a tool call waits for the edit check before
+// it answers from the index as committed (editRefresher.answerWait): the
+// longest a tool call should wait, as refreshSyncBudget is for the files it
+// takes. A variable so the tests, which read a check's own outcome, run it
+// inside the call.
+var refreshAnswerWait = refreshSyncBudget
+
 // errStopAfterOpen lets a test end a check cleanly right after the open step.
 var errStopAfterOpen = errors.New("stop after open (test)")
 
@@ -164,6 +179,7 @@ func newEditRefresher(g *Global, dbPath string) *editRefresher {
 		chunk:      refreshChunk,
 		now:        time.Now,
 		async:      g.Config().Freshness.Async(),
+		answerWait: refreshAnswerWait,
 	}
 	if r.async {
 		r.queue = sched.New(priorityAging)
@@ -171,13 +187,24 @@ func newEditRefresher(g *Global, dbPath string) *editRefresher {
 	return r
 }
 
-// Refresh implements mcp.Refresher. Without freshness.async_refresh it checks
-// before answering (checkNow). With it, the check runs on the refresher's
-// queue and the call answers from the last finished check, waiting up to
-// asyncEditWait only after the agent's own edit.
+// Refresh implements mcp.Refresher. The check runs on the refresher's queue,
+// off the call, and the call waits for it: without freshness.async_refresh up
+// to answerWait, which a check of a few files ends well inside, so the answer
+// includes what it found; with it, up to asyncEditWait and only after the
+// agent's own edit. A call that stops waiting answers from the index as
+// committed and reports Pending, so the answer says a refresh is under way; a
+// reader never sees an atomic pass part way (pipeline.AtomicPass). The files
+// the check re-indexed are handed to the first call after it ends.
+//
+// Waiting without a limit put every tool call behind the whole check: 5 to
+// 13 s after a one-file Go edit on a repository of 800 Go files, for the call
+// that started the check and for each one that arrived while it ran.
 func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	if !r.async {
-		return r.run(ctx)
+		if r.answerWait <= 0 {
+			return r.run(ctx)
+		}
+		return r.refreshWithin(ctx)
 	}
 	ownEdit := r.dirty.Load()
 	r.asyncMu.Lock()
@@ -204,6 +231,77 @@ func (r *editRefresher) Refresh(ctx stdctx.Context) devmcp.RefreshOutcome {
 	out := r.asyncOut
 	r.asyncOut.Refreshed = nil
 	if r.asyncBusy && out.Pending == 0 {
+		// Unknown how many yet: one says "a check is under way".
+		out.Pending = 1
+	}
+	return out
+}
+
+// queuedCheck is a check on the refresher's queue that has not started.
+type queuedCheck struct {
+	done <-chan struct{}
+	// since is what a call's wait for the check is counted from: when it
+	// was queued, or, queued behind a running check, when that one began.
+	since time.Time
+}
+
+// refreshWithin is Refresh without freshness.async_refresh: the call waits
+// for a check that starts after it arrived, up to answerWait.
+//
+// Calls share the one check that is queued and not yet started, so calls
+// arriving faster than checks end never build a queue. The wait is counted
+// once for a check, not once for each call: a call that arrives while a check
+// has already run past answerWait answers at once.
+func (r *editRefresher) refreshWithin(ctx stdctx.Context) devmcp.RefreshOutcome {
+	queue := r.ensureQueue()
+	r.asyncMu.Lock()
+	job := r.queued
+	if job == nil {
+		job = &queuedCheck{since: time.Now()}
+		if !r.runningSince.IsZero() {
+			job.since = r.runningSince
+		}
+		r.queued = job
+		job.done = queue.Submit("check", prioAgent, func(jctx stdctx.Context) {
+			r.asyncMu.Lock()
+			if r.queued == job {
+				r.queued = nil
+			}
+			r.runningSince = time.Now()
+			r.asyncMu.Unlock()
+			out := r.run(jctx)
+			r.asyncMu.Lock()
+			defer r.asyncMu.Unlock()
+			r.runningSince = time.Time{}
+			out.Refreshed = append(r.asyncOut.Refreshed, out.Refreshed...)
+			r.asyncOut = out
+		})
+	}
+	wait := r.answerWait - time.Since(job.since)
+	r.asyncMu.Unlock()
+
+	finished := false
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		select {
+		case <-job.done:
+			finished = true
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		timer.Stop()
+	} else {
+		select {
+		case <-job.done:
+			finished = true
+		default:
+		}
+	}
+	r.asyncMu.Lock()
+	defer r.asyncMu.Unlock()
+	out := r.asyncOut
+	r.asyncOut.Refreshed = nil
+	if !finished && out.Pending == 0 {
 		// Unknown how many yet: one says "a check is under way".
 		out.Pending = 1
 	}

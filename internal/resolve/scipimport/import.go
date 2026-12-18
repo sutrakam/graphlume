@@ -52,8 +52,12 @@ type ImportResult struct {
 	// Ingest is the parse-side report: documents seen, matched, unmatched.
 	Ingest scip.Stats
 
-	// Edges is what reached the registry.
+	// Edges is what reached the registry, and what was not offered to it
+	// because the run already held it at exact (counted in Unchanged).
 	Edges registry.UpgradeStats
+	// AlreadyProven is the edges of in-memory compiler facts not offered to
+	// the writer: the run holds each at exact, which nothing can raise.
+	AlreadyProven int
 
 	// SymbolsMatched is compiler definitions joined to an existing indexed
 	// symbol. SymbolsUnmatched is those with no counterpart.
@@ -860,8 +864,17 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 	var pending []model.Edge
 
 	var written map[registry.EdgeKey]struct{}
+	// In-memory compiler facts are landed after every edit, and say of nearly
+	// every edge what the run already holds at exact. Such an edge is not
+	// offered to the writer, which would leave it as it is (see
+	// registry.ExactEdgeKeys): offering them all was 111,000 rows staged for
+	// a one-file edit on a repository of 800 Go files.
+	var proven map[registry.EdgeKey]struct{}
 	if mode.detail != "" {
 		written = make(map[registry.EdgeKey]struct{}, 1<<16)
+		if proven, err = imp.reg.ExactEdgeKeys(ctx, imp.runID); err != nil {
+			return res, err
+		}
 	}
 	st2, err := mode.ingest(ctx, known, true, func(ctx context.Context, f *scip.FileFacts) error {
 		if mode.restore != nil && !mode.restore.Fresh(f.Path) {
@@ -1028,11 +1041,20 @@ func (imp *Importer) run(ctx context.Context, mode runMode) (ImportResult, error
 			edges = kept
 		}
 		if written != nil {
+			offered := edges[:0]
 			for i := range edges {
 				e := &edges[i]
-				written[registry.EdgeKey{Src: e.SrcID, Dst: e.DstID, Kind: string(e.Kind),
-					File: e.Evidence.FilePath, Line: e.Evidence.Range.Start.Line}] = struct{}{}
+				k := registry.EdgeKey{Src: e.SrcID, Dst: e.DstID, Kind: string(e.Kind),
+					File: e.Evidence.FilePath, Line: e.Evidence.Range.Start.Line}
+				written[k] = struct{}{}
+				if _, ok := proven[k]; ok {
+					res.Edges.Unchanged++
+					res.AlreadyProven++
+					continue
+				}
+				offered = append(offered, *e)
 			}
+			edges = offered
 		}
 
 		pending = append(pending, edges...)

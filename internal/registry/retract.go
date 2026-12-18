@@ -17,6 +17,30 @@ type EdgeKey struct {
 	Line     int
 }
 
+// ExactEdgeKeys is the identity of every edge of the run stored at exact.
+// UpgradeEdges leaves such an edge as it is whatever is offered for it (exact
+// is the ceiling, and it replaces only with strictly stronger), so a caller
+// that holds the index lock may leave those edges out of what it offers.
+func (r *Registry) ExactEdgeKeys(ctx context.Context, runID int64) (map[EdgeKey]struct{}, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT e.src_id, e.dst_id, e.kind, e.evidence_file, e.evidence_line
+		  FROM edges_v e
+		 WHERE e.index_run_id = ? AND e.confidence = 'exact'`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("registry: exact edges: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[EdgeKey]struct{}{}
+	for rows.Next() {
+		var k EdgeKey
+		if err := rows.Scan(&k.Src, &k.Dst, &k.Kind, &k.File, &k.Line); err != nil {
+			return nil, fmt.Errorf("registry: exact edges: scan: %w", err)
+		}
+		out[k] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
 // RetractStats reports what RetractStale did.
 type RetractStats struct {
 	// Deleted are edges the compiler pass had written and no longer proves,
