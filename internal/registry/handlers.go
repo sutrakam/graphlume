@@ -99,7 +99,7 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 		var matches []handlerCandidate
 		svc, isRPC := grpcService(u.name)
 		for _, c := range candidates[method] {
-			if isRPC && c.generated {
+			if isRPC && (c.generated || strings.HasSuffix(c.path, ".proto")) {
 				// A committed stub is the contract, not its implementation.
 				continue
 			}
@@ -115,6 +115,12 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 		}
 		if isRPC && len(matches) > 1 {
 			matches, err = r.preferServiceImplementers(ctx, runID, svc, matches)
+			if err != nil {
+				return st, err
+			}
+		}
+		if isRPC && len(matches) > 1 {
+			matches, err = r.preferRegisteredServers(ctx, runID, svc, matches)
 			if err != nil {
 				return st, err
 			}
@@ -311,4 +317,55 @@ func (r *Registry) preferServiceImplementers(ctx context.Context, runID int64, s
 		return cands, nil
 	}
 	return out, nil
+}
+
+// preferRegisteredServers narrows gRPC handler candidates to the methods
+// declared in a directory (Go package) that calls Register<Svc>Server: the
+// server a package registers is the implementation it serves. When no
+// candidate's package registers the service, the candidates are returned as
+// given.
+func (r *Registry) preferRegisteredServers(ctx context.Context, runID int64, svc string, cands []handlerCandidate) ([]handlerCandidate, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT DISTINCT f.path
+		  FROM symbol_references r
+		  JOIN files f ON f.id = r.file_id
+		 WHERE r.index_run_id = ? AND r.name = ?`,
+		runID, "Register"+svc+"Server")
+	if err != nil {
+		return nil, fmt.Errorf("registry: gRPC registrations: %w", err)
+	}
+	dirs := map[string]bool{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if !isTestSource(path) {
+			dirs[slashDir(path)] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+	var out []handlerCandidate
+	for _, c := range cands {
+		if dirs[slashDir(c.path)] {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return cands, nil
+	}
+	return out, nil
+}
+
+// slashDir is a slash path's directory, "" at the root.
+func slashDir(path string) string {
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		return path[:i]
+	}
+	return ""
 }

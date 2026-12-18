@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/sutrakam/graphlume/internal/analyze"
@@ -713,6 +714,12 @@ func (s *RegistrySink) writeInfra(
 // (registry.BindEndpointHandlers) takes the last two: it matches on the type,
 // or on the bare name when the whole run has exactly one candidate.
 func inFileHandler(fqnToID map[string]int64, path string, exp analyze.Exposure) (int64, bool) {
+	// A .proto file declares an rpc and implements nothing: the rpc's own
+	// declaration in the same file is the contract, never its handler. The
+	// cross-file pass binds the implementation.
+	if strings.HasSuffix(path, ".proto") {
+		return 0, false
+	}
 	switch {
 	case exp.HandlerRecv != "":
 		id, ok := fqnToID[path+":"+exp.HandlerRecv+"."+exp.HandlerName]
