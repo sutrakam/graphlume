@@ -225,3 +225,23 @@ func TestBashBackslashDotIsAnImport(t *testing.T) {
 	sort.Strings(got)
 	wantList(t, "imports", got, []string{"lib", "nvm", "test/lib", "test/util", "util"})
 }
+
+// A type declared inside a Zig function body is a class with its members; the
+// function's other locals are not recorded.
+func TestZigFunctionLocalTypes(t *testing.T) {
+	res := parse(t, "a.zig", `fn make() void {
+    const Local = struct {
+        y: i32,
+        fn twice(self: Local) i32 { return self.y * 2; }
+    };
+    const E = enum { a, b };
+    const l = Local{ .y = 1 };
+    _ = l.twice();
+}
+`)
+	var got []string
+	for _, s := range res.Symbols {
+		got = append(got, string(s.Kind)+" "+s.Name)
+	}
+	wantList(t, "symbols", got, []string{"function make", "class Local", "field y", "method twice", "class E", "constant a", "constant b"})
+}
