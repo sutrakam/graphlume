@@ -28,3 +28,33 @@ func TestORMKyselyFixture(t *testing.T) {
 	})
 	checkSummary(t, "kysely_plain.ts", string(fixture(t, "kysely_plain.ts")), nil)
 }
+
+// A migration receives knex as a parameter and imports nothing, and its
+// schema chain puts each createTable on a line of its own.
+func TestORMKnexMigrationChainAcrossLines(t *testing.T) {
+	src := `exports.up = function(knex) {
+  return knex.schema
+
+    .createTable("users", function(table) {
+      table.string("email")
+    })
+
+    // .createTable("ghosts", function(table) {})
+    .createTable("articles", function(table) {
+      table.string("slug")
+    })
+}
+
+exports.down = function(knex) {
+  return knex.schema.dropTableIfExists("articles").dropTableIfExists("users")
+}
+`
+	checkSummary(t, "migrations/1_init.js", src, []string{
+		"4 knex.createTable DDL users certain",
+		"9 knex.createTable DDL articles certain",
+		"15 knex.dropTableIfExists DDL articles certain",
+		"15 knex.dropTableIfExists DDL users certain",
+	})
+	// createTable on a value that is not knex's schema builder declares nothing.
+	checkSummary(t, "x.js", "const g = gfx\n  .createTable('pixels')\n", nil)
+}

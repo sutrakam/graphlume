@@ -16,8 +16,20 @@ var (
 	knexImport   = relazy.New(`(?:require\s*\(\s*|from\s+)['"]knex['"]`)
 	knexInstance = relazy.New(`\b(?:const|let|var)\s+(\w+)\s*=\s*(?:require\s*\(\s*['"]knex['"]\s*\)|knex|Knex)\s*\(`)
 	knexSchema   = relazy.New(`\.schema\s*\.\s*(createTable|createTableIfNotExists|alterTable|table|dropTable|dropTableIfExists|renameTable)\s*\(\s*['"](?:\w+\.)?(\w+)['"]`)
-	knexCall     = relazy.New(`([A-Za-z_$][\w$]*)\s*\(\s*['"](?:\w+\.)?(\w+)(?:\s+as\s+\w+)?['"]\s*\)`)
-	knexFromInto = relazy.New(`\.\s*(from|into)\s*\(\s*['"](?:\w+\.)?(\w+)(?:\s+as\s+\w+)?['"]\s*\)`)
+	// knexSchemaRoot is the schema builder reached from a value named knex,
+	// which is how a migration receives it (`exports.up = function (knex)`):
+	// such a file imports nothing. The builder call may sit on a later line.
+	knexSchemaRoot = relazy.New(`\bknex\s*\.\s*schema\b`)
+	// knexParam is knex taken as a parameter: `function (knex)`, `(knex) =>`,
+	// `async up(knex, Promise)`. A local `const knex = require('./cache')` is
+	// some other module's value and proves nothing.
+	knexParam = relazy.New(`[(,]\s*knex\s*[,)]|\bknex\s*=>`)
+	// knexSchemaStep is one call of a schema builder chain. A chain creates
+	// several tables, each call on its own line, and only the first follows
+	// `.schema` directly.
+	knexSchemaStep = relazy.New(`\.\s*(createTable|createTableIfNotExists|alterTable|dropTable|dropTableIfExists|renameTable)\s*\(\s*['"](?:\w+\.)?(\w+)['"]`)
+	knexCall       = relazy.New(`([A-Za-z_$][\w$]*)\s*\(\s*['"](?:\w+\.)?(\w+)(?:\s+as\s+\w+)?['"]\s*\)`)
+	knexFromInto   = relazy.New(`\.\s*(from|into)\s*\(\s*['"](?:\w+\.)?(\w+)(?:\s+as\s+\w+)?['"]\s*\)`)
 )
 
 var knexMethods = ormMethods{
@@ -28,6 +40,9 @@ var knexMethods = ormMethods{
 
 func knexStatements(src string) []ORMStatement {
 	if !knexImport.MatchString(src) {
+		if knexParam.MatchString(src) && knexSchemaRoot.MatchString(src) {
+			return knexSchemaStatements(src, nil)
+		}
 		return nil
 	}
 	recv := map[string]bool{"knex": true}
@@ -36,6 +51,7 @@ func knexStatements(src string) []ORMStatement {
 	}
 	lines := strings.Split(src, "\n")
 	var out []ORMStatement
+	schemaSeen := map[int]bool{}
 	for i, l := range lines {
 		if ormCommentLine(strings.TrimSpace(l)) {
 			continue
@@ -44,6 +60,7 @@ func knexStatements(src string) []ORMStatement {
 			if st, ok := emit("knex", "knex."+m[1], AccessDDL, i+1, true, m[2]); ok {
 				st.Existing = !strings.HasPrefix(m[1], "createTable")
 				out = append(out, st)
+				schemaSeen[i+1] = true
 			}
 		}
 		for _, ix := range knexCall.FindAllStringSubmatchIndex(l, -1) {
@@ -77,6 +94,37 @@ func knexStatements(src string) []ORMStatement {
 			if st, ok := emit("knex", "knex."+m[1], access, i+1, true, m[2]); ok {
 				out = append(out, st)
 			}
+		}
+	}
+	if knexSchemaRoot.MatchString(src) || strings.Contains(src, ".schema") {
+		out = append(out, knexSchemaStatements(src, schemaSeen)...)
+	}
+	return out
+}
+
+// knexSchemaStatements reads a schema builder chain whose calls are spread
+// over lines:
+//
+//	return knex.schema
+//	  .createTable("users", ...)
+//	  .createTable("articles", ...)
+//
+// seen holds the lines a same-line `.schema.createTable(` already reported.
+func knexSchemaStatements(src string, seen map[int]bool) []ORMStatement {
+	var out []ORMStatement
+	for _, ix := range knexSchemaStep.FindAllStringSubmatchIndex(src, -1) {
+		line := 1 + strings.Count(src[:ix[2]], "\n")
+		if seen[line] {
+			continue
+		}
+		start := strings.LastIndexByte(src[:ix[2]], '\n') + 1
+		if ormCommentLine(strings.TrimSpace(src[start:ix[2]])) {
+			continue
+		}
+		verb := src[ix[2]:ix[3]]
+		if st, ok := emit("knex", "knex."+verb, AccessDDL, line, true, src[ix[4]:ix[5]]); ok {
+			st.Existing = !strings.HasPrefix(verb, "createTable")
+			out = append(out, st)
 		}
 	}
 	return out
