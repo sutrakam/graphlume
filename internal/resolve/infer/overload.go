@@ -83,6 +83,31 @@ type overloadChoice struct {
 	differ bool
 }
 
+// notWithin moves a choice that is a guess off the declaration the call is
+// written in, onto another the argument count allows: an overload that calls
+// its own name is far more often delegating to a sibling (`foo(a)` calling
+// `foo(a, 0)` with a count the parser could not read, or a default argument)
+// than recursing. A choice the count made, recursion included, stands.
+func (o overloadChoice) notWithin(within int64, ref registry.Reference, group []registry.SymbolIndexEntry) overloadChoice {
+	if o.chosen || !o.differ || within == 0 || o.first.ID != within {
+		return o
+	}
+	pool := narrowByArity(ref, group)
+	if len(pool) == 0 {
+		pool = group
+	}
+	var others []registry.SymbolIndexEntry
+	for _, s := range pool {
+		if s.ID != within {
+			others = append(others, s)
+		}
+	}
+	if len(others) > 0 {
+		o.first = earliest(others)
+	}
+	return o
+}
+
 // overloaded reports that the group holds several different methods and the
 // call does not pick one.
 func (o overloadChoice) overloaded() bool { return o.differ && !o.chosen && o.declared > 1 }

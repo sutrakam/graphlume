@@ -910,6 +910,7 @@ func (c call) bindMember(t typeRef, rule string) (decision, bool) {
 	if !ok {
 		return ambiguousCall, true
 	}
+	o = o.notWithin(c.within, c.ref, group)
 	if c.spec.Name == "c_sharp" && c.spec.isObjectMemberName(c.ref.Name) &&
 		c.ref.ArgCount.Known() && len(narrowByArity(c.ref, group)) == 0 {
 		// `Equals(left, right)` in a type whose own Equals takes one
@@ -1166,7 +1167,7 @@ func (r *Resolver) callBare(c call, stats *Stats) decision {
 				// is known - C++ today - a prototype cannot be told from an
 				// overload either, and the first declaration was the callee
 				// 3 times in 30 on google/benchmark (FormatKV).
-				o := chooseOverload(c.ref, near)
+				o := chooseOverload(c.ref, near).notWithin(c.within, c.ref, near)
 				if o.chosen {
 					return bound(candidate{o.first, model.ConfidenceHigh, rule})
 				}
