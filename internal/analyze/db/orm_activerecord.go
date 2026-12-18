@@ -47,11 +47,17 @@ var rbNotModels = methodSet("File", "Dir", "Time", "Date", "DateTime", "Rails", 
 	"ActiveRecord", "ActiveSupport", "ActionController", "ApplicationRecord", "I18n", "Logger", "URI", "Net",
 	"Digest", "Base64", "SecureRandom", "Marshal", "ObjectSpace", "GC", "Gem", "Bundler", "Rake", "Redis", "JWT")
 
-func activeRecordStatements(src string) []ORMStatement {
+func activeRecordStatements(path, src string) []ORMStatement {
 	lines := strings.Split(src, "\n")
+	// A model class is a global constant with no import; a use of one is
+	// read only in application code (railsAppFile).
+	guesses := railsAppFile(path)
 	if !ormGated(src, "ApplicationRecord", "ActiveRecord::Base") {
 		// No model is declared here: a controller, a job, a service. A
 		// query on a model class is staged by the class's name.
+		if !guesses {
+			return nil
+		}
 		return append(ormGuessSites("activerecord", lines, rbNotModels, ".", arMethods), arInstanceWrites(lines)...)
 	}
 	var ents []ormEntity
@@ -76,6 +82,9 @@ func activeRecordStatements(src string) []ORMStatement {
 		local[e.receiver] = true
 	}
 	out := append(ormDeclarations("activerecord", ents), ormSites("activerecord", lines, ents, arMethods)...)
+	if !guesses {
+		return out
+	}
 	out = append(out, ormGuessSites("activerecord", lines, local, ".", arMethods)...)
 	return append(out, arInstanceWrites(lines)...)
 }

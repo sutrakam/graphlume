@@ -210,6 +210,17 @@ func (idx ormModelIndex) resolve(module, class, from, family string) (table, how
 			cands = append(cands, c)
 		}
 	}
+	if family == "activerecord" && !named && railsApp(from) {
+		// A constant in a Rails application autoloads from app/models; a
+		// class of that name elsewhere (lib/, a script) is not that model.
+		var models []ormModelDecl
+		for _, c := range cands {
+			if strings.Contains("/"+strings.ToLower(c.path), "/app/models/") {
+				models = append(models, c)
+			}
+		}
+		cands = models
+	}
 	if len(cands) == 0 {
 		if fallback != "" {
 			return fallback, "naming convention for entity " + class, true
@@ -330,4 +341,9 @@ func (p packageImporters) imports(module, from, pkg string) bool {
 		}
 	}
 	return false
+}
+
+// railsApp reports whether a file sits in a Rails application's app/ tree.
+func railsApp(from string) bool {
+	return strings.Contains("/"+strings.ToLower(from), "/app/")
 }

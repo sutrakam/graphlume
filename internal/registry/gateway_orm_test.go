@@ -118,3 +118,28 @@ func TestORMModelResolutionByFamilyAndCertainty(t *testing.T) {
 		}
 	}
 }
+
+// TestORMModelResolutionByHint: what the using file says beyond the class's
+// name. A Rails constant used in the application binds only to a model
+// under app/models.
+func TestORMModelResolutionByHint(t *testing.T) {
+	idx := ormModelIndex{
+		"tag": {
+			{path: "app/Tag.php", table: "tags", family: "eloquent"},
+			{path: "app/models/tag.rb", table: "rb_tags", family: "activerecord"},
+		},
+		"article": {{path: "lib/legacy/article.rb", table: "legacy_articles", family: "activerecord"}},
+	}
+	cases := []struct {
+		module, class, from, family, want string
+	}{
+		// A Rails constant binds only to a model under app/models.
+		{ormGuessModule, "tag", "app/controllers/tags_controller.rb", "activerecord", "rb_tags"},
+		{ormGuessModule, "article", "app/controllers/articles_controller.rb", "activerecord", ""},
+	}
+	for _, c := range cases {
+		if got, how, _ := idx.resolve(c.module, c.class, c.from, c.family); got != c.want {
+			t.Errorf("resolve(%q, %s, %s, %s) = %q (%s), want %q", c.module, c.class, c.from, c.family, got, how, c.want)
+		}
+	}
+}
