@@ -188,9 +188,9 @@ import type { T } from 'z'`)
 	}
 	for src, want := range map[string]string{
 		"export default class ArticleComponent {}": "ArticleComponent",
-		"const R = () => null\nexport default R;":   "R",
-		"export default defineComponent({})":        "",
-		"export default function () {}":             "",
+		"const R = () => null\nexport default R;":  "R",
+		"export default defineComponent({})":       "",
+		"export default function () {}":            "",
 	} {
 		if got := DefaultExportName(src); got != want {
 			t.Errorf("DefaultExportName(%q) = %q, want %q", src, got, want)

@@ -554,6 +554,12 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 	if opts.OnInfraUnits != nil {
 		opts.OnInfraUnits(unitsBound)
 	}
+	// The deploy chain (compose service -> Dockerfile stage -> entry file, CI
+	// job -> script) is cross-file for the same reason, and reads the
+	// manifests the run indexed.
+	if _, err := bindDeployChain(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind deploy chain: %w", err)
+	}
 
 	merged, err := reg.UnifyEventSymbols(ctx, runID)
 	if err != nil {

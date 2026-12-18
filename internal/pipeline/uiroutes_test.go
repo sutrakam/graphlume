@@ -89,10 +89,10 @@ export const router = createBrowserRouter([
 `,
 		"web/src/app/routes/discussion.tsx": "const DiscussionRoute = () => null;\nexport default DiscussionRoute;\n",
 
-		"site/src/app/layout.tsx":                   "export default function RootLayout({ children }) { return children }\n",
-		"site/src/app/app/layout.tsx":               "export default function AppLayout({ children }) { return children }\n",
-		"site/src/app/app/users/page.tsx":           "export default function UsersPage() { return null }\n",
-		"site/src/app/app/_components/x.tsx":        "export function X() { return null }\n",
+		"site/src/app/layout.tsx":            "export default function RootLayout({ children }) { return children }\n",
+		"site/src/app/app/layout.tsx":        "export default function AppLayout({ children }) { return children }\n",
+		"site/src/app/app/users/page.tsx":    "export default function UsersPage() { return null }\n",
+		"site/src/app/app/_components/x.tsx": "export function X() { return null }\n",
 	})
 	wantUIRoutes(t, got,
 		"PAGE / -> Home (src/pages/Home.vue)",

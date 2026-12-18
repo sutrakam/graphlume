@@ -270,6 +270,19 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 		}
 		qualified = total > 0
 	}
+	// Not a definition at all: a file name (`generate-client.sh`,
+	// `vote/app.py`) selects that file's top-level node, which is what a CI
+	// step, a Dockerfile command or the file's own top-level code is recorded
+	// against.
+	byFile := false
+	if total == 0 && looksLikeFileName(name) {
+		all, total, err = s.deps.Registry.FileSymbolCandidates(ctx, runID, name, maxSelectRows)
+		if err != nil {
+			sc, r, _ := failFrom(err, "symbol lookup failed: %v", err)
+			return selection{}, sc, r
+		}
+		byFile = total > 0
+	}
 	// scoped narrows a candidate list to the paths a write may touch.
 	scoped := func(list []registry.SymbolCandidate) []registry.SymbolCandidate { return list }
 	if q.Write && len(s.deps.PathScope) > 0 {
@@ -305,6 +318,9 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 
 	cands := all
 	var how []string
+	if byFile {
+		how = append(how, "by file name")
+	}
 
 	if wantPath != "" {
 		// The name is too common to have read every definition of it, so the
@@ -729,3 +745,14 @@ func (s *Server) declarationLine(ctx context.Context, runID int64, c registry.Sy
 // declarationScanLines is how far past a definition's first line
 // declarationLine looks for the line that names it.
 const declarationScanLines = 6
+
+// looksLikeFileName is a name with an extension and no space or call syntax:
+// `tests-start.sh`, `backend/app/main.py`.
+func looksLikeFileName(name string) bool {
+	if name == "" || strings.ContainsAny(name, " ()<>,:#") {
+		return false
+	}
+	base := name[strings.LastIndex(name, "/")+1:]
+	dot := strings.LastIndex(base, ".")
+	return dot > 0 && dot < len(base)-1
+}

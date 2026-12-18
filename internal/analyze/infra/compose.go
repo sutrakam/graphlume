@@ -81,6 +81,9 @@ func composeService(w *walk, name string, line int, n *yaml.Node) Unit {
 	default:
 		u.BuildContext = w.str(w.field(b, "context"))
 		u.Dockerfile = w.str(w.field(b, "dockerfile"))
+		if t, ok := cleanName(w.str(w.field(b, "target"))); ok {
+			u.Target = t
+		}
 	}
 
 	u.Ports = composePorts(w, w.field(n, "ports"), false)
