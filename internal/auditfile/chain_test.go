@@ -92,9 +92,9 @@ func TestAuditChainVerifies(t *testing.T) {
 	if rep.SealsChecked != len(w.backups()) {
 		t.Errorf("seals checked = %d, want %d", rep.SealsChecked, len(w.backups()))
 	}
-	// Another key: every seal fails its signature.
+	// Another key: every seal fails its signature, and so does the head file.
 	bad := verifyT(t, path, []byte("another key"))
-	if bad.Status() != ChainBroken || len(bad.Problems) != len(w.backups()) {
+	if bad.Status() != ChainBroken || len(bad.Problems) != len(w.backups())+1 {
 		t.Errorf("with another key: status %s, problems %+v", bad.Status(), bad.Problems)
 	}
 	// No key: the chain still verifies, the seals' signatures are not checked.
@@ -162,7 +162,8 @@ var (
 
 // rechainUnsigned rewrites every link and seal hash of the files (oldest
 // first) to match their contents as they are, and drops the seals' signatures:
-// what someone without the key can do after editing a line.
+// what someone without the key can do after editing a line. The head file is
+// rewritten to the new last line, unsigned, too.
 func rechainUnsigned(t *testing.T, files []string) {
 	t.Helper()
 	last := ""
@@ -182,6 +183,10 @@ func rechainUnsigned(t *testing.T, files []string) {
 			body.WriteString(l + "\n")
 		}
 		writeLines(t, f, lines)
+	}
+	live := files[len(files)-1]
+	if err := os.WriteFile(live+headSuffix, []byte(`{"chain_v":1,"last":"`+last+`"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -270,3 +275,49 @@ func TestUnchainedOldLogReported(t *testing.T) {
 		t.Errorf("an inserted unchained line: status %s", rep.Status())
 	}
 }
+
+// CLI end-to-end CFG-4: a removed tail of the live log and an unchained line
+// written after chained ones both verified as intact.
+func TestAuditTruncatedTailDetected(t *testing.T) {
+	path := writeChained(t, 31)
+	if rep := verifyT(t, path, chainTestKey); rep.Status() != ChainOK || !rep.HeadChecked {
+		t.Fatalf("untouched log: status %s, head checked %v, problems %+v", rep.Status(), rep.HeadChecked, rep.Problems)
+	}
+	lines := linesOf(t, path)
+	if len(lines) < 2 {
+		t.Fatalf("live log has %d lines, want at least 2", len(lines))
+	}
+	writeLines(t, path, lines[:len(lines)-1])
+	rep := verifyT(t, path, chainTestKey)
+	if rep.Status() != ChainBroken {
+		t.Fatalf("a removed last line: status %s, want broken", rep.Status())
+	}
+	if !strings.Contains(fmt.Sprint(rep.Problems), "does not end at the line the writer last wrote") {
+		t.Errorf("problems %+v do not name the removed tail", rep.Problems)
+	}
+}
+
+func TestAuditUnchainedLineAfterChainDetected(t *testing.T) {
+	path := writeChained(t, 31)
+	lines := linesOf(t, path)
+	forged := `{"time":"2026-12-01T09:00:00Z","tool":"search","n":999}`
+	// Inserted in the middle, and appended at the end with the head moved
+	// along (the head only records the last line, so forge it too).
+	mid := append(append(append([]string{}, lines[:1]...), forged), lines[1:]...)
+	writeLines(t, path, mid)
+	rep := verifyT(t, path, chainTestKey)
+	if rep.Status() != ChainBroken || !strings.Contains(fmt.Sprint(rep.Problems), "carries no chain link") {
+		t.Fatalf("inserted unchained line: status %s, problems %+v", rep.Status(), rep.Problems)
+	}
+	writeLines(t, path, append(append([]string{}, lines...), forged))
+	w := &Writer{path: path}
+	if err := w.writeHead(lineHashString(forged)); err != nil {
+		t.Fatal(err)
+	}
+	rep = verifyT(t, path, nil)
+	if rep.Status() != ChainBroken || !strings.Contains(fmt.Sprint(rep.Problems), "carries no chain link") {
+		t.Fatalf("appended unchained line: status %s, problems %+v", rep.Status(), rep.Problems)
+	}
+}
+
+func lineHashString(s string) string { return lineHash([]byte(s)) }

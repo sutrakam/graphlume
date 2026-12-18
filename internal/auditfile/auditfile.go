@@ -392,6 +392,13 @@ func (w *Writer) writeLocked(p []byte) (int, error) {
 	if err := errors.Join(werr, cerr); err != nil {
 		return min(n, len(p)), fmt.Errorf("write audit log %s: %w", w.path, err)
 	}
+	if w.opts.Chain {
+		if last, ok := lastLineHash(out); ok {
+			if err := w.writeHead(last); err != nil {
+				return len(p), fmt.Errorf("write audit log head %s: %w", w.path, err)
+			}
+		}
+	}
 	return len(p), nil
 }
 
