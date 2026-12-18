@@ -40,6 +40,7 @@ package api
 
 import (
 	"github.com/sutrakam/graphlume/internal/relazy"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -132,6 +133,19 @@ type Route struct {
 	// only when the code runs: a loop over a table that is not a literal, a
 	// function argument. The path is reported as written.
 	Runtime bool
+	// InlineStart and InlineEnd are the 1-based lines of a handler written as
+	// a function literal in the route call itself (an arrow function, a
+	// lambda, a closure, a trailing block). Such a handler has no name; the
+	// analysis gives it a symbol of its own spanning these lines, so what the
+	// literal calls and reads is attributed to the route's handler and not to
+	// the enclosing function. Zero when the handler is named.
+	InlineStart, InlineEnd int
+}
+
+// InlineHandlerName is the name of the symbol that stands for a handler
+// written as a function literal starting on a line.
+func InlineHandlerName(line int) string {
+	return "(inline handler line " + strconv.Itoa(line) + ")"
 }
 
 // Signature renders a route the way a person writes it in a ticket.
