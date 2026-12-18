@@ -178,6 +178,7 @@ default* below.
 - `audit verify` reports lines removed from the end of the live log (the writer keeps a signed head record, `audit.jsonl.head`) and an unchained line written after chained ones.
 - A git listing that does not answer fails the walk instead of dropping the tracked files `.gitignore` covers, which an incremental index then deleted (seen after a SIGKILL during `index --full`); `watch` reads that list again on each update, so a file `.gitignore` newly covers stays indexed.
 - `status` reports an index every reader refuses (not built on this machine) as `UNTRUSTED` with the reason; `index` reads the first page of every table before calling the index up to date, so a damaged table is reported; `hook freshness` gives up at its deadline on an open, silent standard input.
+- `compat --fail-on` exits 1 for the change it names (it exited 3, the code for a comparison that could not run); `outline` redacts credentials in an ordinary file as the index does; control characters in a repository's `project.name` are removed, so it cannot forge lines in `status` and `index` output.
 
 ### Self-hosting and security documentation
 
