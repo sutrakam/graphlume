@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/sutrakam/graphlume/pkg/model"
@@ -87,6 +88,11 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 	for _, u := range pending {
 		_, method := splitHandler(u.handler)
 		names[method] = struct{}{}
+		if _, isRPC := grpcService(u.name); isRPC {
+			// Java, Node and Kotlin servers spell an rpc's method in lower
+			// camel case: GetAds is getAds.
+			names[lowerFirst(method)] = struct{}{}
+		}
 	}
 	candidates, err := r.handlerCandidates(ctx, runID, names)
 	if err != nil {
@@ -99,8 +105,13 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 		modDir, _, byModule := rustModuleHandler(u.handler)
 		var matches []handlerCandidate
 		svc, isRPC := grpcService(u.name)
-		for _, c := range candidates[method] {
-			if isRPC && (c.generated || strings.HasSuffix(c.path, ".proto")) {
+		cands := candidates[method]
+		if isRPC && lowerFirst(method) != method {
+			cands = append(append([]handlerCandidate{}, cands...), candidates[lowerFirst(method)]...)
+		}
+		implemented := false
+		for _, c := range cands {
+			if isRPC && (c.generated || strings.HasSuffix(c.path, ".proto") || grpcStubFile(c.path)) {
 				// A committed stub is the contract, not its implementation.
 				continue
 			}
@@ -118,7 +129,7 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 			matches = append(matches, c)
 		}
 		if isRPC && len(matches) > 1 {
-			matches, err = r.preferServiceImplementers(ctx, runID, svc, matches)
+			matches, implemented, err = r.preferServiceImplementers(ctx, runID, svc, matches)
 			if err != nil {
 				return st, err
 			}
@@ -152,6 +163,25 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 			})
 			st.Bound++
 		default:
+			if implemented && sameFile(matches) {
+				// Several classes of one server file implement the service
+				// (a real and a dummy implementation the server picks between
+				// at run time): each is a handler of the rpc, none certain.
+				for _, m := range matches {
+					edges = append(edges, model.Edge{
+						SrcID: u.id, DstID: m.id, Kind: model.EdgeExposes,
+						Confidence: model.ConfidenceMedium,
+						Evidence: model.Evidence{
+							FilePath: u.path,
+							Range:    model.Range{Start: model.Position{Line: u.line}},
+							Source:   model.SourceSourceCode,
+							Detail:   "one of " + strconv.Itoa(len(matches)) + " implementations of the service in one file",
+						},
+					})
+				}
+				st.Bound++
+				continue
+			}
 			st.Ambiguous++
 		}
 	}
@@ -267,11 +297,12 @@ func grpcService(endpointName string) (string, bool) {
 
 // preferServiceImplementers narrows candidates to the methods of types that
 // declare themselves the service's implementation: embedding
-// Unimplemented<Svc>Server (Go), extending <Svc>ImplBase (Java) or subclassing
-// <Svc>Servicer (Python). When none does, the candidates are returned as given.
-func (r *Registry) preferServiceImplementers(ctx context.Context, runID int64, svc string, cands []handlerCandidate) ([]handlerCandidate, error) {
-	bases := map[string]bool{"Unimplemented" + svc + "Server": true, svc + "ImplBase": true, svc + "Servicer": true}
-	var out []handlerCandidate
+// Unimplemented<Svc>Server (Go), extending <Svc>ImplBase (Java),
+// subclassing <Svc>Servicer (Python) or <Svc>Base (C#), directly or through
+// a base class of their own in the same file or package. found is false,
+// and the candidates are returned as given, when none does.
+func (r *Registry) preferServiceImplementers(ctx context.Context, runID int64, svc string, cands []handlerCandidate) (out []handlerCandidate, found bool, err error) {
+	bases := map[string]bool{"Unimplemented" + svc + "Server": true, svc + "ImplBase": true, svc + "Servicer": true, svc + "Base": true}
 	for _, c := range cands {
 		_, rest, ok := strings.Cut(c.fqn, ":")
 		if !ok {
@@ -289,44 +320,113 @@ func (r *Registry) preferServiceImplementers(ctx context.Context, runID int64, s
 		if k := strings.LastIndex(c.path, "/"); k >= 0 {
 			dir = c.path[:k+1]
 		}
-		rows, err := r.db.QueryContext(ctx, `
-			SELECT r.name, tf.path
-			  FROM symbols t
-			  JOIN files tf ON tf.id = t.file_id
-			  JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id
-			 WHERE t.index_run_id = ? AND t.name = ?
-			   AND t.kind IN (?, ?)
-			   AND r.start_line BETWEEN t.start_line AND t.end_line
-			   AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')`,
-			runID, typ, string(model.KindClass), string(model.KindInterface))
+		ok, err := r.typeImplements(ctx, runID, typ, c.path, dir, bases, 0)
 		if err != nil {
-			return nil, fmt.Errorf("registry: handler supertypes: %w", err)
+			return nil, false, err
 		}
-		found := false
-		for rows.Next() {
-			var name, path string
-			if err := rows.Scan(&name, &path); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			// The type is the method's own: same file, or (Go) same directory.
-			if bases[name] && (path == c.path || strings.HasPrefix(path, dir) && !strings.Contains(path[len(dir):], "/")) {
-				found = true
-			}
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		_ = rows.Close()
-		if found {
+		if ok {
 			out = append(out, c)
 		}
 	}
 	if len(out) == 0 {
-		return cands, nil
+		return cands, false, nil
 	}
-	return out, nil
+	return out, true, nil
+}
+
+// typeImplements reports whether type typ, declared in file (or, for Go, in
+// dir), names one of bases as a supertype, or names a type of the same file
+// or package that does, up to three levels.
+func (r *Registry) typeImplements(ctx context.Context, runID int64, typ, file, dir string, bases map[string]bool, depth int) (bool, error) {
+	if depth > 3 {
+		return false, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT r.name, tf.path
+		  FROM symbols t
+		  JOIN files tf ON tf.id = t.file_id
+		  JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id
+		 WHERE t.index_run_id = ? AND t.name = ?
+		   AND t.kind IN (?, ?)
+		   AND r.start_line BETWEEN t.start_line AND t.end_line
+		   AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')`,
+		runID, typ, string(model.KindClass), string(model.KindInterface))
+	if err != nil {
+		return false, fmt.Errorf("registry: handler supertypes: %w", err)
+	}
+	var supers []string
+	for rows.Next() {
+		var name, path string
+		if err := rows.Scan(&name, &path); err != nil {
+			_ = rows.Close()
+			return false, err
+		}
+		// The type is the method's own: same file, or (Go) same directory.
+		if path == file || strings.HasPrefix(path, dir) && !strings.Contains(path[len(dir):], "/") {
+			supers = append(supers, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return false, err
+	}
+	_ = rows.Close()
+	for _, name := range supers {
+		// hipstershop.AdServiceGrpc.AdServiceImplBase, demo_pb2_grpc.EmailServiceServicer
+		short := name
+		if k := strings.LastIndexAny(short, ".:"); k >= 0 {
+			short = short[k+1:]
+		}
+		if k := strings.IndexByte(short, '<'); k >= 0 {
+			short = short[:k]
+		}
+		if bases[short] {
+			return true, nil
+		}
+	}
+	for _, name := range supers {
+		if strings.ContainsAny(name, ".:<") || name == typ {
+			continue
+		}
+		ok, err := r.typeImplements(ctx, runID, name, file, dir, bases, depth+1)
+		if err != nil || ok {
+			return ok, err
+		}
+	}
+	return false, nil
+}
+
+// grpcStubFile reports a file named the way protoc's plugins name the code
+// they generate: a committed stub is the contract even without a generated
+// header.
+func grpcStubFile(path string) bool {
+	base := path
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		base = path[i+1:]
+	}
+	for _, suf := range []string{"_pb2_grpc.py", "_pb2.py", ".pb.go", "_grpc_pb.js", "_pb.js", "Grpc.java", "Grpc.cs", "_grpc.pb.cc", ".pb.cc"} {
+		if strings.HasSuffix(base, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+// lowerFirst lower-cases a name's first letter.
+func lowerFirst(s string) string {
+	if s == "" || s[0] < 'A' || s[0] > 'Z' {
+		return s
+	}
+	return string(s[0]+'a'-'A') + s[1:]
+}
+
+func sameFile(cs []handlerCandidate) bool {
+	for _, c := range cs {
+		if c.path != cs[0].path {
+			return false
+		}
+	}
+	return len(cs) > 0
 }
 
 // preferRegisteredServers narrows gRPC handler candidates to the methods
@@ -339,8 +439,8 @@ func (r *Registry) preferRegisteredServers(ctx context.Context, runID int64, svc
 		SELECT DISTINCT f.path
 		  FROM symbol_references r
 		  JOIN files f ON f.id = r.file_id
-		 WHERE r.index_run_id = ? AND r.name = ?`,
-		runID, "Register"+svc+"Server")
+		 WHERE r.index_run_id = ? AND r.name IN (?, ?)`,
+		runID, "Register"+svc+"Server", "add_"+svc+"Servicer_to_server")
 	if err != nil {
 		return nil, fmt.Errorf("registry: gRPC registrations: %w", err)
 	}

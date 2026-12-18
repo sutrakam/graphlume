@@ -500,6 +500,9 @@ func RunWideBinders(ctx context.Context, reg *registry.Registry, runID int64, op
 		opts.OnRouteMounts(mounts)
 	}
 
+	if _, err := BindNodeGRPCServices(ctx, reg, runID); err != nil {
+		return fmt.Errorf("bind node grpc services: %w", err)
+	}
 	if _, err := BindJSImportedHandlers(ctx, reg, runID); err != nil {
 		return fmt.Errorf("bind imported js handlers: %w", err)
 	}

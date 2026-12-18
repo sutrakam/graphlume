@@ -5,7 +5,7 @@
 # re-plan only with: go test ./internal/store -run TestEveryIndexIsUsed -update
 # Sites starting "fk " are not captured: they are the child lookup SQLite runs
 # for each foreign key when a parent row is deleted.
-# source-fingerprint: 9d2512ddab9d7325
+# source-fingerprint: 03f90d088bd3cd75
 
 ### captest.BuildSynthetic
 SELECT count(*) FROM edges_v WHERE index_run_id = ?
@@ -1133,6 +1133,12 @@ SELECT EXISTS (SELECT 1 FROM index_runs WHERE committed = 1)
   SCAN CONSTANT ROW
   SCALAR SUBQUERY 1
   SEARCH index_runs USING COVERING INDEX idx_index_runs_current (committed=?)
+
+### registry.(*Registry).CSharpEndpoints
+SELECT s.id, s.name, s.fqn, f.path, s.start_line, COALESCE(s.signature, '') FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.index_run_id = ? AND s.kind = ? AND f.path LIKE '%.cs' ORDER BY f.path, s.start_line, s.id
+  SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).CatalogueFingerprint
 SELECT r.committed = 1, COALESCE(r.mutation_seq, 0), COALESCE(c.writes, 0), COALESCE(c.vector_writes, 0) FROM index_runs r LEFT JOIN graph_change_count c ON c.index_run_id = r.id WHERE r.id = ?
@@ -2525,6 +2531,14 @@ SELECT s.name, s.kind, f.path, s.start_line FROM symbols s JOIN files f ON f.id 
   SEARCH e USING COVERING INDEX idx_edges_src (src_id=?)
   CORRELATED SCALAR SUBQUERY 2
   SEARCH e USING COVERING INDEX idx_edges_dst (dst_id=?)
+  SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
+  USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).JSFilesMatching
+SELECT f.path, gl_file_blob(fb.zstd, fb.raw_len) FROM files_fts JOIN files_fts_map m ON m.fts_rowid = files_fts.rowid JOIN file_blobs fb ON fb.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE files_fts MATCH ? AND f.index_run_id = ? AND (f.path LIKE '%.js' OR f.path LIKE '%.ts' OR f.path LIKE '%.mjs' OR f.path LIKE '%.cjs' OR f.path LIKE '%.jsx' OR f.path LIKE '%.tsx' OR f.path LIKE '%.mts' OR f.path LIKE '%.cts') ORDER BY f.path
+  SCAN files_fts VIRTUAL TABLE INDEX 0:M3
+  SEARCH m USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH fb USING INTEGER PRIMARY KEY (rowid=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
 
@@ -4494,16 +4508,10 @@ SELECT lower(s.name), f.path, lower(ta.table_name), s.start_line FROM table_acce
   USE TEMP B-TREE FOR ORDER BY
 
 ### registry.(*Registry).preferRegisteredServers
-SELECT DISTINCT f.path FROM symbol_references r JOIN files f ON f.id = r.file_id WHERE r.index_run_id = ? AND r.name = ?
+SELECT DISTINCT f.path FROM symbol_references r JOIN files f ON f.id = r.file_id WHERE r.index_run_id = ? AND r.name IN (?)
   SEARCH r USING INDEX idx_refs_name_binding (index_run_id=? AND name=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR DISTINCT
-
-### registry.(*Registry).preferServiceImplementers
-SELECT r.name, tf.path FROM symbols t JOIN files tf ON tf.id = t.file_id JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id WHERE t.index_run_id = ? AND t.name = ? AND t.kind IN (?) AND r.start_line BETWEEN t.start_line AND t.end_line AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')
-  SEARCH t USING INDEX idx_symbols_name (index_run_id=? AND name=?)
-  SEARCH tf USING INTEGER PRIMARY KEY (rowid=?)
-  SEARCH r USING INDEX idx_refs_file_line (file_id=? AND start_line>? AND start_line<?)
 
 ### registry.(*Registry).prismaModels
 SELECT s.name, lower(ta.table_name) FROM table_accesses ta JOIN symbols s ON s.file_id = ta.file_id AND s.index_run_id = ta.index_run_id AND s.kind = 'class' AND ta.start_line BETWEEN s.start_line AND s.end_line WHERE ta.index_run_id = ? AND ta.verb = ?
@@ -4951,6 +4959,12 @@ SELECT s.id, s.name FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.inde
   SEARCH s USING INDEX idx_symbols_fqn (index_run_id=?)
   SEARCH f USING INTEGER PRIMARY KEY (rowid=?)
   USE TEMP B-TREE FOR ORDER BY
+
+### registry.(*Registry).typeImplements
+SELECT r.name, tf.path FROM symbols t JOIN files tf ON tf.id = t.file_id JOIN symbol_references r ON r.file_id = t.file_id AND r.index_run_id = t.index_run_id WHERE t.index_run_id = ? AND t.name = ? AND t.kind IN (?) AND r.start_line BETWEEN t.start_line AND t.end_line AND (r.kind LIKE '%extend%' OR r.kind LIKE '%inherit%' OR r.kind LIKE '%implementation%')
+  SEARCH t USING INDEX idx_symbols_name (index_run_id=? AND name=?)
+  SEARCH tf USING INTEGER PRIMARY KEY (rowid=?)
+  SEARCH r USING INDEX idx_refs_file_line (file_id=? AND start_line>? AND start_line<?)
 
 ### registry.(*Registry).unboundCallsBetween
 SELECT f.path, f.language, r.start_line, r.name, r.receiver, r.receiver_kind FROM files f CROSS JOIN symbol_references r INDEXED BY idx_refs_file_line ON r.file_id = f.id WHERE f.index_run_id = ? AND f.path = ? AND r.index_run_id = ? AND r.start_line BETWEEN ? AND ? AND r.kind LIKE 'reference.call%' AND r.resolution <> 'resolved' ORDER BY r.start_line, r.start_col, r.id LIMIT ?
