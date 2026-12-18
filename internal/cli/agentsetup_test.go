@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -435,5 +436,29 @@ func TestInstallPluginKeepsEditsUnlessForced(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(agent); string(b) == "mine" {
 		t.Errorf("--force did not replace the edited file")
+	}
+}
+
+// CLI end-to-end C5: --write took the next flag as its path (a file named
+// --force) and wrote outside the project.
+func TestAgentWriteRefusesAFlagAndAPathOutsideTheProject(t *testing.T) {
+	root := isolate(t)
+	outside := filepath.Join(filepath.Dir(root), "escape-agent.md")
+	for _, args := range [][]string{
+		{"--write", "--force"},
+		{"--write", outside},
+		{"--write", filepath.Join(root, "..", "escape-agent.md")},
+	} {
+		out, err := runAgent(t, root, args...)
+		var ec *ExitCodeError
+		if !errors.As(err, &ec) || ec.Code != exitCodeUsage {
+			t.Errorf("%v: want a usage error, got %v\n%s", args, err, out)
+		}
+	}
+	if _, err := os.Stat(outside); err == nil {
+		t.Errorf("%s was written", outside)
+	}
+	if _, err := os.Stat(filepath.Join(root, "--force")); err == nil {
+		t.Error("a file named --force was written")
 	}
 }

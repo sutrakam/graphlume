@@ -188,6 +188,9 @@ exits zero unless something is genuinely broken.`,
 			case guidance:
 				return runAgentGuidance(cmd, g)
 			case write != "":
+				if err := checkAgentWritePath(g.Config().RepoRoot, write); err != nil {
+					return err
+				}
 				return runAgentWrite(cmd, write, force)
 			default:
 				return runAgentPrint(cmd, g)
@@ -343,6 +346,50 @@ func agentToolNames(ctx stdctx.Context, g *Global) []string {
 }
 
 // ---------------------------------------------------------------- write
+
+// checkAgentWritePath refuses a --write value that is a flag (`agent --write
+// --force` wrote a file named --force) or a path outside the project: the
+// guidance belongs to the project, and the end-to-end audit had it written
+// two directories up. Somewhere else is a redirect of --guidance away.
+func checkAgentWritePath(root, path string) error {
+	if strings.HasPrefix(path, "-") {
+		return exitUsage(fmt.Errorf("%w: --write takes a path, and %q is a flag; write --write=./%s for a file of that name",
+			errInvalidArgument, path, path))
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("agent: resolve %s: %w", path, err)
+	}
+	if !pathWithin(root, abs) {
+		return exitUsage(fmt.Errorf("%w: --write %s is outside the project %s; to put the guidance elsewhere, "+
+			"run 'graphlume agent --guidance > %s'", errInvalidArgument, path, root, path))
+	}
+	return nil
+}
+
+// pathWithin reports whether p is root or below it, after resolving links in
+// the part of each that exists.
+func pathWithin(root, p string) bool {
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	// The deepest part of p that exists is resolved; the rest is appended.
+	head, tail := filepath.Clean(p), ""
+	for {
+		if d, err := filepath.EvalSymlinks(head); err == nil {
+			p = filepath.Join(d, tail)
+			break
+		}
+		parent := filepath.Dir(head)
+		if parent == head {
+			break
+		}
+		tail = filepath.Join(filepath.Base(head), tail)
+		head = parent
+	}
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
 
 func runAgentWrite(cmd *cobra.Command, path string, force bool) error {
 	// NEVER SILENTLY. Overwriting a file the user wrote is a decision only he
