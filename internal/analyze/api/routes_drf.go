@@ -19,7 +19,7 @@ import (
 var (
 	drfRegister   = relazy.New(`^(\w+)\.register\s*\(\s*r?["']([^"']*)["']\s*,\s*([\w.]+)`)
 	drfRouterDecl = relazy.New(`^(\w+)\s*=\s*(?:[\w.]*\.)?(?:Default|Simple)Router\s*\(([^)]*)\)`)
-	drfIncludeURL = relazy.New(`^(?:re_)?path\s*\(\s*r?["']([^"']*)["']\s*,\s*include\s*\(\s*(\w+)\.urls\b`)
+	drfIncludeURL = relazy.New(`^((?:re_)?path|url)\s*\(\s*r?["']([^"']*)["']\s*,\s*include\s*\(\s*(\w+)\.urls\b`)
 	drfClassDecl  = relazy.New(`^class\s+(\w+)\s*\(([^)]*)\)\s*:`)
 	drfActionDecl = relazy.New(`^@action\s*\((.*)\)\s*$`)
 	drfDetailArg  = relazy.New(`\bdetail\s*=\s*(True|False)`)
@@ -142,7 +142,7 @@ func extractDRF(lines []string) []Route {
 			}
 		}
 		if m := drfIncludeURL.FindStringSubmatch(t); m != nil {
-			prefix[m[2]] = m[1]
+			prefix[m[3]] = djangoRoutePath(m[2], m[1] != "path")
 		}
 		if strings.Contains(t, ".register(") {
 			any = true

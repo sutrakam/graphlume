@@ -125,3 +125,21 @@ func TestRoutesDSLFallsBackWithoutATree(t *testing.T) {
 		t.Fatalf("sinatra fallback: %v", got)
 	}
 }
+
+// url() mounts a urlconf as path() does, and an entry whose view is on the
+// next line is still declared on the urlconf.
+func TestDjangoURLIncludeIsAMount(t *testing.T) {
+	root, _ := os.ReadFile(filepath.Join("testdata", "fwroutes", "django-conduit", "conduit", "urls.py"))
+	r := PythonRouters(root)
+	var got []string
+	for _, m := range r.Mounts {
+		got = append(got, m.Module+" @"+m.Prefix)
+	}
+	if strings.Join(got, ",") != "conduit.apps.articles.urls @api/,conduit.apps.authentication.urls @api/" {
+		t.Errorf("mounts = %v", got)
+	}
+	arts, _ := os.ReadFile(filepath.Join("testdata", "fwroutes", "django-conduit", "conduit", "apps", "articles", "urls.py"))
+	if recv := PythonRouters(arts).Receivers[16]; recv != DjangoURLPatterns {
+		t.Errorf("receiver of the two-line entry = %q", recv)
+	}
+}

@@ -1,0 +1,15 @@
+ANY /articles/{article_slug}/comments/{comment_pk} -> CommentsDestroyAPIView [medium] conduit/apps/articles/urls.py:19
+ANY /articles/{article_slug}/favorite -> ArticlesFavoriteAPIView [medium] conduit/apps/articles/urls.py:16
+ANY /tags -> TagListAPIView [medium] conduit/apps/articles/urls.py:22
+ANY /user -> UserRetrieveUpdateAPIView [medium] conduit/apps/authentication/urls.py:8
+ANY /users -> RegistrationAPIView [medium] conduit/apps/authentication/urls.py:9
+ANY /users/login -> LoginAPIView [medium] conduit/apps/authentication/urls.py:10
+DELETE /articles/{pk} -> ArticleViewSet.destroy [low] conduit/apps/articles/urls.py:11
+GET /articles -> ArticleViewSet.list [low] conduit/apps/articles/urls.py:11
+GET /articles/{pk} -> ArticleViewSet.retrieve [low] conduit/apps/articles/urls.py:11
+PATCH /articles/{pk} -> ArticleViewSet.partial_update [low] conduit/apps/articles/urls.py:11
+POST /articles -> ArticleViewSet.create [low] conduit/apps/articles/urls.py:11
+PUT /articles/{pk} -> ArticleViewSet.update [low] conduit/apps/articles/urls.py:11
+# absent
+ANY /users/logout
+ANY /^users/login/?$
