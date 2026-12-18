@@ -38,7 +38,7 @@ func djangoStatements(path, src string) []ORMStatement {
 	var ents []ormEntity
 	for i, l := range lines {
 		m := djangoModelClass.FindStringSubmatch(l)
-		if m == nil || !strings.Contains(m[2], "Model") {
+		if m == nil || !djangoModelBases(m[2]) {
 			continue
 		}
 		table, certain, abstract := "", false, false
@@ -64,4 +64,28 @@ func djangoStatements(path, src string) []ORMStatement {
 		ents[i].receiver += ".objects"
 	}
 	return append(out, ormSites("django", lines, ents, djangoMethods)...)
+}
+
+// djangoModelBases reports whether a class's base list names a model: a base
+// whose last name ends in "Model" (`models.Model`, `TimestampedModel`),
+// qualified by nothing or by a models module. `serializers.ModelSerializer`,
+// `forms.ModelForm` and `admin.ModelAdmin` hold the word and are not models.
+func djangoModelBases(bases string) bool {
+	for _, b := range strings.Split(bases, ",") {
+		b = strings.TrimSpace(b)
+		if b == "" || strings.Contains(b, "=") {
+			continue
+		}
+		qual, name := "", b
+		if k := strings.LastIndexByte(b, '.'); k >= 0 {
+			qual, name = b[:k], b[k+1:]
+		}
+		if !strings.HasSuffix(name, "Model") {
+			continue
+		}
+		if qual == "" || qual == "models" || strings.HasSuffix(qual, ".models") {
+			return true
+		}
+	}
+	return false
 }
