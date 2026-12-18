@@ -99,7 +99,7 @@ func BindJSImportedHandlers(ctx context.Context, reg *registry.Registry, runID i
 				members = append([]string{imp.Name}, members...)
 			}
 			target := api.ResolveJSModulePath(file, imp.Module, jsFiles)
-			target, members = followJSReexports(target, members, info, jsFiles)
+			target, members = followJSReexports(target, members, info, text, jsFiles)
 			if target == "" || target == file {
 				continue
 			}
@@ -193,10 +193,20 @@ func BindJSImportedHandlers(ctx context.Context, reg *registry.Registry, runID i
 // followJSReexports follows a member path through files that only pass a
 // name on: `module.exports = { tags }` with tags required from
 // ./tags-controller moves `tags.get` to `get` in tags-controller.js.
-func followJSReexports(file string, members []string, info func(string) api.JSRouters, jsFiles []string) (string, []string) {
+func followJSReexports(file string, members []string, info func(string) api.JSRouters, text func(string) string, jsFiles []string) (string, []string) {
 	for hop := 0; file != "" && len(members) > 0 && hop < 6; hop++ {
 		r := info(file)
 		local := r.Exports[members[0]]
+		if local == "" && len(members) > 1 {
+			// `module.exports = { get() {...}, comments }`, too large to
+			// read as an export list: a member the file imports and does not
+			// write as an object of its own is the imported module.
+			if _, imported := r.Imports[members[0]]; imported {
+				if _, own := api.JSObjectSpans([]byte(text(file)))[members[0]]; !own {
+					local = members[0]
+				}
+			}
+		}
 		if local == "" {
 			return file, members
 		}
