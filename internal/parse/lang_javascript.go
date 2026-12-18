@@ -151,6 +151,20 @@ const tsNonNullCalls = `(call_expression function: (non_null_expression (member_
 (call_expression function: (non_null_expression (identifier) @name)) @reference.call
 `
 
+// tsTypeReferences make a type written in a type position a use of that type
+// (reference.type, bound only to a class, interface or type alias): an
+// Angular constructor parameter `private articles: ArticlesService`, a field
+// or variable's declared type, a return type. `inject(ArticlesService)`, the
+// function form of the same injection, names the type as its token.
+const tsTypeReferences = `
+(type_annotation (type_identifier) @name @reference.type)
+(type_annotation (generic_type name: (type_identifier) @name) @reference.type)
+(call_expression
+  function: (identifier) @_inject
+  arguments: (arguments . (identifier) @name @reference.type)
+  (#eq? @_inject "inject"))
+`
+
 const scriptNewReferences = `
 
 (new_expression constructor: (identifier) @name @reference.call)
@@ -754,6 +768,19 @@ func (r *scriptRefiner) refineDestructured(decl *ts.Node, tag ts.Tag, exported b
 		root = r.field(root, "object")
 	}
 	first := r.identifier(root)
+	kind := "definition.constant"
+	if r.typ(decl) == "variable_declaration" || (decl.ChildCount() > 0 && r.typ(decl.Child(0)) == "let") {
+		kind = "definition.variable"
+	}
+	if exported && value != nil {
+		// `export const { useGetPostQuery } = apiSlice`, `export const {
+		// selectById: selectUserById } = adapter.getSelectors()`: other files
+		// import the name, so it is a definition whatever it is read from.
+		// It is no alias of a global: it holds what this file built.
+		if first == "" || first == "require" || r.top[first] || r.imported[first] {
+			return definitionFix{kind: kind}
+		}
+	}
 	if first == "" || first == "require" || r.top[first] || r.imported[first] {
 		return drop
 	}
@@ -764,10 +791,6 @@ func (r *scriptRefiner) refineDestructured(decl *ts.Node, tag ts.Tag, exported b
 		if !r.called[tag.Name] {
 			return drop
 		}
-	}
-	kind := "definition.constant"
-	if r.typ(decl) == "variable_declaration" || (decl.ChildCount() > 0 && r.typ(decl.Child(0)) == "let") {
-		kind = "definition.variable"
 	}
 	return definitionFix{kind: kind, flags: model.SymbolFlagAlias}
 }
