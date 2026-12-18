@@ -547,6 +547,29 @@ func (o RefreshOptions) switchThreshold(files int) int {
 	return max(n, files/switchBulkShare)
 }
 
+// addedBulkShare is how many added files weigh as one changed file against
+// the bulk threshold. A new file has no rows to withdraw and nothing bound to
+// it yet, so it is applied in place far faster than a modified one. Measured
+// on prometheus (1,797 files) with a 500-file subtree added: 18.4 s in place
+// against 46 s for the rebuild and the resolve that follows it.
+const addedBulkShare = 4
+
+// bulkWork is the size of a change as the bulk threshold counts it: a
+// modified or deleted file is one, addedBulkShare added files are one.
+func bulkWork(changes []FileChange) int {
+	added, other := 0, 0
+	for _, ch := range changes {
+		switch ch.Kind {
+		case ChangeSame:
+		case ChangeAdded:
+			added++
+		default:
+			other++
+		}
+	}
+	return other + (added+addedBulkShare-1)/addedBulkShare
+}
+
 func countWork(changes []FileChange) int {
 	n := 0
 	for _, ch := range changes {

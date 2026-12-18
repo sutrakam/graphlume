@@ -1277,7 +1277,9 @@ func Refresh(
 		files = len(changes)
 	}
 	if n := opts.bulkThreshold(files); n > 0 {
-		if work := countWork(changes); work >= n {
+		// Added files weigh less than changed ones (bulkWork): a new subtree
+		// is applied in place where the same number of edits would rebuild.
+		if work := countWork(changes); bulkWork(changes) >= n {
 			// A switch back to content the parse cache holds is cheaper in
 			// place up to a larger share of the run; see switchBulkShare.
 			cachedSwitch := switched && work < opts.switchThreshold(files) &&

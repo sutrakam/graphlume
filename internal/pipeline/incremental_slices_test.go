@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -282,5 +283,36 @@ func TestUnslicedPassClearsALeftoverPendingSet(t *testing.T) {
 	}
 	if left, err := h.reg.PendingChanges(ctx, h.runID); err != nil || len(left) != 0 {
 		t.Fatalf("pending = %v (%v) after the unsliced pass, want none", left, err)
+	}
+}
+
+// A new subtree is applied in place: added files weigh a quarter of a changed
+// one against the bulk threshold. Counted whole, 500 new files in a 1,800-file
+// repository rebuilt the index and ran past two minutes.
+func TestBulkWorkWeighsAddedFilesLess(t *testing.T) {
+	var changes []FileChange
+	for i := 0; i < 500; i++ {
+		changes = append(changes, FileChange{Path: fmt.Sprintf("new/f%d.go", i), Kind: ChangeAdded})
+	}
+	for i := 0; i < 5; i++ {
+		changes = append(changes, FileChange{Path: fmt.Sprintf("old/f%d.go", i), Kind: ChangeModified})
+	}
+	changes = append(changes, FileChange{Path: "old/gone.go", Kind: ChangeDeleted}, FileChange{Path: "old/same.go", Kind: ChangeSame})
+	if got := countWork(changes); got != 506 {
+		t.Fatalf("countWork = %d, want 506", got)
+	}
+	if got := bulkWork(changes); got != 131 {
+		t.Errorf("bulkWork = %d, want 131 (500 added as 125, 6 changed)", got)
+	}
+	o := RefreshOptions{BulkMin: 300, BulkShare: 20}
+	if bulkWork(changes) >= o.bulkThreshold(1800) {
+		t.Error("a 500-file new subtree crosses the bulk threshold: it would rebuild")
+	}
+	var edits []FileChange
+	for i := 0; i < 300; i++ {
+		edits = append(edits, FileChange{Path: fmt.Sprintf("old/e%d.go", i), Kind: ChangeModified})
+	}
+	if bulkWork(edits) < o.bulkThreshold(1800) {
+		t.Error("300 modified files stay under the bulk threshold: edits weigh one each")
 	}
 }
