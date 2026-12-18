@@ -1655,8 +1655,6 @@ var (
 	rustActixAttr = relazy.New(`^#\[\s*((?:\w+::)*)(get|post|put|patch|delete)\s*\(\s*"([^"]*)"`)
 	rustUseRocket = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?rocket\b|^\s*#\[macro_use\]\s*extern\s+crate\s+rocket\b`)
 	rustUseActix  = relazy.New(`^\s*(?:pub\s+)?use\s+(?:::)?actix_web\b`)
-	rustAxumRoute = relazy.New(`\.route\s*\(\s*"([^"]*)"\s*,\s*`)
-	rustAxumVerb  = relazy.New(`(get|post|put|patch|delete)\s*\(\s*(\w+)`)
 	rustFnDecl    = relazy.New(`(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*\(`)
 )
 
@@ -1699,32 +1697,11 @@ func extractRust(lines []string) []Route {
 			})
 			continue
 		}
-		// Axum route: .route("/path", get(handler).post(handler2)). Each
-		// .route( on the line is read to its own closing paren: one-line
-		// chains `.route("/a", get(a)).route("/b", post(b))` are two routes,
-		// and reading the line whole gave /a both handlers.
-		for _, loc := range rustAxumRoute.FindAllStringSubmatchIndex(trimmed, -1) {
-			routePath := trimmed[loc[2]:loc[3]]
-			var rest strings.Builder
-			rest.WriteString(trimmed[loc[0]:])
-			for j := i + 1; j < len(lines) && j < i+10; j++ {
-				rest.WriteString(" ")
-				rest.WriteString(lines[j])
-			}
-			call := balancedSegment(rest.String())
-			for _, vm := range rustAxumVerb.FindAllStringSubmatch(call, -1) {
-				out = append(out, Route{
-					Method:     strings.ToUpper(vm[1]),
-					Path:       routePath,
-					Handler:    vm[2],
-					Framework:  FrameworkRustAxum,
-					Line:       i + 1,
-					Confidence: model.ConfidenceHigh,
-				})
-			}
-		}
 	}
-	return out
+	// Builder routes (Axum's .route("/x", get(h)), Actix's
+	// web::scope("/p").route("/x", web::get().to(h))) are read as call
+	// expressions in routes_rust_builder.go.
+	return append(out, extractRustBuilder(lines, actix)...)
 }
 
 // balancedSegment returns s up to and including the paren that closes its
