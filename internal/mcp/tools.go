@@ -542,10 +542,10 @@ func toolDescriptions() map[string]string {
 			"declared and never read, which is either dead configuration or a lookup this scan cannot " +
 			"see. VALUES ARE NEVER READ: no field in the response can hold one, so a wrong redaction " +
 			"rule cannot leak one either; a key whose name looks like a credential is labelled " +
-			"sensitive by name alone. Declarations are read from .env, YAML, JSON, TOML and " +
-			".properties files — Kubernetes, Helm, Terraform and CI definitions are not, so a key set " +
-			"only there reports as undeclared even though it works in production, which is a coverage " +
-			"limit, not a finding. Prefer this over grepping for the key string across the repository.",
+			"sensitive by name alone. With key it lists every declaration and every reader (site, symbol, " +
+			"confidence). Declarations come from .env, YAML, JSON, TOML, .properties, container " +
+			"environments, Terraform variables and Helm values; a key assembled at run time is not seen, " +
+			"which is a coverage limit, not a finding. Prefer this over grepping for the key string.",
 
 		"outline": "Get a token-efficient structural outline of a source file by pruning " +
 			"implementation bodies while preserving all imports, types, interfaces, structs, function " +

@@ -326,6 +326,35 @@ func (s *Server) findDBAccess(ctx context.Context, req *sdk.CallToolRequest, arg
 	}
 	// One table asked for by name: what each schema source says about its
 	// columns, after the table, at the confidence each source earns.
+	// One table asked for by name: the statements that touch it, each with
+	// its site and enclosing symbol, so the answer names the accessor.
+	if table != "" && len(usage) > 0 {
+		sites, err := s.deps.Registry.TableAccessSites(ctx, runID, table, args.Within, maxTableSiteRows+1)
+		if err != nil {
+			return failFrom(err, "table access sites: %v", err)
+		}
+		if len(sites) > maxTableSiteRows {
+			sites = sites[:maxTableSiteRows]
+			resp.Notes = append(resp.Notes, fmt.Sprintf(
+				"Access list cut at %d statements; the counts above are complete.", maxTableSiteRows))
+		}
+		for _, st := range sites {
+			why := strings.ToLower(st.Access)
+			if st.Verb != "" {
+				why += " (" + st.Verb + ")"
+			}
+			why += " of " + st.Table
+			conf := "high"
+			if !st.Certain {
+				conf = "medium"
+				why += "; statement assembled at run time"
+			}
+			items = append(items, Item{
+				Kind: "table_access", Name: st.Symbol, Path: st.FilePath, Line: st.Line,
+				Confidence: conf, Why: why,
+			})
+		}
+	}
 	var columnCaveat bool
 	if table != "" {
 		cols, err := s.deps.Registry.TableColumns(ctx, runID, table)
@@ -405,6 +434,12 @@ type configKeyArgs struct {
 	pageArg
 }
 
+// maxTableSiteRows bounds the statements one tables answer lists.
+const maxTableSiteRows = 50
+
+// maxConfigReaderRows bounds the reader sites one config answer lists.
+const maxConfigReaderRows = 50
+
 // Config key states in a listing.
 const (
 	configDeclared   = "declared"
@@ -454,16 +489,20 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 		resp.Summary = fmt.Sprintf("Found no configuration key named %q in the index.", args.Key)
 		resp.Notes = append(resp.Notes,
 			"No such key is declared or read anywhere in the index. Declarations are read "+
-				"from .env, YAML, JSON, TOML and .properties files; usage from os.Getenv, "+
-				"@Value, process.env and similar lookups. Kubernetes, Helm, Terraform and CI "+
-				"definitions are not read, so a key set only there will not appear here — "+
-				"that is a coverage limit, not proof the key is unused.")
+				"from .env, YAML, JSON, TOML and .properties files, container environments, "+
+				"Terraform variables and Helm values; reads from environment and config lookups "+
+				"in source, Terraform var./local./module. references and Helm .Values. A key "+
+				"assembled at run time is not visible to a static scan — that is a coverage "+
+				"limit, not proof the key is unused.")
 		return s.reply(ctx, req, resp)
 	}
 
 	where := "not declared anywhere in this repository"
 	if found.Declared {
 		where = fmt.Sprintf("declared at %s:%d", found.FilePath, found.Line)
+		if n := len(found.Declarations); n > 1 {
+			where += fmt.Sprintf(" and %d other place(s)", n-1)
+		}
 	}
 	resp.Summary = fmt.Sprintf("%s: %d reader(s), %s.", found.Name, found.Readers, where)
 	resp.Items = append(resp.Items, Item{
@@ -473,6 +512,37 @@ func (s *Server) getConfigKey(ctx context.Context, req *sdk.CallToolRequest, arg
 		Line: found.Line,
 		Why:  fmt.Sprintf("%d reader(s); %s", found.Readers, where),
 	})
+	// Every other declaration, then every reader with its site: the answer
+	// names who reads the key, not only how many.
+	for _, d := range found.Declarations[min(1, len(found.Declarations)):] {
+		resp.Items = append(resp.Items, Item{
+			Kind: "config_declaration", Name: found.Name, Path: d.FilePath, Line: d.Line,
+			Why: "also declared here",
+		})
+	}
+	readers, err := s.deps.Registry.ConfigReaders(ctx, runID, found.Name, maxConfigReaderRows+1)
+	if err != nil {
+		return failFrom(err, "config readers: %v", err)
+	}
+	if len(readers) > maxConfigReaderRows {
+		readers = readers[:maxConfigReaderRows]
+		resp.Notes = append(resp.Notes, fmt.Sprintf(
+			"Reader list cut at %d sites; the count above is complete.", maxConfigReaderRows))
+	}
+	for _, rd := range readers {
+		why := rd.Mechanism
+		why = strings.TrimSuffix(why, " derived")
+		if rd.Mechanism != why {
+			why += "; key derived (field name, wrapper or module boundary), not a literal at the read"
+		}
+		if !rd.Bound {
+			why += "; bound to no declaration"
+		}
+		resp.Items = append(resp.Items, Item{
+			Kind: "config_reader", Name: rd.Symbol, Path: rd.FilePath, Line: rd.Line,
+			Confidence: string(rd.Confidence), Why: "reads " + rd.Key + " via " + why,
+		})
+	}
 
 	if !found.Declared {
 		resp.Notes = append(resp.Notes,
@@ -559,8 +629,8 @@ func (s *Server) listConfigKeys(ctx context.Context, req *sdk.CallToolRequest, a
 	if len(items) == 0 {
 		resp.Notes = append(resp.Notes,
 			"No configuration key matches. Declarations are read from .env, YAML, JSON, TOML and "+
-				".properties files; usage from os.Getenv, @Value, process.env and similar lookups. "+
-				"Kubernetes, Helm, Terraform and CI definitions are not read.")
+				".properties files, container environments, Terraform variables and Helm values; "+
+				"reads from environment and config lookups in source and from Terraform and Helm references.")
 	}
 	if counts[configUndeclared] > 0 {
 		resp.Notes = append(resp.Notes,

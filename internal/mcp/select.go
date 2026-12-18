@@ -26,6 +26,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -214,6 +215,8 @@ const (
 var (
 	typeKinds     = []string{"interface", "class", "type_alias"}
 	callableKinds = []string{"function", "method"}
+	// configKind is a configuration key's symbol kind.
+	configKind = "configuration"
 )
 
 // outcomeAmbiguous is Response.Outcome for a disambiguation answer.
@@ -357,6 +360,21 @@ func (s *Server) selectSymbol(ctx context.Context, req *sdk.CallToolRequest, q s
 			how = append(how, fmt.Sprintf("because %s is about %s and it is the only one that is",
 				q.Tool, q.PreferWord))
 		}
+	}
+
+	// One configuration key declared in several files is one key, not an
+	// ambiguity, for a tool that answers for the key as a whole: take its
+	// first declaration in repository order.
+	if len(cands) > 1 && slices.Contains(q.Tolerate, configKind) &&
+		len(ofKinds(cands, []string{configKind})) == len(cands) {
+		first := cands[0]
+		for _, c := range cands[1:] {
+			if c.FilePath < first.FilePath || c.FilePath == first.FilePath && c.StartLine < first.StartLine {
+				first = c
+			}
+		}
+		cands = []registry.SymbolCandidate{first}
+		how = append(how, "because every definition declares the same configuration key")
 	}
 
 	if len(cands) != 1 {
