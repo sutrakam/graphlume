@@ -62,9 +62,9 @@ pub fn api(cfg: &mut web::ServiceConfig) {
 }
 `
 	wantFacts(t, Extract("src/app/drivers/routes.rs", []byte(src)),
-		"8 GET /api/tags rust-actix high index",
-		"12 GET /api/articles/feed rust-actix high feed",
-		"15 DELETE /api/articles/{slug}/comments/{comment_id} rust-actix high delete",
+		"8 GET /api/tags rust-actix high app::features::tag::controllers::index",
+		"12 GET /api/articles/feed rust-actix high app::features::article::controllers::feed",
+		"15 DELETE /api/articles/{slug}/comments/{comment_id} rust-actix high app::features::comment::controllers::delete",
 		"22 GET /api/health rust-actix high health",
 	)
 }

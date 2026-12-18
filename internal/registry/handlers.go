@@ -96,6 +96,7 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 	var edges []model.Edge
 	for _, u := range pending {
 		recv, method := splitHandler(u.handler)
+		modDir, _, byModule := rustModuleHandler(u.handler)
 		var matches []handlerCandidate
 		svc, isRPC := grpcService(u.name)
 		for _, c := range candidates[method] {
@@ -110,6 +111,9 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 				if !strings.HasSuffix(c.fqn, ":"+recv+"."+method) {
 					continue
 				}
+			}
+			if byModule && !rustModuleFile(c.path, modDir) {
+				continue // the route names the module the handler is in
 			}
 			matches = append(matches, c)
 		}
@@ -130,6 +134,9 @@ func (r *Registry) BindEndpointHandlers(ctx context.Context, runID int64) (Handl
 			st.Unmatched++
 		case 1:
 			conf, detail := model.ConfidenceMedium, "handler bound by name across files"
+			if byModule {
+				conf, detail = model.ConfidenceHigh, "handler bound by its module path"
+			}
 			if recv != "" {
 				conf, detail = model.ConfidenceHigh, "handler bound by receiver type"
 			}
@@ -166,6 +173,9 @@ type handlerCandidate struct {
 // splitHandler reads an endpoint's recorded handler: `Type.Method` when the
 // route named the receiver type, else the bare name.
 func splitHandler(h string) (recv, method string) {
+	if _, name, ok := rustModuleHandler(h); ok {
+		return "", name
+	}
 	if i := strings.LastIndex(h, "."); i > 0 {
 		return h[:i], h[i+1:]
 	}
@@ -368,4 +378,37 @@ func slashDir(path string) string {
 		return path[:i]
 	}
 	return ""
+}
+
+// rustModuleHandler reads a handler written as a Rust path,
+// `app::features::tag::controllers::index`: the module as a slash path
+// (`app/features/tag/controllers`) and the function's name.
+func rustModuleHandler(h string) (modPath, name string, ok bool) {
+	i := strings.LastIndex(h, "::")
+	if i <= 0 {
+		return "", "", false
+	}
+	var segs []string
+	for _, s := range strings.Split(h[:i], "::") {
+		if s == "crate" || s == "self" || s == "super" || s == "" {
+			continue
+		}
+		segs = append(segs, s)
+	}
+	return strings.Join(segs, "/"), h[i+2:], true
+}
+
+// rustModuleFile reports whether a .rs file is the module a path names:
+// src/app/features/tag/controllers.rs or .../controllers/mod.rs for
+// app/features/tag/controllers. An empty module path matches any file.
+func rustModuleFile(file, modPath string) bool {
+	if modPath == "" {
+		return true
+	}
+	if !strings.HasSuffix(file, ".rs") {
+		return false
+	}
+	p := strings.TrimSuffix(file, ".rs")
+	p = strings.TrimSuffix(p, "/mod")
+	return p == modPath || strings.HasSuffix(p, "/"+modPath)
 }

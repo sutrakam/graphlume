@@ -117,6 +117,12 @@ func rustBuilderHandler(v *codeView, a scanArg) (string, int, int) {
 			return "", 0, 0
 		}
 	}
+	// A module path (`app::features::tag::controllers::index`) is kept whole:
+	// the handler binder maps the module to its file, where the bare name
+	// (every controller module has an index) would be ambiguous.
+	if strings.Contains(t, "::") {
+		return strings.TrimPrefix(t, "crate::"), 0, 0
+	}
 	return lastPathIdent(t), 0, 0
 }
 
