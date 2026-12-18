@@ -3983,7 +3983,7 @@ bound) and `imports`. `"mode": "incremental"` (an update) counts
 | `--no-statusline` | with `--all`, do not install GraphLume's Claude Code status line (it is installed only when Claude Code is detected and no settings file sets one; another status line is never replaced) |
 | `-y`, `--yes` | without a terminal, accept the default-yes offers: the small pinned, checksum-verified indexers and, with `--all`, the semantic search model; never a toolchain or a repository build |
 | `--allow-repo-build` | let setup generate `compile_commands.json` by running the repository's own build, and let resolve run indexers that execute code the repository chooses |
-| `--profile PROFILE` | MCP profile to configure for agents (`minimal`, `standard`, `full`, `compact` or `frontdoor`; default `minimal`). Any other name is refused with `invalid_argument` before anything is written |
+| `--profile PROFILE` | MCP profile written into each agent's entry: `minimal`, `standard`, `full`, `compact` or `frontdoor`. Without it, a client with a profile of its own gets that one (Cursor `standard`; Continue, Gemini CLI, Goose, LM Studio, Windsurf and Zed `compact`) and every other entry names no profile, so `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal`. `init`, `setup` and `install` write the same entry for a client. Any other name is refused with `invalid_argument` before anything is written |
 | `--force` | recreate the index if it already exists. Invariants are carried into the new index, and an old index that held any is kept as `index.db.pre-force` until the next successful `index` |
 
 At a terminal, on a C# project with no .NET SDK:
@@ -4031,7 +4031,7 @@ indexes and resolves the project so it is queryable at once.
 | Flag | Effect |
 |---|---|
 | `--client <names>` | only these clients, comma-separated (e.g. `Cursor,Claude Code`). A name that matches no supported client is refused with `invalid_argument`, naming the clients |
-| `--profile <p>` | MCP profile: `minimal` (default), `standard`, `compact`, `frontdoor`, `full`; any other name is refused with `invalid_argument` |
+| `--profile <p>` | MCP profile written into each agent's entry: `minimal`, `standard`, `compact`, `frontdoor`, `full`. Without it, a client with a profile of its own gets that one (Cursor `standard`; Continue, Gemini CLI, Goose, LM Studio, Windsurf and Zed `compact`) and every other entry names no profile, so `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal`. `init`, `setup` and `install` write the same entry for a client. Any other name is refused with `invalid_argument` |
 | `--local`, `--project-scope` | write only project-scoped configs (`.mcp.json`, `.cursor/mcp.json`, ...) |
 | `--skills` | also install the GraphLume agent skills (explore, impact, refactor, debug, pr-review) into `.claude/skills`, `.cursor/rules` and `.factory/skills` |
 | `--subagent` | also install the read-only graphlume-explorer subagent into `.claude/agents` (an existing file is kept) |
@@ -4428,7 +4428,7 @@ the call through.
 | Call | Answer |
 |---|---|
 | `Bash`, a noisy command | `updatedInput.command` runs it under `graphlume hook wrap --`; every other key of the input is kept. Noisy is `wrap_commands` in `.graphlume/pipeline.toml`, and `git diff` unless it prints a summary (`--stat`, `--name-only`, …) |
-| `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused until the file has been read in full. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset`, `limit` or `pages` always goes through, and so does any `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
+| `Read` of a whole indexed file over `read_guard_min_lines` (250) | narrowed (`updatedInput`) to the lines before the first definition, at most 40, with the file's outline added as context: each definition's kind, signature and line range, under one line saying the Read was shortened and that `offset=1 limit=<lines>` reads all of it. The Read runs, so Claude Code counts the file as read and a later `Edit` of it is accepted; a whole-file `Write` is refused once, until the file has been read in full; the same `Write` asked a second time goes through with a note that the file was only read in part. The file is the same file whether a call names it by a relative or an absolute path. When the session's last GraphLume answer named a place in that file, the outline opens with that definition's range as `offset` and `limit`. A second whole-file `Read` of the same file in the same session goes through. A `Read` with `offset`, `limit` or `pages` always goes through, and so does any `Read` of Markdown (AGENTS.md, CLAUDE.md, skills), JSON, YAML, TOML, text, a notebook, a PDF or a picture |
 | `Grep` of the whole project for one exact indexed identifier | denied, with its definitions and callers as `file:line` and confidence. The pattern `\bName\b` searches the text instead |
 | `Bash`, a `grep` or `rg` for one exact indexed identifier, inside the project | runs as written, with the identifier's definitions, callers count and callers as `file:line` added as context in either `hook_mode`. Nothing is added for a regular expression, more than one pattern or a pattern file, `-i` or `-v`, a path outside the project, a pipe or list, or past the decision bound |
 
@@ -4583,7 +4583,11 @@ prompts or contents. Nothing is stored or sent.
 `graphlume gain [--days 7] [--json]` adds up `.graphlume/hooks.db`. Wrapped
 commands are measured (what they printed, what was shown). The Read guard is an
 upper bound (the parts read afterwards are not subtracted), the Grep guard an
-estimate; each line carries its basis. A source can be negative: a short failure
+estimate of what the search would have printed: the matching files, or the
+matching lines when the search asked for them. A Grep answer the same session
+followed with the search as text (`\bName\b`, or the name with a `glob`, `type`
+or `count`) is not an event and saves nothing: its answer is counted as shown
+and it is reported as `searched_anyway`. Each line carries its basis. A source can be negative: a short failure
 shown with its code is longer than it was. Rows are kept 90 days. GraphLume's MCP
 answers are listed, from `.graphlume/audit.jsonl`, and not added.
 
@@ -9381,7 +9385,7 @@ each config file.
 
 | Flag | Effect |
 |---|---|
-| `--profile PROFILE` | MCP profile written into each agent's entry: `minimal`, `standard`, `full`, `compact` or `frontdoor`. Without it the entry names no profile, and `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal`. Any other name is refused with `invalid_argument` |
+| `--profile PROFILE` | MCP profile written into each agent's entry: `minimal`, `standard`, `full`, `compact` or `frontdoor`. Without it, a client with a profile of its own gets that one (Cursor `standard`; Continue, Gemini CLI, Goose, LM Studio, Windsurf and Zed `compact`) and every other entry names no profile, so `serve` uses `mcp.profile` from `.graphlume.yml`, else `minimal`. `init`, `setup` and `install` write the same entry for a client. Any other name is refused with `invalid_argument` |
 | `--links` | display 1-click install deep links for Cursor, VS Code, Windsurf, and LM Studio |
 | `--dry-run` | report what would be written without writing it |
 | `--list` | list every supported agent, whether it is detected, its config file, and the manual step for agents set up by hand |
