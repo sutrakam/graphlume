@@ -118,3 +118,26 @@ func TestSchemaTagKeepsTheByteOrderMarkAndMode(t *testing.T) {
 		t.Errorf("a read-only config was rewritten: %q", b)
 	}
 }
+
+// TestConfigValidateFailsWhereTheLoadFails is the reproducer for CFG-7: each
+// of these passed the schema check ("is valid", exit 0) while index refused it
+// and the other commands ran on the defaults.
+func TestConfigValidateFailsWhereTheLoadFails(t *testing.T) {
+	for name, body := range map[string]string{
+		"duplicate key": "index:\n  max_file_bytes: 4096\nindex:\n  max_file_bytes: 8192\n",
+		"out of range":  "index:\n  max_file_bytes: -5\n",
+		"bad engine":    "index:\n  incremental_engine: warp\n",
+		"bad profile":   "mcp:\n  profile: nonsense\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := isolate(t)
+			if err := os.WriteFile(filepath.Join(root, ".graphlume.yml"), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := run(t, root, "config", "validate")
+			if err == nil || strings.Contains(out, "is valid") {
+				t.Fatalf("validate passed a config the load refuses: err=%v\n%s", err, out)
+			}
+		})
+	}
+}

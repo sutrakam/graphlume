@@ -19,7 +19,9 @@ func newConfigValidateCmd(g *Global) *cobra.Command {
 		Short: "Check .graphlume.yml for unknown keys and wrong types, with line numbers",
 		Long: `Checks the project's .graphlume.yml against the schema generated from the
 configuration structs (docs/reference/graphlume.schema.json). Every unknown key and
-every value of the wrong type is reported with its line. Nothing is indexed and no
+every value of the wrong type is reported with its line, and so is anything the
+configuration load refuses (a duplicate key, a value out of range, an unknown
+choice), since every other command refuses it too. Nothing is indexed and no
 value is used; a repository with no .graphlume.yml is valid.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -40,6 +42,13 @@ value is used; a repository with no .graphlume.yml is valid.`,
 			if err != nil {
 				return fmt.Errorf("%s is not valid YAML: %w", config.RepoConfigName, err)
 			}
+			// The schema knows keys and types, not ranges, enums or duplicate
+			// keys. The load that ran before this command checks those, and a
+			// configuration it refuses is one every other command refuses, so
+			// it is a problem here too, however clean the schema check is.
+			if g.configErr != nil {
+				issues = append(issues, config.ConfigIssue{Message: g.configErr.Error()})
+			}
 			if g.JSON {
 				if issues == nil {
 					issues = []config.ConfigIssue{}
@@ -51,6 +60,10 @@ value is used; a repository with no .graphlume.yml is valid.`,
 				fmt.Fprintf(out, "%s is valid.\n", config.RepoConfigName)
 			} else {
 				for _, i := range issues {
+					if i.Line == 0 {
+						fmt.Fprintf(out, "%s: %s\n", config.RepoConfigName, i.Message)
+						continue
+					}
 					fmt.Fprintf(out, "%s:%d: %s\n", config.RepoConfigName, i.Line, i.Message)
 				}
 			}
